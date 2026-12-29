@@ -12,7 +12,7 @@ use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, Roof};
 use ow_geo::Geodetic;
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, hypot};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The least and the most a drive or a path is long, in metres, and the most it rises or
@@ -312,7 +312,7 @@ impl Lot<'_> {
             .collect();
         let walls = corners.iter().zip(corners.iter().cycle().skip(1));
         let free = walls.filter(|(from, _)| !taken.contains(from));
-        let length = |(from, to): &(&Plan, &Plan)| (to.0 - from.0).hypot(to.1 - from.1);
+        let length = |(from, to): &(&Plan, &Plan)| hypot(to.0 - from.0, to.1 - from.1);
         let longest = free.max_by(|a, b| length(a).total_cmp(&length(b)));
         let Some((from, to)) = longest.filter(|wall| length(wall) >= CHIMNEY_WALL_M) else {
             return;

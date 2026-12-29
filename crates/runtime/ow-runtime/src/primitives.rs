@@ -32,6 +32,7 @@ use crate::surfboard_mesh::{push_paddleboard, push_surfboard};
 use crate::swimmer_mesh::push_swimmer;
 use crate::telescope_mesh::push_telescope;
 use crate::truck_mesh::push_food_truck;
+use crate::wind_board_mesh::push_wind_board;
 use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
 use crate::yard_sale_mesh::push_yard_sale;
 use ow_built::{BoatPiece, OpenBoat, open_boat, open_boat_in_pieces};
@@ -1011,6 +1012,7 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Kneeling
         | StandIn::Hosing
         | StandIn::Paddling
+        | StandIn::Windsurfing
         | StandIn::Swimming => {
             let looks = looks
                 .with_guitar(kind == StandIn::Strumming)
@@ -1079,7 +1081,10 @@ pub(crate) fn figure_mesh_of(
             }
         }
         StandIn::JetSki => push_jet_ski(&mut mesh, size, floor, color),
-        StandIn::Paddleboard => push_paddleboard(&mut mesh, size, floor, color),
+        StandIn::Paddleboard | StandIn::WindBoardSailed => {
+            push_paddleboard(&mut mesh, size, floor, color);
+        }
+        StandIn::WindBoard => push_wind_board(&mut mesh, size, floor, color),
         StandIn::Boat => mesh = boat_mesh(size, color, ground_drop, &mut marks),
         StandIn::Bike => push_bike(&mut mesh, size, floor, color, &mut marks),
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
@@ -1535,6 +1540,12 @@ mod figure_tests {
             (StandIn::Dinghy, Vec3::new(1.6, 0.65, 4.2), 0.2, 1.0),
             (StandIn::JetSki, Vec3::new(1.2, 0.95, 3.3), 0.3, 1.25),
             (StandIn::Paddleboard, Vec3::new(0.8, 0.15, 3.4), 0.07, 1.0),
+            (
+                StandIn::WindBoardSailed,
+                Vec3::new(0.64, 0.12, 2.45),
+                0.05,
+                1.0,
+            ),
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.65),
             (StandIn::Bike, Vec3::new(0.62, 1.6, 1.8), 0.0, 0.63),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),

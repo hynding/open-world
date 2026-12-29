@@ -82,6 +82,7 @@ fn carousel(coast: &Coast) -> Result<PlacedLandmark, String> {
             rides: vec![Ride::Carousel(machine)],
             rooms: Vec::new(),
             flags: Vec::new(),
+            made_of: None,
         }),
         cleared: vec![Cleared::at(foot, HOUSE_MOST_M2)],
     })

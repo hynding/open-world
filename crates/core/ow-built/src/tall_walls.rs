@@ -5,6 +5,7 @@ use crate::facade::Front;
 use crate::mesh::{Site, local_corners, variation};
 use crate::paint::Plan;
 use crate::tile::{Building, BuiltTile, GeoPoint, Roof};
+use ow_math::hypot;
 use ow_math::polygon::{holds_point, signed_area_m2};
 
 /// The least a wall is high and long for a platform to hang before it, in metres.
@@ -85,7 +86,7 @@ fn wall_of(tile: &BuiltTile, index: usize, building: &Building) -> Option<TallWa
         .zip(next)
         .filter_map(|(from, to)| {
             let way = (to.0 - from.0, to.1 - from.1);
-            let length_m = way.0.hypot(way.1);
+            let length_m = hypot(way.0, way.1);
             // The outline runs counter-clockwise, so that right of its way is outside.
             let out = (way.1 / length_m, -way.0 / length_m);
             let middle = ((from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5);

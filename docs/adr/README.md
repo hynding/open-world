@@ -269,5 +269,25 @@ core crate, and any exception to the engineering standards.
 | [0312](0312-coin-telescopes.md) | For a dollar a player looks through a telescope on the pier or the bluff |
 | [0313](0313-street-sweepers.md) | Once a week a sweeper goes along the kerb of every street with houses |
 | [0314](0314-window-cleaners.md) | On working days somebody cleans the windows of a quarter of the tall buildings |
+| [0315](0315-people-hold-their-ice-cream.md) | People hold the ice cream they bought at a truck, and bend the arm that holds it |
+| [0316](0316-mail-trucks.md) | The mail comes in a truck that stands at the kerb while its carrier walks the street |
+| [0317](0317-players-hold-their-ice-cream.md) | A player holds the ice cream they eat |
+| [0318](0318-out-on-the-side-with-room.md) | Drivers get out on the right where something stands on the left |
+| [0319](0319-paragliders.md) | Paragliders soar along ways through the air that the map names |
+| [0320](0320-trees-are-climbed.md) | Jumping at the trunk of a tree takes hold of it, and it is climbed as a ladder is |
+| [0321](0321-players-go-windsurfing.md) | A windsurfing board goes by its sail as a dinghy does, and skims once there is wind |
+| [0322](0322-sanderlings-run-after-the-waves.md) | Sanderlings run up and down the beach before the waves, drawn by each client alone |
+| [0323](0323-beaches-are-sand-to-the-water.md) | What is part sea and part sand in the picture of a beach is drawn as sand |
+| [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
+| [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
+| [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
+| [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |
+| [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
+| [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |
+| [0420](0420-houses-have-an-upstairs.md) | Open houses have a room on every storey, stairs, real windows and enough lamps |
+| [0421](0421-windows-of-houses-and-offices-break.md) | Shots and blasts break the windows of houses and offices |
+| [0422](0422-houses-on-steep-ground-open.md) | Houses on steep ground open, with more steps and less deep rooms |
+| [0430](0430-lengths-doors-and-ways-are-worked-out-once.md) | Lengths, front doors, bus stops and the ways of boats are worked out once, and cheaply in a browser |
+| [0431](0431-errands-for-copies-of-the-program.md) | Work that is bytes in and bytes out can be run by another copy of the program |
 | [0440](0440-vehicles-come-apart.md) | Vehicles are made of parts that hang loose, come off, lie in the world and are missed until they are paid for |
 | [0441](0441-parts-are-cut-from-the-mesh-of-the-whole.md) | Lost and loose parts are cut from the mesh of the whole vehicle |

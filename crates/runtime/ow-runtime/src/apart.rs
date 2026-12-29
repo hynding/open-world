@@ -299,4 +299,20 @@ mod tests {
             assert_eq!(drawn(*of, dents).validate(), Ok(()));
         }
     }
+
+    #[test]
+    fn a_motorcycle_without_a_wheel_rests_on_what_held_it() {
+        let (kind, size, drop) = VEHICLES[5];
+        let floor = -drop;
+        for (gone, end) in [(bike_part::FRONT_WHEEL, -1.0), (bike_part::REAR_WHEEL, 1.0)] {
+            let dents = Dents::NONE.with_parts(Parts::WHOLE.with(gone, Held::Off));
+            let mesh = drawn((kind, size, drop), dents);
+            let lowest = mesh
+                .positions
+                .iter()
+                .filter(|at| at[2] * end > size.z * 0.25)
+                .fold(f32::MAX, |least, at| least.min(at[1]));
+            assert!((lowest - floor).abs() < 0.08, "{lowest} over {floor}");
+        }
+    }
 }

@@ -96,13 +96,14 @@ pub struct Runner {
     clock_s: f64,
     /// How the last attempt went, while it is shown.
     outcome: Option<Outcome>,
-    /// The shortest a finished attempt has taken, in seconds.
-    best_s: Option<f64>,
     /// How long the last thing that ended an attempt has been shown, in
     /// seconds.
     ended_for_s: f64,
     /// Why the last attempt failed, while the player is told.
     failure: Option<String>,
+    /// Whether the player still stands at the start line, where they finished the last
+    /// attempt: the next begins when they come back to it.
+    lingers: bool,
 }
 
 /// The distance over the ground between two places, each a latitude and a
@@ -146,9 +147,9 @@ impl Runner {
             was: Activity::OnFoot,
             clock_s: 0.0,
             outcome: None,
-            best_s: None,
             ended_for_s: 0.0,
             failure: None,
+            lingers: false,
         }
     }
 
@@ -159,6 +160,7 @@ impl Runner {
         self.progress = progress;
         self.clock_s = clock_s;
         self.failure = None;
+        self.lingers = false;
         self.ended_for_s = 0.0;
         self.outcome = if self.is_finished() {
             self.finish()
@@ -198,6 +200,15 @@ impl Runner {
         }
     }
 
+    /// Whether a latitude and longitude in degrees are where the step in progress asks the
+    /// player to go.
+    fn is_at_target(&self, here: (f64, f64)) -> bool {
+        self.target()
+            .is_some_and(|(latitude_deg, longitude_deg, within_m)| {
+                distance_m(here, (latitude_deg, longitude_deg)) <= within_m
+            })
+    }
+
     /// Ends the attempt as a failure: the scenario is back at its first
     /// step, and the player is told why for a while. Nothing happens to a
     /// scenario that is finished or has no steps.
@@ -214,22 +225,16 @@ impl Runner {
         self.clock_s = 0.0;
         self.outcome = None;
         self.failure = None;
+        self.lingers = false;
         self.ended_for_s = 0.0;
     }
 
-    /// Notes the time of a finished attempt.
-    fn finish(&mut self) -> Option<Outcome> {
-        if !self.scenario.timing.is_timed() {
-            return None;
-        }
-        let best_s = self
-            .best_s
-            .map_or(self.clock_s, |best| best.min(self.clock_s));
-        self.best_s = Some(best_s);
-        Some(Outcome {
+    /// How the attempt that has just been finished went, if it was timed.
+    fn finish(&self) -> Option<Outcome> {
+        let timing = self.scenario.timing;
+        timing.is_timed().then(|| Outcome {
             seconds: self.clock_s,
-            medal: self.scenario.timing.earned(self.clock_s),
-            best_s,
+            medal: timing.earned(self.clock_s),
         })
     }
 
@@ -246,10 +251,7 @@ impl Runner {
                     "silver" => "Silver".to_owned(),
                     _ => "Bronze".to_owned(),
                 });
-            return format!(
-                "{medal}! {:.1} seconds. Your best is {:.1}.",
-                outcome.seconds, outcome.best_s
-            );
+            return format!("{medal}! {:.1} seconds.", outcome.seconds);
         }
         let Some(step) = self.scenario.steps.get(self.step) else {
             return String::new();
@@ -258,6 +260,10 @@ impl Runner {
         if let Some(reason) = &self.failure {
             told.push_str(reason);
             told.push(' ');
+        }
+        if self.lingers && self.is_at_target(here) {
+            told.push_str("Step away from the start line to go again.");
+            return told;
         }
         told.push_str(&step.text);
         if let Some((latitude_deg, longitude_deg, _)) = self.target() {
@@ -341,6 +347,8 @@ impl Runner {
         }
         if self.outcome.is_some() && self.ended_for_s >= RESULT_FOR_S {
             self.rewind();
+            let here = (seen.latitude_deg, seen.longitude_deg);
+            self.lingers = self.is_at_target(here);
             events.push(ScenarioEvent::Again);
             return events;
         }
@@ -410,11 +418,12 @@ impl Runner {
                 within_m,
                 on_foot,
             } => {
-                (!on_foot || seen.activity == Activity::OnFoot)
-                    && distance_m(
-                        (seen.latitude_deg, seen.longitude_deg),
-                        (latitude_deg, longitude_deg),
-                    ) <= within_m
+                let is_there = distance_m(
+                    (seen.latitude_deg, seen.longitude_deg),
+                    (latitude_deg, longitude_deg),
+                ) <= within_m;
+                self.lingers &= is_there;
+                (!on_foot || seen.activity == Activity::OnFoot) && is_there && !self.lingers
             }
         };
         if done {
@@ -577,22 +586,18 @@ mod tests {
             panic!("{events:?}");
         };
         assert_eq!((outcome.seconds, outcome.medal), (2.5, Some(Medal::Gold)));
-        assert_eq!(
-            runner.told(34.011, -118.4960),
-            "Gold! 2.5 seconds. Your best is 2.5."
-        );
+        assert_eq!(runner.told(34.011, -118.4960), "Gold! 2.5 seconds.");
         assert!(runner.is_finished());
         let again = (0..20).flat_map(|_| runner.observe(&at(34.011))).count();
         assert_eq!((again, runner.current_step()), (1, Some(0)));
-        // A slower second attempt leaves the best as it was.
+        // The second attempt has a clock of its own.
         runner.observe(&at(34.01));
         for _ in 0..8 {
             runner.observe(&at(34.01));
         }
         runner.observe(&at(34.011));
         let outcome = runner.outcome().unwrap();
-        assert_eq!((outcome.seconds, outcome.best_s), (4.5, 2.5));
-        assert_eq!(outcome.medal, Some(Medal::Bronze));
+        assert_eq!((outcome.seconds, outcome.medal), (4.5, Some(Medal::Bronze)));
     }
 
     #[test]
@@ -662,5 +667,31 @@ mod tests {
         assert!(!runner.is_finished());
         assert_eq!(runner.current_step(), None);
         assert_eq!(runner.progress(), 0.0);
+    }
+
+    #[test]
+    fn whoever_finishes_at_the_start_line_goes_again_when_they_come_back_to_it() {
+        let text = "scenario t\nmedal gold 5\nstep reach 34.0 -118.5 5 | To the line.\n\
+                    step reach 34.001 -118.5 5 | Out.\nstep reach 34.0 -118.5 5 | Home.\n";
+        let mut runner = Runner::new(Scenario::parse(text).unwrap());
+        let at = |latitude_deg| Observation {
+            latitude_deg,
+            longitude_deg: -118.5,
+            ..tick()
+        };
+        // Whoever starts there need not leave first.
+        for latitude_deg in [34.0, 34.001, 34.0] {
+            runner.observe(&at(latitude_deg));
+        }
+        assert!(runner.is_finished());
+        for _ in 0..100 {
+            runner.observe(&at(34.0));
+        }
+        assert_eq!((runner.current_step(), runner.clock_s()), (Some(0), 0.0));
+        assert!(runner.told(34.0, -118.5).starts_with("Step away"));
+        runner.observe(&at(34.0002));
+        assert!(runner.told(34.0002, -118.5).starts_with("To the line."));
+        runner.observe(&at(34.0));
+        assert_eq!(runner.current_step(), Some(1));
     }
 }

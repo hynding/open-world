@@ -27,8 +27,10 @@ mod entrance;
 mod escalator;
 mod facade;
 mod fittings;
+mod glass;
 mod grounds;
 mod hedge;
+mod home;
 mod house_number;
 mod interior;
 mod ladder;
@@ -40,6 +42,7 @@ mod own_walls;
 mod pads;
 mod paint;
 mod parking;
+mod piles;
 mod roof;
 mod room;
 mod shopfront;
@@ -61,18 +64,22 @@ pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
 pub use cladding::{CladdingPicture, cladding_picture};
-pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins};
+pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before};
 pub use display::{Goods, add_displays};
 pub use docks::{
     BerthedBoat, BoatPiece, OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid,
     has_docks, is_a_boat, open_boat, open_boat_in_pieces,
 };
-pub use entrance::{HouseDoor, Lift, add_entrances, door_steps, house_doors, lifts};
+pub use entrance::{
+    HouseDoor, Lift, add_entrances, door_steps, door_treads, home_deep_m, house_doors, lifts,
+};
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{FLAGPOLE_M, Fitting, FittingKind, TABLE_SEAT_OUT_M, add_fittings, fittings};
+pub use glass::{WindowPane, reach_of, window_panes};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
 pub use hedge::hedges_mesh;
+pub use home::{HomeRoom, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops};
 pub use ladder::{Ladder, ladders};
 pub use leaves::{LeafPicture, leaf_picture};
@@ -82,10 +89,11 @@ pub use lights::{
     street_lights_meshes,
 };
 pub use mesh::{
-    BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door, OPEN_DOOR,
-    ROAD_LIFT_M, ROOM_HEIGHT_M, SHOP_GLASS, TreeLook, WALL_SECTIONS, add_buildings_part, breach_of,
-    buildings_look_as, buildings_mesh, buildings_mesh_as, buildings_solid, door_of, roads_mesh,
-    trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
+    BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
+    EIGHT_STEPS_UP, LESS_DEEP, OPEN_DOOR, ROAD_LIFT_M, ROOM_HEIGHT_M, SHOP_GLASS, TreeLook,
+    WALL_SECTIONS, add_buildings_part, breach_of, buildings_look_as, buildings_mesh,
+    buildings_mesh_as, buildings_solid, door_of, roads_mesh, solid_as, trees_look_as, trees_mesh,
+    trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use own_walls::bells;
@@ -95,7 +103,8 @@ pub use paint::{
     laid_over_m, streets_mesh,
 };
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
-pub use room::room_places;
+pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
+pub use room::{home_places, room_places};
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};

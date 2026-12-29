@@ -6,6 +6,7 @@ use crate::ClientPorts;
 use crate::airliners::{
     AirRoute, AirSort, Flight, HALF_SPAN_M, TAILS, airliner_mesh, airship_mesh, earlier, flights,
 };
+use crate::paraglider_mesh::paraglider_mesh;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_render::{
@@ -20,6 +21,11 @@ const SEEN_WITHIN_M: f64 = 45_000.0;
 const HEARD_WITHIN_M: f64 = 9_000.0;
 const SHIP_HEARD_WITHIN_M: f64 = 1_200.0;
 const SOUND_M_S: f64 = ow_sound::SPEED_OF_SOUND_M_S;
+/// How far off paragliders are drawn, in metres, the most wind people go up in, in metres per
+/// second, and how many looks they have.
+const GLIDERS_SEEN_WITHIN_M: f64 = 6_000.0;
+const GLIDERS_GUSTS_M_S: f64 = 9.0;
+const GLIDERS: usize = 5;
 /// They have their lights on with the sun lower than this, in radians.
 const LIT_BELOW_RAD: f64 = 0.03;
 /// How often the white lights flash, in seconds, for how long, and how often the red one.
@@ -87,6 +93,7 @@ enum Lit {
 struct Made {
     meshes: [MeshHandle; TAILS.len()],
     ship: MeshHandle,
+    gliders: [MeshHandle; GLIDERS],
     hull: MaterialHandle,
     light: MaterialHandle,
 }
@@ -172,14 +179,14 @@ impl AirlinerLayer {
     }
 
     /// Shows those on `routes` near `eye` as they are `seconds` into the time everybody
-    /// shares, at an hour of the day, with the sun `sun_rad` up, in radians, and light of a
+    /// shares, at an hour of the day in gusts of so many metres per second, with the sun `sun_rad` up, in radians, and light of a
     /// colour on what is high up.
     pub(super) fn update(
         &mut self,
         ports: &mut ClientPorts,
         routes: &[AirRoute],
         eye: DVec3,
-        (seconds, hour): (f64, f64),
+        (seconds, hour, gusts_m_s): (f64, f64, f64),
         (sun_rad, light): (f64, [f32; 3]),
     ) {
         let render = ports.render.as_mut();
@@ -194,7 +201,15 @@ impl AirlinerLayer {
                 let all = flights(route, number as u64, seconds, hour).into_iter();
                 all.map(move |flight| (route, flight))
             })
-            .filter(|(_, flight)| flight.at.distance(eye) < SEEN_WITHIN_M)
+            .filter(|(_, flight)| {
+                let away_m = flight.at.distance(eye);
+                match flight.sort {
+                    AirSort::Airliner | AirSort::Airship => away_m < SEEN_WITHIN_M,
+                    AirSort::Paraglider => {
+                        away_m < GLIDERS_SEEN_WITHIN_M && gusts_m_s < GLIDERS_GUSTS_M_S
+                    }
+                }
+            })
             .collect();
         self.drawn.retain(|id, instance| {
             let stays = near.iter().any(|(_, flight)| flight.id == *id);
@@ -211,6 +226,7 @@ impl AirlinerLayer {
                 let within_m = match flight.sort {
                     AirSort::Airliner => HEARD_WITHIN_M,
                     AirSort::Airship => SHIP_HEARD_WITHIN_M,
+                    AirSort::Paraglider => return None,
                 };
                 (away_m < within_m).then_some((flight.id, flight.sort, from))
             })
@@ -225,7 +241,8 @@ impl AirlinerLayer {
         let mut glows = MeshData::default();
         for (route, flight) in &near {
             let up = flight.at.normalize_or(DVec3::Y);
-            let rotation = DQuat::look_to(flight.ahead, up);
+            let rotation =
+                DQuat::look_to(flight.ahead, up) * DQuat::from_rotation_z(-flight.leans_rad);
             let place = Transform::from_translation(flight.at).with_rotation(rotation.as_quat());
             match self.drawn.get(&flight.id) {
                 Some(instance) => {
@@ -236,6 +253,7 @@ impl AirlinerLayer {
                     let mesh = match flight.sort {
                         AirSort::Airliner => made.meshes[airline],
                         AirSort::Airship => made.ship,
+                        AirSort::Paraglider => made.gliders[(flight.id >> 8) as usize % GLIDERS],
                     };
                     let mut desc = InstanceDesc::new(mesh, made.hull, place);
                     desc.casts_shadows = false;
@@ -261,6 +279,7 @@ impl AirlinerLayer {
                 let lights: &[(Vec3, [f32; 3], Lit)] = match flight.sort {
                     AirSort::Airliner => &LIGHTS,
                     AirSort::Airship => &SHIP_LIGHTS,
+                    AirSort::Paraglider => &[],
                 };
                 for (at, color, lit) in lights {
                     if is_lit(*lit, flight.id, seconds) {
@@ -294,6 +313,10 @@ impl AirlinerLayer {
                 *mesh = render.create_mesh(airliner_mesh(tail)).ok()?;
             }
             let ship = render.create_mesh(airship_mesh()).ok()?;
+            let mut gliders = [MeshHandle(0); GLIDERS];
+            for (mesh, number) in gliders.iter_mut().zip(0..) {
+                *mesh = render.create_mesh(paraglider_mesh(number)).ok()?;
+            }
             let hull = render
                 .create_material(MaterialDesc {
                     base_color: [1.0; 4],
@@ -313,6 +336,7 @@ impl AirlinerLayer {
             self.made = Some(Made {
                 meshes,
                 ship,
+                gliders,
                 hull,
                 light,
             });
@@ -344,13 +368,13 @@ mod tests {
         let routes = [route];
         let noon = (1.0, [1.0; 3]);
         for frame in 0..200 {
-            let now = (9_000.0 + f64::from(frame), 12.0);
+            let now = (9_000.0 + f64::from(frame), 12.0, 4.0);
             layer.update(&mut ports, &routes, eye, now, noon);
             assert!(layer.count() >= 2, "{} drawn", layer.count());
             // And one more for the trails.
             assert!(ports.render.stats().instances <= layer.count() + 1);
         }
-        layer.update(&mut ports, &[], eye, (9_300.0, 12.0), noon);
+        layer.update(&mut ports, &[], eye, (9_300.0, 12.0, 4.0), noon);
         assert_eq!(ports.render.stats().instances, 0);
     }
 

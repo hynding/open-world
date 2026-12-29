@@ -9,7 +9,7 @@ use crate::{ClientPorts, OriginTracker, Presenter, Settings};
 use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
-use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
@@ -110,6 +110,7 @@ pub struct ClientContext<'a> {
     save_requested: &'a mut bool,
     server_chosen: &'a mut Option<usize>,
     aside: &'a mut Aside,
+    runs_store: &'a mut Option<Box<dyn ow_port_storage::StoragePort>>,
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
 }
@@ -127,6 +128,20 @@ impl ClientContext<'_> {
     /// waits meanwhile.
     pub fn show_list(&mut self, lines: &[String]) {
         lines.clone_into(&mut self.aside.list);
+    }
+
+    /// Says for this frame that the player watches a run of theirs again, and who is not to
+    /// be drawn meanwhile. The world goes on.
+    pub(crate) fn watch_run(&mut self, unseen: Vec<NetId>) {
+        self.aside.watching = true;
+        self.aside.unseen = unseen;
+    }
+
+    /// Where the player's runs of challenges are kept, if anywhere.
+    pub(crate) fn runs_store(
+        &mut self,
+    ) -> Option<&mut (dyn ow_port_storage::StoragePort + 'static)> {
+        self.runs_store.as_deref_mut()
     }
 
     /// Asks for the keys of the next frame as they are, and not as what they
@@ -152,6 +167,12 @@ impl ClientContext<'_> {
     /// Says how much higher than it is to draw each thing that stands on a street, in metres.
     pub(crate) fn raise(&mut self, raised_m: BTreeMap<NetId, f32>) {
         self.aside.raised_m = raised_m;
+    }
+
+    /// Says which figures of the client's own are drawn with the next frame, in
+    /// order of their numbers, which are past all that a server gives out.
+    pub(crate) fn also_show(&mut self, figures: Vec<ReplicatedEntity>) {
+        self.aside.figures = figures;
     }
 
     /// Whether the world would wait for someone taking pictures.
@@ -323,6 +344,8 @@ pub struct Client {
     can_wait: bool,
     settings: Settings,
     settings_keeper: Option<SettingsKeeper>,
+    /// Where the player's runs of challenges are kept.
+    runs_store: Option<Box<dyn ow_port_storage::StoragePort>>,
     narrator: Narrator,
     /// Puts what the player is told in their language.
     interpreter: crate::settings::Interpreter,
@@ -362,6 +385,7 @@ impl Client {
             can_wait: false,
             settings: Settings::default(),
             settings_keeper: None,
+            runs_store: None,
             narrator: Narrator::default(),
             interpreter: crate::settings::Interpreter::default(),
         }
@@ -799,6 +823,13 @@ impl Client {
         self.settings = settings;
     }
 
+    /// Keeps the player's best and last runs of each challenge in `store` from now on, and
+    /// races and shows those that are there. The store must answer at once or be one that can
+    /// be waited for. Without one they last as long as this client.
+    pub fn keep_runs(&mut self, store: Box<dyn ow_port_storage::StoragePort>) {
+        self.runs_store = Some(store);
+    }
+
     /// Says whether the world is kept by this process alone, so that it can
     /// wait while the player takes pictures.
     pub(crate) fn set_can_wait(&mut self, can_wait: bool) {
@@ -857,10 +888,24 @@ impl Client {
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
         self.presenter.look_from(eye, world_seconds);
-        if let Err(error) = self
-            .presenter
-            .sync(&self.snapshot, self.ports.render.as_mut())
-        {
+        // The client's own figures are only drawn: nothing else is told of them.
+        let from_server = self.snapshot.entities.len();
+        self.snapshot.entities.append(&mut self.aside.figures);
+        let unseen = &self.aside.unseen;
+        let seen = (!unseen.is_empty()).then(|| Snapshot {
+            tick: self.snapshot.tick,
+            entities: {
+                let entities = self.snapshot.entities.iter();
+                let seen = entities.filter(|entity| !unseen.contains(&entity.id));
+                seen.cloned().collect()
+            },
+        });
+        let synced = self.presenter.sync(
+            seen.as_ref().unwrap_or(&self.snapshot),
+            self.ports.render.as_mut(),
+        );
+        self.snapshot.entities.truncate(from_server);
+        if let Err(error) = synced {
             self.ports.telemetry.log(
                 Severity::Error,
                 "client",
@@ -931,6 +976,7 @@ impl Client {
             devices,
             settings,
             settings_keeper,
+            runs_store,
             narrator,
             ..
         } = self;
@@ -959,6 +1005,7 @@ impl Client {
             save_requested,
             server_chosen,
             aside,
+            runs_store,
             can_wait: *can_wait,
             device: devices.using(),
             settings,
@@ -1048,12 +1095,12 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
         .filter(|entity| entity.id != own)
         .filter_map(|entity| {
             let at = frame.to_local(entity.transform.translation);
-            if at.x.hypot(at.z) > SEEN_WITHIN_M {
+            if hypot(at.x, at.z) > SEEN_WITHIN_M {
                 return None;
             }
             let scale = entity.transform.scale;
             let side = frame.direction_to_local((entity.transform.rotation * Vec3::X).as_dvec3());
-            let flat = side.x.hypot(side.z);
+            let flat = hypot(side.x, side.z);
             let axis = if flat > 0.5 {
                 (side.x / flat, side.z / flat)
             } else {
@@ -1170,7 +1217,7 @@ fn sits(entity: &ReplicatedEntity) -> bool {
     matches!(
         entity.appearance,
         Appearance::Figure {
-            kind: StandIn::Sitting | StandIn::Riding | StandIn::Paddling,
+            kind: StandIn::Sitting | StandIn::Riding | StandIn::Paddling | StandIn::Windsurfing,
             ..
         }
     )

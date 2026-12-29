@@ -1,12 +1,14 @@
 //! The rides that run on landmarks, and the players on them: trains on
-//! their tracks, and carousels.
+//! their tracks, carousels and drop towers.
 //!
 //! Where a ride is follows from the time (`ow_assembly::RideRun`), so the
 //! server only has to say who is on it. Whoever asks beside a train in the
 //! station, or a horse of a carousel that stands, gets on, and is let off
 //! there again, when they ask then or when it next stands after they asked.
 //! Trains meet nobody: they pass through people on the rails. The deck of a
-//! carousel carries round whoever stands on it.
+//! carousel carries round whoever stands on it. Some seats are kept for
+//! townspeople, whom every player's own computer puts there. A ride with
+//! anything of its landmark broken comes in and stays shut.
 
 use super::PlayServer;
 use crate::play::server::Player;
@@ -19,8 +21,7 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::StandIn;
 
-/// What the trains and carousels have done in a session, kept as a resource of the
-/// server's world for checks and tools to read.
+/// What the rides have done in a session, kept as a resource of the server's world for checks and tools to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TrainWatch {
     /// How many times someone has got on.
@@ -31,7 +32,7 @@ pub struct TrainWatch {
     pub aboard: usize,
 }
 
-/// A place on a train or a carousel.
+/// A place on a ride.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Berth {
     /// Which ride.
@@ -46,8 +47,12 @@ pub(super) struct Berth {
 /// One ride being run.
 struct Running {
     placed: PlacedLandmark,
+    /// Which landmark it is on.
+    landmark: usize,
     /// Which of the landmark's rides it is.
     index: usize,
+    /// Whether something of its landmark is broken.
+    broken: bool,
     run: RideRun,
     /// How far it has gone, as `Ride::gone` has it.
     gone: f32,
@@ -81,7 +86,7 @@ impl Running {
     }
 }
 
-/// The trains and carousels of a session.
+/// The rides of a session.
 pub(super) struct Trains {
     pub(super) rules: TrainRules,
     running: Vec<Running>,
@@ -96,16 +101,19 @@ impl Trains {
             rules,
             running: landmarks
                 .iter()
-                .flat_map(|placed| {
+                .enumerate()
+                .flat_map(|(landmark, placed)| {
                     placed
                         .model
                         .rides
                         .iter()
                         .enumerate()
                         .filter(|(_, ride)| ride.takes_people())
-                        .map(|(index, _)| Running {
+                        .map(move |(index, _)| Running {
                             placed: placed.clone(),
+                            landmark,
                             index,
+                            broken: false,
                             run: RideRun::default(),
                             gone: 0.0,
                             turned_rad: 0.0,
@@ -156,6 +164,47 @@ impl Trains {
     }
 }
 
+/// What a kind of ride is called in what players are told.
+struct Words {
+    /// What it is called, if not what its landmark is.
+    name: Option<&'static str>,
+    /// When it stops, and when it stands again.
+    stops: &'static str,
+    stands: &'static str,
+    /// That it is back or stops, before the time that takes.
+    comes: &'static str,
+    /// That there is no seat free.
+    taken: &'static str,
+}
+
+impl Words {
+    fn of(ride: &Ride) -> Self {
+        match ride {
+            Ride::Train(_) => Self {
+                name: None,
+                stops: "the train is back",
+                stands: "the train is back in the station",
+                comes: "The train is back",
+                taken: "This car is full",
+            },
+            Ride::Carousel(_) => Self {
+                name: Some("carousel"),
+                stops: "the carousel stops",
+                stands: "the carousel stops",
+                comes: "The carousel stops",
+                taken: "Someone is riding this one",
+            },
+            Ride::Drop(_) => Self {
+                name: None,
+                stops: "the seats are down",
+                stands: "the seats are down",
+                comes: "The seats are down",
+                taken: "The seats on this side are taken",
+            },
+        }
+    }
+}
+
 /// Whether a player is free to walk up to a train and get on.
 fn may_board(player: &Player) -> bool {
     player.character.mode == Mode::OnFoot
@@ -201,6 +250,7 @@ impl PlayServer {
         let machine = self.trains.running.get(ride)?.ride()?;
         cars.iter()
             .flat_map(|car| (0..machine.seats(*car).len()).map(move |seat| (*car, seat)))
+            .filter(|(car, seat)| !machine.is_townspeoples(*car, *seat))
             .find(|(car, seat)| {
                 !self
                     .players
@@ -220,18 +270,13 @@ impl PlayServer {
     /// seconds of play.
     pub(super) fn train_prompt(&self, player: &Player, seconds: f64) -> Option<String> {
         if let Some(berth) = player.berth {
-            let stands = self.trains.running.get(berth.ride)?.run.stands();
-            let round = self.trains.is_carousel(berth);
-            return Some(
-                match (stands, berth.leaving, round) {
-                    (true, _, _) => "Press E to get off",
-                    (false, false, false) => "Press E to get off when the train is back",
-                    (false, true, false) => "You get off when the train is back in the station",
-                    (false, false, true) => "Press E to get off when the carousel stops",
-                    (false, true, true) => "You get off when the carousel stops",
-                }
-                .to_owned(),
-            );
+            let running = self.trains.running.get(berth.ride)?;
+            let words = Words::of(running.ride()?);
+            return Some(match (running.run.stands(), berth.leaving) {
+                (true, _) => "Press E to get off".to_owned(),
+                (false, false) => format!("Press E to get off when {}", words.stops),
+                (false, true) => format!("You get off when {}", words.stands),
+            });
         }
         if !may_board(player) {
             return None;
@@ -239,28 +284,17 @@ impl PlayServer {
         let (index, cars) = self.trains.in_reach(player.place.to_ecef())?;
         let running = self.trains.running.get(index)?;
         let ride = running.ride()?;
-        let round = matches!(ride, Ride::Carousel(_));
-        let name = if round {
-            "carousel"
-        } else {
-            &running.placed.name
-        };
-        Some(if !running.run.stands() {
+        let words = Words::of(ride);
+        let name = words.name.unwrap_or(&running.placed.name);
+        Some(if running.broken {
+            format!("The {name} is broken and shut")
+        } else if !running.run.stands() {
             let back_s = ride.back_in_s(seconds).ceil();
-            if round {
-                format!("The carousel stops in {back_s:.0} s")
-            } else {
-                format!("The train is back in {back_s:.0} s")
-            }
+            format!("{} in {back_s:.0} s", words.comes)
         } else if !self.trains.powered {
             format!("The {name} has no power")
         } else if self.free_berth(index, &cars).is_none() {
-            if round {
-                "Someone is riding this one"
-            } else {
-                "This car is full"
-            }
-            .to_owned()
+            words.taken.to_owned()
         } else {
             format!("Press E to ride the {name}")
         })
@@ -294,7 +328,7 @@ impl PlayServer {
                 .trains
                 .running
                 .get(index)
-                .is_some_and(|running| running.run.stands());
+                .is_some_and(|running| running.run.stands() && !running.broken);
         let berth = self.free_berth(index, &cars).filter(|_| open);
         if let (Some(berth), Some(player)) = (berth, self.players.get_mut(&peer)) {
             player.berth = Some(berth);
@@ -314,13 +348,14 @@ impl PlayServer {
         let powered = self.power.is_on();
         self.trains.powered = powered;
         for running in &mut self.trains.running {
+            running.broken = self.landmarks.is_broken(running.landmark);
             if let Some(ride) = running.placed.model.rides.get(running.index) {
                 let before = running.gone;
-                running.gone = running.run.step(ride, seconds, powered);
+                running.gone = running.run.step(ride, seconds, powered && !running.broken);
                 // Setting off again it has gone less than before.
                 running.turned_rad = match ride {
                     Ride::Carousel(_) => (running.gone - before).max(0.0),
-                    Ride::Train(_) => 0.0,
+                    Ride::Train(_) | Ride::Drop(_) => 0.0,
                 };
             }
         }
@@ -358,10 +393,10 @@ impl PlayServer {
                 context.ports.telemetry.log(
                     Severity::Info,
                     "play",
-                    &match ride {
-                        Ride::Train(_) => format!("a player got off the {}", running.placed.name),
-                        Ride::Carousel(_) => "a player got off the carousel".to_owned(),
-                    },
+                    &format!(
+                        "a player got off the {}",
+                        Words::of(ride).name.unwrap_or(&running.placed.name)
+                    ),
                 );
                 continue;
             }

@@ -9,7 +9,7 @@ use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{Footing, Plan, is_street_on_foot, square, squares};
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng, shorter_2d};
+use ow_math::{DVec3, SeededRng, hypot, shorter_2d};
 use std::collections::BTreeMap;
 
 /// The coarsest tile level whose tiles have street lights. Coarser tiles
@@ -329,7 +329,7 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
         for pair in road.points.windows(2) {
             let [from, to] = pair else { continue };
             let (a, b) = (local(from.point), local(to.point));
-            let length_m = (b.0 - a.0).hypot(b.1 - a.1);
+            let length_m = hypot(b.0 - a.0, b.1 - a.1);
             if length_m <= 0.0 {
                 continue;
             }

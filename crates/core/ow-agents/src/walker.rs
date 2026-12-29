@@ -1,4 +1,5 @@
 //! Walking along a path.
+use ow_math::hypot;
 
 /// The distance ahead within which something in the way stops a walker,
 /// in metres.
@@ -39,7 +40,7 @@ pub struct WalkerStep {
 
 fn length_of(line: &[(f64, f64)]) -> f64 {
     line.windows(2)
-        .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+        .map(|pair| hypot(pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
         .sum()
 }
 
@@ -50,7 +51,7 @@ fn point_on(line: &[(f64, f64)], along_m: f64) -> Option<((f64, f64), (f64, f64)
     let mut last = None;
     for pair in line.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        let length = (b.0 - a.0).hypot(b.1 - a.1);
+        let length = hypot(b.0 - a.0, b.1 - a.1);
         if length < 1e-9 {
             continue;
         }

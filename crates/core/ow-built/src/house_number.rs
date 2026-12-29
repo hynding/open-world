@@ -5,7 +5,7 @@
 //! same for everybody.
 
 use crate::approach::{PORCH_OUT_M, porches};
-use crate::collection::{KerbBins, kerb_bins};
+use crate::collection::{KerbBins, kerb_bins_before};
 use crate::entrance::{HouseDoor, house_doors};
 use crate::fittings::nearest;
 use crate::lettering::letters;
@@ -13,7 +13,7 @@ use crate::mesh::{BuiltMesh, Site, linear, variation};
 use crate::paint::{Plan, pavement};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::Geodetic;
-use ow_math::DVec3;
+use ow_math::{DVec3, hypot};
 use std::collections::BTreeMap;
 
 /// Where the numbers of streets begin: a corner off the coast of Santa Monica, in degrees
@@ -203,10 +203,11 @@ pub fn mail_stops(tile: &BuiltTile) -> Vec<MailStop> {
     let Some(flat) = Flat::of(tile) else {
         return Vec::new();
     };
-    let boxes: BTreeMap<u32, KerbBins> = letter_boxes(tile)
+    let doors = house_doors(tile);
+    let boxes: BTreeMap<u32, KerbBins> = letter_boxes(tile, &doors)
         .map(|(bins, _)| (bins.building, bins))
         .collect();
-    let mut stops: Vec<((usize, bool, i64), MailStop)> = house_doors(tile)
+    let mut stops: Vec<((usize, bool, i64), MailStop)> = doors
         .iter()
         .filter_map(|door| {
             let address = flat.address(tile, door)?;
@@ -248,11 +249,16 @@ pub fn mail_stops(tile: &BuiltTile) -> Vec<MailStop> {
 
 /// The places for bins that have a letter box beside them, each with a number from 0 to 1
 /// for how it looks.
-fn letter_boxes(tile: &BuiltTile) -> impl Iterator<Item = (KerbBins, f32)> {
-    kerb_bins(tile).into_iter().filter_map(|bins| {
-        let drawn = variation(bins.point);
-        (drawn < SHARE).then_some((bins, drawn / SHARE))
-    })
+fn letter_boxes(
+    tile: &BuiltTile,
+    doors: &[HouseDoor],
+) -> impl Iterator<Item = (KerbBins, f32)> + use<> {
+    kerb_bins_before(tile, doors)
+        .into_iter()
+        .filter_map(|bins| {
+            let drawn = variation(bins.point);
+            (drawn < SHARE).then_some((bins, drawn / SHARE))
+        })
 }
 
 /// The way numbers grow on a street between two places, as one of the eight chief points of
@@ -278,14 +284,14 @@ fn along(line: &[(f64, f64)], at: (f64, f64)) -> (f64, f64) {
     for pair in line.windows(2) {
         let [a, b] = pair else { continue };
         let way = (b.0 - a.0, b.1 - a.1);
-        let this_m = way.0.hypot(way.1);
+        let this_m = hypot(way.0, way.1);
         if this_m <= 0.0 {
             continue;
         }
         let off = (at.0 - a.0, at.1 - a.1);
         let on_m = ((off.0 * way.0 + off.1 * way.1) / this_m).clamp(0.0, this_m);
         let share = on_m / this_m;
-        let away_m = (off.0 - way.0 * share).hypot(off.1 - way.1 * share);
+        let away_m = hypot(off.0 - way.0 * share, off.1 - way.1 * share);
         if away_m < best.0 {
             best = (away_m, before_m + on_m);
         }
@@ -313,7 +319,7 @@ pub fn add_house_numbers(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dy
             add_plate(mesh, door, *number, porch);
         }
     }
-    for (bins, drawn) in letter_boxes(tile) {
+    for (bins, drawn) in letter_boxes(tile, &doors) {
         if let Some(number) = numbers.get(&bins.building) {
             add_letter_box(mesh, &bins, *number, drawn);
         }
@@ -521,7 +527,7 @@ mod tests {
     #[test]
     fn a_letter_box_stands_on_its_post_with_every_side_looking_out() {
         let tile = street();
-        let bins = kerb_bins(&tile)[0];
+        let bins = crate::kerb_bins(&tile)[0];
         for drawn in [0.0, 0.5, 1.0] {
             let mut mesh = BuiltMesh::new(&tile);
             add_letter_box(&mut mesh, &bins, 1437, drawn);

@@ -21,7 +21,7 @@ use ow_character::Mode;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::WornAt;
-use ow_math::{DVec3, SeededRng, wrap_angle};
+use ow_math::{DVec3, SeededRng, hypot, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PlayerInput, StandIn};
@@ -215,7 +215,7 @@ impl Person {
         rules: &StrikeRules,
     ) -> bool {
         let (east, north) = way_to(self.place, foe);
-        let left = east.hypot(north);
+        let left = hypot(east, north);
         self.heading_rad = east.atan2(north);
         let wanted = rules.reach_m * COMES_WITHIN_SHARE;
         let bout = &mut self.fighter.bout;

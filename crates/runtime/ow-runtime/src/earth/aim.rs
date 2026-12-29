@@ -9,7 +9,7 @@
 use crate::ClientPorts;
 use ow_flight::{Shot, hits_person};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, Transform, wrap_angle};
+use ow_math::{DVec3, Transform, hypot, wrap_angle};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
 };
@@ -254,20 +254,20 @@ impl Throw<'_> {
     /// The way to throw that meets `body`, from about the way looked.
     fn way_to(&self, body: &Body, looks_rad: (f64, f64)) -> Option<(f64, f64)> {
         let goal = body.feet + DVec3::Y * (body.high_m * AIMS_AT);
-        let far_m = goal.x.hypot(goal.z);
+        let far_m = hypot(goal.x, goal.z);
         let mut way = looks_rad;
         for _ in 0..TRIES {
             let mut shot = self.shot(way);
             let mut before = shot.position;
             let mut left = (FOLLOWED_S / PIECE_S) as usize;
-            while shot.position.x.hypot(shot.position.z) < far_m {
+            while hypot(shot.position.x, shot.position.z) < far_m {
                 left = left.checked_sub(1)?;
                 before = shot.position;
                 self.step(&mut shot);
             }
             let (a, b) = (
-                before.x.hypot(before.z),
-                shot.position.x.hypot(shot.position.z),
+                hypot(before.x, before.z),
+                hypot(shot.position.x, shot.position.z),
             );
             let share = ((far_m - a) / (b - a).max(1e-6)).clamp(0.0, 1.0);
             let at = before + (shot.position - before) * share;
@@ -290,7 +290,7 @@ impl Throw<'_> {
                 let to = body.feet + DVec3::Y * (body.high_m * AIMS_AT) - hand;
                 let far_m = to.length();
                 let aside_rad = wrap_angle(to.x.atan2(-to.z) - looks_rad.0).abs();
-                let up_rad = (to.y.atan2(to.x.hypot(to.z)) - looks_rad.1).abs();
+                let up_rad = (to.y.atan2(hypot(to.x, to.z)) - looks_rad.1).abs();
                 // Somebody near takes up more of what is seen.
                 let wide_rad = (body.radius_m / far_m.max(0.5)).atan();
                 (far_m < HELPS_WITHIN_M

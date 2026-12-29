@@ -129,6 +129,9 @@ pub struct Train {
     /// Where beside a car someone stands to get on, and is put on getting
     /// off, by the car's own axes, in metres.
     pub door: Vec3,
+    /// The way on foot that townspeople come and go by, from its far end, on
+    /// the landmark, in metres. With none of it, none ride.
+    pub way: Vec<Vec3>,
 }
 
 impl Train {
@@ -521,6 +524,7 @@ pub(crate) mod tests {
             spacing_m: 2.5,
             seats: Vec::new(),
             door: Vec3::ZERO,
+            way: Vec::new(),
         };
         let cars: Vec<Bearing> = train.cars_at(1.0).collect();
         assert_eq!(cars.len(), 3);

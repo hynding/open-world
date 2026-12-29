@@ -6,6 +6,7 @@
 
 use crate::basin::{Maker, Site};
 use crate::{TerrainTile, TerrainTileError};
+use ow_math::hypot;
 use ow_math::polygon::holds_point;
 use ow_wire::{ByteReader, ByteWriter};
 
@@ -60,7 +61,7 @@ impl BoreSection {
     pub fn wide_m(&self, tile: &TerrainTile) -> f64 {
         let site = Site::of(tile.id());
         let [left, right] = [self.left, self.right].map(|at| site.at(at[0], at[1]));
-        (left.0 - right.0).hypot(left.1 - right.1)
+        hypot(left.0 - right.0, left.1 - right.1)
     }
 }
 
@@ -101,7 +102,7 @@ impl Cut {
         let left = site.at(of.left[0], of.left[1]);
         let right = site.at(of.right[0], of.right[1]);
         let across = (left.0 - right.0, left.1 - right.1);
-        let share = THICK_M / across.0.hypot(across.1).max(1e-6);
+        let share = THICK_M / hypot(across.0, across.1).max(1e-6);
         let out = (across.0 * share, across.1 * share);
         Self {
             left,
@@ -187,7 +188,7 @@ impl Bore {
             }
             let (from, to) = (near.middle(), far.middle());
             let along = (to.0 - from.0, to.1 - from.1);
-            let long_m = along.0.hypot(along.1).max(1e-6);
+            let long_m = hypot(along.0, along.1).max(1e-6);
             let mut at_m = LAMPS_M - since_m;
             while at_m < long_m {
                 let share = at_m / long_m;
@@ -409,7 +410,7 @@ fn add_end(maker: &mut Maker<'_>, cut: &Cut, is_first: bool) {
 fn add_face(maker: &mut Maker<'_>, at: &Cut, inward: &Cut, high_m: f64, is_first: bool) {
     let (from, to) = (at.middle(), inward.middle());
     let along = (to.0 - from.0, to.1 - from.1);
-    let share = THICK_M / along.0.hypot(along.1).max(1e-6);
+    let share = THICK_M / hypot(along.0, along.1).max(1e-6);
     let back = |place: At| (place.0 + along.0 * share, place.1 + along.1 * share);
     let top_m = at.top_m(0).max(at.top_m(1));
     let ceiling_m = at.of.floor_m + high_m;

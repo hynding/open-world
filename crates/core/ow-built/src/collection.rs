@@ -4,14 +4,14 @@
 //! cars park, so that the truck that empties them can reach them. Everybody who holds the
 //! same tile finds the same places. Whether they are out is not for this crate to say.
 
-use crate::entrance::house_doors;
+use crate::entrance::{HouseDoor, house_doors};
 use crate::fittings::nearest;
 use crate::lights::Clear;
 use crate::paint::{PARKING_M, laid_over_m};
 use crate::parking::{CLEAR_OF_ENDS_M, EVERY_M, PARKED_CAR_M};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, hypot};
 use std::collections::BTreeSet;
 
 /// The width, the depth and the height of a wheeled bin, in metres.
@@ -56,7 +56,11 @@ struct Stretch {
 /// Where the houses of a tile put their bins out. A tile too coarse to have its doors drawn
 /// has none.
 pub fn kerb_bins(tile: &BuiltTile) -> Vec<KerbBins> {
-    let doors = house_doors(tile);
+    kerb_bins_before(tile, &house_doors(tile))
+}
+
+/// [`kerb_bins`] of a tile whose [`house_doors`] are known, for it takes a while to find those.
+pub fn kerb_bins_before(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<KerbBins> {
     if doors.is_empty() {
         return Vec::new();
     }
@@ -84,7 +88,7 @@ pub fn kerb_bins(tile: &BuiltTile) -> Vec<KerbBins> {
         for pair in road.points.windows(2) {
             let [a, b] = pair else { continue };
             let (from, to) = (local(a.point), local(b.point));
-            let this_m = (to.0 - from.0).hypot(to.1 - from.1);
+            let this_m = hypot(to.0 - from.0, to.1 - from.1);
             if this_m <= 0.0 {
                 continue;
             }
@@ -107,7 +111,7 @@ pub fn kerb_bins(tile: &BuiltTile) -> Vec<KerbBins> {
                 off.1 - stretch.way.1 * along_m,
             );
             let is_right = away.0 * stretch.way.1 - away.1 * stretch.way.0 > 0.0;
-            (stretch.before_m + along_m, is_right, away.0.hypot(away.1))
+            (stretch.before_m + along_m, is_right, hypot(away.0, away.1))
         });
         let Some((along_m, is_right, _)) = beside.min_by(|a, b| a.2.total_cmp(&b.2)) else {
             continue;

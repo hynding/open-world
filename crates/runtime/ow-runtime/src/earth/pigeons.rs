@@ -39,15 +39,35 @@ const STEPS_ASIDE_M: f64 = 0.7;
 /// Mixed into the number of a place, so that it draws lots of its own.
 const SALT: u64 = 0x7069_6765_6f6e;
 
-/// Colours, linear: the back, the breast, the shine of the neck, the head, the bars and
-/// tips of the wings, the beak and the feet.
-const BACK: [f32; 3] = [0.24, 0.26, 0.29];
-const BREAST: [f32; 3] = [0.17, 0.19, 0.23];
-const SHINES: [[f32; 3]; 2] = [[0.05, 0.2, 0.13], [0.2, 0.08, 0.2]];
-const HEAD: [f32; 3] = [0.09, 0.11, 0.15];
-const BARS: [f32; 3] = [0.03, 0.03, 0.035];
-const BEAK: [f32; 3] = [0.12, 0.11, 0.1];
-const FEET: [f32; 3] = [0.45, 0.12, 0.1];
+/// What a bird of this build looks like. The colours are linear.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Coat {
+    pub(super) back: [f32; 3],
+    /// The large feathers of the wing between the bars.
+    pub(super) wing: [f32; 3],
+    pub(super) breast: [f32; 3],
+    /// The shine of the two sides of the neck.
+    pub(super) neck: [[f32; 3]; 2],
+    pub(super) head: [f32; 3],
+    /// The bars and the tips of the wings, and the tail.
+    pub(super) bars: [f32; 3],
+    pub(super) beak: [f32; 3],
+    pub(super) feet: [f32; 3],
+    /// How much longer the beak is than that of a pigeon, in metres at a pigeon's size.
+    pub(super) beak_m: f32,
+}
+
+const PIGEON: Coat = Coat {
+    back: [0.24, 0.26, 0.29],
+    wing: [0.324, 0.351, 0.3915],
+    breast: [0.17, 0.19, 0.23],
+    neck: [[0.05, 0.2, 0.13], [0.2, 0.08, 0.2]],
+    head: [0.09, 0.11, 0.15],
+    bars: [0.03, 0.03, 0.035],
+    beak: [0.12, 0.11, 0.1],
+    feet: [0.45, 0.12, 0.1],
+    beak_m: 0.0,
+};
 /// How much lighter or darker than most each may be, and the share of them that are
 /// nearly white and nearly black.
 const PALE_SHARE: f64 = 0.08;
@@ -151,13 +171,14 @@ fn flock_at(
     })
 }
 
-/// The axes of a bird: where its feet are, ahead, up and to its right.
+/// The axes of a bird: where its feet are, ahead, up and to its right. Shorter ones make a
+/// smaller bird.
 #[derive(Clone, Copy)]
-struct Axes {
-    at: Vec3,
-    ahead: Vec3,
-    up: Vec3,
-    right: Vec3,
+pub(super) struct Axes {
+    pub(super) at: Vec3,
+    pub(super) ahead: Vec3,
+    pub(super) up: Vec3,
+    pub(super) right: Vec3,
 }
 
 impl Axes {
@@ -168,7 +189,7 @@ impl Axes {
 
 fn push_corner(mesh: &mut MeshData, at: Vec3, normal: Vec3, [r, g, b]: [f32; 3]) {
     mesh.positions.push(at.to_array());
-    mesh.normals.push(normal.to_array());
+    mesh.normals.push(normal.normalize_or(Vec3::Y).to_array());
     mesh.colors.push([r, g, b, 1.0]);
 }
 
@@ -184,11 +205,12 @@ fn push_flat(mesh: &mut MeshData, corners: &[(Vec3, [f32; 3])], normal: Vec3) {
     }
 }
 
-/// Adds a pigeon as it is, on its feet at `axes`, of a paint so much lighter or darker.
-fn push_pigeon(
+/// Adds a bird as it is, on its feet at `axes`, in a coat that `paint` makes lighter or darker.
+pub(super) fn push_bird(
     mesh: &mut MeshData,
     axes: &Axes,
     bird: &Pigeon,
+    coat: &Coat,
     paint: impl Fn([f32; 3]) -> [f32; 3],
 ) {
     let (pecks, nods) = (bird.pecks as f32, bird.nods as f32);
@@ -198,8 +220,12 @@ fn push_pigeon(
     let legs_m = 0.075;
     let spine: Vec<(f32, f32, f32)> = ALONG
         .iter()
-        .map(|(ahead, up, thick_m, is_neck)| {
+        .enumerate()
+        .map(|(number, (ahead, up, thick_m, is_neck))| {
             let (mut ahead, mut up) = (*ahead, *up);
+            if number + 1 == ALONG.len() {
+                ahead += coat.beak_m;
+            }
             if *is_neck {
                 ahead += nods * 0.014 + pecks * 0.05;
                 up -= pecks * (up - 0.1) * 1.05;
@@ -236,13 +262,12 @@ fn push_pigeon(
                 across * thick_m * wide,
             );
             let color = match number {
-                0 => BARS,
-                1 | 2 => BACK,
-                3 if over < 0.2 => BREAST,
-                3 => BACK,
-                4 | 5 => SHINES[(number + usize::from(across > 0.0)) % 2],
-                6 => HEAD,
-                _ => BEAK,
+                0 => coat.bars,
+                1..=3 if over < 0.2 => coat.breast,
+                1..=3 => coat.back,
+                4 | 5 => coat.neck[(number + usize::from(across > 0.0)) % 2],
+                6 => coat.head,
+                _ => coat.beak,
             };
             push_corner(mesh, at, out.normalize_or(axes.up), paint(color));
         }
@@ -259,8 +284,8 @@ fn push_pigeon(
         }
     }
     match bird.wings {
-        PigeonWings::Folded => push_folded(mesh, axes, (sin, cos), legs_m, &paint),
-        PigeonWings::Spread(up_rad) => push_spread(mesh, axes, up_rad as f32, &paint),
+        PigeonWings::Folded => push_folded(mesh, axes, (sin, cos), legs_m, (coat, &paint)),
+        PigeonWings::Spread(up_rad) => push_spread(mesh, axes, up_rad as f32, (coat, &paint)),
     }
 }
 
@@ -271,7 +296,7 @@ fn push_folded(
     axes: &Axes,
     (sin, cos): (f32, f32),
     legs_m: f32,
-    paint: &impl Fn([f32; 3]) -> [f32; 3],
+    (coat, paint): (&Coat, &impl Fn([f32; 3]) -> [f32; 3]),
 ) {
     let tipped = |ahead: f32, up: f32, right: f32| {
         let over = up - legs_m;
@@ -281,7 +306,7 @@ fn push_folded(
             right,
         )
     };
-    let light = BACK.map(|channel| channel * 1.35);
+    let (light, bars) = (coat.wing, coat.bars);
     for side in [-1.0_f32, 1.0] {
         let normal = (axes.right * side + axes.up * 0.5).normalize_or(axes.up);
         // From the shoulder back: grey, a bar, grey, a bar, and the dark tips.
@@ -297,11 +322,11 @@ fn push_folded(
         };
         for (from, to, color) in [
             (0.0, 0.42, light),
-            (0.42, 0.49, BARS),
+            (0.42, 0.49, bars),
             (0.49, 0.6, light),
-            (0.6, 0.67, BARS),
+            (0.6, 0.67, bars),
             (0.67, 0.78, light),
-            (0.78, 1.0, BARS),
+            (0.78, 1.0, bars),
         ] {
             let ((a, b), (c, d)) = (at(from), at(to));
             let color = paint(color);
@@ -317,24 +342,24 @@ fn push_folded(
         push_flat(
             mesh,
             &[
-                (hip - across, FEET),
-                (hip + across, FEET),
-                (foot + across + along, FEET),
-                (foot - across + along, FEET),
+                (hip - across, coat.feet),
+                (hip + across, coat.feet),
+                (foot + across + along, coat.feet),
+                (foot - across + along, coat.feet),
             ],
             axes.ahead,
         );
         push_flat(
             mesh,
             &[
-                (foot - axes.ahead * 0.015 + axes.up * 0.003, FEET),
+                (foot - axes.ahead * 0.015 + axes.up * 0.003, coat.feet),
                 (
                     foot + axes.ahead * 0.028 - axes.right * 0.013 + axes.up * 0.003,
-                    FEET,
+                    coat.feet,
                 ),
                 (
                     foot + axes.ahead * 0.028 + axes.right * 0.013 + axes.up * 0.003,
-                    FEET,
+                    coat.feet,
                 ),
             ],
             axes.up,
@@ -347,10 +372,10 @@ fn push_spread(
     mesh: &mut MeshData,
     axes: &Axes,
     up_rad: f32,
-    paint: &impl Fn([f32; 3]) -> [f32; 3],
+    (coat, paint): (&Coat, &impl Fn([f32; 3]) -> [f32; 3]),
 ) {
     let (span_m, deep_m) = WING_M;
-    let light = BACK.map(|channel| channel * 1.35);
+    let (light, bars) = (coat.wing, coat.bars);
     for side in [-1.0_f32, 1.0] {
         // The hand lags behind the arm.
         let elbow = (up_rad.sin() * 0.45 * span_m, up_rad.cos() * 0.45 * span_m);
@@ -378,8 +403,8 @@ fn push_spread(
         push_flat(
             mesh,
             &[
-                (at(back + bar(front), root), paint(BARS)),
-                (at(back + bar(front), elbow), paint(BARS)),
+                (at(back + bar(front), root), paint(bars)),
+                (at(back + bar(front), elbow), paint(bars)),
                 (at(back, elbow), paint(light)),
                 (at(back, root), paint(light)),
             ],
@@ -389,8 +414,8 @@ fn push_spread(
             mesh,
             &[
                 (at(front + 0.02, elbow), paint(light)),
-                (at(front - 0.05, tip), paint(BARS)),
-                (at(back + 0.02, tip), paint(BARS)),
+                (at(front - 0.05, tip), paint(bars)),
+                (at(back + 0.02, tip), paint(bars)),
                 (at(back, elbow), paint(light)),
             ],
             normal(hand_rad),
@@ -520,7 +545,7 @@ impl Pigeons {
                     .fork(u64::from(number))
                     .next_f64();
                 let paint = |color: [f32; 3]| painted(color, own);
-                push_pigeon(&mut mesh, &axes, &bird, paint);
+                push_bird(&mut mesh, &axes, &bird, &PIGEON, paint);
                 count += 1;
             }
         }
@@ -688,7 +713,7 @@ mod tests {
                 right: Vec3::X,
             };
             let mut mesh = MeshData::default();
-            push_pigeon(&mut mesh, &axes, &bird, |color| color);
+            push_bird(&mut mesh, &axes, &bird, &PIGEON, |color| color);
             assert!(mesh.validate().is_ok());
             let of = |axis: usize| {
                 let along = mesh.positions.iter().map(|at| at[axis]);

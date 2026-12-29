@@ -11,6 +11,7 @@ use super::super::traffic::Stop;
 use super::Person;
 use ow_agents::{Crossing, Oncoming};
 use ow_geo::Geodetic;
+use ow_math::hypot;
 use ow_traffic::{Lamp, TrafficRules};
 
 /// How long someone waits to cross before they turn back, in seconds: a
@@ -199,8 +200,8 @@ impl Person {
             let at = crossing.place(0.0);
             let nearest_m = cars
                 .iter()
-                .filter(|car| car.velocity.0.hypot(car.velocity.1) > MOVING_M_S)
-                .map(|car| (car.at.0 - at.0).hypot(car.at.1 - at.1))
+                .filter(|car| hypot(car.velocity.0, car.velocity.1) > MOVING_M_S)
+                .map(|car| hypot(car.at.0 - at.0, car.at.1 - at.1))
                 .fold(f64::INFINITY, f64::min);
             watch.nearest_car_m = watch.nearest_car_m.min(nearest_m);
         }

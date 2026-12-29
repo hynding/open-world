@@ -27,6 +27,7 @@ mod parts;
 mod sail;
 mod sub;
 mod tune;
+mod windsurfer;
 
 pub use bike::{
     BicycleRules, Bike, BikeControls, BikeRules, DockRules, ScooterRules, SkateboardRules,
@@ -46,3 +47,4 @@ pub use parts::{
 pub use sail::{Dinghy, DinghyControls, DinghyRules, boom_rad};
 pub use sub::{Sub, SubControls, SubRules};
 pub use tune::{FLAT, TUNED_PARTS, TuneRules, TuneStages, has_flat_tyres, with_tyres_flat};
+pub use windsurfer::{Windsurfer, WindsurferRules};

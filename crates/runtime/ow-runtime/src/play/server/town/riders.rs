@@ -15,7 +15,7 @@ use crate::play::server::PlayServer;
 use ow_agents::{Composure, Walker};
 use ow_entity::World;
 use ow_geo::{Geodetic, TileId};
-use ow_math::{DVec3, Transform};
+use ow_math::{DVec3, Transform, hypot};
 use ow_port_physics::PhysicsPort;
 use ow_session::Appearance;
 use std::collections::BTreeMap;
@@ -108,7 +108,7 @@ impl Person {
         let local = self.frame.to_local(self.place.to_ecef());
         let goal = self.frame.to_local(to.to_ecef());
         let (east, north) = (goal.x - local.x, local.z - goal.z);
-        let left_m = east.hypot(north);
+        let left_m = hypot(east, north);
         if left_m > 1e-3 {
             let step_m = (self.walker.speed_m_s * dt).min(left_m);
             let share = step_m / left_m;
@@ -130,7 +130,7 @@ impl Person {
         let goal = self.frame.to_local(to.to_ecef());
         let at = self.frame.to_local(self.place.to_ecef());
         let (east, north) = (goal.x - at.x, at.z - goal.z);
-        if east.hypot(north) > THERE_M {
+        if hypot(east, north) > THERE_M {
             self.heading_rad = east.atan2(north);
         }
         self.show(world);
@@ -174,7 +174,7 @@ pub(super) fn nearest_path(
             for pair in stretch.line.windows(2) {
                 let [a, b] = pair else { continue };
                 let way = (b.0 - a.0, b.1 - a.1);
-                let length_m = way.0.hypot(way.1);
+                let length_m = hypot(way.0, way.1);
                 if length_m <= 0.0 {
                     continue;
                 }

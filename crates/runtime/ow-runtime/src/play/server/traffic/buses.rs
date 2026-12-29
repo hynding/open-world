@@ -2,14 +2,13 @@
 //! stand at each stop for a while.
 
 use super::super::{PlayServer, Player};
-use super::junctions::road_marks;
 use super::{CarShape, Lane, Ride, Slot, Traffic, TrafficCar, Way};
 use crate::{PlayerInputs, ServerContext};
-use ow_built::{BuiltTile, FittingKind, fittings};
+use ow_built::GeoPoint;
 use ow_character::{Character, Mode};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_traffic::RoadClass;
@@ -215,18 +214,14 @@ pub(super) fn keep_to_route<'a>(
     }
 }
 
-/// Puts a tile's bus stops on the lanes beside them, and places for buses to
+/// Puts the bus stops of a tile, which stand at `stops`, on the lanes beside them, and places for buses to
 /// appear at on those lanes: one to `stops_per_bus` stops.
-pub(super) fn add_stops(tile: &BuiltTile, lanes: &mut [Lane], stops_per_bus: f64, seed: u64) {
+pub(super) fn add_stops(stops: &[GeoPoint], lanes: &mut [Lane], stops_per_bus: f64, seed: u64) {
     if lanes.iter().all(|lane| !takes_buses(lane.class)) {
         return;
     }
-    let stops = fittings(tile, &road_marks(tile))
-        .into_iter()
-        .filter(|thing| matches!(thing.kind, FittingKind::BusStop | FittingKind::BusShelter));
     for stop in stops {
-        let at = Geodetic::from_degrees(stop.point.latitude_deg, stop.point.longitude_deg, 0.0)
-            .to_ecef();
+        let at = Geodetic::from_degrees(stop.latitude_deg, stop.longitude_deg, 0.0).to_ecef();
         let nearest = lanes
             .iter()
             .enumerate()
@@ -303,7 +298,7 @@ impl Lane {
         for pair in self.line.windows(2) {
             let [a, b] = pair else { continue };
             let way = (b.0 - a.0, b.1 - a.1);
-            let length_m = way.0.hypot(way.1);
+            let length_m = hypot(way.0, way.1);
             if length_m <= 0.0 {
                 continue;
             }

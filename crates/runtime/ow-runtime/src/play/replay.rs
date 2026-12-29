@@ -76,6 +76,14 @@ impl Digest {
         self.f64(place.height_m);
     }
 
+    /// Takes in text: its length and its bytes.
+    pub fn text(&mut self, text: &str) {
+        self.u64(text.len() as u64);
+        for byte in text.bytes() {
+            self.u64(u64::from(byte));
+        }
+    }
+
     /// The digest of everything taken in so far.
     pub fn value(&self) -> u64 {
         self.0

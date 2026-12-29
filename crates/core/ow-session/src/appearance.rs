@@ -293,6 +293,15 @@ pub enum StandIn {
     YardSale,
     /// A coin telescope on its post, which looks towards -Z.
     Telescope,
+    /// A windsurfing board with nobody on it and its sail lying on the water,
+    /// measured as a boat is.
+    WindBoard,
+    /// The same with its sail held up. The client turns the sail to the wind,
+    /// as it does that of a dinghy.
+    WindBoardSailed,
+    /// A person who stands leaning back with both hands on a boom, measured as
+    /// one who stands is.
+    Windsurfing,
     /// A part that has come off a car, and lies by itself. The size, the colour and the
     /// ground drop are the car's; [`Dents::part`] says which part it is, and the origin is in
     /// the middle of that.
@@ -311,7 +320,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 102] = [
+    pub const ALL: [Self; 105] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -408,6 +417,9 @@ impl StandIn {
         Self::IceCreamTruckSelling,
         Self::YardSale,
         Self::Telescope,
+        Self::WindBoard,
+        Self::WindBoardSailed,
+        Self::Windsurfing,
         Self::CarPart,
         Self::BikePart,
         Self::BoatPart,

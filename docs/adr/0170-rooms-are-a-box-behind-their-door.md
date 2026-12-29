@@ -1,6 +1,7 @@
 # 0170: Rooms are a box behind their door
 
-Date: 2026-12-25. Status: accepted. Changes 0159.
+Date: 2026-12-25. Status: accepted. Changes 0159. Changed by
+[0420](0420-houses-have-an-upstairs.md).
 
 ## Context
 

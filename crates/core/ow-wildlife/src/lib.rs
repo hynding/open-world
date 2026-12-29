@@ -8,7 +8,9 @@
 //! machine.
 //!
 //! [`pigeon`] says how the birds of a flock on the pavement walk about and fly up when
-//! somebody comes, and [`squirrel`] how one looks for nuts and runs up its tree. As with [`Small`] animals nothing of them is sent.
+//! somebody comes, and [`squirrel`] how one looks for nuts and runs up its
+//! tree, and [`sanderling`] how waders run after the waves. As with [`Small`] animals nothing
+//! of them is sent.
 //!
 //! A [`Dog`] is a pet: it follows its owner, sits, stays, waits where
 //! it cannot follow and cowers when the ground shakes.
@@ -21,6 +23,7 @@ mod haulout;
 mod herd;
 mod insects;
 mod pigeon;
+mod sanderling;
 mod snake;
 mod species;
 mod squirrel;
@@ -36,6 +39,10 @@ pub use insects::{
 pub use pigeon::{
     FLOCK_SPREADS_M, Pigeon, PigeonWings, flock_flies_s, flock_size, pigeon, pigeon_shy_m,
     pigeons_are_out,
+};
+pub use sanderling::{
+    SANDERLINGS_ROAM_M, sanderling, sanderling_shy_m, sanderlings_along_m, sanderlings_are_out,
+    sanderlings_fly_s, sanderlings_in_flock,
 };
 pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use species::{Habitat, Species, WildlifeRules};

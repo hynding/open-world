@@ -35,6 +35,7 @@ use crate::earth::pigeons::{self, Pigeons};
 use crate::earth::pins::covers;
 use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
+use crate::earth::run_layer::RunLayer;
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
@@ -46,6 +47,7 @@ use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
+use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
@@ -63,10 +65,10 @@ use crate::voyages::SeaRoute;
 use crate::{
     ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings, Spelling,
 };
-use ow_assembly::{BigWheel, WheelRules, WheelState};
+use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
-use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -276,6 +278,8 @@ impl EarthViewerConfig {
 /// [`PlayControls`].
 pub struct EarthViewer {
     play: Option<Play>,
+    /// The player's own runs of a challenge.
+    runs: RunLayer,
     config: EarthViewerConfig,
     camera: FlyCamera,
     /// The units the player reads.
@@ -344,6 +348,7 @@ pub struct EarthViewer {
     flames: FlameLayer,
     small: SmallLife,
     pigeons: Pigeons,
+    waders: Waders,
     squirrels: Squirrels,
     kerb_bins: BinLayer,
     heavens: HeavensLayer,
@@ -651,6 +656,7 @@ impl EarthViewer {
                 photo: None,
                 money_cents: None,
             }),
+            runs: RunLayer::default(),
             menu: None,
             spells: None,
             camera: FlyCamera::new(config.start),
@@ -701,6 +707,7 @@ impl EarthViewer {
             flames: FlameLayer::default(),
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
+            waders: Waders::default(),
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             heavens: HeavensLayer::default(),
@@ -1079,7 +1086,7 @@ impl EarthViewer {
         }
         // While pictures are taken the camera has the controls, and the
         // player stands as they were.
-        let input = if play.photo.is_some() || self.menu.is_some() {
+        let input = if play.photo.is_some() || self.menu.is_some() || self.runs.has_keys() {
             play.controls.let_go();
             play.controls.handle(&[], 0.0)
         } else {
@@ -1575,6 +1582,7 @@ impl EarthViewer {
         let taking = Self::pressed(context.input, Key::P)
             && play.photo.is_none()
             && self.menu.is_none()
+            && !self.runs.has_keys()
             && !play.controls.is_typing()
             && status.panel.is_empty()
             && !self.map_on;
@@ -1616,6 +1624,8 @@ impl EarthViewer {
         }
         if play.hud.map_is_due() {
             let cars = play.cars_on_map(context.snapshot, followed.id);
+            // Whoever watches a run sees where that was.
+            let (place, heading_rad) = self.runs.looked_at().unwrap_or((place, heading_rad));
             let area = play.hud.map_mut().reach(place);
             let roads = self.built.iter().flat_map(|built| built.roads_around(area));
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
@@ -1704,6 +1714,30 @@ impl EarthViewer {
         true
     }
 
+    /// Puts the camera behind whoever is in the run that is watched, if one is.
+    fn watch_run(&mut self, elapsed_s: f64) {
+        let Some((place, _)) = self.runs.looked_at() else {
+            return;
+        };
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let ground_m = |latitude_rad: f64, longitude_rad: f64| {
+            terrain?.ground_under_m(latitude_rad, longitude_rad, place.height_m)
+        };
+        let room = CameraRoom {
+            ground_m: &ground_m,
+            wall_m: &|from, to| built?.wall_between(from, to),
+            elapsed_s,
+            looks_past: false,
+        };
+        if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
+            self.camera.set_pose(CameraPose {
+                position,
+                heading_rad,
+                pitch_rad,
+            });
+        }
+    }
+
     /// Keeps the season that plants and ground are drawn in.
     fn step_season(&mut self, context: &mut ClientContext<'_>) {
         // The server knows the rain there has been; without one it is
@@ -1741,7 +1775,8 @@ impl EarthViewer {
         // Each does so much and no more at a time: where frames are slow, several times.
         for turn in 0..self.pace {
             if turn == 0 || !self.flora.is_settled_on(&land) {
-                self.flora.update(context.ports, eye, &land);
+                self.flora
+                    .update(context.ports, &mut self.inbox, eye, &land);
             }
         }
         if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
@@ -1794,7 +1829,7 @@ impl EarthViewer {
         };
         let day = Outdoors {
             air_c: weather.temperature_c,
-            wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+            wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
             rain_mm_h: weather.rain_mm_h,
             sun_rad,
             day_of_year: self.flora.day_of_year(),
@@ -1844,7 +1879,8 @@ impl EarthViewer {
             self.pigeons.look(eye, seconds, spots, &ground_m);
         }
         let figures = context.snapshot.entities.iter().filter_map(|entity| {
-            let is_near = entity.transform.translation.distance(eye) < pigeons::SEEN_WITHIN_M;
+            let within_m = pigeons::SEEN_WITHIN_M.max(waders::SEEN_WITHIN_M);
+            let is_near = entity.transform.translation.distance(eye) < within_m;
             let is_figure = matches!(entity.appearance, Appearance::Figure { .. });
             (is_figure && is_near).then_some((entity.id, entity.transform.translation))
         });
@@ -1863,10 +1899,17 @@ impl EarthViewer {
         }
         self.squirrels
             .update(context.ports, &day, seconds, &figures);
+        if let Some(terrain) = &self.terrain {
+            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
+            let now = (&day, seconds, self.sea_level_m);
+            self.waders
+                .update(context.ports, eye, now, &figures, &ground_m);
+        }
         self.pigeons.update(context.ports, &day, seconds, figures);
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
+        telemetry.gauge("wildlife.sanderlings", self.waders.count() as f64);
         self.show_kerb_bins(context, eye);
     }
 
@@ -1947,11 +1990,13 @@ impl EarthViewer {
         } else {
             &[]
         };
+        let weather = self.sky.weather();
+        let gusts_m_s = weather.map_or(SEA_BREEZE_GUSTS_M_S, |weather| weather.gust_m_s);
         self.airliners.update(
             context.ports,
             routes,
             eye,
-            (seconds, world_hours.rem_euclid(24.0)),
+            (seconds, world_hours.rem_euclid(24.0), gusts_m_s),
             (sun_rad, trails),
         );
         context
@@ -2007,7 +2052,7 @@ impl EarthViewer {
     fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
         self.sea_seconds += context.elapsed_seconds;
         let (east_m_s, north_m_s) = self.wind_m_s();
-        let wind_m_s = east_m_s.hypot(north_m_s);
+        let wind_m_s = hypot(east_m_s, north_m_s);
         let here = LocalFrame::at(Geodetic::from_ecef(self.camera.eye()));
         let told = context
             .status
@@ -2097,6 +2142,13 @@ impl EarthViewer {
                         self.menu = None;
                         break;
                     }
+                    Pressed::Runs => {
+                        self.menu = None;
+                        if !self.runs.open() {
+                            self.tell("Only a timed challenge has runs to watch".to_owned());
+                        }
+                        break;
+                    }
                     Pressed::Spell(spelling) => {
                         self.menu = None;
                         // The key that chose it is not its first letter.
@@ -2124,6 +2176,13 @@ impl EarthViewer {
             context.spell(spelling);
         }
         was_open
+    }
+
+    /// Tells the player something for a moment.
+    fn tell(&mut self, words: String) {
+        if let Some(play) = &mut self.play {
+            play.notice = (words, NOTICE_FRAMES);
+        }
     }
 
     /// Puts pins in the map and takes them out.
@@ -2246,7 +2305,19 @@ impl ClientModule for EarthViewer {
             .play
             .as_ref()
             .is_some_and(|play| play.controls.is_typing() || play.photo.is_some());
-        let typing = self.step_menu(context, typing) || typing;
+        // Neither do the settings open over a run that is watched.
+        let is_busy = typing || self.runs.is_up();
+        let typing = self.step_menu(context, is_busy) || typing;
+        if self.play.is_some() {
+            let told = self.runs.step(context, typing);
+            if let Some(words) = told {
+                self.tell(words);
+            }
+            if self.runs.is_watching() && self.map_on {
+                self.set_map(false);
+            }
+        }
+        let typing = typing || self.runs.has_keys();
         let list_open = self.play.is_some()
             && context
                 .status
@@ -2295,7 +2366,12 @@ impl ClientModule for EarthViewer {
         } else if self.play.is_some() {
             // Until the server has put the player in the world the camera
             // waits where it started.
+            if let Some(play) = &mut self.play {
+                // Before the first sound is made, so that none is made here.
+                play.sound.make_beside(context.ports, &mut self.inbox);
+            }
             self.advance_play(context);
+            self.watch_run(context.elapsed_seconds);
         } else if self.map_on {
             self.advance_map(context, ground);
         } else {
@@ -2343,7 +2419,9 @@ impl ClientModule for EarthViewer {
             Some(play) => play
                 .photo
                 .as_ref()
-                .map_or(play.controls.is_looking(), Photo::is_looking),
+                .map(Photo::is_looking)
+                .or(self.runs.is_looking())
+                .unwrap_or(play.controls.is_looking()),
             None => self.camera.is_looking(),
         };
         if looking != self.pointer_captured {
@@ -2491,8 +2569,11 @@ impl ClientModule for EarthViewer {
             self.units = context.settings.units;
             let text_scale = context.settings.text_scale(context.viewport);
             // The settings are drawn like any other list, in place of one.
-            let settings = self.menu.as_ref().map(|menu| {
-                let mut lines = menu.lines(context.settings);
+            let list = match &self.menu {
+                Some(menu) => Some(menu.lines(context.settings)),
+                None => self.runs.list(context),
+            };
+            let settings = list.map(|mut lines| {
                 if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
                     line.insert_str(0, "> ");
                 }
@@ -2508,7 +2589,8 @@ impl ClientModule for EarthViewer {
                     panel: lines.clone(),
                     prompt: String::new(),
                     ..status.clone()
-                });
+                })
+                .or_else(|| self.runs.told(context));
             let (mut widgets, mut own) = self.interface(
                 &view,
                 context.viewport,
@@ -2529,6 +2611,7 @@ impl ClientModule for EarthViewer {
             let room_px = [context.viewport.width_px, context.viewport.height_px];
             let [wide_px, high_px] = room_px.map(|side| side as f32 / logical);
             Hud::break_lines(&mut own, (wide_px, high_px));
+            Hud::clear_task(&mut own, wide_px);
             widgets.append(&mut own);
             let mut interface = UiFrame {
                 widgets,
@@ -2581,6 +2664,7 @@ impl ClientModule for EarthViewer {
             .telemetry
             .gauge("sky.rainbow", f64::from(self.rainbow.shows()));
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
+        self.runs.draw(context, eye, elapsed);
         self.wakes.update(
             context.ports,
             (context.snapshot, self.voyages.hulls()),
@@ -2612,7 +2696,7 @@ impl ClientModule for EarthViewer {
                     day: (local_hours / 24.0).floor() as i64,
                     air_c: weather.temperature_c,
                     rain_mm_h: weather.rain_mm_h,
-                    wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+                    wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
                 };
                 let built = self.built.as_ref();
                 let fine_m = |latitude, longitude| {
@@ -2814,15 +2898,25 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, &wheels, by_light_rad);
         let power = context.status.is_none_or(|status| status.power_on);
         self.viewed_seconds += elapsed;
-        self.landmarks.update(
-            context.ports,
-            &Moment {
-                eye,
-                seconds: seconds.unwrap_or(self.viewed_seconds),
-                sun_rad: by_light_rad,
-                powered: power,
-            },
-        );
+        let moment = Moment {
+            eye,
+            seconds: seconds.unwrap_or(self.viewed_seconds),
+            sun_rad: by_light_rad,
+            powered: power,
+        };
+        self.landmarks.show_damage(context.damage);
+        self.landmarks.update(context.ports, &moment);
+        // They are drawn with the next frame, and are to be on their ride then.
+        let next = Moment {
+            seconds: moment.seconds + elapsed,
+            ..moment
+        };
+        let share = context.status.map_or(0.0, |status| {
+            let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+            let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
+            riders_share(local_hours.rem_euclid(24.0))
+        });
+        context.also_show(self.landmarks.riders(&next, share));
         let air = Air {
             wind_m_s: self.wind_m_s(),
             waves_m: context.status.map_or(0.0, |status| status.wave_height_m),
@@ -2836,7 +2930,7 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, self.landmarks.placed(), &poles, &air);
         let flying = self.flags.count() as f64;
         context.ports.telemetry.gauge("flags", flying);
-        let is_hidden = self.menu.is_some();
+        let is_hidden = self.menu.is_some() || self.runs.has_keys();
         if let Some(play) = &mut self.play {
             play.aim
                 .draw(context.ports, eye, is_hidden || play.photo.is_some());
