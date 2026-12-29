@@ -3161,7 +3161,7 @@ impl PlayServer {
                         player.sprinting = false;
                     } else {
                         let report = player.character.step(dt, &intent, &rules, &around);
-                        around.nudge(&mut player.character.position, &nudging, dt);
+                        around.nudge(&mut player.character.position, &nudging, others(), dt);
                         // A hard landing on the ground that is survived
                         // knocks the player down.
                         if let Some(landed_m_s) = report.landed_m_s

@@ -303,6 +303,14 @@ const ACROSS_M_S: f64 = 1.2;
 /// How far a car is turned from the line of the road while it moves
 /// across it, at most, in radians.
 const ACROSS_LEAN_RAD: f64 = 0.3;
+/// How far to each side of their middle people reach, in metres, when a car is
+/// about to move sideways towards them.
+const PERSON_REACH_M: f64 = 0.4;
+/// How far from the side of a car somebody's middle is, at least, for them to be
+/// beside it and not in its way, in metres.
+const SIDE_FROM_M: f64 = 0.2;
+/// How near its side something may be for a car not to move that way, in metres.
+const BESIDE_M: f64 = 0.2;
 /// How far apart the two points are that a car's slope is measured
 /// between, in metres.
 const SLOPE_SPAN_M: f64 = 3.0;
@@ -753,6 +761,57 @@ fn kept_clear_of_m(reach_m: f64, half_wide_m: f64) -> f64 {
     reach_m.max(touches_m + CLEARS_BY_M - IN_THE_WAY_M + NARROW_REACH_M)
 }
 
+/// How far something reaches across and along a car's way, in metres: `half_m` is
+/// half its width and half its length, and it is turned by an angle from the
+/// car's own heading that has this sine and cosine.
+fn turned_by(half_m: (f64, f64), (sine, cosine): (f64, f64)) -> (f64, f64) {
+    let (sine, cosine) = (sine.abs(), cosine.abs());
+    (
+        half_m.0 * cosine + half_m.1 * sine,
+        half_m.0 * sine + half_m.1 * cosine,
+    )
+}
+
+/// Whether somebody `along_m` metres ahead of the middle of a car and `aside_m` to
+/// its right is at its side and not before it. `half_m` is half its width and half
+/// its length, in metres.
+fn is_at_its_side((along_m, aside_m): (f64, f64), half_m: (f64, f64)) -> bool {
+    along_m.abs() < half_m.1 - PERSON_REACH_M && aside_m.abs() > half_m.0 + SIDE_FROM_M
+}
+
+/// What stands or goes right beside a car, so that it cannot move that way.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Beside {
+    left: bool,
+    right: bool,
+}
+
+impl Beside {
+    /// Takes note of something `along_m` metres ahead of the middle of a car
+    /// and `aside_m` to its right. `half_m` is half the width and half the
+    /// length of the car, `its_half_m` how far the thing reaches across the
+    /// car's way and along it, in metres.
+    fn note(&mut self, (along_m, aside_m): (f64, f64), half_m: (f64, f64), its_half_m: (f64, f64)) {
+        if along_m.abs() < half_m.1 + its_half_m.1
+            && aside_m.abs() < half_m.0 + its_half_m.0 + BESIDE_M
+        {
+            self.left |= aside_m < 0.0;
+            self.right |= aside_m >= 0.0;
+        }
+    }
+
+    /// How far a car goes sideways, in metres to the right, that wants to go
+    /// `wanted_m`.
+    fn lets_go_m(self, wanted_m: f64) -> f64 {
+        let is_taken = if wanted_m > 0.0 {
+            self.right
+        } else {
+            self.left
+        };
+        if is_taken { 0.0 } else { wanted_m }
+    }
+}
+
 /// What a driver who may have to go round something sees of the road.
 struct Standing {
     /// The nearest standing thing in the lane: how far off it is, how far
@@ -770,9 +829,22 @@ struct Standing {
     /// How near its line something else may be, to the side, for that side to
     /// count as not clear, in metres.
     clear_m: f64,
+    /// What is right beside the car.
+    beside: Beside,
 }
 
 impl TrafficCar {
+    /// Moves for `dt` seconds across the road towards where it is `wanted_m`
+    /// metres right of the middle of its lane. It waits while somebody or
+    /// something is right beside it on that side.
+    fn move_across(&mut self, wanted_m: f64, beside: Beside, dt: f64) {
+        let left_m = wanted_m - self.aside_m;
+        let step_m = left_m.clamp(-ACROSS_M_S * dt, ACROSS_M_S * dt);
+        self.aside_m += beside.lets_go_m(step_m);
+        let still_m = beside.lets_go_m(wanted_m - self.aside_m);
+        self.lean_rad = still_m.clamp(-1.0, 1.0) * ACROSS_LEAN_RAD;
+    }
+
     /// Pulls out round what stands in the lane, or back in beyond it.
     ///
     /// A driver pulls out round something parked as they come up to it. One
@@ -816,8 +888,7 @@ impl TrafficCar {
             let wanted = seen.round.map_or(keeps_m, |(_, in_lane, reach)| {
                 way_past_m(in_lane, self.round_side, reach)
             });
-            self.aside_m += (wanted - self.aside_m).clamp(-ACROSS_M_S * dt, ACROSS_M_S * dt);
-            self.lean_rad = (wanted - self.aside_m).clamp(-1.0, 1.0) * ACROSS_LEAN_RAD;
+            self.move_across(wanted, seen.beside, dt);
             if seen.round.is_none() && self.aside_m == keeps_m {
                 self.rounding = false;
                 self.held_s = 0.0;
@@ -1814,6 +1885,8 @@ impl Traffic {
                 }
             };
             let mut others_seen: Vec<Seen> = Vec::new();
+            let half_m = car.half_m;
+            let mut beside_it = Beside::default();
             let mut note = |at: DVec3| {
                 let (along, aside) = from_car(at);
                 if along > -half_length && along < ROUND_AHEAD_M {
@@ -1825,6 +1898,12 @@ impl Traffic {
                     continue;
                 }
                 note(placed.at);
+                let turned = (placed.heading_rad - own_heading).sin_cos();
+                beside_it.note(
+                    from_car(placed.at),
+                    half_m,
+                    turned_by(placed.half_m, turned),
+                );
                 // A car going the same way moves off at its own speed;
                 // one that faces this one, or is going nowhere, stands.
                 let along = (placed.heading_rad - car.heading_rad).cos();
@@ -1938,7 +2017,16 @@ impl Traffic {
                     }
                 }
                 let is_someone = heading.is_none() && !*driven && *track == Track::None;
+                let its_half_m = match heading {
+                    Some(heading) => turned_by(of_a_car_m, (heading - own_heading).sin_cos()),
+                    None => (PERSON_REACH_M, PERSON_REACH_M),
+                };
+                beside_it.note(from_car(*at), half_m, its_half_m);
                 if is_someone && turn.is_none() && car.goes_past(from_car(*at).1) {
+                    continue;
+                }
+                if is_someone && is_at_its_side(from_car(*at), half_m) {
+                    // Nothing is run into there by driving on.
                     continue;
                 }
                 // What someone is driving is given the room it always
@@ -2235,6 +2323,7 @@ impl Traffic {
                 } else {
                     ROUND_CLEAR_M
                 },
+                beside: beside_it,
             };
             if let Some(mut turn) = car.turn {
                 // Across a junction or round a corner.
@@ -2292,8 +2381,7 @@ impl Traffic {
             if !car.rounding && car.aside_m != aside_m {
                 // Out to pass something slow, or on the way over from the
                 // other side of the road or from the lane beside this one.
-                car.aside_m += (aside_m - car.aside_m).clamp(-ACROSS_M_S * dt, ACROSS_M_S * dt);
-                car.lean_rad = (aside_m - car.aside_m).clamp(-1.0, 1.0) * ACROSS_LEAN_RAD;
+                car.move_across(aside_m, beside_it, dt);
             }
             let step = car.driver.step(dt, &self.rules, usual, ahead, lane_length);
             if step.at_end || lane.left_m(car.driver.along_m) <= 0.0 {
@@ -2922,6 +3010,29 @@ impl PlayServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bus_does_not_move_sideways_onto_whoever_is_beside_it() {
+        let bus_m = (1.3, 6.0);
+        let person_m = (PERSON_REACH_M, PERSON_REACH_M);
+        let beside = |along_m: f64, aside_m: f64| {
+            let mut beside = Beside::default();
+            beside.note((along_m, aside_m), bus_m, person_m);
+            beside
+        };
+        assert_eq!(beside(-4.0, 1.8).lets_go_m(0.1), 0.0);
+        assert_eq!(beside(-4.0, 1.8).lets_go_m(-0.1), -0.1);
+        assert_eq!(beside(5.0, -1.8).lets_go_m(-0.1), 0.0);
+        // Before it, behind it, and out of reach.
+        for (along_m, aside_m) in [(7.0, 1.0), (-7.0, 1.0), (0.0, 2.5)] {
+            assert_eq!(beside(along_m, aside_m), Beside::default());
+        }
+        assert!(is_at_its_side((4.0, 1.6), bus_m) && !is_at_its_side((4.0, 1.2), bus_m));
+        assert!(!is_at_its_side((6.3, 1.6), bus_m));
+        // A car across the road reaches further.
+        let across_m = turned_by((0.9, 2.2), (1.0, 0.0));
+        assert_eq!(across_m, (2.2, 0.9));
+    }
 
     #[test]
     fn a_car_that_is_out_of_the_way_of_another_does_not_touch_it() {
