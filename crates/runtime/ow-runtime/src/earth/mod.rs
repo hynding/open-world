@@ -11,6 +11,7 @@ mod aim;
 mod airliners;
 mod bathers;
 mod beacons;
+mod bolts;
 mod built;
 mod burials;
 mod camera;
@@ -41,6 +42,7 @@ mod labels;
 mod lamps;
 mod landmarks;
 mod lawn;
+mod low_deck;
 mod maker_layer;
 mod marks;
 mod photo;
@@ -70,6 +72,7 @@ mod voyages;
 mod waders;
 mod wakes;
 mod wheels;
+mod wisps;
 
 /// The name of the state every tileset has: the world as surveyed. Other
 /// states, such as a scenario's aftermath, hold only the layers that differ

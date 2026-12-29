@@ -9,7 +9,7 @@ use super::shade::{CloudShade, Overhead, Shades};
 use super::sky::CLOUD_STOPS_SUN;
 use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng, Transform};
+use ow_math::{DVec3, SeededRng, Transform, smoothstep};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
     RenderPort, TextureData, TextureFormat, TextureHandle,
@@ -20,11 +20,11 @@ use ow_weather::Weather;
 use std::f64::consts::TAU;
 
 /// The height of the layer above the ellipsoid, in metres.
-const HEIGHT_M: f64 = 1_500.0;
+pub(super) const HEIGHT_M: f64 = 1_500.0;
 /// The distance at which the pattern repeats, in metres.
-const REPEAT_M: f64 = 9_000.0;
+pub(super) const REPEAT_M: f64 = 9_000.0;
 /// The pattern's side, in pixels.
-const PIXELS: usize = 384;
+pub(super) const PIXELS: usize = 384;
 /// How many puffs lie along the pattern's side at the coarsest, and how
 /// many times finer detail is added to them.
 const PUFFS: usize = 5;
@@ -59,6 +59,15 @@ const WIND_ALOFT: f64 = 1.8;
 const LONE_CLOUD_STOPS: f64 = 0.65;
 /// How much brighter a cloud in sun is than the haze at the horizon.
 const BRIGHTER: f32 = 1.35;
+/// The colour of clouds that the sun shines on from under them, linear as on screen, how
+/// much of it they take, and between which heights of the sun they do, in radians: from
+/// where it begins and is whole to where it is still whole and has gone.
+const UNDERLIT: [f32; 3] = [1.0, 0.47, 0.26];
+const UNDERLIT_SHOWS: f64 = 0.7;
+const UNDERLIT_RAD: (f64, f64, f64, f64) = (-0.055, -0.012, 0.02, 0.13);
+/// The share of the sky with clouds from which less of the sun gets in under them, and at
+/// which none does.
+const UNDERLIT_COVER: (f64, f64) = (0.7, 0.95);
 /// The height of the eye above which the layer is not drawn, in metres:
 /// from there it would be a small patch on a large globe.
 const SEEN_BELOW_M: f64 = 25_000.0;
@@ -85,7 +94,7 @@ pub struct CloudLayer {
 }
 
 /// Smooth noise that repeats, from 0 to 1, with a value for each pixel.
-fn noise() -> Vec<f32> {
+pub(super) fn noise() -> Vec<f32> {
     let mut sum = vec![0.0_f32; PIXELS * PIXELS];
     let mut weight = 1.0;
     for finer in 0..FINER {
@@ -135,7 +144,7 @@ fn solid_at(value: f32, level: f32) -> f32 {
 }
 
 /// The noise at a point of the pattern, in metres east and south.
-fn noise_at(noise: &[f32], east_m: f64, south_m: f64) -> f32 {
+pub(super) fn noise_at(noise: &[f32], east_m: f64, south_m: f64) -> f32 {
     let side = PIXELS as f64;
     let pixel = |m: f64| (m / REPEAT_M).rem_euclid(1.0) * side - 0.5;
     let (x, y) = (pixel(east_m), pixel(south_m));
@@ -199,12 +208,19 @@ fn disc() -> MeshData {
 /// The colour of cloud in this light, linear, as on screen: grey under a
 /// full cover, near white in sun, and taking on the sun's colour when it
 /// is low.
-fn tint(light: &SkyLight) -> [f32; 3] {
+fn tint(light: &SkyLight, cover: f64) -> [f32; 3] {
     let haze = light.haze_color;
     let level = haze[0].max(haze[1]).max(haze[2]) * BRIGHTER;
+    // A sun near the horizon shines on them from below, for a while after it has set.
+    let sun = light.sun_elevation_rad;
+    let low = smoothstep(UNDERLIT_RAD.0, UNDERLIT_RAD.1, sun)
+        * smoothstep(UNDERLIT_RAD.3, UNDERLIT_RAD.2, sun);
+    let gaps = smoothstep(UNDERLIT_COVER.1, UNDERLIT_COVER.0, cover);
+    let kept = (light.day_kept() * low * gaps * UNDERLIT_SHOWS) as f32;
     std::array::from_fn(|channel| {
         let sunlit = level * (0.6 + 0.4 * light.sun_color[channel]);
-        (sunlit * 0.75 + haze[channel] * 0.25).clamp(0.0, 1.0)
+        let by_day = (sunlit * 0.75 + haze[channel] * 0.25).clamp(0.0, 1.0);
+        by_day + (UNDERLIT[channel] - by_day) * kept
     })
 }
 
@@ -357,7 +373,7 @@ impl CloudLayer {
             Transform::from_translation(frame.to_world(DVec3::new(east, HEIGHT_M - drop_m, south)))
                 .with_rotation(frame.orientation().as_quat());
 
-        let color = tint(light);
+        let color = tint(light, weather.cloud_cover);
         let key = (
             step,
             color.map(|channel| (channel * TINT_STEPS).round() as i32),
@@ -435,6 +451,18 @@ mod tests {
         clouds.update(&mut ports, eye, 0.1, None, &light);
         assert_eq!(ports.render.stats().instances, 0);
         assert!(!clouds.failed);
+    }
+
+    #[test]
+    fn a_sun_that_has_just_set_reddens_loose_cloud_and_not_a_full_cover() {
+        let eye = Geodetic::from_degrees(34.0, -118.5, 30.0).to_ecef();
+        let at = |minute: u32| sky_light(WorldTime::from_utc(2024, 9, 13, 2, minute, 0.0), eye);
+        let red = |color: [f32; 3]| color[0] - color[2];
+        let after = at(6);
+        assert!(after.sun_elevation_rad < 0.0);
+        assert!(red(tint(&after, 0.3)) > red(tint(&after, 1.0)) + 0.2);
+        let noon = sky_light(WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0), eye);
+        assert_eq!(tint(&noon, 0.3), tint(&noon, 1.0));
     }
 
     #[test]

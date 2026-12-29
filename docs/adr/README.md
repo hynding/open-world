@@ -294,3 +294,7 @@ core crate, and any exception to the engineering standards.
 | [0450](0450-challenges-laid-out-in-the-game.md) | A player lays a challenge out by going where it leads, and shares it once they have finished it |
 | [0451](0451-a-players-own-challenge-on-the-server.md) | A player begins a challenge alone on the server, which takes only timed courses and keeps a board of shared ones |
 | [0452](0452-files-to-and-from-players.md) | Files that players pass on go through a port of their own |
+| [0510](0510-weather-differs-from-place-to-place.md) | Weather is worked out for each place, from an outline of the coast and fronts that cross it |
+| [0511](0511-low-cloud-off-the-sea.md) | Low cloud off the sea is a deck with an edge and a top, which hills stand out of |
+| [0512](0512-lightning-is-seen.md) | Lightning is dealt out by time and place, so that it is seen, heard and strikes the same for all |
+| [0513](0513-high-thin-cloud.md) | High thin cloud takes the colours of the sun after it has set on the ground |

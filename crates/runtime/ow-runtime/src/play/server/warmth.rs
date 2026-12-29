@@ -35,12 +35,12 @@ impl PlayServer {
     /// One tick of what the weather and the water do to every player.
     pub(super) fn step_warmth(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.warmth_rules;
-        let weather = self.weather;
-        let rains = weather.rain_mm_h > WETTING_MM_H;
         let physics = context.ports.physics.as_ref();
         let has_roofs = physics.capabilities().collisions;
         let mut said = Vec::new();
         for player in self.players.values_mut() {
+            let weather = player.weather;
+            let rains = weather.rain_mm_h > WETTING_MM_H;
             let (latitude_rad, longitude_rad) =
                 (player.place.latitude_rad, player.place.longitude_rad);
             let around = if player.driving.is_some() {

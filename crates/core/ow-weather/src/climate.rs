@@ -1,5 +1,7 @@
 //! A region's climate: what the weather averages to, month by month.
 
+use crate::Coast;
+
 /// One month's averages.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Month {
@@ -49,6 +51,14 @@ pub struct Climate {
     /// How much warmer an afternoon is for each kilometre inland, up to
     /// [`Climate::INLAND_LIMIT_KM`], in degrees Celsius per kilometre.
     pub inland_warming_c_per_km: f64,
+    /// Where the land ends.
+    pub coast: Coast,
+    /// The compass bearing that changes of the weather come from, in
+    /// radians clockwise from north.
+    pub fronts_from_rad: f64,
+    /// How fast changes of the weather cross the region, in metres per
+    /// second.
+    pub fronts_m_s: f64,
 }
 
 impl Climate {
@@ -95,6 +105,9 @@ impl Climate {
             offshore_from_rad: 40.0_f64.to_radians(),
             storm_from_rad: 170.0_f64.to_radians(),
             inland_warming_c_per_km: 0.5,
+            coast: Coast::southern_california(),
+            fronts_from_rad: 290.0_f64.to_radians(),
+            fronts_m_s: 11.0,
         }
     }
 

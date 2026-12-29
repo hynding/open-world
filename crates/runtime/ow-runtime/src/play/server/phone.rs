@@ -187,10 +187,10 @@ impl PlayServer {
             }
             Page::Weather | Page::Cab if !has_signal => lines.push(NO_SIGNAL.to_owned()),
             Page::Weather => {
-                lines.push(format!("Now: {}", self.weather.kind.words()));
+                lines.push(format!("Now: {}", player.weather.kind.words()));
                 for hours in HOURS_AHEAD {
                     let at = now.plus_seconds(hours * 3_600.0);
-                    let words = self.weather_model.kind(at).words();
+                    let words = self.weather_at(at, player.place).kind.words();
                     let day = if hours < 24.0 {
                         String::new()
                     } else {

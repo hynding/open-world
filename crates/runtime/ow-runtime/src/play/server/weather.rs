@@ -7,11 +7,13 @@
 use super::PlayServer;
 use crate::ServerContext;
 use ow_ecology::Creature;
-use ow_math::DVec3;
+use ow_geo::Geodetic;
+use ow_math::{DVec3, SeededRng};
+use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_rules::rule_struct;
 use ow_sky::WorldTime;
-use ow_weather::{Site, Weather, civil_date};
+use ow_weather::{Weather, civil_date, strikes};
 
 /// The moment a session starts at unless told otherwise: local solar noon
 /// on 21 September 2024 at the Santa Monica coast.
@@ -20,6 +22,14 @@ pub(super) const DEFAULT_START: WorldTime = WorldTime::from_unix_seconds(1_726_9
 const SECONDS_PER_HOUR: f64 = 3_600.0;
 /// The number of seconds in a day.
 const SECONDS_PER_DAY: f64 = 86_400.0;
+
+/// How near lightning strikes for the lines it hits to be the ones that
+/// feed the players' streets, in metres.
+const STRIKES_LINES_WITHIN_M: f64 = 1_500.0;
+/// How long the power is out after that, in seconds.
+const STRUCK_LINES_OUT_S: f64 = 75.0;
+/// Mixed into a stroke's own number to say whether it hits a line.
+const LINES_SALT: u64 = 0x706f_6c65;
 
 rule_struct! {
     /// How the world's clock runs.
@@ -84,7 +94,8 @@ impl PlayServer {
             .local_hour(self.world_time(simulated_seconds))
     }
 
-    /// The weather of this tick where the first player is.
+    /// The weather of this tick on the ground where the first player is, which
+    /// what goes on around all of them goes by.
     pub fn weather(&self) -> Weather {
         self.weather
     }
@@ -115,6 +126,51 @@ impl PlayServer {
         );
     }
 
+    /// The weather of this tick for whoever rides or drives something: a
+    /// player's own, and what there is on the ground for something nobody is
+    /// in.
+    pub(super) fn weather_of(&self, rider: Option<PeerId>) -> Weather {
+        rider
+            .and_then(|peer| self.players.get(&peer))
+            .map_or(self.weather, |player| player.weather)
+    }
+
+    /// The weather at a place at a moment.
+    pub(super) fn weather_at(&self, time: WorldTime, place: Geodetic) -> Weather {
+        let (latitude_rad, longitude_rad) = (place.latitude_rad, place.longitude_rad);
+        let site = self
+            .weather_model
+            .site(latitude_rad, longitude_rad, place.height_m);
+        self.weather_model.at(time, site)
+    }
+
+    /// Has the lightning of this tick put the power out where it strikes a
+    /// line near the first player.
+    fn watch_for_strikes(&mut self, context: &mut ServerContext<'_>) {
+        let share = self.weather_model.rules().strike_cuts_power;
+        let Some(place) = self.players.values().next().map(|player| player.place) else {
+            return;
+        };
+        if self.weather.lightning_per_min <= 0.0 || share <= 0.0 {
+            return;
+        }
+        let now_s = context.clock.simulated_seconds();
+        let struck = strikes(
+            (place.latitude_rad, place.longitude_rad),
+            STRIKES_LINES_WITHIN_M,
+            self.weather.lightning_per_min,
+            (now_s - context.clock.scaled_step_seconds(), now_s),
+        )
+        .into_iter()
+        .any(|strike| SeededRng::new(strike.seed ^ LINES_SALT).chance(share.min(1.0)));
+        if struck && self.power.ask(STRUCK_LINES_OUT_S) {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "play", "lightning struck a power line");
+        }
+    }
+
     /// Reads the weather of this tick and writes each change of its kind
     /// to the log.
     pub(super) fn step_weather(&mut self, context: &mut ServerContext<'_>) {
@@ -122,20 +178,28 @@ impl PlayServer {
         if self.year.advance(&self.weather_model, time) {
             self.tell_season(context);
         }
-        let height_m = self
+        let on_ground = self
             .players
             .values()
             .next()
-            .map_or(0.0, |player| player.place.height_m);
-        self.weather = self.weather_model.at(
-            time,
-            Site {
-                // The coast is not yet known to the server, so every
-                // place has the shore's weather for its height.
-                coast_m: 0.0,
-                height_m,
-            },
-        );
+            .map(|player| {
+                let height_m = player.place.height_m - f64::from(player.above_m.max(0.0));
+                Geodetic::new(
+                    player.place.latitude_rad,
+                    player.place.longitude_rad,
+                    height_m,
+                )
+            })
+            .unwrap_or(self.config.start);
+        self.weather = self.weather_at(time, on_ground);
+        for player in self.players.values_mut() {
+            let place = player.place;
+            let site =
+                self.weather_model
+                    .site(place.latitude_rad, place.longitude_rad, place.height_m);
+            player.weather = self.weather_model.at(time, site);
+        }
+        self.watch_for_strikes(context);
         if self.weather_told == Some(self.weather.kind) {
             return;
         }
@@ -170,7 +234,6 @@ impl PlayServer {
 mod tests {
     use super::*;
     use crate::play::PlayConfig;
-    use ow_geo::Geodetic;
     use ow_rules::RuleSet;
 
     fn server(rules: &str) -> PlayServer {
@@ -207,6 +270,20 @@ mod tests {
         assert!((before.unix_seconds - config.start_time.unix_seconds - 9.0 * 3_600.0).abs() < 1.0);
         let server = PlayServer::new(config);
         assert!((server.hour(0.0) - 3.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_shore_lies_under_low_cloud_while_the_hills_and_the_valley_do_not() {
+        let server = server("weather.fixed 3\n");
+        let time = server.world_time(0.0);
+        let at = |latitude: f64, longitude: f64, height_m: f64| {
+            server.weather_at(time, Geodetic::from_degrees(latitude, longitude, height_m))
+        };
+        let pier = at(34.009, -118.498, 5.0);
+        let ridge = at(34.075, -118.565, 560.0);
+        assert!(pier.cloud_cover > 0.9 && ridge.cloud_cover < 0.2);
+        assert!(ridge.temperature_c > pier.temperature_c);
+        assert!(at(34.26, -118.45, 300.0).cloud_cover < 0.3);
     }
 
     #[test]

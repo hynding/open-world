@@ -5,17 +5,17 @@ use ow_assembly::WheelState;
 use ow_ecology::Growth;
 use ow_math::Vec3;
 use ow_terrain::Ground;
-use ow_weather::{Weather, WeatherKind};
+use ow_weather::{LowCloud, Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// Which of a weather's numbers are 0 on most days: the rain, how wet the
-/// ground is and the lightning.
-const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
+/// ground is, the lightning and the low cloud off the sea.
+const MOSTLY_ZERO_IN_WEATHER: [usize; 6] = [1, 8, 9, 11, 12, 13];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 72;
+pub const PLAY_FORMAT_VERSION: u32 = 74;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -557,7 +557,7 @@ pub struct HeldLine {
 }
 
 /// A weather's numbers in the order they travel in.
-fn weather_numbers(weather: &Weather) -> [f64; 11] {
+fn weather_numbers(weather: &Weather) -> [f64; 14] {
     [
         weather.cloud_cover,
         weather.rain_mm_h,
@@ -570,6 +570,9 @@ fn weather_numbers(weather: &Weather) -> [f64; 11] {
         weather.wetness,
         weather.lightning_per_min,
         weather.sea_c,
+        weather.low_cloud.reach_m,
+        weather.low_cloud.base_m,
+        weather.low_cloud.top_m,
     ]
 }
 
@@ -786,7 +789,7 @@ impl PlayerStatus {
         };
         let code = r.u8()?;
         let kind = WeatherKind::from_number(code).ok_or(WireError::UnknownTag(code))?;
-        let mut numbers = [0.0; 11];
+        let mut numbers = [0.0; 14];
         for (index, number) in numbers.iter_mut().enumerate() {
             *number = f64::from(if MOSTLY_ZERO_IN_WEATHER.contains(&index) {
                 r.short_f32()?
@@ -806,6 +809,9 @@ impl PlayerStatus {
             wetness,
             lightning_per_min,
             sea_c,
+            reach_m,
+            base_m,
+            top_m,
         ] = numbers;
         status.weather = Weather {
             kind,
@@ -820,6 +826,11 @@ impl PlayerStatus {
             wetness,
             lightning_per_min,
             sea_c,
+            low_cloud: LowCloud {
+                reach_m,
+                base_m,
+                top_m,
+            },
         };
         status.input_sequence = small(r.varint()?);
         let wheels = r.varint()?;
@@ -1053,6 +1064,11 @@ mod tests {
                 wetness: 1.0,
                 lightning_per_min: 0.0,
                 sea_c: 15.5,
+                low_cloud: LowCloud {
+                    reach_m: -2_500.0,
+                    base_m: 150.0,
+                    top_m: 325.5,
+                },
             },
         };
         let bytes = status.encode();
