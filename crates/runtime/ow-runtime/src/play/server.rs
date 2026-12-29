@@ -178,6 +178,8 @@ const JOINING_ROW: usize = 4;
 const JOINING_ABREAST_M: f64 = 1.5;
 /// The gap between rows of players at the start, in metres.
 const JOINING_ROWS_APART_M: f64 = 1.6;
+/// How near somebody may be to where a player who joins is put, in metres.
+const JOINING_CLEAR_M: f64 = 1.0;
 /// How far ahead and to the right of the player the car is parked, in metres.
 const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
 /// How far from the walls of buildings its middle is, in metres.
@@ -1643,6 +1645,21 @@ impl PlayServer {
         (row * JOINING_ROWS_APART_M, column * JOINING_ABREAST_M)
     }
 
+    /// The same for one who joins when others stand at `taken`, given in the same way: they may
+    /// have walked or been knocked to where the next would stand.
+    fn free_joining_spot(taken: &[(f64, f64)]) -> (f64, f64) {
+        let first = Self::joining_spot(taken.len());
+        // One player is near two spots at most, so of these one is free.
+        (taken.len()..=taken.len() * 3)
+            .map(Self::joining_spot)
+            .find(|spot| {
+                taken
+                    .iter()
+                    .all(|at| (at.0 - spot.0).hypot(at.1 - spot.1) >= JOINING_CLEAR_M)
+            })
+            .unwrap_or(first)
+    }
+
     fn join(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
         // Later players start in rows behind the first.
         let frame = LocalFrame::at(Geodetic::new(
@@ -1652,7 +1669,19 @@ impl PlayServer {
         ));
         let ahead = ow_character::heading_vector(self.config.heading_rad);
         let right = DVec3::new(-ahead.z, 0.0, ahead.x);
-        let (back_m, right_m) = Self::joining_spot(self.players.len());
+        let taken: Vec<(f64, f64)> = self
+            .players
+            .values()
+            .map(|player| {
+                let at = frame.to_local(player.place.to_ecef());
+                let (east, south) = (at.x, at.z);
+                (
+                    -(east * ahead.x + south * ahead.z),
+                    east * right.x + south * right.z,
+                )
+            })
+            .collect();
+        let (back_m, right_m) = Self::free_joining_spot(&taken);
         let mut place = Geodetic::from_ecef(frame.to_world(right * right_m - ahead * back_m));
         place.height_m = 0.0;
         let mut character =
@@ -3689,6 +3718,23 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn whoever_joins_is_not_put_on_somebody_who_has_moved() {
+        let mut stood: Vec<(f64, f64)> = (0..6).map(PlayServer::joining_spot).collect();
+        let next = PlayServer::joining_spot(6);
+        assert_eq!(PlayServer::free_joining_spot(&stood), next);
+        // The last of them was knocked to where the next would stand, and another walked to
+        // the place after it.
+        stood[5] = (next.0 + 0.3, next.1 - 0.4);
+        stood[2] = PlayServer::joining_spot(7);
+        let free = PlayServer::free_joining_spot(&stood);
+        assert_eq!(free, PlayServer::joining_spot(8));
+        let all: Vec<(f64, f64)> = (20..40).map(PlayServer::joining_spot).collect();
+        let free = PlayServer::free_joining_spot(&all);
+        assert!(all.iter().all(|at| *at != free));
+    }
+
     #[test]
     fn free_play_has_no_steps_and_no_waves_until_the_weather_raises_them() {
         let config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);
