@@ -359,7 +359,7 @@ name Beach towel
 mass 0.5
 price 22.00
 effect none
-sold-by clothing general sport
+sold-by clothing general sport yard-sale
 
 item parcel
 name Parcel
@@ -373,14 +373,14 @@ name Coil of rope
 mass 2.5
 price 35.00
 effect none
-sold-by hardware sport
+sold-by hardware sport yard-sale
 
 item snorkel-set
 name Mask and snorkel
 mass 0.7
 price 45.00
 effect air 30
-sold-by sport
+sold-by sport yard-sale
 
 item scuba-set
 name Scuba set
@@ -429,14 +429,14 @@ name Fishing rod
 mass 0.9
 price 45.00
 effect gear rod
-sold-by sport general hardware
+sold-by sport general hardware yard-sale
 
 item surfboard
 name Surfboard
 mass 3.2
 price 320.00
 effect gear board
-sold-by sport
+sold-by sport yard-sale
 
 item sun-hat
 name Sun hat
@@ -444,7 +444,7 @@ mass 0.1
 price 18.00
 look box 0.34 0.1 0.34 0.75 0.6 0.3
 worn head 0
-sold-by clothing general
+sold-by clothing general yard-sale
 
 item torch
 name Torch
@@ -454,7 +454,7 @@ effect light 40
 look box 0.05 0.05 0.22 0.08 0.08 0.09
 held
 swing 1.1 0.05 1
-sold-by hardware general
+sold-by hardware general yard-sale
 
 item bat
 name Wooden bat
@@ -463,7 +463,7 @@ price 38.00
 look box 0.06 0.06 0.8 0.6 0.4 0.2
 held
 swing 1.8 0.6 1.7
-sold-by sport general
+sold-by sport general yard-sale
 
 item crowbar
 name Crowbar
@@ -481,7 +481,7 @@ price 14.00
 look box 0.06 0.06 1.3 0.55 0.42 0.12
 held
 swing 0.8 0.9 1.5
-sold-by hardware grocery general
+sold-by hardware grocery general yard-sale
 
 item spade
 name Spade
@@ -491,7 +491,7 @@ effect dig
 look spade 0.18 0.06 1 0.42 0.43 0.45
 held
 swing 1.7 0.7 2.2
-sold-by hardware general
+sold-by hardware general yard-sale
 
 item cycle-helmet
 name Cycle helmet
@@ -499,7 +499,7 @@ mass 0.35
 price 55.00
 look round 0.26 0.18 0.3 0.8 0.8 0.82
 worn head 0.6
-sold-by sport
+sold-by sport yard-sale
 
 item padded-jacket
 name Padded jacket
@@ -507,7 +507,7 @@ mass 1.6
 price 140.00
 look box 0.5 0.6 0.3 0.09 0.1 0.12
 worn body 0.45
-sold-by clothing sport
+sold-by clothing sport yard-sale
 
 item red-shirt
 name Red shirt
@@ -515,7 +515,7 @@ mass 0.2
 price 24.00
 look box 0.4 0.5 0.1 0.6 0.05 0.05
 worn body 0
-sold-by clothing
+sold-by clothing yard-sale
 
 item yellow-raincoat
 name Yellow raincoat
@@ -523,7 +523,7 @@ mass 0.7
 price 65.00
 look box 0.4 0.6 0.15 0.85 0.6 0.04
 worn body 0.1
-sold-by clothing
+sold-by clothing yard-sale
 
 item knee-pads
 name Knee pads
@@ -531,7 +531,7 @@ mass 0.5
 price 32.00
 look box 0.4 0.14 0.24 0.05 0.05 0.06
 worn legs 0.5
-sold-by sport hardware
+sold-by sport hardware yard-sale
 
 item tennis-ball
 name Tennis ball
@@ -541,7 +541,7 @@ look round 0.067 0.067 0.067 0.6 0.8 0.08
 held
 flies 0.0335 0.55 0.6
 strikes smart 0.15
-sold-by sport general
+sold-by sport general yard-sale
 
 item rubber-balls
 name Rubber balls
@@ -605,7 +605,7 @@ mass 2.6
 price 78.00
 look box 0.21 0.11 0.8 0.75 0.2 0.12
 effect skateboard
-sold-by sport
+sold-by sport yard-sale
 
 item cutters
 name Bolt cutters

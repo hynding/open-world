@@ -63,6 +63,7 @@ mod voice_relay;
 mod voyages;
 mod wild;
 mod works_mesh;
+mod yard_sale_mesh;
 
 pub use airliners::{AirRoute, AirSort};
 pub use client::{Client, ClientContext, ClientModule, SessionNews};

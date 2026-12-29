@@ -48,7 +48,7 @@ impl Home {
 }
 
 /// The number of a house, by where its door is.
-fn number_of(door: GeoPoint) -> u64 {
+pub(super) fn number_of(door: GeoPoint) -> u64 {
     let (north, east) = (door.latitude_deg * 1e6, door.longitude_deg * 1e6);
     ((north.round() as i64 as u64) << 32) ^ (east.round() as i64 as u64 & 0xffff_ffff)
 }

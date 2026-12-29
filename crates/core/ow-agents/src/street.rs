@@ -75,6 +75,22 @@ rule_struct! {
         /// They come while at least this share of those who would be out are
         /// not kept in by the weather, from 0 to 1.
         truck_weather: 0.5,
+        /// 1 has people sell what they no longer want on the grass before their houses; 0 has
+        /// nobody.
+        yard_sales: 1.0,
+        /// The share of the houses with a good place for it that have one on a day for it, from
+        /// 0 to 1.
+        yard_sale_share: 0.35,
+        /// How many days a week there are any: Saturday first, then Sunday, Friday, Thursday,
+        /// Wednesday, Tuesday and Monday.
+        yard_sale_days_a_week: 2.0,
+        /// The hour of the day from which the tables are out.
+        yard_sale_from_hour: 8.0,
+        /// The hour of the day at which they are taken in.
+        yard_sale_until_hour: 14.0,
+        /// There are some while at least this share of those who would be out are not kept in by
+        /// the weather, from 0 to 1.
+        yard_sale_weather: 0.7,
         /// 1 has concerts held in the streets that have markets; 0 has none.
         concerts: 1.0,
         /// How many days a week they are held: Thursday first, then Friday,
@@ -151,6 +167,10 @@ const OUT_SALT: u64 = 0x6f75_7421;
 /// How early each day of the week becomes a market day as there are more of
 /// them, from Thursday on.
 const MARKET_DAYS: [f64; 7] = [4.0, 3.0, 0.0, 2.0, 6.0, 5.0, 1.0];
+/// The same for the days of yard sales.
+const YARD_SALE_DAYS: [f64; 7] = [3.0, 2.0, 0.0, 1.0, 6.0, 5.0, 4.0];
+/// Mixed into the number of a house for the days it has a yard sale.
+const YARD_SALE_SALT: u64 = 0x7961_7264;
 /// The same for the days of concerts.
 const CONCERT_DAYS: [f64; 7] = [0.0, 1.0, 2.0, 3.0, 6.0, 5.0, 4.0];
 /// The same for the days films are shot.
@@ -215,6 +235,24 @@ impl StreetRules {
             && ((self.truck_lunch_from_hour..self.truck_lunch_until_hour).contains(&hour)
                 || (self.truck_evening_from_hour..self.truck_evening_until_hour).contains(&hour))
             && outdoor_share >= self.truck_weather
+    }
+
+    /// On which day it is that there are yard sales at a moment of local time, given as in
+    /// [`Self::turn`], counted from the same day always. `None` when there are none.
+    pub fn yard_sales_on(&self, local_hours: f64, outdoor_share: f64) -> Option<u64> {
+        let are_on = self.yard_sales >= 0.5
+            && is_one_of_the_days(local_hours, &YARD_SALE_DAYS, self.yard_sale_days_a_week)
+            && (self.yard_sale_from_hour..self.yard_sale_until_hour)
+                .contains(&local_hours.rem_euclid(24.0))
+            && outdoor_share >= self.yard_sale_weather;
+        are_on.then_some((local_hours / 24.0).floor().max(0.0) as u64)
+    }
+
+    /// Whether the house of a number has a yard sale on a day there are some, and if so the
+    /// number of what is sold at it.
+    pub fn has_yard_sale(&self, house: u64, day: u64) -> Option<u64> {
+        let mut rng = SeededRng::new(house ^ YARD_SALE_SALT).fork(day);
+        (rng.next_f64() < self.yard_sale_share).then(|| rng.next_u64())
     }
 
     /// Whether concerts are held at a moment of local time, given as in
@@ -313,6 +351,28 @@ mod tests {
             .filter(|house| rules.comes_out(*house, 7))
             .count();
         assert!((share(out) - rules.ice_cream_homes_share).abs() < 0.05);
+    }
+
+    #[test]
+    fn yard_sales_are_on_the_mornings_of_a_weekend_and_not_always_at_the_same_houses() {
+        let rules = StreetRules::default();
+        // The first day of 1970 was a Thursday, so the third was a Saturday.
+        let day = |number: f64, hour: f64| rules.yard_sales_on(number * 24.0 + hour, 1.0);
+        assert_eq!(day(2.0, 10.0), Some(2));
+        assert_eq!(day(3.0, 10.0), Some(3));
+        for number in [0.0, 1.0, 4.0, 5.0, 6.0] {
+            assert_eq!(day(number, 10.0), None, "{number}");
+        }
+        assert_eq!(day(2.0, 15.0), None, "in the afternoon");
+        assert_eq!(rules.yard_sales_on(58.0, 0.4), None, "in the rain");
+        let on = |day: u64| -> Vec<u64> {
+            (0..2_000)
+                .filter(|house| rules.has_yard_sale(*house, day).is_some())
+                .collect()
+        };
+        let share = on(2).len() as f64 / 2_000.0;
+        assert!((share - rules.yard_sale_share).abs() < 0.05, "{share}");
+        assert_ne!(on(2), on(3));
     }
 
     #[test]

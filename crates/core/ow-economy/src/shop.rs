@@ -24,11 +24,13 @@ pub enum ShopKind {
     Fuel,
     /// Anything else that sells things.
     General,
+    /// Tables on the grass before a house, with what its people no longer want.
+    YardSale,
 }
 
 impl ShopKind {
     /// Every kind of shop.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Food,
         Self::Cafe,
         Self::Grocery,
@@ -37,6 +39,7 @@ impl ShopKind {
         Self::Hardware,
         Self::Fuel,
         Self::General,
+        Self::YardSale,
     ];
 
     /// The word for this kind in an item's `sold-by` line.
@@ -50,6 +53,7 @@ impl ShopKind {
             Self::Hardware => "hardware",
             Self::Fuel => "fuel",
             Self::General => "general",
+            Self::YardSale => "yard-sale",
         }
     }
 
@@ -64,6 +68,7 @@ impl ShopKind {
             Self::Hardware => "hardware shop",
             Self::Fuel => "fuel station",
             Self::General => "general store",
+            Self::YardSale => "yard sale",
         }
     }
 
@@ -157,6 +162,8 @@ impl ShopKind {
             Self::Fuel => (0.0, 24.0),
             Self::Clothing | Self::Sport | Self::General => (10.0, 20.0),
             Self::Hardware => (8.0, 18.0),
+            // It is only there while it sells.
+            Self::YardSale => (0.0, 24.0),
         }
     }
 
@@ -176,10 +183,27 @@ const SECOND_WORDS: [&str; 16] = [
     "Compass", "Heron", "Pebble", "Marigold", "Kite", "Juniper",
 ];
 
+/// What is written on the sign of a yard sale.
+const YARD_SALE_NAMES: [&str; 6] = [
+    "Front Lawn Finds",
+    "Attic and Garage",
+    "Odds and Ends",
+    "Nearly New",
+    "Moving Out",
+    "Everything Must Go",
+];
+/// How many things a yard sale has at least and at most.
+const YARD_SALE_THINGS: (usize, usize) = (5, 9);
+/// What they are sold for there, as a share of what they cost new.
+const SECOND_HAND: (f64, f64) = (0.2, 0.5);
+
 /// An invented name for a shop of this kind. The same seed always gives
 /// the same name.
 pub fn shop_name(kind: ShopKind, seed: u64) -> String {
     let mut rng = SeededRng::new(seed);
+    if kind == ShopKind::YardSale {
+        return YARD_SALE_NAMES[rng.index(YARD_SALE_NAMES.len())].to_owned();
+    }
     let first = FIRST_WORDS[rng.index(FIRST_WORDS.len())];
     let second = SECOND_WORDS[rng.index(SECOND_WORDS.len())];
     let endings: &[&str] = match kind {
@@ -190,7 +214,7 @@ pub fn shop_name(kind: ShopKind, seed: u64) -> String {
         ShopKind::Sport => &["Surf and Sport", "Outdoors", "Board Shop"],
         ShopKind::Hardware => &["Hardware", "Tool and Supply", "Mercantile"],
         ShopKind::Fuel => &["Fuel", "Gas and Go", "Service Station"],
-        ShopKind::General => &["General Store", "Trading Post", "Goods"],
+        ShopKind::YardSale | ShopKind::General => &["General Store", "Trading Post", "Goods"],
     };
     let ending = endings[rng.index(endings.len())];
     format!("{first} {second} {ending}")
@@ -357,6 +381,44 @@ impl Shop {
         }
     }
 
+    /// A yard sale: a few things from the catalogue, one of each, for far less than they cost
+    /// new. The same seed always gives the same one.
+    pub fn yard_sale(seed: u64, catalogue: &Catalogue, rules: &EconomyRules) -> Self {
+        let kind = ShopKind::YardSale;
+        let mut rng = SeededRng::new(seed).fork(2);
+        let mut things: Vec<_> = catalogue
+            .sold_by(kind.word())
+            .map(|item| (rng.next_u64(), item))
+            .collect();
+        things.sort_by_key(|(drawn, _)| *drawn);
+        let (least, most) = YARD_SALE_THINGS;
+        things.truncate(least + rng.index(most - least + 1));
+        things.sort_by(|a, b| a.1.id.cmp(&b.1.id));
+        let stock = things
+            .into_iter()
+            .map(|(_, item)| {
+                let share = rng.range(SECOND_HAND.0, SECOND_HAND.1) * rules.markup.max(0.0);
+                // Nobody there has small change: whole dollars.
+                let dollars = (item.price_cents as f64 / 100.0 * share).round().max(1.0);
+                let usual_cents = dollars as i64 * 100;
+                Stock {
+                    item: item.id.clone(),
+                    price_cents: usual_cents,
+                    usual_cents,
+                    wanted: 0.0,
+                    on_its_way: 0.0,
+                    pack: 1,
+                    count: 1,
+                }
+            })
+            .collect();
+        Self {
+            kind,
+            name: shop_name(kind, seed),
+            stock,
+        }
+    }
+
     /// True when the shop is open at this hour of the local day.
     pub fn is_open(&self, hour: f64, rules: &EconomyRules) -> bool {
         rules.keep_hours < 0.5 || self.kind.is_open(hour)
@@ -411,7 +473,9 @@ impl Shop {
             if stock.wanted != 0.0 {
                 stock.moves(stock.wanted * (left - 1.0), rules);
             }
-            if stock.count >= full || rules.restock_minutes <= 0.0 {
+            // What is sold at a yard sale is gone.
+            let refills = self.kind != ShopKind::YardSale && rules.restock_minutes > 0.0;
+            if stock.count >= full || !refills {
                 stock.on_its_way = 0.0;
                 continue;
             }
@@ -502,6 +566,32 @@ mod tests {
             let ratio = stock.price_cents as f64 / usual;
             assert!((0.89..1.11).contains(&ratio), "{stock:?}");
         }
+    }
+
+    #[test]
+    fn a_yard_sale_has_one_each_of_a_few_things_for_little_and_no_more_come() {
+        let (catalogue, rules) = (Catalogue::built_in(), EconomyRules::default());
+        let mut names = std::collections::BTreeSet::new();
+        for seed in 0..60 {
+            let mut sale = Shop::yard_sale(seed, &catalogue, &rules);
+            assert_eq!(sale, Shop::yard_sale(seed, &catalogue, &rules));
+            let (least, most) = YARD_SALE_THINGS;
+            assert!((least..=most).contains(&sale.stock.len()), "{sale:?}");
+            for stock in &sale.stock {
+                let new_cents = catalogue.get(&stock.item).unwrap().price_cents;
+                assert!(stock.count == 1 && stock.price_cents % 100 == 0);
+                assert!(
+                    stock.price_cents <= (new_cents / 2 + 50).max(100),
+                    "{stock:?}"
+                );
+                names.insert(stock.item.clone());
+            }
+            let mut bag = Inventory::new(1_000_000, 200.0);
+            sale.sell_to(0, &mut bag, &catalogue, &rules).unwrap();
+            sale.pass(100_000.0, &rules);
+            assert_eq!(sale.stock[0].count, 0, "another one has come");
+        }
+        assert!(names.len() > 12, "{names:?}");
     }
 
     #[test]

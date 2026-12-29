@@ -247,6 +247,8 @@ pub struct StreetWatch {
     pub stalls: usize,
     /// How many food trucks are there now.
     pub trucks: usize,
+    /// How many yard sales are held now.
+    pub yard_sales: usize,
     /// How many stand before a stall or a truck now.
     pub browsing: usize,
     /// How many times someone from the street has stopped at a stall.
@@ -287,6 +289,8 @@ pub(super) struct Turn {
     pub(super) has_market: bool,
     /// Whether food trucks are where they stop.
     pub(super) has_trucks: bool,
+    /// The day it is, if there are yard sales.
+    pub(super) yard_sales: Option<u64>,
     /// Whether concerts are.
     pub(super) has_concert: bool,
     /// Whether films are shot.
@@ -534,6 +538,7 @@ impl Town {
         };
         self.street_watch.stalls = out(Premises::Stall);
         self.street_watch.trucks = out(Premises::Truck);
+        self.street_watch.yard_sales = out(Premises::Lawn);
         stages.extend(self.concerts_on());
         stages.extend(self.sights.iter().copied());
         let playing = self.people.iter().filter(|person| person.plays());
@@ -824,6 +829,7 @@ impl PlayServer {
             plays,
             has_market: self.town.street.market_is_held(local_hours, outdoors),
             has_trucks: self.town.street.trucks_are_out(local_hours, outdoors),
+            yard_sales: self.town.street.yard_sales_on(local_hours, outdoors),
             has_concert: self.town.street.concert_is_held(local_hours, outdoors),
             has_film: self.town.street.film_is_shot(local_hours, outdoors),
             has_race: self.town.running.race_is_held(local_hours, outdoors),

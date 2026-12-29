@@ -28,6 +28,7 @@ mod shelves;
 mod sitters;
 mod trucks;
 mod work;
+mod yard_sales;
 
 pub(super) use aim::{Arrival, Target};
 pub(super) use brawl::Fighter;
@@ -80,6 +81,7 @@ use riders::{AtStop, Rider};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use trucks::CLEAR_OF_CARS_M;
 use trucks::FoodTruck;
+use yard_sales::YardSale;
 
 /// How near a player must be to a shopkeeper to be served, in metres.
 const KEEPER_REACH_M: f64 = 3.0;
@@ -232,6 +234,8 @@ enum Premises {
     Stall,
     /// A food truck.
     Truck,
+    /// The grass before a house.
+    Lawn,
 }
 
 impl ShopUnit {
@@ -453,6 +457,11 @@ pub(super) struct Town {
     /// How many times the streets were looked over since each tile that is still to
     /// be looked over for it arrived.
     looks_for_trucks: BTreeMap<TileId, u32>,
+    /// The houses that could have a yard sale, and the tiles that were looked over for them.
+    yard_sales: Vec<YardSale>,
+    looked_for_yard_sales: BTreeSet<TileId>,
+    /// How many times the streets were looked over since each of the others arrived.
+    looks_for_yard_sales: BTreeMap<TileId, u32>,
     /// The stages that can be put up.
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
@@ -641,6 +650,9 @@ impl Town {
             trucks: Vec::new(),
             looked_for_trucks: BTreeSet::new(),
             looks_for_trucks: BTreeMap::new(),
+            yard_sales: Vec::new(),
+            looked_for_yard_sales: BTreeSet::new(),
+            looks_for_yard_sales: BTreeMap::new(),
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
             wet: Vec::new(),
@@ -1053,6 +1065,11 @@ impl Town {
                 truck.clear(physics);
             }
         }
+        for sale in &mut self.yard_sales {
+            if gone.contains(&sale.tile) {
+                sale.clear(physics);
+            }
+        }
         for concert in &mut self.concerts {
             if gone.contains(&concert.tile) {
                 concert.clear(physics, world);
@@ -1121,6 +1138,12 @@ impl Town {
         self.looks_for_trucks.retain(|tile, _| here.contains(tile));
         let known = self.trucks.iter().map(|truck| truck.tile);
         self.looked_for_trucks.extend(known);
+        self.looked_for_yard_sales
+            .retain(|tile| here.contains(tile));
+        self.looks_for_yard_sales
+            .retain(|tile, _| here.contains(tile));
+        let known = self.yard_sales.iter().map(|sale| sale.tile);
+        self.looked_for_yard_sales.extend(known);
         self.since_populated = POPULATE_EVERY_TICKS;
         self.settled = here;
         true
@@ -1599,6 +1622,26 @@ impl PlayServer {
                     "play",
                     &format!(
                         "a food truck sells at {:.5}, {:.5}",
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
+            if turn.yard_sales.is_some() {
+                self.town.look_for_yard_sales(&self.ceded, &self.ground);
+            }
+            let sale = self.town.set_yard_sales_out(
+                turn.yard_sales,
+                &players,
+                context.ports.physics.as_mut(),
+                context.world,
+            );
+            if let Some(at) = sale {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a yard sale is held at {:.6}, {:.6}",
                         at.latitude_deg(),
                         at.longitude_deg()
                     ),

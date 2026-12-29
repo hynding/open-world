@@ -67,7 +67,7 @@ const STALLS_SALT: u64 = 0x6d61_726b_6574;
 /// Less than a radian of latitude is anywhere, in metres.
 const LEAST_M_PER_RAD: f64 = 6_300_000.0;
 /// A place for a stall, and the compass direction its keeper faces.
-type Pitch = (Geodetic, f64);
+pub(super) type Pitch = (Geodetic, f64);
 
 /// A market that can be held.
 pub(super) struct Market {

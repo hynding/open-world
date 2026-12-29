@@ -1136,7 +1136,8 @@ fn goods_of(kind: u8) -> Goods {
         Some(ShopKind::Grocery) => Goods::Fruit,
         Some(ShopKind::Clothing) => Goods::Clothes,
         Some(ShopKind::Sport) => Goods::Boards,
-        Some(ShopKind::Hardware | ShopKind::Fuel | ShopKind::General) | None => Goods::Shelves,
+        Some(ShopKind::Hardware | ShopKind::Fuel | ShopKind::General | ShopKind::YardSale)
+        | None => Goods::Shelves,
     }
 }
 

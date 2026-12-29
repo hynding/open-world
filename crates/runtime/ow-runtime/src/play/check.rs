@@ -145,6 +145,7 @@ mod water_main;
 mod waves;
 mod wheel;
 mod works;
+mod yard_sale;
 
 pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
@@ -267,6 +268,7 @@ pub use water_main::{WaterMainReport, check_water_main};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
 pub use works::{WorksReport, check_works};
+pub use yard_sale::{YardSaleReport, check_yard_sale};
 
 /// The simulation and frame rate of the check, in hertz.
 const RATE_HZ: f64 = 60.0;

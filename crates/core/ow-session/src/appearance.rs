@@ -272,11 +272,15 @@ pub enum StandIn {
     IceCreamTruck,
     /// One that stands with the window on its right side open.
     IceCreamTruckSelling,
+    /// A yard sale: a table of odds and ends, a blanket with more, a rail of clothes and a
+    /// sign. Those who come to it stand towards -Z; the origin is on the ground under its
+    /// middle.
+    YardSale,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 90] = [
+    pub const ALL: [Self; 91] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -367,6 +371,7 @@ impl StandIn {
         Self::GarbageTruckTipping,
         Self::IceCreamTruck,
         Self::IceCreamTruckSelling,
+        Self::YardSale,
     ];
 }
 
