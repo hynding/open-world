@@ -9,7 +9,7 @@ While a neighbourhood loaded, a page in a browser hung for up to 1.4 s at a time
 the same few sums:
 
 - `f64::hypot` has no instruction in WebAssembly. The one that is built in works with a fused
-  multiply that is done in software there, some fifty times slower than on a desktop.
+  multiply that is done in software there, very slowly.
 - The front doors of a tile's houses were searched for again by each thing that goes by them: house
   numbers, bins at the kerb, mail. For each door every other building was measured in full.
 - The ways of boats and airliners were worked out from the start for each of them.
