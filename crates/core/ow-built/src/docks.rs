@@ -49,6 +49,8 @@ const OFF_THE_END_M: f64 = 0.3;
 /// How wide what is left of the deck at each side of an open boat is, in metres, and how far
 /// back its foredeck reaches, as a share of its length from its middle.
 const SIDE_DECK_M: f64 = 0.16;
+/// How far inside its hull what is under its foredeck is drawn, in metres.
+const LINING_M: f64 = 0.03;
 const FOREDECK_FROM: f64 = 0.22;
 /// How high the side of an open boat is over its floor, in metres.
 const COAMING_M: f64 = 0.42;
@@ -572,23 +574,26 @@ impl Boat {
                 kit.face([over(p), over(q), q, p], DECK);
                 mark(BoatPiece::Foredeck, from, kit);
                 if is_in_pieces {
-                    // The bottom under it, and the insides of the two sides.
-                    let low = |side: f64, at: f64, out: f64| (at, side * out, floor_m);
+                    // The bottom under it, and the insides of the two sides, which lean in as
+                    // the hull does.
+                    let lining = |station: (f64, f64, f64), side: f64, up_m: f64| {
+                        let top_m = self.sheer(station).2;
+                        let share = (top_m - up_m) / (top_m + DRAUGHT_M);
+                        let (along, out_m, _) = self.down(station, share);
+                        let out_m = (out_m - LINING_M).max(0.0);
+                        (along - LINING_M, side * out_m, up_m)
+                    };
+                    let low = |station, side: f64| lining(station, side, floor_m);
                     kit.sheet(
-                        [
-                            low(-1.0, p.0, p.1),
-                            low(-1.0, q.0, q.1),
-                            low(1.0, q.0, q.1),
-                            low(1.0, p.0, p.1),
-                        ],
+                        [low(a, -1.0), low(b, -1.0), low(b, 1.0), low(a, 1.0)],
                         UNDER_DECK,
                     );
                     for side in [-1.0, 1.0] {
                         let wall = [
-                            (p.0, side * p.1, p.2),
-                            (q.0, side * q.1, q.2),
-                            low(side, q.0, q.1),
-                            low(side, p.0, p.1),
+                            lining(a, side, p.2),
+                            lining(b, side, q.2),
+                            low(b, side),
+                            low(a, side),
                         ];
                         kit.sheet(wall, UNDER_DECK);
                     }

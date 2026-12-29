@@ -484,7 +484,11 @@ mod tests {
         assert_eq!(house.less_deep_m(), Some(0));
         assert!(house.wall_is_lost(3) && house.wall_is_lost(ow_destruction::SHOP_GLASS + 1));
         assert_eq!(save.damage.len(), 2);
-        assert_eq!(save.encode(), bytes);
+        // Written again it differs in its version alone, as it keeps no vehicle.
+        let again = save.encode();
+        let after_version = SAVE_MAGIC.len() + size_of::<u32>();
+        assert_eq!(again[after_version..], bytes[after_version..]);
+        assert_eq!(SaveGame::decode(&again).unwrap(), save);
     }
 
     fn sample() -> SaveGame {
