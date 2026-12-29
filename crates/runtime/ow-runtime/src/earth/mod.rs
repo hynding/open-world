@@ -49,6 +49,7 @@ mod puddles;
 mod rain;
 mod rainbow;
 mod rim;
+mod run_layer;
 mod scope;
 mod seabed;
 mod shade;

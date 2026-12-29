@@ -269,3 +269,5 @@ core crate, and any exception to the engineering standards.
 | [0312](0312-coin-telescopes.md) | For a dollar a player looks through a telescope on the pier or the bluff |
 | [0313](0313-street-sweepers.md) | Once a week a sweeper goes along the kerb of every street with houses |
 | [0314](0314-window-cleaners.md) | On working days somebody cleans the windows of a quarter of the tall buildings |
+| [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
+| [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |

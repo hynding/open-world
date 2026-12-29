@@ -89,9 +89,19 @@ pub(crate) struct People {
     /// The escalators near, and how each carries whoever stands on it, in metres per
     /// second.
     escalators: Vec<(Escalator, DVec3)>,
+    /// Whether they are ghosts, who cast no shadow.
+    are_ghosts: bool,
 }
 
 impl People {
+    /// People who are ghosts, and cast no shadow.
+    pub(crate) fn of_ghosts() -> Self {
+        Self {
+            are_ghosts: true,
+            ..Self::default()
+        }
+    }
+
     /// Says where the world is looked at from, and how many seconds after
     /// the last time that is.
     pub(crate) fn look(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
@@ -252,7 +262,10 @@ impl People {
             };
             let cloth: Cloth = part.cloth();
             let material = material(looks.color(cloth, body.shirt), render)?;
-            parts.push(render.spawn_instance(InstanceDesc::new(mesh, material, place))?);
+            parts.push(render.spawn_instance(InstanceDesc {
+                casts_shadows: !self.are_ghosts,
+                ..InstanceDesc::new(mesh, material, place)
+            })?);
         }
         Ok(parts)
     }

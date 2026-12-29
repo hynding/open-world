@@ -110,6 +110,7 @@ pub struct ClientContext<'a> {
     save_requested: &'a mut bool,
     server_chosen: &'a mut Option<usize>,
     aside: &'a mut Aside,
+    runs_store: &'a mut Option<Box<dyn ow_port_storage::StoragePort>>,
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
 }
@@ -127,6 +128,20 @@ impl ClientContext<'_> {
     /// waits meanwhile.
     pub fn show_list(&mut self, lines: &[String]) {
         lines.clone_into(&mut self.aside.list);
+    }
+
+    /// Says for this frame that the player watches a run of theirs again, and who is not to
+    /// be drawn meanwhile. The world goes on.
+    pub(crate) fn watch_run(&mut self, unseen: Vec<NetId>) {
+        self.aside.watching = true;
+        self.aside.unseen = unseen;
+    }
+
+    /// Where the player's runs of challenges are kept, if anywhere.
+    pub(crate) fn runs_store(
+        &mut self,
+    ) -> Option<&mut (dyn ow_port_storage::StoragePort + 'static)> {
+        self.runs_store.as_deref_mut()
     }
 
     /// Asks for the keys of the next frame as they are, and not as what they
@@ -314,6 +329,8 @@ pub struct Client {
     can_wait: bool,
     settings: Settings,
     settings_keeper: Option<SettingsKeeper>,
+    /// Where the player's runs of challenges are kept.
+    runs_store: Option<Box<dyn ow_port_storage::StoragePort>>,
     narrator: Narrator,
     /// Puts what the player is told in their language.
     interpreter: crate::settings::Interpreter,
@@ -353,6 +370,7 @@ impl Client {
             can_wait: false,
             settings: Settings::default(),
             settings_keeper: None,
+            runs_store: None,
             narrator: Narrator::default(),
             interpreter: crate::settings::Interpreter::default(),
         }
@@ -783,6 +801,13 @@ impl Client {
         self.settings = settings;
     }
 
+    /// Keeps the player's best and last runs of each challenge in `store` from now on, and
+    /// races and shows those that are there. The store must answer at once or be one that can
+    /// be waited for. Without one they last as long as this client.
+    pub fn keep_runs(&mut self, store: Box<dyn ow_port_storage::StoragePort>) {
+        self.runs_store = Some(store);
+    }
+
     /// Says whether the world is kept by this process alone, so that it can
     /// wait while the player takes pictures.
     pub(crate) fn set_can_wait(&mut self, can_wait: bool) {
@@ -841,10 +866,19 @@ impl Client {
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
         self.presenter.look_from(eye, world_seconds);
-        if let Err(error) = self
-            .presenter
-            .sync(&self.snapshot, self.ports.render.as_mut())
-        {
+        let unseen = &self.aside.unseen;
+        let seen = (!unseen.is_empty()).then(|| Snapshot {
+            tick: self.snapshot.tick,
+            entities: {
+                let entities = self.snapshot.entities.iter();
+                let seen = entities.filter(|entity| !unseen.contains(&entity.id));
+                seen.cloned().collect()
+            },
+        });
+        if let Err(error) = self.presenter.sync(
+            seen.as_ref().unwrap_or(&self.snapshot),
+            self.ports.render.as_mut(),
+        ) {
             self.ports.telemetry.log(
                 Severity::Error,
                 "client",
@@ -915,6 +949,7 @@ impl Client {
             devices,
             settings,
             settings_keeper,
+            runs_store,
             narrator,
             ..
         } = self;
@@ -943,6 +978,7 @@ impl Client {
             save_requested,
             server_chosen,
             aside,
+            runs_store,
             can_wait: *can_wait,
             device: devices.using(),
             settings,
