@@ -663,7 +663,12 @@ struct Around<'a> {
     escalators: (&'a [ow_built::Escalator], f64),
     /// How what they stand on has moved, in metres per second in the frame.
     carried_m_s: DVec3,
+    /// The bodies of the cars in traffic, which come up to people of themselves.
+    traffic: &'a [BodyId],
 }
+
+/// What is nearer than this to where a look begins has that in it, in metres.
+const INSIDE_M: f64 = 1e-3;
 
 impl Around<'_> {
     /// How far above a height over the frame's middle the underside of a
@@ -842,7 +847,13 @@ impl Surroundings for Around<'_> {
             let from = self.frame.to_world(DVec3::new(east_m, below_m, south_m));
             let down = (self.frame.up * -1.0).as_vec3();
             if let Some(hit) = self.physics.raycast(from, down, drop, self.ignore) {
-                let height_m = below_m - hit.distance_m;
+                // Whoever a car in traffic has come over is not to rise through it.
+                let is_inside = hit.distance_m < INSIDE_M && self.traffic.contains(&hit.body);
+                let height_m = if is_inside {
+                    below_m - self.rules.step_height_m
+                } else {
+                    below_m - hit.distance_m
+                };
                 if height_m > best.height_m {
                     best = Ground {
                         height_m,
@@ -2861,6 +2872,8 @@ impl PlayServer {
         let tick = context.clock.tick().0;
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        let traffic: Vec<BodyId> = self.traffic.bodies().collect();
+        let nudging = self.nudging();
         let conflict = self.town.conflict;
         let strike = self.town.strike;
         let people_in_the_way = self.town.people_standing();
@@ -2962,6 +2975,7 @@ impl PlayServer {
                     ladders: self.ladders.all(),
                     escalators: (self.ladders.escalators(), escalators_m_s),
                     carried_m_s: frame.direction_to_local(carried) + off_m_s,
+                    traffic: &traffic,
                 };
                 // Nobody moves until everything solid around them is there.
                 let mut ready = self
@@ -3107,6 +3121,7 @@ impl PlayServer {
                         player.sprinting = false;
                     } else {
                         let report = player.character.step(dt, &intent, &rules, &around);
+                        around.nudge(&mut player.character.position, &nudging, dt);
                         // A hard landing on the ground that is survived
                         // knocks the player down.
                         if let Some(landed_m_s) = report.landed_m_s
