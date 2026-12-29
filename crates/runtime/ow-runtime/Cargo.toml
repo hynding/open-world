@@ -29,6 +29,7 @@ ow-agents.workspace = true
 ow-weather.workspace = true
 ow-ecology.workspace = true
 ow-traffic.workspace = true
+ow-viewer.workspace = true
 ow-wildlife.workspace = true
 ow-destruction.workspace = true
 ow-sound.workspace = true

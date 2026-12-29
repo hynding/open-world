@@ -109,12 +109,68 @@ pub struct ClientContext<'a> {
     exit_requested: &'a mut bool,
     save_requested: &'a mut bool,
     server_chosen: &'a mut Option<usize>,
+    door: &'a mut Door,
     aside: &'a mut Aside,
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
 }
 
+/// The way between looking at the world from outside and playing in it, as the host
+/// of a client that can do both keeps it.
+#[derive(Debug, Default)]
+struct Door {
+    stands: DoorStands,
+    asked: Option<DoorRequest>,
+}
+
+/// Which side of it somebody can go through the door of their world from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DoorStands {
+    /// There is no door: whoever plays goes on playing, and whoever looks, looking.
+    #[default]
+    Shut,
+    /// The player looks at the world from outside and can step in.
+    Outside,
+    /// The player plays in it and can step out.
+    Inside,
+}
+
+/// What a player asked of the door.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DoorRequest {
+    /// To step into the world.
+    Enter(Entry),
+    /// To step out of it and look at it from outside again.
+    Leave,
+}
+
+/// Where and when somebody steps into the world.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Entry {
+    /// Latitude in radians, north positive.
+    pub latitude_rad: f64,
+    /// Longitude in radians, east positive.
+    pub longitude_rad: f64,
+    /// The compass direction faced, in radians clockwise from north.
+    pub heading_rad: f64,
+    /// The moment, in seconds since 1 January 1970 at 00:00 UTC.
+    pub world_seconds: f64,
+    /// The weather there is, held, or `None` to let it follow the climate.
+    pub weather: Option<ow_weather::WeatherKind>,
+}
+
 impl ClientContext<'_> {
+    /// Whether the player can step into the world or out of it.
+    pub fn door(&self) -> DoorStands {
+        self.door.stands
+    }
+
+    /// Asks to step into the world or out of it. Nothing comes of it where
+    /// [`ClientContext::door`] says that there is no way.
+    pub fn ask_door(&mut self, request: DoorRequest) {
+        self.door.asked = Some(request);
+    }
+
     /// Says for this frame that the player is taking pictures. A world this
     /// process keeps by itself waits meanwhile; returns whether it does.
     pub fn take_pictures(&mut self) -> bool {
@@ -310,6 +366,7 @@ pub struct Client {
     exit_requested: bool,
     save_requested: bool,
     server_chosen: Option<usize>,
+    door: Door,
     aside: Aside,
     can_wait: bool,
     settings: Settings,
@@ -349,6 +406,7 @@ impl Client {
             exit_requested: false,
             save_requested: false,
             server_chosen: None,
+            door: Door::default(),
             aside: Aside::default(),
             can_wait: false,
             settings: Settings::default(),
@@ -386,6 +444,16 @@ impl Client {
     /// was called, counted from 1.
     pub fn take_server_choice(&mut self) -> Option<usize> {
         self.server_chosen.take()
+    }
+
+    /// Says which side of the door of their world the player is on.
+    pub fn set_door(&mut self, stands: DoorStands) {
+        self.door.stands = stands;
+    }
+
+    /// What the player asked of the door since the last time this was called.
+    pub fn take_door_request(&mut self) -> Option<DoorRequest> {
+        self.door.asked.take()
     }
 
     /// Whether this client is in a session, or still waiting to hear
@@ -910,6 +978,7 @@ impl Client {
             exit_requested,
             save_requested,
             server_chosen,
+            door,
             aside,
             can_wait,
             devices,
@@ -942,6 +1011,7 @@ impl Client {
             exit_requested,
             save_requested,
             server_chosen,
+            door,
             aside,
             can_wait: *can_wait,
             device: devices.using(),

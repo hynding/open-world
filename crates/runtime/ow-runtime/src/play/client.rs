@@ -102,7 +102,7 @@ const LETTERS: [(Key, char); 41] = [
 ];
 
 /// The character a key types into the search, if it types one.
-fn typed(key: Key) -> Option<char> {
+pub(crate) fn typed(key: Key) -> Option<char> {
     LETTERS
         .iter()
         .find(|(candidate, _)| *candidate == key)

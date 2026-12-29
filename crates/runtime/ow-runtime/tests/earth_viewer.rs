@@ -6,15 +6,19 @@ use ow_built::{
     Building, BuiltTile, GeoPoint, Label, LabelKind, Road, RoadKind, RoadPoint, Roof, Tree,
     TreeKind,
 };
-use ow_geo::{Geodetic, TileId};
+use ow_geo::{Geodetic, TileId, great_circle_distance_m};
 use ow_null::NullGeodata;
 use ow_port_geodata::TileAddress;
-use ow_port_platform::FrameControl;
+use ow_port_platform::{FrameControl, InputEvent, Key, PlatformPort};
 use ow_port_task::{Job, TaskCapabilities, TaskId, TaskOutput, TaskPort};
 use ow_runtime::earth::{CameraPose, EarthViewer, EarthViewerConfig, Tour, TourStop};
-use ow_runtime::{Client, ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
+use ow_runtime::play::{PlayConfig, PlayServer};
+use ow_runtime::{
+    Client, ClientContext, ClientModule, ClientPorts, Server, ServerPorts, Simulation,
+};
 use ow_sky::WorldTime;
 use ow_terrain::TerrainTile;
+use ow_viewer::{Atlas, AtlasArea, AtlasPlace, PlaceKind};
 use ow_world::{QualityTier, TilesetIndex};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -758,4 +762,135 @@ fn settings_stop_the_world_change_and_close_without_closing_the_game() {
     assert!(!*asked_to_exit.lock().unwrap());
     let settings = simulation.client_mut().unwrap().settings();
     assert_eq!(settings.text_percent, 120);
+}
+
+/// A platform that reports what a test puts in.
+struct Pressed(Arc<Mutex<Vec<InputEvent>>>);
+
+impl PlatformPort for Pressed {
+    fn capabilities(&self) -> ow_port_platform::PlatformCapabilities {
+        ow_null::NullPlatform::new().capabilities()
+    }
+    fn viewport(&self) -> ow_port_platform::Viewport {
+        ow_port_platform::Viewport::default()
+    }
+    fn poll_input(&mut self) -> Vec<InputEvent> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+    fn set_pointer_captured(&mut self, _captured: bool) {}
+    fn rumble(&mut self, _: ow_port_platform::Rumble) {}
+    fn request_exit(&mut self) {}
+}
+
+/// The atlas of the world the made-up tiles are of.
+fn atlas() -> Atlas {
+    let pier = AtlasPlace {
+        name: "Santa Monica Pier".to_owned(),
+        within: "Santa Monica".to_owned(),
+        kind: PlaceKind::Landmark,
+        latitude_deg: 34.0086,
+        longitude_deg: -118.4986,
+        zoom: 10.0,
+    };
+    let area = AtlasArea {
+        name: "Santa Monica".to_owned(),
+        edges_deg: [-118.6, 33.95, -118.4, 34.1],
+    };
+    Atlas::new(vec![pier], Vec::new(), vec![area])
+}
+
+#[test]
+fn from_orbit_a_place_is_found_flown_to_stepped_into_and_left_again() {
+    let mut geodata = geodata();
+    let mut index = TilesetIndex::new("atlas", "base", 0, "made up for a test");
+    index.add_range(0, 0, 0, 0, 0);
+    geodata.insert_index("atlas", "base", index.to_text().into_bytes());
+    let address = TileAddress {
+        layer: "atlas".to_owned(),
+        state: "base".to_owned(),
+        level: 0,
+        x: 0,
+        y: 0,
+    };
+    geodata.insert_tile(address, atlas().encode());
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut ports = ClientPorts::null();
+    ports.geodata = Box::new(geodata);
+    ports.platform = Box::new(Pressed(Arc::clone(&events)));
+    let mut server_ports = ServerPorts::null();
+    server_ports.geodata = Box::new(self::geodata());
+    let entries = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&entries);
+    let mut simulation = Simulation::from_outside(
+        server_ports,
+        ports,
+        60.0,
+        Box::new(move |ports, entry, left| {
+            seen.lock().unwrap().push((entry, left.is_some()));
+            let mut server = Server::new(ports, 60.0);
+            server.add_module(Box::new(PlayServer::new(PlayConfig::free_play(
+                Geodetic::new(entry.latitude_rad, entry.longitude_rad, 0.0),
+                entry.heading_rad,
+            ))));
+            server
+        }),
+    );
+    let viewer = Arc::new(Mutex::new(EarthViewer::new(config(pier(
+        9_000_000.0,
+        -89.0,
+    )))));
+    let client = simulation.client_mut().unwrap();
+    client.add_module(Box::new(Shared(viewer.clone())));
+    run_until_settled(&mut simulation, &viewer);
+    assert!(simulation.server().is_none(), "nobody is in the world yet");
+
+    let height_m = |viewer: &Arc<Mutex<EarthViewer>>| {
+        let pose = viewer.lock().unwrap().pose();
+        pose.position.height_m
+    };
+    let press = |simulation: &mut Simulation, key: Key, frames: u32| {
+        for pressed in [true, false] {
+            events
+                .lock()
+                .unwrap()
+                .push(InputEvent::Key { key, pressed });
+            simulation.advance(FRAME);
+        }
+        for _ in 0..frames {
+            simulation.advance(FRAME);
+        }
+    };
+    for key in [Key::T, Key::P, Key::I, Key::E, Key::R] {
+        press(&mut simulation, key, 1);
+    }
+    press(&mut simulation, Key::Enter, 1_200);
+    let above = height_m(&viewer);
+    assert!(
+        (200.0..3_000.0).contains(&above),
+        "down at the pier: {above} m"
+    );
+    assert!(entries.lock().unwrap().is_empty());
+
+    press(&mut simulation, Key::Enter, 600);
+    {
+        let entries = entries.lock().unwrap();
+        let (entry, had_left) = entries.first().unwrap();
+        let place = Geodetic::new(entry.latitude_rad, entry.longitude_rad, 0.0);
+        let pier = Geodetic::from_degrees(34.0086, -118.4986, 0.0);
+        assert!(great_circle_distance_m(place, pier) < 60.0);
+        assert!(!had_left && entries.len() == 1);
+    }
+    assert!(simulation.server().is_some());
+    let above = height_m(&viewer) - f64::from(GROUND_M);
+    assert!((0.0..12.0).contains(&above), "behind the player: {above} m");
+
+    press(&mut simulation, Key::U, 600);
+    assert!(
+        simulation.server().is_none(),
+        "the world stands still without them"
+    );
+    assert!(height_m(&viewer) > 200.0, "and is seen from above");
+    press(&mut simulation, Key::Enter, 600);
+    assert!(simulation.server().is_some());
+    assert_eq!(entries.lock().unwrap().len(), 2);
 }

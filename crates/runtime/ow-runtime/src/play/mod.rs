@@ -23,7 +23,7 @@ pub mod sound;
 mod voice;
 
 pub use client::{CameraRoom, PlayControls};
-pub(crate) use client::{digit, key_of};
+pub(crate) use client::{digit, key_of, typed};
 pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
 pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]

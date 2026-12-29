@@ -23,7 +23,7 @@ const SMALLEST_TEXT_PX: f32 = 12.0;
 /// How much smaller each rank's text is, in logical pixels.
 const TEXT_STEP_PX: f32 = 2.0;
 /// The width of an average letter as a fraction of the text height.
-const LETTER_WIDTH: f32 = 0.55;
+pub(super) const LETTER_WIDTH: f32 = 0.55;
 /// Empty space kept around each name, in logical pixels.
 const PADDING_PX: f32 = 6.0;
 /// How far above its place a name floats, in metres, so it clears roofs.
@@ -195,12 +195,13 @@ pub(super) fn put_before(placed: &mut Vec<PlacedWidget>, first: Vec<PlacedWidget
 ///
 /// Names are taken most important first and nearest first among equals; a
 /// name that would overlap one already placed is left out. `reach` scales
-/// how far away names are shown: 1 is normal and a map view uses more.
+/// how far away names are shown: 1 is normal and a map view uses more. None is over what is
+/// `covered`, as left, top, right and bottom edges in logical pixels.
 pub fn place_labels<'a>(
     labels: impl Iterator<Item = &'a Label>,
     view: &View,
     viewport: Viewport,
-    reach: f64,
+    (reach, covered): (f64, Vec<[f32; 4]>),
 ) -> Vec<PlacedWidget> {
     let mut candidates: Vec<(&Label, [f32; 2], f64)> = labels
         .filter_map(|label| {
@@ -221,21 +222,46 @@ pub fn place_labels<'a>(
             .then(a.2.total_cmp(&b.2))
             .then_with(|| a.0.text.cmp(&b.0.text))
     });
-    let mut taken: Vec<[f32; 4]> = Vec::new();
+    fit_names(
+        candidates.into_iter().map(|(label, screen_px, _)| Named {
+            text: &label.text,
+            screen_px,
+            size_px: (LARGEST_TEXT_PX - TEXT_STEP_PX * f32::from(label.rank)).max(SMALLEST_TEXT_PX),
+            color: color(label.kind),
+        }),
+        covered,
+    )
+}
+
+/// A name to be written on the screen.
+pub(super) struct Named<'a> {
+    pub text: &'a str,
+    /// The middle of it, in logical pixels from the top left.
+    pub screen_px: [f32; 2],
+    pub size_px: f32,
+    pub color: [f32; 4],
+}
+
+/// Writes names, the first ones first. One that would overlap another already there is
+/// left out, and so is one over what is `taken` before, as the left, top, right and bottom
+/// edges in logical pixels, and what comes once there are enough.
+pub(super) fn fit_names<'a>(
+    names: impl Iterator<Item = Named<'a>>,
+    mut taken: Vec<[f32; 4]>,
+) -> Vec<PlacedWidget> {
     let mut widgets = Vec::new();
-    for (label, screen, _) in candidates {
+    for name in names {
         if widgets.len() >= MAX_LABELS {
             break;
         }
-        let size = (LARGEST_TEXT_PX - TEXT_STEP_PX * f32::from(label.rank)).max(SMALLEST_TEXT_PX);
-        let width = label.text.chars().count() as f32 * size * LETTER_WIDTH;
-        let left = screen[0] - width / 2.0;
-        let top = screen[1] - size / 2.0;
+        let width = name.text.chars().count() as f32 * name.size_px * LETTER_WIDTH;
+        let left = name.screen_px[0] - width / 2.0;
+        let top = name.screen_px[1] - name.size_px / 2.0;
         let rect = [
             left - PADDING_PX,
             top - PADDING_PX,
             left + width + PADDING_PX,
-            top + size + PADDING_PX,
+            top + name.size_px + PADDING_PX,
         ];
         let overlaps = taken
             .iter()
@@ -248,9 +274,9 @@ pub fn place_labels<'a>(
             anchor: Anchor::TopLeft,
             offset_px: [left, top],
             widget: Widget::Text {
-                text: label.text.clone(),
-                size_px: size,
-                color: color(label.kind),
+                text: name.text.to_owned(),
+                size_px: name.size_px,
+                color: name.color,
             },
         });
     }
@@ -355,7 +381,7 @@ mod tests {
             labels.iter(),
             &view_down_at(34.0, -118.48, 2_000.0),
             viewport(),
-            1.0,
+            (1.0, Vec::new()),
         );
         assert_eq!(widgets.len(), 1);
         let Widget::Text { size_px, text, .. } = &widgets[0].widget else {
@@ -375,13 +401,13 @@ mod tests {
             label("Side Street", 34.0, -118.48, 6),
             label("Santa Monica", 34.0, -118.48, 1),
         ];
-        let widgets = place_labels(labels.iter(), &view, viewport(), 1.0);
+        let widgets = place_labels(labels.iter(), &view, viewport(), (1.0, Vec::new()));
         assert_eq!(widgets.len(), 1);
         assert!(matches!(&widgets[0].widget, Widget::Text { text, .. } if text == "Santa Monica"));
         // A map view reaches further, so the minor name appears, but it
         // overlaps the important one and is still left out.
         assert_eq!(
-            place_labels(labels.iter(), &view, viewport(), 100.0).len(),
+            place_labels(labels.iter(), &view, viewport(), (100.0, Vec::new())).len(),
             1
         );
     }
@@ -393,7 +419,7 @@ mod tests {
             label("Minor", 34.0, -118.48, 3),
             label("Major", 34.0, -118.48001, 1),
         ];
-        let widgets = place_labels(near.iter(), &view, viewport(), 1.0);
+        let widgets = place_labels(near.iter(), &view, viewport(), (1.0, Vec::new()));
         assert_eq!(widgets.len(), 1);
         assert!(matches!(&widgets[0].widget, Widget::Text { text, .. } if text == "Major"));
 
@@ -410,7 +436,7 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            place_labels(many.iter(), &view, viewport(), 1.0).len(),
+            place_labels(many.iter(), &view, viewport(), (1.0, Vec::new())).len(),
             MAX_LABELS
         );
     }

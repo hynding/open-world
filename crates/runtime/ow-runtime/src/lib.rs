@@ -73,7 +73,9 @@ mod works_mesh;
 mod yard_sale_mesh;
 
 pub use airliners::{AirRoute, AirSort};
-pub use client::{Client, ClientContext, ClientModule, SessionNews};
+pub use client::{
+    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, SessionNews,
+};
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use fairground::PlacedWheel;
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
@@ -91,6 +93,6 @@ pub use saves::{
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use settings::{ACTIONS, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings};
-pub use simulation::Simulation;
+pub use simulation::{Simulation, WorldMaker};
 pub use voice_relay::VoiceRules;
 pub use voyages::{SeaRoute, SeaSort};

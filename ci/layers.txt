@@ -18,6 +18,7 @@ ow-flight
 ow-inventory
 ow-economy
 ow-routes
+ow-viewer
 ow-agents
 ow-weather
 ow-ecology

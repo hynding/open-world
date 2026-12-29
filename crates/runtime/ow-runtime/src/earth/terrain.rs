@@ -22,6 +22,7 @@ use ow_terrain::{
     build_basin_mesh, build_mesh, build_stream_mesh, build_water_mesh, fountains_of,
     skirt_height_m,
 };
+use ow_viewer::{GroundShape, MapStyle};
 use ow_world::{QualitySettings, View};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -49,6 +50,8 @@ const GRAIN_FADES_M: [f32; 2] = [40.0, 140.0];
 /// The ground is coloured anew when the grass has become greener or drier by
 /// this much, as a share of all it can be.
 const GRASS_SEEN: f64 = 0.12;
+/// How many pictures are painted at once for another kind of map.
+const REPAINTED_AT_ONCE: usize = 8;
 /// How soon the pictures of tiles already drawn are made anew, against the
 /// urgency of tiles that are still to come.
 const REPAINT_PRIORITY: f32 = 0.0;
@@ -107,7 +110,11 @@ const FLAT_SEA_WITHIN_M: f32 = 0.1;
 /// How far under the sea's surface such ground is drawn, beside what keeps it
 /// under the water of coarse tiles, and the most it is altogether, in metres.
 const FLAT_SEA_DEPTH_M: f64 = 3.0;
-const FLAT_SEA_DEPTH_MOST_M: f64 = 100.0;
+const FLAT_SEA_DEPTH_MOST_M: f64 = 300.0;
+/// The coarsest level whose sea has a surface of its own. In coarser tiles the cells of the
+/// surface are so wide that the ground rises through the middle of them, and the picture of
+/// the tile shows the sea.
+const WATER_FROM_LEVEL: u8 = 4;
 /// The colour of the water's surface: a deep blue-green that lets the
 /// ground beneath show through near the shore.
 const WATER_COLOR: [f32; 4] = [0.03, 0.17, 0.24, 0.78];
@@ -216,14 +223,24 @@ pub(crate) struct DrawnTile {
     fountains: Vec<Fountain>,
     /// The heights, kept for ground queries, and the picture's file.
     tile: TerrainTile,
-    /// The grass its picture was coloured for.
-    grass: f64,
+    /// The grass and the kind of map its picture was painted for.
+    painted: (f64, MapStyle),
 }
 
 impl DrawnTile {
     /// Whether the ground now looks otherwise than it is drawn.
-    fn is_faded(&self, growth: Growth) -> bool {
-        self.texture.is_some() && (self.grass - growth.grass).abs() > f64::EPSILON
+    /// Whether the surface of its sea is drawn: on a drawn map the colours of the ground
+    /// say what is sea and how deep.
+    fn has_seen_water(&self) -> bool {
+        self.painted.1 == MapStyle::Satellite
+    }
+
+    fn is_faded(&self, paint: Paint) -> bool {
+        let (grass, style) = self.painted;
+        self.texture.is_some()
+            && (style != paint.style
+                || (style == MapStyle::Satellite
+                    && (grass - paint.growth.grass).abs() > f64::EPSILON))
     }
 }
 
@@ -393,8 +410,8 @@ pub(crate) struct MadeTile {
     /// The tile's picture, or why it could not be read. `None` when it has
     /// none.
     picture: Option<Result<TextureData, String>>,
-    /// The grass that picture was coloured for.
-    grass: f64,
+    /// The grass and the kind of map that picture was painted for.
+    painted: (f64, MapStyle),
     /// The size of the tile's file, in bytes.
     file_bytes: u64,
 }
@@ -524,13 +541,72 @@ pub(crate) fn picture_of(
     Ok(picture)
 }
 
+/// What the pictures of the ground are painted for.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Paint {
+    /// How the land stands.
+    growth: Growth,
+    /// The kind of map.
+    style: MapStyle,
+}
+
+impl Paint {
+    fn key(self) -> (f64, MapStyle) {
+        (self.growth.grass, self.style)
+    }
+}
+
+/// The picture of a tile as `paint` says, or why it could not be read.
+fn painted(codec: &dyn CodecPort, tile: &TerrainTile, paint: Paint) -> Result<TextureData, String> {
+    let mut picture = picture_of(codec, tile, paint.growth)?;
+    if paint.style == MapStyle::Satellite {
+        return Ok(picture);
+    }
+    let (width, height) = (picture.width.max(1), picture.height.max(1));
+    let bounds = tile.id().bounds();
+    let point_m = bounds.height_rad() * MEAN_RADIUS_M / f64::from(height);
+    // A row of heights beyond each edge, for the slope at the last points.
+    let ground = |x: u32, y: u32| {
+        let u = (f64::from(x) + 0.5) / f64::from(width);
+        let v = 1.0 - (f64::from(y) - 0.5) / f64::from(height);
+        tile.sample_height_m(u.min(1.0), v.clamp(0.0, 1.0))
+    };
+    // The row to the north of the one that is painted, which is painted first.
+    let row = |y: u32| (0..=width).map(|x| ground(x, y)).collect::<Vec<f64>>();
+    let mut north = row(0);
+    let rows = picture.pixels.chunks_exact_mut(width as usize * 4);
+    for (y, pixels) in rows.enumerate() {
+        let here = row(y as u32 + 1);
+        for ((heights, north_m), pixel) in here
+            .windows(2)
+            .zip(&north)
+            .zip(pixels.as_chunks_mut::<4>().0)
+        {
+            let [height_m, east_m] = heights else {
+                continue;
+            };
+            let shape = GroundShape {
+                height_m: *height_m,
+                east_m: *east_m,
+                north_m: *north_m,
+                point_m,
+            };
+            if let Some([red, green, blue]) = paint.style.color(&shape) {
+                *pixel = [red, green, blue, 255];
+            }
+        }
+        north = here;
+    }
+    Ok(picture)
+}
+
 /// Reads a terrain tile and says how to make everything of it that takes any
 /// time: the ground first, and then the picture on it.
 fn make(
     codec: Arc<dyn CodecPort>,
     id: TileId,
     bytes: &[u8],
-    growth: Growth,
+    paint: Paint,
 ) -> Result<Step<Result<MadeTile, String>>, String> {
     let tile = TerrainTile::decode(bytes).map_err(|error| error.to_string())?;
     if tile.id() != id {
@@ -549,8 +625,7 @@ fn make(
     let fountains = fountains_of(&tile);
     let file_bytes = bytes.len() as u64;
     Ok(Step::more(move || {
-        let picture =
-            (!tile.imagery().is_empty()).then(|| picture_of(codec.as_ref(), &tile, growth));
+        let picture = (!tile.imagery().is_empty()).then(|| painted(codec.as_ref(), &tile, paint));
         Step::Done(Ok(MadeTile {
             ground: Placeable {
                 center: mesh.center,
@@ -567,7 +642,7 @@ fn make(
             streams,
             fountains,
             picture,
-            grass: growth.grass,
+            painted: paint.key(),
             tile,
             file_bytes,
         }))
@@ -596,7 +671,9 @@ fn water_of(tile: &TerrainTile) -> Option<Placeable> {
     } else {
         (SEA_LEVEL_M, WATER_REACH_M)
     };
-    if f64::from(tile.height_range_m().0) >= SEA_LEVEL_M - WATER_REACH_M {
+    if tile.id().level < WATER_FROM_LEVEL
+        || f64::from(tile.height_range_m().0) >= SEA_LEVEL_M - WATER_REACH_M
+    {
         return None;
     }
     let moves = tile.id().level >= SWELL_FROM_LEVEL;
@@ -647,8 +724,8 @@ pub(crate) struct TerrainContent {
     wet: f64,
     /// How damp the top of the ground looks, 0 to 1.
     damp: f32,
-    /// How the land stands, for the colour of the ground.
-    growth: Growth,
+    /// What the pictures of the ground are painted for.
+    paint: Paint,
     /// Where the tide has the sea, in metres above the ellipsoid.
     tide_level_m: f64,
 }
@@ -661,7 +738,7 @@ impl Default for TerrainContent {
             stream_materials: None,
             wet: 0.0,
             damp: 0.0,
-            growth: Growth::default(),
+            paint: Paint::default(),
             tide_level_m: MEAN_TIDE_M,
         }
     }
@@ -916,9 +993,9 @@ impl TileContent for TerrainContent {
     type Drawn = DrawnTile;
 
     fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<MadeTile> {
-        let (codec, growth) = (Arc::clone(&ports.codec), self.growth);
+        let (codec, paint) = (Arc::clone(&ports.codec), self.paint);
         Box::new(move |bytes| {
-            make(codec, id, bytes, growth).unwrap_or_else(|why| Step::Done(Err(why)))
+            make(codec, id, bytes, paint).unwrap_or_else(|why| Step::Done(Err(why)))
         })
     }
 
@@ -937,7 +1014,7 @@ impl TileContent for TerrainContent {
             streams,
             fountains,
             picture,
-            grass,
+            painted,
             file_bytes,
         } = made;
         let mut size = ground.bytes() + file_bytes;
@@ -1021,7 +1098,7 @@ impl TileContent for TerrainContent {
                 streams,
                 fountains,
                 tile,
-                grass,
+                painted,
             },
             bytes: size,
             low_m: f64::from(low),
@@ -1032,7 +1109,8 @@ impl TileContent for TerrainContent {
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile, visible: bool) {
         let _ = render.set_instance_visible(drawn.instance, visible);
         if let Some(water) = drawn.water {
-            let _ = render.set_instance_visible(water.instance, visible);
+            let is_seen = visible && drawn.has_seen_water();
+            let _ = render.set_instance_visible(water.instance, is_seen);
         }
         for (_, instance) in &drawn.basins {
             let _ = render.set_instance_visible(*instance, visible);
@@ -1071,9 +1149,9 @@ impl TileContent for TerrainContent {
 /// needs, builds them a few per frame, and frees them when memory runs short.
 pub struct TerrainLayer {
     tiles: TileLayer<TerrainContent>,
-    growth: Growth,
-    /// The tile whose picture is being made anew, and the grass it is for.
-    repainting: Option<(TaskId, TileId, f64)>,
+    paint: Paint,
+    /// The tiles whose pictures are being made anew, and what they are painted for.
+    repainting: Vec<(TaskId, TileId, (f64, MapStyle))>,
 }
 
 impl TerrainLayer {
@@ -1090,8 +1168,8 @@ impl TerrainLayer {
                 settings,
                 TerrainContent::default(),
             ),
-            growth: Growth::default(),
-            repainting: None,
+            paint: Paint::default(),
+            repainting: Vec::new(),
         }
     }
 
@@ -1100,9 +1178,20 @@ impl TerrainLayer {
     pub(crate) fn set_growth(&mut self, growth: Growth) {
         // Before there is anything drawn the first growth told is the one.
         let is_new = self.tiles.finest_level_held().is_none();
-        if is_new || (growth.grass - self.growth.grass).abs() >= GRASS_SEEN {
-            self.growth = growth;
-            self.tiles.rework_content(|content| content.growth = growth);
+        if is_new || (growth.grass - self.paint.growth.grass).abs() >= GRASS_SEEN {
+            self.paint.growth = growth;
+            let paint = self.paint;
+            self.tiles.rework_content(|content| content.paint = paint);
+        }
+    }
+
+    /// Says what kind of map the ground is drawn as. The tiles already drawn are painted
+    /// anew, those that are seen first.
+    pub(crate) fn set_style(&mut self, style: MapStyle) {
+        if style != self.paint.style {
+            self.paint.style = style;
+            let paint = self.paint;
+            self.tiles.rework_content(|content| content.paint = paint);
         }
     }
 
@@ -1193,41 +1282,61 @@ impl TerrainLayer {
         });
     }
 
-    /// Takes the picture that was being made and starts on the next: of the
-    /// tiles that are shown first.
+    /// Takes the pictures that were being made and starts on the next: of the tiles that
+    /// are shown first. The seasons take their time, and one is made at once for them.
     fn repaint_faded(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
-        if let Some((job, painted, grass)) = self.repainting {
-            let Some((_, output)) = inbox.take_job(|id| (id == job).then_some(())) else {
-                return;
+        while let Some((job, output)) = inbox.take_job(|id| {
+            let mut jobs = self.repainting.iter();
+            jobs.any(|(job, _, _)| *job == id).then_some(id)
+        }) {
+            let Some(at) = self.repainting.iter().position(|(id, _, _)| *id == job) else {
+                break;
             };
-            self.repainting = None;
+            let (_, repainted, key) = self.repainting.swap_remove(at);
             let picture = output.downcast::<Result<TextureData, String>>();
             let mut picture = picture.ok().and_then(|picture| picture.ok());
             self.tiles.rework(|content, id, drawn, is_shown| {
-                if id == painted {
-                    // One that failed is not tried again for this growth.
-                    drawn.grass = grass;
+                if id == repainted {
+                    // One that failed is not tried again for this paint.
+                    drawn.painted = key;
                     if let Some(picture) = picture.take() {
                         let render = ports.render.as_mut();
                         repaint(render, id, drawn, is_shown, (picture, content.damp));
                     }
+                    if let Some(water) = drawn.water {
+                        let is_seen = is_shown && drawn.has_seen_water();
+                        let render = ports.render.as_mut();
+                        let _ = render.set_instance_visible(water.instance, is_seen);
+                    }
                 }
             });
         }
-        let growth = self.growth;
-        let next = self
+        let paint = self.paint;
+        let is_other_map = |drawn: &DrawnTile| drawn.painted.1 != paint.style;
+        let mut faded: Vec<(bool, bool, TileId)> = self
             .tiles
             .held()
-            .filter(|(_, drawn, _)| drawn.is_faded(growth))
-            .max_by_key(|(_, _, is_shown)| *is_shown)
-            .map(|(id, drawn, _)| (id, drawn.tile.clone()));
-        if let Some((id, tile)) = next {
+            .filter(|(id, drawn, _)| {
+                drawn.is_faded(paint) && self.repainting.iter().all(|(_, busy, _)| busy != id)
+            })
+            .map(|(id, drawn, is_shown)| (is_other_map(drawn), is_shown, id))
+            .collect();
+        faded.sort_by_key(|(is_other, is_shown, id)| (!is_other, !is_shown, *id));
+        for (is_other, _, id) in faded {
+            let most = if is_other { REPAINTED_AT_ONCE } else { 1 };
+            if self.repainting.len() >= most {
+                break;
+            }
+            let held = self.tiles.held().find(|(held, _, _)| *held == id);
+            let Some(tile) = held.map(|(_, drawn, _)| drawn.tile.clone()) else {
+                continue;
+            };
             let codec = Arc::clone(&ports.codec);
             let job = ports.task.spawn(
                 REPAINT_PRIORITY,
-                Box::new(move || Box::new(picture_of(codec.as_ref(), &tile, growth))),
+                Box::new(move || Box::new(painted(codec.as_ref(), &tile, paint))),
             );
-            self.repainting = Some((job, id, growth.grass));
+            self.repainting.push((job, id, paint.key()));
         }
     }
 
@@ -1256,7 +1365,7 @@ impl TerrainLayer {
     /// True once the index has arrived and nothing is being fetched or
     /// built: what is drawn is the best the tileset has for the view.
     pub fn is_settled(&self) -> bool {
-        !self.tiles.has_failed() && self.tiles.is_settled() && self.repainting.is_none()
+        !self.tiles.has_failed() && self.tiles.is_settled() && self.repainting.is_empty()
     }
 
     /// True when the tileset's index could not be read, so nothing will

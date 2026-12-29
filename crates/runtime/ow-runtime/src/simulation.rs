@@ -1,11 +1,28 @@
 //! The whole application as a host sees it: one call per frame.
 
-use crate::{Client, ClientPorts, SaveKeeper, SaveNews, Server, ServerPorts};
-use ow_null::LoopbackNet;
+use crate::{
+    Client, ClientPorts, DoorRequest, DoorStands, Entry, SaveKeeper, SaveNews, Server, ServerPorts,
+};
+use ow_null::{LoopbackNet, NullNet};
 use ow_port_platform::{FrameControl, FrameHandler};
 use ow_port_telemetry::Severity;
 use ow_session::SaveGame;
 use ow_time::FixedStep;
+
+/// Makes the server of a world that somebody steps into: from the adapters it is to
+/// have, where they step in, and the game as they left it if they were in it before.
+/// The adapters may have served an earlier world, so what holds something of it, such
+/// as the physics, is to be replaced. Their network endpoint is right as it is.
+pub type WorldMaker = Box<dyn FnMut(ServerPorts, Entry, Option<SaveGame>) -> Server + Send>;
+
+/// The way in and out of a world that can also be looked at from outside.
+struct Way {
+    maker: WorldMaker,
+    /// What the server is made from, while there is none.
+    ports: Option<ServerPorts>,
+    /// The game as the player left it.
+    left: Option<SaveGame>,
+}
 
 /// A server half, a client half, or both, driven by real elapsed time.
 pub struct Simulation {
@@ -13,6 +30,7 @@ pub struct Simulation {
     client: Option<Client>,
     fixed_step: FixedStep,
     saves: Option<SaveKeeper>,
+    way: Option<Way>,
 }
 
 impl Simulation {
@@ -36,7 +54,47 @@ impl Simulation {
             client: Some(client),
             fixed_step,
             saves: None,
+            way: None,
         }
+    }
+
+    /// A world looked at from outside that the player can step into and out of again,
+    /// in one process. There is no server until they step in; `maker` makes it then,
+    /// from `server_ports`.
+    pub fn from_outside(
+        server_ports: ServerPorts,
+        client_ports: ClientPorts,
+        tick_rate_hz: f64,
+        maker: WorldMaker,
+    ) -> Self {
+        let mut client = Client::new(client_ports);
+        client.set_can_wait(true);
+        client.set_door(DoorStands::Outside);
+        Self {
+            server: None,
+            client: Some(client),
+            fixed_step: FixedStep::new(1.0 / tick_rate_hz.max(1.0)),
+            saves: None,
+            way: Some(Way {
+                maker,
+                ports: Some(server_ports),
+                left: None,
+            }),
+        }
+    }
+
+    /// Lets the player of a world in this process step out of it, look at it from
+    /// outside, and step in again, for which `maker` makes the server.
+    pub fn open_door(&mut self, maker: WorldMaker) {
+        let (Some(_), Some(client)) = (&self.server, &mut self.client) else {
+            return;
+        };
+        client.set_door(DoorStands::Inside);
+        self.way = Some(Way {
+            maker,
+            ports: None,
+            left: None,
+        });
     }
 
     /// A dedicated server with no client half.
@@ -48,6 +106,7 @@ impl Simulation {
             client: None,
             fixed_step,
             saves: None,
+            way: None,
         }
     }
 
@@ -58,6 +117,7 @@ impl Simulation {
             client: Some(Client::new(client_ports)),
             fixed_step: FixedStep::new(1.0 / 60.0),
             saves: None,
+            way: None,
         }
     }
 
@@ -98,11 +158,11 @@ impl Simulation {
         } else {
             Severity::Info
         };
-        if let Some(server) = &mut self.server {
-            server
-                .ports_mut()
-                .telemetry
-                .log(severity, "saves", &format!("play: {}", news.words));
+        let kept = self.way.as_mut().and_then(|way| way.ports.as_mut());
+        let ports = self.server.as_mut().map(Server::ports_mut).or(kept);
+        if let Some(ports) = ports {
+            let words = format!("play: {}", news.words);
+            ports.telemetry.log(severity, "saves", &words);
         }
     }
 
@@ -135,6 +195,41 @@ impl Simulation {
         }
     }
 
+    /// Lets the player in or out, if they asked for it.
+    fn step_door(&mut self) {
+        let (Some(way), Some(client)) = (&mut self.way, &mut self.client) else {
+            return;
+        };
+        let told = match client.take_door_request() {
+            Some(DoorRequest::Enter(entry)) => {
+                let Some(mut ports) = way.ports.take() else {
+                    return;
+                };
+                let (server_net, client_net) = LoopbackNet::pair();
+                ports.net = Box::new(server_net);
+                self.server = Some((way.maker)(ports, entry, way.left.take()));
+                client.join_server(Box::new(client_net));
+                client.set_door(DoorStands::Inside);
+                None
+            }
+            Some(DoorRequest::Leave) => {
+                let Some(server) = self.server.take() else {
+                    return;
+                };
+                way.left = Self::game_now(Some(&server));
+                way.ports = Some(server.into_ports());
+                client.join_server(Box::new(NullNet));
+                client.set_door(DoorStands::Outside);
+                let game = way.left.clone();
+                self.saves.as_mut().and_then(|saves| saves.finish(game))
+            }
+            None => None,
+        };
+        if let Some(news) = told {
+            self.log_save(&news);
+        }
+    }
+
     /// Advances by `elapsed_seconds` of real time: as many fixed server ticks
     /// as are due, then one client frame. While the player of a world of
     /// their own takes pictures, no ticks are.
@@ -149,6 +244,7 @@ impl Simulation {
         if let Some(client) = &mut self.client {
             client.frame(elapsed_seconds);
         }
+        self.step_door();
         self.step_saves(elapsed_seconds);
         if self.client.as_ref().is_some_and(Client::exit_requested) {
             return FrameControl::Exit;
@@ -233,6 +329,71 @@ mod tests {
                 heard.push(context.session.notice.clone());
             }
         }
+    }
+
+    /// Steps in on the third frame, out on the sixth and in again on the ninth.
+    struct GoesInAndOut {
+        frames: u32,
+        seen: Arc<Mutex<Vec<(DoorStands, bool)>>>,
+    }
+
+    impl ClientModule for GoesInAndOut {
+        fn name(&self) -> &str {
+            "goes_in_and_out"
+        }
+        fn frame(&mut self, context: &mut ClientContext<'_>) {
+            self.frames += 1;
+            let entry = Entry {
+                latitude_rad: 0.5,
+                longitude_rad: f64::from(self.frames),
+                heading_rad: 0.0,
+                world_seconds: 1.0e9,
+                weather: None,
+            };
+            match self.frames {
+                3 | 9 => context.ask_door(DoorRequest::Enter(entry)),
+                6 => context.ask_door(DoorRequest::Leave),
+                _ => {}
+            }
+            let hears = context.snapshot.tick > 0;
+            self.seen.lock().unwrap().push((context.door(), hears));
+        }
+    }
+
+    #[test]
+    fn whoever_looks_from_outside_steps_in_and_out_and_finds_their_game_again() {
+        let made = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&made);
+        let maker: WorldMaker = Box::new(move |ports, entry, left| {
+            told.lock()
+                .unwrap()
+                .push((entry.longitude_rad, left.is_some()));
+            let mut server = Server::new(ports, 60.0);
+            server.add_module(Box::new(Game));
+            server
+        });
+        let mut simulation =
+            Simulation::from_outside(ServerPorts::null(), ClientPorts::null(), 60.0, maker);
+        let store = MemoryStorage::new();
+        simulation.keep_saves(SaveKeeper::new(Box::new(store), 0.0));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        simulation
+            .client_mut()
+            .unwrap()
+            .add_module(Box::new(GoesInAndOut {
+                frames: 0,
+                seen: Arc::clone(&seen),
+            }));
+        for _ in 0..12 {
+            simulation.advance(0.05);
+        }
+        assert_eq!(*made.lock().unwrap(), [(3.0, false), (9.0, true)]);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[2], (DoorStands::Outside, false));
+        assert_eq!(seen[4].0, DoorStands::Inside);
+        assert_eq!(seen[7], (DoorStands::Outside, false));
+        assert_eq!(seen[10].0, DoorStands::Inside);
+        assert!(simulation.server().is_some());
     }
 
     fn played(mut simulation: Simulation, store: Option<MemoryStorage>) -> Vec<String> {

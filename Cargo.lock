@@ -315,6 +315,7 @@ dependencies = [
  "ow-time",
  "ow-traffic",
  "ow-vehicles",
+ "ow-viewer",
  "ow-weather",
  "ow-wildlife",
  "ow-wire",
@@ -401,6 +402,15 @@ dependencies = [
  "ow-math",
  "ow-rules",
  "ow-terrain",
+]
+
+[[package]]
+name = "ow-viewer"
+version = "0.1.0"
+dependencies = [
+ "ow-geo",
+ "ow-math",
+ "ow-wire",
 ]
 
 [[package]]
