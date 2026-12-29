@@ -16,7 +16,7 @@ Status: accepted. Builds on 0171 and 0420.
 - **At most 600 are kept broken in a session, and one blast breaks at most 60.** Everyone who joins
   is told of each of them.
 
-Play messages go to a new version. Damage records and saves keep theirs: what was written before
+Play messages go to version 67. Damage records and saves keep theirs: what was written before
 reads as it did, which a test with such a save checks.
 
 ## Consequences

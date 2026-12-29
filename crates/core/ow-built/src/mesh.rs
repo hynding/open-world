@@ -679,6 +679,10 @@ pub fn door_of(tile: &BuiltTile, place: &Place) -> Option<Door> {
     })
 }
 
+/// A part of a wall from one place along it to another, with the heights between which it has
+/// holes, in metres.
+type Strip = (f64, f64, Vec<(f64, f64)>);
+
 /// The rectangles of wall left around the holes in one wall, each as
 /// its start and end along the wall and its bottom and top, in metres.
 /// The holes may be over one another and may overlap.
@@ -700,7 +704,7 @@ pub(crate) fn wall_pieces(length: f64, bottom: f64, top: f64, holes: &[Hole]) ->
     cuts.extend([0.0, length]);
     cuts.sort_by(f64::total_cmp);
     // From one cut to the next the same holes are over one another.
-    let mut strips: Vec<(f64, f64, Vec<(f64, f64)>)> = Vec::new();
+    let mut strips: Vec<Strip> = Vec::new();
     for ends in cuts.windows(2) {
         let [start, end] = *ends else { continue };
         if end <= start {
@@ -1342,11 +1346,14 @@ fn add_shop_steps(mesh: &mut BuiltMesh, building: &Building, place: &Place) {
     add_steps(mesh, &at, (-half, half), foot, count.min(MOST_SHOP_STEPS));
 }
 
+/// What says the damage record of a building and which of its windows are broken.
+type Broken<'a, 'b> = (&'a dyn Fn(u32) -> u64, &'a dyn Fn(u32) -> &'b [u32]);
+
 fn add_buildings<'a>(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
     which: Range<usize>,
-    (lost_walls, broken): (&dyn Fn(u32) -> u64, &dyn Fn(u32) -> &'a [u32]),
+    (lost_walls, broken): Broken<'_, 'a>,
     (left_out, sees): (&BTreeSet<usize>, bool),
 ) {
     let mut doors = OpenDoors::of(tile, lost_walls);
