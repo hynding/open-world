@@ -2619,6 +2619,7 @@ impl ClientModule for EarthViewer {
                 self.bathers.update(context.ports, eye, day, built, &fine_m);
                 self.kites.update(
                     context.ports,
+                    eye,
                     &self.bathers.fliers(),
                     self.wind_m_s(),
                     sea.seconds,

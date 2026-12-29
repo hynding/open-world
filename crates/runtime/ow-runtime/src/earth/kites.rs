@@ -25,6 +25,8 @@ const WANDERS_RAD: (f64, f64) = (0.2, 0.07);
 const WANDERS_RAD_S: (f64, f64) = (0.43, 0.71);
 /// How thick the string is drawn, in metres.
 const STRING_THICK_M: f32 = 0.015;
+/// The least it is drawn, in shares of how far off it is: less than a pixel would leave gaps.
+const STRING_THIN: f64 = 0.0009;
 /// Half as wide as a kite is, and how far its top and its foot are from where its spars cross,
 /// in metres.
 const HALF_WIDE_M: f32 = 0.85;
@@ -147,11 +149,12 @@ impl KiteLayer {
         self.flown.len()
     }
 
-    /// Shows the kites of `fliers` as they are `seconds` into the time, in a wind towards the
-    /// east and the north, in metres per second.
+    /// Shows the kites of `fliers` to an `eye`, in Earth-centred metres, as they are `seconds`
+    /// into the time, in a wind towards the east and the north, in metres per second.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
+        eye: DVec3,
         fliers: &[Flier],
         wind_m_s: (f64, f64),
         seconds: f64,
@@ -185,8 +188,11 @@ impl KiteLayer {
             let toward = along.normalize_or(up);
             let faces = DQuat::look_to(toward * -1.0, up).as_quat();
             let at_kite = Transform::from_translation(kite).with_rotation(faces);
+            // Seen from near the hand it is thin there.
+            let away_m = eye.distance(hand).min(eye.distance(kite));
+            let thick = (away_m * STRING_THIN / f64::from(STRING_THICK_M)).max(1.0) as f32;
             let at_string = Transform {
-                scale: Vec3::new(1.0, 1.0, along.length() as f32),
+                scale: Vec3::new(thick, thick, along.length() as f32),
                 ..Transform::from_translation(hand)
                     .with_rotation(DQuat::look_to(toward, up).as_quat())
             };
@@ -273,11 +279,11 @@ mod tests {
     fn kites_go_up_with_the_wind_and_come_down_without() {
         let mut ports = ClientPorts::null();
         let mut layer = KiteLayer::default();
-        layer.update(&mut ports, &[flier()], (4.0, 2.0), 1.0);
-        layer.update(&mut ports, &[flier()], (4.0, 2.0), 1.1);
+        layer.update(&mut ports, flier().hand, &[flier()], (4.0, 2.0), 1.0);
+        layer.update(&mut ports, flier().hand, &[flier()], (4.0, 2.0), 1.1);
         assert_eq!(layer.count(), 1);
         assert_eq!(ports.render.stats().instances, 2);
-        layer.update(&mut ports, &[flier()], (0.0, 0.0), 1.2);
+        layer.update(&mut ports, flier().hand, &[flier()], (0.0, 0.0), 1.2);
         assert_eq!(layer.count(), 0);
         assert_eq!(ports.render.stats().instances, 0);
         for colours in COLOURS {

@@ -276,6 +276,9 @@ pub enum StandIn {
     CleaningRopes,
     /// The platform window cleaners stand on, with the wall on its -Z side.
     CleaningPlatform,
+    /// A mail truck that stands at the kerb. It faces -Z; the origin is on the ground under its
+    /// middle.
+    MailTruck,
     /// A street sweeper at work. It faces -Z.
     Sweeper,
     /// An ice cream truck on its way, with its tune on. It faces -Z.
@@ -292,7 +295,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 95] = [
+    pub const ALL: [Self; 96] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -383,6 +386,7 @@ impl StandIn {
         Self::GarbageTruckTipping,
         Self::CleaningRopes,
         Self::CleaningPlatform,
+        Self::MailTruck,
         Self::Sweeper,
         Self::IceCreamTruck,
         Self::IceCreamTruckSelling,

@@ -19,6 +19,7 @@ mod homes;
 mod knock;
 mod law;
 mod mail;
+mod mail_trucks;
 pub(super) mod market;
 mod onlook;
 mod onward;
@@ -468,6 +469,8 @@ pub(super) struct Town {
     looks_for_yard_sales: BTreeMap<TileId, u32>,
     /// The mail of the tiles there are.
     mail: BTreeMap<TileId, mail::TileMail>,
+    /// Where the mail trucks stop.
+    mail_trucks: Vec<mail_trucks::MailTruck>,
     /// The stages that can be put up.
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
@@ -657,6 +660,7 @@ impl Town {
             looked_for_trucks: BTreeSet::new(),
             looks_for_trucks: BTreeMap::new(),
             mail: BTreeMap::new(),
+            mail_trucks: Vec::new(),
             yard_sales: Vec::new(),
             looked_for_yard_sales: BTreeSet::new(),
             looks_for_yard_sales: BTreeMap::new(),
@@ -1667,6 +1671,26 @@ impl PlayServer {
                 &self.ground,
                 context.world,
             );
+            if turn.mail.is_some() {
+                self.town
+                    .look_for_mail_trucks(self.kerb.rooms(), &self.ground);
+            }
+            let mail_truck = self.town.set_mail_trucks_out(
+                &players,
+                context.ports.physics.as_mut(),
+                context.world,
+            );
+            if let Some(at) = mail_truck {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a mail truck stands at {:.6}, {:.6}",
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
             if let Some(at) = carrier {
                 context.ports.telemetry.log(
                     Severity::Info,

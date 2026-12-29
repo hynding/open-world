@@ -162,6 +162,11 @@ impl Kerb {
         })
     }
 
+    /// What room each tile leaves at its kerbs.
+    pub(super) fn rooms(&self) -> impl Iterator<Item = (TileId, &ParkingRoom)> {
+        self.kept.iter().map(|(tile, (room, _))| (*tile, &**room))
+    }
+
     fn watch(&self) -> KerbWatch {
         KerbWatch {
             out: self
@@ -263,8 +268,12 @@ impl PlayServer {
             .chain(self.crafts.iter().map(|unit| unit.place))
             .map(|at| at.to_ecef())
             .collect();
-        // Where a food truck stops nobody parks.
-        let trucks: Vec<DVec3> = self.town.truck_places().collect();
+        // Where a food truck or a mail truck stops nobody parks.
+        let trucks: Vec<DVec3> = self
+            .town
+            .truck_places()
+            .chain(self.town.mail_truck_places())
+            .collect();
         let physics = &mut *context.ports.physics;
         let world = &mut *context.world;
         let kept = &self.kerb.kept;
