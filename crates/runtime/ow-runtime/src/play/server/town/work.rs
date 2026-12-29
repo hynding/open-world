@@ -57,7 +57,7 @@ impl Errand {
 
 /// The way from one place to another: how far in metres, and its compass
 /// direction in words.
-fn way(from: Geodetic, to: Geodetic) -> (f64, &'static str) {
+pub(super) fn way(from: Geodetic, to: Geodetic) -> (f64, &'static str) {
     let local = LocalFrame::at(from).to_local(to.to_ecef());
     (
         hypot(local.x, local.z),
@@ -66,7 +66,7 @@ fn way(from: Geodetic, to: Geodetic) -> (f64, &'static str) {
 }
 
 /// A distance as people say it: to the nearest ten metres.
-fn roughly(distance_m: f64) -> String {
+pub(super) fn roughly(distance_m: f64) -> String {
     format!("{:.0} m", (distance_m / 10.0).round().max(1.0) * 10.0)
 }
 

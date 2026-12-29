@@ -107,6 +107,9 @@ struct Call {
     who: u64,
     /// Where they lie.
     place: Geodetic,
+    /// Where they were taken ill, which a road leads to: they may have come to lie
+    /// a little too far from it.
+    fell_at: Geodetic,
     /// How long ago they went down, in seconds.
     since_s: f64,
     first_aid: bool,
@@ -231,6 +234,7 @@ impl PlayServer {
         self.medics.call = Some(Call {
             who,
             place,
+            fell_at: place,
             since_s: 0.0,
             first_aid: false,
             stage: Stage::Rung,
@@ -407,14 +411,16 @@ impl PlayServer {
         let players = self.watchers();
         let shapes = self.traffic_shapes();
         let number = AMBULANCE_IDS + u64::from(self.medics.watch.taken_ill);
-        let sent = self.traffic.send_responder(
-            Service::Ambulance,
-            (number, call.place.to_ecef(), BESIDE_ROAD_M),
-            &players,
-            &shapes,
-            context.world,
-            &mut *context.ports.physics,
-        )?;
+        let sent = [call.place, call.fell_at].into_iter().find_map(|to| {
+            self.traffic.send_responder(
+                Service::Ambulance,
+                (number, to.to_ecef(), BESIDE_ROAD_M),
+                &players,
+                &shapes,
+                context.world,
+                &mut *context.ports.physics,
+            )
+        })?;
         self.medics.watch.sent += 1;
         let from_m = self
             .traffic
@@ -479,6 +485,9 @@ impl PlayServer {
         let on_foot = player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
+            && player.seat.is_none()
+            && player.berth.is_none()
+            && player.surf.is_none()
             && !player.is_carried()
             && !player.composure.is_down();
         on_foot

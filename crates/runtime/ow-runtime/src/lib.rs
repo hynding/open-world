@@ -9,6 +9,7 @@
 
 mod again;
 mod airliners;
+mod apart;
 mod bike_mesh;
 mod bin_mesh;
 mod body;
@@ -36,6 +37,7 @@ mod jet_ski_mesh;
 mod landmarks;
 mod lobby;
 mod mail_truck_mesh;
+mod mods;
 mod narrator;
 mod night_mesh;
 mod origin;
@@ -81,7 +83,7 @@ mod yard_sale_mesh;
 pub use airliners::{AirRoute, AirSort};
 pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{
-    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP,
+    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModsHere,
     SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};

@@ -63,7 +63,7 @@ fn people(session: &Session) -> ConflictWatch {
 
 /// Walks at whoever on the street is nearest and on their feet, and
 /// pushes them over.
-fn push_someone(session: &mut Session) -> Result<(), String> {
+pub(super) fn push_someone(session: &mut Session) -> Result<(), String> {
     let pushes = law(session).pushes;
     let mut pressed_at = None;
     for frame in 0..(CHASE_SECONDS * super::RATE_HZ) as u32 {

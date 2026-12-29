@@ -34,6 +34,7 @@ use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
 use crate::earth::maker_layer::MakerLayer;
 use crate::earth::marks::MarkLayer;
+use crate::earth::perchers::{self, Perchers, Posts, way_to_sea};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pigeons::{self, Pigeons};
 use crate::earth::pins::covers;
@@ -372,6 +373,7 @@ pub struct EarthViewer {
     flames: FlameLayer,
     small: SmallLife,
     pigeons: Pigeons,
+    perchers: Perchers,
     waders: Waders,
     squirrels: Squirrels,
     kerb_bins: BinLayer,
@@ -752,6 +754,7 @@ impl EarthViewer {
             flames: FlameLayer::default(),
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
+            perchers: Perchers::default(),
             waders: Waders::default(),
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
@@ -2052,12 +2055,33 @@ impl EarthViewer {
             self.waders
                 .update(context.ports, eye, now, &figures, &ground_m);
         }
+        self.look_for_perchers(eye, seconds);
+        self.perchers.update(context.ports, &day, seconds, &figures);
         self.pigeons.update(context.ports, &day, seconds, figures);
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
+        telemetry.gauge("wildlife.perchers", self.perchers.count() as f64);
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
         telemetry.gauge("wildlife.sanderlings", self.waders.count() as f64);
         self.show_kerb_bins(context, eye);
+    }
+
+    /// Finds the posts by the water round the eye that a bird may rest on, if it is time to.
+    fn look_for_perchers(&mut self, eye: DVec3, seconds: f64) {
+        if !self.perchers.wants_a_look(eye, seconds) {
+            return;
+        }
+        let mut posts = Posts::default();
+        if let (Some(built), Some(terrain)) = (&self.built, &self.terrain) {
+            let within_m = perchers::SEEN_WITHIN_M;
+            let level_m = self.sea_level_m;
+            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
+            posts.piles = built.pile_tops_near(eye, within_m, level_m);
+            if way_to_sea(Geodetic::from_ecef(eye), level_m, &ground_m).is_some() {
+                posts.lights = built.light_tops_near(eye, within_m);
+            }
+        }
+        self.perchers.look(eye, seconds, &posts);
     }
 
     /// Shows the bins at the kerb round the eye where they are to be emptied today.
@@ -3300,6 +3324,8 @@ impl ClientModule for EarthViewer {
             sun_rad: by_light_rad,
             powered: power,
         };
+        self.landmarks
+            .take_mods(context.ports, &context.session.mods);
         self.landmarks.show_damage(context.damage);
         self.landmarks.update(context.ports, &moment);
         // They are drawn with the next frame, and are to be on their ride then.

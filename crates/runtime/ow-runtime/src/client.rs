@@ -17,9 +17,10 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
-    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Hello, MessageKind, MoveTo,
-    NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal,
-    ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Welcome, message_kind,
+    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Hello, MessageKind, ModShown,
+    Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus,
+    PrimitiveShape, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Welcome,
+    message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::CarRules;
@@ -74,6 +75,29 @@ pub struct SessionNews {
     pub escalators: ow_assembly::EscalatorRules,
     /// The challenges that players share on the server.
     pub challenges: Vec<ow_session::SharedChallenge>,
+    /// The mods of the server's world.
+    pub mods: ModsHere,
+}
+
+/// The mods of a server's world, as it told of them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModsHere {
+    /// The mods, in the order they are laid over the world.
+    pub mods: Vec<ModShown>,
+    /// How many times the server has said which there are, or a new server
+    /// has been joined: it goes up with each.
+    pub count: u64,
+    /// How high the feet of their places are that are known, by number
+    /// through all of them, in metres above the ellipsoid.
+    pub feet: BTreeMap<u32, f64>,
+}
+
+impl ModsHere {
+    fn replace(&mut self, mods: Vec<ModShown>) {
+        self.mods = mods;
+        self.feet.clear();
+        self.count += 1;
+    }
 }
 
 impl SessionNews {
@@ -391,6 +415,15 @@ impl ClientContext<'_> {
             self.car_lead.stands_on(status.ground, &status.weather);
             self.car_lead
                 .fitted_with(status.stages, status.engine_rpm <= 0.0);
+            let own = status.follow.and_then(|own| {
+                self.snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == own)
+            });
+            if let Some(Appearance::Figure { dents, .. }) = own.map(|own| &own.appearance) {
+                self.car_lead.worn(dents.parts());
+            }
             self.car_lead.sent(input, self.elapsed_seconds, power);
         }
         let dry = self.status.filter(|status| status.fuel == 0.0);
@@ -703,6 +736,7 @@ impl Client {
         self.session.roster = Roster::default();
         self.session.group = GroupNews::default();
         self.session.challenges.clear();
+        self.session.mods.replace(Vec::new());
     }
 
     fn say_hello(&mut self) {
@@ -750,6 +784,29 @@ impl Client {
     /// True once a module has asked the application to close.
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
+    }
+
+    /// Takes in what the server says of its mods, and tells the player which
+    /// there are.
+    fn take_mods(&mut self, modded: Modded) {
+        match modded {
+            Modded::World(mods) => {
+                if !mods.is_empty() {
+                    let titles: Vec<&str> = mods.iter().map(|it| it.title.as_str()).collect();
+                    let line = format!("Mods in this world: {}", titles.join(", "));
+                    self.ports.telemetry.log(Severity::Info, "session", &line);
+                    self.tell(&line);
+                }
+                self.session.mods.replace(mods);
+            }
+            Modded::Feet(feet) => {
+                // A number past all there can be is of no place, and nothing
+                // is to grow by what a server makes up.
+                let most = ow_mods::MOST_MODS * ow_mods::MOST_PLACES;
+                let known = feet.into_iter().filter(|(it, _)| (*it as usize) < most);
+                self.session.mods.feet.extend(known);
+            }
+        }
     }
 
     fn receive(&mut self) {
@@ -865,6 +922,9 @@ impl Client {
                 Some(MessageKind::Noises) => Noises::decode(&bytes)
                     .map(|heard| self.noises.extend(heard.noises))
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Modded) => Modded::decode(&bytes)
+                    .map(|modded| self.take_mods(modded))
+                    .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
                 Some(
                     MessageKind::Input
@@ -975,12 +1035,19 @@ impl Client {
                 Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
                 _ => self.craft_lead.wheels_of(0.0),
             };
+            let worn = match &entity.appearance {
+                Appearance::Figure { kind, dents, .. } => {
+                    kind.build().map(|build| (build, dents.parts()))
+                }
+                _ => None,
+            };
             self.craft_lead.heard(&CraftNews {
                 status,
                 at_s: status.tick as f64 / self.view.tick_hz().max(1.0),
                 place_m,
                 rotation,
                 wheels,
+                worn,
                 drawn_m: entity.transform.translation,
             });
         }

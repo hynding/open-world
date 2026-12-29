@@ -47,6 +47,7 @@ mod landmarks;
 mod lawn;
 mod maker_layer;
 mod marks;
+mod perchers;
 mod photo;
 mod pigeons;
 mod pins;

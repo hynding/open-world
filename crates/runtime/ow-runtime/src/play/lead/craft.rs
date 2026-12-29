@@ -22,8 +22,8 @@ use ow_math::{DQuat, DVec3, Quat};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
 use ow_vehicles::{
-    Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, Footing, GroundRules, JetSki,
-    Pace, Paddleboard, Sub, SubControls, Windsurfer,
+    Bike, BikeControls, Boat, BoatControls, Build, Dinghy, DinghyControls, Footing, GroundRules,
+    JetSki, Pace, Paddleboard, Parts, Sub, SubControls, Windsurfer,
 };
 use std::collections::VecDeque;
 
@@ -64,7 +64,7 @@ const SLOPE_MOST: f64 = 0.5;
 
 /// How hard a boat with an empty tank is paddled, as a share of its engine's
 /// thrust.
-const PADDLED_SHARE: f32 = 0.03;
+pub(crate) const PADDLED_SHARE: f32 = 0.03;
 
 fn key(pressed: bool) -> f64 {
     f64::from(u8::from(pressed))
@@ -563,7 +563,7 @@ impl Shadow {
                 floats,
                 throttle,
             } => {
-                let controls = plane_controls(input, throttle, dt);
+                let mut controls = plane_controls(input, throttle, dt);
                 let grounded = around.rest_m.is_some_and(|rest| flyer.position.y <= rest);
                 let wind = if grounded { DVec3::ZERO } else { wind };
                 let plane = rules.plane_on(*floats);
@@ -572,10 +572,12 @@ impl Shadow {
                 if *floats && foot_m < around.sea_m + IN_WATER_M {
                     wing = rules.floats.in_water(wing);
                 }
+                rules.wear_wing(&mut wing, &mut controls, grounded);
                 flyer.step(dt, &wing, &controls, wind, density, around.rest_m);
             }
             Self::Helicopter(craft) => {
-                let controls = helicopter_controls(input);
+                let mut controls = helicopter_controls(input);
+                rules.wear_rotors(&mut controls, around.rest_m.is_some());
                 if around.rest_m.is_none() {
                     craft.rotor_share = 1.0;
                 }
@@ -706,13 +708,17 @@ pub(crate) struct CraftNews<'a> {
     pub(crate) rotation: Quat,
     /// Which two wheels they are, if it has two.
     pub(crate) wheels: Wheels,
+    /// What it is put together from and how its parts are held, if any can come off.
+    pub(crate) worn: Option<(Build, Parts)>,
     /// Where it was drawn until now, in Earth-centred metres.
     pub(crate) drawn_m: DVec3,
 }
 
 /// The lead of whatever a client's own player moves in, other than a car.
 pub(crate) struct CraftLead {
+    /// The rules of whatever it is with its parts as they are, and as it was made.
     rules: GearRules,
+    made: GearRules,
     ground: GroundRules,
     now: Option<Shadow>,
     unanswered: VecDeque<Sent>,
@@ -731,6 +737,7 @@ impl CraftLead {
     fn by(rules: GearRules, ground: GroundRules) -> Self {
         Self {
             rules,
+            made: rules,
             ground,
             now: None,
             unanswered: VecDeque::new(),
@@ -792,7 +799,7 @@ impl CraftLead {
     /// Forgets everything: the player is in nothing that is led.
     pub(crate) fn rest(&mut self) {
         if self.now.is_some() {
-            *self = Self::by(self.rules, self.ground);
+            *self = Self::by(self.made, self.ground);
         }
     }
 
@@ -862,6 +869,10 @@ impl CraftLead {
         {
             self.rest();
         }
+        self.rules = match news.worn {
+            Some((build, parts)) => self.made.worn(build, parts),
+            None => self.made,
+        };
         let before = self.heard.take();
         // The shadow as it was after the newest controls answered.
         let mut held_s = 0.0;
@@ -1049,6 +1060,7 @@ mod tests {
         let (frame, place_m) = off_the_pier(-5.0);
         let mut lead = CraftLead::new();
         lead.heard(&CraftNews {
+            worn: None,
             status: &submerged(0, 5.0),
             at_s: 1.0,
             place_m,
@@ -1080,6 +1092,7 @@ mod tests {
         };
         let mut lead = CraftLead::new();
         lead.heard(&CraftNews {
+            worn: None,
             status: &status,
             at_s: 1.0,
             place_m,

@@ -102,6 +102,7 @@ pub fn check_charging(
             fit: CarFit {
                 fuel: NEARLY_FLAT,
                 stages: [0; 3],
+                parts: ow_vehicles::Parts::WHOLE,
             },
         }),
         ..SaveGame::default()

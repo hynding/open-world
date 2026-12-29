@@ -1,4 +1,5 @@
-//! What people hold in their hand for a while: the ice cream they bought at a truck.
+//! What people hold in their hand for a while: the ice cream they bought at a truck, and what
+//! they carry out of a shop.
 
 use super::Person;
 use crate::play::server::PlayServer;
@@ -27,27 +28,83 @@ pub(in crate::play::server) fn ice_cream_color(id: u64) -> [f32; 4] {
     FLAVOURS.get(index).copied().unwrap_or([1.0; 4])
 }
 
+/// What people carry out of a shop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Bought {
+    /// Something hot to drink.
+    Cup,
+    /// A paper bag.
+    Bag,
+}
+
+/// The width, height and depth of a cup and of a bag, in metres.
+const CUP_M: Vec3 = Vec3::new(0.08, 0.13, 0.08);
+const BAG_M: Vec3 = Vec3::new(0.3, 0.34, 0.13);
+const CUP_COLOR: [f32; 4] = [0.88, 0.86, 0.82, 1.0];
+/// What colours bags are: brown paper, white, blue and green.
+const BAG_COLORS: [[f32; 4]; 4] = [
+    [0.52, 0.36, 0.2, 1.0],
+    [0.85, 0.85, 0.83, 1.0],
+    [0.1, 0.25, 0.5, 1.0],
+    [0.12, 0.38, 0.22, 1.0],
+];
+
 /// Something in somebody's hand.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Treat {
     pub(super) entity: Entity,
     /// How long it lasts yet, in seconds.
     left_s: f64,
+    /// Whether it is from a shop.
+    is_bought: bool,
 }
 
 impl Person {
     /// Puts an ice cream in their hand that lasts them `lasts_s` seconds.
     pub(super) fn takes_ice_cream(&mut self, lasts_s: f64, world: &mut World) {
+        let look = (
+            CarriedAt::Raised,
+            PrimitiveShape::IceCream,
+            ICE_CREAM_M,
+            ice_cream_color(self.id),
+        );
+        self.holds(look, lasts_s, false, world);
+    }
+
+    /// Puts what they bought in their hand for `lasts_s` seconds.
+    pub(super) fn takes(&mut self, bought: Bought, lasts_s: f64, world: &mut World) {
+        let color = (self.id >> 16) as usize % BAG_COLORS.len();
+        let color = BAG_COLORS.get(color).copied().unwrap_or([1.0; 4]);
+        let shape = PrimitiveShape::Cuboid;
+        let look = match bought {
+            Bought::Cup => (CarriedAt::Raised, shape, CUP_M, CUP_COLOR),
+            Bought::Bag => (CarriedAt::Hand, shape, BAG_M, color),
+        };
+        self.holds(look, lasts_s, true, world);
+    }
+
+    /// Whether they hold something from a shop.
+    pub(super) fn has_bought(&self) -> bool {
+        self.treat.is_some_and(|treat| treat.is_bought)
+    }
+
+    fn holds(
+        &mut self,
+        (at, shape, size, color): (CarriedAt, PrimitiveShape, Vec3, [f32; 4]),
+        lasts_s: f64,
+        is_bought: bool,
+        world: &mut World,
+    ) {
         let by = world.get::<Replicated>(self.entity).map(|shown| shown.id);
         let (None, Some(by)) = (self.treat, by) else {
             return;
         };
         let look = Appearance::Carried {
             by,
-            at: CarriedAt::Raised,
-            shape: PrimitiveShape::IceCream,
-            size: ICE_CREAM_M,
-            color: ice_cream_color(self.id),
+            at,
+            shape,
+            size,
+            color,
             lights_m: 0.0,
         };
         let at = PlayServer::person_transform(self.place, 0.0);
@@ -55,6 +112,7 @@ impl Person {
         self.treat = Some(Treat {
             entity,
             left_s: lasts_s,
+            is_bought,
         });
     }
 

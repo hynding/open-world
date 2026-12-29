@@ -19,10 +19,11 @@ use ow_built::{
     PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
-    add_street_signs, barriers_mesh_as, begin_sites, door_of, door_steps, escalators, fittings,
-    hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line, kerb_bins_before, lit_billboards,
-    lost_piles, paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes,
-    street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
+    add_street_signs, barriers_mesh_as, begin_sites, dock_piles, door_of, door_steps, escalators,
+    fittings, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line, kerb_bins_before,
+    lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings, street_lights,
+    street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of,
+    trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -2203,6 +2204,38 @@ impl BuiltLayer {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(most);
         near.into_iter().map(|(_, lamp)| lamp).collect()
+    }
+
+    /// The street lights that stand within `within_m` metres of `eye`, each by the top of its
+    /// arm in Earth-centred metres, with the compass direction the arm points in radians.
+    pub(crate) fn light_tops_near(&self, eye: DVec3, within_m: f64) -> Vec<(DVec3, f64)> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| {
+                let stands = |light: &&StreetLight| !drawn.lights_down.contains(&light.number);
+                drawn.lights.iter().filter(stands)
+            })
+            .map(|light| (light.top(), light.heading_rad))
+            .filter(|(top, _)| top.distance(eye) < within_m)
+            .collect()
+    }
+
+    /// The tops of the piles of docks within `within_m` metres of `eye`, in Earth-centred
+    /// metres, with the sea `sea_m` metres above the ellipsoid.
+    pub(crate) fn pile_tops_near(&self, eye: DVec3, within_m: f64, sea_m: f64) -> Vec<DVec3> {
+        let around = GeoRect::around(Geodetic::from_ecef(eye), within_m);
+        let mut tops = Vec::new();
+        for id in self.shown_in(&around) {
+            let mut tile = BuiltTile::empty(id);
+            tile.areas = self.areas_of(id).map(<[_]>::to_vec).unwrap_or_default();
+            tops.extend(dock_piles(&tile).into_iter().filter_map(|(at, over_m)| {
+                let top = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, sea_m + over_m)
+                    .to_ecef();
+                (top.distance(eye) < within_m).then_some(top)
+            }));
+        }
+        tops
     }
 
     /// The place names of the tiles being drawn.

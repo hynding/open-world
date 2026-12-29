@@ -22,6 +22,7 @@ ow-character.workspace = true
 ow-vehicles.workspace = true
 ow-flight.workspace = true
 ow-scenario.workspace = true
+ow-mods.workspace = true
 ow-inventory.workspace = true
 ow-economy.workspace = true
 ow-routes.workspace = true

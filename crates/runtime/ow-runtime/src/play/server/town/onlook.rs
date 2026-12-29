@@ -7,6 +7,7 @@ use super::buskers::{Stage, StageKind};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use crate::play::server::damage::Damage;
+use ow_agents::Seen;
 use ow_destruction::ObjectKind;
 use ow_geo::Geodetic;
 use ow_math::DVec3;
@@ -36,6 +37,16 @@ const HELPERS: u64 = 0x6865_6c70 << 32;
 const WATER: u64 = 0x7761_7465 << 32;
 const ICE_CREAM: u64 = 0x636f_6e65 << 32;
 const FIRE: u64 = 0x6669_7265 << 32;
+
+/// What it is that people look at from so many metres off.
+pub(super) fn seen_from(off_m: u8) -> Seen {
+    match off_m {
+        FROM_FIRE_M => Seen::Fire,
+        FROM_WATER_M => Seen::Water,
+        FROM_HURT_M => Seen::Hurt,
+        _ => Seen::Helpers,
+    }
+}
 
 /// A place round something, by how far to the side of straight ahead it is, in radians, and
 /// how far off, in metres.

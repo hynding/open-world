@@ -80,6 +80,8 @@ impl PlayServer {
                 .then(|| unit.place.height_m - unit.craft.stands_m(&self.gear)),
             heading_rad: unit.craft.heading_rad(),
             fuel: unit.fuel.clamp(0.0, 1.0) as f32,
+            health: unit.wear.health as f32,
+            parts: unit.wear.parts(),
         })
     }
 
@@ -159,6 +161,8 @@ impl PlayServer {
                 throttle: 0.0,
                 on_ground: true,
                 fuel: kept.fuel,
+                health: kept.health,
+                parts: kept.parts,
             };
             let height_m = height_m + arriving_craft(&still, height_m).stands_m(&self.gear);
             let craft = arriving_craft(&still, height_m);
@@ -167,6 +171,7 @@ impl PlayServer {
             if let Some(unit) = self.crafts.get_mut(index) {
                 unit.fuel = f64::from(kept.fuel);
             }
+            self.wear_craft(index, (kept.health, kept.parts), context);
         }
     }
 }

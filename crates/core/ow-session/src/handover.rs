@@ -13,13 +13,14 @@
 
 use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
-use crate::fit::CarFit;
+use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lobby::{begin, open};
 use crate::look::CarLook;
 use crate::opinion::{read_regard, write_regard};
 use crate::{NetId, Snapshot};
 use ow_math::DVec3;
+use ow_vehicles::Parts;
 use ow_wire::WireError;
 
 /// The four bytes a [`Handover`] begins with.
@@ -257,6 +258,10 @@ pub struct HandedRide {
     pub fuel: f32,
     /// Which coat a horse has, by its number. 0 for anything else.
     pub look: u8,
+    /// The share of its strength it has left, 0 to 1.
+    pub health: f32,
+    /// Which of its parts hang loose or are gone.
+    pub parts: Parts,
 }
 
 /// The lowest a handed vehicle may be said to be, in metres.
@@ -360,6 +365,7 @@ impl Handover {
                 w.f32(car.health);
                 car.look.write(&mut w);
                 car.fit.write(&mut w);
+                write_parts(&mut w, car.fit.parts);
             }
         }
         match &self.ride {
@@ -374,6 +380,8 @@ impl Handover {
                 w.u8(u8::from(ride.on_ground));
                 w.f32(ride.fuel);
                 w.u8(ride.look);
+                w.f32(ride.health);
+                write_parts(&mut w, ride.parts);
             }
         }
         w.into_bytes()
@@ -431,13 +439,14 @@ impl Handover {
         let car = match r.u8()? {
             0 => None,
             1 => {
-                let car = HandedCar {
+                let mut car = HandedCar {
                     heading_rad: r.f64()?,
                     speed_m_s: r.f32()?,
                     health: r.f32()?,
                     look: CarLook::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                     fit: CarFit::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                 };
+                car.fit.parts = read_parts(&mut r)?.ok_or(HandoverError::OutOfRange)?;
                 if !car.heading_rad.is_finite()
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&car.speed_m_s)
                     || !(0.0..=1.0).contains(&car.health)
@@ -468,6 +477,8 @@ impl Handover {
                     },
                     fuel: r.f32()?,
                     look: r.u8()?,
+                    health: r.f32()?,
+                    parts: read_parts(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                 };
                 let slowest = if kind.floats() {
                     -MAX_HANDED_SPEED_M_S
@@ -480,6 +491,7 @@ impl Handover {
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&ride.climb_m_s)
                     || !(0.0..=1.0).contains(&ride.throttle)
                     || !(0.0..=1.0).contains(&ride.fuel)
+                    || !(0.0..=1.0).contains(&ride.health)
                     || (ride.on_ground && !kind.flies())
                     || car.is_some()
                 {
@@ -640,6 +652,7 @@ impl MoveTo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_vehicles::Held;
 
     fn someone() -> Handover {
         Handover {
@@ -697,6 +710,8 @@ mod tests {
                 on_ground: kind.flies(),
                 fuel: 0.4,
                 look: 0,
+                health: 0.7,
+                parts: Parts::WHOLE.with(1, Held::Off),
             });
             assert_eq!(
                 Handover::decode(&rider.encode(42)).unwrap(),
@@ -705,6 +720,7 @@ mod tests {
             for spoil in [
                 |ride: &mut HandedRide| ride.speed_m_s = 400.0,
                 |ride: &mut HandedRide| ride.fuel = 1.5,
+                |ride: &mut HandedRide| ride.health = -0.5,
                 |ride: &mut HandedRide| ride.speed_m_s = -400.0,
                 |ride: &mut HandedRide| ride.heading_rad = f64::INFINITY,
                 |ride: &mut HandedRide| ride.height_m = f64::NAN,
@@ -755,6 +771,7 @@ mod tests {
             fit: CarFit {
                 fuel: 0.2,
                 stages: [0, 1, 2],
+                parts: Parts::WHOLE.with(8, Held::Off).with(0, Held::Loose),
             },
         });
         assert_eq!(

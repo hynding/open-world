@@ -139,6 +139,17 @@ name = "ow-math"
 version = "0.1.0"
 
 [[package]]
+name = "ow-mods"
+version = "0.1.0"
+dependencies = [
+ "ow-assembly",
+ "ow-destruction",
+ "ow-inventory",
+ "ow-math",
+ "ow-rules",
+]
+
+[[package]]
 name = "ow-null"
 version = "0.1.0"
 dependencies = [
@@ -286,6 +297,7 @@ dependencies = [
  "ow-geo",
  "ow-inventory",
  "ow-math",
+ "ow-mods",
  "ow-null",
  "ow-ocean",
  "ow-port-animation",
@@ -339,10 +351,12 @@ dependencies = [
  "ow-entity",
  "ow-geo",
  "ow-math",
+ "ow-mods",
  "ow-rules",
  "ow-scenario",
  "ow-sound",
  "ow-terrain",
+ "ow-vehicles",
  "ow-weather",
  "ow-wire",
 ]
