@@ -4,6 +4,7 @@ use crate::ClientPorts;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
+use crate::errands;
 use crate::play::sound::Creek;
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use crate::steps::Step;
@@ -13,7 +14,7 @@ use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData,
-    MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureHandle,
+    MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
@@ -23,6 +24,7 @@ use ow_terrain::{
     skirt_height_m,
 };
 use ow_viewer::{GroundShape, MapStyle};
+use ow_wire::{ByteReader, ByteWriter, WireError};
 use ow_world::{QualitySettings, View};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -94,6 +96,18 @@ const YELLOW_SAND: [f64; 2] = [0.06, 0.14];
 const REDDER_THAN_LEAVES: f64 = 0.96;
 /// The colour of dry sand where the picture is at its brightest, as a picture has it.
 const DRY_SAND: [f64; 3] = [243.0, 214.0, 178.0];
+/// Up the beach from the wet sand a pixel is part sea and part sand, and looks green. So far up,
+/// from and to, in metres above the ellipsoid, what is as green as this, as shares of its red,
+/// is sand too where bright sand is no farther than this, in metres.
+const MIXED_UP_TO_M: [f64; 2] = [3.0, 3.8];
+const MIXED_GREEN: [f64; 2] = [0.9, 0.98];
+const SAND_WITHIN_M: f64 = 40.0;
+/// And it lies no farther than this from ground as low as the open sea's, in metres.
+const MIXED_WITHIN_M: f64 = 100.0;
+/// How bright that sand is made, as a share of the brightest there is, and how bright and how
+/// yellow a pixel of a beach is at least, as shares of the brightest there is and of its red.
+const MIXED_BRIGHT: f64 = 0.74;
+const BEACH: (f64, f64) = (0.68, 0.14);
 /// It lies no farther than this from ground as low as the open sea's, both in
 /// metres.
 const SEA_WITHIN_M: f64 = 60.0;
@@ -447,7 +461,46 @@ fn near(side: i32, reach: i32, is_so: &dyn Fn(i32, i32) -> bool) -> Vec<bool> {
         .collect()
 }
 
-/// Colours the strand of a tile, where the tide comes and goes, as wet sand. The
+/// 0 at the first of two values, 1 at the second and a straight line between.
+fn ramp(value: f64, [from, to]: [f64; 2]) -> f64 {
+    ((value - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// For each pixel of a picture `across_m` metres wide, whether there is bright sand by it. At
+/// the edge of a picture that shows some, there may be more in the next.
+fn near_beach(picture: &TextureData, across_m: f64) -> Vec<bool> {
+    let side = picture.width as i32;
+    if picture.width != picture.height || side == 0 {
+        return Vec::new();
+    }
+    let pixels = picture.pixels.as_chunks::<4>().0;
+    let is_beach: Vec<bool> = pixels
+        .iter()
+        .map(|pixel| {
+            let [red, green, blue, _] = pixel.map(f64::from);
+            red >= BEACH.0 * 255.0 && red > green && red - blue >= BEACH.1 * red
+        })
+        .collect();
+    if !is_beach.contains(&true) {
+        return Vec::new();
+    }
+    let reach = (SAND_WITHIN_M / across_m * f64::from(side)).ceil().max(1.0) as i32;
+    let is_there = |column: i32, row: i32| {
+        is_beach
+            .get((row * side + column) as usize)
+            .is_some_and(|is_beach| *is_beach)
+    };
+    let mut found = near(side, reach, &is_there);
+    let inner = reach..side - reach;
+    for (at, found) in found.iter_mut().enumerate() {
+        let (column, row) = (at as i32 % side, at as i32 / side);
+        *found |= !inner.contains(&column) || !inner.contains(&row);
+    }
+    found
+}
+
+/// Colours the strand of a tile, where the tide comes and goes, as wet sand, and what is part
+/// sea in the picture above it as dry sand. The
 /// picture from above was taken with the sea over it, and shows water there.
 fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
     let across_m = tile.id().bounds().height_rad() * MEAN_RADIUS_M;
@@ -463,9 +516,9 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
     let within = |far_m: f64, is_so: &dyn Fn(i32, i32) -> bool| {
         near(side, (far_m / step_m).ceil().max(1.0) as i32, is_so)
     };
-    let by_sea = within(SEA_WITHIN_M, &|column, row| {
-        f64::from(tile.height_m(column, row)) < SEA_BESIDE_M
-    });
+    let is_low = |column: i32, row: i32| f64::from(tile.height_m(column, row)) < SEA_BESIDE_M;
+    let by_sea = within(SEA_WITHIN_M, &is_low);
+    let by_beach = within(MIXED_WITHIN_M, &is_low);
     let by_no_floor = within(NO_FLOOR_WITHIN_M, &|column, row| {
         (row - 1..=row + 1).all(|row| {
             (column - 1..=column + 1).all(|column| {
@@ -473,16 +526,12 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
             })
         })
     });
-    let is_strand: Vec<bool> = by_sea
-        .iter()
-        .zip(by_no_floor)
-        .map(|(by_sea, by_no_floor)| *by_sea && !by_no_floor)
-        .collect();
     let (from, mut to) = WET_SAND_M;
     let (fades_m, dries_m) = WET_FADES_M;
     if tile.id().level < TIDE_FROM_LEVEL {
         to = COARSE_SAND_TO_M;
     }
+    let is_near_beach = near_beach(picture, across_m);
     let (width, height) = (picture.width.max(1), picture.height.max(1));
     let pixels = picture.pixels.as_chunks_mut::<4>().0;
     for (at, pixel) in pixels.iter_mut().enumerate() {
@@ -490,13 +539,24 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
         let u = (f64::from(x) + 0.5) / f64::from(width);
         let v = 1.0 - (f64::from(y) + 0.5) / f64::from(height);
         let cell = |share: f64| (share * f64::from(last)).round() as i32;
-        if !is_strand
-            .get((cell(v) * side + cell(u)) as usize)
-            .is_some_and(|is_strand| *is_strand)
-        {
+        let cell = (cell(v) * side + cell(u)) as usize;
+        let is_so = |cells: &[bool]| cells.get(cell).is_some_and(|is_so| *is_so);
+        if !is_so(&by_beach) || is_so(&by_no_floor) {
             continue;
         }
         let ground_m = tile.sample_height_m(u, v);
+        if is_near_beach.get(at).is_some_and(|is_near| *is_near) {
+            let [red, green, ..] = pixel.map(f64::from);
+            let up = 1.0 - ramp(ground_m, MIXED_UP_TO_M);
+            let share = ramp(green / red.max(1.0), MIXED_GREEN) * up;
+            for (channel, sand) in pixel.iter_mut().zip(DRY_SAND) {
+                let was = f64::from(*channel);
+                *channel = (was + (sand * MIXED_BRIGHT - was) * share).round() as u8;
+            }
+        }
+        if !is_so(&by_sea) {
+            continue;
+        }
         let wet = ((ground_m - from) / fades_m)
             .min((to - ground_m) / dries_m)
             .clamp(0.0, 1.0);
@@ -509,7 +569,6 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
 
 /// Gives dry sand its own colour in a picture from above, its light and shade kept.
 fn color_dry_sand(picture: &mut TextureData) {
-    let ramp = |value: f64, [from, to]: [f64; 2]| ((value - from) / (to - from)).clamp(0.0, 1.0);
     for pixel in picture.pixels.as_chunks_mut::<4>().0 {
         let [red, green, blue, _] = pixel;
         let was = [*red, *green, *blue].map(f64::from);
@@ -601,52 +660,166 @@ fn painted(codec: &dyn CodecPort, tile: &TerrainTile, paint: Paint) -> Result<Te
 }
 
 /// Reads a terrain tile and says how to make everything of it that takes any
-/// time: the ground first, and then the picture on it.
+/// time: the ground first, and the picture on it last. Where an errand has been
+/// sent for those two, it says how to make the rest.
 fn make(
     codec: Arc<dyn CodecPort>,
     id: TileId,
     bytes: &[u8],
     paint: Paint,
+    errand_sent: bool,
 ) -> Result<Step<Result<MadeTile, String>>, String> {
+    let tile = read(id, bytes)?;
+    let file_bytes = bytes.len() as u64;
+    // What an errand brings is left out here.
+    let nothing = Placeable {
+        mesh: MeshData::default(),
+        center: DVec3::ZERO,
+    };
+    let (ground, water) = if errand_sent {
+        (nothing, None)
+    } else {
+        surfaces_of(&tile)
+    };
+    let made = MadeTile {
+        ground,
+        water,
+        basins: None,
+        streams: Vec::new(),
+        fountains: Vec::new(),
+        picture: None,
+        painted: paint.key(),
+        tile,
+        file_bytes,
+    };
+    Ok(Step::more(move || {
+        let mut made = made;
+        made.basins = basins_of(&made.tile);
+        made.streams = streams_of(&made.tile);
+        made.fountains = fountains_of(&made.tile);
+        Step::more(move || {
+            if !errand_sent && !made.tile.imagery().is_empty() {
+                made.picture = Some(painted(codec.as_ref(), &made.tile, paint));
+            }
+            Step::Done(Ok(made))
+        })
+    }))
+}
+
+/// Reads the tile that `id` is the address of.
+fn read(id: TileId, bytes: &[u8]) -> Result<TerrainTile, String> {
     let tile = TerrainTile::decode(bytes).map_err(|error| error.to_string())?;
     if tile.id() != id {
         return Err("the tile's own address does not match its file".to_owned());
     }
+    Ok(tile)
+}
+
+/// The ground of a tile and the sea over it, ready for the renderer.
+fn surfaces_of(tile: &TerrainTile) -> (Placeable, Option<Placeable>) {
     let sunk = tile.with_open_sea_sunk(
         SEA_LEVEL_M as f32,
         FLAT_SEA_WITHIN_M,
-        flat_sea_depth_m(&tile) as f32,
+        flat_sea_depth_m(tile) as f32,
     );
-    let drawn = sunk.as_ref().unwrap_or(&tile);
-    let mesh = build_mesh(drawn, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
-    let water = water_of(drawn);
-    let basins = basins_of(&tile);
-    let streams = streams_of(&tile);
-    let fountains = fountains_of(&tile);
-    let file_bytes = bytes.len() as u64;
-    Ok(Step::more(move || {
-        let picture = (!tile.imagery().is_empty()).then(|| painted(codec.as_ref(), &tile, paint));
-        Step::Done(Ok(MadeTile {
-            ground: Placeable {
-                center: mesh.center,
-                mesh: MeshData {
-                    positions: mesh.positions,
-                    normals: mesh.normals,
-                    uvs: mesh.uvs,
-                    colors: Vec::new(),
-                    indices: mesh.indices,
-                },
+    let drawn = sunk.as_ref().unwrap_or(tile);
+    let skirt_m = skirt_height_m(tile.id().level, tile.samples());
+    let mesh = build_mesh(drawn, skirt_m, TRUE_SCALE);
+    let ground = Placeable {
+        center: mesh.center,
+        mesh: MeshData {
+            positions: mesh.positions,
+            normals: mesh.normals,
+            uvs: mesh.uvs,
+            colors: Vec::new(),
+            indices: mesh.indices,
+        },
+    };
+    (ground, water_of(drawn))
+}
+
+/// What [`ground_errand`] goes by.
+fn ground_input(id: TileId, bytes: &[u8], paint: Paint) -> Vec<u8> {
+    let mut writer = ByteWriter::new();
+    errands::put_tile_id(&mut writer, id);
+    writer.string(paint.style.name());
+    let growth = paint.growth;
+    for share in [growth.topsoil, growth.subsoil, growth.grass, growth.scrub] {
+        writer.f64(share);
+    }
+    writer.bytes(bytes);
+    writer.into_bytes()
+}
+
+/// Makes the surfaces of a tile and the picture on its ground, as the errand
+/// that a tile's maker leaves them to.
+pub(crate) fn ground_errand(input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u8>> {
+    let mut reader = ByteReader::new(input);
+    let id = errands::tile_id(&mut reader)?;
+    let style = MapStyle::named(reader.string().ok()?)?;
+    let growth = Growth {
+        topsoil: reader.f64().ok()?,
+        subsoil: reader.f64().ok()?,
+        grass: reader.f64().ok()?,
+        scrub: reader.f64().ok()?,
+    };
+    let tile = read(id, reader.own_bytes().ok()?).ok()?;
+    let (ground, water) = surfaces_of(&tile);
+    let mut writer = ByteWriter::new();
+    errands::put_mesh(&mut writer, ground.center, &ground.mesh);
+    writer.bool(water.is_some());
+    if let Some(water) = water {
+        errands::put_mesh(&mut writer, water.center, &water.mesh);
+    }
+    let picture =
+        (!tile.imagery().is_empty()).then(|| painted(codec, &tile, Paint { growth, style }));
+    writer.u8(match &picture {
+        None => 0,
+        Some(Err(_)) => 1,
+        Some(Ok(_)) => 2,
+    });
+    match picture {
+        None => {}
+        Some(Err(why)) => writer.string(&why),
+        Some(Ok(picture)) => {
+            writer.u32(picture.width);
+            writer.u32(picture.height);
+            writer.bool(picture.format == TextureFormat::Rgba8Srgb);
+            writer.bool(picture.repeat);
+            writer.bytes(&picture.pixels);
+        }
+    }
+    Some(writer.into_bytes())
+}
+
+/// Adds what [`ground_errand`] brought to a tile.
+fn add_ground(made: &mut MadeTile, brought: &[u8]) -> Result<(), WireError> {
+    let mut reader = ByteReader::new(brought);
+    let surface = |reader: &mut ByteReader<'_>| {
+        errands::mesh(reader).map(|(center, mesh)| Placeable { mesh, center })
+    };
+    made.ground = surface(&mut reader)?;
+    made.water = if reader.bool()? {
+        Some(surface(&mut reader)?)
+    } else {
+        None
+    };
+    made.picture = match reader.u8()? {
+        0 => None,
+        1 => Some(Err(reader.string()?.to_owned())),
+        _ => Some(Ok(TextureData {
+            width: reader.u32()?,
+            height: reader.u32()?,
+            format: if reader.bool()? {
+                TextureFormat::Rgba8Srgb
+            } else {
+                TextureFormat::Rgba8Linear
             },
-            water,
-            basins,
-            streams,
-            fountains,
-            picture,
-            painted: paint.key(),
-            tile,
-            file_bytes,
-        }))
-    }))
+            repeat: reader.bool()?,
+            pixels: reader.own_bytes()?.to_vec(),
+        })),
+    };
+    Ok(())
 }
 
 /// How far under the sea's surface the ground of a tile is drawn where its
@@ -992,11 +1165,23 @@ impl TileContent for TerrainContent {
     const BYTES_IN_FRAME: usize = usize::MAX;
     type Drawn = DrawnTile;
 
-    fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<MadeTile> {
+    fn maker(&self, ports: &ClientPorts, id: TileId, errand_sent: bool) -> Maker<MadeTile> {
         let (codec, paint) = (Arc::clone(&ports.codec), self.paint);
         Box::new(move |bytes| {
-            make(codec, id, bytes, paint).unwrap_or_else(|why| Step::Done(Err(why)))
+            make(codec, id, bytes, paint, errand_sent).unwrap_or_else(|why| Step::Done(Err(why)))
         })
+    }
+
+    fn errand(&self, id: TileId, bytes: &[u8]) -> (&'static str, Vec<u8>) {
+        (errands::GROUND, ground_input(id, bytes, self.paint))
+    }
+
+    fn join(made: &mut MadeTile, brought: &[u8]) -> Result<(), String> {
+        add_ground(made, brought).map_err(|error| format!("its ground did not come: {error}"))
+    }
+
+    fn is_ready(&mut self, _ports: &mut ClientPorts, _inbox: &mut TileInbox) -> bool {
+        true
     }
 
     fn place(
@@ -1561,6 +1746,40 @@ mod tests {
         assert_eq!(picture.pixels, before);
     }
 
+    #[test]
+    fn what_is_part_sea_on_a_beach_is_sand_and_a_lawn_by_the_water_stays() {
+        const SAMPLES: u16 = 17;
+        let id = TileId::containing(PATCH_LEVEL, 0.594, -2.068);
+        let side = usize::from(SAMPLES) + 2;
+        // From the sea in the west up to land in the east.
+        let heights = (0..side * side)
+            .map(|at| (at % side) as f32 * 1.5 - 12.0)
+            .collect();
+        let tile = TerrainTile::new(id, SAMPLES, heights, Vec::new()).unwrap();
+        let green = [104, 116, 84, 255];
+        let colored = |inland: [u8; 4]| {
+            let row = |_| (0..64).flat_map(move |x| if x < 36 { green } else { inland });
+            let mut picture = TextureData {
+                width: 64,
+                height: 64,
+                pixels: (0..64).flat_map(row).collect(),
+                format: ow_port_render::TextureFormat::Rgba8Srgb,
+                repeat: false,
+            };
+            color_strand(&mut picture, &tile);
+            let at = |x: usize| {
+                let pixel = &picture.pixels[(32 * 64 + x) * 4..][..4];
+                [pixel[0], pixel[1], pixel[2]].map(f64::from)
+            };
+            (at(33), at(12))
+        };
+        let (by_beach, deep) = colored([230, 205, 168, 255]);
+        let (by_lawn, _) = colored(green);
+        assert!(by_beach[0] > by_beach[1] * 1.08, "{by_beach:?}");
+        assert_eq!(by_lawn, [104.0, 116.0, 84.0]);
+        assert!(deep[0] > deep[1], "wet sand under the water: {deep:?}");
+    }
+
     /// The middle of the picture of a tile near the coast whose ground is at
     /// `middle_m` there and falls to the west to `west_m`, blue all over before.
     fn middle_of_strand(west_m: f32, middle_m: f32) -> [u8; 4] {
@@ -1591,6 +1810,58 @@ mod tests {
         color_strand(&mut picture, &tile);
         let middle = (PIXELS * PIXELS / 2 * 4) as usize;
         [0, 1, 2, 3].map(|channel| picture.pixels[middle + channel])
+    }
+
+    #[test]
+    fn a_tile_is_the_same_when_another_draws_its_ground() {
+        let id = TileId::containing(PATCH_LEVEL, 0.594, -2.068);
+        let heights = |sea: bool| {
+            let height = move |at| {
+                if sea && at % 19 < 9 {
+                    -9.0
+                } else {
+                    at as f32 * 0.1
+                }
+            };
+            (0..19 * 19).map(height).collect()
+        };
+        let growth = Growth {
+            topsoil: 0.5,
+            subsoil: 0.6,
+            grass: 0.7,
+            scrub: 0.8,
+        };
+        // On land, by the sea, with a picture that cannot be read, and on a drawn map.
+        let satellite = MapStyle::Satellite;
+        for (sea, picture, style) in [
+            (false, vec![], satellite),
+            (true, vec![], satellite),
+            (false, vec![1, 2, 3], satellite),
+            (false, vec![1, 2, 3], MapStyle::Terrain),
+        ] {
+            let paint = Paint { growth, style };
+            let bytes = TerrainTile::new(id, 17, heights(sea), picture)
+                .unwrap()
+                .encode();
+            let made = |errand_sent| {
+                let codec = Arc::new(ow_null::NullCodec);
+                let made = make(codec, id, &bytes, paint, errand_sent).unwrap();
+                made.finish().unwrap()
+            };
+            let (whole, mut apart) = (made(false), made(true));
+            let input = ground_input(id, &bytes, paint);
+            let brought = ground_errand(&input, &ow_null::NullCodec).unwrap();
+            TerrainContent::join(&mut apart, &brought).unwrap();
+            let surface = |it: &Placeable| (it.center, it.mesh.clone());
+            assert_eq!(surface(&apart.ground), surface(&whole.ground));
+            assert_eq!(
+                apart.water.as_ref().map(surface),
+                whole.water.as_ref().map(surface)
+            );
+            assert_eq!(apart.picture, whole.picture);
+            assert_eq!(apart.painted, whole.painted);
+            assert!(TerrainContent::join(&mut apart, &brought[..50]).is_err());
+        }
     }
 
     #[test]

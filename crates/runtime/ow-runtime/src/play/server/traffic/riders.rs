@@ -21,7 +21,7 @@ use crate::sweeper_mesh::SWEEPER_M;
 use ow_agents::{Composure, ConflictRules};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3, hypot};
 use ow_session::{Appearance, StandIn};
 use ow_traffic::{RoadClass, TrafficRules};
 
@@ -452,7 +452,7 @@ impl Fallen {
         }
         let frame = LocalFrame::at(self.place);
         let way = frame.to_local(home.to_ecef());
-        let left_m = way.x.hypot(way.z);
+        let left_m = hypot(way.x, way.z);
         if left_m <= GETS_ON_WITHIN_M {
             return true;
         }

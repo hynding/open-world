@@ -509,10 +509,10 @@ impl Character {
             }
         }
 
-        let was_held = self.jump_held;
-        if self.is_alive() && !intent.jump {
-            self.takes_ladder(wish, world);
+        if self.is_alive() {
+            self.takes_ladder(wish, intent.jump, world);
         }
+        let was_held = self.jump_held;
         if intent.jump && self.is_alive() {
             let presses = !self.jump_held;
             let may = match self.mode {

@@ -2,10 +2,11 @@
 //!
 //! A player walks out over the edge of a pier where its ladder is, climbs down to
 //! the sea, swims back at it and climbs up again to stand on the deck. Half way
-//! the jump control lets go of it.
+//! the jump control lets go of it. Another jumps at a palm and climbs it, which nobody does who
+//! only walks at it.
 
 use super::traversal::walk_to;
-use super::{Coast, DECK_HALF_M, DECK_M, Moment, RATE_HZ, Session, expect};
+use super::{Coast, DECK_HALF_M, DECK_M, Moment, PALM_M, RATE_HZ, Session, expect};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{OnFoot, Swimming};
 use ow_session::StandIn;
@@ -23,6 +24,13 @@ const HEIGHT_SLACK_M: f64 = 0.3;
 /// How far down someone is who lets go, in metres under the deck.
 const LETS_GO_M: f64 = 5.0;
 
+/// Where the palm stands from the start, east and north in metres.
+const PALM_AT_M: (f64, f64) = (0.0, 8.0);
+/// How near its middle somebody jumps at it, in metres.
+const TAKES_FROM_M: f64 = 0.9;
+/// What share of its height somebody who climbs it gets up, the least and the most.
+const PALM_SHARES: (f64, f64) = (0.7, 0.95);
+
 /// What the check of ladders measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LadderReport {
@@ -30,6 +38,8 @@ pub struct LadderReport {
     pub down_s: f64,
     /// How long going up again took, in seconds.
     pub up_s: f64,
+    /// How far up the palm they got, in metres.
+    pub palm_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -59,6 +69,7 @@ pub fn check_ladder(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Ladder
     let mut report = LadderReport {
         down_s: 0.0,
         up_s: 0.0,
+        palm_m: 0.0,
         frames: 0,
     };
     if !physics().capabilities().collisions {
@@ -114,7 +125,47 @@ pub fn check_ladder(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Ladder
     session.set(|input| input.jump = false);
     session.until("falling into the sea", 6.0, |m| m.activity == Swimming)?;
     report.frames += session.frames;
+
+    let (palm_m, frames) = up_a_palm(physics())?;
+    report.palm_m = palm_m;
+    report.frames += frames;
     Ok(report)
+}
+
+/// Has a player walk at a palm, and then jump at it, climb it and come down again. Returns how
+/// far up they got, in metres, and how many frames it took.
+fn up_a_palm(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
+    let mut coast = Coast::new()?;
+    coast.palm_m = Some(PALM_AT_M);
+    let mut session = Session::start(physics, coast, |_| {})?;
+    let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    session.set(|input| {
+        input.heading_rad = 0.0;
+        input.forward = 1.0;
+    });
+    let at_it = session.until("walking at the palm", 6.0, |m| {
+        m.north_m > PALM_AT_M.1 - TAKES_FROM_M
+    })?;
+    expect(!is_on_it(&at_it), || {
+        format!("whoever only walks at a palm should not climb it: {at_it:?}")
+    })?;
+    session.set(|input| input.jump = true);
+    session.until("taking hold of the palm", 2.0, is_on_it)?;
+    session.set(|input| input.jump = false);
+    let up = session.run("climbing the palm", CLIMBS_WITHIN_S)?;
+    let up_m = up.height_m - stood.height_m;
+    expect(
+        is_on_it(&up) && (PALM_SHARES.0..PALM_SHARES.1).contains(&(up_m / f64::from(PALM_M))),
+        || format!("not up in the palm but {up_m:.1} m up: {up:?}"),
+    )?;
+    session.set(|input| input.forward = -1.0);
+    session.until("climbing down the palm", CLIMBS_WITHIN_S, |m| {
+        m.activity == OnFoot && !is_on_it(m)
+    })?;
+    session.set(|input| input.forward = 0.0);
+    let down = session.run("standing by the palm", 1.0)?;
+    expect(down.health > 0.99, || format!("hurt by climbing: {down:?}"))?;
+    Ok((up_m, session.frames))
 }
 
 #[cfg(test)]

@@ -8,8 +8,12 @@
 
 use super::radio::{Playing, Receivers};
 use super::scene::{Around, Shut};
+use crate::ClientPorts;
+use crate::earth::TileInbox;
+use crate::errands;
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, VoiceHandle};
+use ow_port_task::TaskId;
 use ow_sound::{Ear, EarRules, Recipe, clear_below_hz, delay_s, level_at_db, louder_together_db};
 use std::collections::BTreeMap;
 
@@ -137,6 +141,9 @@ pub(super) struct Mixer {
     /// Loaded when there is a frame to spare, so that the first of each does
     /// not come late.
     to_load: Vec<Recipe>,
+    /// Whether they are made beside the frame, and the jobs that make them.
+    is_helped: bool,
+    making: BTreeMap<TaskId, Recipe>,
     /// Whether a sound has been made ready in this frame.
     has_loaded: bool,
     loops: BTreeMap<(Source, Recipe), VoiceHandle>,
@@ -216,6 +223,8 @@ impl Mixer {
                 Screams,
                 Murmur,
             ],
+            is_helped: false,
+            making: BTreeMap::new(),
             has_loaded: false,
             loops: BTreeMap::new(),
             wanted: BTreeMap::new(),
@@ -237,9 +246,40 @@ impl Mixer {
         self.to_load.push(recipe);
     }
 
+    /// Has the sounds that wait to be made ready made beside the frame, where
+    /// jobs are run there, and takes those that are.
+    pub(super) fn make_beside(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
+        if ports.task.capabilities().runs_inline {
+            return;
+        }
+        self.is_helped = true;
+        while let Some((recipe, output)) = inbox.take_job(|job| self.making.remove(&job)) {
+            let wav = errands::answer(output);
+            // One that failed is made here when it is heard.
+            if !wav.is_empty() && !self.loaded.contains_key(&recipe) {
+                let handle = ports.audio.load_sound(&wav).ok();
+                self.loaded.insert(recipe, handle);
+            }
+        }
+        for recipe in std::mem::take(&mut self.to_load).into_iter().rev() {
+            let is_there = self.loaded.contains_key(&recipe)
+                || self.making.values().any(|making| *making == recipe);
+            let Some(input) = errands::sound_input(recipe).filter(|_| !is_there) else {
+                continue;
+            };
+            let task = ports.task.as_mut();
+            let priority = errands::SOUNDS_PRIORITY;
+            let job = errands::send(task, &ports.codec, priority, errands::SOUND, input);
+            self.making.insert(job, recipe);
+        }
+    }
+
     /// Makes one sound ready, if any is still waiting to be.
     pub(super) fn make_ready(&mut self, audio: &mut dyn AudioPort) {
         self.has_loaded = false;
+        if self.is_helped {
+            return;
+        }
         if let Some(recipe) = self.to_load.pop() {
             let _ = self.sound(audio, recipe, true);
         }
@@ -302,6 +342,10 @@ impl Mixer {
     ) -> Option<SoundHandle> {
         if let Some(loaded) = self.loaded.get(&recipe) {
             return *loaded;
+        }
+        if can_wait && self.is_helped {
+            self.to_load.push(recipe);
+            return None;
         }
         if can_wait && self.has_loaded {
             return None;

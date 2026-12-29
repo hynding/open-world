@@ -36,7 +36,7 @@ pub struct SailReport {
 
 /// Steers a heading `off_wind_rad` clockwise from where the wind comes from
 /// for a while.
-fn steer(
+pub(super) fn steer(
     session: &mut Session,
     what: &str,
     off_wind_rad: f64,

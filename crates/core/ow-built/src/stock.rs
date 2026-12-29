@@ -6,11 +6,11 @@
 use crate::display::{Block, FRAME_OUT_M, Goods, WOOD, add_frame, add_goods, side_by_side};
 use crate::mesh::{BuiltMesh, SHOP_GLASS, WALL_THICKNESS_M, linear, local_corners};
 use crate::paint::PAINT_FROM_LEVEL;
-use crate::room::Behind;
+use crate::room::{Behind, DEEP_M};
 use crate::shopfront::{FRAME_M, Front, HEIGHT_M, each_front};
 use crate::tile::BuiltTile;
-use ow_math::SeededRng;
 use ow_math::polygon::signed_area_m2;
+use ow_math::{SeededRng, hypot};
 
 /// How wide a stand is with the room beside it, and how much of that is room, in metres.
 const STAND_M: f64 = 2.6;
@@ -32,7 +32,7 @@ const STOCK_SEED: u64 = 0x0570_CC5E;
 type Plan = (f64, f64);
 
 fn apart(a: Plan, b: Plan) -> f64 {
-    (a.0 - b.0).hypot(a.1 - b.1)
+    hypot(a.0 - b.0, a.1 - b.1)
 }
 
 /// Where stands have room in a room with these corners, counter-clockwise from above: the
@@ -98,6 +98,7 @@ pub fn add_stock(
         let behind = Behind {
             door: street.middle,
             inward: (-street.out.0, -street.out.1),
+            deep_m: DEEP_M,
         };
         let mut rng = SeededRng::new(u64::from(place.seed) ^ STOCK_SEED);
         for (at, along, wide) in stands(&behind.outline(&corners), behind) {
@@ -140,6 +141,7 @@ mod tests {
     const DOOR: Behind = Behind {
         door: (6.0, 0.0),
         inward: (0.0, 1.0),
+        deep_m: DEEP_M,
     };
 
     #[test]

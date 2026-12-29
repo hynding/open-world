@@ -2,7 +2,8 @@
 //! show where to go, and what is told and undone as attempts end.
 
 use super::craft::{Craft, frame_under};
-use super::{CAR_COLOR, PlayServer};
+use super::{CAR_COLOR, PlayConfig, PlayServer, Player};
+use crate::play::Digest;
 use crate::{ServerContext, spawn_replicated};
 use ow_character::Character;
 use ow_entity::Entity;
@@ -12,8 +13,8 @@ use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_scenario::{Prop, PropKind, ScenarioEvent};
-use ow_session::{Appearance, NetId, PrimitiveShape};
-use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Paddleboard};
+use ow_session::{Appearance, AttemptStatus, Finish, NetId, PrimitiveShape};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Paddleboard, Windsurfer};
 
 /// How often the markers are looked over, in ticks.
 const MARKERS_EVERY_TICKS: u64 = 30;
@@ -60,6 +61,17 @@ pub(super) struct Stage {
     ticks: u64,
 }
 
+/// A digest of what a session's times depend on: its scenario, and the rules it is
+/// played by.
+pub(super) fn course_of(config: &PlayConfig) -> u32 {
+    let mut digest = Digest::new();
+    digest.text(&config.scenario.to_text());
+    digest.text(&config.rules.to_text());
+    digest.u64(u64::from(config.arcade));
+    let whole = digest.value();
+    (whole ^ whole >> 32) as u32
+}
+
 impl Stage {
     pub(super) fn new(props: &[Prop]) -> Self {
         Self {
@@ -102,7 +114,11 @@ impl PlayServer {
             PropKind::Car => return None,
             PropKind::Boat if sea_m - ground_m < BOAT_NEEDS_M => return None,
             PropKind::Boat => (Craft::Boat(Boat::new(up(sea_m), heading)), sea_m),
-            PropKind::Dinghy | PropKind::JetSki | PropKind::Paddleboard | PropKind::Seaplane
+            PropKind::Dinghy
+            | PropKind::JetSki
+            | PropKind::Paddleboard
+            | PropKind::Windsurfer
+            | PropKind::Seaplane
                 if sea_m - ground_m < BOAT_NEEDS_M =>
             {
                 return None;
@@ -119,6 +135,10 @@ impl PlayServer {
             PropKind::Paddleboard => {
                 let board = Paddleboard::new(up(sea_m), heading);
                 (Craft::Paddleboard(board), sea_m)
+            }
+            PropKind::Windsurfer => {
+                let board = Windsurfer::new(up(sea_m), heading);
+                (Craft::Windsurfer(board), sea_m)
             }
             _ if ground_m < sea_m => return None,
             PropKind::Motorcycle => (Craft::Bike(Bike::new(heading)), ground_m),
@@ -335,6 +355,21 @@ impl PlayServer {
                 }
             }
         }
+    }
+
+    /// How a player's attempt stands, for them to be told; nothing where
+    /// nothing is timed.
+    pub(super) fn attempt(&self, player: &Player) -> Option<AttemptStatus> {
+        let runner = &player.runner;
+        runner.scenario().timing.is_timed().then(|| AttemptStatus {
+            id: runner.scenario().id.clone(),
+            course: self.course,
+            clock_s: runner.clock_s() as f32,
+            finish: runner.outcome().map(|outcome| Finish {
+                seconds: outcome.seconds as f32,
+                medal: outcome.medal,
+            }),
+        })
     }
 
     /// Readies a player for another attempt. What the script kept is

@@ -9,7 +9,7 @@ use crate::earth::built::BuiltLayer;
 use crate::earth::terrain::TerrainLayer;
 use ow_built::{GeoPoint, PavedWay, WayKind};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
-use ow_math::{DVec3, Transform};
+use ow_math::{DVec3, Transform, hypot};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
@@ -288,10 +288,10 @@ impl DriveLayer {
             let bounds = tile.bounds();
             let (latitude, longitude) = bounds.clamp(eye.latitude_rad, eye.longitude_rad);
             let east = (longitude - eye.longitude_rad) * eye.latitude_rad.cos();
-            let away_m = (latitude - eye.latitude_rad).hypot(east) * MEAN_RADIUS_M;
+            let away_m = hypot(latitude - eye.latitude_rad, east) * MEAN_RADIUS_M;
             let patch = self.patches.get(&id);
             let reach_m = PATCHES[which].reach_m * if patch.is_some() { KEEPS } else { 1.0 };
-            if away_m.hypot(above_m) >= reach_m {
+            if hypot(away_m, above_m) >= reach_m {
                 continue;
             }
             // The ways of all the tiles that touch it have to be known. Until then it stays.

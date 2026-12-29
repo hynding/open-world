@@ -7,6 +7,7 @@
 //! how one kind of tile becomes something drawn.
 
 use crate::ClientPorts;
+use crate::errands;
 use crate::steps::{self, Rest, Step};
 use ow_geo::TileId;
 use ow_port_geodata::{GeodataError, IndexResponse, TileAddress, TileRequestId, TileResponse};
@@ -160,8 +161,20 @@ pub(crate) trait TileContent {
     /// done beside it. A tile that passes it is still finished.
     const BYTES_IN_FRAME: usize;
 
-    /// How to make the tile with an address, as the world stands now.
-    fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<Self::Made>;
+    /// How to make the tile with an address, as the world stands now. What
+    /// [`TileContent::errand`] brings is left out when that has been sent off.
+    fn maker(&self, ports: &ClientPorts, id: TileId, errand_sent: bool) -> Maker<Self::Made>;
+
+    /// The part of making a tile that is worth sending off as an errand: its
+    /// name and what it goes by.
+    fn errand(&self, id: TileId, bytes: &[u8]) -> (&'static str, Vec<u8>);
+
+    /// Adds what an errand brought to what was made here.
+    fn join(made: &mut Self::Made, brought: &[u8]) -> Result<(), String>;
+
+    /// Whether made tiles can be placed without waiting for something all of
+    /// them need.
+    fn is_ready(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) -> bool;
 
     /// Turns what was made of a tile into hidden render objects, as the
     /// world stands now.
@@ -212,6 +225,12 @@ struct Held<D> {
     shown: bool,
 }
 
+/// What is there of a tile that is made partly here and partly by an errand.
+struct Halves<M> {
+    made: Option<Result<M, String>>,
+    brought: Option<Vec<u8>>,
+}
+
 /// Streams one layer of tiles.
 pub(crate) struct TileLayer<C: TileContent> {
     layer: String,
@@ -233,6 +252,10 @@ pub(crate) struct TileLayer<C: TileContent> {
     arrived: VecDeque<(TileId, f32, Vec<u8>)>,
     /// The jobs that are making tiles.
     making: HashMap<TaskId, TileId>,
+    /// The errands that bring the rest of tiles, and what is there of each
+    /// such tile: what was made here, and what was brought.
+    fetching: HashMap<TaskId, TileId>,
+    halves: HashMap<TileId, Halves<C::Made>>,
     /// Tiles that have been made, or could not be, in the order they were
     /// finished.
     made: VecDeque<(TileId, Result<C::Made, String>)>,
@@ -269,6 +292,8 @@ impl<C: TileContent> TileLayer<C> {
             request_of: HashMap::new(),
             arrived: VecDeque::new(),
             making: HashMap::new(),
+            fetching: HashMap::new(),
+            halves: HashMap::new(),
             made: VecDeque::new(),
             held: BTreeMap::new(),
             stats: LayerStats::default(),
@@ -480,7 +505,19 @@ impl<C: TileContent> TileLayer<C> {
                 break;
             };
             begun_bytes = begun_bytes.saturating_add(bytes.len());
-            let make = self.content.maker(ports, id);
+            let errand_sent = ports.task.runs_errands_apart();
+            if errand_sent {
+                let (name, input) = self.content.errand(id, &bytes);
+                let task = ports.task.as_mut();
+                let errand = errands::send(task, &ports.codec, priority, name, input);
+                self.fetching.insert(errand, id);
+                let nothing = Halves {
+                    made: None,
+                    brought: None,
+                };
+                self.halves.insert(id, nothing);
+            }
+            let make = self.content.maker(ports, id, errand_sent);
             let rest: Rest<Result<C::Made, String>> = Box::new(move || make(&bytes));
             let job = steps::spawn(ports.task.as_mut(), priority, rest);
             self.making.insert(job, id);
@@ -493,6 +530,27 @@ impl<C: TileContent> TileLayer<C> {
         while let Some((id, output)) = inbox.take_job(|job| self.making.remove(&job)) {
             let made = steps::outcome(output)
                 .unwrap_or_else(|| Err("the job that was making it failed".to_owned()));
+            match self.halves.get_mut(&id) {
+                Some(halves) => halves.made = Some(made),
+                None => self.made.push_back((id, made)),
+            }
+        }
+        while let Some((id, output)) = inbox.take_job(|job| self.fetching.remove(&job)) {
+            if let Some(halves) = self.halves.get_mut(&id) {
+                halves.brought = Some(errands::answer(output));
+            }
+        }
+        let whole = |_: &TileId, halves: &mut Halves<C::Made>| {
+            halves.made.is_some() && halves.brought.is_some()
+        };
+        for (id, halves) in self.halves.extract_if(whole) {
+            let (Some(made), Some(brought)) = (halves.made, halves.brought) else {
+                continue;
+            };
+            let made = made.and_then(|mut made| {
+                C::join(&mut made, &brought)?;
+                Ok(made)
+            });
             self.made.push_back((id, made));
         }
     }
@@ -546,7 +604,9 @@ impl<C: TileContent> TileLayer<C> {
         self.receive(ports, inbox);
         self.make_arrived(ports);
         self.take_made(ports, inbox);
-        self.place_made(ports);
+        if self.content.is_ready(ports, inbox) {
+            self.place_made(ports);
+        }
         let Some(streamer) = &mut self.streamer else {
             return;
         };
@@ -561,6 +621,8 @@ impl<C: TileContent> TileLayer<C> {
             }
             self.arrived.retain(|(arrived, _, _)| arrived != id);
             self.making.retain(|_, making| making != id);
+            self.fetching.retain(|_, fetching| fetching != id);
+            self.halves.remove(id);
             self.made.retain(|(made, _)| made != id);
         }
         for (id, priority) in &update.requests {
@@ -588,6 +650,8 @@ impl<C: TileContent> TileLayer<C> {
             waiting: self.in_flight.len()
                 + self.arrived.len()
                 + self.making.len()
+                // Those made here already that wait for what an errand brings.
+                + self.halves.values().filter(|it| it.made.is_some()).count()
                 + self.made.len(),
             finest_level_shown: self
                 .held

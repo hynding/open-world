@@ -34,7 +34,7 @@ pub(crate) const AWNING_M: (f64, f64, f64, f64) = (3.05, 2.6, 1.1, 0.34);
 const LOWEST_M: f64 = 3.2;
 /// The splinters left in the frame of a broken window: the two places each
 /// stands on and its point, as shares of the window from its lower left.
-const SPLINTERS: [[(f64, f64); 3]; 7] = [
+pub(crate) const SPLINTERS: [[(f64, f64); 3]; 7] = [
     [(0.0, 0.0), (0.22, 0.0), (0.0, 0.42)],
     [(0.22, 0.0), (0.4, 0.0), (0.3, 0.13)],
     [(0.55, 0.0), (0.78, 0.0), (0.7, 0.2)],

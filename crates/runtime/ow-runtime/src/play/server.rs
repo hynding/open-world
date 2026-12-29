@@ -8,7 +8,7 @@ use ow_built::{Building, Roof};
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
 use ow_ocean::Ocean;
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
@@ -76,7 +76,7 @@ mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
-pub(in crate::play) use damage::{Post, posts_of};
+pub(in crate::play) use damage::{Post, posts_beside, posts_of};
 mod atop;
 mod charging;
 mod horses;
@@ -121,6 +121,7 @@ pub use haulout::HauloutWatch;
 pub use horses::{HorseWatch, Stable};
 pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
+pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lifts::LiftWatch;
 pub use medics::{MedicsWatch, TakeIll};
@@ -145,6 +146,7 @@ pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
+pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, RunWatch, Seek,
     StreetWatch, StrikeWatch,
@@ -243,6 +245,9 @@ const DECK_THICK_M: f64 = 2.0;
 /// there once all the buildings around have arrived, before they are put on whatever is. An adapter may not show a
 /// deck before its first step.
 const DECK_WAIT_TICKS: u32 = 5;
+/// The same for someone in a house of a player's, whose floors are there once its door has been
+/// opened.
+const FLOOR_WAIT_TICKS: u32 = 90;
 /// A person's colour: a blue jacket.
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
@@ -256,7 +261,7 @@ fn origin_from_wall_m(from: (f64, f64), to: (f64, f64)) -> f64 {
     let way = (to.0 - from.0, to.1 - from.1);
     let along = -(from.0 * way.0 + from.1 * way.1);
     let share = (along / (way.0 * way.0 + way.1 * way.1).max(1e-9)).clamp(0.0, 1.0);
-    (from.0 + way.0 * share).hypot(from.1 + way.1 * share)
+    hypot(from.0 + way.0 * share, from.1 + way.1 * share)
 }
 
 /// Whether a place is inside the outline of a building or this near it, in
@@ -662,6 +667,8 @@ struct Around<'a> {
     people: &'a [DVec3],
     /// The ladders that are about.
     ladders: &'a [ow_built::Ladder],
+    /// The trunks of trees that are about.
+    stems: &'a [ladders::Stem],
     /// The escalators that are about, and how fast they go along the slope, in metres
     /// per second.
     escalators: (&'a [ow_built::Escalator], f64),
@@ -914,6 +921,7 @@ impl Surroundings for Around<'_> {
 
     fn ladder(&self, at: DVec3) -> Option<ow_character::Ladder> {
         ladders::nearest(self.ladders, &self.frame, at)
+            .or_else(|| ladders::nearest_stem(self.stems, &self.frame, at))
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
@@ -1066,6 +1074,8 @@ pub struct PlayServer {
     script: script::ScenarioScript,
     /// What the scenario has put into the world.
     stage: stage::Stage,
+    /// What tells this scenario by these rules from any other.
+    course: u32,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
     config_at_start: PlayConfig,
@@ -1115,7 +1125,7 @@ impl PlayServer {
                 let car_at = Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0);
                 let frame = LocalFrame::at(car_at);
                 let apart = frame.to_local(config.start.to_ecef());
-                if apart.x.hypot(apart.z) < WAKE_BESIDE_CAR_M {
+                if hypot(apart.x, apart.z) < WAKE_BESIDE_CAR_M {
                     let ahead = ow_character::heading_vector(car.heading_rad);
                     let left = DVec3::new(ahead.z, 0.0, -ahead.x);
                     let mut beside = Geodetic::from_ecef(frame.to_world(left * WAKE_BESIDE_CAR_M));
@@ -1426,6 +1436,7 @@ impl PlayServer {
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
             stage: stage::Stage::new(&config_at_start.scenario.props),
+            course: stage::course_of(&config_at_start),
             playback: None,
             config_at_start,
             time_rules,
@@ -1684,7 +1695,7 @@ impl PlayServer {
             .find(|spot| {
                 taken
                     .iter()
-                    .all(|at| (at.0 - spot.0).hypot(at.1 - spot.1) >= JOINING_CLEAR_M)
+                    .all(|at| hypot(at.0 - spot.0, at.1 - spot.1) >= JOINING_CLEAR_M)
             })
             .unwrap_or(first)
     }
@@ -2892,6 +2903,7 @@ impl PlayServer {
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         let traffic: Vec<BodyId> = self.traffic.bodies().chain(self.trams.bodies()).collect();
         let nudging = self.nudging();
+        let stems: Vec<ladders::Stem> = self.damage.stems().collect();
         let conflict = self.town.conflict;
         let strike = self.town.strike;
         let people_in_the_way = self.town.people_standing();
@@ -2907,6 +2919,15 @@ impl PlayServer {
             .collect();
         for peer in peers {
             let input = inputs.of(peer).copied().unwrap_or_default();
+            let is_new = self
+                .players
+                .get(&peer)
+                .is_some_and(|player| !player.world_known);
+            let deck_wait_ticks = if is_new && self.is_in_a_home(peer) {
+                FLOOR_WAIT_TICKS
+            } else {
+                DECK_WAIT_TICKS
+            };
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
@@ -2991,6 +3012,7 @@ impl PlayServer {
                     rules: &rules,
                     people: &people_in_the_way,
                     ladders: self.ladders.all(),
+                    stems: &stems,
                     escalators: (self.ladders.escalators(), escalators_m_s),
                     carried_m_s: frame.direction_to_local(carried) + off_m_s,
                     traffic: &traffic,
@@ -3012,7 +3034,7 @@ impl PlayServer {
                     let is_on_its_way = !self
                         .ground
                         .has_town_around(player.place.latitude_rad, player.place.longitude_rad);
-                    if on_deck.is_none() && (is_on_its_way || player.deck_waited < DECK_WAIT_TICKS)
+                    if on_deck.is_none() && (is_on_its_way || player.deck_waited < deck_wait_ticks)
                     {
                         player.deck_waited += u32::from(!is_on_its_way);
                         ready = false;
@@ -3442,6 +3464,7 @@ impl PlayServer {
                 growth: self.year.growth(),
                 signals: self.traffic.signals_near(player.place, context.world),
                 throws: self.throws(player),
+                attempt: self.attempt(player),
                 plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
                 input_sequence: heard
                     .iter()
@@ -3693,6 +3716,7 @@ impl ServerModule for PlayServer {
             self.step_horses(context);
             self.step_charging(dt, context);
             self.step_skateboards(context);
+            self.ram_piles(dt, context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
             self.show_aboard(context.clock.simulated_seconds(), context);

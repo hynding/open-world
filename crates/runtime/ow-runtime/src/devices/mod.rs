@@ -13,13 +13,13 @@ mod rumble;
 mod touch;
 mod words;
 
-use crate::Settings;
+use crate::{DoorStands, Settings};
 use board::Board;
 use ow_built::Escalator;
 use ow_math::DVec3;
 use ow_port_platform::{GamepadButton, InputEvent, Key, PointerButton, TouchPhase, Viewport};
 use ow_port_ui::PlacedWidget;
-use ow_session::{NetId, PlayerActivity, PlayerStatus};
+use ow_session::{NetId, PlayerActivity, PlayerStatus, ReplicatedEntity};
 use pad::Pad;
 use rig::Levers;
 pub(crate) use rig::{Learner, Learns};
@@ -80,6 +80,12 @@ pub(crate) struct Moment<'a> {
     pub(crate) viewport: Viewport,
     /// Whether the player is taking pictures.
     pub(crate) picturing: bool,
+    /// Whether the player is watching a run of theirs again.
+    pub(crate) watching: bool,
+    /// Whether the player is in a challenge that is timed.
+    pub(crate) races: bool,
+    /// Whether somebody can step into the world or out of it.
+    pub(crate) door: DoorStands,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
     /// How much larger than usual lists are drawn.
@@ -91,6 +97,12 @@ pub(crate) struct Moment<'a> {
 pub(crate) struct Aside {
     /// The player is taking pictures.
     pub(crate) picturing: bool,
+    /// The player is watching a run of theirs again. The world goes on meanwhile.
+    pub(crate) watching: bool,
+    /// Whether somebody can step into the world or out of it.
+    pub(crate) door: DoorStands,
+    /// Who is not to be drawn.
+    pub(crate) unseen: Vec<NetId>,
     /// A list of the client's own, empty when none is open.
     pub(crate) list: Vec<String>,
     /// Keys are to come as they are, whatever they mean to the player: they
@@ -103,6 +115,8 @@ pub(crate) struct Aside {
     pub(crate) carrying: Vec<(Escalator, DVec3)>,
     /// How much higher than it is each thing is drawn that stands on a street, in metres.
     pub(crate) raised_m: BTreeMap<NetId, f32>,
+    /// The figures of the client's own that are drawn beside the server's.
+    pub(crate) figures: Vec<ReplicatedEntity>,
 }
 
 impl Aside {
@@ -120,7 +134,7 @@ impl<'a> Moment<'a> {
         viewport: Viewport,
         aside: &'a Aside,
     ) -> Self {
-        if aside.is_away() {
+        if aside.is_away() || aside.watching {
             // A camera goes about like someone on foot, whatever the player is
             // in, and nothing else is offered.
             return Self {
@@ -129,6 +143,9 @@ impl<'a> Moment<'a> {
                 panel: &aside.list,
                 viewport,
                 picturing: aside.picturing,
+                watching: aside.watching && aside.list.is_empty(),
+                races: false,
+                door: DoorStands::Shut,
                 spelling: aside.spelling,
                 text_scale: 1.0,
             };
@@ -139,6 +156,9 @@ impl<'a> Moment<'a> {
             panel: status.map_or(&[], |status| status.panel.as_slice()),
             viewport,
             picturing: false,
+            watching: false,
+            races: status.is_some_and(|status| status.attempt.is_some()),
+            door: aside.door,
             spelling: aside.spelling,
             text_scale: 1.0,
         }
@@ -213,7 +233,8 @@ impl Way {
             | PlayerActivity::Boating
             | PlayerActivity::Sailing
             | PlayerActivity::JetSkiing
-            | PlayerActivity::Paddling => Self::Wheels,
+            | PlayerActivity::Paddling
+            | PlayerActivity::Windsurfing => Self::Wheels,
             PlayerActivity::Flying => Self::Plane,
             PlayerActivity::Helicopter | PlayerActivity::Submerged => Self::Hover,
             PlayerActivity::OnBus
@@ -283,7 +304,7 @@ impl Devices {
         if moment.spelling.is_none() {
             self.board.rest();
         }
-        let on_foot = !moment.picturing
+        let on_foot = !(moment.picturing || moment.watching)
             && moment
                 .activity
                 .is_some_and(|activity| Way::of(activity) == Way::OnFoot);
@@ -991,6 +1012,7 @@ mod tests {
         let driving = status(PlayerActivity::Driving, "Press 3 to fill it up", &[]);
         let pictures = Aside {
             picturing: true,
+            watching: false,
             ..Aside::default()
         };
         let moment = Moment::of(Some(&driving), Viewport::default(), &pictures);
@@ -1148,5 +1170,66 @@ mod tests {
         let moved = InputEvent::PointerMoved { dx: 10.0, dy: 4.0 };
         let (out, _) = Devices::default().read(&[moved], &moment, 0.02, &settings, false);
         assert_eq!(out, [InputEvent::PointerMoved { dx: 5.0, dy: -2.0 }]);
+    }
+
+    #[test]
+    fn a_screen_offers_runs_in_a_challenge_and_what_a_replay_needs_in_one() {
+        let labels = |status: &PlayerStatus, aside: &Aside| -> Vec<String> {
+            let moment = Moment::of(Some(status), Viewport::default(), aside);
+            let widgets = Devices::new(true).widgets(&moment).into_iter();
+            widgets
+                .filter_map(|placed| match placed.widget {
+                    ow_port_ui::Widget::Text { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        let has = |labels: &[String], wanted: &str| labels.iter().any(|label| label == wanted);
+        let mut running = status(PlayerActivity::Driving, "", &[]);
+        assert!(!has(&labels(&running, &Aside::default()), "Runs"));
+        running.attempt = Some(ow_session::AttemptStatus {
+            id: "dash".to_owned(),
+            course: 1,
+            clock_s: 0.0,
+            finish: None,
+        });
+        assert!(has(&labels(&running, &Aside::default()), "Runs"));
+        let watching = Aside {
+            watching: true,
+            ..Aside::default()
+        };
+        let shown = labels(&running, &watching);
+        for wanted in ["Pause", "On", "Back", "Leave", "View"] {
+            assert!(has(&shown, wanted), "{shown:?}");
+        }
+        assert!(!has(&shown, "Brake"), "{shown:?}");
+    }
+
+    #[test]
+    fn a_screen_offers_the_way_into_the_world_and_out_of_it() {
+        let labels = |status: Option<&PlayerStatus>, door: DoorStands| -> Vec<String> {
+            let aside = Aside {
+                door,
+                ..Aside::default()
+            };
+            let moment = Moment::of(status, Viewport::default(), &aside);
+            let widgets = Devices::new(true).widgets(&moment).into_iter();
+            widgets
+                .filter_map(|placed| match placed.widget {
+                    ow_port_ui::Widget::Text { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        let has = |labels: &[String], wanted: &str| labels.iter().any(|label| label == wanted);
+        let outside = labels(None, DoorStands::Outside);
+        assert!(
+            has(&outside, "Go in") && has(&outside, "Find"),
+            "{outside:?}"
+        );
+        assert!(!has(&labels(None, DoorStands::Shut), "Go in"));
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        assert!(has(&labels(Some(&walking), DoorStands::Inside), "Go out"));
+        assert!(!has(&labels(Some(&walking), DoorStands::Shut), "Go out"));
     }
 }

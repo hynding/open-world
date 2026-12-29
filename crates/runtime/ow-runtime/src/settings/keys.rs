@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 /// Everything a key can be chosen for: what it is called, its name where
 /// settings are kept, and the key it is on unless the player chose another.
-pub const ACTIONS: [(&str, &str, Key); 23] = [
+pub const ACTIONS: [(&str, &str, Key); 25] = [
     ("Forward", "forward", Key::W),
     ("Back", "back", Key::S),
     ("Left", "left", Key::A),
@@ -28,6 +28,8 @@ pub const ACTIONS: [(&str, &str, Key); 23] = [
     ("Pin in the map", "pin", Key::K),
     ("Find a place", "find", Key::T),
     ("Photo mode", "photo", Key::P),
+    ("Your runs", "runs", Key::U),
+    ("Step out of the world", "leave", Key::Z),
     ("Settings", "settings", Key::O),
 ];
 

@@ -43,7 +43,7 @@ pub use blast::{BlastRules, blast_kpa};
 pub use brigade::BrigadeRules;
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FRONT_DOOR,
-    LAMP_GLASS, MOST_DOOR_STEPS, ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
+    LAMP_GLASS, MOST_DOOR_STEPS, MOST_LESS_DEEP, ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
 };
 pub use debris::{Debris, DebrisStage};
 pub use dig::{DigRules, heap_size_m, hole_across_m};
@@ -51,7 +51,9 @@ pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};
 pub use gas::GasRules;
 pub use hydrant::{HydrantRules, MainRules, leaves_m_s};
-pub use impact::{DestructionRules, crash, damage_from, impact_energy_j, power_left};
+pub use impact::{
+    DestructionRules, crash, damage_from, energy_to_break_j, impact_energy_j, power_left,
+};
 pub use material::{Failure, Material};
 pub use quake::{
     Quake, QuakeRules, aftershocks, peak_velocity_m_s, shaking_seconds, share_failing,

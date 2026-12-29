@@ -383,7 +383,7 @@ impl Roam {
                     roamed.enters = self.enter(context.door(), sky, camera, (atlas, built), sight)
                 }
                 // It led out of the world just now, and that flight goes on.
-                Key::U => {}
+                Key::Z => {}
                 _ => input.push(*event),
             }
         }
@@ -543,7 +543,7 @@ impl Roam {
     /// Where lines of its own are on a screen, as their left, top, right and bottom edges in
     /// logical pixels, so that names keep out of their way.
     pub fn covered(&self, viewport: Viewport) -> Vec<[f32; 4]> {
-        let scale = viewport.scale_factor.max(0.1) as f32;
+        let scale = viewport.scale_factor.max(0.1);
         let wide = viewport.width_px as f32 / scale;
         let high = viewport.height_px as f32 / scale;
         // What the map is made from is told along the lower edge.

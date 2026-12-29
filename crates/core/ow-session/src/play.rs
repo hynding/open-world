@@ -1,6 +1,6 @@
 //! What a player sends to the server and what the server tells that player.
 
-use crate::NetId;
+use crate::{AttemptStatus, NetId};
 use ow_assembly::WheelState;
 use ow_ecology::Growth;
 use ow_math::Vec3;
@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 66;
+pub const PLAY_FORMAT_VERSION: u32 = 68;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -320,11 +320,13 @@ pub enum PlayerActivity {
     OnLift,
     /// Standing on a paddleboard.
     Paddling,
+    /// Standing on a windsurfing board.
+    Windsurfing,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -352,6 +354,7 @@ impl PlayerActivity {
         Self::Climbing,
         Self::OnLift,
         Self::Paddling,
+        Self::Windsurfing,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -377,13 +380,14 @@ impl PlayerActivity {
             Self::Surfing => "surfing",
             Self::OnWheel => "riding the big wheel",
             Self::OnBus => "riding a bus",
-            Self::OnTrain => "riding the roller coaster",
+            Self::OnTrain => "on a fairground ride",
             Self::OnCarousel => "riding the carousel",
             Self::Helicopter => "flying a helicopter",
             Self::Sailing => "sailing",
             Self::JetSkiing => "on a jet ski",
             Self::OnLift => "riding a lift",
             Self::Paddling => "on a paddleboard",
+            Self::Windsurfing => "windsurfing",
         }
     }
 
@@ -397,6 +401,7 @@ impl PlayerActivity {
                 | Self::Sailing
                 | Self::JetSkiing
                 | Self::Paddling
+                | Self::Windsurfing
                 | Self::Boating
                 | Self::Riding
                 | Self::Submerged
@@ -531,6 +536,8 @@ pub struct PlayerStatus {
     pub signals: Vec<Signal>,
     /// What the strike control would throw or fire now, if anything.
     pub throws: Option<Throws>,
+    /// How their attempt stands, in a timed scenario.
+    pub attempt: Option<AttemptStatus>,
 }
 
 /// A taut or slack line from a player to where its hook holds.
@@ -680,6 +687,10 @@ impl PlayerStatus {
             w.f32(throws.holds_m2_kg);
             w.f32(throws.from_m);
         }
+        w.u8(u8::from(self.attempt.is_some()));
+        if let Some(attempt) = &self.attempt {
+            attempt.write(&mut w);
+        }
         w.into_bytes()
     }
 
@@ -750,6 +761,7 @@ impl PlayerStatus {
             plants: 1.0,
             signals: Vec::new(),
             throws: None,
+            attempt: None,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -870,6 +882,9 @@ impl PlayerStatus {
                 holds_m2_kg: r.f32()?,
                 from_m: r.f32()?,
             });
+        }
+        if r.u8()? != 0 {
+            status.attempt = Some(AttemptStatus::read(&mut r)?);
         }
         Ok(status)
     }
@@ -1002,6 +1017,15 @@ mod tests {
                 speed_m_s: 17.0,
                 holds_m2_kg: 0.015,
                 from_m: 1.4,
+            }),
+            attempt: Some(AttemptStatus {
+                id: "pier-slalom".to_owned(),
+                course: 0xdead_beef,
+                clock_s: 62.5,
+                finish: Some(crate::Finish {
+                    seconds: 62.5,
+                    medal: Some(ow_scenario::Medal::Silver),
+                }),
             }),
             wheels: vec![WheelState {
                 angle_rad: 1.25,

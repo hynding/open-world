@@ -11,6 +11,7 @@ use crate::tile::{
     Barrier, BarrierKind, Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, RoadPoint,
     Roof,
 };
+use ow_math::hypot;
 use ow_math::polygon::{holds_point, signed_area_m2};
 
 /// One in this many of the buildings that could be is a building site.
@@ -104,7 +105,7 @@ fn distance_to_line(at: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
     } else {
         0.0
     };
-    (at.0 - from.0 - east * along).hypot(at.1 - from.1 - north * along)
+    hypot(at.0 - from.0 - east * along, at.1 - from.1 - north * along)
 }
 
 /// An outline moved outwards. It must run counter-clockwise.
@@ -113,7 +114,7 @@ fn widened(corners: &[(f64, f64)], out_m: f64) -> Vec<(f64, f64)> {
     let corner = |index: usize| corners.get(index % count).copied().unwrap_or((0.0, 0.0));
     let outward = |a: (f64, f64), b: (f64, f64)| {
         let (east, north) = (b.0 - a.0, b.1 - a.1);
-        let long = east.hypot(north).max(1e-6);
+        let long = hypot(east, north).max(1e-6);
         (north / long, -east / long)
     };
     (0..count)
@@ -134,7 +135,7 @@ fn with_a_gate(ring: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let corner = |index: usize| ring.get(index % count).copied().unwrap_or((0.0, 0.0));
     let long = |index: usize| {
         let (a, b) = (corner(index), corner(index + 1));
-        (b.0 - a.0).hypot(b.1 - a.1)
+        hypot(b.0 - a.0, b.1 - a.1)
     };
     let side = (0..count)
         .max_by(|a, b| long(*a).total_cmp(&long(*b)))
@@ -209,7 +210,7 @@ fn choose(tile: &BuiltTile, index: usize, one_in: u64) -> Option<Chosen> {
     let mut others = tile.buildings.iter().enumerate();
     if others.any(|(other, near)| {
         let first = near.footprint.first().map(|point| plan.metres(*point));
-        let far = first.is_none_or(|at| (at.0 - middle.0).hypot(at.1 - middle.1) > 300.0);
+        let far = first.is_none_or(|at| hypot(at.0 - middle.0, at.1 - middle.1) > 300.0);
         other != index
             && !far
             && (near.footprint.iter().any(|point| holds(*point)) || {
@@ -242,7 +243,7 @@ fn choose(tile: &BuiltTile, index: usize, one_in: u64) -> Option<Chosen> {
                     return false;
                 };
                 // Looked along every couple of metres of the hoarding.
-                let steps = ((d.0 - c.0).hypot(d.1 - c.1) / 2.0).ceil().max(1.0) as usize;
+                let steps = (hypot(d.0 - c.0, d.1 - c.1) / 2.0).ceil().max(1.0) as usize;
                 (0..steps).any(|step| {
                     let share = step as f64 / steps as f64;
                     let at = (c.0 + (d.0 - c.0) * share, c.1 + (d.1 - c.1) * share);
@@ -279,7 +280,7 @@ fn beam(
     (base_m, high): (f32, f32),
 ) -> Building {
     let (east, north) = (to.0 - from.0, to.1 - from.1);
-    let long = east.hypot(north).max(1e-6);
+    let long = hypot(east, north).max(1e-6);
     let (aside_east, aside_north) = (-north / long * wide * 0.5, east / long * wide * 0.5);
     let corner = |at: (f64, f64), side: f64| {
         plan.point((at.0 + aside_east * side, at.1 + aside_north * side))

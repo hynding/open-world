@@ -10,7 +10,7 @@ use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, street_lights, within_of_st
 use crate::mesh::door_of;
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::shorter_2d;
+use ow_math::{hypot, shorter_2d};
 
 /// The length and width of the car a place has room for, in metres.
 pub const PARKED_CAR_M: (f64, f64) = (4.6, 1.9);
@@ -158,7 +158,7 @@ pub fn parking_places(
             .map(|point| (local(&room.frame, point.point), f64::from(point.height_m)))
             .collect();
         let stretch_m = |pair: &[((f64, f64), f64)]| match pair {
-            [(a, _), (b, _)] => (b.0 - a.0).hypot(b.1 - a.1),
+            [(a, _), (b, _)] => hypot(b.0 - a.0, b.1 - a.1),
             _ => 0.0,
         };
         let length_m: f64 = line.windows(2).map(stretch_m).sum();

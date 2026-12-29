@@ -3,8 +3,8 @@
 use crate::bore::add_bore;
 use crate::{TerrainTile, TerrainTileError};
 use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
-use ow_math::DVec3;
 use ow_math::polygon::{holds_point, signed_area_m2, triangulate};
+use ow_math::{DVec3, hypot};
 use ow_wire::{ByteReader, ByteWriter};
 
 /// Corners are stored in steps of this share of a tile's side: a centimetre in the finest.
@@ -206,7 +206,7 @@ fn from_line_m(at: At, a: At, b: At) -> f64 {
     } else {
         0.0
     };
-    (from.0 - along.0 * share).hypot(from.1 - along.1 * share)
+    hypot(from.0 - along.0 * share, from.1 - along.1 * share)
 }
 
 impl Basin {
@@ -234,7 +234,7 @@ impl Basin {
         };
         let outward = |a: At, b: At| {
             let (east, north) = (b.0 - a.0, b.1 - a.1);
-            let length = east.hypot(north).max(1e-9);
+            let length = hypot(east, north).max(1e-9);
             (north / length, -east / length)
         };
         (0..count)

@@ -23,7 +23,7 @@ const LIGHTS: usize = 6;
 const WITHIN_M: f64 = 90.0;
 /// How many rooms of shops have a real light at one time, and how far from
 /// the eye they may be, in metres.
-const ROOM_LIGHTS: usize = 2;
+const ROOM_LIGHTS: usize = 4;
 const ROOMS_WITHIN_M: f64 = 30.0;
 /// How many shops shine through their windows on the pavement at night with a real light, how
 /// far from the eye they may be, in metres, how strong that is, in lumens, and how far it

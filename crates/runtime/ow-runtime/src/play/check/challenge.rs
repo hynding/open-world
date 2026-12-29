@@ -13,7 +13,7 @@ use crate::ServerPorts;
 use ow_math::{DVec3, Transform};
 use ow_port_physics::PhysicsPort;
 use ow_port_script::ScriptPort;
-use ow_scenario::Scenario;
+use ow_scenario::{Medal, Scenario};
 use ow_session::{Appearance, PlayerActivity, PrimitiveShape};
 
 /// Where the scenario puts its bicycle: metres east and north of the
@@ -174,6 +174,10 @@ pub fn check_challenge(physics: Box<dyn PhysicsPort>) -> Result<ChallengeReport,
         format!("the player is not told that time ran out: {failed:?}")
     })?;
     session.run("the marker being moved back", 0.6)?;
+    let clock_s = session.status().attempt.map(|attempt| attempt.clock_s);
+    expect(clock_s == Some(0.0), || {
+        format!("the client is told a clock of {clock_s:?} s after the attempt failed")
+    })?;
     let moved_m = marker(&session)?.distance(at_the_start);
     expect(moved_m < 0.1, || {
         format!("the marker stands {moved_m:.0} m from the start after the attempt failed")
@@ -202,6 +206,15 @@ pub fn check_challenge(physics: Box<dyn PhysicsPort>) -> Result<ChallengeReport,
     expect(finished.starts_with("Silver!"), || {
         format!("the second attempt earned nothing: {finished:?}")
     })?;
+    let finish = session
+        .status()
+        .attempt
+        .and_then(|attempt| attempt.finish.map(|finish| (attempt.clock_s, finish)));
+    let (clock_s, finish) = finish.ok_or("the client is not told how the attempt went")?;
+    expect(
+        clock_s == finish.seconds && finish.medal == Some(Medal::Silver) && clock_s > 1.0,
+        || format!("the client is told of another attempt: {clock_s} s, {finish:?}"),
+    )?;
     session.set(|input| input.forward = 0.0);
     session.run("the result being shown", 11.0)?;
     expect(session.status().scenario_step == (1, 3), || {

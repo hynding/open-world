@@ -180,6 +180,9 @@ pub fn panels(tile: &BuiltTile) -> Vec<Panel> {
         let laid = ground.laid(&barrier.points);
         for (from_m, to_m) in panels_along(barrier, &laid) {
             let number = numbers.next(barrier.kind);
+            if barrier.height_m <= 0.0 {
+                continue;
+            }
             let (Some(from), Some(to)) = (laid.at(from_m), laid.at(to_m)) else {
                 continue;
             };
@@ -381,7 +384,7 @@ fn add_panels(
         // How far the post at the end of the last panel is along.
         let mut posted_m = f64::NEG_INFINITY;
         for (from_m, to_m) in panels_along(barrier, &laid) {
-            if !stands(numbers.next(barrier.kind)) {
+            if !stands(numbers.next(barrier.kind)) || barrier.height_m <= 0.0 {
                 continue;
             }
             let along = between(&laid, from_m, to_m);
@@ -705,6 +708,11 @@ mod tests {
         assert_eq!(boxes(&barriers_mesh_as(&tile, &|_| true)), 13);
         // A panel that is down leaves the posts of those beside it.
         let gap = barriers_mesh_as(&tile, &|number| number != second.number);
+        let mut without = tile.clone();
+        assert_eq!(without.leave_out_fences(at(0.0, 0.0), 0.1), 0);
+        assert!(without.leave_out_fences(at(0.0, 0.0), 1_000.0) > 0);
+        assert!(panels(&without).is_empty());
+        assert_eq!(boxes(&barriers_mesh_as(&without, &|_| true)), 0);
         assert_eq!(boxes(&gap), 12);
         let end = barriers_mesh_as(&tile, &|number| number != FIRST_PANEL);
         assert_eq!(boxes(&end), 11);

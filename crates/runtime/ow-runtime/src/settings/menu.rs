@@ -39,6 +39,8 @@ pub enum Pressed {
     Open,
     /// They were closed.
     Closed,
+    /// They were closed for the list of the player's own runs of a challenge.
+    Runs,
     /// They were closed to spell something out.
     Spell(Spelling),
 }
@@ -187,6 +189,8 @@ impl Menu {
                     ),
                     format!("Walls are climbed without jumping: {}", on(settings.climbs)),
                     format!("Throws go to who is close by: {}", on(settings.aim_help)),
+                    format!("Race against: {}", settings.race.words()),
+                    "Your runs of this challenge".to_owned(),
                 ],
             ),
             Page::Rigs => {
@@ -338,6 +342,7 @@ impl Menu {
         match (self.page, number) {
             (Page::Main, 8) => return Pressed::Spell(Spelling::Finding),
             (Page::Main, 9) => return Pressed::Spell(Spelling::Saying),
+            (Page::Help, 5) => return Pressed::Runs,
             _ => self.choose(number, settings),
         }
         Pressed::Open
@@ -413,6 +418,7 @@ impl Menu {
             (Page::Help, 1) => settings.drive_help = !settings.drive_help,
             (Page::Help, 2) => settings.climbs = !settings.climbs,
             (Page::Help, 3) => settings.aim_help = !settings.aim_help,
+            (Page::Help, 4) => settings.race = settings.race.next(),
             (Page::Controls, 7) => settings.set_hands(match settings.hands() {
                 Hands::Both => Hands::Left,
                 Hands::Left => Hands::Right,
@@ -567,5 +573,16 @@ mod tests {
             press(&mut menu, &mut settings, &[Key::Digit6]);
         }
         assert_eq!(seen, ACTIONS.len());
+    }
+
+    #[test]
+    fn whom_to_race_is_chosen_and_the_runs_are_opened_without_a_keyboard() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        let keys = [Key::Digit3, Key::Digit8, Key::Digit4];
+        press(&mut menu, &mut settings, &keys);
+        assert_eq!(settings.race, crate::play::runs::Race::Last);
+        assert_eq!(menu.lines(&settings)[5], "4 Race against: your last run");
+        let pressed = press(&mut menu, &mut settings, &[Key::Digit5]);
+        assert_eq!(pressed, Pressed::Runs);
     }
 }

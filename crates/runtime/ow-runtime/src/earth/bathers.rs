@@ -14,7 +14,7 @@ use crate::earth::lawn::Covers;
 use crate::primitives::push_box;
 use ow_built::GeoPoint;
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M};
-use ow_math::{DQuat, DVec3, Quat, SeededRng, Transform, Vec3};
+use ow_math::{DQuat, DVec3, Quat, SeededRng, Transform, Vec3, hypot};
 use ow_port_render::{InstanceDesc, MaterialDesc, MaterialHandle, MeshData, RenderPort};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -187,7 +187,7 @@ fn way_to_sea(at: Geodetic, ground_m: GroundM<'_>) -> Option<(f64, f64)> {
                 north += cos;
             }
         }
-        (f64::hypot(east, north) > 0.1).then(|| (east.atan2(north), away_m))
+        (hypot(east, north) > 0.1).then(|| (east.atan2(north), away_m))
     })
 }
 
@@ -241,7 +241,7 @@ fn pitch_in(
         (heights[0] - heights[1]) / (ROOM_M * 2.0),
         (heights[2] - heights[3]) / (ROOM_M * 2.0),
     );
-    (is_clear(at) && f64::hypot(rises.0, rises.1) < STEEPEST).then(|| Pitch {
+    (is_clear(at) && hypot(rises.0, rises.1) < STEEPEST).then(|| Pitch {
         at,
         faces_rad,
         rises,
@@ -542,7 +542,7 @@ impl Bathers {
         let away_m = |(its_row, its_column): (i64, i64)| {
             let north = (its_row as f64 + 0.5 - row) * SQUARE_M;
             let east = (its_column as f64 + 0.5 - column) * SQUARE_M;
-            north.hypot(east)
+            hypot(north, east)
         };
         // A few squares a frame are asked whether what is built on them has arrived since.
         self.frame += 1;

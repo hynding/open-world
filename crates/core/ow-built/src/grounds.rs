@@ -11,7 +11,7 @@ use crate::mesh::{BuiltMesh, Site, linear};
 use crate::paint::Plan;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind};
 use ow_math::polygon::signed_area_m2;
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, hypot};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// How high over the ground a surface lies, what is laid on it, and the lines, in metres.
@@ -147,7 +147,7 @@ impl Court {
     /// A straight line between two places, so wide.
     fn line(&self, from: Plan, to: Plan, wide_m: f64) -> Option<[Plan; 4]> {
         let (a, b) = (self.on(from), self.on(to));
-        let long_m = (b.0 - a.0).hypot(b.1 - a.1);
+        let long_m = hypot(b.0 - a.0, b.1 - a.1);
         if long_m < 1e-3 {
             return None;
         }
@@ -311,13 +311,13 @@ fn diamond(laid: &Laid<'_>) -> Option<(Court, f64)> {
         );
         let side = |to: Plan| {
             let way = (to.0 - here.0, to.1 - here.1);
-            let long_m = way.0.hypot(way.1).max(1e-6);
+            let long_m = hypot(way.0, way.1).max(1e-6);
             ((way.0 / long_m, way.1 / long_m), long_m)
         };
         let ((a, a_m), (b, b_m)) = (side(before), side(after));
         let score = a_m.min(b_m) * (1.0 - dot(a, b).abs());
         let way = (a.0 + b.0, a.1 + b.1);
-        let long = way.0.hypot(way.1);
+        let long = hypot(way.0, way.1);
         if long < 1e-3 || best.as_ref().is_some_and(|(most, ..)| *most >= score) {
             continue;
         }
@@ -364,7 +364,7 @@ fn track(corners: &[Plan]) -> Vec<Piece> {
         .collect();
     let wide_m = across
         .iter()
-        .map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1))
+        .map(|(a, b)| hypot(b.0 - a.0, b.1 - a.1))
         .sum::<f64>()
         / across.len().max(1) as f64;
     let lanes = (wide_m / LANE_M).round().max(1.0);
@@ -387,7 +387,7 @@ fn track(corners: &[Plan]) -> Vec<Piece> {
     }
     // Where every race ends.
     if let [first, second, ..] = across.as_slice() {
-        let long_m = (second.0.0 - first.0.0).hypot(second.0.1 - first.0.1);
+        let long_m = hypot(second.0.0 - first.0.0, second.0.1 - first.0.1);
         let share = (FINISH_M / long_m.max(FINISH_M)).min(1.0);
         let on = |a: Plan, b: Plan| (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share);
         let corners = [
@@ -650,7 +650,7 @@ fn baseball_lines(marks: &mut Marks, laid: &Laid<'_>) {
     marks.line(&court, (mound.0, -0.3), (mound.0, 0.3));
     // The lines go on to the edge of the field.
     let (_, half) = reach_of(laid);
-    let most_m = (half.0.hypot(half.1) * 2.0) as u32;
+    let most_m = (hypot(half.0, half.1) * 2.0) as u32;
     for side in [-1.0, 1.0] {
         let on = |far_m: f64| (far_m * quarter.cos(), side * far_m * quarter.sin());
         let end = (1..most_m)
@@ -879,7 +879,7 @@ pub fn running_tracks(tile: &BuiltTile) -> Vec<RunningTrack> {
         let (Some(first), Some(last)) = (outer.first(), outer.last()) else {
             return;
         };
-        if (first.0 - last.0).hypot(first.1 - last.1) > COMES_ROUND_M || half < 4 {
+        if hypot(first.0 - last.0, first.1 - last.1) > COMES_ROUND_M || half < 4 {
             return;
         }
         let mut edges: Vec<(GeoPoint, GeoPoint)> = outer
@@ -1140,7 +1140,7 @@ fn fence(laid: &Laid<'_>, kit_at: &mut KitAt<'_>, high_m: f64) {
     let (middle, _) = reach_of(laid);
     let next = laid.corners.iter().cycle().skip(1);
     for (a, b) in laid.corners.iter().zip(next) {
-        let (way, long_m) = ((b.0 - a.0, b.1 - a.1), (b.0 - a.0).hypot(b.1 - a.1));
+        let (way, long_m) = ((b.0 - a.0, b.1 - a.1), hypot(b.0 - a.0, b.1 - a.1));
         if long_m < 1.0 {
             continue;
         }

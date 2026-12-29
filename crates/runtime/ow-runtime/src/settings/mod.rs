@@ -16,6 +16,7 @@ pub use menu::{Menu, Pressed};
 pub use units::Units;
 
 use crate::devices::{Rig, Rigs};
+use crate::play::runs::Race;
 use crate::play::sound::Hearing;
 use ow_port_platform::Viewport;
 use ow_port_storage::StoragePort;
@@ -91,6 +92,8 @@ pub struct Settings {
     pub aim_help: bool,
     /// Someone who walks against a wall climbs it without being told to.
     pub climbs: bool,
+    /// Which of their own runs of a challenge they race.
+    pub race: Race,
     /// A gamepad shakes with what happens to the player.
     pub rumble: bool,
     /// How fast lists and what the player is told are read aloud, in percent of the
@@ -120,6 +123,7 @@ impl Default for Settings {
             drive_help: false,
             aim_help: false,
             climbs: false,
+            race: Race::Best,
             rumble: true,
             narration_percent: 0,
             keys: KeyMap::default(),
@@ -219,6 +223,7 @@ impl Settings {
             let _ = writeln!(text, "{name} {value}");
         }
         let _ = writeln!(text, "language {}", self.language.tag());
+        let _ = writeln!(text, "race {}", self.race.word());
         self.keys.write(&mut text);
         self.rigs.wheel.write("wheel", &mut text);
         self.rigs.stick.write("stick", &mut text);
@@ -249,6 +254,10 @@ impl Settings {
             }
             if name == "language" {
                 self.language = Language::of_tag(value.trim()).unwrap_or(self.language);
+                continue;
+            }
+            if name == "race" {
+                self.race = Race::from_word(value.trim()).unwrap_or(self.race);
                 continue;
             }
             let Ok(number) = value.trim().parse::<u32>() else {
@@ -303,6 +312,18 @@ impl Settings {
     }
 }
 
+/// What a store holds under a name, if it answers at once or can be waited for.
+pub(crate) fn read_now(store: &mut dyn StoragePort, name: &str) -> Option<Vec<u8>> {
+    let id = store.read(name);
+    for _ in 0..ASKS {
+        store.settle();
+        if let Some(answer) = store.poll().into_iter().find(|answer| answer.id == id) {
+            return answer.result.ok();
+        }
+    }
+    None
+}
+
 /// Keeps settings in a store.
 pub(crate) struct SettingsKeeper {
     store: Box<dyn StoragePort>,
@@ -317,20 +338,9 @@ impl SettingsKeeper {
         mut store: Box<dyn StoragePort>,
         mut settings: Settings,
     ) -> (Self, Settings) {
-        let id = store.read(SETTINGS_NAME);
-        for _ in 0..ASKS {
-            store.settle();
-            let Some(answer) = store.poll().into_iter().find(|answer| answer.id == id) else {
-                continue;
-            };
-            if let Some(text) = answer
-                .result
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-            {
-                settings.read(&text);
-            }
-            break;
+        let kept = read_now(store.as_mut(), SETTINGS_NAME);
+        if let Some(text) = kept.and_then(|bytes| String::from_utf8(bytes).ok()) {
+            settings.read(&text);
         }
         (
             Self {
@@ -374,6 +384,7 @@ mod tests {
             look_percent: 50,
             inverted: true,
             rumble: false,
+            race: Race::Last,
             narration_percent: 150,
             ..Settings::default()
         };

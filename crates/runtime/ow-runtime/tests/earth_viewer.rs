@@ -154,6 +154,9 @@ struct SlowTasks {
     /// How many jobs it says it can run at once. With one, tiles are made a
     /// step at a time.
     parallelism: u32,
+    /// Whether it says that errands are run apart, by another copy of the
+    /// program.
+    has_helpers: bool,
     next: u64,
     waiting: VecDeque<(u32, TaskId, Job)>,
 }
@@ -172,6 +175,10 @@ impl TaskPort for SlowTasks {
         let polls = 1 + (self.next % 3) as u32 * 4;
         self.waiting.push_back((polls, TaskId(self.next), job));
         TaskId(self.next)
+    }
+
+    fn runs_errands_apart(&self) -> bool {
+        self.has_helpers
     }
 
     fn poll(&mut self) -> Vec<(TaskId, TaskOutput)> {
@@ -200,11 +207,12 @@ fn tiles_made_beside_the_frame_come_to_the_same_picture() {
         let viewer = viewer.lock().unwrap();
         (viewer.terrain_stats(), viewer.built_stats())
     };
-    for parallelism in [4, 1] {
+    for (parallelism, has_helpers) in [(4, false), (1, false), (1, true)] {
         let (mut simulation, beside) =
             city_viewer(geodata_with_city("base"), config(pier(300.0, -30.0)));
         simulation.client_mut().unwrap().ports_mut().task = Box::new(SlowTasks {
             parallelism,
+            has_helpers,
             ..SlowTasks::default()
         });
         run_until_settled(&mut simulation, &beside);
@@ -884,7 +892,7 @@ fn from_orbit_a_place_is_found_flown_to_stepped_into_and_left_again() {
     let above = height_m(&viewer) - f64::from(GROUND_M);
     assert!((0.0..12.0).contains(&above), "behind the player: {above} m");
 
-    press(&mut simulation, Key::U, 600);
+    press(&mut simulation, Key::Z, 600);
     assert!(
         simulation.server().is_none(),
         "the world stands still without them"

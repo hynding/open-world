@@ -1,6 +1,7 @@
 # 0171: Shots break shop windows
 
-Date: 2026-12-25. Status: accepted. Builds on 0158 and 0170.
+Date: 2026-12-25. Status: accepted. Builds on 0158 and 0170. Extended by
+[0421](0421-windows-of-houses-and-offices-break.md).
 
 ## Decision
 

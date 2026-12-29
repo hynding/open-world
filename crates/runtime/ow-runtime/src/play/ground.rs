@@ -7,15 +7,17 @@
 //! adapter can take one. Heights are answered from the tile data itself, so
 //! the ground is known even on an adapter with no collisions.
 
-use super::server::{Post, posts_of};
+use super::road_marks;
+use super::server::{Post, posts_beside, posts_of};
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, GeoPoint, HouseDoor, Lift, ParkingRoom, ShopWindow, StreetLight, barriers_mesh,
-    begin_sites, bridges_mesh, buildings_solid, deck_height_m, docks_solid, has_docks, house_doors,
-    lifts, shop_windows, street_lights,
+    BuiltTile, Fitting, FittingKind, GeoPoint, HouseDoor, KerbBins, Lift, ParkingRoom, ShopWindow,
+    StreetLight, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
+    fittings, has_docks, house_doors, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
+    street_lights,
 };
 use ow_geo::{Geodetic, TileId};
-use ow_math::Transform;
+use ow_math::{DVec3, Transform};
 use ow_port_geodata::{GeodataPort, TileAddress, TileRequestId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
 use ow_port_task::{TaskId, TaskOutput, TaskPort};
@@ -54,20 +56,25 @@ const MOST_IN_TICK: usize = 1;
 /// The triangles of a tile, from a centre in Earth-centred metres.
 type Solid = (ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>);
 
+/// One step of working something out from a tile.
+type Work<T> = fn(&T, &mut <T as Collidable>::Worked);
+
 /// One kind of tile the simulation collides with.
 trait Collidable: Sized + Send + 'static {
     /// What else is worked out from a tile while it is made.
-    type Worked: Send + 'static;
+    type Worked: Default + Send + 'static;
+    /// How that is worked out: each a step of its own, one after the other.
+    const WORKING: &'static [Work<Self>];
 
     fn decode(bytes: &[u8]) -> Result<Self, String>;
     /// The triangles to collide with, relative to a centre, or `None` when
     /// the tile holds nothing solid.
     fn solid(&self) -> Option<Solid>;
-    fn work_out(&self) -> Self::Worked;
 }
 
 impl Collidable for TerrainTile {
     type Worked = ();
+    const WORKING: &'static [Work<Self>] = &[];
 
     fn decode(bytes: &[u8]) -> Result<Self, String> {
         TerrainTile::decode(bytes).map_err(|error| error.to_string())
@@ -86,29 +93,57 @@ impl Collidable for TerrainTile {
         }
         Some((mesh.center, mesh.positions, mesh.indices))
     }
-
-    fn work_out(&self) {}
 }
 
 /// What is worked out from a built tile once, beside the tick, for those who
 /// look at it as soon as it is there.
+#[derive(Default)]
 pub(super) struct BuiltWork {
     /// What stands on a trunk or a post, but for the trees.
     pub(super) posts: Vec<Post>,
     /// The street lights that cars can be charged at.
     pub(super) chargers: Vec<StreetLight>,
     /// The room there is to park.
-    pub(super) parking: Arc<ParkingRoom>,
+    pub(super) parking: Option<Arc<ParkingRoom>>,
+    /// Where its buses stop.
+    pub(super) bus_stops: Vec<GeoPoint>,
+    /// The bins that stand at its kerbs on the day they are emptied.
+    pub(super) bins: Vec<KerbBins>,
     /// The front doors of its houses.
     pub(super) doors: Vec<HouseDoor>,
     /// The windows of its shops.
     pub(super) windows: Vec<ShopWindow>,
+    /// Around each of its buildings: a place in Earth-centred metres and how far the walls are
+    /// from there at most, in metres.
+    pub(super) reaches: Vec<Option<(DVec3, f64)>>,
     /// The lifts of its tall buildings.
     pub(super) lifts: Vec<Lift>,
 }
 
 impl Collidable for BuiltTile {
     type Worked = BuiltWork;
+    const WORKING: &'static [Work<Self>] = &[
+        |tile, work| {
+            let lights = street_lights(tile);
+            let things = fittings(tile, &road_marks(tile));
+            work.posts = posts_of(&lights, &things);
+            work.chargers = lights.into_iter().filter(|light| light.charges).collect();
+            let is_stop = |thing: &&Fitting| {
+                matches!(thing.kind, FittingKind::BusStop | FittingKind::BusShelter)
+            };
+            let stops = things.iter().filter(is_stop);
+            work.bus_stops = stops.map(|thing| thing.point).collect();
+        },
+        |tile, work| work.posts.extend(posts_beside(tile)),
+        |tile, work| work.parking = Some(Arc::new(ParkingRoom::new(tile))),
+        |tile, work| work.doors = house_doors(tile),
+        |tile, work| work.bins = kerb_bins_before(tile, &work.doors),
+        |tile, work| {
+            work.windows = shop_windows(tile);
+            work.lifts = lifts(tile);
+            work.reaches = tile.buildings.iter().map(reach_of).collect();
+        },
+    ];
 
     fn decode(bytes: &[u8]) -> Result<Self, String> {
         let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
@@ -119,29 +154,17 @@ impl Collidable for BuiltTile {
     fn solid(&self) -> Option<Solid> {
         solid_with(self, &[])
     }
-
-    fn work_out(&self) -> BuiltWork {
-        BuiltWork {
-            posts: posts_of(self),
-            chargers: street_lights(self)
-                .into_iter()
-                .filter(|light| light.charges)
-                .collect(),
-            parking: Arc::new(ParkingRoom::new(self)),
-            doors: house_doors(self),
-            windows: shop_windows(self),
-            lifts: lifts(self),
-        }
-    }
 }
 
-/// What there is to run into in a tile whose houses in `open` have their front
-/// doors standing open.
-fn solid_with(tile: &BuiltTile, open: &[(u32, u64)]) -> Option<Solid> {
-    let mut mesh = buildings_solid(tile, &|index| {
-        let mut open = open.iter().filter(|(building, _)| *building == index);
-        open.next().map_or(0, |(_, record)| *record)
-    });
+/// What there is to run into in a tile whose buildings in `open` have their front
+/// doors standing open or windows broken.
+fn solid_with(tile: &BuiltTile, open: &[Opened]) -> Option<Solid> {
+    let of = |index: u32| open.iter().find(|opened| opened.building == index);
+    let mut mesh = solid_as(
+        tile,
+        &|index| of(index).map_or(0, |opened| opened.record),
+        &|index| of(index).map_or(&[], |opened| opened.panes.as_slice()),
+    );
     // Each is measured from the same middle of the tile.
     for more in [bridges_mesh(tile), barriers_mesh(tile)] {
         let first = u32::try_from(mesh.positions.len()).ok()?;
@@ -199,16 +222,28 @@ fn make<T: Collidable>(
                 let shape = make_ready(Shape::TriangleMesh { vertices, indices });
                 (center, shape)
             });
-            Step::more(move || {
-                let worked = tile.work_out();
-                Step::Done(Ok(Made {
-                    tile,
-                    worked,
-                    solid,
-                }))
-            })
+            let made = Made {
+                tile,
+                worked: T::Worked::default(),
+                solid,
+            };
+            work_out(made, T::WORKING)
         })
     })
+}
+
+/// Works out what is left of a tile, a step for each of `acts`.
+fn work_out<T: Collidable>(
+    mut made: Made<T>,
+    acts: &'static [Work<T>],
+) -> Step<Result<Made<T>, String>> {
+    match acts.split_first() {
+        None => Step::Done(Ok(made)),
+        Some((act, rest)) => Step::more(move || {
+            act(&made.tile, &mut made.worked);
+            work_out(made, rest)
+        }),
+    }
 }
 
 /// Where tiles are made.
@@ -570,9 +605,19 @@ pub struct GroundTiles {
     tick: u64,
 }
 
-/// The houses of a tile whose front doors stand open: their numbers, and what
-/// a damage record says of those doors.
-pub(super) type Open = Vec<(u32, u64)>;
+/// What of a building lets people and things through.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Opened {
+    /// Its number in its tile.
+    pub(super) building: u32,
+    /// What its damage record says of its front door and of the windows of its shop.
+    pub(super) record: u64,
+    /// The numbers of its other windows that are broken.
+    pub(super) panes: Vec<u32>,
+}
+
+/// The buildings of a tile that let something through.
+pub(super) type Open = Vec<Opened>;
 /// What there is to run into in a tile as it is now, with those open.
 type Reworked = (Open, Option<(ow_math::DVec3, Shape)>);
 
@@ -580,7 +625,7 @@ type Reworked = (Open, Option<(ow_math::DVec3, Shape)>);
 #[derive(Default)]
 struct OpenDoors {
     wanted: BTreeMap<TileId, Open>,
-    /// The shops whose windows are broken, in the same way.
+    /// The buildings whose windows are broken, in the same way.
     broken: BTreeMap<TileId, Open>,
     /// What the physics adapter has.
     stand: BTreeMap<TileId, Open>,
@@ -589,15 +634,18 @@ struct OpenDoors {
 }
 
 impl OpenDoors {
-    /// What is to be open in a tile: front doors and broken windows. A house
-    /// has no shop window.
+    /// What is to be open in a tile: front doors and broken windows.
     fn asked(&self, id: &TileId) -> Open {
-        let all = [&self.wanted, &self.broken];
-        all.into_iter()
-            .filter_map(|open| open.get(id))
-            .flatten()
-            .copied()
-            .collect()
+        let mut all: BTreeMap<u32, Opened> = BTreeMap::new();
+        for open in [&self.wanted, &self.broken] {
+            for opened in open.get(id).into_iter().flatten() {
+                let both = all.entry(opened.building).or_default();
+                both.building = opened.building;
+                both.record |= opened.record;
+                both.panes.extend(&opened.panes);
+            }
+        }
+        all.into_values().collect()
     }
 }
 
@@ -685,11 +733,11 @@ impl GroundTiles {
     }
 
     /// The buildings that have been worked over with something open.
-    pub(super) fn standing_open(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
-        self.doors.stand.values().flatten().copied()
+    pub(super) fn standing_open(&self) -> impl Iterator<Item = &Opened> + '_ {
+        self.doors.stand.values().flatten()
     }
 
-    /// Has the broken windows of these shops, and of no others, let things
+    /// Has the broken windows of these buildings, and of no others, let things
     /// through.
     pub(super) fn let_through(&mut self, broken: BTreeMap<TileId, Open>) {
         self.doors.broken = broken;
@@ -699,7 +747,10 @@ impl GroundTiles {
     /// in.
     pub(super) fn stands_open(&self, tile: TileId, building: u32) -> bool {
         let open = self.doors.stand.get(&tile);
-        open.is_some_and(|open| open.iter().any(|(open, _)| *open == building))
+        open.is_some_and(|open| {
+            open.iter()
+                .any(|opened| opened.building == building && door_steps(opened.record).is_some())
+        })
     }
 
     /// Works the tiles over in which a door is to be opened or shut. Each

@@ -20,6 +20,7 @@ mod cone_mesh;
 mod dents;
 mod devices;
 pub mod earth;
+mod errands;
 mod fairground;
 mod film_set_mesh;
 mod fire_engine_mesh;
@@ -35,6 +36,7 @@ mod mail_truck_mesh;
 mod narrator;
 mod night_mesh;
 mod origin;
+mod paraglider_mesh;
 mod paving;
 mod pieces;
 mod plane_mesh;
@@ -77,6 +79,7 @@ pub use client::{
     Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
+pub use errands::run_errand;
 pub use fairground::PlacedWheel;
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use lobby::{

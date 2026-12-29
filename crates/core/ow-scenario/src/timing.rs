@@ -100,9 +100,6 @@ pub struct Outcome {
     pub seconds: f64,
     /// The medal it earned.
     pub medal: Option<Medal>,
-    /// The shortest any finished attempt has taken, in seconds, this one
-    /// included.
-    pub best_s: f64,
 }
 
 /// A time as minutes and seconds, such as `1:05`.
