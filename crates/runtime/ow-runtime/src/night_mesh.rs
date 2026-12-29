@@ -167,7 +167,7 @@ pub(crate) fn push_skunk(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f3
         // The tail goes up and over.
         ((0.0, 0.62, 0.28), (0.5, 0.3, 0.1), color),
         ((0.0, 0.8, 0.33), (0.72, 0.3, 0.14), color),
-        ((0.0, 0.93, 0.36), (0.6, 0.14, 0.2), WHITE),
+        ((0.0, 0.93, 0.365), (0.6, 0.14, 0.2), WHITE),
         ((-0.3, 0.78, 0.36), (0.14, 0.3, 0.1), WHITE),
         ((0.3, 0.78, 0.36), (0.14, 0.3, 0.1), WHITE),
     ];
@@ -207,7 +207,7 @@ pub(crate) fn push_opossum(mesh: &mut MeshData, size: Vec3, floor: f32, color: [
     ];
     for (x, z) in [(-0.3, -0.18), (0.3, -0.18), (-0.34, 0.1), (0.34, 0.1)] {
         parts.push(((x, 0.18, z), (0.2, 0.36, 0.05), DARK));
-        parts.push(((x, 0.04, z - 0.02), (0.2, 0.08, 0.06), PINK));
+        parts.push(((x, 0.04, z - 0.02), (0.22, 0.08, 0.06), PINK));
     }
     push_parts(mesh, size, floor, &parts);
 }

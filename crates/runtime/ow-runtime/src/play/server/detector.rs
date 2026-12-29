@@ -13,6 +13,7 @@ use ow_geo::{Geodetic, LocalFrame, WGS84_A_M};
 use ow_inventory::{Effect, GearKind};
 use ow_math::{DVec3, wrap_angle};
 use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
@@ -224,6 +225,11 @@ impl PlayServer {
                 match (heard, self.detectors.hear.get_mut(&peer)) {
                     (Some((_, at)), Some(hears)) => hears.at = at,
                     (Some((_, at)), None) => {
+                        context.ports.telemetry.log(
+                            Severity::Info,
+                            "play",
+                            "a metal detector tells a player of something in the ground",
+                        );
                         let hears = Hears {
                             at,
                             beeps_at_s: seconds,
