@@ -29,6 +29,8 @@ pub const AUTOSAVE_EVERY_S: f64 = 120.0;
 const AT_HAND_EVERY_S: f64 = 5.0;
 /// The name of the note that says which save is the newest.
 const NEWEST_NOTE: &str = "newest.txt";
+/// The highest version a save is believed to be of. Above it the number itself is damaged.
+const LAST_BELIEVED_VERSION: u32 = 1_000;
 /// What comes after the name of a save that was put aside.
 const ASIDE: &str = ".aside";
 /// How often a store is asked for an answer before it is given up on. A
@@ -383,7 +385,7 @@ fn read_now(store: &mut dyn StoragePort, path: &str) -> Result<Vec<u8>, StorageE
 fn why_unreadable(error: &SaveError) -> Unreadable {
     match error {
         SaveError::Wire(WireError::UnsupportedVersion(version))
-            if *version > SAVE_FORMAT_VERSION =>
+            if (SAVE_FORMAT_VERSION + 1..=LAST_BELIEVED_VERSION).contains(version) =>
         {
             Unreadable::Newer
         }
