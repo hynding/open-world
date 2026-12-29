@@ -23,6 +23,11 @@ rule_struct! {
         harmed: 0.6,
         /// What being taken hold of or caught in a net takes away.
         held: 0.3,
+        /// What seeing a player do harm to somebody else takes away.
+        saw: 0.25,
+        /// How much of what one person thinks of somebody who did harm the other one takes
+        /// on when they talk, from 0 to 1.
+        told_share: 0.9,
         /// What a hand up or first aid adds.
         helped: 0.5,
         /// What bringing their parcel where it was to go adds.
@@ -50,6 +55,8 @@ pub enum Deed {
     Harmed,
     /// Took hold of them.
     Held,
+    /// Did harm to somebody else before their eyes.
+    Saw,
     /// Helped them up.
     Helped,
     /// Did what they asked.
@@ -124,6 +131,7 @@ impl Regard {
             match deed {
                 Deed::Harmed => thinks - rules.harmed.max(0.0),
                 Deed::Held => thinks - rules.held.max(0.0),
+                Deed::Saw => thinks - rules.saw.max(0.0),
                 Deed::Helped => thinks + rules.helped.max(0.0),
                 Deed::Served => thinks + rules.served.max(0.0),
                 // Words win nobody over, and mend nothing broken.
@@ -133,6 +141,17 @@ impl Regard {
                 }
             },
         );
+    }
+
+    /// Has one person tell another what they think of the player, if it is worse than the
+    /// other one knows. Returns whether that was news.
+    pub fn tell(&mut self, from: u64, to: u64, rules: &RegardRules) -> bool {
+        let told = self.of(from) * rules.told_share.clamp(0.0, 1.0);
+        let is_news = rules.enabled >= 0.5 && told < -FORGOTTEN_BELOW && told < self.of(to);
+        if is_news {
+            self.set(to, told);
+        }
+        is_news
     }
 
     /// Lets `dt` seconds pass, in which people forget a little.
@@ -165,6 +184,22 @@ impl Regard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_of_harm_gets_round_and_good_words_do_not() {
+        let rules = RegardRules::default();
+        let mut regard = Regard::default();
+        regard.note(1, Deed::Saw, &rules);
+        assert_eq!(regard.stance(1, &rules), Stance::Wary);
+        assert!(regard.tell(1, 2, &rules));
+        assert_eq!(regard.stance(2, &rules), Stance::Wary);
+        // Nobody is told twice, and it is worth less each time it is told.
+        assert!(!regard.tell(1, 2, &rules) && !regard.tell(2, 1, &rules));
+        assert!(regard.of(2) > regard.of(1));
+        regard.note(3, Deed::Helped, &rules);
+        assert!(!regard.tell(3, 4, &rules));
+        assert_eq!(regard.stance(4, &rules), Stance::Stranger);
+    }
 
     #[test]
     fn harm_makes_people_wary_and_help_makes_friends() {

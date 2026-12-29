@@ -112,6 +112,8 @@ pub fn check_company(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Compa
             ("strike.stands_ground_above", 2.0),
             ("traffic.density", 0.0),
             ("traffic.parked_share", 0.0),
+            // Only whoever is wronged minds: `check_daily` sees to those who look on.
+            ("daily.sees_within_m", 0.0),
         ] {
             let _ = config.rules.set(rule, value);
         }

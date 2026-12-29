@@ -10,6 +10,7 @@
 
 mod composure;
 mod crossing;
+mod daily;
 mod identity;
 mod law;
 mod regard;
@@ -22,6 +23,7 @@ mod walker;
 
 pub use composure::{Composure, ConflictRules, Thrown};
 pub use crossing::{Crossing, Oncoming};
+pub use daily::{DailyRules, Seen, ShopVisit, meal_appeal};
 pub use identity::{Identity, Occupation, Traits, identity};
 pub use law::{Attention, LawRules, SearchEnd, Standing};
 pub use regard::{Deed, Regard, RegardRules, Stance};

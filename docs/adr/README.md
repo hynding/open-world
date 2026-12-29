@@ -310,3 +310,8 @@ core crate, and any exception to the engineering standards.
 | [0474](0474-stepping-into-the-world.md) | Whoever looks at the world can step into it and out again |
 | [0480](0480-mods-are-text-laid-over-the-world.md) | A mod is one text file of rules, items, models, places and a script that the server lays over the world |
 | [0481](0481-what-a-mod-may-do.md) | A mod does what it says it may, within fixed limits, and players' machines get only models in words |
+| [0490](0490-people-go-into-shops.md) | Some who pass a shop go in by its door and come out with what they bought |
+| [0491](0491-people-leave-their-houses-and-come-home.md) | People come out of houses near a player and go home to them, by the hour |
+| [0492](0492-people-stop-to-talk-and-walk-in-pairs.md) | People who know each other stop to talk, and some walk in pairs |
+| [0493](0493-people-speak-of-their-day.md) | People say what they are out for and what they saw or were told |
+| [0494](0494-word-gets-round-of-who-did-harm.md) | Who sees a player do harm is wary of them and tells others, and the timid hide in shops |

@@ -309,6 +309,10 @@ impl Town {
             heard: None,
             at_market: false,
             home: None,
+            been_to: None,
+            met: None,
+            hailed: None,
+            news: None,
             done_with: None,
             place: at,
             heading_rad: facing_rad,
@@ -334,6 +338,9 @@ impl PlayServer {
     pub(in crate::play::server) fn note_deed(&mut self, peer: PeerId, id: u64, deed: Deed) {
         if let Some(player) = self.players.get_mut(&peer) {
             player.regard.note(id, deed, &self.town.regard);
+        }
+        if deed == Deed::Harmed {
+            self.witnessed(peer, id);
         }
         if matches!(deed, Deed::Harmed | Deed::Held)
             && let Some(person) = self.town.people.iter_mut().find(|person| person.id == id)

@@ -267,6 +267,14 @@ impl Phrasebook {
         if let Some(said) = self.whole.get(text) {
             return Some(said.clone());
         }
+        // What somebody says may be several sentences that the book has together.
+        if let Some((who, words)) = text.split_once(": ")
+            && words.contains(['.', '!', '?'])
+            && let Some(said) = self.whole.get(words)
+        {
+            let who = self.say(who, depth + 1).unwrap_or_else(|| who.to_owned());
+            return Some(format!("{who}: {said}"));
+        }
         // The book leaves out the full stop at the end of a sentence.
         if let Some(sentence) = text.strip_suffix('.').filter(|rest| !rest.ends_with('.')) {
             return self.say(sentence, depth).map(|said| said + ".");

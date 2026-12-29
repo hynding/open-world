@@ -14,6 +14,9 @@ use ow_session::{Appearance, PlayerActivity, StandIn};
 
 /// The longest an ambulance may take, in seconds.
 const COMES_WITHIN_S: f64 = 100.0;
+/// The longest that what is said of a call stands where the use control is explained, in
+/// seconds.
+const READS_FOR_S: f64 = 8.0;
 
 /// What the check of ambulances measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -146,6 +149,12 @@ pub fn check_medics(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Medics
         .ok_or("nobody lies there")?;
     walk_to(&mut session, "walking to them", place, 1.4, 60.0)?;
     session.run("standing beside them", 0.5)?;
+    // Whoever is near reads of the call first, for a few seconds.
+    let mut read_s = 0.0;
+    while session.status().prompt.contains("has collapsed") && read_s < READS_FOR_S {
+        session.run("reading of the call", 0.25)?;
+        read_s += 0.25;
+    }
     let prompt = session.status().prompt;
     expect(prompt.contains("first aid"), || {
         format!("beside someone taken ill the player is told {prompt:?}")

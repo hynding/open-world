@@ -158,8 +158,8 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, RunWatch, Seek,
-    StreetWatch, StrikeWatch,
+    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, HouseWatch, LawWatch, RiderWatch,
+    RunWatch, Seek, StreetWatch, StrikeWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -1199,6 +1199,7 @@ impl PlayServer {
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
+        let mut daily_rules = ow_agents::DailyRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
@@ -1279,6 +1280,7 @@ impl PlayServer {
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
+            .and_then(|()| daily_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
@@ -1381,7 +1383,7 @@ impl PlayServer {
                 mods::catalogue_with(&config_at_start.mods),
                 economy,
                 (work_rules, hire_rules, regard_rules),
-                (street_rules, run_rules),
+                (street_rules, run_rules, daily_rules),
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.
@@ -2648,6 +2650,10 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_swimmer(peer, context) {
             return;
         }
+        // Someone taken ill comes before whatever stands beside them.
+        if !panel_open && self.give_aid(peer, context) {
+            return;
+        }
         if !in_a_car && self.use_craft(peer, context) {
             return;
         }
@@ -2656,9 +2662,6 @@ impl PlayServer {
             && !panel_open
             && (self.use_ride(peer) || self.board_train(peer))
         {
-            return;
-        }
-        if !in_a_car && !car_in_reach && !panel_open && self.give_aid(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && !panel_open && self.help_driver(peer, seconds) {
@@ -2912,6 +2915,10 @@ impl PlayServer {
         if let Some(prompt) = self.bus_prompt(player, peer) {
             return prompt;
         }
+        let plays = self.game_prompt(peer).or_else(|| self.sport_prompt(peer));
+        if let Some(prompt) = self.aid_prompt(player).filter(|_| plays.is_none()) {
+            return prompt;
+        }
         if let Some(prompt) = self.craft_prompt(player) {
             return prompt;
         }
@@ -2924,8 +2931,7 @@ impl PlayServer {
         if player.berth.is_some() {
             return self.train_prompt(player, seconds).unwrap_or_default();
         }
-        let in_a_game = self.game_prompt(peer).or_else(|| self.sport_prompt(peer));
-        if let Some(prompt) = in_a_game {
+        if let Some(prompt) = plays {
             return prompt;
         }
         let here = player.place.to_ecef();
@@ -2943,7 +2949,6 @@ impl PlayServer {
             }
         } else {
             self.ride_prompt(peer)
-                .or_else(|| self.aid_prompt(player))
                 .or_else(|| self.breakdown_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.mod_prompt(player))
