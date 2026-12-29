@@ -44,6 +44,8 @@ const PLACES_MOST: usize = 6;
 /// How many times the streets are looked over before a tile that has arrived is looked over
 /// for sales: what stands over its edges has arrived by then.
 const LOOKS_AFTER_ROUNDS: u32 = 6;
+/// How many times at most a tile is waited for whose ground has not arrived.
+const LOOKS_AT_LAST_ROUNDS: u32 = 60;
 /// The colours of the blankets.
 const BLANKETS: [[f32; 4]; 5] = [
     [0.32, 0.05, 0.06, 1.0],
@@ -104,22 +106,39 @@ fn beside_path(door: Geodetic, gate: Geodetic) -> Option<[Pitch; 2]> {
 
 impl Town {
     /// Finds the houses that could have a yard sale in one of the tiles there are that has
-    /// not been looked over yet.
-    pub(super) fn look_for_yard_sales(&mut self, ceded: &[ServerArea], ground: &GroundTiles) {
+    /// not been looked over yet: the one nearest to a player.
+    pub(super) fn look_for_yard_sales(
+        &mut self,
+        players: &[DVec3],
+        ceded: &[ServerArea],
+        ground: &GroundTiles,
+    ) {
+        let mut nearest: Option<(f64, &BuiltTile)> = None;
         for tile in ground.built_tiles() {
             if self.looked_for_yard_sales.contains(&tile.id) || !self.settled.contains(&tile.id) {
                 continue;
             }
             let rounds = self.looks_for_yard_sales.entry(tile.id).or_default();
             *rounds += 1;
-            if *rounds < LOOKS_AFTER_ROUNDS {
+            // Without the ground under it no place would be found, and none is looked for again.
+            let has_ground = *rounds >= LOOKS_AT_LAST_ROUNDS || ground.has_ground_under(tile.id);
+            if *rounds < LOOKS_AFTER_ROUNDS || !has_ground {
                 continue;
             }
+            let middle = tile.id.bounds().center().to_ecef();
+            let away_m = players
+                .iter()
+                .map(|player| player.distance(middle))
+                .fold(f64::MAX, f64::min);
+            if nearest.is_none_or(|(least_m, _)| away_m < least_m) {
+                nearest = Some((away_m, tile));
+            }
+        }
+        // The others have their turn: it takes a while.
+        if let Some((_, tile)) = nearest {
             self.looks_for_yard_sales.remove(&tile.id);
             self.looked_for_yard_sales.insert(tile.id);
             self.add_yard_sales(tile, ceded, ground);
-            // The others have their turn: it takes a while.
-            break;
         }
     }
 

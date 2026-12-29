@@ -47,6 +47,8 @@ const CLEAR_OF_TREES_M: f64 = 1.0;
 /// How many times the streets are looked over before a tile that has arrived is
 /// looked over for trucks: about three seconds.
 const LOOKS_AFTER_ROUNDS: u32 = 6;
+/// How many times at most a tile is waited for whose ground has not arrived.
+const LOOKS_AT_LAST_ROUNDS: u32 = 60;
 /// How many places are looked at closely in a tile, and at how many of them a
 /// truck may stop.
 const PLACES_TRIED: usize = 40;
@@ -140,7 +142,9 @@ impl Town {
             // finds the same places.
             let rounds = self.looks_for_trucks.entry(tile).or_default();
             *rounds += 1;
-            if *rounds < LOOKS_AFTER_ROUNDS {
+            // Without the ground under it no place would be found, and none is looked for again.
+            let has_ground = *rounds >= LOOKS_AT_LAST_ROUNDS || ground.has_ground_under(tile);
+            if *rounds < LOOKS_AFTER_ROUNDS || !has_ground {
                 continue;
             }
             self.looks_for_trucks.remove(&tile);

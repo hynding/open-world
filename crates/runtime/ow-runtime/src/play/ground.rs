@@ -601,6 +601,10 @@ impl OpenDoors {
     }
 }
 
+/// How far from the middle of a tile towards its corners its ground is looked for, as a share
+/// of its size.
+const TOWARD_CORNERS: f64 = 0.45;
+
 impl GroundTiles {
     /// An empty ground for a world state; nothing is asked for until
     /// [`GroundTiles::update`] is given somewhere to look.
@@ -914,6 +918,32 @@ impl GroundTiles {
             && !matches!(self.built.at(latitude_rad, longitude_rad), Err(true))
     }
 
+    /// Whether the ground has arrived under a tile of buildings: in its middle and towards
+    /// each of its corners.
+    pub(super) fn has_ground_under(&self, tile: TileId) -> bool {
+        let bounds = tile.bounds();
+        let middle = bounds.center();
+        let (up, right) = (
+            bounds.height_rad() * TOWARD_CORNERS,
+            bounds.width_rad() * TOWARD_CORNERS,
+        );
+        [
+            (0.0, 0.0),
+            (-1.0, -1.0),
+            (-1.0, 1.0),
+            (1.0, -1.0),
+            (1.0, 1.0),
+        ]
+        .into_iter()
+        .all(|(north, east)| {
+            let at = (
+                middle.latitude_rad + north * up,
+                middle.longitude_rad + east * right,
+            );
+            self.terrain.at(at.0, at.1).is_ok()
+        })
+    }
+
     /// The tiles of buildings and roads that have arrived, in the order
     /// of their addresses.
     pub fn built_tiles(&self) -> impl Iterator<Item = &BuiltTile> {
@@ -1026,6 +1056,13 @@ mod tests {
             assert!(held.windows(2).all(|pair| pair[1] <= pair[0] + 1));
             assert!(ground.built_tiles().eq(at_once.built_tiles()));
             assert!(ground.is_ready_at(place.latitude_rad, place.longitude_rad));
+            let here = ground.built_tiles().map(|tile| tile.id).find(|tile| {
+                let bounds = tile.bounds();
+                bounds.contains(place.latitude_rad, place.longitude_rad)
+            });
+            let here = here.unwrap();
+            assert!(ground.has_ground_under(here));
+            assert!(!GroundTiles::new("terrain", "built", "base").has_ground_under(here));
             assert_eq!(
                 ground.height_m(place.latitude_rad, place.longitude_rad),
                 at_once.height_m(place.latitude_rad, place.longitude_rad)

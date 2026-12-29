@@ -1636,7 +1636,8 @@ impl PlayServer {
                 );
             }
             if turn.yard_sales.is_some() {
-                self.town.look_for_yard_sales(&self.ceded, &self.ground);
+                self.town
+                    .look_for_yard_sales(&players, &self.ceded, &self.ground);
             }
             let sale = self.town.set_yard_sales_out(
                 turn.yard_sales,
