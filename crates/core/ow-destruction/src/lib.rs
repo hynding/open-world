@@ -51,7 +51,9 @@ pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};
 pub use gas::GasRules;
 pub use hydrant::{HydrantRules, MainRules, leaves_m_s};
-pub use impact::{DestructionRules, crash, damage_from, impact_energy_j, power_left};
+pub use impact::{
+    DestructionRules, crash, damage_from, energy_to_break_j, impact_energy_j, power_left,
+};
 pub use material::{Failure, Material};
 pub use quake::{
     Quake, QuakeRules, aftershocks, peak_velocity_m_s, shaking_seconds, share_failing,

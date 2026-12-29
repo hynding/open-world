@@ -369,7 +369,8 @@ pub struct Barrier {
     pub kind: BarrierKind,
     /// The line it runs along, with the height of the ground at each point.
     pub points: Vec<RoadPoint>,
-    /// How high it stands above the ground, in metres.
+    /// How high it stands above the ground, in metres. One that is left out
+    /// has 0.
     pub height_m: f32,
 }
 
@@ -857,6 +858,29 @@ impl BuiltTile {
             }
             None => false,
         }
+    }
+
+    /// Leaves out the fences and hedges that lie wholly within `within_m`
+    /// metres of a place, as those round something that is not drawn. Their
+    /// panels keep their numbers, and so do those after them. Returns how
+    /// many there were.
+    pub fn leave_out_fences(&mut self, at: GeoPoint, within_m: f64) -> usize {
+        let north_m = METRES_PER_DEGREE;
+        let east_m = METRES_PER_DEGREE * at.latitude_deg.to_radians().cos();
+        let is_near = |point: &RoadPoint| {
+            let east = (point.point.longitude_deg - at.longitude_deg) * east_m;
+            let north = (point.point.latitude_deg - at.latitude_deg) * north_m;
+            east.hypot(north) <= within_m
+        };
+        let mut left_out = 0;
+        for barrier in &mut self.barriers {
+            let is_one = barrier.kind.gives_way() && barrier.height_m > 0.0;
+            if is_one && barrier.points.iter().all(is_near) {
+                barrier.height_m = 0.0;
+                left_out += 1;
+            }
+        }
+        left_out
     }
 
     /// Writes the tile in the built tile file format. Positions are rounded

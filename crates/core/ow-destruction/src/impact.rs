@@ -30,6 +30,9 @@ rule_struct! {
         /// A vehicle slowed or turned harder than this is in a crash, in
         /// multiples of the pull of gravity.
         crash_g: 6.0,
+        /// How long nobody must have been near a broken landmark for it to be
+        /// mended, in seconds; negative leaves it broken for ever.
+        landmark_mends_s: 600.0,
         /// The energy of a crash that wrecks a vehicle outright, in
         /// joules for each kilogram of it.
         vehicle_strength_j_kg: 90.0,
@@ -90,6 +93,13 @@ pub fn damage_from(
     }
     let to_break = material.break_energy_j_kg() * mass_kg * rules.strength_scale.max(1e-6);
     (energy_j.max(0.0) * rules.energy_share.clamp(0.0, 1.0) / to_break).clamp(0.0, 1.0)
+}
+
+/// The energy a blow must have to break a whole thing of `material` and
+/// `mass_kg`, in joules, with the share that goes into what struck it.
+pub fn energy_to_break_j(material: Material, mass_kg: f64, rules: &DestructionRules) -> f64 {
+    let to_break = material.break_energy_j_kg() * mass_kg.max(0.0);
+    to_break * rules.strength_scale.max(1e-6) / rules.energy_share.clamp(1e-6, 1.0)
 }
 
 #[cfg(test)]

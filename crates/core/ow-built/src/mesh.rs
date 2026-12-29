@@ -7,10 +7,11 @@ use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows, is_shed};
 use crate::grounds::add_grounds;
 use crate::interior::furnish;
-use crate::ladder::add_ladders;
+use crate::ladder::{add_ladders, is_pier};
 use crate::leaves::SOLID_UV;
 use crate::pads::add_pads;
 use crate::paint::PAINT_FROM_LEVEL;
+use crate::piles::pile_is_lost;
 use crate::roof::{Wings, add_slopes};
 use crate::room::Behind;
 use crate::shopfront::{add_shopfronts, broken_windows};
@@ -724,6 +725,13 @@ pub(crate) struct Piles {
     pub(crate) at: Vec<(f64, f64)>,
 }
 
+impl Piles {
+    /// How their rows run, in radians from east towards north.
+    pub(crate) fn turned_rad(&self) -> f64 {
+        self.along.1.atan2(self.along.0)
+    }
+}
+
 /// The piles that a deck with these corners stands on, which run counter-clockwise, in metres.
 /// The piles go `deep_m` metres down. `None` for one without.
 pub(crate) fn piles_under(corners: &[(f64, f64)], deep_m: f64) -> Option<Piles> {
@@ -787,13 +795,15 @@ pub(crate) fn piles_under(corners: &[(f64, f64)], deep_m: f64) -> Option<Piles> 
 
 /// Adds what is under a deck: its underside and the piles it stands on,
 /// which go `deep_m` metres down. `corners` run counter-clockwise, in
-/// metres from the site, which is as high as the underside.
+/// metres from the site, which is as high as the underside. `has_pile` says
+/// which of the piles are there.
 fn add_underside(
     mesh: &mut BuiltMesh,
     site: &Site,
     corners: &[(f64, f64)],
     deep_m: f64,
     color: [f32; 4],
+    has_pile: &dyn Fn(usize) -> bool,
 ) {
     let down = site.world(0.0, 0.0, 0.0) - site.world(0.0, 0.0, 1.0);
     let ring: Vec<Option<u32>> = corners
@@ -817,7 +827,8 @@ fn add_underside(
         alpha,
     ];
     let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    for (east, north) in piles.at {
+    let there = piles.at.into_iter().enumerate();
+    for (_, (east, north)) in there.filter(|(pile, _)| has_pile(*pile)) {
         let at = |side: usize, up: f64| {
             let (a, b) = square[side % square.len()];
             site.world(
@@ -847,6 +858,7 @@ fn add_building(
     lost_walls: u64,
     near: Option<&BuiltTile>,
     open: Option<(usize, Hole)>,
+    has_pile: &dyn Fn(usize) -> bool,
 ) {
     let Some(first) = building.footprint.first().copied() else {
         return;
@@ -1219,7 +1231,7 @@ fn add_building(
         }
         _ => {
             if building.roof == Roof::Deck {
-                add_underside(mesh, &site, &corners, rise, wall);
+                add_underside(mesh, &site, &corners, rise, wall, has_pile);
             }
             let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
             mesh.level(
@@ -1239,15 +1251,26 @@ fn add_building(
 
 /// The mesh of every building in a tile, with nothing that only lies on it.
 pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
-    buildings_solid(tile, &|_| 0)
+    whole_mesh(tile, &|_| 0, true)
 }
 
 /// The mesh of every building in a tile, with nothing that only lies on it
-/// and with what `lost_walls` names as in [`buildings_mesh_as`].
+/// and with what `lost_walls` names as in [`buildings_mesh_as`]. The piles of
+/// piers are not in it: they are solid by themselves, as
+/// [`pier_piles`](crate::pier_piles) says.
 pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
+    whole_mesh(tile, lost_walls, false)
+}
+
+fn whole_mesh(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64, with_piles: bool) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     let all = 0..tile.buildings.len();
-    add_buildings(&mut mesh, tile, all, lost_walls, &BTreeSet::new());
+    let has_pile = |building: usize, _| {
+        let building = tile.buildings.get(building);
+        with_piles || !building.is_some_and(is_pier)
+    };
+    let nothing = BTreeSet::new();
+    add_buildings(&mut mesh, tile, all, lost_walls, &nothing, &has_pile);
     add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
     add_grounds(&mut mesh, tile);
@@ -1282,7 +1305,9 @@ pub fn add_buildings_part(
 ) {
     let until = |part: usize| tile.buildings.len() * part / BUILDING_PARTS;
     let part_of = until(part)..until(part + 1);
-    add_buildings(mesh, tile, part_of, lost_walls, &moving_steps(tile));
+    let has_pile = |building, pile| !pile_is_lost(building, pile, lost_walls);
+    let steps = moving_steps(tile);
+    add_buildings(mesh, tile, part_of, lost_walls, &steps, &has_pile);
     if part + 1 == BUILDING_PARTS {
         add_pads(mesh, tile);
         add_ladders(mesh, tile);
@@ -1336,6 +1361,7 @@ fn add_buildings(
     which: Range<usize>,
     lost_walls: &dyn Fn(u32) -> u64,
     left_out: &BTreeSet<usize>,
+    has_pile: &dyn Fn(usize, usize) -> bool,
 ) {
     let mut open = open_doorways(mesh, tile, which.clone(), lost_walls);
     let buildings = tile.buildings.iter().enumerate();
@@ -1351,7 +1377,8 @@ fn add_buildings(
         let lost = lost_walls(index as u32);
         let near = (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile);
         let doorway = open.remove(&(index as u32));
-        add_building(mesh, building, &places, lost, near, doorway);
+        let has_pile = |pile| has_pile(index, pile);
+        add_building(mesh, building, &places, lost, near, doorway, &has_pile);
         for place in &places {
             add_shop_steps(mesh, building, place);
         }

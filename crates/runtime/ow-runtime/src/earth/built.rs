@@ -20,9 +20,10 @@ use ow_built::{
     add_displays, add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names,
     add_stock, add_street_signs, barriers_mesh_as, begin_sites, buildings_look_as,
     buildings_mesh_as, cladding_picture, door_of, door_steps, escalators, facade_pictures,
-    fittings, hedges_mesh, house_doors, is_a_boat, is_of_a_line, kerb_bins, leaf_picture,
-    lit_billboards, paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes,
-    street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
+    fittings, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line, kerb_bins,
+    leaf_picture, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings, street_lights,
+    street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of,
+    trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -417,6 +418,7 @@ fn lights_down_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
         tile.iter()
             .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
             .map(|(key, _)| key.index)
+            .filter(|number| !is_a_pile(*number))
             .collect()
     })
 }
@@ -459,14 +461,19 @@ fn lights_of(
 
 /// The buildings of a tile that have wall sections knocked out, in the
 /// order of their places in the tile's list, with the sections as one
-/// bit each.
+/// bit each, and then the piles of piers that are gone.
 fn breached_in(damage: &DamageBook, id: TileId) -> Vec<(u32, u64)> {
     damage.tile(id).map_or_else(Vec::new, |tile| {
-        tile.iter()
-            .filter(|(key, condition)| {
-                key.kind == ObjectKind::Building && condition.lost_walls != 0
-            })
+        let walls = tile.iter().filter(|(key, condition)| {
+            key.kind == ObjectKind::Building && condition.lost_walls != 0
+        });
+        let down = tile
+            .iter()
+            .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
+            .map(|(key, _)| key.index);
+        walls
             .map(|(key, condition)| (key.index, condition.lost_walls))
+            .chain(lost_piles(down))
             .collect()
     })
 }

@@ -121,6 +121,7 @@ pub use haulout::HauloutWatch;
 pub use horses::{HorseWatch, Stable};
 pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
+pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lifts::LiftWatch;
 pub use medics::{MedicsWatch, TakeIll};
@@ -145,6 +146,7 @@ pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
+pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, RunWatch, Seek,
     StreetWatch, StrikeWatch,
@@ -3660,6 +3662,7 @@ impl ServerModule for PlayServer {
             self.step_horses(context);
             self.step_charging(dt, context);
             self.step_skateboards(context);
+            self.ram_piles(dt, context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
             self.show_aboard(context.clock.simulated_seconds(), context);

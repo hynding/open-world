@@ -9,9 +9,69 @@
 use crate::PlacedWheel;
 use ow_assembly::{Assembly, Piece, Ride};
 use ow_built::{BuiltTile, GeoPoint};
-use ow_geo::{Geodetic, LocalFrame};
+use ow_destruction::{DamageBook, Material, ObjectKey, ObjectKind};
+use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DQuat, DVec3, Quat, Transform, Vec3};
+use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// Damage to landmarks is kept by tiles this fine, which are not those of the
+/// map or of wild plants, as pieces with numbers from `FIRST_PIECE` on, at
+/// most `MOST_PIECES` for a landmark.
+const KEPT_LEVEL: u8 = 18;
+const FIRST_PIECE: u32 = 1 << 24;
+const MOST_PIECES: u32 = 1 << 12;
+
+/// Where in the damage of the world the broken pieces of a landmark are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Kept {
+    tile: TileId,
+    first: u32,
+}
+
+impl Kept {
+    /// Where those of each of some landmarks are, in their order.
+    pub(crate) fn of(landmarks: &[PlacedLandmark]) -> Vec<Self> {
+        let mut kept: Vec<Self> = Vec::with_capacity(landmarks.len());
+        for landmark in landmarks {
+            let foot = landmark.foot;
+            let tile = TileId::containing(KEPT_LEVEL, foot.latitude_rad, foot.longitude_rad);
+            let before = kept.iter().filter(|it| it.tile == tile).count() as u32;
+            kept.push(Self {
+                tile,
+                first: FIRST_PIECE + before * MOST_PIECES,
+            });
+        }
+        kept
+    }
+
+    /// The record of a piece, by its place in [`LandmarkModel::pieces`].
+    /// `None` for one past the most there are records for.
+    pub(crate) fn record(self, piece: u32) -> Option<(TileId, ObjectKey)> {
+        (piece < MOST_PIECES).then(|| {
+            let key = ObjectKey::new(ObjectKind::Prop, self.first + piece);
+            (self.tile, key)
+        })
+    }
+
+    /// The pieces with a record, each with whether it is gone.
+    pub(crate) fn recorded(self, book: &DamageBook) -> impl Iterator<Item = (u32, bool)> + '_ {
+        let things = book.tile(self.tile).into_iter().flat_map(|it| it.iter());
+        things
+            .filter(|(key, _)| key.kind == ObjectKind::Prop)
+            .filter_map(move |(key, condition)| {
+                let piece = key.index.checked_sub(self.first)?;
+                (piece < MOST_PIECES).then(|| (piece, condition.is_destroyed()))
+            })
+    }
+
+    /// The pieces that are gone.
+    pub(crate) fn lost(self, book: &DamageBook) -> BTreeSet<u32> {
+        self.recorded(book)
+            .filter_map(|(piece, is_gone)| is_gone.then_some(piece))
+            .collect()
+    }
+}
 
 /// A block of the map that something stands in place of.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,6 +81,8 @@ pub struct Cleared {
     /// A block that covers more than this is not the one meant, in square
     /// metres.
     pub most_m2: f64,
+    /// The fences that lie wholly this near go with it, in metres.
+    pub fences_m: f64,
 }
 
 impl Cleared {
@@ -33,7 +95,13 @@ impl Cleared {
                 place.latitude_rad.to_degrees(),
             ),
             most_m2,
+            fences_m: 0.0,
         }
+    }
+
+    /// With the fences that lie wholly within `fences_m` metres.
+    pub fn with_fences(self, fences_m: f64) -> Self {
+        Self { fences_m, ..self }
     }
 }
 
@@ -41,6 +109,9 @@ impl Cleared {
 pub(crate) fn make_room(tile: &mut BuiltTile, cleared: &[Cleared]) {
     for block in cleared {
         tile.leave_out_building(block.at, block.most_m2);
+        if block.fences_m > 0.0 {
+            tile.leave_out_fences(block.at, block.fences_m);
+        }
     }
 }
 
@@ -85,12 +156,15 @@ pub struct RoomLight {
 pub struct LandmarkModel {
     /// What stands still.
     pub assembly: Assembly,
-    /// The rides that run on it: trains and carousels.
+    /// The rides that run on it: trains, carousels and drop towers.
     pub rides: Vec<Ride>,
     /// The rooms people can walk into.
     pub rooms: Vec<Room>,
     /// The flags that fly from its poles.
     pub flags: Vec<Flag>,
+    /// What its pieces are made of, which says how hard they are to break.
+    /// One of `None` cannot be broken.
+    pub made_of: Option<Material>,
 }
 
 /// What a flag looks like.
@@ -252,9 +326,30 @@ mod tests {
             rides: Vec::new(),
             rooms: Vec::new(),
             flags: Vec::new(),
+            made_of: None,
         };
         let pieces = model.pieces();
         assert_eq!(pieces[1].center, Vec3::new(3.0, 1.0, 0.0));
         assert!((model.reach_m() - (10.0_f32.sqrt() + 0.5)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn landmarks_side_by_side_keep_their_broken_pieces_apart() {
+        let landmark = PlacedLandmark {
+            name: "Test".to_owned(),
+            foot: Geodetic::from_degrees(34.0, -118.5, 7.0),
+            facing_rad: 0.0,
+            model: Arc::default(),
+            cleared: Vec::new(),
+        };
+        let kept = Kept::of(&[landmark.clone(), landmark]);
+        let mut book = DamageBook::new();
+        let mut condition = ow_destruction::Condition::AS_BUILT;
+        condition.hit(1.0);
+        let (tile, key) = kept[1].record(5).unwrap();
+        book.set(tile, key, condition);
+        assert!(kept[0].lost(&book).is_empty());
+        assert_eq!(kept[1].lost(&book), BTreeSet::from([5]));
+        assert_eq!(kept[1].record(MOST_PIECES), None);
     }
 }

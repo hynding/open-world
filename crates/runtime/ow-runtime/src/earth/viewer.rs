@@ -63,7 +63,7 @@ use crate::voyages::SeaRoute;
 use crate::{
     ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings, Spelling,
 };
-use ow_assembly::{BigWheel, WheelRules, WheelState};
+use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
@@ -2809,15 +2809,25 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, &wheels, by_light_rad);
         let power = context.status.is_none_or(|status| status.power_on);
         self.viewed_seconds += elapsed;
-        self.landmarks.update(
-            context.ports,
-            &Moment {
-                eye,
-                seconds: seconds.unwrap_or(self.viewed_seconds),
-                sun_rad: by_light_rad,
-                powered: power,
-            },
-        );
+        let moment = Moment {
+            eye,
+            seconds: seconds.unwrap_or(self.viewed_seconds),
+            sun_rad: by_light_rad,
+            powered: power,
+        };
+        self.landmarks.show_damage(context.damage);
+        self.landmarks.update(context.ports, &moment);
+        // They are drawn with the next frame, and are to be on their ride then.
+        let next = Moment {
+            seconds: moment.seconds + elapsed,
+            ..moment
+        };
+        let share = context.status.map_or(0.0, |status| {
+            let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+            let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
+            riders_share(local_hours.rem_euclid(24.0))
+        });
+        context.also_show(self.landmarks.riders(&next, share));
         let air = Air {
             wind_m_s: self.wind_m_s(),
             waves_m: context.status.map_or(0.0, |status| status.wave_height_m),

@@ -706,6 +706,30 @@ impl Craft {
         }
     }
 
+    /// How heavy what [`Self::hull_size_m`] measures is, in kilograms.
+    pub(super) fn hull_mass_kg(&self, gear: &GearRules) -> f64 {
+        match self {
+            Self::Boat(_) => gear.boat.mass_kg,
+            Self::Dinghy(_) => gear.dinghy.mass_kg,
+            Self::JetSki(_) => gear.jet_ski.mass_kg,
+            Self::Paddleboard(_) => gear.paddleboard.mass_kg,
+            _ => 0.0,
+        }
+    }
+
+    /// Leaves a boat this share of its speed through the water, 0 to 1.
+    pub(super) fn slow_hull(&mut self, keeps: f64) {
+        let hull = match self {
+            Self::Boat(hull)
+            | Self::Dinghy(Dinghy { hull, .. })
+            | Self::JetSki(JetSki { hull, .. })
+            | Self::Paddleboard(Paddleboard { hull, .. }) => hull,
+            _ => return,
+        };
+        hull.speed_m_s *= keeps;
+        hull.drift_m_s *= keeps;
+    }
+
     /// How high its place is above the ground it stands on, in metres.
     pub(super) fn stands_m(&self, gear: &GearRules) -> f64 {
         match self {
