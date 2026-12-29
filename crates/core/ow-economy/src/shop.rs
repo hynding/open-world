@@ -254,6 +254,10 @@ rule_struct! {
         /// 1 when a player starts with a parachute, a wingsuit, a jetpack
         /// and a grappling line, 0 when each has to be bought.
         starter_gear: 1.0,
+        /// What a coin telescope takes, in dollars.
+        telescope_price: 1.0,
+        /// How long a telescope stays open for that, in seconds.
+        telescope_open_s: 150.0,
     }
 }
 

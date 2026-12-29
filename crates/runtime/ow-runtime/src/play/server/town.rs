@@ -19,7 +19,7 @@ mod homes;
 mod knock;
 mod law;
 mod mail;
-mod market;
+pub(super) mod market;
 mod onlook;
 mod onward;
 mod property;

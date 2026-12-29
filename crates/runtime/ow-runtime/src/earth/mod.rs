@@ -49,6 +49,7 @@ mod puddles;
 mod rain;
 mod rainbow;
 mod rim;
+mod scope;
 mod seabed;
 mod shade;
 mod signals;

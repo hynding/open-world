@@ -126,6 +126,8 @@ mod sub;
 mod surf;
 mod surge;
 mod swim_lead;
+#[cfg(test)]
+mod telescopes;
 mod thicket;
 mod tide;
 mod together;

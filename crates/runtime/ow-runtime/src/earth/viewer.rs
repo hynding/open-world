@@ -35,6 +35,7 @@ use crate::earth::pigeons::{self, Pigeons};
 use crate::earth::pins::covers;
 use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
+use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
 use crate::earth::small::{self, Haunts, SmallLife};
@@ -57,6 +58,7 @@ use crate::play::round_of_tile;
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
+use crate::telescope_mesh::LOOKS_FROM_M;
 use crate::voyages::SeaRoute;
 use crate::{
     ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings, Spelling,
@@ -329,6 +331,9 @@ pub struct EarthViewer {
     rainbow: Rainbow,
     airliners: AirlinerLayer,
     voyages: VoyageLayer,
+    /// The dark edge of what is seen through a telescope, and whether the player looks
+    /// through one.
+    scope: (ScopeEdge, bool),
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -684,6 +689,7 @@ impl EarthViewer {
             rainbow: Rainbow::default(),
             airliners: AirlinerLayer::default(),
             voyages: VoyageLayer::default(),
+            scope: (ScopeEdge::default(), false),
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             kites: KiteLayer::default(),
             flags: FlagLayer::default(),
@@ -1363,6 +1369,21 @@ impl EarthViewer {
         let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &room);
+        if status.looks_through && !self.scope.1 {
+            play.controls.look_level();
+        }
+        self.scope.1 = status.looks_through;
+        play.controls.set_turning(if status.looks_through {
+            SCOPE_TURNS
+        } else {
+            1.0
+        });
+        if status.looks_through {
+            let (up_m, ahead_m) = LOOKS_FROM_M;
+            let ahead = ow_character::heading_vector(heading_rad) * ahead_m;
+            eye = Geodetic::from_ecef(LocalFrame::at(place).to_world(ahead));
+            eye.height_m = place.height_m + up_m;
+        }
         if status.shaking_m_s > 0.0 && !context.settings.steady {
             // The view moves with the ground: up and down by about what
             // ground moving this fast travels, and a little from side
@@ -2311,10 +2332,11 @@ impl ClientModule for EarthViewer {
         }
         if self.play.as_ref().is_none_or(|play| play.photo.is_none()) {
             let chosen = context.settings.view_deg;
-            self.camera.set_lens(
-                (chosen != Settings::default().view_deg)
-                    .then(|| (f64::from(chosen).to_radians(), 0.0)),
-            );
+            let chosen_rad = (chosen != Settings::default().view_deg)
+                .then(|| (f64::from(chosen).to_radians(), 0.0));
+            let is_scope = self.scope.1 && self.play.is_some();
+            self.camera
+                .set_lens(is_scope.then_some((SCOPE_LENS_RAD, 0.0)).or(chosen_rad));
         }
         let looking = match &self.play {
             Some(play) => play
@@ -2869,7 +2891,12 @@ impl ClientModule for EarthViewer {
             .and_then(|play| play.photo.as_ref())
             .map_or(0.0, |photo| photo.stops);
         let exposure_ev100 = light.exposure_ev100 - opened - stops as f32;
-        context.set_camera(self.camera.camera_desc(ground, exposure_ev100));
+        let desc = self.camera.camera_desc(ground, exposure_ev100);
+        let through = self.scope.1 && self.play.is_some();
+        self.scope
+            .0
+            .update(context.ports, through.then_some(desc.transform));
+        context.set_camera(desc);
     }
 }
 

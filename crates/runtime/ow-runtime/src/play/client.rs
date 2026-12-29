@@ -179,6 +179,8 @@ pub struct PlayControls {
     drawn_out: f64,
     /// How far right of the player it looks past them now, in metres.
     aside_m: f64,
+    /// How fast the view turns against how fast it usually does.
+    turns: f64,
     /// The heading of what carried the player when last told, in radians.
     carried_rad: Option<f64>,
     held: Held,
@@ -233,6 +235,7 @@ impl PlayControls {
             in_vehicle: false,
             drawn_out: 1.0,
             aside_m: 0.0,
+            turns: 1.0,
             carried_rad: None,
             held: Held::default(),
             use_presses: 0,
@@ -380,6 +383,17 @@ impl PlayControls {
         self.carried_rad = heading_rad;
     }
 
+    /// Has the view turn so fast from now on, as a multiple of how fast it usually does: slower
+    /// for whoever looks through a telescope.
+    pub fn set_turning(&mut self, turns: f64) {
+        self.turns = turns.clamp(0.01, 1.0);
+    }
+
+    /// Has the player look at the horizon.
+    pub fn look_level(&mut self) {
+        self.rig.pitch_rad = 0.0;
+    }
+
     /// Lets go of every key and button that is held.
     pub fn let_go(&mut self) {
         self.held = Held::default();
@@ -461,8 +475,8 @@ impl PlayControls {
                 InputEvent::PointerButton { pressed, .. } => self.held.pointer = pressed,
                 InputEvent::PointerMoved { dx, dy } if self.held.pointer => {
                     self.rig.look(
-                        f64::from(dx) * LOOK_RAD_PER_PX,
-                        -f64::from(dy) * LOOK_RAD_PER_PX,
+                        f64::from(dx) * LOOK_RAD_PER_PX * self.turns,
+                        -f64::from(dy) * LOOK_RAD_PER_PX * self.turns,
                     );
                 }
                 InputEvent::Pinch { scale } if scale.is_finite() && scale > 0.0 => {
@@ -480,11 +494,14 @@ impl PlayControls {
         let axis =
             |positive: bool, negative: bool| f64::from(i8::from(positive) - i8::from(negative));
         self.rig.look(
-            axis(self.held.turn_right, self.held.turn_left) * KEY_TURN_RAD_S * dt,
-            axis(self.held.look_up, self.held.look_down) * KEY_TURN_RAD_S * 0.6 * dt,
+            axis(self.held.turn_right, self.held.turn_left) * KEY_TURN_RAD_S * self.turns * dt,
+            axis(self.held.look_up, self.held.look_down) * KEY_TURN_RAD_S * 0.6 * self.turns * dt,
         );
         let steering = std::mem::take(&mut self.steering);
-        self.rig.look(steering.turn_rad, steering.tilt_rad);
+        self.rig.look(
+            steering.turn_rad * self.turns,
+            steering.tilt_rad * self.turns,
+        );
         self.sequence = self.sequence.wrapping_add(1);
         PlayerInput {
             sequence: self.sequence,

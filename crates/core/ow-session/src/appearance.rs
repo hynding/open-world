@@ -276,11 +276,13 @@ pub enum StandIn {
     /// sign. Those who come to it stand towards -Z; the origin is on the ground under its
     /// middle.
     YardSale,
+    /// A coin telescope on its post, which looks towards -Z.
+    Telescope,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 91] = [
+    pub const ALL: [Self; 92] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -372,6 +374,7 @@ impl StandIn {
         Self::IceCreamTruck,
         Self::IceCreamTruckSelling,
         Self::YardSale,
+        Self::Telescope,
     ];
 }
 

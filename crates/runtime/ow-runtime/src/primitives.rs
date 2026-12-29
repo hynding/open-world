@@ -28,6 +28,7 @@ use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
 use crate::surfboard_mesh::{push_paddleboard, push_surfboard};
 use crate::swimmer_mesh::push_swimmer;
+use crate::telescope_mesh::push_telescope;
 use crate::truck_mesh::push_food_truck;
 use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
 use crate::yard_sale_mesh::push_yard_sale;
@@ -1011,6 +1012,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Bike => push_bike(&mut mesh, size, floor, color),
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::YardSale => push_yard_sale(&mut mesh, size, floor, color),
+        StandIn::Telescope => push_telescope(&mut mesh, floor),
         StandIn::FoodTruck => push_food_truck(&mut mesh, size, floor, color),
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
         StandIn::FilmSet => push_film_set(&mut mesh, size, floor, color),
@@ -1490,6 +1492,12 @@ mod figure_tests {
             (
                 StandIn::YardSale,
                 crate::yard_sale_mesh::YARD_SALE_M,
+                0.0,
+                1.0,
+            ),
+            (
+                StandIn::Telescope,
+                crate::telescope_mesh::TELESCOPE_M,
                 0.0,
                 1.0,
             ),

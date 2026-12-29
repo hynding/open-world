@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 63;
+pub const PLAY_FORMAT_VERSION: u32 = 64;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -510,6 +510,8 @@ pub struct PlayerStatus {
     pub bins_out: u8,
     /// Whether fireworks are let off now.
     pub has_fireworks: bool,
+    /// Whether the player looks through a telescope.
+    pub looks_through: bool,
     /// The grappling line the player hangs on, if they do.
     pub line: Option<HeldLine>,
     /// How sore the player's head, chest, arms and legs are, each from 0
@@ -646,7 +648,8 @@ impl PlayerStatus {
         w.u8((self.sea_glow.clamp(0.0, 1.0) * 255.0).round() as u8);
         w.u8(u8::from(self.power_on)
             | u8::from(self.has_fireworks) << 1
-            | (self.bins_out & 31) << 2);
+            | (self.bins_out & 31) << 2
+            | u8::from(self.looks_through) << 7);
         w.u8(u8::from(self.line.is_some()));
         if let Some(line) = self.line {
             w.f32(line.to_hook_m.x);
@@ -738,6 +741,7 @@ impl PlayerStatus {
             power_on: true,
             bins_out: 0,
             has_fireworks: false,
+            looks_through: false,
             line: None,
             injuries: [0; 4],
             slowed: 0.0,
@@ -826,6 +830,7 @@ impl PlayerStatus {
         status.power_on = flags & 1 != 0;
         status.bins_out = flags >> 2 & 31;
         status.has_fireworks = flags & 2 != 0;
+        status.looks_through = flags & 128 != 0;
         if r.u8()? != 0 {
             let line = HeldLine {
                 to_hook_m: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
@@ -974,6 +979,7 @@ mod tests {
             sea_glow: 0.6,
             power_on: false,
             has_fireworks: true,
+            looks_through: true,
             line: Some(HeldLine {
                 to_hook_m: Vec3::new(3.5, -12.0, 20.25),
                 length_m: 24.5,

@@ -266,3 +266,4 @@ core crate, and any exception to the engineering standards.
 | [0309](0309-house-numbers.md) | Houses have invented numbers that grow along their street, and some a letter box at the kerb |
 | [0310](0310-mail-carriers.md) | Somebody brings the mail on foot, from door to door and to the letter boxes at the kerb |
 | [0311](0311-boards-in-the-wind-and-ships.md) | Windsurfers and kitesurfers come out with the wind, and ships go far out by day and night |
+| [0312](0312-coin-telescopes.md) | For a dollar a player looks through a telescope on the pier or the bluff |

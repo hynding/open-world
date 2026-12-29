@@ -536,7 +536,7 @@ impl Town {
 
 /// Makes something solid that stands at a place: `boxes` are the middle and the
 /// size of each of its parts, in metres.
-pub(super) fn solid_of(
+pub(in crate::play::server) fn solid_of(
     physics: &mut dyn PhysicsPort,
     at: Geodetic,
     faces_rad: f64,

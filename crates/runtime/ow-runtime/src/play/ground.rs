@@ -918,6 +918,22 @@ impl GroundTiles {
             && !matches!(self.built.at(latitude_rad, longitude_rad), Err(true))
     }
 
+    /// Whether the buildings, roads and decks have arrived in the tile at a place and in those
+    /// round it. A deck may reach over a place from the tile next to it.
+    pub(super) fn has_town_around(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        let Some(center) = self.built.finest(latitude_rad, longitude_rad) else {
+            return !matches!(self.built.at(latitude_rad, longitude_rad), Err(true));
+        };
+        let size = TileId::size_rad(center.level);
+        let around = [-1.0, 0.0, 1.0];
+        around.into_iter().all(|row| {
+            around.into_iter().all(|column| {
+                let (north, east) = (latitude_rad + row * size, longitude_rad + column * size);
+                !matches!(self.built.at(north, east), Err(true))
+            })
+        })
+    }
+
     /// Whether the ground has arrived under a tile of buildings: in its middle and towards
     /// each of its corners.
     pub(super) fn has_ground_under(&self, tile: TileId) -> bool {
@@ -1062,6 +1078,7 @@ mod tests {
             });
             let here = here.unwrap();
             assert!(ground.has_ground_under(here));
+            assert!(ground.has_town_around(place.latitude_rad, place.longitude_rad));
             assert!(!GroundTiles::new("terrain", "built", "base").has_ground_under(here));
             assert_eq!(
                 ground.height_m(place.latitude_rad, place.longitude_rad),

@@ -92,6 +92,7 @@ mod dig;
 mod gas;
 mod laps;
 mod sport;
+mod telescopes;
 mod trail;
 mod volley;
 mod voyages;
@@ -140,6 +141,7 @@ pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
+pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, RunWatch, Seek,
@@ -231,7 +233,7 @@ const LOW_DECK_M: (f64, f64) = (0.6, 2.0);
 /// The most a deck is thick, in metres.
 const DECK_THICK_M: f64 = 2.0;
 /// How many ticks someone who should stand on a deck waits for it to be
-/// there, before they are put on whatever is. An adapter may not show a
+/// there once all the buildings around have arrived, before they are put on whatever is. An adapter may not show a
 /// deck before its first step.
 const DECK_WAIT_TICKS: u32 = 5;
 /// A person's colour: a blue jacket.
@@ -354,6 +356,8 @@ pub struct PlayConfig {
     pub stables: Vec<Stable>,
     /// The ways boats take over the sea.
     pub sea_routes: Vec<crate::SeaRoute>,
+    /// The coin telescopes of the world.
+    pub telescopes: Vec<PlacedTelescope>,
 }
 
 impl PlayConfig {
@@ -395,6 +399,7 @@ impl PlayConfig {
             cab_stops: Vec::new(),
             stables: Vec::new(),
             sea_routes: Vec::new(),
+            telescopes: Vec::new(),
         }
     }
 
@@ -503,6 +508,8 @@ struct Player {
     bag_pace: f64,
     /// The bench they sit on, if they do.
     sits: Option<bench::Sits>,
+    /// The telescope they look through.
+    looks: Option<telescopes::Looks>,
     /// The bus they ride, if they ride one.
     bus: Option<traffic::BusSeat>,
     /// The lift they ride, if they ride one.
@@ -966,6 +973,7 @@ pub struct PlayServer {
     haulouts: haulout::Haulouts,
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
+    telescopes: telescopes::Telescopes,
     snakes: snakes::Snakes,
     rescues: rescue::Rescues,
     pets: pet::Pets,
@@ -1331,6 +1339,7 @@ impl PlayServer {
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
+            telescopes: telescopes::Telescopes::default(),
             snakes: snakes::Snakes::new(snake_rules),
             rescues: rescue::Rescues::new(rescue_rules),
             trams: trams::Trams::new(tram_rules),
@@ -1829,6 +1838,7 @@ impl PlayServer {
                 berth: None,
                 bag_pace: 1.0,
                 sits: None,
+                looks: None,
                 bus: None,
                 hoist: None,
                 extra: None,
@@ -2214,11 +2224,13 @@ impl PlayServer {
             return;
         }
         let car_deck_m = kept.map_or(self.config.deck_m, |car| car.height_m);
+        let (latitude_rad, longitude_rad) = (car_at.latitude_rad, car_at.longitude_rad);
+        let is_on_its_way = !self.ground.has_town_around(latitude_rad, longitude_rad);
         if let Some(deck_m) = car_deck_m
-            && self.spawn_waited < DECK_WAIT_TICKS
+            && (is_on_its_way || self.spawn_waited < DECK_WAIT_TICKS)
             && deck_under(context.ports.physics.as_ref(), car_at, deck_m, terrain).is_none()
         {
-            self.spawn_waited += 1;
+            self.spawn_waited += u32::from(!is_on_its_way);
             return;
         }
         self.world_spawned = true;
@@ -2521,6 +2533,14 @@ impl PlayServer {
             self.use_bench(peer);
             return;
         }
+        if self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.looks.is_some())
+        {
+            self.use_telescope(peer, context);
+            return;
+        }
         if self.is_aboard(peer) {
             self.use_ride(peer);
             return;
@@ -2572,6 +2592,9 @@ impl PlayServer {
             && !car_in_reach
             && (self.join_court(peer, context) || self.join_sport(peer, context))
         {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_telescope(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
@@ -2750,6 +2773,12 @@ impl PlayServer {
         if let Some(prompt) = self.bench_prompt(player).filter(|_| player.sits.is_some()) {
             return prompt;
         }
+        if let Some(prompt) = self
+            .telescope_prompt(player)
+            .filter(|_| player.looks.is_some())
+        {
+            return prompt;
+        }
         // Nobody on a wave gets into the boat it carries them past.
         if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
             return prompt;
@@ -2808,6 +2837,7 @@ impl PlayServer {
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
+                .or_else(|| self.telescope_prompt(player))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
                 .or_else(|| self.drink_prompt(player))
@@ -2936,8 +2966,12 @@ impl PlayServer {
                     && deck_m > terrain + FOOTING_STEP_M
                 {
                     on_deck = deck_under(physics, player.place, deck_m, terrain);
-                    if on_deck.is_none() && player.deck_waited < DECK_WAIT_TICKS {
-                        player.deck_waited += 1;
+                    let is_on_its_way = !self
+                        .ground
+                        .has_town_around(player.place.latitude_rad, player.place.longitude_rad);
+                    if on_deck.is_none() && (is_on_its_way || player.deck_waited < DECK_WAIT_TICKS)
+                    {
+                        player.deck_waited += u32::from(!is_on_its_way);
                         ready = false;
                     }
                 }
@@ -3351,6 +3385,7 @@ impl PlayServer {
                     .traffic
                     .collection()
                     .bins_out(self.local_hours(seconds)),
+                looks_through: player.looks.is_some(),
                 has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
@@ -3620,6 +3655,7 @@ impl ServerModule for PlayServer {
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);
+            self.step_telescopes(&inputs, dt, context);
             self.watch_drinks(context);
             self.step_warmth(dt, context);
             self.step_trains(dt, context);
