@@ -76,8 +76,10 @@ const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
 /// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
 /// in 4 and a colour in 8.
 const BYTES_PER_VERTEX: u64 = 24;
-/// Bytes more for a vertex of a wall, for its texture coordinates.
-const BYTES_PER_UV: u64 = 8;
+/// Bytes more for the texture coordinates of a vertex within one picture, as walls have, and
+/// for those of streets, which are in metres.
+const BYTES_PER_UV: u64 = 4;
+const BYTES_PER_UV_M: u64 = 8;
 /// The share of the tier's tile memory the built layer may use; the terrain
 /// has its own full share.
 const MEMORY_SHARE: f64 = 0.5;
@@ -859,8 +861,12 @@ impl BuiltContent {
         if mesh.is_empty() {
             return Ok(0);
         }
+        let per_uv = match part {
+            Part::Roads => BYTES_PER_UV_M,
+            _ => BYTES_PER_UV,
+        };
         let bytes = mesh.positions.len() as u64 * BYTES_PER_VERTEX
-            + mesh.uvs.len() as u64 * BYTES_PER_UV
+            + mesh.uvs.len() as u64 * per_uv
             + mesh.indices.len() as u64 * index_bytes(mesh.positions.len());
         let lit_material = match part {
             Part::Buildings => Some(self.lit_material(render)?),

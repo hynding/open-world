@@ -924,6 +924,12 @@ fn add_building(
     let windows = |index: usize| {
         let (from, to) = (corner(index), corner(index + 1));
         let length = length_2d(to.0 - from.0, to.1 - from.1);
+        // From far off nobody sees which windows are half in the ground, and leaving them out
+        // takes many more pieces of wall.
+        if near.is_none() {
+            return (!is_shed)
+                .then(|| WallWindows::on(front, length, (floor_m, wall_height), draw, index))?;
+        }
         let on = WallWindows::on(front, length, (floor_m, wall_height), draw, index)?;
         Some(if is_shed {
             on.shut()
@@ -1762,6 +1768,26 @@ mod tests {
             looks.filter(|n| (least..most).contains(n)).count()
         };
         assert_eq!((down(-1.1, -0.99), down(-0.99, -1e-3)), (4, 0));
+    }
+
+    #[test]
+    fn a_slope_does_not_cut_up_the_walls_of_a_building_far_off() {
+        let vertices = |level: u8, right_m: f32| {
+            let mut tile = sample();
+            tile.places.clear();
+            tile.id.level = level;
+            tile.buildings.truncate(1);
+            for building in &mut tile.buildings {
+                building.height_m = 14.0;
+                building.ground_m = vec![0.0; building.footprint.len()];
+                if let Some(ground_m) = building.ground_m.get_mut(1) {
+                    *ground_m = right_m;
+                }
+            }
+            buildings_mesh(&tile).positions.len()
+        };
+        let far = PAINT_FROM_LEVEL - 1;
+        assert_eq!(vertices(far, 5.0), vertices(far, 0.0));
     }
 
     #[test]

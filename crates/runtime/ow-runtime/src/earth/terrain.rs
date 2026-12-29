@@ -168,8 +168,8 @@ const STREAM_PHASE_RAD: f32 = 1.9;
 /// How far off a creek is heard, in metres.
 const CREEK_HEARD_M: f64 = 45.0;
 /// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
-/// in 4 and a picture coordinate in 8.
-const BYTES_PER_VERTEX: u64 = 24;
+/// in 4 and a place in the tile's one picture in 4.
+const BYTES_PER_VERTEX: u64 = 20;
 /// Bytes per vertex colour.
 const BYTES_PER_COLOR: u64 = 8;
 
