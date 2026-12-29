@@ -116,6 +116,8 @@ const SHELTER_NORTH_M: f64 = 160.0;
 const SHELTER_EAST_M: f64 = 3.5;
 /// How thick and how high its post is, in metres.
 const POST_M: (f32, f32) = (0.12, 4.0);
+/// How high the bar over the way is, in metres.
+const OVER_CAR_M: f32 = 1.95;
 /// How far north of it the way on to its ride is, in metres.
 const RIDE_M: f32 = 6.0;
 /// How long everybody is away until it is mended, in seconds.
@@ -173,6 +175,9 @@ fn shelter(coast: &Coast) -> Result<PlacedLandmark, String> {
                     block(Vec3::Y * (high + 0.4), Vec3::new(1.0, 0.4, 0.1)),
                     // A kiosk beside it that stands by itself.
                     block(Vec3::new(9.0, 1.0, 0.0), Vec3::new(2.0, 2.0, 2.0)),
+                    // A bar on a post beyond it, just over the roof of a car.
+                    block(Vec3::new(-4.0, 1.1, -2.4), Vec3::new(thick, 2.2, thick)),
+                    block(Vec3::new(-1.0, OVER_CAR_M, -2.4), Vec3::new(6.0, 0.1, 0.1)),
                 ],
             }])
             .unwrap_or_default(),
@@ -245,6 +250,10 @@ pub fn check_broken_landmark(
     )?;
     // The save is brought up to date once a second.
     session.run("the pieces falling", 1.2)?;
+    let after = seen(&session);
+    expect(after.struck_down == 1, || {
+        format!("the car struck what it drove under: {after:?}")
+    })?;
     let world = session.simulation.server().map(|server| server.world());
     let loose = world
         .and_then(|world| world.resource::<DamageWatch>())

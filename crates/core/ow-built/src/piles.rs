@@ -44,7 +44,7 @@ pub fn is_a_pile(number: u32) -> bool {
 
 /// The piles of the piers of a tile, whether or not they are broken.
 pub fn pier_piles(tile: &BuiltTile) -> Vec<Pile> {
-    debug_assert!(PAST_BOATS < FIRST_PILE);
+    const { assert!(PAST_BOATS < FIRST_PILE) };
     let mut found = Vec::new();
     for (index, building) in (0..).zip(&tile.buildings) {
         let Some(first) = building.footprint.first().filter(|_| is_pier(building)) else {

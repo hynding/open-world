@@ -269,3 +269,7 @@ core crate, and any exception to the engineering standards.
 | [0312](0312-coin-telescopes.md) | For a dollar a player looks through a telescope on the pier or the bluff |
 | [0313](0313-street-sweepers.md) | Once a week a sweeper goes along the kerb of every street with houses |
 | [0314](0314-window-cleaners.md) | On working days somebody cleans the windows of a quarter of the tall buildings |
+| [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
+| [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
+| [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
+| [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |

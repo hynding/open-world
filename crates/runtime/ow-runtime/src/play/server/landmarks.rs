@@ -449,9 +449,10 @@ impl PlayServer {
         let mass_kg = self.car_rules.mass_kg;
         let (up_m, down_m) = CAR_REACH_M;
         let half = Vec3::new(
-            (self.car_rules.width_m * 0.5) as f32,
+            (self.car_rules.width_m * 0.5) as f32 + STRIKE_MARGIN_M,
+            // What it drives under it does not strike.
             (up_m + down_m) * 0.5,
-            (self.car_rules.length_m * 0.5) as f32,
+            (self.car_rules.length_m * 0.5) as f32 + STRIKE_MARGIN_M,
         );
         let mut touched = BTreeSet::new();
         for one in moving {
@@ -486,7 +487,7 @@ impl PlayServer {
                     .solids
                     .iter()
                     .enumerate()
-                    .filter(|(_, solid)| car.is_near(solid, STRIKE_MARGIN_M))
+                    .filter(|(_, solid)| car.is_near(solid, 0.0))
                     .map(|(piece, solid)| {
                         let away_m = solid.nearest(car.middle).distance(car.middle);
                         (away_m, piece as u32)
