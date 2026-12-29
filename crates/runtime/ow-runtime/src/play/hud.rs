@@ -381,6 +381,8 @@ pub struct Hud {
     /// Whether there is no room for everything at once, or the bottom right
     /// corner is taken by a touch screen's buttons.
     crowded: bool,
+    /// How much smaller than usual the interface is drawn, as a share taken off it.
+    smaller: f32,
 }
 
 impl Hud {
@@ -451,6 +453,7 @@ impl Hud {
     /// and never grows.
     pub fn fit(&mut self, scale: f32) {
         let side = (MAP_SIDE_PX as f32 * scale.clamp(0.1, 1.0).powi(2)).round() as u32;
+        self.smaller = 1.0 - scale.clamp(0.1, 1.0);
         if side != self.map.side {
             let revision = self.map.revision.wrapping_add(1);
             self.map = Minimap {
@@ -771,7 +774,8 @@ impl Hud {
         }
 
         // Speed, above the map.
-        let side = self.map.side as f32;
+        // The map keeps its size when the rest is drawn smaller, so there it counts for more.
+        let side = self.map.side as f32 / (1.0 - self.smaller);
         let speed = match status.activity {
             PlayerActivity::Driving => {
                 let gear = match status.gear {
@@ -1218,6 +1222,11 @@ mod tests {
                 _ => None,
             })
             .unwrap();
+        let speed = widgets
+            .iter()
+            .find(|placed| matches!(&placed.widget, Widget::Text { text, .. } if text == "0.0 m/s"))
+            .unwrap();
+        assert!(speed.offset_px[1] >= map[1], "{map:?} {speed:?}");
         for placed in &widgets {
             let from_px = match placed.anchor {
                 Anchor::BottomCenter => wide_px / 2.0 + placed.offset_px[0],
