@@ -556,6 +556,38 @@ impl Hud {
         }
     }
 
+    /// Moves what the player is told, at the top of a window `wide_px` logical pixels wide,
+    /// down until it lies over no text that begins at the left, such as a long task.
+    pub fn clear_task(widgets: &mut [PlacedWidget], wide_px: f32) {
+        let text_of = |placed: &PlacedWidget, anchor: Anchor| match &placed.widget {
+            Widget::Text { text, size_px, .. } if placed.anchor == anchor => {
+                Some((text_width_px(text, *size_px), size_px * LINE_SHARE))
+            }
+            _ => None,
+        };
+        let mut left: Vec<[f32; 3]> = widgets
+            .iter()
+            .filter_map(|placed| {
+                let (width_px, line_px) = text_of(placed, Anchor::TopLeft)?;
+                let [x, y] = placed.offset_px;
+                Some([x + width_px, y, y + line_px])
+            })
+            .collect();
+        left.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        for placed in widgets {
+            let Some((_, line_px)) = text_of(placed, Anchor::TopCenter) else {
+                continue;
+            };
+            let from_px = wide_px * 0.5 + placed.offset_px[0];
+            for [right_px, top_px, bottom_px] in &left {
+                let y = &mut placed.offset_px[1];
+                if from_px < right_px + BESIDE_MAP_PX && *y < *bottom_px && *y + line_px > *top_px {
+                    *y = bottom_px + BESIDE_MAP_PX;
+                }
+            }
+        }
+    }
+
     /// Says whether the bottom right corner is taken, so that the small map
     /// and the speed go to the left side.
     pub fn set_crowded(&mut self, crowded: bool) {
@@ -1360,5 +1392,27 @@ mod tests {
                 "Someone has called the police."
             ]
         );
+    }
+
+    #[test]
+    fn what_is_told_goes_under_a_task_that_reaches_as_far() {
+        let told_at_px = |task: &str| {
+            let status = PlayerStatus {
+                scenario_title: "Sprint".to_owned(),
+                scenario_text: task.to_owned(),
+                scenario_step: (1, 3),
+                ..PlayerStatus::default()
+            };
+            let mut widgets = Hud::new().widgets(&status, None, "1.2 s behind your best run");
+            Hud::clear_task(&mut widgets, 1280.0);
+            let told = widgets
+                .iter()
+                .find(|placed| placed.anchor == Anchor::TopCenter);
+            told.unwrap().offset_px[1]
+        };
+        let usual = told_at_px("Run.");
+        assert_eq!(usual, Hud::told(String::new()).offset_px[1]);
+        let under = told_at_px("On to the turn. (76 m north-west)  0:12 of 2:40, and on");
+        assert!((20.0..60.0).contains(&(under - usual)), "{under}");
     }
 }

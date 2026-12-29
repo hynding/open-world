@@ -67,6 +67,9 @@ const PICTURING: &[(&str, Key)] = &[
     ("Dark", Key::B),
 ];
 
+/// What the right thumb has to press while watching a run again.
+const WATCHING: &[(&str, Key)] = &[("Pause", Key::Space), ("On", Key::G), ("Back", Key::Q)];
+
 /// One button on the screen.
 #[derive(Debug, Clone, PartialEq)]
 struct Button {
@@ -172,15 +175,17 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     if !moment.panel.is_empty() {
         return top(&[("Close", Key::Digit0)]);
     }
-    let mut buttons = if moment.picturing {
-        top(&[
+    let mut labels: Vec<(&str, Key)> = if moment.picturing {
+        vec![
             ("Leave", Key::P),
             ("Reset", Key::Digit0),
             ("Hour-", Key::Comma),
             ("Hour+", Key::Period),
-        ])
+        ]
+    } else if moment.watching {
+        vec![("Leave", Key::U), ("View", Key::V)]
     } else if activity == PlayerActivity::Driving {
-        top(&[
+        vec![
             ("Bag", Key::I),
             ("Map", Key::M),
             ("View", Key::V),
@@ -188,9 +193,9 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Photo", Key::P),
             ("Set", Key::O),
             ("Find", Key::T),
-        ])
+        ]
     } else {
-        top(&[
+        vec![
             ("Bag", Key::I),
             ("Map", Key::M),
             ("View", Key::V),
@@ -199,8 +204,13 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Photo", Key::P),
             ("Set", Key::O),
             ("Find", Key::T),
-        ])
+        ]
     };
+    if moment.races {
+        // At the end, so that no other button moves.
+        labels.push(("Runs", Key::U));
+    }
+    let mut buttons = top(&labels);
     let mut place = |slot: usize, label: &str, key: Key| {
         if let Some((left, up, radius_px)) = THUMB.get(slot)
             && (slot < 6 || width >= ROOMY_PX || slot == OFFERED)
@@ -215,6 +225,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     };
     let thumb = if moment.picturing {
         PICTURING
+    } else if moment.watching {
+        WATCHING
     } else {
         thumb(activity)
     };

@@ -117,6 +117,14 @@ const FIGURE_MATERIAL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// The colour that stands for the material of what is painted and polished. It is as white
 /// as the other, and tells the two apart.
 const POLISHED_MATERIAL: [f32; 4] = [0.999, 1.0, 1.0, 1.0];
+/// How light a ghost is, how much of its own colours it keeps beside that, what they are
+/// then multiplied by, and how much of what is behind it it hides.
+const GHOST_COLOR: f32 = 0.85;
+const GHOST_KEEPS: f32 = 0.35;
+const GHOST_TINT: [f32; 3] = [0.55, 0.85, 1.0];
+const GHOST_HIDES: f32 = 0.6;
+/// What a ghost gives off by itself, so that it is seen at dusk.
+const GHOST_GLOW: [f32; 3] = [0.05, 0.12, 0.2];
 /// How rough polished paint and glass are, 0 for a mirror to 1.
 const POLISHED_ROUGHNESS: f32 = 0.22;
 
@@ -197,6 +205,8 @@ pub struct Presenter {
     umbrellas: Umbrellas,
     /// How long it is since the scene was drawn before, in seconds.
     since_s: f64,
+    /// Whether all it draws is pale and can be seen through.
+    is_ghostly: bool,
 }
 
 /// Who has an umbrella up.
@@ -234,6 +244,16 @@ impl Presenter {
     /// A presenter that has drawn nothing yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A presenter of ghosts: whatever it draws is pale, can be seen through and casts no
+    /// shadow.
+    pub(crate) fn of_ghosts() -> Self {
+        Self {
+            people: People::of_ghosts(),
+            is_ghostly: true,
+            ..Self::default()
+        }
     }
 
     /// Says where the wind comes from, in radians clockwise from north, for
@@ -329,7 +349,20 @@ impl Presenter {
         color: [f32; 4],
         render: &mut dyn RenderPort,
     ) -> Result<MaterialHandle, RenderError> {
-        material_of(&mut self.materials, color, render)
+        material_of(&mut self.materials, self.is_ghostly, color, render)
+    }
+
+    /// An instance of a mesh.
+    fn instance(
+        &self,
+        mesh: MeshHandle,
+        material: MaterialHandle,
+        transform: Transform,
+    ) -> InstanceDesc {
+        InstanceDesc {
+            casts_shadows: !self.is_ghostly,
+            ..InstanceDesc::new(mesh, material, transform)
+        }
     }
 
     /// What to draw for an appearance: a shape, the scale to draw it at and
@@ -536,8 +569,7 @@ impl Presenter {
                 None => {
                     let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
                     let material = self.material(FIGURE_MATERIAL, render)?;
-                    let part =
-                        render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
+                    let part = render.spawn_instance(self.instance(mesh, material, transform))?;
                     if let Some(drawn) = self.drawn.get_mut(&id) {
                         drawn.parts.push((part, transform));
                     }
@@ -600,9 +632,9 @@ impl Presenter {
         if self.drawn.contains_key(&id) {
             self.remove(id, render)?;
         }
-        let materials = &mut self.materials;
+        let (materials, is_ghostly) = (&mut self.materials, self.is_ghostly);
         self.people.show(id, body, render, |color, render| {
-            material_of(materials, color, render)
+            material_of(materials, is_ghostly, color, render)
         })?;
         Ok(true)
     }
@@ -718,7 +750,7 @@ impl Presenter {
             self.remove(entity.id, render)?;
             let mesh = self.mesh(shape, &entity.appearance, render)?;
             let material = self.material(color, render)?;
-            let instance = render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
+            let instance = render.spawn_instance(self.instance(mesh, material, transform))?;
             if shape.is_worn() {
                 *self.worn.entry(shape).or_default() += 1;
             }
@@ -786,6 +818,7 @@ fn mount_of(entity: &ReplicatedEntity, kind: StandIn, mounts: &[Mounted]) -> Opt
 /// The material of a colour, made when it is first asked for.
 fn material_of(
     materials: &mut HashMap<[u32; 4], MaterialHandle>,
+    is_ghostly: bool,
     color: [f32; 4],
     render: &mut dyn RenderPort,
 ) -> Result<MaterialHandle, RenderError> {
@@ -796,6 +829,18 @@ fn material_of(
     let mut desc = MaterialDesc::colored(color);
     if color == POLISHED_MATERIAL {
         desc.roughness = POLISHED_ROUGHNESS;
+    }
+    if is_ghostly {
+        let [red, green, blue, _] = color;
+        for (channel, was) in desc.base_color.iter_mut().zip([red, green, blue]) {
+            *channel = GHOST_COLOR + (was - GHOST_COLOR) * GHOST_KEEPS;
+        }
+        for (channel, tint) in desc.base_color.iter_mut().zip(GHOST_TINT) {
+            *channel *= tint;
+        }
+        desc.base_color[3] = GHOST_HIDES;
+        desc.alpha_blend = true;
+        desc.emissive = GHOST_GLOW;
     }
     let handle = render.create_material(desc)?;
     materials.insert(key, handle);
@@ -1152,5 +1197,42 @@ mod tests {
         assert_eq!(ups(2.0, 3.0, Some(DVec3::ZERO)), (0, 1));
         assert_eq!(ups(0.2, 3.0, Some(DVec3::ZERO)), (0, 1), "a lull");
         assert_eq!(ups(0.0, 3.0, Some(DVec3::ZERO)), (0, 0));
+    }
+
+    #[test]
+    fn a_ghost_is_pale_and_casts_no_shadow_near_and_far() {
+        let person = |id, x| {
+            let look = Appearance::Figure {
+                kind: StandIn::Person,
+                size: Vec3::new(0.5, 1.8, 0.3),
+                color: [0.8, 0.2, 0.2, 1.0],
+                ground_drop: 0.0,
+                dents: Dents::NONE,
+            };
+            entity(id, x, look)
+        };
+        let scene = Snapshot {
+            tick: 1,
+            entities: vec![person(1, 2.0), person(2, 5_000.0)],
+        };
+        for is_ghostly in [false, true] {
+            let mut render = NullRender::new();
+            let mut presenter = if is_ghostly {
+                Presenter::of_ghosts()
+            } else {
+                Presenter::new()
+            };
+            presenter.look_from(Some(DVec3::ZERO), 0.1);
+            presenter.sync(&scene, &mut render).unwrap();
+            assert!(render.instances().count() > 2, "one of them limb by limb");
+            for (_, instance) in render.instances() {
+                assert_eq!(instance.casts_shadows, !is_ghostly);
+                let material = render.material(instance.material).unwrap();
+                assert_eq!(material.alpha_blend, is_ghostly);
+                assert_eq!(material.base_color[3] < 1.0, is_ghostly);
+            }
+            presenter.sync(&Snapshot::default(), &mut render).unwrap();
+            assert_eq!(render.instances().count(), 0);
+        }
     }
 }

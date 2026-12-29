@@ -339,6 +339,7 @@ dependencies = [
  "ow-geo",
  "ow-math",
  "ow-rules",
+ "ow-scenario",
  "ow-sound",
  "ow-terrain",
  "ow-weather",

@@ -7,6 +7,7 @@
 
 mod about;
 mod appearance;
+mod attempt;
 mod bans;
 mod company;
 mod craft;
@@ -27,6 +28,7 @@ mod voice;
 
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, StandIn};
+pub use attempt::{AttemptStatus, Finish};
 pub use bans::{Ban, BanError, BanList};
 pub use company::KeptCompanion;
 pub use craft::{KeptCraft, MAX_KEPT_CRAFTS};

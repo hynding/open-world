@@ -1069,6 +1069,8 @@ pub struct PlayServer {
     script: script::ScenarioScript,
     /// What the scenario has put into the world.
     stage: stage::Stage,
+    /// What tells this scenario by these rules from any other.
+    course: u32,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
     config_at_start: PlayConfig,
@@ -1429,6 +1431,7 @@ impl PlayServer {
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
             stage: stage::Stage::new(&config_at_start.scenario.props),
+            course: stage::course_of(&config_at_start),
             playback: None,
             config_at_start,
             time_rules,
@@ -3447,6 +3450,7 @@ impl PlayServer {
                 growth: self.year.growth(),
                 signals: self.traffic.signals_near(player.place, context.world),
                 throws: self.throws(player),
+                attempt: self.attempt(player),
                 plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
                 input_sequence: heard
                     .iter()
