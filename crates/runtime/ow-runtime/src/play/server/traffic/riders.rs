@@ -83,6 +83,8 @@ pub(super) enum Ride {
     Ambulance,
     PoliceCar,
     FireEngine,
+    /// A cab that a player has called.
+    Cab,
 }
 
 /// How big each of them is, and whoever rides one.
@@ -135,7 +137,7 @@ impl Ride {
     /// How many times as heavy as a car it is.
     pub(super) fn weighs(self) -> f64 {
         match self {
-            Self::Car | Self::PoliceCar => 1.0,
+            Self::Car | Self::PoliceCar | Self::Cab => 1.0,
             Self::Bus | Self::FireEngine | Self::GarbageTruck => super::BUS_WEIGHS,
             Self::IceCreamTruck | Self::Sweeper => super::emergency::AMBULANCE_WEIGHS,
             Self::Motorcycle => MOTORCYCLE_WEIGHS,
@@ -157,6 +159,7 @@ impl Ride {
             Self::Ambulance => "an ambulance",
             Self::PoliceCar => "a police car",
             Self::FireEngine => "a fire engine",
+            Self::Cab => "a cab",
         }
     }
 
@@ -170,6 +173,7 @@ impl Ride {
             Self::Ambulance => super::emergency::AMBULANCE_PAINT,
             Self::PoliceCar => super::emergency::POLICE_PAINT,
             Self::FireEngine => super::emergency::FIRE_ENGINE_PAINT,
+            Self::Cab => super::cabs::CAB_PAINT,
             Self::Car | Self::Motorcycle | Self::Bicycle => car_paint(id),
         }
     }

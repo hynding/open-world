@@ -60,9 +60,13 @@ const SANDERLING: Coat = Coat {
     neck: [[0.72, 0.72, 0.71], [0.72, 0.72, 0.71]],
     head: [0.5, 0.5, 0.5],
     bars: [0.07, 0.07, 0.08],
+    tail: [0.07, 0.07, 0.08],
     beak: [0.015, 0.015, 0.018],
     feet: [0.02, 0.02, 0.022],
     beak_m: 0.03,
+    legs_m: 0.0,
+    neck_m: 0.0,
+    upright_rad: 0.0,
 };
 
 /// A flock on its stretch of shore.

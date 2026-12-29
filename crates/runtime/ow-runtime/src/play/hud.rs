@@ -168,6 +168,33 @@ pub(crate) fn panel_line_middle_px(line: usize) -> f32 {
     HIGH_PANEL_TOP_PX + PANEL_LINE_PX * (line as f32 + 0.5)
 }
 
+/// What a sign on the small map stands for. Each has a shape of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapShape {
+    /// Someone the player is together with: a disc.
+    Friend,
+    /// A place marked for the group: a square on its corner.
+    Mark,
+}
+
+/// Something the small map shows also where it is beyond its edge: there it stands at the
+/// rim, on the side it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MapSign {
+    /// Where it is.
+    pub at: Geodetic,
+    /// What it stands for.
+    pub shape: MapShape,
+}
+
+/// How far from its middle a sign on the small map reaches, in the map's pixels.
+const SIGN_REACH_PX: i32 = 5;
+/// How far inside the edge of the small map signs beyond it stand, in the map's pixels.
+const SIGN_RIM_PX: f32 = 9.0;
+/// The colours of friends and of marked places on the small map.
+const FRIEND: [u8; 4] = [40, 190, 90, 255];
+const MARKED: [u8; 4] = [255, 214, 40, 255];
+
 /// A small round map, drawn with the player's heading at the top.
 pub struct Minimap {
     palette: Palette,
@@ -277,7 +304,7 @@ impl Minimap {
         center: Geodetic,
         heading_rad: f64,
         roads: impl Iterator<Item = &'a Road>,
-        marks: &[Geodetic],
+        (marks, signs): (&[Geodetic], &[MapSign]),
         way: &[Geodetic],
         is_water: impl Fn(f64, f64) -> bool,
     ) {
@@ -424,6 +451,25 @@ impl Minimap {
             3.5,
             palette.north,
         );
+
+        for sign in signs {
+            let (x, y) = pixel(sign.at.latitude_rad, sign.at.longitude_rad);
+            let (x, y) = (x - c, y - c);
+            let share = ((c - SIGN_RIM_PX) / x.hypot(y).max(1.0)).min(1.0);
+            let (x, y) = ((c + x * share) as i32, (c + y * share) as i32);
+            for dy in -SIGN_REACH_PX..=SIGN_REACH_PX {
+                for dx in -SIGN_REACH_PX..=SIGN_REACH_PX {
+                    let (color, out) = match sign.shape {
+                        MapShape::Friend => (FRIEND, (dx as f32).hypot(dy as f32).round() as i32),
+                        MapShape::Mark => (MARKED, dx.abs() + dy.abs()),
+                    };
+                    if out <= SIGN_REACH_PX {
+                        let edge = out == SIGN_REACH_PX;
+                        self.put(x + dx, y + dy, if edge { RIM } else { color });
+                    }
+                }
+            }
+        }
 
         self.image = self.pixels.clone().into();
         self.revision += 1;
@@ -1363,6 +1409,29 @@ mod tests {
     }
 
     #[test]
+    fn friends_beyond_the_small_map_stand_at_its_rim_and_marks_have_corners() {
+        let center = Geodetic::from_degrees(34.0, -118.5, 0.0);
+        let far_north = MapSign {
+            at: Geodetic::from_degrees(34.1, -118.5, 0.0),
+            shape: MapShape::Friend,
+        };
+        let near_east = MapSign {
+            at: Geodetic::from_degrees(34.0, -118.499, 0.0), // 92 m
+            shape: MapShape::Mark,
+        };
+        let mut map = Minimap::new(160, 200.0);
+        let signs = [far_north, near_east];
+        map.draw(center, 0.0, [].into_iter(), (&[], &signs), &[], |_, _| {
+            false
+        });
+        assert_eq!(map.pixel(80, 9), FRIEND);
+        assert_eq!(map.pixel(80 + 36, 80), MARKED);
+        // What is off to its corner is a part of a disc and not of a mark.
+        assert_eq!(map.pixel(80 + 3, 9 + 3), FRIEND);
+        assert_eq!(map.pixel(80 + 36 + 3, 80 + 3), Palette::USUAL.land);
+    }
+
+    #[test]
     fn the_map_turns_with_the_heading_and_shows_roads_water_and_marks() {
         let center = Geodetic::from_degrees(34.0, -118.5, 0.0);
         // 0.001 degrees of latitude is about 111 m.
@@ -1375,7 +1444,7 @@ mod tests {
             center,
             0.0,
             [&north_road].into_iter(),
-            &[mark],
+            (&[mark], &[]),
             &[],
             south_is_sea,
         );
@@ -1398,7 +1467,7 @@ mod tests {
             center,
             0.0,
             [&north_road].into_iter(),
-            &[],
+            (&[], &[]),
             &[center, east],
             south_is_sea,
         );
@@ -1414,7 +1483,7 @@ mod tests {
             center,
             std::f64::consts::FRAC_PI_2,
             [&north_road].into_iter(),
-            &[mark],
+            (&[mark], &[]),
             &[],
             south_is_sea,
         );

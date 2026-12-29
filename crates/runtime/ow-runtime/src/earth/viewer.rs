@@ -19,8 +19,10 @@ use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
 use crate::earth::footing::FootingLayer;
+use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
+use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
@@ -33,6 +35,7 @@ use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
 use crate::earth::maker_layer::MakerLayer;
 use crate::earth::marks::MarkLayer;
+use crate::earth::perchers::{self, Perchers, Posts, way_to_sea};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pigeons::{self, Pigeons};
 use crate::earth::pins::covers;
@@ -299,6 +302,8 @@ pub struct EarthViewer {
     runs: RunLayer,
     /// The player's challenges, and the one they are making.
     maker: MakerLayer,
+    /// Who the player is together with.
+    friends: FriendLayer,
     config: EarthViewerConfig,
     camera: FlyCamera,
     /// The units the player reads.
@@ -372,6 +377,7 @@ pub struct EarthViewer {
     flames: FlameLayer,
     small: SmallLife,
     pigeons: Pigeons,
+    perchers: Perchers,
     waders: Waders,
     squirrels: Squirrels,
     kerb_bins: BinLayer,
@@ -696,6 +702,7 @@ impl EarthViewer {
                 .then(|| Play::new(&config, config.start.heading_rad)),
             runs: RunLayer::default(),
             maker: MakerLayer::default(),
+            friends: FriendLayer::default(),
             menu: None,
             spells: None,
             camera: FlyCamera::new(config.start),
@@ -749,6 +756,7 @@ impl EarthViewer {
             flames: FlameLayer::default(),
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
+            perchers: Perchers::default(),
             waders: Waders::default(),
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
@@ -936,6 +944,9 @@ impl EarthViewer {
                     .map(|chat| {
                         if chat.from.is_empty() {
                             format!("* {}", chat.text)
+                        } else if chat.to_group {
+                            // What is said to friends only is marked as such.
+                            format!("[/g] {}: {}", chat.from, chat.text)
                         } else {
                             format!("{}: {}", chat.from, chat.text)
                         }
@@ -1049,6 +1060,16 @@ impl EarthViewer {
         if (self.map_on || self.labels_on) && !list_open && !in_room {
             self.pins.write_over(&mut placed, view, viewport);
         }
+        if let Some(from) = self.play.as_ref().and_then(|play| play.followed)
+            && (self.map_on || self.labels_on)
+            && !list_open
+        {
+            let own = session.welcome.as_ref();
+            let own = own.map_or("", |welcome| welcome.name.as_str());
+            let places = friends::places(&session.group, snapshot, own);
+            let signs = friends::signs(&places, from, view, viewport, self.map_on);
+            put_before(&mut placed, signs);
+        }
         if self.play.is_none() {
             // While someone plays it is among what they are told.
             let words = if self.pins_said.1 > 0 {
@@ -1140,6 +1161,7 @@ impl EarthViewer {
     /// date. Returns false until there is something to follow.
     fn advance_play(&mut self, context: &mut ClientContext<'_>) -> bool {
         let wind_m_s = self.wind_m_s();
+        let is_choosing = self.menu.is_some() || self.has_layer_keys();
         let Some(play) = &mut self.play else {
             return false;
         };
@@ -1151,7 +1173,6 @@ impl EarthViewer {
         }
         // While pictures are taken the camera has the controls, and the
         // player stands as they were.
-        let is_choosing = self.menu.is_some() || self.runs.has_keys() || self.maker.has_keys();
         let input = if play.photo.is_some() || is_choosing {
             play.controls.let_go();
             play.controls.handle(&[], 0.0)
@@ -1552,8 +1573,35 @@ impl EarthViewer {
         // up to date as the player moves.
         let driving = status.activity.in_vehicle();
         let mut replan = false;
+        let own = context.session.welcome.as_ref();
+        let own = own.map_or("", |welcome| welcome.name.as_str());
+        let friends = friends::places(&context.session.group, context.snapshot, own);
+        if let Some(name) = self.friends.take_way()
+            && let Some((name, target, _)) = friends.iter().find(|friend| friend.0 == name)
+        {
+            play.notice = (String::new(), 0);
+            play.guide = Some(Guide {
+                name: name.clone(),
+                target: *target,
+                line: Vec::new(),
+                length_m: 0.0,
+                seconds: 0.0,
+                driving,
+            });
+            replan = true;
+        }
+        // Friends walk about, and the way to them goes where they are.
+        if let Some(guide) = &mut play.guide
+            && let Some((_, target, _)) = friends.iter().find(|friend| friend.0 == guide.name)
+        {
+            guide.target = *target;
+        }
         if let Some(query) = play.controls.take_search() {
-            let pins = self.pins.signs();
+            let mut pins = self.pins.signs();
+            pins.extend(friends.iter().map(|(name, at, _)| ShopSign {
+                name: name.clone(),
+                at: *at,
+            }));
             let labels = self.built.iter().flat_map(BuiltLayer::labels);
             let signs = self.built.iter().flat_map(BuiltLayer::signs);
             let found = find(&query, labels, signs.chain(&pins), place);
@@ -1661,8 +1709,7 @@ impl EarthViewer {
         let taking = Self::pressed(context.input, Key::P)
             && play.photo.is_none()
             && self.menu.is_none()
-            && !self.runs.has_keys()
-            && !self.maker.has_keys()
+            && !(self.runs.has_keys() || self.maker.has_keys() || self.friends.has_keys())
             && !play.controls.is_typing()
             && status.panel.is_empty()
             && !self.map_on;
@@ -1713,7 +1760,7 @@ impl EarthViewer {
                 place,
                 heading_rad,
                 roads,
-                &cars,
+                (&cars, &friends::map_signs(&friends)),
                 way,
                 |latitude, longitude| {
                     ground_m(latitude, longitude).is_some_and(|height| height < MAP_WATER_BELOW_M)
@@ -1985,12 +2032,33 @@ impl EarthViewer {
             self.waders
                 .update(context.ports, eye, now, &figures, &ground_m);
         }
+        self.look_for_perchers(eye, seconds);
+        self.perchers.update(context.ports, &day, seconds, &figures);
         self.pigeons.update(context.ports, &day, seconds, figures);
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
+        telemetry.gauge("wildlife.perchers", self.perchers.count() as f64);
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
         telemetry.gauge("wildlife.sanderlings", self.waders.count() as f64);
         self.show_kerb_bins(context, eye);
+    }
+
+    /// Finds the posts by the water round the eye that a bird may rest on, if it is time to.
+    fn look_for_perchers(&mut self, eye: DVec3, seconds: f64) {
+        if !self.perchers.wants_a_look(eye, seconds) {
+            return;
+        }
+        let mut posts = Posts::default();
+        if let (Some(built), Some(terrain)) = (&self.built, &self.terrain) {
+            let within_m = perchers::SEEN_WITHIN_M;
+            let level_m = self.sea_level_m;
+            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
+            posts.piles = built.pile_tops_near(eye, within_m, level_m);
+            if way_to_sea(Geodetic::from_ecef(eye), level_m, &ground_m).is_some() {
+                posts.lights = built.light_tops_near(eye, within_m);
+            }
+        }
+        self.perchers.look(eye, seconds, &posts);
     }
 
     /// Shows the bins at the kerb round the eye where they are to be emptied today.
@@ -2257,6 +2325,11 @@ impl EarthViewer {
                         self.menu = None;
                         break;
                     }
+                    Pressed::Friends => {
+                        self.menu = None;
+                        self.friends.ask_for();
+                        break;
+                    }
                     Pressed::Challenges => {
                         self.menu = None;
                         if self.maker.is_making() || !self.runs.open(self.maker.can_begin_again()) {
@@ -2326,6 +2399,46 @@ impl EarthViewer {
         }
         // The key that chose it is not its first letter.
         self.spells = spelling.or(self.spells.take());
+    }
+
+    /// Whether the keys are for one of the player's lists or for a run they watch.
+    fn has_layer_keys(&self) -> bool {
+        self.runs.has_keys() || self.maker.has_keys() || self.friends.has_keys()
+    }
+
+    /// Takes the keys that are for the player's friends, and tells what is new of them.
+    /// `busy` is whether the keys are for something else.
+    fn step_friends(&mut self, context: &mut ClientContext<'_>, busy: bool) {
+        let marks = !busy
+            && !self.friends.is_up()
+            && context.status.is_some_and(|status| status.panel.is_empty())
+            && Self::pressed(context.input, Key::J);
+        if marks || self.friends.take_mark() {
+            let words = if self.map_on && self.pins.signs().is_empty() {
+                "Put a pin in the map to mark a place there".to_owned()
+            } else {
+                FriendLayer::mark(context, self.place_looked_at(context.viewport))
+            };
+            self.tell(words);
+        }
+        if let Some(words) = self.friends.step(context, busy) {
+            self.tell(words);
+        }
+    }
+
+    /// The place in the middle of the view, or on the map the last pin.
+    fn place_looked_at(&self, viewport: ow_port_platform::Viewport) -> Option<Geodetic> {
+        if self.map_on {
+            return self.pins.signs().last().map(|pin| pin.at);
+        }
+        let view = self.camera.view(viewport);
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        looked_at(
+            view.position,
+            view.forward.try_normalize()?,
+            &|latitude_rad, longitude_rad| terrain?.ground_height_m(latitude_rad, longitude_rad),
+            &|from, to| built?.wall_between(from, to),
+        )
     }
 
     /// Tells the player something for a moment.
@@ -2561,15 +2674,19 @@ impl ClientModule for EarthViewer {
             play.controls.is_typing() || play.photo.is_some()
         });
         // Neither do the settings open over a run that is watched.
-        let is_busy = typing || self.runs.is_up() || self.maker.is_up();
+        let is_busy = typing || self.runs.is_up() || self.maker.is_up() || self.friends.is_up();
         let typing = self.step_menu(context, is_busy) || typing;
         if self.play.is_some() {
-            self.step_challenges(context, typing);
+            self.step_challenges(context, typing || self.friends.is_up());
+            self.step_friends(
+                context,
+                typing || self.runs.has_keys() || self.maker.has_keys(),
+            );
             if self.runs.is_watching() && self.map_on {
                 self.set_map(false);
             }
         }
-        let typing = typing || self.runs.has_keys() || self.maker.has_keys();
+        let typing = typing || self.has_layer_keys();
         let list_open = self.play.is_some()
             && context
                 .status
@@ -2852,7 +2969,11 @@ impl ClientModule for EarthViewer {
             // The settings are drawn like any other list, in place of one.
             let list = match &self.menu {
                 Some(menu) => Some(menu.lines(context.settings)),
-                None => self.runs.list(context).or_else(|| self.maker.list(context)),
+                None => self
+                    .runs
+                    .list(context)
+                    .or_else(|| self.maker.list(context))
+                    .or_else(|| self.friends.list(context)),
             };
             let settings = list.map(|mut lines| {
                 if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
@@ -3215,6 +3336,8 @@ impl ClientModule for EarthViewer {
             sun_rad: by_light_rad,
             powered: power,
         };
+        self.landmarks
+            .take_mods(context.ports, &context.session.mods);
         self.landmarks.show_damage(context.damage);
         self.landmarks.update(context.ports, &moment);
         // They are drawn with the next frame, and are to be on their ride then.
@@ -3241,7 +3364,7 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, self.landmarks.placed(), &poles, &air);
         let flying = self.flags.count() as f64;
         context.ports.telemetry.gauge("flags", flying);
-        let is_hidden = self.menu.is_some() || self.runs.has_keys() || self.maker.has_keys();
+        let is_hidden = self.menu.is_some() || self.has_layer_keys();
         if let Some(play) = &mut self.play {
             play.aim
                 .draw(context.ports, eye, is_hidden || play.photo.is_some());

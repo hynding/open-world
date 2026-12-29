@@ -7,9 +7,10 @@
 //! is broken of it is left out, and its rides stand still then.
 
 use crate::landmarks::Kept;
+use crate::mods::added_by;
 use crate::pieces::pieces_mesh;
 use crate::play::STREET_COLORS;
-use crate::{ClientPorts, LandmarkModel, PlacedLandmark, RoomLight};
+use crate::{ClientPorts, LandmarkModel, ModsHere, PlacedLandmark, RoomLight};
 use ow_assembly::{Piece, Ride, RideRun, TownspersonAt};
 use ow_destruction::DamageBook;
 use ow_geo::{Geodetic, LocalFrame};
@@ -144,6 +145,21 @@ struct Left {
     plain: MeshHandle,
 }
 
+impl Left {
+    fn destroy(self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        for mesh in (self.whole.paint.into_iter())
+            .chain(self.whole.lamps.iter().map(|lamp| lamp.0))
+            .chain([self.plain])
+        {
+            render.destroy_mesh(mesh)?;
+        }
+        for (_, glow) in self.whole.lamps {
+            render.destroy_material(glow)?;
+        }
+        Ok(())
+    }
+}
+
 /// The landmarks of the world, drawn.
 pub struct LandmarkLayer {
     landmarks: Vec<PlacedLandmark>,
@@ -158,6 +174,13 @@ pub struct LandmarkLayer {
     lost: Vec<BTreeSet<u32>>,
     /// The change of the damage that `lost` was last read from.
     read: Option<u64>,
+    /// Where those that mods put up begin, and how far over the ground each
+    /// of them belongs, in metres, while its foot is not known.
+    mods_from: usize,
+    waits: Vec<bool>,
+    /// The mods they were last taken from, by [`ModsHere::count`], and how
+    /// many feet were known then.
+    mods_read: (u64, usize),
 }
 
 /// What a landmark is shown by.
@@ -181,11 +204,65 @@ impl LandmarkLayer {
             kept: Kept::of(&landmarks),
             lost: vec![BTreeSet::new(); landmarks.len()],
             read: None,
+            mods_from: landmarks.len(),
+            waits: Vec::new(),
+            mods_read: (0, 0),
             landmarks,
             meshes: Vec::new(),
             paint: None,
             failed: false,
         }
+    }
+
+    /// Puts up what the mods of the server's world have, each once its foot
+    /// is known, and takes away what those of another world had.
+    pub(crate) fn take_mods(&mut self, ports: &mut ClientPorts, here: &ModsHere) {
+        if self.mods_read == (here.count, here.feet.len()) {
+            return;
+        }
+        if self.mods_read.0 != here.count {
+            let from = self.mods_from;
+            for drawn in self.drawn.drain(from..).flatten() {
+                if let Err(error) = drawn.take_away(ports.render.as_mut()) {
+                    ports.telemetry.log(
+                        Severity::Warning,
+                        "earth_viewer",
+                        &format!("a model of a mod was not taken away: {error}"),
+                    );
+                }
+            }
+            self.landmarks.truncate(from);
+            self.landmarks.extend(
+                here.mods
+                    .iter()
+                    .flat_map(|it| added_by(&it.title, &it.things))
+                    .map(|added| added.placed),
+            );
+            self.drawn.resize_with(self.landmarks.len(), || None);
+            self.kept = Kept::of(&self.landmarks);
+            self.lost = vec![BTreeSet::new(); self.landmarks.len()];
+            self.read = None;
+            self.waits = vec![true; self.landmarks.len() - from];
+        }
+        for (number, height_m) in &here.feet {
+            let number = *number as usize;
+            let landmark = self.landmarks.get_mut(self.mods_from + number);
+            if let Some((landmark, waits)) = landmark.zip(self.waits.get_mut(number))
+                && *waits
+            {
+                landmark.foot.height_m = *height_m;
+                *waits = false;
+            }
+        }
+        self.mods_read = (here.count, here.feet.len());
+    }
+
+    /// Whether where a landmark stands is not known yet.
+    fn waits(&self, index: usize) -> bool {
+        index
+            .checked_sub(self.mods_from)
+            .and_then(|number| self.waits.get(number))
+            .is_some_and(|waits| *waits)
     }
 
     /// The landmarks there are.
@@ -344,6 +421,9 @@ impl LandmarkLayer {
         // All the models at once would hold up the first frame.
         let most = self.meshes.len() + MODELS_IN_FRAME;
         for index in 0..self.landmarks.len() {
+            if self.waits(index) {
+                continue;
+            }
             if let Err(error) = self.show(ports.render.as_mut(), index, most, moment) {
                 self.failed = true;
                 let name = self.landmarks.get(index).map_or("", |it| it.name.as_str());
@@ -601,6 +681,20 @@ fn stood(
 
 impl Drawn {
     /// Draws what stands still again, hidden, without the pieces in `lost`.
+    /// Takes it out of the scene. The meshes it shares stay, for others or
+    /// for when it is put up again.
+    fn take_away(self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        let cars = self.rides.iter().flat_map(|ride| &ride.cars);
+        for instance in cars
+            .chain([&self.whole])
+            .flat_map(Stood::all)
+            .chain([self.plain])
+        {
+            render.despawn_instance(instance)?;
+        }
+        self.left.map_or(Ok(()), |left| left.destroy(render))
+    }
+
     fn make_again(
         &mut self,
         render: &mut dyn RenderPort,
@@ -617,15 +711,7 @@ impl Drawn {
             render.despawn_instance(instance)?;
         }
         if let Some(old) = self.left.take() {
-            for mesh in (old.whole.paint.into_iter())
-                .chain(old.whole.lamps.iter().map(|lamp| lamp.0))
-                .chain([old.plain])
-            {
-                render.destroy_mesh(mesh)?;
-            }
-            for (_, glow) in old.whole.lamps {
-                render.destroy_material(glow)?;
-            }
+            old.destroy(render)?;
         }
         let (whole, plain) = if lost.is_empty() {
             (&meshes.whole, meshes.plain)
@@ -759,6 +845,45 @@ mod tests {
         assert!(!layer.failed);
         assert_eq!(layer.meshes.len(), 1);
         assert_eq!(layer.drawn.iter().flatten().count(), 2);
+    }
+
+    #[test]
+    fn what_mods_bring_waits_for_its_ground_and_goes_with_its_world() {
+        let place = placed(&model(), 34.0);
+        let near = moment(&place, 20.0, 0.0);
+        let mut layer = LandmarkLayer::new(vec![place]);
+        let mut ports = ClientPorts::null();
+        let text = "model post\npiece box 0 1 0 1 2 1 1 0 0\nend model\n\
+                    place a post 34.0001 -118.5 0\nplace b post 34.0002 -118.5 0\n";
+        let mut here = ModsHere {
+            mods: vec![ow_session::ModShown {
+                id: "a".to_owned(),
+                title: "A".to_owned(),
+                version: ow_mods::Version(1, 0, 0),
+                things_text: text.to_owned(),
+                things: ow_mods::Things::parse(text).unwrap(),
+            }],
+            count: 1,
+            feet: std::collections::BTreeMap::new(),
+        };
+        let mut drawn = |here: &ModsHere| {
+            layer.take_mods(&mut ports, here);
+            layer.update(&mut ports, &near);
+            assert!(!layer.failed);
+            let there: Vec<bool> = layer.drawn.iter().map(Option::is_some).collect();
+            there
+        };
+        assert_eq!(drawn(&here), [true, false, false]);
+        here.feet.insert(1, 4.0);
+        assert_eq!(drawn(&here), [true, false, true]);
+        // One from a server that does not know its own places.
+        here.feet.insert(9, 4.0);
+        assert_eq!(drawn(&here), [true, false, true]);
+        let gone = ModsHere {
+            count: 2,
+            ..ModsHere::default()
+        };
+        assert_eq!(drawn(&gone), [true]);
     }
 
     #[test]

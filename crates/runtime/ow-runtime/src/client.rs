@@ -17,9 +17,10 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
-    Appearance, ChallengeNews, Chat, ClientView, Hello, MessageKind, MoveTo, NetId,
-    PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal,
-    ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Welcome, message_kind,
+    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Hello, MessageKind, ModShown,
+    Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus,
+    PrimitiveShape, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Welcome,
+    message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::CarRules;
@@ -27,6 +28,9 @@ use std::collections::BTreeMap;
 
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
+
+/// What stands for the invitation in [`SessionNews::way_in`].
+pub const INVITATION_GAP: &str = "{invitation}";
 
 /// What a client knows of the session it is in, beyond the world.
 #[derive(Debug, Clone, Default)]
@@ -39,6 +43,11 @@ pub struct SessionNews {
     pub ended: Option<String>,
     /// Who is in the session.
     pub roster: Roster,
+    /// Who the player is together with, and the invitation to them.
+    pub group: GroupNews,
+    /// What a friend needs to come to this server, with [`INVITATION_GAP`] where the
+    /// invitation goes, as the host gave it. Empty when it gave none.
+    pub way_in: String,
     /// The last things said, oldest first.
     pub chat: Vec<Chat>,
     /// How many things have been said in all: it goes up with each.
@@ -59,6 +68,29 @@ pub struct SessionNews {
     pub escalators: ow_assembly::EscalatorRules,
     /// The challenges that players share on the server.
     pub challenges: Vec<ow_session::SharedChallenge>,
+    /// The mods of the server's world.
+    pub mods: ModsHere,
+}
+
+/// The mods of a server's world, as it told of them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModsHere {
+    /// The mods, in the order they are laid over the world.
+    pub mods: Vec<ModShown>,
+    /// How many times the server has said which there are, or a new server
+    /// has been joined: it goes up with each.
+    pub count: u64,
+    /// How high the feet of their places are that are known, by number
+    /// through all of them, in metres above the ellipsoid.
+    pub feet: BTreeMap<u32, f64>,
+}
+
+impl ModsHere {
+    fn replace(&mut self, mods: Vec<ModShown>) {
+        self.mods = mods;
+        self.feet.clear();
+        self.count += 1;
+    }
 }
 
 /// What a client module can reach during a frame.
@@ -253,7 +285,12 @@ impl ClientContext<'_> {
         files.map(|files| files.poll()).unwrap_or_default()
     }
 
-    /// Says for this frame that the player is laying a challenge out.
+    /// Says for this frame whether there are friends to play with, or can be.
+    pub(crate) fn offer_friends(&mut self, offers: bool) {
+        self.aside.friends = offers;
+    }
+
+    /// Says for this frame that the player is laying out a challenge.
     pub(crate) fn show_making(&mut self) {
         self.aside.making = true;
     }
@@ -349,6 +386,15 @@ impl ClientContext<'_> {
             self.car_lead.stands_on(status.ground, &status.weather);
             self.car_lead
                 .fitted_with(status.stages, status.engine_rpm <= 0.0);
+            let own = status.follow.and_then(|own| {
+                self.snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == own)
+            });
+            if let Some(Appearance::Figure { dents, .. }) = own.map(|own| &own.appearance) {
+                self.car_lead.worn(dents.parts());
+            }
             self.car_lead.sent(input, self.elapsed_seconds, power);
         }
         let dry = self.status.filter(|status| status.fuel == 0.0);
@@ -371,11 +417,20 @@ impl ClientContext<'_> {
         let chat = Chat {
             from: String::new(),
             text: text.to_owned(),
+            to_group: false,
         };
         let _ = self
             .ports
             .net
             .broadcast(Delivery::ReliableOrdered, chat.encode());
+    }
+
+    /// Asks the server for something about the player's group.
+    pub fn ask_group(&mut self, ask: &GroupAsk) {
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::ReliableOrdered, ask.encode());
     }
 
     /// Sets the camera, moving the renderer's origin to stay near it.
@@ -443,6 +498,8 @@ pub struct Client {
     challenge_news: Vec<ChallengeNews>,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
+    /// The invitation it comes with, or empty.
+    invitation: String,
     /// Whether the server this client is connected to was moved to.
     handed: bool,
     status: Option<PlayerStatus>,
@@ -489,6 +546,7 @@ impl Client {
             noises: Vec::new(),
             challenge_news: Vec::new(),
             identity: None,
+            invitation: String::new(),
             handed: false,
             status: None,
             damage: DamageBook::new(),
@@ -515,6 +573,18 @@ impl Client {
     /// connects; a server across a network lets nobody in without.
     pub fn set_identity(&mut self, name: &str, token: u64) {
         self.identity = Some((name.to_owned(), token));
+    }
+
+    /// Sets the invitation this client comes with to the server it is to join, or an
+    /// empty one for none.
+    pub fn set_invitation(&mut self, invitation: &str) {
+        invitation.clone_into(&mut self.invitation);
+    }
+
+    /// Sets what a friend needs to come to this server: an address, or a page's, with
+    /// [`INVITATION_GAP`] where the invitation goes.
+    pub fn set_way_in(&mut self, way_in: &str) {
+        way_in.clone_into(&mut self.session.way_in);
     }
 
     /// What this client knows of its session beyond the world.
@@ -589,7 +659,9 @@ impl Client {
         self.session.ended = None;
         self.session.move_to = None;
         self.session.roster = Roster::default();
+        self.session.group = GroupNews::default();
         self.session.challenges.clear();
+        self.session.mods.replace(Vec::new());
         self.handed = true;
     }
 
@@ -602,6 +674,7 @@ impl Client {
             name: name.clone(),
             token: *token,
             handed: self.handed,
+            invitation: self.invitation.clone(),
         };
         let _ = self
             .ports
@@ -637,6 +710,29 @@ impl Client {
     /// True once a module has asked the application to close.
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
+    }
+
+    /// Takes in what the server says of its mods, and tells the player which
+    /// there are.
+    fn take_mods(&mut self, modded: Modded) {
+        match modded {
+            Modded::World(mods) => {
+                if !mods.is_empty() {
+                    let titles: Vec<&str> = mods.iter().map(|it| it.title.as_str()).collect();
+                    let line = format!("Mods in this world: {}", titles.join(", "));
+                    self.ports.telemetry.log(Severity::Info, "session", &line);
+                    self.tell(&line);
+                }
+                self.session.mods.replace(mods);
+            }
+            Modded::Feet(feet) => {
+                // A number past all there can be is of no place, and nothing
+                // is to grow by what a server makes up.
+                let most = ow_mods::MOST_MODS * ow_mods::MOST_PLACES;
+                let known = feet.into_iter().filter(|(it, _)| (*it as usize) < most);
+                self.session.mods.feet.extend(known);
+            }
+        }
     }
 
     fn receive(&mut self) {
@@ -716,6 +812,9 @@ impl Client {
                 Some(MessageKind::Roster) => Roster::decode(&bytes)
                     .map(|roster| self.session.roster = roster)
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Group) => GroupNews::decode(&bytes)
+                    .map(|group| self.session.group = group)
+                    .map_err(|error| error.to_string()),
                 Some(MessageKind::Chat) => Chat::decode(&bytes)
                     .map(|chat| {
                         self.session.chat.push(chat);
@@ -740,6 +839,9 @@ impl Client {
                 Some(MessageKind::Noises) => Noises::decode(&bytes)
                     .map(|heard| self.noises.extend(heard.noises))
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Modded) => Modded::decode(&bytes)
+                    .map(|modded| self.take_mods(modded))
+                    .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
                 Some(
                     MessageKind::Input
@@ -748,6 +850,7 @@ impl Client {
                     | MessageKind::Across
                     | MessageKind::SpeechAcross
                     | MessageKind::Ask
+                    | MessageKind::GroupAsk
                     | MessageKind::About
                     | MessageKind::ChallengeAsk,
                 )
@@ -849,12 +952,19 @@ impl Client {
                 Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
                 _ => self.craft_lead.wheels_of(0.0),
             };
+            let worn = match &entity.appearance {
+                Appearance::Figure { kind, dents, .. } => {
+                    kind.build().map(|build| (build, dents.parts()))
+                }
+                _ => None,
+            };
             self.craft_lead.heard(&CraftNews {
                 status,
                 at_s: status.tick as f64 / self.view.tick_hz().max(1.0),
                 place_m,
                 rotation,
                 wheels,
+                worn,
                 drawn_m: entity.transform.translation,
             });
         }

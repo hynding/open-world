@@ -97,6 +97,9 @@ pub(super) fn course_by(scenario: &Scenario, config: &PlayConfig) -> u32 {
     digest.text(&scenario.course().to_text());
     digest.text(&config.rules.to_text());
     digest.u64(u64::from(config.arcade));
+    for it in &config.mods {
+        digest.text(&it.text);
+    }
     let whole = digest.value();
     (whole ^ whole >> 32) as u32
 }
@@ -577,6 +580,28 @@ impl PlayServer {
             // Put up there as they were at first, once the ground is here.
             self.put_at(peer, start, heading_rad);
         }
+    }
+
+    /// Puts a player on the ground at a place given in degrees, unless they
+    /// ride, drive or are carried. They stand there once the ground has come.
+    pub(super) fn send_player(&mut self, peer: PeerId, latitude: f64, longitude: f64) -> bool {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        if player.is_carried()
+            || player.driving.is_some()
+            || player.riding.is_some()
+            || player.lifts.is_some()
+            || player.air.is_some()
+            || !player.character.is_alive()
+        {
+            return false;
+        }
+        player.place = Geodetic::from_degrees(latitude, longitude, 0.0);
+        player.character.velocity = DVec3::ZERO;
+        player.deck_m = None;
+        player.world_known = false;
+        true
     }
 
     /// One tick of the scenario's own things.

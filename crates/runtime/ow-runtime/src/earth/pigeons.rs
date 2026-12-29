@@ -49,12 +49,18 @@ pub(super) struct Coat {
     /// The shine of the two sides of the neck.
     pub(super) neck: [[f32; 3]; 2],
     pub(super) head: [f32; 3],
-    /// The bars and the tips of the wings, and the tail.
+    /// The bars and the tips of the wings.
     pub(super) bars: [f32; 3],
+    pub(super) tail: [f32; 3],
     pub(super) beak: [f32; 3],
     pub(super) feet: [f32; 3],
     /// How much longer the beak is than that of a pigeon, in metres at a pigeon's size.
     pub(super) beak_m: f32,
+    /// How much longer its legs and its neck are, in metres at a pigeon's size.
+    pub(super) legs_m: f32,
+    pub(super) neck_m: f32,
+    /// How far it leans back when it stands, in radians.
+    pub(super) upright_rad: f32,
 }
 
 const PIGEON: Coat = Coat {
@@ -64,9 +70,13 @@ const PIGEON: Coat = Coat {
     neck: [[0.05, 0.2, 0.13], [0.2, 0.08, 0.2]],
     head: [0.09, 0.11, 0.15],
     bars: [0.03, 0.03, 0.035],
+    tail: [0.03, 0.03, 0.035],
     beak: [0.12, 0.11, 0.1],
     feet: [0.45, 0.12, 0.1],
     beak_m: 0.0,
+    legs_m: 0.0,
+    neck_m: 0.0,
+    upright_rad: 0.0,
 };
 /// How much lighter or darker than most each may be, and the share of them that are
 /// nearly white and nearly black.
@@ -85,6 +95,8 @@ const ALONG: [(f32, f32, f32, bool); 8] = [
     (0.115, 0.237, 0.019, true),
     (0.155, 0.23, 0.003, true),
 ];
+/// How high over its feet a pigeon tips, in metres.
+const LEGS_M: f32 = 0.075;
 /// How many sides its body has.
 const SIDES: usize = 7;
 /// How far one wing reaches, in metres, and how deep it is.
@@ -214,10 +226,11 @@ pub(super) fn push_bird(
     paint: impl Fn([f32; 3]) -> [f32; 3],
 ) {
     let (pecks, nods) = (bird.pecks as f32, bird.nods as f32);
-    let is_up = bird.wings != PigeonWings::Folded;
+    let is_up = matches!(bird.wings, PigeonWings::Spread(_));
     // It tips over its feet to peck.
-    let (sin, cos) = (pecks * 0.5).sin_cos();
-    let legs_m = 0.075;
+    let leans_rad = if is_up { 0.0 } else { coat.upright_rad };
+    let (sin, cos) = (pecks * 0.5 - leans_rad).sin_cos();
+    let legs_m = LEGS_M + coat.legs_m;
     let spine: Vec<(f32, f32, f32)> = ALONG
         .iter()
         .enumerate()
@@ -227,14 +240,20 @@ pub(super) fn push_bird(
                 ahead += coat.beak_m;
             }
             if *is_neck {
+                up += coat.neck_m * ((up - ALONG[3].1) / (ALONG[6].1 - ALONG[3].1)).min(1.0);
                 ahead += nods * 0.014 + pecks * 0.05;
                 up -= pecks * (up - 0.1) * 1.05;
+                // One that holds its head up all the same as it leans back.
+                (ahead, up) = (
+                    ahead + leans_rad * (up - ALONG[3].1),
+                    up - leans_rad * (ahead - ALONG[3].0),
+                );
                 if is_up {
                     // The neck is stretched out in the air.
                     (ahead, up) = (ahead + 0.035, 0.14 + (up - 0.14) * 0.25);
                 }
             }
-            let over = up - legs_m;
+            let over = up - LEGS_M;
             (
                 ahead * cos + over * sin,
                 legs_m + over * cos - ahead * sin,
@@ -262,7 +281,7 @@ pub(super) fn push_bird(
                 across * thick_m * wide,
             );
             let color = match number {
-                0 => coat.bars,
+                0 => coat.tail,
                 1..=3 if over < 0.2 => coat.breast,
                 1..=3 => coat.back,
                 4 | 5 => coat.neck[(number + usize::from(across > 0.0)) % 2],
@@ -284,25 +303,46 @@ pub(super) fn push_bird(
         }
     }
     match bird.wings {
-        PigeonWings::Folded => push_folded(mesh, axes, (sin, cos), legs_m, (coat, &paint)),
-        PigeonWings::Spread(up_rad) => push_spread(mesh, axes, up_rad as f32, (coat, &paint)),
+        PigeonWings::Folded => {
+            push_folded(mesh, axes, (sin, cos), (coat, &paint));
+            push_legs(mesh, axes, coat);
+        }
+        PigeonWings::Spread(up_rad) => {
+            let raised = Axes {
+                at: axes.at + axes.up * coat.legs_m,
+                ..*axes
+            };
+            push_spread(mesh, &raised, up_rad as f32, (coat, &paint));
+        }
+        PigeonWings::Held(up_rad) => {
+            // The wings lean back with the body, about its hips.
+            let ahead = axes.ahead * cos - axes.up * sin;
+            let up = axes.up * cos + axes.ahead * sin;
+            let leant = Axes {
+                at: axes.at + axes.up * legs_m - up * LEGS_M,
+                ahead,
+                up,
+                right: axes.right,
+            };
+            push_spread(mesh, &leant, up_rad as f32, (coat, &paint));
+            push_legs(mesh, axes, coat);
+        }
     }
 }
 
-/// Adds the folded wings with their two bars, and the legs, of a bird tipped forward by an
-/// angle whose sine and cosine are given.
+/// Adds the folded wings with their two bars of a bird tipped forward by an angle whose sine
+/// and cosine are given.
 fn push_folded(
     mesh: &mut MeshData,
     axes: &Axes,
     (sin, cos): (f32, f32),
-    legs_m: f32,
     (coat, paint): (&Coat, &impl Fn([f32; 3]) -> [f32; 3]),
 ) {
     let tipped = |ahead: f32, up: f32, right: f32| {
-        let over = up - legs_m;
+        let over = up - LEGS_M;
         axes.point(
             ahead * cos + over * sin,
-            legs_m + over * cos - ahead * sin,
+            LEGS_M + coat.legs_m + over * cos - ahead * sin,
             right,
         )
     };
@@ -336,19 +376,29 @@ fn push_folded(
                 normal,
             );
         }
+    }
+}
+
+/// Adds the legs of a bird that stands.
+fn push_legs(mesh: &mut MeshData, axes: &Axes, coat: &Coat) {
+    let legs_m = LEGS_M + coat.legs_m;
+    for side in [-1.0_f32, 1.0] {
         let foot = axes.point(0.012, 0.0, side * 0.022);
         let hip = axes.point(-0.004, legs_m + 0.02, side * 0.022);
         let (along, across) = (axes.ahead * 0.005, axes.right * 0.004);
-        push_flat(
-            mesh,
-            &[
-                (hip - across, coat.feet),
-                (hip + across, coat.feet),
-                (foot + across + along, coat.feet),
-                (foot - across + along, coat.feet),
-            ],
-            axes.ahead,
-        );
+        // One flat piece to be seen from ahead and one from the side.
+        for (wide, normal) in [(across, axes.ahead), (along, axes.right)] {
+            push_flat(
+                mesh,
+                &[
+                    (hip - wide, coat.feet),
+                    (hip + wide, coat.feet),
+                    (foot + wide, coat.feet),
+                    (foot - wide, coat.feet),
+                ],
+                normal,
+            );
+        }
         push_flat(
             mesh,
             &[

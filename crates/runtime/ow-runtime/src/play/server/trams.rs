@@ -779,6 +779,7 @@ impl Trams {
                 is_open: tram.is_at_stop(),
                 runs: true,
                 fare: self.rules.fare,
+                called_by: None,
             })
         })
     }

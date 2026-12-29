@@ -14,12 +14,15 @@ use crate::paint::Plan;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Vec3, hypot};
+use std::ops::Range;
 
 /// How thick a floating dock is, in metres.
 const DOCK_THICK_M: f64 = 0.55;
 /// How high the piles that hold a dock in its place stand over it, how deep they go under it,
 /// and how thick they are, in metres.
 const PILE_M: (f64, f64, f64) = (1.7, 5.0, 0.3);
+/// How thick the cap of a pile is, in metres.
+const CAP_M: f64 = 0.12;
 /// How high over its water a dock floats at most, in metres, for it to have a pile: a gangway
 /// has none.
 const AFLOAT_M: f32 = 0.7;
@@ -29,6 +32,9 @@ const NARROW_M: f64 = 2.0;
 const DECK_M: f64 = 0.5;
 /// The box for power and water at the end of a dock: how wide and how high, in metres.
 const POWER_BOX_M: (f64, f64) = (0.22, 0.9);
+
+/// The dark wood under a foredeck, where it has come off, linear.
+const UNDER_DECK: [f32; 4] = [0.09, 0.07, 0.05, 1.0];
 
 /// The share of the boats that sail.
 const SAILING_SHARE: f64 = 0.55;
@@ -45,6 +51,8 @@ const OFF_THE_END_M: f64 = 0.3;
 /// How wide what is left of the deck at each side of an open boat is, in metres, and how far
 /// back its foredeck reaches, as a share of its length from its middle.
 const SIDE_DECK_M: f64 = 0.16;
+/// How far inside its hull what is under its foredeck is drawn, in metres.
+const LINING_M: f64 = 0.03;
 const FOREDECK_FROM: f64 = 0.22;
 /// How high the side of an open boat is over its floor, in metres.
 const COAMING_M: f64 = 0.42;
@@ -182,7 +190,33 @@ pub fn berthed_boats(tile: &BuiltTile) -> Vec<BerthedBoat> {
 /// An open motorboat about its middle at the level of the water: X to its right, Y up and its
 /// bow towards -Z. `hull` is its colour.
 pub fn open_boat(shape: &OpenBoat, hull: [f32; 4]) -> BuiltMesh {
-    about_its_middle(&|kit| Boat::open(shape, hull).opens(kit, shape))
+    about_its_middle(&mut |kit| Boat::open(shape, hull).opens(kit, shape, None))
+}
+
+/// A piece of an open boat that can come off it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoatPiece {
+    /// The motor on its stern.
+    Motor,
+    /// The windscreen.
+    Windscreen,
+    /// The deck before the windscreen.
+    Foredeck,
+    /// A seat, by its place in [`OpenBoat::SEATS`].
+    Seat(usize),
+}
+
+/// The same boat, with what is under its foredeck drawn too, and which vertices each piece
+/// that can come off it has.
+pub fn open_boat_in_pieces(
+    shape: &OpenBoat,
+    hull: [f32; 4],
+) -> (BuiltMesh, Vec<(BoatPiece, Range<usize>)>) {
+    let mut pieces = Vec::new();
+    let mesh = about_its_middle(&mut |kit| {
+        Boat::open(shape, hull).opens(kit, shape, Some(&mut pieces));
+    });
+    (mesh, pieces)
 }
 
 /// Whether a tile has docks or boats.
@@ -223,6 +257,41 @@ fn afloat(tile: &BuiltTile, sea_m: f64, gone: &[u32], is_seen: bool) -> BuiltMes
         }
     });
     mesh
+}
+
+/// Whether one end of a dock has a pile at its left corner.
+fn has_pile(left: Edge, right: Edge, is_last: bool) -> bool {
+    let (a, b) = (left.0.0, right.0.0);
+    let is_narrow = hypot(b.0 - a.0, b.1 - a.1) < NARROW_M;
+    // A narrow one begins on the deck of the one it leads off.
+    left.1 && right.1 && (is_last || !is_narrow)
+}
+
+/// The piles of the docks of a tile: where each stands, and how high over the sea its top is,
+/// in metres.
+pub fn dock_piles(tile: &BuiltTile) -> Vec<(GeoPoint, f64)> {
+    let mut piles = Vec::new();
+    if !has_docks(tile) {
+        return piles;
+    }
+    each_area(tile, &mut |_, laid, frame| {
+        let half = laid.corners.len() / 2;
+        if laid.area.kind != PavedKind::Dock || half < 2 {
+            return;
+        }
+        let edge = |number: usize| -> Option<Edge> {
+            let height_m = laid.area.outline.get(number)?.height_m;
+            Some(((*laid.corners.get(number)?, height_m), height_m <= AFLOAT_M))
+        };
+        for (number, is_last) in [(0, false), (half - 1, true)] {
+            let ends = edge(number).zip(edge(laid.corners.len() - 1 - number));
+            if let Some((left, _)) = ends.filter(|(left, right)| has_pile(*left, *right, is_last)) {
+                let top_m = f64::from(left.0.1) + PILE_M.0 + CAP_M;
+                piles.push((point_at(frame, left.0.0), top_m));
+            }
+        }
+    });
+    piles
 }
 
 /// Puts up a dock. The first half of its corners is one side of it and the second half the
@@ -282,10 +351,7 @@ fn dock(laid: &Laid<'_>, sea_m: f64, is_seen: bool, kit_at: &mut KitAt<'_>) {
                 (right, left)
             };
             kit.face([at(a, 0.0), at(b, 0.0), at(b, low), at(a, low)], FLOAT);
-            let (a, b) = (left.0.0, right.0.0);
-            let is_narrow = hypot(b.0 - a.0, b.1 - a.1) < NARROW_M;
-            // A narrow one begins on the deck of the one it leads off.
-            if !is_seen || !left.1 || !right.1 || (is_narrow && !is_last) {
+            if !is_seen || !has_pile(left, right, is_last) {
                 continue;
             }
             let (post, other) = (at(left, 0.0), at(right, 0.0));
@@ -298,7 +364,7 @@ fn dock(laid: &Laid<'_>, sea_m: f64, is_seen: bool, kit_at: &mut KitAt<'_>) {
             );
             kit.block(
                 (post.0 - wide, post.1 - wide, post.2 + over_m),
-                (post.0 + wide, post.1 + wide, post.2 + over_m + 0.12),
+                (post.0 + wide, post.1 + wide, post.2 + over_m + CAP_M),
                 CAP,
             );
             let (box_m, high_m) = (POWER_BOX_M.0 * 0.5, POWER_BOX_M.1);
@@ -342,7 +408,7 @@ pub fn boat_under_way(seed: u64, shape: (f64, f64, f64), boom_rad: Option<f64>) 
     let mut rng = SeededRng::new(seed);
     let mut boat = Boat::drawn(&mut rng, (long_m, wide_m), boom_rad.is_some());
     boat.side_m = deck_m;
-    about_its_middle(&|kit| {
+    about_its_middle(&mut |kit| {
         if boom_rad.is_some() {
             boat.sails(kit, boom_rad);
         } else {
@@ -352,7 +418,7 @@ pub fn boat_under_way(seed: u64, shape: (f64, f64, f64), boom_rad: Option<f64>) 
 }
 
 /// A boat by itself: X to its right, Y up from the water and its bow towards -Z.
-fn about_its_middle(put: &dyn Fn(&mut Kit<'_>)) -> BuiltMesh {
+fn about_its_middle(put: &mut dyn FnMut(&mut Kit<'_>)) -> BuiltMesh {
     let origin = GeoPoint::new(0.0, 0.0);
     let mut mesh = BuiltMesh::new(&BuiltTile::empty(TileId::containing(15, 0.0, 0.0)));
     put(&mut Kit {
@@ -507,8 +573,20 @@ impl Boat {
         );
     }
 
-    /// An open one: a well with seats between a foredeck and its motor.
-    fn opens(&self, kit: &mut Kit<'_>, shape: &OpenBoat) {
+    /// An open one: a well with seats between a foredeck and its motor. `pieces` is told
+    /// which vertices each piece that can come off has.
+    fn opens(
+        &self,
+        kit: &mut Kit<'_>,
+        shape: &OpenBoat,
+        mut pieces: Option<&mut Vec<(BoatPiece, Range<usize>)>>,
+    ) {
+        let is_in_pieces = pieces.is_some();
+        let mut mark = |piece: BoatPiece, from: usize, kit: &Kit<'_>| {
+            if let Some(pieces) = &mut pieces {
+                pieces.push((piece, from..kit.mesh.positions.len()));
+            }
+        };
         self.float(kit, None);
         let floor_m = shape.floor_m;
         let edge = |station: (f64, f64, f64), side: f64| {
@@ -526,7 +604,34 @@ impl Boat {
             if a.0 >= FOREDECK_FROM {
                 let [p, q] = [self.sheer(a), self.sheer(b)];
                 let over = |(x, y, z): (f64, f64, f64)| (x, -y, z);
+                let from = kit.mesh.positions.len();
                 kit.face([over(p), over(q), q, p], DECK);
+                mark(BoatPiece::Foredeck, from, kit);
+                if is_in_pieces {
+                    // The bottom under it, and the insides of the two sides, which lean in as
+                    // the hull does.
+                    let lining = |station: (f64, f64, f64), side: f64, up_m: f64| {
+                        let top_m = self.sheer(station).2;
+                        let share = (top_m - up_m) / (top_m + DRAUGHT_M);
+                        let (along, out_m, _) = self.down(station, share);
+                        let out_m = (out_m - LINING_M).max(0.0);
+                        (along - LINING_M, side * out_m, up_m)
+                    };
+                    let low = |station, side: f64| lining(station, side, floor_m);
+                    kit.sheet(
+                        [low(a, -1.0), low(b, -1.0), low(b, 1.0), low(a, 1.0)],
+                        UNDER_DECK,
+                    );
+                    for side in [-1.0, 1.0] {
+                        let wall = [
+                            lining(a, side, p.2),
+                            lining(b, side, q.2),
+                            low(b, side),
+                            low(a, side),
+                        ];
+                        kit.sheet(wall, UNDER_DECK);
+                    }
+                }
                 continue;
             }
             for side in [-1.0, 1.0] {
@@ -580,6 +685,7 @@ impl Boat {
             let (along, out_m, _) = self.sheer(fore);
             (along + along_m, left * out_m * 0.9, front_m + up_m)
         };
+        let from = kit.mesh.positions.len();
         kit.sheet(
             [
                 screen(0.05, -1.0, 0.0),
@@ -589,6 +695,7 @@ impl Boat {
             ],
             GLASS,
         );
+        mark(BoatPiece::Windscreen, from, kit);
         for (number, (right, back)) in OpenBoat::SEATS.into_iter().enumerate() {
             let (along, left) = (
                 -f64::from(back) * shape.length_m,
@@ -596,6 +703,7 @@ impl Boat {
             );
             let (wide_m, long_m, high_m) = SEAT_M;
             let (half_m, back_at) = (wide_m * 0.5, along - long_m * 0.5);
+            let from = kit.mesh.positions.len();
             kit.block(
                 (back_at, left - half_m, floor_m),
                 (back_at + long_m, left + half_m, floor_m + high_m),
@@ -606,6 +714,7 @@ impl Boat {
                 (back_at, left + half_m, floor_m + SEAT_BACK_M.1),
                 self.cloth,
             );
+            mark(BoatPiece::Seat(number), from, kit);
             if number == 0 {
                 // The desk before the helm with its wheel.
                 let desk = along + 0.75;
@@ -622,6 +731,7 @@ impl Boat {
             }
         }
         let stern_m = -0.5 * self.long_m;
+        let from = kit.mesh.positions.len();
         kit.block(
             (stern_m - 0.4, -0.2, end_m - 0.1),
             (stern_m + 0.05, 0.2, end_m + 0.5),
@@ -632,6 +742,7 @@ impl Boat {
             (stern_m - 0.06, 0.08, end_m - 0.1),
             GLASS,
         );
+        mark(BoatPiece::Motor, from, kit);
     }
 
     /// The boxes it is to whoever runs into it: its hull and its cabin.
@@ -838,7 +949,7 @@ fn moored(laid: &Laid<'_>, is_seen: bool, kit_at: &mut KitAt<'_>) {
         let shape = OpenBoat::default();
         kit_at(berth.open_middle(), berth.along, &mut |kit| {
             if is_seen {
-                Boat::open(&shape, HULLS[0]).opens(kit, &shape);
+                Boat::open(&shape, HULLS[0]).opens(kit, &shape, None);
                 return;
             }
             let (long, half) = (shape.length_m, shape.width_m * 0.5);
@@ -917,7 +1028,10 @@ impl Berth {
 
 #[cfg(test)]
 mod tests {
-    use super::{OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid, open_boat};
+    use super::{
+        BoatPiece, OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid, open_boat,
+        open_boat_in_pieces,
+    };
     use crate::mesh::BuiltMesh;
     use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadPoint};
     use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -964,11 +1078,16 @@ mod tests {
                 (2.0, 0.0, 0.5),
             ],
         );
+        let piles = super::dock_piles(&tile);
+        assert_eq!(piles.len(), 1, "{piles:?}");
         let mut decks = Vec::new();
         for sea_m in [0.0, 1.5] {
             let (low, high) = reach(&docks_mesh(&tile, sea_m, &[]), &frame);
             assert!((2.3..2.6 + sea_m).contains(&high.y), "{high:?}");
             assert!(low.y < -3.0, "a pile holds it: {low:?}");
+            // At high water nothing stands higher than the pile.
+            let over_m = high.y - sea_m - piles[0].1;
+            assert!(sea_m < 1.0 || over_m.abs() < 0.02, "{high:?} {piles:?}");
             let solid = docks_solid(&tile, sea_m, &[]);
             decks.push(reach(&solid, &frame).0.y);
         }
@@ -1062,6 +1181,21 @@ mod tests {
         assert!((5..20).contains(&open), "{open}");
         let shape = OpenBoat::default();
         let mesh = open_boat(&shape, [1.0; 4]);
+        let (in_pieces, pieces) = open_boat_in_pieces(&shape, [1.0; 4]);
+        assert!(in_pieces.positions.len() > mesh.positions.len());
+        for piece in [
+            BoatPiece::Motor,
+            BoatPiece::Windscreen,
+            BoatPiece::Foredeck,
+            BoatPiece::Seat(3),
+        ] {
+            let mut vertices = pieces.iter().filter(|(it, _)| *it == piece);
+            assert!(
+                vertices
+                    .all(|(_, range)| !range.is_empty() && range.end <= in_pieces.positions.len())
+            );
+            assert!(pieces.iter().any(|(it, _)| *it == piece), "{piece:?}");
+        }
         let ahead = mesh.positions.iter().map(|p| p[2]).fold(0.0, f32::min);
         assert!((ahead + 3.0).abs() < 0.05, "its bow is ahead: {ahead}");
         // Its hull is seen from outside.

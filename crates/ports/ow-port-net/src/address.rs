@@ -4,6 +4,10 @@ use std::fmt;
 
 /// The scheme of an address that names none.
 pub const DEFAULT_SCHEME: &str = "ws";
+/// What an invitation is called in the query of an address.
+pub const INVITATION_PARAMETER: &str = "invitation";
+/// What the address of a server is called in the query of a page's address.
+const SERVER_PARAMETER: &str = "connect";
 /// What a certificate's hash is given after in an address.
 const HASH_MARK: &str = "sha256=";
 
@@ -61,13 +65,68 @@ pub struct ServerAddress {
     pub port: u16,
     /// The certificate to expect, when the address says.
     pub certificate: Option<CertificateHash>,
+    /// The invitation to come in with, when the address has one.
+    pub invitation: Option<String>,
+}
+
+/// What a parameter in the query of an address is, if it is there and says anything.
+fn parameter(address: &str, name: &str) -> Option<String> {
+    let (_, query) = address.split_once('?')?;
+    let query = query.split('#').next().unwrap_or(query);
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(key, value)| *key == name && !value.is_empty())
+        .map(|(_, value)| unescaped(value))
+}
+
+/// A text of an address with every `%` and two digits as the byte they stand for.
+fn unescaped(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, after @ ..] = rest {
+        let digit = |place: usize| {
+            let digit = after.get(place).copied().map(char::from)?;
+            digit.to_digit(16)
+        };
+        match (first, digit(0), digit(1)) {
+            (b'%', Some(high), Some(low)) => {
+                bytes.push((high * 16 + low) as u8);
+                rest = after.get(2..).unwrap_or_default();
+            }
+            _ => {
+                bytes.push(*first);
+                rest = after;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 impl ServerAddress {
     /// Reads an address. One with no scheme is given [`DEFAULT_SCHEME`], and
     /// one with no port the port of the web for its scheme. A path is left out.
+    ///
+    /// The address of a page that joins a server is taken for that server's, so that
+    /// a player can be sent either.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
+        let (whole, hash) = text.split_once('#').unwrap_or((text, ""));
+        if let Some(server) = parameter(whole, SERVER_PARAMETER) {
+            // Of a page's address, what follows the # is the server's.
+            let hash = if hash.is_empty() || server.contains('#') {
+                String::new()
+            } else {
+                format!("#{hash}")
+            };
+            if parameter(&server, SERVER_PARAMETER).is_some() {
+                return Err(format!("{text}: a page's address in a page's address"));
+            }
+            let mut address = Self::parse(&format!("{server}{hash}"))?;
+            let invitation = parameter(whole, INVITATION_PARAMETER);
+            address.invitation = address.invitation.or(invitation);
+            return Ok(address);
+        }
         let (scheme, rest) = text.split_once("://").unwrap_or((DEFAULT_SCHEME, text));
         let scheme = scheme.to_ascii_lowercase();
         let (rest, fragment) = rest.split_once('#').unwrap_or((rest, ""));
@@ -116,6 +175,7 @@ impl ServerAddress {
             host: host.to_owned(),
             port,
             certificate,
+            invitation: parameter(whole, INVITATION_PARAMETER),
         })
     }
 
@@ -141,6 +201,13 @@ impl ServerAddress {
 impl fmt::Display for ServerAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}://{}", self.scheme, self.machine())?;
+        if let Some(invitation) = &self.invitation {
+            write!(f, "/?{INVITATION_PARAMETER}={invitation}")?;
+            return match &self.certificate {
+                Some(hash) => write!(f, "#{HASH_MARK}{hash}"),
+                None => Ok(()),
+            };
+        }
         match &self.certificate {
             Some(hash) => write!(f, "/#{HASH_MARK}{hash}"),
             None => Ok(()),
@@ -164,6 +231,39 @@ mod tests {
             let address = ServerAddress::parse(&text).unwrap();
             assert_eq!(address.to_string(), text);
         }
+    }
+
+    #[test]
+    fn an_invitation_goes_with_an_address() {
+        let hash = "ab".repeat(32);
+        for text in [
+            "ws://127.0.0.1:7777/?invitation=abcd".to_owned(),
+            format!("https://a:7777/?invitation=abcd#sha256={hash}"),
+        ] {
+            let address = ServerAddress::parse(&text).unwrap();
+            assert_eq!(address.invitation.as_deref(), Some("abcd"));
+            assert_eq!(address.to_string(), text);
+        }
+        let none = ServerAddress::parse("ws://a:1/?invitation=").unwrap();
+        assert_eq!(none.invitation, None);
+    }
+
+    #[test]
+    fn the_address_of_a_page_is_that_of_the_server_it_joins() {
+        let hash = "ab".repeat(32);
+        for page in [
+            format!("https://earth.example/?connect=https://a:7777&invitation=abcd#sha256={hash}"),
+            format!(
+                "http://b:8080/x/?tiles=t&connect=https%3A%2F%2Fa%3A7777%2F%3Finvitation%3Dabcd#sha256={hash}"
+            ),
+        ] {
+            assert_eq!(
+                ServerAddress::parse(&page).unwrap().to_string(),
+                format!("https://a:7777/?invitation=abcd#sha256={hash}")
+            );
+        }
+        let nested = "https://a/?connect=https://b/?connect=ws://c";
+        assert!(ServerAddress::parse(nested).is_err());
     }
 
     #[test]

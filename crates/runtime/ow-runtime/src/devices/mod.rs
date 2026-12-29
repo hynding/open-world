@@ -92,6 +92,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) races: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
+    /// Whether there are friends to play with, or can be.
+    pub(crate) friends: bool,
     /// Whether somebody can step into the world or out of it.
     pub(crate) door: DoorStands,
     /// What the player is spelling out, if they are.
@@ -109,6 +111,8 @@ pub(crate) struct Aside {
     pub(crate) watching: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
+    /// Whether there are friends to play with, or can be.
+    pub(crate) friends: bool,
     /// Whether somebody can step into the world or out of it.
     pub(crate) door: DoorStands,
     /// Who is not to be drawn.
@@ -158,6 +162,7 @@ impl<'a> Moment<'a> {
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
                 making: false,
+                friends: false,
                 door: DoorStands::Shut,
                 spelling: aside.spelling,
                 text_scale: 1.0,
@@ -172,6 +177,7 @@ impl<'a> Moment<'a> {
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
+            friends: aside.friends,
             door: aside.door,
             spelling: aside.spelling,
             text_scale: 1.0,

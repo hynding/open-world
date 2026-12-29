@@ -180,6 +180,8 @@ pub fn check_tram_riders(physics: Box<dyn PhysicsPort>) -> Result<(u32, u32), St
             ("trams.every_s", 45.0),
             ("conflict.enabled", 0.0),
             ("ecology.plants", 0.0),
+            // Those who walk in pairs take no trams.
+            ("daily.together_share", 0.0),
         ] {
             let _ = config.rules.set(rule, value);
         }

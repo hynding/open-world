@@ -5,10 +5,10 @@ use super::buskers::{Music, Stage, StageKind, is_in_building};
 use super::{Person, Town, apart, is_by_a_car, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
-use ow_built::{BuiltTile, GeoPoint, front_paths};
+use ow_built::{Building, BuiltTile, GeoPoint, front_paths};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::hypot;
+use ow_math::{DVec3, hypot};
 use ow_session::ServerArea;
 
 /// How far before their door somebody is first seen, in metres.
@@ -16,6 +16,9 @@ const BEFORE_DOOR_M: f64 = 0.7;
 /// How much farther than a door may be from a truck the tile it is in is looked over, in
 /// degrees.
 const TILE_WITHIN_DEG: f64 = 0.0006;
+
+/// How far from its door a corner of a house is at most, in degrees: some 60 m.
+const CORNER_WITHIN_DEG: f64 = 0.0006;
 
 /// The house somebody came out of.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,7 +44,32 @@ enum Way {
     In,
 }
 
+/// A house whose people come and go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct House {
+    pub(super) number: u64,
+    pub(super) home: Home,
+    /// Where its path comes to the street, in Earth-centred metres.
+    pub(super) gate: DVec3,
+}
+
 impl Home {
+    pub(super) fn door(&self) -> Geodetic {
+        self.door
+    }
+
+    pub(super) fn gate(&self) -> Geodetic {
+        self.gate
+    }
+
+    /// The same for somebody who is in the street before it.
+    pub(super) fn in_the_street(&self) -> Self {
+        Self {
+            stage: Way::Street,
+            ..*self
+        }
+    }
+
     /// Whether they are back in it.
     pub(super) fn is_in(&self) -> bool {
         self.stage == Way::In
@@ -63,6 +91,26 @@ fn is_round(tile: &BuiltTile, at: Geodetic) -> bool {
         && north < bounds.north_rad + within
         && east > bounds.west_rad - within
         && east < bounds.east_rad + within
+}
+
+/// How high the building with a corner nearest a place stands, in metres.
+fn nearest_base_m(tile: &BuiltTile, at: GeoPoint) -> Option<f64> {
+    let away = |point: &GeoPoint| {
+        hypot(
+            point.latitude_deg - at.latitude_deg,
+            point.longitude_deg - at.longitude_deg,
+        )
+    };
+    let is_near = |building: &&Building| {
+        let corner = building.footprint.first();
+        corner.is_some_and(|corner| away(corner) < CORNER_WITHIN_DEG)
+    };
+    let near = tile.buildings.iter().filter(is_near).map(|building| {
+        let corners = building.footprint.iter().map(away);
+        (corners.fold(f64::MAX, f64::min), building.base_m)
+    });
+    near.min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, base_m)| f64::from(base_m))
 }
 
 impl Person {
@@ -103,6 +151,44 @@ impl Person {
 }
 
 impl Town {
+    /// Notes the doors of the houses in a tile that has arrived, one tile at a time, and
+    /// forgets those of tiles that have gone.
+    pub(super) fn know_doors(&mut self, ground: &GroundTiles) {
+        let settled = &self.settled;
+        self.doors.retain(|tile, _| settled.contains(tile));
+        let new = |tile: &&BuiltTile| !self.doors.contains_key(&tile.id);
+        let Some(tile) = ground.built_tiles().find(new) else {
+            return;
+        };
+        // How high the ground is there is seen to when somebody comes or goes.
+        let houses = front_paths(tile).into_iter().filter_map(|(door, gate)| {
+            let base_m = nearest_base_m(tile, door)?;
+            let place_of = |point: GeoPoint| {
+                Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, base_m)
+            };
+            let (wall, at_street) = (place_of(door), place_of(gate));
+            let frame = LocalFrame::at(wall);
+            let way = frame.to_local(at_street.to_ecef());
+            let long_m = hypot(way.x, way.z);
+            if long_m < BEFORE_DOOR_M {
+                return None;
+            }
+            let share = BEFORE_DOOR_M / long_m;
+            let before = offset(&frame, way.x * share, -way.z * share, base_m);
+            Some(House {
+                number: number_of(door),
+                home: Home {
+                    door: before,
+                    gate: at_street,
+                    stage: Way::Out,
+                },
+                gate: at_street.to_ecef(),
+            })
+        });
+        let houses = houses.collect();
+        self.doors.insert(tile.id, houses);
+    }
+
     /// Has people come out of the houses near an ice cream truck that has just begun to sell.
     pub(super) fn call_out(
         &mut self,

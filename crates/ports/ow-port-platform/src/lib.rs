@@ -135,6 +135,10 @@ pub trait PlatformPort: Send {
     /// Shakes the gamepads. Those that overlap add up. Does nothing where there is no
     /// gamepad or it has no motors.
     fn rumble(&mut self, rumble: Rumble);
+    /// Puts a text where the player can paste it from in any program. An error says
+    /// in words why it could not. In a browser it may only be known later that it was
+    /// refused; then it is an error only in the page's log.
+    fn copy_text(&mut self, text: &str) -> Result<(), String>;
     /// Asks the host to stop the frame loop and close.
     fn request_exit(&mut self);
 }

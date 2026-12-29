@@ -83,6 +83,7 @@ fn drive(
             fit: CarFit {
                 fuel: 1.0,
                 stages: [0; 3],
+                parts: ow_vehicles::Parts::WHOLE,
             },
         }),
         ..SaveGame::default()

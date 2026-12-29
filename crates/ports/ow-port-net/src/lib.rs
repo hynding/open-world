@@ -6,7 +6,7 @@
 
 mod address;
 
-pub use address::{CertificateHash, DEFAULT_SCHEME, ServerAddress};
+pub use address::{CertificateHash, DEFAULT_SCHEME, INVITATION_PARAMETER, ServerAddress};
 
 use std::fmt;
 
