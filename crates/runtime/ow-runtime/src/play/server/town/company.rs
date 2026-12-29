@@ -65,6 +65,8 @@ pub(super) struct Hired {
     until_s: f64,
     /// Where the player walked, the oldest first.
     steps: VecDeque<Geodetic>,
+    /// Whether they only want a ride: they wait where they are until the car stands by them.
+    rides: bool,
 }
 
 /// Someone who sits in what whoever hired them drives or rides.
@@ -74,6 +76,11 @@ pub(super) struct Passenger {
 }
 
 impl Passenger {
+    /// Whoever it is.
+    pub(super) fn into_person(self) -> Person {
+        self.person
+    }
+
     /// Whether they are the one with a number.
     pub(super) fn is(&self, id: u64) -> bool {
         self.person.id == id
@@ -168,7 +175,7 @@ impl Hired {
 
 impl Person {
     /// Ends their agreement and sends them back to where they were going.
-    fn is_let_go(&mut self) {
+    pub(super) fn is_let_go(&mut self) {
         self.hired = None;
         if matches!(self.composure, Composure::Calm | Composure::Fleeing { .. }) {
             self.composure = Composure::Returning;
@@ -190,6 +197,25 @@ impl Town {
 }
 
 impl Person {
+    /// Has them wait where they are for a ride with a player.
+    pub(super) fn waits_for(&mut self, peer: PeerId) {
+        self.music = None;
+        self.hired = Some(Hired {
+            by: peer,
+            until_s: f64::INFINITY,
+            steps: VecDeque::new(),
+            rides: true,
+        });
+    }
+
+    /// Has them walk to a car at a place, or stand where they are.
+    pub(super) fn walks_up_to(&mut self, car: Option<Geodetic>) {
+        if let Some(hired) = &mut self.hired {
+            hired.steps.clear();
+            hired.steps.extend(car);
+        }
+    }
+
     /// Whether they go with a player.
     pub(super) fn is_with(&self, peer: PeerId) -> bool {
         self.hired.as_ref().is_some_and(|hired| hired.by == peer)
@@ -309,6 +335,10 @@ impl Town {
             heard: None,
             at_market: false,
             home: None,
+            been_to: None,
+            met: None,
+            hailed: None,
+            news: None,
             done_with: None,
             place: at,
             heading_rad: facing_rad,
@@ -334,6 +364,9 @@ impl PlayServer {
     pub(in crate::play::server) fn note_deed(&mut self, peer: PeerId, id: u64, deed: Deed) {
         if let Some(player) = self.players.get_mut(&peer) {
             player.regard.note(id, deed, &self.town.regard);
+        }
+        if deed == Deed::Harmed {
+            self.witnessed(peer, id);
         }
         if matches!(deed, Deed::Harmed | Deed::Held)
             && let Some(person) = self.town.people.iter_mut().find(|person| person.id == id)
@@ -397,6 +430,7 @@ impl PlayServer {
             by: peer,
             until_s: context.clock.simulated_seconds() + rules.minutes.max(0.0) * 60.0,
             steps: VecDeque::new(),
+            rides: false,
         });
         self.town.company_watch.hired += 1;
         context.ports.telemetry.log(
@@ -489,12 +523,13 @@ impl PlayServer {
                 person.is_let_go();
                 continue;
             }
-            if away_m > rules.loses_beyond_m.max(KEEPS_BEHIND_M) {
+            let rides = hired.rides;
+            if !rides && away_m > rules.loses_beyond_m.max(KEEPS_BEHIND_M) {
                 told.push((by, format!("You left {name} behind.")));
                 person.is_let_go();
                 continue;
             }
-            if on_foot(player) {
+            if !rides && on_foot(player) {
                 hired.follow(player.place);
             }
             if person.composure.is_down() || person.composure.is_held() {
@@ -503,7 +538,10 @@ impl PlayServer {
             // They stay by whoever pays them, whatever goes on around them.
             person.composure = Composure::Calm;
             person.crossing = None;
+            // Whoever wants a ride is asked by the car's own standing by them.
+            let gets_in = !rides || !hired.steps.is_empty();
             if let Some(carriage) = carriages.get_mut(&by)
+                && gets_in
                 && carriage.room > 0
                 && carriage.place.to_ecef().distance(person.place.to_ecef()) <= carriage.within_m
                 && player.inventory.pay(carriage.fare_cents).is_ok()
@@ -516,11 +554,16 @@ impl PlayServer {
             places.push(by);
             let keeps_m = KEEPS_BEHIND_M + NEXT_BEHIND_M * before_them as f64;
             let behind_m = away_m.max(up_m.abs());
+            if rides && hired.steps.is_empty() {
+                continue;
+            }
             if on_foot(player) && behind_m <= keeps_m {
                 continue;
             }
             let runs_m_s = rules.runs_m_s.max(person.walker.speed_m_s);
-            let speed_m_s = if behind_m > RUNS_BEYOND_M {
+            let speed_m_s = if rides {
+                person.walker.speed_m_s
+            } else if behind_m > RUNS_BEYOND_M {
                 runs_m_s
             } else {
                 person.walker.speed_m_s.max(f64::from(player.speed_m_s))
@@ -626,7 +669,10 @@ impl PlayServer {
         seconds: f64,
     ) -> Vec<KeptCompanion> {
         let kept = |person: &Person| {
-            let hired = person.hired.as_ref().filter(|hired| hired.by == peer)?;
+            let hired = person.hired.as_ref()?;
+            if hired.by != peer || hired.rides {
+                return None;
+            }
             Some(KeptCompanion {
                 id: person.id,
                 left_s: (hired.until_s - seconds).max(0.0) as f32,
@@ -709,6 +755,7 @@ impl PlayServer {
                     by: *peer,
                     until_s: now + f64::from(companion.left_s),
                     steps: VecDeque::new(),
+                    rides: false,
                 };
                 let facing_rad = player.character.facing_rad;
                 self.town.comes_along(
@@ -822,6 +869,7 @@ mod tests {
             by: PeerId(1),
             until_s: 60.0,
             steps: VecDeque::new(),
+            rides: false,
         };
         // Ten metres east, up a step, then ten metres north.
         for step in 0..=20 {

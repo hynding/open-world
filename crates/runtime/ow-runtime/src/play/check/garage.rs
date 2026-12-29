@@ -23,7 +23,7 @@ use crate::play::{EquipmentWatch, TrafficWatch};
 use ow_economy::ShopKind;
 use ow_port_physics::PhysicsPort;
 use ow_session::{CarFit, KeptCraft, PlayerActivity, RideKind, SaveGame, SavedCar};
-use ow_vehicles::has_flat_tyres;
+use ow_vehicles::{Parts, has_flat_tyres};
 
 /// How long the car's pull is measured for, in seconds.
 const PULLS_FOR_S: f64 = 4.0;
@@ -122,12 +122,13 @@ const DRY_AT_M: f64 = 8.0;
 /// The middle of the pier in the sea, in metres north of the start.
 const PIER_NORTH_M: f64 = -140.0;
 
-/// Gets into what a save has standing beside the player.
-fn seated_in(
+/// Gets into what a save has standing beside the player: its kind, how full its tank is and
+/// how its parts are held.
+pub(super) fn seated_in(
     physics: Box<dyn PhysicsPort>,
     mut coast: Coast,
     at_m: (f64, f64),
-    kept: (RideKind, f32),
+    kept: (RideKind, f32, Parts),
     rules: &[(&str, f64)],
 ) -> Result<Session, String> {
     let craft = coast.place(at_m.0, at_m.1);
@@ -145,6 +146,8 @@ fn seated_in(
             height_m: None,
             heading_rad: 0.0,
             fuel: kept.1,
+            health: 1.0,
+            parts: kept.2,
         }],
         ..SaveGame::default()
     };
@@ -189,7 +192,7 @@ fn come_down_dry(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
         physics,
         Coast::new()?,
         (0.0, -20.0),
-        (RideKind::Helicopter, 1.0),
+        (RideKind::Helicopter, 1.0, Parts::WHOLE),
         &rules,
     )?;
     session.set(|input| input.jump = true);
@@ -481,6 +484,7 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
         car.fit = CarFit {
             fuel: 1.0,
             stages: parts,
+            parts: ow_vehicles::Parts::WHOLE,
         };
     }
     let mut session = Session::start(physics(), paved()?, |config| {
@@ -524,6 +528,7 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
             fit: CarFit {
                 fuel: HALF_FULL,
                 stages: [0, 1, 0],
+                parts: ow_vehicles::Parts::WHOLE,
             },
         }),
         ..game
@@ -569,11 +574,17 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
     let mut coast = Coast::with_town()?;
     coast.shop_kind = ShopKind::Fuel;
     let pump = (SHOP_EAST_M, SHOP_NORTH_M - 12.0);
-    let mut session = seated_in(physics(), coast, pump, (RideKind::Motorcycle, 0.5), &[])?;
+    let mut session = seated_in(
+        physics(),
+        coast,
+        pump,
+        (RideKind::Motorcycle, 0.5, Parts::WHOLE),
+        &[],
+    )?;
     fill_up_aboard(&mut session)?;
     // The first of the row.
     let pad = (80.0, HELIPADS_NORTH_M);
-    let on_pad = (RideKind::Helicopter, 0.5);
+    let on_pad = (RideKind::Helicopter, 0.5, Parts::WHOLE);
     let mut session = seated_in(physics(), Coast::new()?, pad, on_pad, &[])?;
     fill_up_aboard(&mut session)?;
     // A boat beside a pier, and one out of its reach.
@@ -581,7 +592,13 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
         let mut coast = Coast::new()?;
         coast.deck_north_m = Some(PIER_NORTH_M);
         let at = (DECK_HALF_M + off_m, PIER_NORTH_M);
-        let mut session = seated_in(physics(), coast, at, (RideKind::Boat, 0.5), &[])?;
+        let mut session = seated_in(
+            physics(),
+            coast,
+            at,
+            (RideKind::Boat, 0.5, Parts::WHOLE),
+            &[],
+        )?;
         if fills {
             fill_up_aboard(&mut session)?;
         } else {

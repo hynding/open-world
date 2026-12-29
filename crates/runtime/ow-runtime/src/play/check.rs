@@ -41,6 +41,7 @@ mod brigade;
 mod bucket;
 mod bus;
 mod buskers;
+mod cab;
 mod carousel;
 mod challenge;
 mod charging;
@@ -55,6 +56,7 @@ mod craft_lead;
 mod crossing;
 mod crowd;
 mod cycle;
+mod daily;
 mod damage;
 mod day;
 mod deck;
@@ -64,11 +66,13 @@ mod drive_lead;
 mod drop;
 mod equipment;
 mod escalator;
+mod fares;
 mod fence;
 mod fetch;
 mod film;
 mod fire;
 mod fishing;
+mod friends;
 mod garage;
 mod gas;
 mod golf;
@@ -94,9 +98,11 @@ mod lift;
 mod mail;
 mod market;
 mod medics;
+mod mods;
 mod off_road;
 mod onlookers;
 mod paddleboard;
+mod parts;
 mod pass;
 mod pet;
 mod phone;
@@ -174,6 +180,7 @@ pub use brigade::{BrigadeReport, check_brigade};
 pub use bucket::{BucketReport, check_bucket};
 pub use bus::{BusReport, check_bus};
 pub use buskers::{BuskerReport, check_buskers};
+pub use cab::{CabReport, check_cab};
 pub use carousel::{CarouselReport, check_carousel};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use charging::{ChargingReport, check_charging};
@@ -188,6 +195,7 @@ pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
 pub use crowd::{CROWD, CrowdReport, check_crowd, check_crowd_timed};
 pub use cycle::{CycleReport, check_cycle};
+pub use daily::{DailyReport, check_daily};
 pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
@@ -197,6 +205,7 @@ pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use escalator::{EscalatorReport, check_escalator};
+pub use fares::{FaresReport, check_fares};
 pub use fence::{
     FenceReport, GardenWallReport, check_fence, check_fence_by_hand, check_garden_wall,
     check_power_pole,
@@ -205,6 +214,7 @@ pub use fetch::{FetchReport, check_fetch};
 pub use film::{FilmReport, check_film};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
+pub use friends::{FriendsReport, check_friends};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
@@ -230,9 +240,11 @@ pub use lift::{LiftReport, check_lift};
 pub use mail::{MailReport, check_mail};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
+pub use mods::{ModsReport, check_mods};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use onlookers::{OnlookersReport, check_onlookers};
 pub use paddleboard::{PaddleboardReport, check_paddleboard};
+pub use parts::{PartsReport, check_parts};
 pub use pass::{PassReport, check_pass};
 pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
@@ -1620,6 +1632,8 @@ struct Shared {
     damage: DamageBook,
     /// Every noise the server has told of, in order.
     noises: Vec<Noise>,
+    /// What the server has said of its mods.
+    mods: crate::ModsHere,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -1650,6 +1664,9 @@ impl ClientModule for Scripted {
         shared.noises.extend(context.noises);
         let news = context.challenge_news.iter().cloned();
         shared.challenge_news.extend(news);
+        if shared.mods != context.session.mods {
+            shared.mods = context.session.mods.clone();
+        }
         let followed = context
             .status
             .and_then(|status| status.follow)

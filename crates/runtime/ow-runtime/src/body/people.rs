@@ -36,6 +36,14 @@ const STRUMS_PER_S: f32 = 1.6;
 const SWAYS_PER_S: f32 = 1.1;
 /// How often someone who calls for help waves, in times a second.
 const WAVES_PER_S: f32 = 0.9;
+/// How often the hand of someone who tells something opens, in times a second.
+const TELLS_PER_S: f32 = 0.45;
+/// How far apart two who talk stand at most and at least, in metres, and how long each has the
+/// word, in seconds.
+const TALK_WITHIN_M: (f64, f64) = (0.6, 1.9);
+const HAS_THE_WORD_S: f64 = 4.5;
+/// How straight each of them faces the other one, as the cosine of an angle.
+const FACES_COS: f64 = 0.9;
 /// A joint that turned less than this has not moved, in radians.
 const STILL_RAD: f32 = 0.004;
 
@@ -73,6 +81,10 @@ struct Drawn {
     settled: f32,
     /// How far through a stride they are, in radians.
     turns_rad: f32,
+    /// Whether they are telling somebody something, and how far through a gesture they are, in
+    /// radians.
+    tells: bool,
+    told_rad: f32,
     /// How fast they look to go, in metres per second, backwards if below 0.
     speed_m_s: f32,
 }
@@ -86,6 +98,8 @@ pub(crate) struct People {
     eye: Option<DVec3>,
     /// How long this frame is, in seconds.
     dt: f32,
+    /// How long people have been looked at, in seconds: who has the word follows from it.
+    seconds: f64,
     /// The escalators near, and how each carries whoever stands on it, in metres per
     /// second.
     escalators: Vec<(Escalator, DVec3)>,
@@ -107,12 +121,41 @@ impl People {
     pub(crate) fn look(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
         self.eye = eye;
         self.dt = dt_seconds.clamp(0.0, 0.25) as f32;
+        self.seconds += f64::from(self.dt);
     }
 
     /// Says which escalators there are, and how each carries whoever stands on it, in
     /// metres per second.
     pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
         self.escalators = escalators;
+    }
+
+    /// Whether somebody who stands talks with somebody who stands before them, and has the word.
+    fn has_the_word(&self, id: NetId, body: &Body) -> bool {
+        let stands = |id: &NetId| {
+            let drawn = self.drawn.get(id);
+            drawn.is_some_and(|drawn| drawn.speed_m_s.abs() < STANDS_M_S)
+        };
+        if body.kind != StandIn::Person || !stands(&id) {
+            return false;
+        }
+        let ahead = |at: &Transform| at.rotation.rotate(-Vec3::Z).as_dvec3();
+        let other = self.drawn.iter().find(|(other_id, other)| {
+            let to = other.body.at.translation - body.at.translation;
+            let away_m = to.length();
+            **other_id != id
+                && (TALK_WITHIN_M.0..TALK_WITHIN_M.1).contains(&away_m)
+                && other.body.kind == StandIn::Person
+                && stands(other_id)
+                && ahead(&body.at).dot(to) > FACES_COS * away_m
+                && ahead(&other.body.at).dot(to) < -FACES_COS * away_m
+        });
+        other.is_some_and(|(other_id, _)| {
+            // No two pairs take turns at the same moment.
+            let pair = id.0.wrapping_add(other_id.0) % 7;
+            let turn = (self.seconds / HAS_THE_WORD_S + f64::from(pair as u32) * 0.31) as u64;
+            turn.is_multiple_of(2) == (id < *other_id)
+        })
     }
 
     /// How someone is carried by what they stand on, in metres per second.
@@ -214,8 +257,9 @@ impl People {
         }
         let dt = self.dt;
         let carried = self.carried_m_s(&body) * f64::from(dt);
+        let tells = self.has_the_word(id, &body);
         if let Some(drawn) = self.drawn.get_mut(&id) {
-            if drawn.goes(&body, dt, carried) {
+            if drawn.goes(&body, dt, carried, tells) {
                 let places = places(&body, looks, &drawn.pose);
                 for (part, place) in drawn.parts.iter().zip(places) {
                     render.set_instance_transform(*part, place)?;
@@ -237,6 +281,8 @@ impl People {
                 // Nobody walks in step with whoever is beside them.
                 turns_rad: (id.0 % 7) as f32,
                 speed_m_s: 0.0,
+                tells: false,
+                told_rad: 0.0,
             },
         );
         Ok(())
@@ -318,7 +364,7 @@ impl Drawn {
     /// Moves them on to where they are now, `dt` seconds later, and says
     /// whether anything of them moved. `carried` is how far what they stand on took them
     /// meanwhile, in metres.
-    fn goes(&mut self, body: &Body, dt: f32, carried: DVec3) -> bool {
+    fn goes(&mut self, body: &Body, dt: f32, carried: DVec3, tells: bool) -> bool {
         let went = body.at.translation - self.body.at.translation;
         let went_m = went.length();
         if went_m < PUT_THERE_M && dt > 0.0 {
@@ -373,12 +419,18 @@ impl Drawn {
             || body.raises != self.body.raises
             || body.umbrella != self.body.umbrella
             || body.mount != self.body.mount;
-        if changes {
+        if changes || tells != self.tells {
+            self.tells = tells;
+            self.told_rad = 0.0;
             self.left = self.pose;
             self.settled = 0.0;
         }
         self.settled = (self.settled + SETTLES_PER_S * dt).min(1.0);
-        let wanted = standing(body, self.speed_m_s, self.turns_rad);
+        self.told_rad += TELLS_PER_S * TAU * dt;
+        let mut wanted = standing(body, self.speed_m_s, self.turns_rad);
+        if tells {
+            wanted = wanted.telling(self.told_rad);
+        }
         let pose = if self.settled < 1.0 {
             self.left.toward(&wanted, self.settled)
         } else {
@@ -456,6 +508,38 @@ mod tests {
         assert!(!people.is_near(id, DVec3::ZERO));
         people.remove(id, &mut render).unwrap();
         assert_eq!((render.stats().instances, people.count()), (0, 0));
+    }
+
+    #[test]
+    fn two_who_stand_face_to_face_take_turns_to_talk() {
+        let talks = |facing: bool| {
+            let mut render = NullRender::new();
+            let mut people = People::default();
+            let turned = ow_math::Quat::from_axis_angle(Vec3::Y, std::f32::consts::PI);
+            let mut told = [0, 0];
+            for _ in 0..1_200 {
+                people.look(Some(DVec3::ZERO), 1.0 / 60.0);
+                let mut other = someone(-1.2);
+                if facing {
+                    other.at.rotation = turned;
+                }
+                for (id, body) in [(NetId(5), someone(0.0)), (NetId(6), other)] {
+                    let material = |color, render: &mut dyn RenderPort| {
+                        render.create_material(MaterialDesc::colored(color))
+                    };
+                    people.show(id, body, &mut render, material).unwrap();
+                }
+                let tells = [5, 6].map(|id| people.drawn[&NetId(id)].tells);
+                assert!(!(tells[0] && tells[1]), "both at once");
+                for (told, tells) in told.iter_mut().zip(tells) {
+                    *told += u32::from(tells);
+                }
+            }
+            told
+        };
+        let told = talks(true);
+        assert!(told[0] > 300 && told[1] > 300, "{told:?}");
+        assert_eq!(talks(false), [0, 0]);
     }
 
     #[test]

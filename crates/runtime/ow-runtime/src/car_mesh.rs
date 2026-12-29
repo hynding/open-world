@@ -1,9 +1,11 @@
 //! The look of a car: a body with rounded edges, glass between its posts,
 //! wheels in their arches, lamps, and what else a car has on its outside.
 
+use crate::apart::Marks;
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
+use ow_vehicles::car_part;
 
 pub(crate) const GLASS: [f32; 4] = [0.05, 0.07, 0.09, 1.0];
 /// The top of a window, where the sky is seen in it.
@@ -396,8 +398,13 @@ fn push_disc(
 }
 
 /// Adds a car so many metres wide, high and long that stands on `floor`,
-/// facing -Z, painted `color`.
-pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4], drop: f32) {
+/// facing -Z, painted `color`, and marks its parts.
+pub(crate) fn push_car(
+    mesh: &mut MeshData,
+    (size, floor, drop): (Vec3, f32, f32),
+    color: [f32; 4],
+    marks: &mut Marks,
+) {
     let (w, h, l) = (size.x, size.y, size.z);
     let body = Body::of(size);
     let radius = (size.z.min(4.6) * 0.073).min(drop);
@@ -491,7 +498,33 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
             at_z(share),
         )
     };
-    add_cabin(mesh, &body.cabin(), size, floor, color, &top_at, &at_z);
+    let window = add_cabin(mesh, body, size, floor, color, (&top_at, &at_z), marks);
+    // What the parts of the body leave open, and those that hang from it by themselves.
+    if marks.is_open(car_part::HOOD) {
+        push_engine_room(mesh, size, floor, color);
+        let from = mesh.positions.len();
+        push_lid(mesh, size, floor, color, (0.0, SHUT_OVER_M));
+        marks.mark(car_part::HOOD, from, mesh);
+    }
+    if marks.is_open(car_part::TRUNK) {
+        push_trunk(mesh, body, (size, floor), color, &skin, marks);
+    }
+    for (side, part) in [(-1.0, car_part::LEFT_DOOR), (1.0, car_part::RIGHT_DOOR)] {
+        if marks.is_open(part) {
+            let of_side = |at: Vec3| mirrored(at, side);
+            let from_to = door_of(body);
+            push_door(
+                mesh,
+                (side, part),
+                from_to,
+                color,
+                (&|along, up| of_side(skin(along, up)), &|along, up| {
+                    of_side(window(along, up))
+                }),
+                marks,
+            );
+        }
+    }
 
     // The wheels, in their arches.
     let (front_axle, rear_axle) = (0.19, if body == Body::Pickup { 0.76 } else { 0.79 });
@@ -500,6 +533,12 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
             let middle = Vec3::new(side * (half + 0.003), floor + radius, at_z(axle));
             push_disc(mesh, 11, middle, radius * ARCH, low, side, DARK);
             let hub = Vec3::new(side * (half - 0.095), floor + radius, at_z(axle));
+            let part = car_part::WHEELS + usize::from(axle > 0.5) * 2 + usize::from(side > 0.0);
+            if marks.is_open(part) {
+                let disc = Vec3::new(side * (half + 0.006), hub.y, hub.z);
+                push_disc(mesh, 10, disc, radius * 0.5, floor, side, RIM);
+            }
+            let from = mesh.positions.len();
             push_wheel(mesh, hub, radius, 0.21, DARK);
             let face = Vec3::new(side * (half + 0.013), hub.y, hub.z);
             push_disc(mesh, 10, face, radius * 0.62, floor, side, RIM);
@@ -512,10 +551,11 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
                 );
                 push_disc(mesh, 4, middle, radius * 0.13, floor, side, DARK);
             }
+            marks.mark(part, from, mesh);
         }
         // The gaps round the doors, and their handles.
         let cabin = body.cabin();
-        let (from, to) = (cabin.foot.0 + 0.05, cabin.roof.1 + 0.03);
+        let (from, to) = doors_of(body);
         let doors: &[f32] = if body == Body::Pickup {
             &[0.0, 1.0]
         } else {
@@ -562,6 +602,7 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
             }
         }
         // A mirror.
+        let from = mesh.positions.len();
         push_box(
             mesh,
             Vec3::new(
@@ -572,6 +613,12 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
             Vec3::new(0.16, 0.11, 0.07),
             color,
         );
+        let mirror = if side < 0.0 {
+            car_part::LEFT_MIRROR
+        } else {
+            car_part::RIGHT_MIRROR
+        };
+        marks.mark(mirror, from, mesh);
         // Lamps at the corners.
         let nose = floor + h * 0.36;
         push_box(
@@ -604,7 +651,16 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
         let grille = Vec3::new(0.0, floor + h * 0.33, at_z(0.0) - 0.015);
         push_panel(mesh, grille, (w * 0.42, h * 0.08), DARK);
     }
-    for (end, out) in [(0.0, 1.0), (1.0, -1.0)] {
+    for (end, out, bumper) in [
+        (0.0, 1.0, car_part::FRONT_BUMPER),
+        (1.0, -1.0, car_part::REAR_BUMPER),
+    ] {
+        if marks.is_open(bumper) {
+            // The beam that was behind it, a little proud of the body.
+            let beam = Vec3::new(0.0, floor + h * 0.225, at_z(end) - out * 0.006);
+            push_panel(mesh, beam, (w * 0.7, h * 0.05), shade(RIM, 0.5));
+        }
+        let from = mesh.positions.len();
         push_box(
             mesh,
             Vec3::new(0.0, floor + h * 0.225, at_z(end) + out * 0.038),
@@ -614,6 +670,7 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
         let high = if end > 0.5 { 0.38 } else { 0.225 };
         let plate = Vec3::new(0.0, floor + h * high, at_z(end) - out * 0.02);
         push_panel(mesh, plate, (0.3, 0.13), PLATE);
+        marks.mark(bumper, from, mesh);
     }
     add_trim(mesh, body, (size, floor, low), &top_at, &at_z);
     if body == Body::Pickup {
@@ -724,23 +781,33 @@ pub(crate) fn police_lights(size: Vec3, ground_drop: f32) -> ([Vec3; 2], Vec3) {
 /// nose and a bar of lights on its roof.
 pub(crate) fn push_police_car(
     mesh: &mut MeshData,
-    size: Vec3,
-    floor: f32,
+    (size, floor, drop): (Vec3, f32, f32),
     color: [f32; 4],
-    drop: f32,
+    marks: &mut Marks,
 ) {
     const DOORS: [f32; 4] = [0.86, 0.87, 0.88, 1.0];
     const LIGHTS: [[f32; 4]; 2] = [[0.45, 0.02, 0.02, 1.0], [0.02, 0.06, 0.45, 1.0]];
-    push_car(mesh, size, floor, color, drop);
+    push_car(mesh, (size, floor, drop), color, marks);
     let (w, h, l) = (size.x, size.y, size.z);
     for side in [-1.0, 1.0] {
-        // The doors, a little outside the paint.
-        push_box(
-            mesh,
-            Vec3::new(side * (w * 0.5 + 0.004), floor + h * 0.4, l * 0.02),
-            Vec3::new(0.014, h * 0.3, l * 0.36),
-            DOORS,
-        );
+        // The doors, a little outside the paint: the front one goes with the door.
+        for (is_front, z, long) in [(true, -0.065, 0.19), (false, 0.115, 0.17)] {
+            let from = mesh.positions.len();
+            push_box(
+                mesh,
+                Vec3::new(side * (w * 0.5 + 0.004), floor + h * 0.4, l * z),
+                Vec3::new(0.014, h * 0.3, l * long),
+                DOORS,
+            );
+            if is_front {
+                let door = if side < 0.0 {
+                    car_part::LEFT_DOOR
+                } else {
+                    car_part::RIGHT_DOOR
+                };
+                marks.mark(door, from, mesh);
+            }
+        }
         push_box(
             mesh,
             Vec3::new(side * w * 0.2, floor + h * 0.36, -l * 0.5 - 0.06),
@@ -757,9 +824,18 @@ pub(crate) fn push_police_car(
 /// Adds the open hood of a car of a size, without the car: the dark room of the engine, what
 /// is in it and the hood over it, held up by a rod.
 pub(crate) fn push_open_hood(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    push_engine_room(mesh, size, floor, color);
+    let rod = push_lid(mesh, size, floor, color, (HOOD_UP_RAD, HOOD_OVER_M));
+    push_line(mesh, HOOD_ROD_M, rod, RIM);
+}
+
+/// Where a hood of a car of a size begins and ends, as shares of its length, and the place
+/// on it so far along, so far to the right as a share of its half width, and so many metres
+/// over it.
+fn hood_of(size: Vec3, floor: f32) -> ((f32, f32), impl Fn(f32, f32, f32) -> Vec3 + use<>) {
     let body = Body::of(size);
     let stations = body.along();
-    let at = |along: f32, side: f32, up_m: f32| {
+    let at = move |along: f32, side: f32, up_m: f32| {
         let (wide, high) = shares_at(&stations, along);
         Vec3::new(
             side * size.x * 0.5 * wide * HOOD_WIDE,
@@ -767,10 +843,16 @@ pub(crate) fn push_open_hood(mesh: &mut MeshData, size: Vec3, floor: f32, color:
             (along - 0.5) * size.z,
         )
     };
-    let (front, back) = (HOOD_FROM, body.cabin().foot.0 - HOOD_BEFORE_SCREEN);
+    let back = body.cabin().foot.0 - HOOD_BEFORE_SCREEN;
+    ((HOOD_FROM, back), at)
+}
+
+/// Adds the room under a hood with the engine in it, just over the hood that is drawn shut.
+fn push_engine_room(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    let ((front, back), at) = hood_of(size, floor);
     let middle = (front + back) * 0.5;
     let sides = [1.0, -1.0];
-    // The room of the engine, just over the hood that is drawn shut, with a lighter edge.
+    // With a lighter edge.
     for (inside, up_m, paint) in [
         (1.0, HOOD_OVER_M, shade(color, 0.6)),
         (0.93, HOOD_OVER_M * 1.6, DARK),
@@ -796,10 +878,21 @@ pub(crate) fn push_open_hood(mesh: &mut MeshData, size: Vec3, floor: f32, color:
             paint,
         );
     }
-    // The hood turns up about its back edge.
-    let (hinge, tip) = (at(back, 0.0, HOOD_OVER_M), at(front, 0.0, HOOD_OVER_M));
+}
+
+/// Adds a hood by itself, turned up by `up_rad` radians about its back edge, `over_m` metres
+/// over the one that is drawn shut. Gives where a rod would hold it up, from its foot.
+fn push_lid(
+    mesh: &mut MeshData,
+    size: Vec3,
+    floor: f32,
+    color: [f32; 4],
+    (up_rad, over_m): (f32, f32),
+) -> (Vec3, Vec3) {
+    let ((front, back), at) = hood_of(size, floor);
+    let (hinge, tip) = (at(back, 0.0, over_m), at(front, 0.0, over_m));
     let long_m = hinge.z - tip.z;
-    let (sin, cos) = HOOD_UP_RAD.sin_cos();
+    let (sin, cos) = up_rad.sin_cos();
     let raised = |share: f32, side: f32, out_m: f32| {
         let along = back + (front - back) * share;
         let far_m = long_m * share;
@@ -822,16 +915,163 @@ pub(crate) fn push_open_hood(mesh: &mut MeshData, size: Vec3, floor: f32, color:
             .collect();
         push_sheet(mesh, &rows, paint);
     }
-    push_line(
-        mesh,
-        HOOD_ROD_M,
-        (
-            at(front + 0.02, 0.75, HOOD_OVER_M),
-            raised(0.8, 0.75, HOOD_THICK_M),
-        ),
-        RIM,
-    );
+    (
+        at(front + 0.02, 0.75, over_m),
+        raised(0.8, 0.75, HOOD_THICK_M),
+    )
 }
+
+/// Where the doors of a car begin and end, as shares of its length from the front.
+fn doors_of(body: Body) -> (f32, f32) {
+    let cabin = body.cabin();
+    (cabin.foot.0 + 0.05, cabin.roof.1 + 0.03)
+}
+
+/// The same for its front doors.
+fn door_of(body: Body) -> (f32, f32) {
+    let (from, to) = doors_of(body);
+    let one = if body == Body::Pickup { 1.0 } else { 0.5 };
+    (from, from + (to - from) * one)
+}
+
+/// Adds a sheet that is seen from both sides, `thick_m` metres thick, its far side in
+/// `inside`.
+fn push_plate(
+    mesh: &mut MeshData,
+    rows: &[Vec<Vec3>],
+    inward: Vec3,
+    [color, inside]: [[f32; 4]; 2],
+) {
+    push_sheet(mesh, rows, color);
+    let behind: Vec<Vec<Vec3>> = rows
+        .iter()
+        .map(|row| row.iter().rev().map(|at| *at + inward).collect())
+        .collect();
+    push_sheet(mesh, &behind, inside);
+}
+
+/// A place on the side of a car: so far along it, as a share of its length, and so far up
+/// its panel or its window, as a share of the height there.
+type OnSide<'a> = &'a dyn Fn(f32, f32) -> Vec3;
+
+/// Adds what is seen where a front door was, and the door.
+fn push_door(
+    mesh: &mut MeshData,
+    (side, part): (f32, usize),
+    (from, to): (f32, f32),
+    color: [f32; 4],
+    (panel, window): (OnSide<'_>, OnSide<'_>),
+    marks: &mut Marks,
+) {
+    let out = |at: Vec3, by_m: f32| at + Vec3::X * (side * by_m);
+    // Rows go up; each goes so that the sheet looks outward.
+    let rows = |place: OnSide<'_>, (low, high): (f32, f32), (a, b): (f32, f32), by_m: f32| {
+        const STEPS: usize = 4;
+        let ends = if side > 0.0 { [b, a] } else { [a, b] };
+        let row = |step: usize| {
+            let up = low + (high - low) * step as f32 / STEPS as f32;
+            let of = |along: &f32| out(place(*along, up), by_m);
+            ends.iter().map(of).collect::<Vec<Vec3>>()
+        };
+        (0..=STEPS).map(row).collect::<Vec<_>>()
+    };
+    // The dark inside, with the side of a seat in it.
+    let edge = 0.006;
+    push_sheet(mesh, &rows(panel, DOOR_UP, (from, to), 0.012), INSIDE);
+    push_sheet(mesh, &rows(window, (0.0, 0.94), (from, to), 0.014), INSIDE);
+    let long = to - from;
+    let seat = (from + long * 0.52, from + long * 0.9);
+    push_sheet(mesh, &rows(panel, (0.4, DOOR_UP.1), seat, 0.018), SEAT);
+    let back = (from + long * 0.76, from + long * 0.93);
+    push_sheet(mesh, &rows(window, (0.0, 0.62), back, 0.02), SEAT);
+    // The door: its panel, the frame of its window, and the handle inside.
+    let first = mesh.positions.len();
+    let inner = (from + edge, to - edge);
+    let thick = Vec3::X * (-side * DOOR_THICK_M);
+    push_plate(
+        mesh,
+        &rows(panel, DOOR_UP, inner, 0.024),
+        thick,
+        [color, SEAT],
+    );
+    let frame = |along: f32, up: f32| out(window(along, up), 0.024);
+    let (low, high) = (0.02, 0.95);
+    for (a, b) in [
+        ((inner.0, low), (inner.0, high)),
+        ((inner.0, high), (inner.1, high)),
+        ((inner.1, high), (inner.1, low)),
+    ] {
+        push_line(mesh, 0.035, (frame(a.0, a.1), frame(b.0, b.1)), color);
+    }
+    marks.mark(part, first, mesh);
+}
+
+/// Adds what is seen where the lid of a trunk was, or the door at the back of a car without
+/// one, and that lid or door.
+fn push_trunk(
+    mesh: &mut MeshData,
+    body: Body,
+    (size, floor): (Vec3, f32),
+    color: [f32; 4],
+    skin: OnSide<'_>,
+    marks: &mut Marks,
+) {
+    let stations = body.along();
+    let inside = [shade(color, 0.6), DARK];
+    if body == Body::Saloon {
+        let (from, to) = (body.cabin().foot.1 + 0.015, 0.985);
+        let middle = (from + to) * 0.5;
+        let rows = |by: f32, up_m: f32| -> Vec<Vec<Vec3>> {
+            let along = [from, middle, to].map(|at| middle + (at - middle) * by);
+            let row = |at: &f32| {
+                let (wide, high) = shares_at(&stations, *at);
+                let half = size.x * 0.5 * wide * HOOD_WIDE * by;
+                let (y, z) = (floor + size.y * high + up_m, (at - 0.5) * size.z);
+                vec![Vec3::new(half, y, z), Vec3::new(-half, y, z)]
+            };
+            along.iter().map(row).collect()
+        };
+        push_sheet(mesh, &rows(1.0, HOOD_OVER_M), inside[0]);
+        push_sheet(mesh, &rows(0.9, HOOD_OVER_M * 1.6), inside[1]);
+        let first = mesh.positions.len();
+        let down = Vec3::Y * -HOOD_THICK_M;
+        let lid = rows(1.0, SHUT_OVER_M + HOOD_THICK_M);
+        push_plate(mesh, &lid, down, [color, shade(color, 0.35)]);
+        marks.mark(car_part::TRUNK, first, mesh);
+        return;
+    }
+    // The flat end of the body, from side to side and from the sill up.
+    let rows = |by: f32, out_m: f32| -> Vec<Vec<Vec3>> {
+        let row = |up: f32| {
+            let up = 0.62 + (up - 0.62) * by;
+            let at = skin(1.0, up) + Vec3::Z * out_m;
+            let at = Vec3::new(at.x * 0.93 * by, at.y, at.z);
+            vec![mirrored(at, -1.0), at]
+        };
+        [0.38, 0.62, 0.86, 0.97].into_iter().map(row).collect()
+    };
+    // Proud of the lamps, which are on the sides of it.
+    let proud = 0.03;
+    push_sheet(mesh, &rows(1.0, proud), inside[0]);
+    push_sheet(mesh, &rows(0.92, proud * 1.2), inside[1]);
+    let first = mesh.positions.len();
+    let thick = Vec3::Z * -HOOD_THICK_M;
+    let door = rows(1.0, proud * 1.4 + HOOD_THICK_M);
+    push_plate(mesh, &door, thick, [color, shade(color, 0.35)]);
+    marks.mark(car_part::TRUNK, first, mesh);
+}
+
+/// How far over what is under it the lid of a hood or of a trunk that is loose lies, and how
+/// thick a door is, in metres.
+const SHUT_OVER_M: f32 = 0.03;
+const DOOR_THICK_M: f32 = 0.05;
+/// From where to where up the side of a car its doors go, as shares of the height there.
+const DOOR_UP: (f32, f32) = (0.06, 0.88);
+/// What is inside of a car: the dark, and its seats.
+const INSIDE: [f32; 4] = [0.022, 0.022, 0.025, 1.0];
+const SEAT: [f32; 4] = [0.11, 0.105, 0.1, 1.0];
+/// A window at the back that goes with its door. It does not crack.
+const BACK_GLASS: [f32; 4] = [0.06, 0.08, 0.1, 1.0];
 
 /// The half width and the height of the top of a body, as shares, so far along it.
 fn shares_at(stations: &[Station], share: f32) -> (f32, f32) {
@@ -868,16 +1108,18 @@ const ENGINE: [(f32, f32, [f32; 3], [f32; 4]); 5] = [
     (0.12, 0.0, [1.0, 0.07, 0.08], [0.09, 0.09, 0.1, 1.0]),
 ];
 
-/// The glass, the posts and the roof over the body of a car.
+/// The glass, the posts and the roof over the body of a car. Gives the place on its right
+/// side window so far along the car, as a share of its length, and so far up the window.
 fn add_cabin(
     mesh: &mut MeshData,
-    cabin: &Cabin,
+    body: Body,
     size: Vec3,
     floor: f32,
     color: [f32; 4],
-    top_at: &dyn Fn(f32) -> f32,
-    at_z: &dyn Fn(f32) -> f32,
-) {
+    (top_at, at_z): (&dyn Fn(f32) -> f32, &dyn Fn(f32) -> f32),
+    marks: &mut Marks,
+) -> impl Fn(f32, f32) -> Vec3 + use<> {
+    let cabin = body.cabin();
     let half = size.x * 0.5;
     let roof_y = floor + size.y - ROOF_M;
     let (wide, narrow) = (half * 0.92, half * 0.74);
@@ -898,7 +1140,22 @@ fn add_cabin(
                 .collect()
         };
         let rows = [row(&foot, below, BULGE_M), row(&roof, above, BULGE_M * 0.5)];
-        push_sheet(mesh, &rows, GLASS);
+        // A door at the back takes its window along.
+        let goes = way > 0.0
+            && !matches!(body, Body::Saloon | Body::Pickup)
+            && marks.is_open(car_part::TRUNK);
+        if goes {
+            let inside = rows.clone().map(|row| {
+                let deeper = |at: Vec3| at - Vec3::Z * BULGE_M * 0.6;
+                row.into_iter().map(deeper).collect()
+            });
+            push_sheet(mesh, &inside, INSIDE);
+            let from = mesh.positions.len();
+            push_plate(mesh, &rows, Vec3::Z * -0.02, [BACK_GLASS, BACK_GLASS]);
+            marks.mark(car_part::TRUNK, from, mesh);
+        } else {
+            push_sheet(mesh, &rows, GLASS);
+        }
     }
     push_face(
         mesh,
@@ -947,6 +1204,15 @@ fn add_cabin(
             push_post(mesh, foot(below, side), roof(along, side), DARK);
         }
     }
+    // Within the window: it leans in and back at the front as it goes up.
+    let (low, high) = ([foot(a, 1.0), foot(b, 1.0)], [roof(c, 1.0), roof(d, 1.0)]);
+    let long = size.z;
+    move |along: f32, up: f32| {
+        let ends = [0, 1].map(|end| low[end].lerp(high[end], up));
+        let z = ((along - 0.5) * long).clamp(ends[0].z, ends[1].z);
+        let share = (z - ends[0].z) / (ends[1].z - ends[0].z).max(1e-3);
+        ends[0].lerp(ends[1], share)
+    }
 }
 
 /// How thick the roof is in the middle, in metres.
@@ -967,6 +1233,7 @@ const BULGE_M: f32 = 0.1;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_vehicles::Parts;
 
     #[test]
     fn a_dented_car_stays_the_kind_it_is_and_every_kind_is_painted_once() {
@@ -999,7 +1266,13 @@ mod tests {
         ] {
             let size = Vec3::new(1.8 * by.x, 1.45 * by.y, 4.4 * by.z);
             let mut mesh = MeshData::default();
-            push_car(&mut mesh, size, -0.52, [0.5, 0.1, 0.1, 1.0], 0.52);
+            let mut marks = Marks::new(Parts::WHOLE);
+            push_car(
+                &mut mesh,
+                (size, -0.52, 0.52),
+                [0.5, 0.1, 0.1, 1.0],
+                &mut marks,
+            );
             assert_eq!(mesh.validate(), Ok(()));
             let most = |axis: usize| {
                 mesh.positions

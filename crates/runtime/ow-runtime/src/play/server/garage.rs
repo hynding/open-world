@@ -2,6 +2,7 @@
 //! fitting better parts.
 
 use super::craft::{Craft, CraftUnit, DISMOUNT_SPEED_M_S};
+use super::parts::in_words;
 use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, is_within, opaque};
 use crate::ServerContext;
 use ow_built::Roof;
@@ -13,7 +14,8 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarFit, MAX_OTHER_CARS, SavedCar};
 use ow_vehicles::{
-    ElectricRules, FuelRules, GroundRules, TuneRules, has_flat_tyres, with_tyres_flat,
+    Build, ElectricRules, Fixings, FuelRules, GroundRules, Parts, TuneRules, has_flat_tyres,
+    with_tyres_flat,
 };
 
 /// What a garage asks for mending a car's flat tyres, in dollars.
@@ -57,7 +59,7 @@ impl CarUnit {
 
     /// Whether there is nothing about it to mend.
     pub(super) fn is_sound(&self) -> bool {
-        self.health >= 1.0 && !has_flat_tyres(self.stages)
+        self.health >= 1.0 && !has_flat_tyres(self.stages) && self.fixings.parts() == Parts::WHOLE
     }
 
     /// What is kept of its tank and its parts.
@@ -65,6 +67,7 @@ impl CarUnit {
         CarFit {
             fuel: self.fuel as f32,
             stages: self.stages,
+            parts: self.fixings.parts(),
         }
     }
 }
@@ -139,6 +142,10 @@ impl PlayServer {
             unit.fuel = f64::from(fit.fuel).clamp(0.0, 1.0);
             unit.stages = garage.tune.held_to(fit.stages);
             unit.car.rules = garage.tune.tuned(&self.car_rules, unit.stages);
+            if fit.parts != unit.fixings.parts() {
+                unit.fixings = Fixings::new(Build::Car, unit.net_id.0, fit.parts);
+                unit.car.parts = unit.fixings.parts();
+            }
         }
     }
 
@@ -250,8 +257,8 @@ impl PlayServer {
         rules.price_cents(unit.tank_l(rules).unwrap_or(0.0) * (1.0 - unit.fuel))
     }
 
-    /// Acts on a line chosen with no panel open: 3 fills up what a player
-    /// sits on, if it stands still at a pump and they can pay.
+    /// Acts on a line chosen with no panel open, once what a player sits on stands still and
+    /// if they can pay: 2 mends it, and 3 fills it up at a pump.
     pub(super) fn choose_aboard(
         &mut self,
         peer: PeerId,
@@ -263,6 +270,10 @@ impl PlayServer {
             return;
         };
         let stands = unit.craft.velocity().length() <= DISMOUNT_SPEED_M_S;
+        if line == 1 && stands {
+            self.mend_craft(peer, index, context);
+            return;
+        }
         if line != 2 || !stands || !self.can_fill_craft_up(unit) {
             return;
         }
@@ -467,7 +478,8 @@ impl PlayServer {
             0.0
         };
         let body = self.damage.rules.repair_dollars_per_tonne * tonnes * (1.0 - unit.health);
-        ((body + tyres) * 100.0).round().max(0.0) as i64
+        let parts = unit.fixings.new_parts_dollars(&self.gear.parts);
+        ((body + tyres + parts) * 100.0).round().max(0.0) as i64
     }
 
     /// Acts on a choice made at a car: 1 gets in, 2 has it mended
@@ -541,6 +553,10 @@ impl PlayServer {
             )
         } else {
             format!("2 Mend it: {}", ow_inventory::money_text(price))
+        };
+        let state = match in_words(Build::Car, unit.fixings.parts()) {
+            Some(words) => format!("{state}. {words}"),
+            None => state,
         };
         let mut lines = vec![
             format!("{state}. You have {money}."),

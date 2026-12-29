@@ -17,6 +17,7 @@ pub(super) use by_shot::{Glass, PaneKey};
 use super::PlayServer;
 use super::bench::{Bench, by_bench};
 use super::ladders::Stem;
+use super::parts::Shed;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
     BarrierKind, BuiltTile, Fitting, FittingKind, GeoPoint, POST_RADIUS_M, Panel, Pile,
@@ -821,6 +822,28 @@ impl Damage {
         velocity: Vec3,
         spin: Vec3,
     ) {
+        let (drawn, size, color) = look;
+        let look = Appearance::Primitive {
+            shape: drawn,
+            size,
+            color,
+        };
+        let made_of = (material, density_kg_m3);
+        self.throw_look(context, transform, shape, look, made_of, velocity, spin);
+    }
+
+    /// The same for a piece that looks like anything else.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn throw_look(
+        &mut self,
+        context: &mut ServerContext<'_>,
+        transform: Transform,
+        shape: Shape,
+        look: Appearance,
+        (material, density_kg_m3): (Material, f32),
+        velocity: Vec3,
+        spin: Vec3,
+    ) {
         let physics = context.ports.physics.as_mut();
         let mut desc = BodyDesc::new(BodyKind::Dynamic, transform);
         desc.linear_velocity = velocity;
@@ -838,12 +861,7 @@ impl Damage {
                 }
             }
         });
-        let (shape, size, color) = look;
-        let (entity, _) = spawn_replicated(
-            context.world,
-            transform,
-            Appearance::Primitive { shape, size, color },
-        );
+        let (entity, _) = spawn_replicated(context.world, transform, look);
         self.pieces.push_back(PieceUnit {
             body,
             material,
@@ -1142,6 +1160,9 @@ impl Damage {
     }
 }
 
+/// The share of the speed a crash takes off a car that what comes off it keeps.
+const GOES_ON: f32 = 0.7;
+
 /// Adds a blow that took `share` of a car's strength to those on its front, back, left
 /// and right, when what it struck lies `towards`, in the car's own axes.
 pub(super) fn struck(blows: &mut [f64; 4], towards: Vec3, share: f64) {
@@ -1160,6 +1181,7 @@ impl PlayServer {
     /// breaks a pile goes on through, slower.
     pub(super) fn ram_piles(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let mut against = BTreeSet::new();
+        let mut shed = Vec::new();
         for index in 0..self.crafts.len() {
             let Some(unit) = self.crafts.get(index) else {
                 continue;
@@ -1211,6 +1233,18 @@ impl PlayServer {
                 let keeps = (1.0 - spent_j / energy_j.max(1e-6)).max(0.0).sqrt();
                 if let Some(unit) = self.crafts.get_mut(index) {
                     unit.craft.slow_hull(keeps);
+                    let lost_m_s = speed_m_s * (1.0 - keeps);
+                    let share = ow_destruction::crash(lost_m_s, dt, &self.damage.rules).0;
+                    let mut parts = Vec::new();
+                    unit.wear
+                        .crashed(-Vec3::Z, share, &self.gear.parts, &mut parts);
+                    if !parts.is_empty() {
+                        shed.push(Shed {
+                            entity: unit.entity,
+                            parts,
+                            velocity: frame.direction_to_world(velocity * keeps).as_vec3(),
+                        });
+                    }
                 }
                 let physics = context.ports.physics.as_mut();
                 if let Some(trunk) = self.damage.drop_trunk(key, physics) {
@@ -1230,6 +1264,7 @@ impl PlayServer {
                 ),
             );
         }
+        self.throw_parts(shed, context);
         self.damage.rammed = against;
     }
 
@@ -1258,12 +1293,7 @@ impl PlayServer {
             health: (player.character.health / self.character_rules.health.max(1.0)).clamp(0.0, 1.0)
                 as f32,
             money_cents: player.inventory.money_cents,
-            belongings: player
-                .inventory
-                .stacks()
-                .iter()
-                .map(|stack| (stack.item.clone(), stack.count))
-                .collect(),
+            belongings: player.inventory.everything(),
             in_use: player.inventory.in_use().map(str::to_owned).collect(),
             errand: player
                 .errand
@@ -1505,6 +1535,7 @@ impl PlayServer {
         self.strike_landmarks(&moving, &mut crashes, &mut from, context);
         self.step_walls(dt, &moving, context);
 
+        let mut shed: Vec<Shed> = Vec::new();
         for (index, lost_m_s, from_m_s) in crashes {
             let (share, harm) = ow_destruction::crash(lost_m_s, dt, &self.damage.rules);
             let Some(unit) = self.cars.get_mut(index) else {
@@ -1523,6 +1554,19 @@ impl PlayServer {
             unit.mending = false;
             let from = from.get(index).copied().unwrap_or(Vec3::ZERO);
             struck(&mut unit.blows, from, share);
+            let parts = unit.fixings.struck(from, share, &self.gear.parts);
+            if !parts.is_empty()
+                && let Ok(state) = context.ports.physics.body_state(unit.body)
+            {
+                // What comes off goes on as the car went before.
+                let ahead = from.normalize_or(Vec3::ZERO) * lost_m_s as f32;
+                shed.push(Shed {
+                    entity: unit.entity,
+                    parts,
+                    velocity: state.linear_velocity
+                        + state.transform.rotation.rotate(ahead) * GOES_ON,
+                });
+            }
             if let Some(player) = unit.driver.and_then(|peer| self.players.get_mut(&peer)) {
                 player.character.health = (player.character.health - harm).max(0.0);
             }
@@ -1539,6 +1583,22 @@ impl PlayServer {
                 );
             }
         }
+        // What hangs loose is dragged along until it comes off.
+        for unit in self.cars.iter_mut().filter(|unit| !unit.gone) {
+            let gone_m = f64::from(unit.car.speed_m_s.abs()) * dt;
+            let parts = unit.fixings.dragged(gone_m, &self.gear.parts);
+            if !parts.is_empty()
+                && let Ok(state) = context.ports.physics.body_state(unit.body)
+            {
+                shed.push(Shed {
+                    entity: unit.entity,
+                    parts,
+                    velocity: state.linear_velocity,
+                });
+            }
+            unit.car.parts = unit.fixings.parts();
+        }
+        self.throw_parts(shed, context);
         // A car being mended gets its strength back while nobody drives it.
         let mend_s = self.damage.rules.repair_seconds.max(1e-3);
         let mut tyres = Vec::new();
@@ -1547,6 +1607,7 @@ impl PlayServer {
                 unit.health = (unit.health + dt / mend_s).min(1.0);
                 if unit.health >= 1.0 {
                     unit.mending = false;
+                    unit.fixings.mend();
                     tyres.push(index);
                     context.ports.telemetry.log(
                         Severity::Info,
@@ -1565,7 +1626,8 @@ impl PlayServer {
             if unit.health >= 1.0 {
                 unit.blows = [0.0; 4];
             }
-            let now = Dents::of(1.0 - unit.health, unit.blows);
+            let parts = unit.fixings.parts();
+            let now = Dents::of(1.0 - unit.health, unit.blows).with_parts(parts);
             if let Some(Appearance::Figure { dents, .. }) =
                 context.world.get::<Appearance>(unit.entity)
                 && *dents != now

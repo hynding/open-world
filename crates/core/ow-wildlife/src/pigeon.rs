@@ -47,8 +47,10 @@ const BEAT_RAD: f64 = 0.95;
 pub enum PigeonWings {
     /// Folded: it is on the ground.
     Folded,
-    /// Spread, and so far up from level, in radians.
+    /// Spread, and so far up from level, in radians: it flies.
     Spread(f64),
+    /// Held out while it stands, so far up from level, in radians.
+    Held(f64),
 }
 
 /// How a pigeon is at a moment.

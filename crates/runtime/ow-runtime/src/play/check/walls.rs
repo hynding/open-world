@@ -82,6 +82,7 @@ fn check_hulls(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<(f32, f64)
         Session::start(physics(), coast, |config| {
             if !harm {
                 let _ = config.rules.set("character.fall_damage_per_m_s", 0.0);
+                let _ = config.rules.set("parts.enabled", 0.0);
             }
         })
     };
@@ -100,7 +101,8 @@ fn check_hulls(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<(f32, f64)
     )?;
     // Back a little, round, and along it: the hull slides and keeps out. The
     // first blow leaves the driver a hair's breadth from falling out at the
-    // next, so this is another try, with someone it does not hurt.
+    // next, and the boat with its motor hanging loose, which `check_parts` is about. So this
+    // is another try, with a driver and a boat that it does not hurt.
     let mut session = at_sea(false)?;
     drive_at_the_mole(&mut session, BOAT_NORTH_M, PlayerActivity::Boating)?;
     nearest_to_the_mole(&mut session, 14.0)?;

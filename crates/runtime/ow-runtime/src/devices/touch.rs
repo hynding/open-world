@@ -217,6 +217,9 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         ]
     };
     // At the end, so that no other button moves.
+    if moment.friends && !moment.picturing && !moment.watching {
+        labels.push(("Friends", Key::Y));
+    }
     if moment.making {
         labels.push(("Make", Key::U));
     } else if moment.races {
