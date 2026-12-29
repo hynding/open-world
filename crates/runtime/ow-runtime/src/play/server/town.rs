@@ -82,6 +82,7 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 use riders::{AtStop, Rider};
 use std::collections::{BTreeMap, BTreeSet};
+pub(super) use treats::{ICE_CREAM_M, ice_cream_color};
 pub(super) use trucks::CLEAR_OF_CARS_M;
 use trucks::FoodTruck;
 use yard_sales::YardSale;
@@ -2121,6 +2122,8 @@ impl PlayServer {
                     (player.character.stamina_s + stamina_s).min(rules.stamina_s);
                 // What does someone good eases what hurts as well.
                 player.fighter.injuries.treat(health);
+                let lasts_s = self.town.street.ice_cream_lasts_s;
+                self.equipment.eats(peer, &id, lasts_s);
                 format!("{name}: gone, and you feel better for it.")
             }
             Ok(Effect::Fuel { share }) => {
