@@ -552,6 +552,8 @@ pub(super) struct Town {
     since_populated: u64,
     /// The tiles whose shops and roads are out.
     settled: BTreeSet<TileId>,
+    /// The buildings whose shops and doors are shut because they lie in a heap.
+    fallen: BTreeSet<(TileId, u32)>,
     /// Who each line asked of the dialogue adapter is for.
     asked: BTreeMap<DialogueRequestId, PeerId>,
 }
@@ -727,6 +729,7 @@ impl Town {
             stretches: BTreeMap::new(),
             since_populated: POPULATE_EVERY_TICKS,
             settled: BTreeSet::new(),
+            fallen: BTreeSet::new(),
             asked: BTreeMap::new(),
         }
     }
@@ -1104,6 +1107,31 @@ impl Town {
             let mut person = self.someone_at(with, at, heading_rad, world);
             person.music = Some(buskers::Music::Beside(chats::Beside::with(who)));
             self.people.push(person);
+        }
+    }
+
+    /// Closes the shops and forgets the houses that have come down, and opens those that have
+    /// been built again.
+    fn settle_ruins(&mut self, ground: &GroundTiles, world: &mut World, size: Vec3) {
+        self.fallen = ground.fallen().collect();
+        // Which houses have a door is looked up anew.
+        self.doors.clear();
+        for tile in ground.built_tiles() {
+            for place in &tile.places {
+                let is_it = |unit: &&mut ShopUnit| {
+                    unit.is_indoors() && unit.tile == tile.id && unit.seed == place.seed
+                };
+                let Some(unit) = self.shops.iter_mut().find(is_it) else {
+                    continue;
+                };
+                if self.fallen.contains(&(tile.id, place.building)) {
+                    for entity in unit.entities.drain(..) {
+                        world.despawn(entity);
+                    }
+                } else if unit.entities.is_empty() {
+                    Self::open_shop(unit, tile, place, world, size);
+                }
+            }
         }
     }
 
@@ -1636,6 +1664,10 @@ impl PlayServer {
             size,
             context.ports.physics.as_mut(),
         );
+        let is_as_known = self.town.fallen.iter().copied().eq(self.ground.fallen());
+        if !is_as_known || (settled && !self.town.fallen.is_empty()) {
+            self.town.settle_ruins(&self.ground, context.world, size);
+        }
         let turn = self.street_turn(context.clock.simulated_seconds());
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {

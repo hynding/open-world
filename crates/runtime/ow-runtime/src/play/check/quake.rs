@@ -8,7 +8,7 @@
 //! the ground must not move.
 
 use super::{Coast, Session, expect};
-use crate::play::{ConflictWatch, DamageWatch, QuakeWatch, Shake};
+use crate::play::{CollapseWatch, ConflictWatch, DamageWatch, QuakeWatch, Shake};
 use ow_destruction::{ObjectKind, SHOP_GLASS, shaking_seconds};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
@@ -170,8 +170,14 @@ pub fn check_quake(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<QuakeRe
         windows_saved == over.windows_broken as usize && windows_saved > 0,
         || format!("{windows_saved} broken shop windows are in the save; {over:?}"),
     )?;
-    expect(sections_saved == over.sections_lost as usize, || {
-        format!("{sections_saved} sections are in the save; {over:?}")
+    // What the wall beside a hole could not bear is gone as well.
+    let ruins: CollapseWatch = server.world().resource().copied().unwrap_or_default();
+    expect(
+        sections_saved == (over.sections_lost + ruins.gave_way) as usize,
+        || format!("{sections_saved} sections are in the save; {over:?}, {ruins:?}"),
+    )?;
+    expect(ruins.fallen >= over.buildings_to_fall, || {
+        format!("buildings that were to fall did not: {over:?}, {ruins:?}")
     })?;
     let up = session.until("getting up", 15.0, |m| m.activity == PlayerActivity::OnFoot)?;
     expect(up.health > 0.99, || {

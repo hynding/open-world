@@ -10,11 +10,12 @@
 
 use crate::entrance::add_block;
 use crate::mesh::{
-    BuiltMesh, FLOOR, INSIDE_WALL, Site, WALL_SECTIONS, breaches_of, linear, local_corners,
-    tone_of, variation,
+    BuiltMesh, FLOOR, INSIDE_WALL, Site, WALL_SECTIONS, breach_of, breaches_of, linear,
+    local_corners, tone_of, variation,
 };
 use crate::paint::Plan;
-use crate::tile::{Building, BuiltTile, Roof};
+use crate::tile::{Building, BuiltTile, GeoPoint, Roof};
+use ow_geo::Geodetic;
 use ow_math::polygon::{holds_point, signed_area_m2};
 use ow_math::{DVec3, SeededRng, Vec3, hypot};
 
@@ -33,6 +34,8 @@ const TOO_THIN_M: f64 = 3.0;
 /// the walls it reaches there and before them, for eaves and balconies.
 const TO_CORNER_M: f64 = 1.2;
 const PAST_WALL_M: f64 = 0.9;
+/// A hole nearer than this to the wall of a bay is one of that wall, in metres.
+const BY_WALL_M: f64 = 0.5;
 /// Buildings up to this high lose their roof over a bay; the frame of a higher one holds up
 /// what is over so many metres, which are three storeys.
 const OPEN_ABOVE_UP_TO_M: f64 = 14.0;
@@ -279,7 +282,7 @@ fn split(face: &[Corner], side: &Side) -> (Vec<Corner>, Vec<Corner>) {
 fn cut_out(mesh: &mut BuiltMesh, from_index: usize, sides: &[Side]) {
     mesh.bare_from_here();
     let old = mesh.indices.split_off(from_index.min(mesh.indices.len()));
-    for triangle in old.chunks_exact(3) {
+    for triangle in old.as_chunks::<3>().0 {
         let corner = |index: &u32| {
             let index = *index as usize;
             Some(Corner {
@@ -365,10 +368,11 @@ impl Over {
             Some((at.dot(east), at.dot(north), at.dot(up)))
         };
         let triangles = mesh.indices.get(from_index..).unwrap_or_default();
-        let corners = triangles.chunks_exact(3).filter_map(|triangle| {
-            let [a, b, c] = triangle else { return None };
-            Some([place(a)?, place(b)?, place(c)?])
-        });
+        let corners = triangles
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter_map(|[a, b, c]| Some([place(a)?, place(b)?, place(c)?]));
         Self(corners.collect())
     }
 
@@ -382,7 +386,7 @@ impl Over {
             let of_b = ((east - a.0) * (c.1 - a.1) - (c.0 - a.0) * (north - a.1)) / area;
             let of_c = ((b.0 - a.0) * (north - a.1) - (east - a.0) * (b.1 - a.1)) / area;
             let is_in = of_b >= -1e-6 && of_c >= -1e-6 && of_b + of_c <= 1.0 + 1e-6;
-            is_in.then(|| a.2 + (b.2 - a.2) * of_b + (c.2 - a.2) * of_c)
+            is_in.then_some(a.2 + (b.2 - a.2) * of_b + (c.2 - a.2) * of_c)
         };
         self.0.iter().filter_map(over).max_by(f64::total_cmp)
     }
@@ -577,6 +581,79 @@ fn ground_at_m(building: &Building, stored: &[Plan], at: Plan) -> f64 {
         weights += weight;
     }
     if weights > 0.0 { sum / weights } else { 0.0 }
+}
+
+/// Which of the lost sections of a building's walls, one bit each, have brought down what was
+/// over them: those of a wide gap. The rubble of a single hole still blocks it.
+pub fn sections_in_bays(building: &Building, lost_walls: u64) -> u64 {
+    let Some(first) = building.footprint.first().copied() else {
+        return 0;
+    };
+    let site = Site::at(first, f64::from(building.base_m));
+    let bays = bays_of(building, &site, lost_walls);
+    if bays.is_empty() {
+        return 0;
+    }
+    let is_in_one = |section: &u32| {
+        let Some(hole) = breach_of(building, *section) else {
+            return false;
+        };
+        let (east, north, _) = site.local(hole.point, 0.0);
+        bays.iter().any(|bay| {
+            let to = (east - bay.from.0, north - bay.from.1);
+            let along_m = to.0 * bay.along.0 + to.1 * bay.along.1;
+            let in_m = to.0 * bay.inward.0 + to.1 * bay.inward.1;
+            in_m.abs() < BY_WALL_M && (bay.start_m..=bay.end_m).contains(&along_m)
+        })
+    };
+    (0..WALL_SECTIONS)
+        .filter(|section| lost_walls & 1 << section != 0)
+        .filter(is_in_one)
+        .fold(0, |all, section| all | 1 << section)
+}
+
+/// Where whoever is at a place by a building or in it is clear of its walls by so many metres:
+/// straight out from the nearest of them. `None` when they are already, or it has no walls.
+pub fn clear_of(building: &Building, at: GeoPoint, by_m: f64) -> Option<GeoPoint> {
+    let site = Site::at(building.footprint.first().copied()?, 0.0);
+    let corners = ring_of(building, &site);
+    if corners.len() < 3 {
+        return None;
+    }
+    let (east, north, _) = site.local(at, 0.0);
+    let place = (east, north);
+    if !holds_point(&corners, place) && from_outline_m(&corners, place) >= by_m {
+        return None;
+    }
+    let walls = corners.iter().zip(corners.iter().cycle().skip(1));
+    let (_, (east, north)) = walls
+        .filter_map(|(a, b)| {
+            let side = (b.0 - a.0, b.1 - a.1);
+            let long_m = hypot(side.0, side.1);
+            if long_m < 1e-6 {
+                return None;
+            }
+            let along = (side.0 / long_m, side.1 / long_m);
+            let on_m = (place.0 - a.0) * along.0 + (place.1 - a.1) * along.1;
+            let on_m = on_m.clamp(0.0, long_m);
+            let foot = (a.0 + along.0 * on_m, a.1 + along.1 * on_m);
+            let to = (foot.0 + along.1 * by_m, foot.1 - along.0 * by_m);
+            Some((hypot(place.0 - foot.0, place.1 - foot.1), to))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let to = Geodetic::from_ecef(site.world(east, north, 0.0));
+    Some(GeoPoint::new(
+        to.longitude_rad.to_degrees(),
+        to.latitude_rad.to_degrees(),
+    ))
+}
+
+/// The floor that the walls of a building stand round, in square metres.
+pub fn footprint_m2(building: &Building) -> f64 {
+    let first = building.footprint.first().copied();
+    first.map_or(0.0, |first| {
+        signed_area_m2(&local_corners(building, &Site::at(first, 0.0))).abs()
+    })
 }
 
 /// What the rubble of a building is strewn by: the same for everybody.
@@ -845,7 +922,13 @@ fn drop_over(mesh: &mut BuiltMesh, from_index: usize, building: &Building, site:
     });
     let kept: Vec<bool> = kept.collect();
     let old = mesh.indices.split_off(from_index);
-    for (triangle, _) in old.chunks_exact(3).zip(kept).filter(|(_, kept)| *kept) {
+    for (triangle, _) in old
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(kept)
+        .filter(|(_, kept)| *kept)
+    {
         mesh.indices.extend_from_slice(triangle);
     }
 }
@@ -854,7 +937,7 @@ fn drop_over(mesh: &mut BuiltMesh, from_index: usize, building: &Building, site:
 mod tests {
     use super::*;
     use crate::mesh::{buildings_look_as, buildings_solid, wall_section_near};
-    use crate::tile::{GeoPoint, Purpose};
+    use crate::tile::Purpose;
     use ow_geo::TileId;
 
     const EAST: f64 = 1.0 / 92_300.0;
@@ -997,5 +1080,41 @@ mod tests {
         assert_eq!(mesh.triangle_count(), 6);
         clear_ruins(&mut mesh, from_index, &tile, &|_| 1 << FALLEN);
         assert_eq!(mesh.triangle_count(), 4);
+    }
+
+    #[test]
+    fn whoever_is_in_a_building_or_by_it_is_led_straight_out() {
+        let tile = block(20.0, 10.0, 6.0, Roof::Flat);
+        let building = &tile.buildings[0];
+        let site = site(&tile);
+        let first = building.footprint[0];
+        let place = |east: f64, north: f64| {
+            GeoPoint::new(
+                first.longitude_deg + east * EAST,
+                first.latitude_deg + north * NORTH,
+            )
+        };
+        let to = |east: f64, north: f64| {
+            clear_of(building, place(east, north), 2.0).map(|at| {
+                let (east, north, _) = site.local(at, 20.0);
+                ((east * 10.0).round() / 10.0, (north * 10.0).round() / 10.0)
+            })
+        };
+        assert_eq!(to(8.0, 1.0), Some((8.0, -2.0)));
+        assert_eq!(to(21.0, 5.0), Some((22.0, 5.0)));
+        assert_eq!(to(8.0, -3.0), None);
+        assert!((footprint_m2(building) - 200.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn only_the_sections_of_a_wide_gap_have_brought_down_what_was_over_them() {
+        let tile = block(30.0, 14.0, 6.0, Roof::Flat);
+        let gap = south(&tile, 8.0, 16.0);
+        let alone = 1 << 20;
+        assert!(gap.count_ones() >= 2 && gap & alone == 0);
+        let building = &tile.buildings[0];
+        assert_eq!(sections_in_bays(building, gap | alone), gap);
+        assert_eq!(sections_in_bays(building, alone), 0);
+        assert_eq!(sections_in_bays(building, gap | 1 << FALLEN), 0);
     }
 }

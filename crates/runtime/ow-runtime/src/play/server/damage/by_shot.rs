@@ -5,7 +5,7 @@ use super::{Damage, StandingKey, Top};
 use crate::ServerContext;
 use crate::play::ground::{Open, Opened};
 use crate::play::server::PlayServer;
-use ow_built::{ShopWindow, WindowPane, window_panes};
+use ow_built::{ShopWindow, WindowPane, sections_in_bays, window_panes};
 use ow_destruction::{
     Condition, LAMP_GLASS, Material, ObjectKey, ObjectKind, SHOP_GLASS, damage_from,
     impact_energy_j,
@@ -269,10 +269,14 @@ impl PlayServer {
             Glass::Shop(section) => {
                 let key = ObjectKey::new(ObjectKind::Building, pane.building);
                 let condition = self.damage.book.condition(pane.tile, key);
-                !condition.wall_is_lost(section)
+                !condition.wall_is_lost(section) && !condition.is_destroyed()
             }
-            Glass::Pane(number) => ObjectKey::window(pane.building, number)
-                .is_some_and(|key| self.damage.book.condition(pane.tile, key).is_as_built()),
+            Glass::Pane(number) => {
+                let of = ObjectKey::new(ObjectKind::Building, pane.building);
+                let is_whole = ObjectKey::window(pane.building, number)
+                    .is_some_and(|key| self.damage.book.condition(pane.tile, key).is_as_built());
+                is_whole && !self.damage.book.condition(pane.tile, of).is_destroyed()
+            }
         }
     }
 
@@ -375,7 +379,7 @@ impl PlayServer {
     }
 
     /// Has the walls of buildings let things through where their windows are
-    /// broken, as the damage book has them.
+    /// broken or they have come down, as the damage book has them.
     pub(in crate::play::server) fn let_through_broken_windows(&mut self) {
         let mut broken: BTreeMap<TileId, Open> = BTreeMap::new();
         for tile in self.ground.built_tiles() {
@@ -384,19 +388,27 @@ impl PlayServer {
             };
             let mut open: BTreeMap<u32, Opened> = BTreeMap::new();
             for (key, condition) in damage.iter() {
-                let (building, glass, pane) = match key.as_window() {
+                let (building, gone, pane) = match key.as_window() {
                     Some((building, number)) => (building, 0, Some(number)),
                     None if key.kind == ObjectKind::Building => {
-                        (key.index, condition.lost_walls & GLASS_BITS, None)
+                        let record = condition.record();
+                        let gone = if ow_built::is_fallen(record) {
+                            1 << ow_built::FALLEN
+                        } else {
+                            let of = tile.buildings.get(key.index as usize);
+                            let bays = of.map_or(0, |of| sections_in_bays(of, record));
+                            record & GLASS_BITS | bays
+                        };
+                        (key.index, gone, None)
                     }
                     None => continue,
                 };
-                if glass == 0 && pane.is_none() {
+                if gone == 0 && pane.is_none() {
                     continue;
                 }
                 let opened = open.entry(building).or_default();
                 opened.building = building;
-                opened.record |= glass;
+                opened.record |= gone;
                 opened.panes.extend(pane);
             }
             if !open.is_empty() {
