@@ -12,6 +12,7 @@ use crate::covering::{CELLS_HIGH, Covering};
 use crate::tile::Purpose;
 use ow_math::SeededRng;
 use std::f64::consts::TAU;
+use std::sync::OnceLock;
 
 /// How many bays the picture of one kind of front is wide and how many
 /// storeys high.
@@ -160,6 +161,9 @@ pub(crate) fn is_shed(purpose: Purpose, over_ground_m: f64, area_m2: f64) -> boo
     is_home && over_ground_m < SHED.0 && area_m2 < SHED.1
 }
 
+/// From one pixel to another.
+type Px = (u32, u32);
+
 /// What kind of front a building has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Front {
@@ -221,6 +225,18 @@ impl Front {
             Self::Glass => glass(window, at),
             Self::Brick => brick(window, at),
             Self::Stucco | Self::Own => stucco(window, at),
+        }
+    }
+
+    /// Where the glass is in a bay of its picture, in pixels: from where to where across, and
+    /// from where to where down.
+    fn glass_px(self) -> &'static [(Px, Px)] {
+        match self {
+            Self::Stucco => &[(PANE_ACROSS_PX, PANE_DOWN_PX)],
+            Self::Boards => &[((40, 88), (36, 88))],
+            Self::Glass => &[((4, 62), (14, 102)), ((66, 124), (14, 102))],
+            Self::Brick => &[((34, 94), (24, 100))],
+            Self::Own => &[],
         }
     }
 
@@ -294,10 +310,9 @@ struct Spot {
     patch: f64,
 }
 
-/// Draws the pictures of walls.
-pub fn facade_pictures() -> FacadePictures {
-    let mut rng = SeededRng::new(FACADE_SEED);
-    let mut windows: Vec<Window> = (0..ALL_CELLS * ALL_CELLS)
+/// The windows of the picture as they are first drawn, row by row from the top.
+fn drawn_windows(rng: &mut SeededRng) -> Vec<Window> {
+    (0..ALL_CELLS * ALL_CELLS)
         .map(|_| Window {
             is_blank: rng.range(0.0, 1.0) < BLANKS,
             blind: if rng.range(0.0, 1.0) < BLINDS {
@@ -316,7 +331,31 @@ pub fn facade_pictures() -> FacadePictures {
             is_shut: false,
             is_first: false,
         })
-        .collect();
+        .collect()
+}
+
+/// Whether the front of boards has no window in a bay of a storey, both counted from the corner
+/// of its picture.
+fn is_blank(bay: usize, storey: usize) -> bool {
+    static BLANK: OnceLock<Vec<bool>> = OnceLock::new();
+    let blank = BLANK.get_or_init(|| {
+        drawn_windows(&mut SeededRng::new(FACADE_SEED))
+            .iter()
+            .map(|window| window.is_blank)
+            .collect()
+    });
+    let corner = Front::Boards.corner();
+    let (across, down) = (bay + corner.0 as usize, storey + corner.1 as usize);
+    blank
+        .get(down * ALL_CELLS as usize + across)
+        .copied()
+        .unwrap_or(true)
+}
+
+/// Draws the pictures of walls.
+pub fn facade_pictures() -> FacadePictures {
+    let mut rng = SeededRng::new(FACADE_SEED);
+    let mut windows = drawn_windows(&mut rng);
     for window in &mut windows {
         window.own = rng.range(0.0, 1.0);
         if window.blind == 0.0 && rng.range(0.0, 1.0) < CURTAINS {
@@ -704,6 +743,28 @@ fn stucco(window: &Window, at: &Spot) -> Dot {
     paint(255, at.grain + at.patch - darker)
 }
 
+/// How many storeys there are in a metre of a wall whose storeys are counted from one height to
+/// another, both in metres.
+fn storeys_per_m(floor_m: f64, height_m: f64) -> f64 {
+    let over_m = height_m - floor_m;
+    (over_m / STOREY_M).round().max(1.0) / over_m
+}
+
+/// The heights at which one storey of a building ends and the next begins, from below, in metres
+/// above the foot of its walls. The storeys are counted from `floor_m` and its walls are
+/// `height_m` high.
+pub(crate) fn storey_floors_m(floor_m: f64, height_m: f64) -> Vec<f64> {
+    if height_m.is_nan() || height_m < LOWEST_M {
+        return Vec::new();
+    }
+    let floor_m = floor_m.min(height_m - LOWEST_M).max(0.0);
+    let storey_m = 1.0 / storeys_per_m(floor_m, height_m);
+    let count = ((height_m - floor_m) / storey_m).round() as u32;
+    (1..count)
+        .map(|storey| floor_m + f64::from(storey) * storey_m)
+        .collect()
+}
+
 /// How the picture lies on one wall.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct WallWindows {
@@ -740,8 +801,7 @@ impl WallWindows {
         }
         let bays = (length_m / BAY_M).round().max(1.0);
         let floor_m = floor_m.min(height_m - LOWEST_M).max(0.0);
-        let over_m = height_m - floor_m;
-        let down_per_m = (over_m / STOREY_M).round().max(1.0) / over_m;
+        let down_per_m = storeys_per_m(floor_m, height_m);
         let storeys = (height_m * down_per_m - SEAM_CELLS).ceil();
         let cells = f64::from(FACADE_CELLS);
         // The wall begins where it is cut the fewest times: anywhere that
@@ -843,6 +903,34 @@ impl WallWindows {
             }
         }
         pieces
+    }
+
+    /// Where the glass of each window is on a wall so many metres long, bay by bay from its left
+    /// end and storey by storey from its top.
+    pub(crate) fn panes(&self, length_m: f64) -> Vec<Piece> {
+        let last = self.cell(length_m, 0.0);
+        let cell = f64::from(CELL_PX);
+        let turned = |cell: f64| cell.rem_euclid(f64::from(FACADE_CELLS)) as usize;
+        let mut panes = Vec::new();
+        for storey in whole_cells(self.from.1, last.1) {
+            for bay in whole_cells(self.from.0, last.0) {
+                let is_blank = self.front == Front::Boards && is_blank(turned(bay), turned(storey));
+                if is_blank || self.is_in_ground(bay, storey) {
+                    continue;
+                }
+                for ((left, right), (top, foot)) in self.front.glass_px() {
+                    let along = |px: u32| (bay + f64::from(px) / cell - self.from.0) / self.per_m.0;
+                    let up = |px: u32| {
+                        self.height_m - (storey + f64::from(px) / cell - self.from.1) / self.per_m.1
+                    };
+                    // The lowest storey may be cut off by the foot of the wall.
+                    if up(*foot) > 0.0 {
+                        panes.push((along(*left), along(*right), up(*foot), up(*top)));
+                    }
+                }
+            }
+        }
+        panes
     }
 
     /// Adds a piece from one place in the picture to another, in cells, without windows and of

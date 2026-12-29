@@ -77,6 +77,7 @@ mod home;
 mod horse;
 mod hydrant;
 mod ice_cream;
+mod indoors;
 mod jet_ski;
 mod junctions;
 mod kerb;
@@ -208,6 +209,7 @@ pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
+pub use indoors::{IndoorsReport, check_indoors};
 pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
@@ -704,6 +706,28 @@ impl Coast {
         let mut coast = Self::new()?;
         coast.town = true;
         Ok(coast)
+    }
+
+    /// The coast with a town on it whose house, `height_m` metres high, stands with its back in a
+    /// hillside: the ground climbs `steep` metres a metre from its front wall on.
+    fn with_hillside(height_m: f32, steep: f64) -> Result<Self, String> {
+        let front_m = HOUSE_NORTH_M - HOUSE_HALF_DEPTH_M;
+        let mut coast = Self::shaped(RINGS, |east_m, north_m| {
+            let aside_m = (east_m - HOUSE_EAST_M).abs() - HOUSE_HALF_WIDTH_M;
+            let climbs_m = (north_m - front_m).clamp(0.0, 2.0 * HOUSE_HALF_DEPTH_M) * steep;
+            coast_height_m(north_m) + climbs_m * (1.0 - aside_m.clamp(0.0, 8.0) / 8.0)
+        })?;
+        coast.town = true;
+        coast.house_height_m = height_m;
+        Ok(coast)
+    }
+
+    /// The tile of the house as it is read, with all that is built on it: the house is its first
+    /// building.
+    fn house_tile(&self) -> Result<BuiltTile, String> {
+        let at = self.place(HOUSE_EAST_M, HOUSE_NORTH_M);
+        let id = TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad);
+        BuiltTile::decode(&self.built_on(id).encode()).map_err(|error| error.to_string())
     }
 
     /// The made-up house: four walls and a flat roof on the high ground.
@@ -1242,243 +1266,239 @@ impl Coast {
         trees
     }
 
+    /// What is built on a tile.
+    fn built_on(&self, id: TileId) -> BuiltTile {
+        let house_at = self.place(HOUSE_EAST_M, HOUSE_NORTH_M);
+        let house_tile = TileId::containing(LEVEL, house_at.latitude_rad, house_at.longitude_rad);
+        let mut things = BuiltTile::empty(id);
+        if id == house_tile {
+            things.buildings.push(self.house());
+        }
+        if let Some((east_m, north_m)) = self.palm_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.trees.push(Tree {
+                    height_m: PALM_M,
+                    kind: TreeKind::Palm,
+                    ..self.grove_tree(east_m, north_m)
+                });
+            }
+        }
+        if let Some(north_m) = self.deck_north_m {
+            let at = self.place(0.0, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.buildings.push(self.wide_deck(north_m));
+            }
+        }
+        if let Some(north_m) = self.stair_north_m {
+            let at = self.place(0.0, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.buildings.extend(self.station_stair(north_m));
+            }
+        }
+        if let Some(north_m) = self.hangar_north_m {
+            let at = self.place(HANGAR_EAST_M, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.buildings.push(self.block(HANGAR_EAST_M, north_m));
+            }
+        }
+        if let Some(north_m) = self.mole_north_m {
+            let at = self.place(0.0, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.buildings.push(Building {
+                    height_m: MOLE_HEIGHT_M,
+                    ..self.block(0.0, north_m)
+                });
+            }
+        }
+        if let Some(north_m) = self.tower_north_m {
+            let at = self.place(0.0, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.buildings.push(self.tower(north_m));
+                let street = (0.0, north_m - TOWER_HALF_M - STREET_BEFORE_TOWER_M);
+                things
+                    .roads
+                    .push(self.street_like(street, 6.0, RoadKind::Residential));
+            }
+        }
+        if let Some(north_m) = self.cabin_north_m {
+            let at = self.place(SAPLINGS_EAST_M, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.buildings.push(self.cabin(north_m));
+            }
+        }
+        if let Some((north_m, height_m, gap_m)) = self.saplings {
+            things
+                .trees
+                .extend(
+                    self.saplings(north_m, height_m, gap_m)
+                        .into_iter()
+                        .filter(|tree| {
+                            id.bounds().contains(
+                                tree.point.latitude_deg.to_radians(),
+                                tree.point.longitude_deg.to_radians(),
+                            )
+                        }),
+                );
+        }
+        if let Some(north_m) = self.grove_north_m {
+            things
+                .trees
+                .extend(self.grove(north_m).into_iter().filter(|tree| {
+                    id.bounds().contains(
+                        tree.point.latitude_deg.to_radians(),
+                        tree.point.longitude_deg.to_radians(),
+                    )
+                }));
+        }
+        if self.furnished_road {
+            let at = self.place(FURNISHED_ROAD_M.0, FURNISHED_ROAD_M.1);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.roads.push(self.furnished_road());
+            }
+        }
+        if let Some(north_m) = self.pole_north_m {
+            let at = self.place(SAPLINGS_EAST_M, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.poles.push(Pole {
+                    kind: PoleKind::Timber,
+                    point: GeoPoint::new(
+                        at.longitude_rad.to_degrees(),
+                        at.latitude_rad.to_degrees(),
+                    ),
+                    base_m: coast_height_m(north_m) as f32,
+                    height_m: PoleKind::Timber.usual_height_m() as f32,
+                });
+            }
+        }
+        if let Some(north_m) = self.fence_north_m {
+            let at = self.place(SAPLINGS_EAST_M, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.barriers.extend([
+                    self.barrier(self.barrier_kinds.0, north_m),
+                    self.barrier(self.barrier_kinds.1, north_m + HEDGE_BEYOND_M),
+                ]);
+            }
+        }
+        if let Some(north_m) = self.lit_road_north_m {
+            let at = self.place(LIT_ROAD_EAST_M, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.roads.push(self.lit_road(north_m));
+            }
+        }
+        if self.crossroads
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            things.roads.extend(self.crossing_roads());
+        }
+        for (kind, at_m) in [
+            (FittingKind::Bench, self.bench_at_m),
+            (FittingKind::Fountain, self.drinks_at_m.map(|at| at.0)),
+            (FittingKind::VendingMachine, self.drinks_at_m.map(|at| at.1)),
+            (FittingKind::Hydrant, self.hydrant_at_m),
+            (FittingKind::BicycleStand, self.bicycle_stand_at_m),
+        ] {
+            let Some((east_m, north_m)) = at_m else {
+                continue;
+            };
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.standing.push(Standing {
+                    kind,
+                    point: GeoPoint::new(
+                        at.longitude_rad.to_degrees(),
+                        at.latitude_rad.to_degrees(),
+                    ),
+                    base_m: coast_height_m(north_m) as f32,
+                });
+            }
+        }
+        if self.bus_road
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            let (road, stops) = self.bus_road();
+            things.roads.push(road);
+            things.standing.extend(stops);
+        }
+        if id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad) {
+            things
+                .standing
+                .extend((1..=self.helipads).map(|number| self.helipad(number)));
+            things
+                .areas
+                .extend((self.helipads > 0).then(|| self.apron()));
+            things
+                .areas
+                .extend(self.grounds.iter().map(|laid| self.ground(*laid)));
+        }
+        if self.tram_tracks
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            let (tracks, stops) = self.tram_tracks();
+            things.roads.extend(tracks);
+            things.standing.extend(stops);
+        }
+        if self.bridge
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            things.roads.extend(self.bridged_roads());
+        }
+        if self.homes
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            things.roads.push(self.street());
+            let homes = collection::HOMES_EAST_M
+                .map(|east_m| self.block(east_m, collection::HOMES_NORTH_M));
+            things.buildings.extend(homes);
+        }
+        if let Some(north_m) = self.offices_north_m
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            things.buildings.push(Building {
+                height_m: TOWER_HIGH_M,
+                purpose: ow_built::Purpose::Office,
+                ..self.block(0.0, north_m)
+            });
+        }
+        if self.town {
+            let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);
+            if id == TileId::containing(LEVEL, shop_at.latitude_rad, shop_at.longitude_rad) {
+                let (block, place) = self.shop(things.buildings.len() as u32);
+                things.buildings.push(block);
+                things.places.push(place);
+            }
+            if id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad) {
+                things.roads.push(self.street());
+                if self.driveway {
+                    things.roads.push(self.driveway());
+                }
+            }
+        }
+        if let Some(north_m) = self.footpath_north_m
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            let mut middles = vec![(0.0, north_m)];
+            if self.tram_tracks {
+                // And one by the stop on the other track.
+                middles.push((TRAM_STOPS_EAST_M[1], TRACKS_NORTH_M.1 + FAR_PATH_M));
+            }
+            things.roads.extend(
+                middles
+                    .into_iter()
+                    .map(|at| self.street_like(at, self.footpath_width_m, RoadKind::Path)),
+            );
+        }
+        things
+    }
+
     pub(super) fn geodata(&self) -> NullGeodata {
         let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a check");
         let mut built = TilesetIndex::new("built", "base", SAMPLES, "made up for a check");
         let mut geodata = NullGeodata::new();
-        let house_at = self.place(HOUSE_EAST_M, HOUSE_NORTH_M);
-        let house_tile = TileId::containing(LEVEL, house_at.latitude_rad, house_at.longitude_rad);
         for tile in &self.tiles {
             let id = tile.id();
             index.add_range(LEVEL, id.x, id.y, id.x, id.y);
             built.add_range(LEVEL, id.x, id.y, id.x, id.y);
-            let mut things = BuiltTile::empty(id);
-            if id == house_tile {
-                things.buildings.push(self.house());
-            }
-            if let Some((east_m, north_m)) = self.palm_m {
-                let at = self.place(east_m, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.trees.push(Tree {
-                        height_m: PALM_M,
-                        kind: TreeKind::Palm,
-                        ..self.grove_tree(east_m, north_m)
-                    });
-                }
-            }
-            if let Some(north_m) = self.deck_north_m {
-                let at = self.place(0.0, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.buildings.push(self.wide_deck(north_m));
-                }
-            }
-            if let Some(north_m) = self.stair_north_m {
-                let at = self.place(0.0, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.buildings.extend(self.station_stair(north_m));
-                }
-            }
-            if let Some(north_m) = self.hangar_north_m {
-                let at = self.place(HANGAR_EAST_M, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.buildings.push(self.block(HANGAR_EAST_M, north_m));
-                }
-            }
-            if let Some(north_m) = self.mole_north_m {
-                let at = self.place(0.0, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.buildings.push(Building {
-                        height_m: MOLE_HEIGHT_M,
-                        ..self.block(0.0, north_m)
-                    });
-                }
-            }
-            if let Some(north_m) = self.tower_north_m {
-                let at = self.place(0.0, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.buildings.push(self.tower(north_m));
-                    let street = (0.0, north_m - TOWER_HALF_M - STREET_BEFORE_TOWER_M);
-                    things
-                        .roads
-                        .push(self.street_like(street, 6.0, RoadKind::Residential));
-                }
-            }
-            if let Some(north_m) = self.cabin_north_m {
-                let at = self.place(SAPLINGS_EAST_M, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.buildings.push(self.cabin(north_m));
-                }
-            }
-            if let Some((north_m, height_m, gap_m)) = self.saplings {
-                things
-                    .trees
-                    .extend(
-                        self.saplings(north_m, height_m, gap_m)
-                            .into_iter()
-                            .filter(|tree| {
-                                id.bounds().contains(
-                                    tree.point.latitude_deg.to_radians(),
-                                    tree.point.longitude_deg.to_radians(),
-                                )
-                            }),
-                    );
-            }
-            if let Some(north_m) = self.grove_north_m {
-                things
-                    .trees
-                    .extend(self.grove(north_m).into_iter().filter(|tree| {
-                        id.bounds().contains(
-                            tree.point.latitude_deg.to_radians(),
-                            tree.point.longitude_deg.to_radians(),
-                        )
-                    }));
-            }
-            if self.furnished_road {
-                let at = self.place(FURNISHED_ROAD_M.0, FURNISHED_ROAD_M.1);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.roads.push(self.furnished_road());
-                }
-            }
-            if let Some(north_m) = self.pole_north_m {
-                let at = self.place(SAPLINGS_EAST_M, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.poles.push(Pole {
-                        kind: PoleKind::Timber,
-                        point: GeoPoint::new(
-                            at.longitude_rad.to_degrees(),
-                            at.latitude_rad.to_degrees(),
-                        ),
-                        base_m: coast_height_m(north_m) as f32,
-                        height_m: PoleKind::Timber.usual_height_m() as f32,
-                    });
-                }
-            }
-            if let Some(north_m) = self.fence_north_m {
-                let at = self.place(SAPLINGS_EAST_M, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.barriers.extend([
-                        self.barrier(self.barrier_kinds.0, north_m),
-                        self.barrier(self.barrier_kinds.1, north_m + HEDGE_BEYOND_M),
-                    ]);
-                }
-            }
-            if let Some(north_m) = self.lit_road_north_m {
-                let at = self.place(LIT_ROAD_EAST_M, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.roads.push(self.lit_road(north_m));
-                }
-            }
-            if self.crossroads
-                && id
-                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
-            {
-                things.roads.extend(self.crossing_roads());
-            }
-            for (kind, at_m) in [
-                (FittingKind::Bench, self.bench_at_m),
-                (FittingKind::Fountain, self.drinks_at_m.map(|at| at.0)),
-                (FittingKind::VendingMachine, self.drinks_at_m.map(|at| at.1)),
-                (FittingKind::Hydrant, self.hydrant_at_m),
-                (FittingKind::BicycleStand, self.bicycle_stand_at_m),
-            ] {
-                let Some((east_m, north_m)) = at_m else {
-                    continue;
-                };
-                let at = self.place(east_m, north_m);
-                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                    things.standing.push(Standing {
-                        kind,
-                        point: GeoPoint::new(
-                            at.longitude_rad.to_degrees(),
-                            at.latitude_rad.to_degrees(),
-                        ),
-                        base_m: coast_height_m(north_m) as f32,
-                    });
-                }
-            }
-            if self.bus_road
-                && id
-                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
-            {
-                let (road, stops) = self.bus_road();
-                things.roads.push(road);
-                things.standing.extend(stops);
-            }
-            if id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad) {
-                things
-                    .standing
-                    .extend((1..=self.helipads).map(|number| self.helipad(number)));
-                things
-                    .areas
-                    .extend((self.helipads > 0).then(|| self.apron()));
-                things
-                    .areas
-                    .extend(self.grounds.iter().map(|laid| self.ground(*laid)));
-            }
-            if self.tram_tracks
-                && id
-                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
-            {
-                let (tracks, stops) = self.tram_tracks();
-                things.roads.extend(tracks);
-                things.standing.extend(stops);
-            }
-            if self.bridge
-                && id
-                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
-            {
-                things.roads.extend(self.bridged_roads());
-            }
-            if self.homes
-                && id
-                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
-            {
-                things.roads.push(self.street());
-                let homes = collection::HOMES_EAST_M
-                    .map(|east_m| self.block(east_m, collection::HOMES_NORTH_M));
-                things.buildings.extend(homes);
-            }
-            if let Some(north_m) = self.offices_north_m
-                && id
-                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
-            {
-                things.buildings.push(Building {
-                    height_m: TOWER_HIGH_M,
-                    purpose: ow_built::Purpose::Office,
-                    ..self.block(0.0, north_m)
-                });
-            }
-            if self.town {
-                let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);
-                if id == TileId::containing(LEVEL, shop_at.latitude_rad, shop_at.longitude_rad) {
-                    let (block, place) = self.shop(things.buildings.len() as u32);
-                    things.buildings.push(block);
-                    things.places.push(place);
-                }
-                if id
-                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
-                {
-                    things.roads.push(self.street());
-                    if self.driveway {
-                        things.roads.push(self.driveway());
-                    }
-                }
-            }
-            if let Some(north_m) = self.footpath_north_m
-                && id
-                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
-            {
-                let mut middles = vec![(0.0, north_m)];
-                if self.tram_tracks {
-                    // And one by the stop on the other track.
-                    middles.push((TRAM_STOPS_EAST_M[1], TRACKS_NORTH_M.1 + FAR_PATH_M));
-                }
-                things.roads.extend(
-                    middles
-                        .into_iter()
-                        .map(|at| self.street_like(at, self.footpath_width_m, RoadKind::Path)),
-                );
-            }
             geodata.insert_tile(
                 TileAddress {
                     layer: "built".to_owned(),
@@ -1487,7 +1507,7 @@ impl Coast {
                     x: id.x,
                     y: id.y,
                 },
-                things.encode(),
+                self.built_on(id).encode(),
             );
             geodata.insert_tile(
                 TileAddress {

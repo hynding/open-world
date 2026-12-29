@@ -6,7 +6,7 @@
 use crate::display::{Block, FRAME_OUT_M, Goods, WOOD, add_frame, add_goods, side_by_side};
 use crate::mesh::{BuiltMesh, SHOP_GLASS, WALL_THICKNESS_M, linear, local_corners};
 use crate::paint::PAINT_FROM_LEVEL;
-use crate::room::Behind;
+use crate::room::{Behind, DEEP_M};
 use crate::shopfront::{FRAME_M, Front, HEIGHT_M, each_front};
 use crate::tile::BuiltTile;
 use ow_math::SeededRng;
@@ -98,6 +98,7 @@ pub fn add_stock(
         let behind = Behind {
             door: street.middle,
             inward: (-street.out.0, -street.out.1),
+            deep_m: DEEP_M,
         };
         let mut rng = SeededRng::new(u64::from(place.seed) ^ STOCK_SEED);
         for (at, along, wide) in stands(&behind.outline(&corners), behind) {
@@ -140,6 +141,7 @@ mod tests {
     const DOOR: Behind = Behind {
         door: (6.0, 0.0),
         inward: (0.0, 1.0),
+        deep_m: DEEP_M,
     };
 
     #[test]

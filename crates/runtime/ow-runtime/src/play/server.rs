@@ -243,6 +243,9 @@ const DECK_THICK_M: f64 = 2.0;
 /// there once all the buildings around have arrived, before they are put on whatever is. An adapter may not show a
 /// deck before its first step.
 const DECK_WAIT_TICKS: u32 = 5;
+/// The same for someone in a house of a player's, whose floors are there once its door has been
+/// opened.
+const FLOOR_WAIT_TICKS: u32 = 90;
 /// A person's colour: a blue jacket.
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
@@ -2914,6 +2917,15 @@ impl PlayServer {
             .collect();
         for peer in peers {
             let input = inputs.of(peer).copied().unwrap_or_default();
+            let is_new = self
+                .players
+                .get(&peer)
+                .is_some_and(|player| !player.world_known);
+            let deck_wait_ticks = if is_new && self.is_in_a_home(peer) {
+                FLOOR_WAIT_TICKS
+            } else {
+                DECK_WAIT_TICKS
+            };
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
@@ -3020,7 +3032,7 @@ impl PlayServer {
                     let is_on_its_way = !self
                         .ground
                         .has_town_around(player.place.latitude_rad, player.place.longitude_rad);
-                    if on_deck.is_none() && (is_on_its_way || player.deck_waited < DECK_WAIT_TICKS)
+                    if on_deck.is_none() && (is_on_its_way || player.deck_waited < deck_wait_ticks)
                     {
                         player.deck_waited += u32::from(!is_on_its_way);
                         ready = false;

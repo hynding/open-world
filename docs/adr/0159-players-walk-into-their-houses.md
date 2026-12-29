@@ -1,6 +1,7 @@
 # 0159: Players walk into the houses they own
 
-Date: 2026-12-25. Status: accepted. Builds on 0152.
+Date: 2026-12-25. Status: accepted. Builds on 0152. Changed by [0420](0420-houses-have-an-upstairs.md) and
+[0422](0422-houses-on-steep-ground-open.md).
 
 ## Decision
 

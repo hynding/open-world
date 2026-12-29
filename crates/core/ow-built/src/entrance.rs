@@ -10,19 +10,18 @@ use crate::billboard::add_billboards;
 use crate::facade::is_house;
 use crate::fittings::FittingKind;
 use crate::mesh::{
-    BuiltMesh, DOOR_STEP_M, Hole, OPEN_DOOR, Site, WALL_THICKNESS_M, linear, local_corners,
-    variation,
+    BuiltMesh, DOOR_STEP_M, EIGHT_STEPS_UP, Hole, LESS_DEEP, MOST_LESS_DEEP, OPEN_DOOR, Site,
+    WALL_THICKNESS_M, linear, local_corners, variation,
 };
 use crate::own_walls::add_own_walls;
 use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::room::DEEP_M;
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
 use crate::trim::{add_balconies, add_trims};
 use ow_geo::Geodetic;
 use ow_math::polygon::{holds_origin, signed_area_m2};
 use ow_math::{DVec3, SeededRng};
-use std::collections::BTreeMap;
-use std::ops::Range;
 
 /// The farthest a street is from a wall that has its door on it, and an alley
 /// from one that has its garage on it, in metres.
@@ -61,7 +60,7 @@ const STEP_ASIDE_M: f64 = 0.25;
 /// How deep each further step before a door that stands open is, in metres,
 /// and how many of them there are below the lowest place that door has.
 const TREAD_M: f64 = 0.28;
-const STEPS_DOWN: u32 = 3;
+const STEPS_DOWN: u32 = 12;
 const STEP_DEEP_M: f64 = 0.5;
 /// How thick the roof over a double door is, and how far it reaches out, in
 /// metres.
@@ -464,70 +463,133 @@ pub struct HouseDoor {
 /// How many steps higher the front door of a house is that stands open, from
 /// the house's record. `None` when it is shut.
 pub fn door_steps(lost: u64) -> Option<u32> {
-    (lost & (1 << OPEN_DOOR) != 0).then_some((lost >> (OPEN_DOOR + 1)) as u32 & 7)
+    (lost & (1 << OPEN_DOOR) != 0).then(|| {
+        let more = (lost >> EIGHT_STEPS_UP) as u32 & 1;
+        ((lost >> (OPEN_DOOR + 1)) as u32 & 7) + more * 8
+    })
 }
 
-/// The doorways of the houses of a tile whose front doors stand open, of those
-/// at the places `which` in its list, by the number of the house, each with the number of its wall once the corners run
-/// counter-clockwise. Adds the steps up to them to the tile's mesh, for they
-/// are walked on.
-pub(crate) fn open_doorways(
-    mesh: &mut BuiltMesh,
-    tile: &BuiltTile,
-    which: Range<usize>,
-    lost_walls: &dyn Fn(u32) -> u64,
-) -> BTreeMap<u32, (usize, Hole)> {
-    let mut open = BTreeMap::new();
-    if tile.id.level < PAINT_FROM_LEVEL {
-        return open;
-    }
-    let asked = (0_u32..)
-        .zip(&tile.buildings)
-        .skip(which.start)
-        .take(which.len())
-        .filter_map(|(index, house)| Some((index, house, door_steps(lost_walls(index))?)));
-    let mut streets = None;
-    for (index, house, steps) in asked {
-        let Some(streets) = streets.get_or_insert_with(|| Streets::of(tile)) else {
-            break;
-        };
-        if tile.places.iter().any(|place| place.building == index) || house.roof == Roof::Deck {
-            continue;
+/// The steps before a front door that stands open so many steps higher than it was, from the
+/// top: how far out from the wall the outer edge of each is, and how far its foot is below the
+/// floor, in metres.
+pub fn door_treads(steps: u32) -> impl Iterator<Item = (f64, f64)> {
+    (0..=steps + STEPS_DOWN).map(|step| {
+        let out_m = STEP_OUT_M + f64::from(step) * TREAD_M;
+        (out_m, f64::from(step + 1) * DOOR_STEP_M)
+    })
+}
+
+/// How deep the rooms of a house whose front door stands open go from there, in metres, from the
+/// house's record.
+pub fn home_deep_m(lost: u64) -> f64 {
+    DEEP_M - f64::from((lost >> LESS_DEEP) as u32 & MOST_LESS_DEEP)
+}
+
+/// The front doorway of a house that stands open.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Doorway {
+    /// The number of its wall once the corners run counter-clockwise.
+    pub(crate) wall: usize,
+    pub(crate) hole: Hole,
+    /// How deep the rooms behind it go, in metres.
+    pub(crate) deep_m: f64,
+}
+
+/// The houses of a tile whose front doors stand open.
+pub(crate) struct OpenDoors<'a> {
+    tile: &'a BuiltTile,
+    lost_walls: &'a dyn Fn(u32) -> u64,
+    /// Looked for once a door stands open.
+    streets: Option<Option<Streets>>,
+}
+
+impl<'a> OpenDoors<'a> {
+    pub(crate) fn of(tile: &'a BuiltTile, lost_walls: &'a dyn Fn(u32) -> u64) -> Self {
+        Self {
+            tile,
+            lost_walls,
+            streets: None,
         }
-        open.extend(doorway_of(mesh, streets, house, steps).map(|doorway| (index, doorway)));
     }
-    open
+
+    /// The front doorway of a house if it stands open, with the house's place and its corners,
+    /// which run counter-clockwise.
+    pub(crate) fn doorway(&mut self, index: u32) -> Option<(Site, Vec<Plan>, Doorway)> {
+        self.with_door(index, &mut |_, _, _| {})
+    }
+
+    fn with_door(
+        &mut self,
+        index: u32,
+        take: &mut dyn FnMut(&Hung<'_>, &Doorway, u32),
+    ) -> Option<(Site, Vec<Plan>, Doorway)> {
+        let lost = (self.lost_walls)(index);
+        let steps = door_steps(lost)?;
+        let tile = self.tile;
+        let house = tile.buildings.get(index as usize)?;
+        let has_shop = tile.places.iter().any(|place| place.building == index);
+        if tile.id.level < PAINT_FROM_LEVEL || has_shop || house.roof == Roof::Deck {
+            return None;
+        }
+        let streets = self.streets.get_or_insert_with(|| Streets::of(tile));
+        let streets = streets.as_ref()?;
+        let site = Site::at(house.footprint.first().copied()?, f64::from(house.base_m));
+        let corners = corners_of(house, &site);
+        let doors = doors_of(streets, house, &corners).filter(|doors| doors.house)?;
+        let (wall, middle_m, size_m) = &doors.front?;
+        let hung = Hung {
+            site: &site,
+            building: house,
+            wall,
+            middle_m: *middle_m,
+            size_m: *size_m,
+        };
+        let foot = hung.foot_m(Kind::Single)? + f64::from(steps) * DOOR_STEP_M;
+        let half = size_m.0 / 2.0;
+        let doorway = Doorway {
+            wall: corners.iter().position(|corner| *corner == wall.from)?,
+            hole: (middle_m - half, middle_m + half, foot, foot + size_m.1),
+            deep_m: home_deep_m(lost),
+        };
+        take(&hung, &doorway, steps);
+        Some((site, corners, doorway))
+    }
+
+    /// Adds the steps up to the front door of a house that stands open to the tile's mesh, for
+    /// they are walked on, and gives its doorway.
+    pub(crate) fn add_way_in(&mut self, mesh: &mut BuiltMesh, index: u32) -> Option<Doorway> {
+        let mut add = |hung: &Hung<'_>, doorway: &Doorway, steps: u32| {
+            let at = |along: f64, up: f64, out: f64| hung.at(along, up, out);
+            let (start, end, foot, _) = doorway.hole;
+            add_steps(mesh, &at, (start, end), foot, steps + STEPS_DOWN);
+        };
+        let (_, _, doorway) = self.with_door(index, &mut add)?;
+        Some(doorway)
+    }
 }
 
-/// The front doorway of a house that is this many steps higher than when it is
-/// shut, and the steps before it.
-fn doorway_of(
-    mesh: &mut BuiltMesh,
-    streets: &Streets,
-    house: &Building,
-    steps: u32,
-) -> Option<(usize, Hole)> {
-    let site = Site::at(house.footprint.first().copied()?, f64::from(house.base_m));
-    let corners = corners_of(house, &site);
-    let doors = doors_of(streets, house, &corners).filter(|doors| doors.house)?;
-    let (wall, middle_m, size_m) = &doors.front?;
-    let hung = Hung {
-        site: &site,
-        building: house,
-        wall,
-        middle_m: *middle_m,
-        size_m: *size_m,
+/// What the shut doors and garages of a building take up of its walls, with the number of each
+/// wall as its `corners` run, which is counter-clockwise.
+pub(crate) fn doors_in(
+    tile: &BuiltTile,
+    building: &Building,
+    corners: &[Plan],
+) -> Vec<(usize, Hole)> {
+    let doors = Streets::of(tile).and_then(|streets| doors_of(&streets, building, corners));
+    let Some(doors) = doors else {
+        return Vec::new();
     };
-    let foot = hung.foot_m(Kind::Single)? + f64::from(steps) * DOOR_STEP_M;
-    let index = corners.iter().position(|corner| *corner == wall.from)?;
-    let half = size_m.0 / 2.0;
-    let door = (middle_m - half, middle_m + half);
-    let at = |along: f64, up: f64, out: f64| hung.at(along, up, out);
-    add_steps(mesh, &at, door, foot, steps + STEPS_DOWN);
-    Some((
-        index,
-        (middle_m - half, middle_m + half, foot, foot + size_m.1),
-    ))
+    [doors.alley, doors.garage, doors.front]
+        .into_iter()
+        .flatten()
+        .filter_map(|(wall, middle_m, size_m)| {
+            let index = corners.iter().position(|corner| *corner == wall.from)?;
+            let foot_m = door_ground_m(building, &wall, size_m.1)?;
+            let half_m = size_m.0 / 2.0 + FRAME_M;
+            let top_m = foot_m + STEP_M + size_m.1 + CANOPY_M;
+            Some((index, (middle_m - half_m, middle_m + half_m, 0.0, top_m)))
+        })
+        .collect()
 }
 
 /// How high a storey of a house is, in metres.
