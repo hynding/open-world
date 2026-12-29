@@ -14,8 +14,8 @@ use ow_port_render::{
     RenderPort,
 };
 use ow_sky::{
-    MOON_RADIUS_M, Planet, SkyLight, Star, WorldTime, earth_fixed, earth_shade, greenwich_rad,
-    moon, stars,
+    MOON_RADIUS_M, Meteor, Planet, SkyLight, Star, WorldTime, earth_fixed, earth_shade,
+    greenwich_rad, meteors, moon, stars,
 };
 
 /// How far off they are drawn, as a share of how far anything is.
@@ -97,6 +97,11 @@ const BELOW_LEVEL: f64 = -0.12;
 const STAR_PX: f64 = 1.25;
 const WIDER_PX: f64 = 0.42;
 const WIDEST_PX: f64 = 4.0;
+/// How wide the streak of a faint meteor is at its head, in pixels from its middle to its edge,
+/// how much more for each magnitude it is brighter, and of what colour it is.
+const METEOR_PX: f64 = 0.9;
+const METEOR_WIDER_PX: f64 = 0.2;
+const METEOR: [f32; 3] = [0.86, 0.95, 1.0];
 /// How far the sky turns, in radians, how much the limit changes, in
 /// magnitudes, how much the lens does, as a share, and how far the eye moves,
 /// in metres, before the stars are drawn anew.
@@ -187,6 +192,8 @@ pub(crate) struct Looks {
     pub cloud: f64,
     /// How much light the lamps of a town give around the eye, 0 to 1.
     pub town: f64,
+    /// The time everybody shares, in seconds, that tells when shooting stars come.
+    pub seconds: f64,
     /// Whether the eye is under the sea, from where nothing of it is seen.
     pub is_under_sea: bool,
 }
@@ -211,6 +218,7 @@ pub(crate) struct HeavensLayer {
     all: Vec<Star>,
     stars: Option<Drawn>,
     stars_for: Option<For>,
+    meteors: Option<Drawn>,
     sun: Option<Drawn>,
     moon: Option<Drawn>,
     /// Where the sun and the moon were, how much cloud there was and how much
@@ -385,6 +393,48 @@ fn stars_mesh(all: &[Star], time: WorldTime, place: Geodetic, looks: For) -> Mes
     for planet in Planet::ALL {
         let (toward, magnitude) = planet.seen(time);
         push(toward, magnitude, planet.color());
+    }
+    mesh
+}
+
+/// Shooting stars as streaks that thin out behind their heads, where the faintest star that is
+/// seen has a magnitude, in the same way.
+fn meteors_mesh(now: &[Meteor], sees_to: f64, pixel_rad: f64) -> MeshData {
+    const PARTS: u32 = 8;
+    let mut mesh = MeshData::default();
+    for meteor in now {
+        let seen = sees_to - meteor.magnitude;
+        let along = meteor.head - meteor.tail;
+        let Some(aside) = meteor
+            .head
+            .cross(along)
+            .try_normalize()
+            .filter(|_| seen > 0.0)
+        else {
+            continue;
+        };
+        let bright = (0.2 + 0.25 * seen).min(1.0);
+        let wide = ((METEOR_PX + METEOR_WIDER_PX * seen).min(WIDEST_PX)) * pixel_rad;
+        let first = mesh.positions.len() as u32;
+        let [red, green, blue] = METEOR;
+        for part in 0..=PARTS {
+            let back = f64::from(part) / f64::from(PARTS);
+            let toward = (meteor.head - along * back).normalize_or(meteor.head);
+            let share = (bright * (1.0 - back).powf(1.6)) as f32;
+            // Pointed at the head as well.
+            let half = aside * (wide * (back * 8.0 + 0.2).min(1.0) * (1.0 - 0.75 * back));
+            for (side, share) in [(-1.0, 0.0), (0.0, share), (1.0, 0.0)] {
+                let at = (toward + half * side).as_vec3();
+                push_vertex(&mut mesh, at, toward.as_vec3(), [red, green, blue, share]);
+            }
+        }
+        for part in 0..PARTS {
+            for side in 0..2 {
+                let at = first + part * 3 + side;
+                mesh.indices
+                    .extend([at, at + 1, at + 4, at, at + 4, at + 3]);
+            }
+        }
     }
     mesh
 }
@@ -572,7 +622,14 @@ fn take_down(render: &mut dyn RenderPort, drawn: &mut Option<Drawn>) {
 impl HeavensLayer {
     /// What is drawn now.
     pub(crate) fn stats(&self) -> HeavensStats {
-        let meshes = [self.sky, self.rim, self.stars, self.sun, self.moon];
+        let meshes = [
+            self.sky,
+            self.rim,
+            self.stars,
+            self.meteors,
+            self.sun,
+            self.moon,
+        ];
         let materials = [self.material, self.sky_material];
         HeavensStats {
             meshes: meshes.into_iter().flatten().count(),
@@ -639,6 +696,20 @@ impl HeavensLayer {
         }
         // What cannot be drawn is left out: the rest of the sky is there.
         let _ = self.draw_stars(render, time, light, (place, cloud), &looks, round_eye);
+        take_down(render, &mut self.meteors);
+        // Without air there is nothing for them to burn in.
+        let sees_to = self.stars_for.map_or(DAY_LIMIT, |then| then.limit);
+        if air > 0.5 && sees_to > 0.0 {
+            let now = meteors(time, place.up(), looks.seconds);
+            self.meteors = self
+                .put_up(
+                    render,
+                    meteors_mesh(&now, sees_to, looks.pixel_rad),
+                    round_eye,
+                    Layer::InTheSky,
+                )
+                .unwrap_or_default();
+        }
         // From the ground nothing below the level is seen.
         let is_up = |toward: DVec3| air < 0.5 || toward.dot(place.up()) > BELOW_LEVEL;
         let still = self.lights_for.is_some_and(|(sun, moon, under, through)| {
@@ -679,6 +750,7 @@ impl HeavensLayer {
         take_down(render, &mut self.rim);
         self.rim_for = None;
         take_down(render, &mut self.stars);
+        take_down(render, &mut self.meteors);
         take_down(render, &mut self.sun);
         take_down(render, &mut self.moon);
         self.stars_for = None;
@@ -777,6 +849,7 @@ mod tests {
             pixel_rad: 0.0015,
             cloud: 0.0,
             town: 1.0,
+            seconds: 0.0,
             is_under_sea: false,
         }
     }
@@ -812,6 +885,23 @@ mod tests {
             ..looks(30.0)
         };
         assert!(!drawn(night, dull).1);
+    }
+
+    #[test]
+    fn shooting_stars_are_streaks_over_the_night_sky() {
+        let night = WorldTime::from_utc(2024, 8, 12, 11, 0, 0.0);
+        let looks = looks(30.0);
+        let up = Geodetic::from_ecef(looks.eye).up();
+        let drawn = |sees_to: f64| {
+            (0..6_000)
+                .map(|step| meteors(night, up, f64::from(step) * 0.1))
+                .map(|now| meteors_mesh(&now, sees_to, looks.pixel_rad))
+                .filter(|mesh| !mesh.indices.is_empty())
+                .count()
+        };
+        let (city, dark) = (drawn(CITY_LIMIT), drawn(DARK_LIMIT));
+        assert!(city > 5 && dark > city, "{city} and {dark}");
+        assert_eq!(drawn(DAY_LIMIT), 0);
     }
 
     #[test]

@@ -1885,6 +1885,7 @@ impl EarthViewer {
             pixel_rad: view.fov_y_rad / view.viewport_height_px,
             cloud: self.sky.cloud_over(view.position),
             town: self.lamps.lights_the_sky(context.elapsed_seconds),
+            seconds: context.play_seconds().unwrap_or(self.viewed_seconds),
             is_under_sea: self.under_sea_m.is_some(),
         };
         self.heavens

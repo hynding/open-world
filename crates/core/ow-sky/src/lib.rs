@@ -12,6 +12,7 @@
 mod eclipse;
 mod frame;
 mod light;
+mod meteors;
 mod moon;
 mod planets;
 mod stars;
@@ -21,6 +22,7 @@ mod time;
 pub use eclipse::{earth_shade, moon_in_shadow, sun_covered};
 pub use frame::{earth_fixed, greenwich_rad, toward_star};
 pub use light::{SkyLight, sky_light};
+pub use meteors::{Meteor, meteors};
 pub use moon::{MOON_RADIUS_M, Moon, moon};
 pub use planets::Planet;
 pub use stars::{Star, stars};
