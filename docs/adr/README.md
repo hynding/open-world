@@ -283,6 +283,7 @@ core crate, and any exception to the engineering standards.
 | [0326](0326-birds-rest-on-posts-by-the-water.md) | Gulls rest on street lights near the sea, and cormorants, pelicans and herons on the piles of docks |
 | [0327](0327-cabs-come-and-drive.md) | A called cab comes along the roads and drives the player there |
 | [0328](0328-drivers-go-round-a-car-someone-has-got-into.md) | Drivers keep going round a car that somebody has just got into |
+| [0329](0329-players-drive-people-for-money.md) | A player can pick people up and drive them where they want to go for money |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

@@ -5,12 +5,14 @@
 //! named.
 
 mod cab;
+mod fares;
 mod hire;
 mod property;
 mod shop;
 mod work;
 
 pub use cab::CabRules;
+pub use fares::FareRules;
 pub use hire::HireRules;
 pub use property::PropertyRules;
 pub use shop::{EconomyRules, Receipt, Shop, ShopKind, Stock, TradeError, shop_name};

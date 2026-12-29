@@ -158,8 +158,8 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, HouseWatch, LawWatch, RiderWatch,
-    RunWatch, Seek, StreetWatch, StrikeWatch,
+    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HouseWatch, LawWatch,
+    RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -471,6 +471,8 @@ struct Player {
     keeps_hold: bool,
     /// The loose thing they carry in both arms.
     lifts: Option<haul::Load>,
+    /// Their work as a driver, while they do it.
+    shift: Option<town::Shift>,
     /// The errand they are on.
     errand: Option<town::Errand>,
     /// What people think of them.
@@ -1196,6 +1198,7 @@ impl PlayServer {
         let mut economy = EconomyRules::default();
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
+        let mut fare_rules = ow_economy::FareRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
@@ -1277,6 +1280,7 @@ impl PlayServer {
             .and_then(|()| economy.apply(&rules))
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
+            .and_then(|()| fare_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
@@ -1382,7 +1386,7 @@ impl PlayServer {
             town: Town::new(
                 mods::catalogue_with(&config_at_start.mods),
                 economy,
-                (work_rules, hire_rules, regard_rules),
+                (work_rules, hire_rules, fare_rules, regard_rules),
                 (street_rules, run_rules, daily_rules),
                 conflict_rules,
                 law_rules,
@@ -1513,6 +1517,8 @@ impl PlayServer {
             self.gear.rule_set(),
             self.town.economy.rule_set(),
             self.town.work.rule_set(),
+            self.town.hire.rule_set(),
+            self.town.fares.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
@@ -1930,6 +1936,7 @@ impl PlayServer {
                 sits: None,
                 looks: None,
                 bus: None,
+                shift: None,
                 hoist: None,
                 extra: None,
                 race: None,
@@ -2878,9 +2885,12 @@ impl PlayServer {
                     "The tank is empty. Press E to get out".to_owned()
                 }
                 true if flat => "The tyres are flat. Press E to get out".to_owned(),
-                true => "Press E to get out".to_owned(),
+                true => match self.fare_prompt(player) {
+                    Some(fare) => format!("{fare}. Press E to get out"),
+                    None => "Press E to get out".to_owned(),
+                },
                 false if flat => "The tyres are flat".to_owned(),
-                false => String::new(),
+                false => self.fare_prompt(player).unwrap_or_default(),
             };
         }
         // With full hands E sets the load down, whatever else is near.

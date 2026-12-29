@@ -185,6 +185,7 @@ impl PlayServer {
                     ]
                     .map(str::to_owned),
                 );
+                lines.extend(self.shift_line(player).map(str::to_owned));
             }
             Page::Weather | Page::Cab if !has_signal => lines.push(NO_SIGNAL.to_owned()),
             Page::Weather => {
@@ -294,6 +295,10 @@ impl PlayServer {
                 if let Some(player) = self.players.get_mut(&peer) {
                     player.panel = Panel::Phone { page, said: why };
                 }
+                return;
+            }
+            (Page::Home, 5) => {
+                self.turn_shift(peer, context.clock.simulated_seconds());
                 return;
             }
             (_, 8) => (Page::Home, String::new()),

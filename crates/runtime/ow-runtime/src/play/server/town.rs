@@ -15,6 +15,7 @@ mod company;
 mod concert;
 mod crossing;
 mod doings;
+mod fares;
 mod film;
 mod grip;
 mod homes;
@@ -43,6 +44,8 @@ pub use buskers::StreetWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
 pub use doings::DailyWatch;
+pub use fares::FareWatch;
+pub(super) use fares::Shift;
 pub(super) use film::Extra;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
@@ -75,7 +78,7 @@ use ow_agents::{
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
-use ow_economy::{EconomyRules, HireRules, Shop, ShopKind, TradeError, WorkRules};
+use ow_economy::{EconomyRules, FareRules, HireRules, Shop, ShopKind, TradeError, WorkRules};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Catalogue, Effect, GearKind, Inventory, InventoryError, money_text};
@@ -444,7 +447,8 @@ pub(super) struct Town {
     /// What errands pay.
     pub(super) work: WorkRules,
     /// What people ask to come along.
-    hire: HireRules,
+    pub(super) hire: HireRules,
+    pub(super) fares: FareRules,
     /// How people remember what was done to them.
     regard: RegardRules,
     /// How music is played on the streets.
@@ -657,7 +661,7 @@ impl Town {
     pub(super) fn new(
         catalogue: Catalogue,
         economy: EconomyRules,
-        (work, hire, regard): (WorkRules, HireRules, RegardRules),
+        (work, hire, fares, regard): (WorkRules, HireRules, FareRules, RegardRules),
         (street, running, daily): (StreetRules, RunRules, DailyRules),
         conflict: ConflictRules,
         law: LawRules,
@@ -668,6 +672,7 @@ impl Town {
             economy,
             work,
             hire,
+            fares,
             regard,
             street,
             street_watch: StreetWatch::default(),
@@ -1826,6 +1831,7 @@ impl PlayServer {
         self.step_knocks(dt, context);
         self.step_law(dt, context);
         self.step_company(dt, context);
+        self.step_fares(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
         in_the_way.extend(self.car_spots());

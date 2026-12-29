@@ -1533,3 +1533,19 @@ tail rotor = دوار الذيل
 tail fins = زعانف الذيل
 left skid = الزلاجة اليسرى
 right skid = الزلاجة اليمنى
+
+## Driving people for money
+Drive people for money = توصيل الناس مقابل المال
+Stop driving people = التوقف عن توصيل الناس
+You drive people now = أنت الآن توصل الناس
+Get into a car, and whoever wants a ride is shown to you = اركب سيارة وسترى من يريد توصيلة
+You have stopped driving people = توقفت عن توصيل الناس
+Pick up {}: {} {} = خذ {}: {} {}
+Stop here to let {} in = توقف هنا ليركب {}
+Stop here to let {} out = توقف هنا لينزل {}
+Drive {} to {}: {} {} = أوصل {} إلى {}: {} {}
+To {}, please = إلى {}، من فضلك
+It is not far, I'll walk = المكان ليس بعيدًا، سأمشي
+I'll walk from here = سأكمل مشيًا من هنا
+That was quick! = كان ذلك سريعًا!
+{} has found another ride = وجد {} توصيلة أخرى

@@ -461,7 +461,12 @@ impl PlayServer {
             player.bus = Some(BusSeat {
                 bus: carrier.id,
                 leaving: false,
-                fare_cents,
+                // Whoever they have along rides in their cab for nothing.
+                fare_cents: if carrier.called_by.is_some() {
+                    0
+                } else {
+                    fare_cents
+                },
             });
             player.surf = None;
             match carrier.name {

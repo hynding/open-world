@@ -66,6 +66,7 @@ mod drive_lead;
 mod drop;
 mod equipment;
 mod escalator;
+mod fares;
 mod fence;
 mod fetch;
 mod film;
@@ -203,6 +204,7 @@ pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use escalator::{EscalatorReport, check_escalator};
+pub use fares::{FaresReport, check_fares};
 pub use fence::{
     FenceReport, GardenWallReport, check_fence, check_fence_by_hand, check_garden_wall,
     check_power_pole,
