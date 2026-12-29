@@ -276,9 +276,30 @@ pub struct FacadePictures {
     /// What the windows give off at night, as sRGB; black elsewhere.
     pub light: Vec<u8>,
     /// How rough each place is beside the wall, in its green channel and
-    /// linear: glass is smooth.
+    /// linear: glass is smooth. Its red channel says how far out each place stands: 0 is
+    /// [`RELIEF_M`] behind 1, and the wall itself is at [`WALL_STANDS`].
     pub rough: Vec<u8>,
 }
+
+/// How far what stands out the most in the pictures is before what is set back the most, in
+/// metres.
+pub const RELIEF_M: f32 = 0.16;
+/// Where the wall itself lies between what is set back the most, 0, and what stands out the
+/// most, 1.
+pub const WALL_STANDS: f32 = 200.0 / 255.0;
+/// The same as it is written in the picture, and how many steps of that a centimetre is.
+const FLUSH: u8 = 200;
+const STEPS_PER_CM: f64 = 255.0 / (RELIEF_M as f64 * 100.0);
+/// How far behind the wall glass is and the frame that holds it, in centimetres: a new window
+/// in stucco, one in boards, a front of glass, and one in brick.
+const GLASS_IN_CM: [f64; 4] = [10.0, 5.0, 6.0, 12.0];
+const FRAME_BEFORE_GLASS_CM: f64 = 2.5;
+/// How far sills and the frames of windows in boards stand out, how much the foot of a board
+/// stands out over its top, and how far behind bricks the mortar is, in centimetres.
+const SILL_OUT_CM: f64 = 3.0;
+const TRIM_OUT_CM: f64 = 1.8;
+const BOARD_OUT_CM: f64 = 1.4;
+const MORTAR_IN_CM: f64 = 0.8;
 
 /// One window of the picture.
 struct Window {
@@ -402,29 +423,21 @@ pub fn facade_pictures() -> FacadePictures {
                     .copied()
                     .unwrap_or_default(),
             };
-            let (own, given, keeps) = windows.get(cell as usize).map_or(matt([255; 3]), |window| {
+            let dot = windows.get(cell as usize).map_or(matt([255; 3]), |window| {
                 front.unwrap_or(Front::Stucco).dot(window, &spot)
             });
-            color.extend(own);
-            color.push(255);
-            light.extend(given);
-            light.push(255);
-            rough.extend([255, keeps, 0, 255]);
+            dot.add_to([&mut color, &mut light, &mut rough]);
         }
     }
     let high_px = CELLS_HIGH * CELL_PX;
     for (number, y) in (0..height_px - side_px).map(|y| (y / high_px, y % high_px)) {
         for x in 0..side_px {
             let grain = rng.range(-GRAIN, GRAIN);
-            let (own, given, keeps) = match Covering::ALL.get(number as usize) {
+            let dot = match Covering::ALL.get(number as usize) {
                 Some(covering) => covering.dot(x, y, grain),
                 None => without_windows(x, y, grain),
             };
-            color.extend(own);
-            color.push(255);
-            light.extend(given);
-            light.push(255);
-            rough.extend([255, keeps, 0, 255]);
+            dot.add_to([&mut color, &mut light, &mut rough]);
         }
     }
     FacadePictures {
@@ -459,13 +472,46 @@ fn without_windows(x: u32, y: u32, grain: f64) -> Dot {
     front.unwrap_or(Front::Stucco).dot(&window, &spot)
 }
 
-/// One pixel of the pictures: its colour, the light it gives off, and how
-/// rough it is beside a wall, of 255.
-pub(crate) type Dot = ([u8; 3], [u8; 3], u8);
+/// One pixel of the pictures.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Dot {
+    /// Its colour and the light it gives off, as sRGB.
+    own: [u8; 3],
+    given: [u8; 3],
+    /// How rough it is beside a wall, of 255.
+    keeps: u8,
+    /// How far out it stands, of 255: a wall does at [`FLUSH`].
+    stands: u8,
+}
+
+impl Dot {
+    /// The same so many centimetres before the wall, or behind it where that is below 0.
+    pub(crate) fn out(self, cm: f64) -> Self {
+        let stands = (f64::from(FLUSH) + cm * STEPS_PER_CM).round();
+        Self {
+            stands: stands.clamp(0.0, 255.0) as u8,
+            ..self
+        }
+    }
+
+    /// Adds it to the pictures of colour, of light and of roughness.
+    fn add_to(self, [color, light, rough]: [&mut Vec<u8>; 3]) {
+        let [red, green, blue] = self.own;
+        color.extend([red, green, blue, 255]);
+        let [red, green, blue] = self.given;
+        light.extend([red, green, blue, 255]);
+        rough.extend([self.stands, self.keeps, 0, 255]);
+    }
+}
 
 /// A pixel that is neither glass nor lit.
 fn matt(own: [u8; 3]) -> Dot {
-    (own, [0; 3], 255)
+    Dot {
+        own,
+        given: [0; 3],
+        keeps: 255,
+        stands: FLUSH,
+    }
 }
 
 /// How much brighter one part of a wall is than the next, as a share. It is the same on both
@@ -536,11 +582,12 @@ fn pane(window: &Window, at: &Within) -> Dot {
     };
     let shines = window.lit * seen;
     let rough = if covered { BLIND_KEEPS } else { GLASS_KEEPS };
-    (
-        own.map(|channel| (channel * left) as u8),
-        ROOM_LIGHT.map(|channel| (channel * shines) as u8),
-        (255.0 * rough) as u8,
-    )
+    Dot {
+        own: own.map(|channel| (channel * left) as u8),
+        given: ROOM_LIGHT.map(|channel| (channel * shines) as u8),
+        keeps: (255.0 * rough) as u8,
+        stands: FLUSH,
+    }
 }
 
 /// How bright a lit room is at a place in its window, 0 to 1: brightest round its lamp, with
@@ -593,20 +640,21 @@ fn streaked(at: &Spot, half: u32, foot: u32) -> f64 {
 /// A pixel of a front of boards: the lines between them, and a small window
 /// with a white frame in some bays.
 fn boards(window: &Window, at: &Spot) -> Dot {
+    let glass = -GLASS_IN_CM[1];
     if !window.is_blank {
         if let Some(within) = in_window(at, 24, (36, 88)) {
             // A cross in the middle.
             let aside = at.x.abs_diff(CELL_PX / 2);
             if aside < 2 || within.down.0.abs_diff(26) < 2 {
-                return paint(250, at.grain * 0.4);
+                return paint(250, at.grain * 0.4).out(glass + FRAME_BEFORE_GLASS_CM);
             }
-            return pane(window, &within);
+            return pane(window, &within).out(glass);
         }
         if let Some(frame) = in_window(at, 30, (30, 95)) {
             // Its sill stands out, and its edges catch the light.
             let is_edge = frame.across.0 == 0 || frame.down.0 == 0;
             let keeps = if frame.down.0 >= 62 { 222 } else { 246 };
-            return paint(if is_edge { 255 } else { keeps }, 0.0);
+            return paint(if is_edge { 255 } else { keeps }, 0.0).out(TRIM_OUT_CM);
         }
         if in_window(at, 30, (95, 98)).is_some() {
             return paint(150, 0.0);
@@ -623,10 +671,13 @@ fn boards(window: &Window, at: &Spot) -> Dot {
         _ if is_end => 200,
         _ => 230,
     };
+    // Each leans out from its top to its foot.
+    let leans = f64::from(at.y % BOARD_PX) / f64::from(BOARD_PX - 1);
     paint(
         keeps,
         (own - 0.5) * BOARDS_APART + at.grain * 0.5 + at.patch,
     )
+    .out(BOARD_OUT_CM * leans)
 }
 
 /// A pixel of a front of glass: a band of it with bars between the panes, and
@@ -636,21 +687,23 @@ fn glass(window: &Window, at: &Spot) -> Dot {
     if window.is_shut || !(12..104).contains(&y) {
         // Panels, with a joint between one and the next.
         let is_joint = x < 1 || x == CELL_PX / 2 || y == 104 || y == 11;
-        return paint(if is_joint { 140 } else { 196 }, at.grain * 0.5 + at.patch);
+        return paint(if is_joint { 140 } else { 196 }, at.grain * 0.5 + at.patch)
+            .out(if is_joint { -MORTAR_IN_CM } else { 0.0 });
     }
     let from_bar = x.min(CELL_PX - 1 - x);
     let from_middle = x.abs_diff(CELL_PX / 2);
     if from_bar < 4 || from_middle < 2 || !(14..=101).contains(&y) {
         // The bars stand out: one side is in the light.
         let is_lit = x == 3 || x == CELL_PX / 2 - 2 || y == 12;
-        return paint(if is_lit { 168 } else { 118 }, 0.0);
+        return paint(if is_lit { 168 } else { 118 }, 0.0)
+            .out(FRAME_BEFORE_GLASS_CM - GLASS_IN_CM[2]);
     }
     let half = CELL_PX / 2;
     let within = Within {
         across: (if x < half { x - 4 } else { x - half - 2 }, half - 6),
         down: (y - 14, 88),
     };
-    pane(window, &within)
+    pane(window, &within).out(-GLASS_IN_CM[2])
 }
 
 /// A pixel of a front of brick: courses of it, and a tall window of many
@@ -662,23 +715,24 @@ fn brick(window: &Window, at: &Spot) -> Dot {
         let row = within.down.0 % 19;
         let is_bar = aside < 1 || aside == 15 || aside == 16 || (row < 2 && within.down.0 > 2);
         let is_frame = within.across.0 < 2 || within.across.0 >= 58 || within.down.0 < 2;
+        let glass = -GLASS_IN_CM[3];
         return if is_bar || is_frame {
-            paint(70, 0.0)
+            paint(70, 0.0).out(glass + FRAME_BEFORE_GLASS_CM)
         } else {
-            pane(window, &within)
+            pane(window, &within).out(glass)
         };
     }
     let stone = in_window(at, 36, (12, 24)).or_else(|| in_window(at, 36, (100, 106)));
     if let Some(stone) = stone.filter(|_| is_open) {
         let is_foot = stone.down.0 + 1 == stone.down.1;
         let brighter = if is_foot { -0.2 } else { at.grain };
-        return shaded([232, 226, 214], brighter);
+        return shaded([232, 226, 214], brighter).out(TRIM_OUT_CM);
     }
     let (across, high) = BRICK_PX;
     let course = at.y / high;
     let shifted = at.x + course % 2 * (across / 2);
     if at.y.is_multiple_of(high) || shifted.is_multiple_of(across) {
-        return shaded(MORTAR, at.grain + at.patch);
+        return shaded(MORTAR, at.grain + at.patch).out(-MORTAR_IN_CM);
     }
     // Every brick was fired a little otherwise.
     let number = f64::from(shifted / across * 7 + course * 31) + window.own * 97.0;
@@ -690,6 +744,7 @@ fn brick(window: &Window, at: &Spot) -> Dot {
 
 /// A pixel of a front of stucco, with a framed window over a sill.
 fn stucco(window: &Window, at: &Spot) -> Dot {
+    let glass = -GLASS_IN_CM[0];
     let (x, y) = (at.x, at.y);
     if window.is_shut {
         return paint(255, at.grain + at.patch - GRAIN - PATCHY);
@@ -708,13 +763,14 @@ fn stucco(window: &Window, at: &Spot) -> Dot {
                     FRAME_KEEPS
                 },
                 0.0,
-            );
+            )
+            .out(glass + FRAME_BEFORE_GLASS_CM);
         }
         let place = Within {
             across: (x - left, right - left),
             down: (y - top, foot - top),
         };
-        return pane(window, &place);
+        return pane(window, &place).out(glass);
     }
     if within(FRAME_PX) {
         // The outer edge of the frame lies in the shade of the wall.
@@ -725,12 +781,13 @@ fn stucco(window: &Window, at: &Spot) -> Dot {
                 FRAME_KEEPS - 40
             },
             0.0,
-        );
+        )
+        .out(glass + FRAME_BEFORE_GLASS_CM);
     }
     let sill_foot = foot + FRAME_PX + SILL_PX;
     let beside_sill = (left - 2 * SILL_PX..right + 2 * SILL_PX).contains(&x);
     if beside_sill && (foot + FRAME_PX..sill_foot).contains(&y) {
-        return paint(SILL_KEEPS, if y == foot + FRAME_PX { 0.12 } else { 0.0 });
+        return paint(SILL_KEEPS, if y == foot + FRAME_PX { 0.12 } else { 0.0 }).out(SILL_OUT_CM);
     }
     if beside_sill && (sill_foot..sill_foot + 3).contains(&y) {
         return paint(200, 0.0);

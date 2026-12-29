@@ -1,5 +1,6 @@
 //! Streaming the built layer: buildings, roads, trees and place names.
 
+use super::footing::shade_material;
 use crate::Cleared;
 use crate::ClientPorts;
 use crate::earth::flames::{Burns, Fire};
@@ -20,9 +21,10 @@ use ow_built::{
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
     add_street_signs, barriers_mesh_as, begin_sites, door_of, door_steps, escalators, fittings,
-    hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line, kerb_bins_before, lit_billboards,
-    lost_piles, paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes,
-    street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
+    foot_shade_mesh, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line,
+    kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings,
+    street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as,
+    trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -30,7 +32,7 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
-    RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
+    Relief, RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -75,6 +77,15 @@ const ROAD_GRAIN: Grain = Grain {
 };
 /// The lit ground under street lamps is on top of the roads.
 const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
+/// So is the shade at the foot of walls, and the light of the lamps falls on it.
+const SHADE_DEPTH_BIAS_FRACTION: f32 = 0.004;
+/// The depth of walls and roofs: windows lie in them, and bricks, boards and tiles stand out.
+const WALL_RELIEF: Relief = Relief {
+    deep_m: ow_built::RELIEF_M,
+    level: ow_built::WALL_STANDS,
+    moves_m: [22.0, 32.0],
+    fades_m: [45.0, 70.0],
+};
 /// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
 /// in 4 and a colour in 8.
 const BYTES_PER_VERTEX: u64 = 24;
@@ -140,6 +151,8 @@ enum Part {
     Trees,
     /// What grows along the fronts of houses, only there while near.
     Hedges,
+    /// The soft shade at the foot of walls, only there while near.
+    Shade,
     /// What the windows of shops show, only there while near.
     Displays,
     /// What stands along the walls of shops inside, only there while at the door.
@@ -302,6 +315,7 @@ pub(crate) struct BuiltContent {
     posts: Option<MaterialHandle>,
     lamps: Option<MaterialHandle>,
     pools: Option<MaterialHandle>,
+    shade: Option<MaterialHandle>,
     boards: Option<MaterialHandle>,
     /// Whether the street lights are on.
     lit: bool,
@@ -830,6 +844,7 @@ impl BuiltContent {
             base_color_texture: Some(color),
             roughness: BUILDING_ROUGHNESS,
             roughness_texture: Some(rough),
+            relief: Some(WALL_RELIEF),
             emissive: WINDOW_CD_M2,
             emissive_texture: Some(light),
             ..MaterialDesc::default()
@@ -864,6 +879,7 @@ impl BuiltContent {
                     base_color_texture: picture(0),
                     roughness: BUILDING_ROUGHNESS,
                     roughness_texture: picture(2),
+                    relief: Some(WALL_RELIEF),
                     ..MaterialDesc::default()
                 },
             ),
@@ -920,6 +936,7 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
+            Part::Shade => (&mut self.shade, shade_material(SHADE_DEPTH_BIAS_FRACTION)),
             Part::Pools => (
                 &mut self.pools,
                 MaterialDesc {
@@ -1094,6 +1111,7 @@ impl BuiltContent {
         drawn.near = look.near;
         self.redraw_part(render, Part::Trees, look.trees, drawn, shown)?;
         self.redraw_part(render, Part::Hedges, look.hedges, drawn, shown)?;
+        self.redraw_part(render, Part::Shade, look.shade, drawn, shown)?;
         self.redraw_part(render, Part::Buildings, look.buildings, drawn, shown)
     }
 
@@ -1120,6 +1138,10 @@ impl BuiltContent {
             &drawn.areas,
         );
         drawn.home_rooms = home_rooms(&tile, &breached);
+        if drawn.near {
+            let shade = foot_shade_mesh(&tile, &|index| breached.lost(index));
+            self.redraw_part(render, Part::Shade, shade, drawn, shown)?;
+        }
         let mesh = buildings_of(&tile, &breached, drawn.near);
         self.redraw_part(render, Part::Buildings, mesh, drawn, shown)?;
         drawn.breached = breached;
@@ -1135,6 +1157,7 @@ struct MadeLook {
     breached: Breached,
     trees: BuiltMesh,
     hedges: BuiltMesh,
+    shade: BuiltMesh,
     buildings: BuiltMesh,
     street_names: Arc<Vec<StreetSign>>,
 }
@@ -1156,6 +1179,7 @@ impl DrawnBuilt {
                 breached,
                 trees,
                 hedges: BuiltMesh::new(&tile),
+                shade: BuiltMesh::new(&tile),
                 buildings: BuiltMesh::new(&tile),
                 street_names,
             };
@@ -1235,7 +1259,7 @@ fn goods_of(kind: u8) -> Goods {
 }
 
 /// What is only drawn on the buildings of a tile from near by, a step each.
-const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 5] = [
+const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
     |look, tile| {
         let lost = |index| look.breached.lost(index);
         add_entrances(&mut look.buildings, tile, &lost);
@@ -1246,6 +1270,7 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 5] = [
     },
     |look, _| add_street_signs(&mut look.buildings, &look.street_names),
     |look, tile| look.hedges = hedges_mesh(tile),
+    |look, tile| look.shade = foot_shade_mesh(tile, &|index| look.breached.lost(index)),
     |look, tile| {
         let lost = |index| look.breached.lost(index);
         add_house_numbers(&mut look.buildings, tile, &lost);
