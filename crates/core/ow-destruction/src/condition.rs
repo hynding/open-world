@@ -22,6 +22,9 @@ const STEPS_IN_THREE: u32 = 7;
 /// The first of two sections of a building's record that say the windows of
 /// its shop are broken: after the steps up to its front door.
 pub const SHOP_GLASS: u32 = FRONT_DOOR + 1 + STEPS_IN_THREE.count_ones();
+/// The bit of a building's [`record`](Condition::record) that says it lies in a heap. It is never
+/// among its lost walls, and so not in the bytes: a building with no strength left is one.
+pub const FALLEN: u32 = 63;
 /// The section of a street light's record that says its lamp is broken.
 pub const LAMP_GLASS: u32 = 0;
 /// The most sections a thing's record can name as lost.
@@ -176,6 +179,12 @@ impl Condition {
     /// True when the thing has no strength left: it is down or in pieces.
     pub fn is_destroyed(&self) -> bool {
         self.integrity < DESTROYED_BELOW
+    }
+
+    /// What a building's record says to those who draw it or make it solid: its lost walls and
+    /// the rest of them, and with [`FALLEN`] whether it lies in a heap.
+    pub fn record(&self) -> u64 {
+        self.lost_walls | u64::from(self.is_destroyed()) << FALLEN
     }
 
     /// Takes a share of the thing's whole strength, 0 to 1, and returns
@@ -610,6 +619,21 @@ mod tests {
         state.lose_wall(33);
         assert!(state.wall_is_lost(0) && state.wall_is_lost(31));
         assert!(!state.wall_is_lost(1) && !state.wall_is_lost(33));
+    }
+
+    #[test]
+    fn a_building_with_no_strength_left_lies_in_a_heap() {
+        let mut state = Condition::AS_BUILT;
+        state.lose_wall(4);
+        assert_eq!(state.record(), 1 << 4);
+        state.hit(1.0);
+        assert_eq!(state.record(), 1 << 4 | 1 << FALLEN);
+        // The bytes hold no such bit, and it reads back all the same.
+        let mut written = ByteWriter::new();
+        state.write(&mut written);
+        let bytes = written.into_bytes();
+        let read = Condition::read(&mut ByteReader::new(&bytes));
+        assert_eq!(read.map(|it| it.record()), Ok(state.record()));
     }
 
     #[test]

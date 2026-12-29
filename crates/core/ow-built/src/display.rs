@@ -6,6 +6,7 @@
 
 use crate::mesh::{BuiltMesh, linear};
 use crate::paint::PAINT_FROM_LEVEL;
+use crate::ruin::clear_ruins;
 use crate::shopfront::{FRAME_COLOR, FRAME_M, Front, HEIGHT_M, OUT_M, each_front, is_broken};
 use crate::tile::BuiltTile;
 use ow_math::SeededRng;
@@ -145,6 +146,7 @@ pub fn add_displays(
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
+    let from_index = mesh.indices.len();
     each_front(tile, lost_walls, |building, site, places, fronts| {
         let lost = lost_walls(building);
         for (index, layout) in fronts {
@@ -164,6 +166,7 @@ pub fn add_displays(
         }
     });
     mesh.bare_from_here();
+    clear_ruins(mesh, from_index, tile, lost_walls);
 }
 
 /// Adds the four boards of a window's frame.
