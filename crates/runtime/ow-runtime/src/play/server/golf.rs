@@ -35,6 +35,8 @@ const BALL_M: f32 = 0.09;
 const BALL_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 /// How wide the head of a club is, how thick its shaft and how long it is, in metres.
 const CLUB_M: [f32; 3] = [0.1, 0.014, 1.05];
+/// How long a stroke is seen, in seconds.
+const STRIKES_FOR_S: f64 = 0.45;
 const CLUB_COLOR: [f32; 4] = [0.35, 0.36, 0.38, 1.0];
 /// What lies this near the ground or less is the ground, in metres.
 const ON_GROUND_M: f64 = 0.15;
@@ -87,6 +89,8 @@ struct Round {
     ball: Entity,
     club: Entity,
     pressed: bool,
+    /// How long they are still seen to strike, in seconds.
+    strikes_s: f64,
     /// Which way they look, in radians from north.
     looks_rad: f64,
     /// What the course has round here, in metres east and north of that, what is on top of
@@ -115,6 +119,13 @@ impl Courses {
             cards: BTreeMap::new(),
             watch: GolfWatch::default(),
         }
+    }
+
+    /// Whether somebody strikes a ball just now.
+    pub(super) fn is_striking(&self, peer: PeerId) -> bool {
+        self.rounds
+            .get(&peer)
+            .is_some_and(|round| round.strikes_s > 0.0)
     }
 
     /// Where balls are, round which the ground has to be there.
@@ -396,8 +407,8 @@ impl PlayServer {
         let stands = Self::person_transform(player.place, 0.0);
         let club = Appearance::Carried {
             by: player.net_id,
-            at: CarriedAt::Hand,
-            shape: PrimitiveShape::Spade,
+            at: CarriedAt::Down,
+            shape: PrimitiveShape::Club,
             size: Vec3::from_array(CLUB_M),
             color: CLUB_COLOR,
             lights_m: 0.0,
@@ -414,6 +425,7 @@ impl PlayServer {
             ball: spawn_replicated(world, stands, ball).0,
             club: spawn_replicated(world, stands, club).0,
             pressed: false,
+            strikes_s: 0.0,
             looks_rad: player.character.facing_rad,
             turfs,
             golf,
@@ -506,6 +518,20 @@ impl PlayServer {
                 wind_m_s: (wind.x, -wind.z),
             };
             events.extend(round.golf.step(dt, &lay));
+            // The club goes up for a swing and down to the ball.
+            round.strikes_s = (round.strikes_s - dt).max(0.0);
+            if events.iter().any(|it| matches!(it, GolfEvent::Struck(_))) {
+                round.strikes_s = STRIKES_FOR_S;
+            }
+            let held = match round.golf.phase() {
+                GolfPhase::Swings(_) => CarriedAt::Hand,
+                _ => CarriedAt::Down,
+            };
+            if let Some(Appearance::Carried { at, .. }) =
+                context.world.get_mut::<Appearance>(round.club)
+            {
+                *at = held;
+            }
             let ball_at = round.ball_at();
             let mut said = None;
             for event in events {

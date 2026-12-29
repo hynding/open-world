@@ -57,6 +57,14 @@ fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(V
             let ahead = thing.z * 0.5 - (thing.z * 0.5).min(BEHIND_HAND_M);
             (hand + turned.rotate(Vec3::new(0.0, 0.0, -ahead)), turned)
         }
+        CarriedAt::Down => {
+            let hand = hand_of(kind, h);
+            // Its far end comes down to the ground.
+            let beyond_m = (thing.z - BEHIND_HAND_M).max(0.01);
+            let turned = Quat::from_rotation_x(-(hand.y / beyond_m).clamp(0.0, 1.0).asin());
+            let ahead = thing.z * 0.5 - BEHIND_HAND_M;
+            (hand + turned.rotate(Vec3::new(0.0, 0.0, -ahead)), turned)
+        }
         CarriedAt::Raised if kind == StandIn::Person => {
             let over_hand = Vec3::Y * (thing.y * (0.5 - HELD_AT));
             (raised_hand_of(h) + over_hand, Quat::IDENTITY)
@@ -142,6 +150,14 @@ mod tests {
         assert_eq!(along, Quat::IDENTITY);
         assert!(guarding.y > BUILD.y && guarding.z > struck.z);
         assert!(on_figure(StandIn::Car, BUILD, CarriedAt::Hand, BAT).is_none());
+    }
+
+    #[test]
+    fn a_golf_club_reaches_down_to_the_ground() {
+        let club = Vec3::new(0.1, 0.014, 1.05);
+        let (middle, turned) = on_figure(StandIn::Person, BUILD, CarriedAt::Down, club).unwrap();
+        let head = middle + turned.rotate(Vec3::Z * (-club.z * 0.5));
+        assert!(head.y.abs() < 0.02 && head.z < -0.2, "{head:?}");
     }
 
     #[test]

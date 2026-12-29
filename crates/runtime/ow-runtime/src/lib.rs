@@ -89,7 +89,9 @@ pub use lobby::{
 pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;
-pub use primitives::{cuboid_mesh, figure_mesh, plane_mesh, racket_mesh, spade_mesh, sphere_mesh};
+pub use primitives::{
+    club_mesh, cuboid_mesh, figure_mesh, plane_mesh, racket_mesh, spade_mesh, sphere_mesh,
+};
 pub use saves::{
     AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveKeeper, SaveNews, newest_save,
 };

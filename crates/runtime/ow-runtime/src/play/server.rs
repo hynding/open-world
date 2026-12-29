@@ -3293,7 +3293,11 @@ impl PlayServer {
                     } else if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
                     } else {
-                        player.fighter.figure(&strike)
+                        if self.golf.is_striking(peer) {
+                            StandIn::Striking
+                        } else {
+                            player.fighter.figure(&strike)
+                        }
                     };
                     *color = self.color_of(player, seconds);
                 }
