@@ -9,7 +9,7 @@
 
 use super::craft::GRIP_HEIGHT_M;
 use super::damage::{PaneKey, StandingKey};
-use super::town::{Arrival, Target};
+use super::town::{Arrival, ICE_CREAM_M, Target, ice_cream_color};
 use super::{CAR_REACH_M, PERSON_COLOR, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
@@ -26,6 +26,8 @@ use ow_vehicles::{has_flat_tyres, with_tyres_flat};
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
 
+/// The name of an ice cream in the catalogue.
+pub(super) const ICE_CREAM: &str = "ice-cream";
 /// How near something on the ground a player must be to pick it up, in metres.
 const PICK_UP_REACH_M: f64 = 1.5;
 /// How far in front of a player what they put down lands, in metres.
@@ -162,11 +164,51 @@ struct Shown {
     place: Geodetic,
 }
 
+/// What something carried looks like, and the name of what it is.
+struct Drawn<'a> {
+    item: &'a str,
+    shape: PrimitiveShape,
+    /// How large it is, in metres.
+    size_m: Vec3,
+    color: [f32; 4],
+    /// How far its light reaches, in metres.
+    lights_m: f32,
+}
+
+impl<'a> Drawn<'a> {
+    fn of(item: &'a Item) -> Self {
+        let look = item.look.unwrap_or(PARCEL);
+        Self {
+            item: &item.id,
+            shape: shape_of_look(&look),
+            size_m: Vec3::from_array(look.size_m),
+            color: color_of_look(&look),
+            lights_m: match item.effect {
+                Effect::Light { reach_m } => reach_m as f32,
+                _ => 0.0,
+            },
+        }
+    }
+
+    /// The ice cream somebody with the number `likes` eats.
+    fn ice_cream(likes: u64) -> Self {
+        Self {
+            item: ICE_CREAM,
+            shape: PrimitiveShape::IceCream,
+            size_m: ICE_CREAM_M,
+            color: ice_cream_color(likes),
+            lights_m: 0.0,
+        }
+    }
+}
+
 /// Everything held, worn, in the air and lying about.
 pub(super) struct Equipment {
     pub(super) rules: ShotRules,
     pub(super) watch: EquipmentWatch,
     shown: BTreeMap<PeerId, Vec<Shown>>,
+    /// How long the ice cream lasts yet that each player eats, in seconds.
+    eating_s: BTreeMap<PeerId, f64>,
     /// The second of play each player may throw or fire again.
     ready_s: BTreeMap<PeerId, f64>,
     flying: Vec<Flying>,
@@ -221,12 +263,20 @@ impl Equipment {
             rules,
             watch: EquipmentWatch::default(),
             shown: BTreeMap::new(),
+            eating_s: BTreeMap::new(),
             ready_s: BTreeMap::new(),
             flying: Vec::new(),
             lying: Vec::new(),
             marks: Vec::new(),
             painted: Vec::new(),
             wrapped: Vec::new(),
+        }
+    }
+
+    /// Has a player hold what they eat, if it is an ice cream, for `lasts_s` seconds.
+    pub(super) fn eats(&mut self, peer: PeerId, item: &str, lasts_s: f64) {
+        if item == ICE_CREAM {
+            self.eating_s.insert(peer, lasts_s);
         }
     }
 
@@ -803,7 +853,7 @@ impl PlayServer {
         self.equipment.painted.retain(|painted| {
             now < painted.until_s || !Self::wash(painted.entity, painted.was, world)
         });
-        self.show_carried(world);
+        self.show_carried(dt, world);
 
         let equipment = &mut self.equipment;
         equipment.watch.marks = equipment.marks.len();
@@ -899,8 +949,9 @@ impl PlayServer {
     }
 
     /// Keeps what is drawn on each player in step with what they hold and
-    /// wear. What is worn on the body is drawn as the figure's own colour.
-    fn show_carried(&mut self, world: &mut World) {
+    /// wear. What is worn on the body is drawn as the figure's own colour. Whoever eats an
+    /// ice cream has that in their hand, until it is gone or they need the hand.
+    fn show_carried(&mut self, dt: f64, world: &mut World) {
         let catalogue = &self.town.catalogue;
         let players = &self.players;
         self.equipment.shown.retain(|peer, shown| {
@@ -915,21 +966,37 @@ impl PlayServer {
         self.equipment
             .ready_s
             .retain(|peer, _| players.contains_key(peer));
+        self.equipment.eating_s.retain(|peer, left_s| {
+            *left_s -= dt;
+            *left_s > 0.0 && players.get(peer).is_some_and(Self::has_hands_free)
+        });
         for (peer, player) in players {
+            let eats = self.equipment.eating_s.contains_key(peer);
+            let held = player.inventory.held(catalogue).filter(|_| !eats);
             let shown = self.equipment.shown.entry(*peer).or_default();
             for (at, item) in [
-                (CarriedAt::Hand, player.inventory.held(catalogue)),
+                (CarriedAt::Hand, held.map(Drawn::of)),
+                (
+                    CarriedAt::Raised,
+                    eats.then(|| Drawn::ice_cream(player.net_id.0)),
+                ),
                 (
                     CarriedAt::Head,
-                    player.inventory.worn_at(WornAt::Head, catalogue),
+                    player
+                        .inventory
+                        .worn_at(WornAt::Head, catalogue)
+                        .map(Drawn::of),
                 ),
                 (
                     CarriedAt::Legs,
-                    player.inventory.worn_at(WornAt::Legs, catalogue),
+                    player
+                        .inventory
+                        .worn_at(WornAt::Legs, catalogue)
+                        .map(Drawn::of),
                 ),
             ] {
                 let index = shown.iter().position(|thing| thing.at == at);
-                let wanted = item.map(|item| item.id.as_str());
+                let wanted = item.as_ref().map(|item| item.item);
                 if let Some(index) = index {
                     let Some(thing) = shown.get_mut(index) else {
                         continue;
@@ -949,25 +1016,21 @@ impl PlayServer {
                 let Some(item) = item else {
                     continue;
                 };
-                let look = item.look.unwrap_or(PARCEL);
                 let (entity, _) = spawn_replicated(
                     world,
                     Self::person_transform(player.place, 0.0),
                     Appearance::Carried {
                         by: player.net_id,
                         at,
-                        shape: shape_of_look(&look),
-                        size: Vec3::from_array(look.size_m),
-                        color: color_of_look(&look),
-                        lights_m: match item.effect {
-                            Effect::Light { reach_m } => reach_m as f32,
-                            _ => 0.0,
-                        },
+                        shape: item.shape,
+                        size: item.size_m,
+                        color: item.color,
+                        lights_m: item.lights_m,
                     },
                 );
                 shown.push(Shown {
                     at,
-                    item: item.id.clone(),
+                    item: item.item.to_owned(),
                     entity,
                     place: player.place,
                 });

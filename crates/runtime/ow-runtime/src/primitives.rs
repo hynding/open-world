@@ -962,6 +962,9 @@ pub(crate) fn figure_mesh_of(
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::CleaningRopes => push_ropes(&mut mesh, size, floor),
         StandIn::CleaningPlatform => push_platform(&mut mesh, floor, color),
+        StandIn::MailTruck => {
+            crate::mail_truck_mesh::push_mail_truck(&mut mesh, size, floor, color);
+        }
         StandIn::Sweeper => crate::sweeper_mesh::push_sweeper(&mut mesh, size, floor, color),
         StandIn::GarbageTruck => push_garbage_truck(&mut mesh, size, floor, color, Arm::In),
         StandIn::GarbageTruckReaching => {
@@ -1437,6 +1440,12 @@ mod figure_tests {
                 StandIn::GarbageTruck,
                 crate::garbage_truck_mesh::GARBAGE_TRUCK_M,
                 0.52,
+                1.0,
+            ),
+            (
+                StandIn::MailTruck,
+                crate::mail_truck_mesh::MAIL_TRUCK_M,
+                0.0,
                 1.0,
             ),
             (StandIn::Sweeper, crate::sweeper_mesh::SWEEPER_M, 0.52, 1.0),

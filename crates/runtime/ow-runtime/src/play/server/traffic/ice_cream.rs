@@ -4,6 +4,7 @@
 //! One is a car in traffic that stops as a bus does, at places of its own and wherever it
 //! sees somebody. It sells through the window on its right side.
 
+use super::super::equipment::ICE_CREAM;
 use super::super::{PlayServer, Player};
 use super::buses::beside;
 use super::{APPEAR_WITHIN_M, CarShape, Lane, NOT_WITHIN_M, Ride, Slot, Traffic, TrafficCar};
@@ -22,8 +23,6 @@ use std::collections::BTreeMap;
 
 /// What the trucks are painted.
 pub(super) const TRUCK_PAINT: [f32; 4] = [0.82, 0.8, 0.74, 1.0];
-/// What one sells.
-const ICE_CREAM: &str = "ice-cream";
 /// The fewest houses with bins on a street for a truck to stop there of itself, or to come
 /// out there.
 const HOMES_FROM: usize = 2;

@@ -2,7 +2,9 @@
 //! its streets by the kerb, no faster than a person runs, and drivers go round it.
 
 use super::{CarShape, Lane, Ride, Slot, Traffic, TrafficCar};
+use crate::play::server::open_ground::from_side_m;
 use crate::sweeper_mesh::SWEEPER_M;
+use ow_geo::TileId;
 use ow_math::{DVec3, SeededRng};
 use ow_traffic::RoadClass;
 
@@ -12,6 +14,8 @@ pub(super) const SWEEPER_PAINT: [f32; 4] = [0.75, 0.76, 0.74, 1.0];
 const HOMES_FROM: usize = 2;
 /// Between which shares of the street from its start one begins.
 const BEGINS: (f64, f64) = (0.05, 0.12);
+/// How far from the middle of a lane a car parked beside it is at most, in metres.
+const BESIDE_LANE_M: f64 = 5.0;
 /// Mixed into the number of a tile for its sweepers.
 const SWEEPER_SALT: u64 = 0x7377_6565_7073;
 
@@ -53,6 +57,24 @@ pub(super) fn add_rounds(lanes: &mut [Lane], seed: u64) {
     }
 }
 
+impl Lane {
+    /// Whether a sweeper begins on it.
+    fn is_swept(&self) -> bool {
+        self.slots.iter().any(|slot| slot.ride == Ride::Sweeper)
+    }
+
+    /// Whether somewhere, in Earth-centred metres, is where a car would park beside it.
+    fn is_parked_beside(&self, at: DVec3) -> bool {
+        let local = self.frame.to_local(at);
+        let point = (local.x, -local.z);
+        let within_m = self.side_m.abs() + BESIDE_LANE_M;
+        self.line.windows(2).any(|pair| match pair {
+            [a, b] => from_side_m(point, *a, *b) < within_m,
+            _ => false,
+        })
+    }
+}
+
 /// Where the sweepers among the cars in traffic are, in Earth-centred metres.
 pub(super) fn places(cars: &[TrafficCar]) -> Vec<DVec3> {
     let sweepers = cars.iter().filter(|car| car.ride == Ride::Sweeper);
@@ -68,6 +90,16 @@ impl Traffic {
         } else {
             f64::MAX
         }
+    }
+
+    /// Whether a place in a tile, in Earth-centred metres, is at the kerb of a street that is
+    /// swept at this hour, so that nobody may park there.
+    pub(in crate::play::server) fn is_swept_now(&self, tile: TileId, at: DVec3) -> bool {
+        self.sweeping.contains(&tile)
+            && self.lanes.get(&tile).is_some_and(|lanes| {
+                let mut swept = lanes.iter().filter(|lane| lane.is_swept());
+                swept.any(|lane| lane.is_parked_beside(at))
+            })
     }
 
     /// Counts how far the sweepers have gone in `dt` seconds.

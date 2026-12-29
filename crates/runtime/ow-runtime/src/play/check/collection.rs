@@ -3,12 +3,14 @@
 //! On the day a street has its bins emptied they are said to be out, and a truck comes along
 //! it, stands before each house with its arm at the bin there, tips the bin and goes on.
 //! Drivers behind it go round it. On another day it does not come, and on the day the street is
-//! swept a sweeper does.
+//! swept a sweeper does, and nobody is parked in its way.
 
 use super::strike::resource;
 use super::{Coast, STREET_NORTH_M, STREET_REACH_M, STREET_WIDTH_M, Session, expect};
 use crate::garbage_truck_mesh::reached_m;
+use crate::play::KerbWatch;
 use crate::play::server::TrafficWatch;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
 
@@ -71,19 +73,32 @@ fn tipped_from(session: &Session, start: ow_geo::Geodetic) -> Option<(f64, f64)>
     Some((bin.x, -bin.z))
 }
 
+/// How many cars are parked along the street of the coast that begins at `start`.
+fn parked_on_the_street(session: &Session, start: Geodetic) -> usize {
+    let frame = LocalFrame::at(start);
+    let is_there = |at: &Geodetic| {
+        let north_m = -frame.to_local(at.to_ecef()).z;
+        (north_m - STREET_NORTH_M).abs() < f64::from(STREET_WIDTH_M)
+    };
+    let out = resource::<KerbWatch>(session).out;
+    out.iter().filter(|(at, _)| is_there(at)).count()
+}
+
 /// Watches a garbage truck go along a street with the adapter `physics` makes and reports
 /// how it went, or says what went wrong.
 pub fn check_collection(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<CollectionReport, String> {
     let begin = |days: f64, swept_days: f64| {
+        // The truck comes to a street with nobody parked in it.
+        let parked_share = if days > 0.0 { 0.0 } else { 0.8 };
         let mut coast = Coast::new()?;
         coast.homes = true;
         let start = coast.place(0.0, 0.0);
         let mut session = Session::start(physics(), coast, |config| {
             for (rule, value) in [
                 ("traffic.density", 1.5),
-                ("traffic.parked_share", 0.0),
+                ("traffic.parked_share", parked_share),
                 ("traffic.bicycle_share", 0.0),
                 ("breakdown.every_s", 0.0),
                 ("collection.days_a_week", days),
@@ -127,7 +142,8 @@ pub fn check_collection(
     let watch = resource::<TrafficWatch>(&session);
     let mut frames = session.frames;
 
-    let (session, _) = begin(0.0, 0.0)?;
+    let (mut session, start) = begin(0.0, 0.0)?;
+    session.run("cars being parked", 6.0)?;
     let other = resource::<TrafficWatch>(&session);
     frames += session.frames;
     expect(
@@ -135,7 +151,12 @@ pub fn check_collection(
         || format!("it came on another day: {other:?}"),
     )?;
 
-    let (mut session, _) = begin(0.0, 7.0)?;
+    let on_other_days = parked_on_the_street(&session, start);
+    expect(on_other_days > 3, || {
+        format!("only {on_other_days} cars are parked on other days")
+    })?;
+
+    let (mut session, start) = begin(0.0, 7.0)?;
     let mut waited_s = 0.0;
     while resource::<TrafficWatch>(&session).swept_m == 0.0 {
         expect(waited_s < SWEEPER_WITHIN_S, || "no sweeper came".to_owned())?;
@@ -143,6 +164,8 @@ pub fn check_collection(
         waited_s += 0.5;
     }
     session.run("a sweeper on its round", SWEEPS_FOR_S)?;
+    let left = parked_on_the_street(&session, start);
+    expect(left == 0, || format!("{left} cars are in its way"))?;
     let sweeps = resource::<TrafficWatch>(&session);
     let swept_m = sweeps.swept_m;
     let most_m = (SWEEPS_FOR_S + 0.5) * SWEEPER_MOST_M_S;

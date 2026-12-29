@@ -2525,6 +2525,10 @@ impl ClientModule for EarthViewer {
             let credits_px =
                 credits.map_or(0.0, |credits| credits_high_px(&credits, context.viewport));
             Hud::clear_credits(&mut own, credits_px, text_scale);
+            let logical = context.viewport.scale_factor.max(0.1);
+            let room_px = [context.viewport.width_px, context.viewport.height_px];
+            let [wide_px, high_px] = room_px.map(|side| side as f32 / logical);
+            Hud::break_lines(&mut own, (wide_px, high_px));
             widgets.append(&mut own);
             let mut interface = UiFrame {
                 widgets,
@@ -2619,6 +2623,7 @@ impl ClientModule for EarthViewer {
                 self.bathers.update(context.ports, eye, day, built, &fine_m);
                 self.kites.update(
                     context.ports,
+                    eye,
                     &self.bathers.fliers(),
                     self.wind_m_s(),
                     sea.seconds,
