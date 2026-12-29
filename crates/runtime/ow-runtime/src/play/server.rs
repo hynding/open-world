@@ -93,6 +93,7 @@ mod snakes;
 mod trains;
 mod trams;
 pub(crate) use traffic::{road_marks, round_of_tile};
+mod detector;
 mod dig;
 mod gas;
 mod golf;
@@ -116,6 +117,7 @@ pub use charging::ChargingWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
+pub use detector::DetectorWatch;
 pub use dig::DigWatch;
 pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
@@ -1019,6 +1021,7 @@ pub struct PlayServer {
     gas: gas::GasMains,
     blasts: blast::Blasts,
     holes: dig::Holes,
+    detectors: detector::Detectors,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
     /// The boats out at sea that are solid.
@@ -1219,6 +1222,7 @@ impl PlayServer {
         let mut gas_rules = ow_destruction::GasRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
+        let mut buried_rules = ow_destruction::BuriedRules::default();
         let mut main_rules = ow_destruction::MainRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
@@ -1312,6 +1316,7 @@ impl PlayServer {
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
+            .and_then(|()| buried_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
@@ -1409,6 +1414,7 @@ impl PlayServer {
             gas: gas::GasMains::new(gas_rules),
             blasts: blast::Blasts::new(blast_rules),
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
+            detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
@@ -1541,6 +1547,7 @@ impl PlayServer {
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
             self.holes.rules.rule_set(),
+            self.detectors.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
@@ -2978,6 +2985,7 @@ impl PlayServer {
                 .or_else(|| self.golf_prompt(player, peer))
                 .or_else(|| self.golf_offer(player))
                 .or_else(|| self.telescope_prompt(player))
+                .or_else(|| self.detector_prompt(peer))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
                 .or_else(|| self.drink_prompt(player))
@@ -3855,6 +3863,7 @@ impl ServerModule for PlayServer {
             self.step_quake(context);
             self.step_slides(dt, context);
             self.step_holes(context);
+            self.step_detectors(context);
             self.step_surge(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });

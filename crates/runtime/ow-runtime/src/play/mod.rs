@@ -37,7 +37,7 @@ pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
     BenchWatch, Blackout, BlastWatch, BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain,
     CabStop, ChargingWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DailyWatch,
-    DamageWatch, DigWatch, EquipmentWatch, FareWatch, FishingWatch, Flood, GasWatch,
+    DamageWatch, DetectorWatch, DigWatch, EquipmentWatch, FareWatch, FishingWatch, Flood, GasWatch,
     GetIntoTrouble, GolfWatch, HOST_FUNCTIONS, HaulWatch, HauloutWatch, HorseWatch, HouseWatch,
     HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch, LawWatch, LeakGas, LiftWatch,
     MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, ModLookedOver, ModWatch, NoiseWatch, PetWatch,

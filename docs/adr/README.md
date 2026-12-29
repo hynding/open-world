@@ -284,6 +284,7 @@ core crate, and any exception to the engineering standards.
 | [0327](0327-cabs-come-and-drive.md) | A called cab comes along the roads and drives the player there |
 | [0328](0328-drivers-go-round-a-car-someone-has-got-into.md) | Drivers keep going round a car that somebody has just got into |
 | [0329](0329-players-drive-people-for-money.md) | A player can pick people up and drive them where they want to go for money |
+| [0330](0330-a-metal-detector-finds-what-people-lost.md) | A metal detector tells where things lie in the ground, which follow from a number, and a spade brings them up |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

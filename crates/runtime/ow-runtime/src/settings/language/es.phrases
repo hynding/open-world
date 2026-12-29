@@ -1600,3 +1600,17 @@ Your mark = Tu marca
 Your game is open: the list of friends has the invitation = Tu partida está abierta: la lista de amigos tiene la invitación
 Press {} to see your friends = Pulsa {} para ver a tus amigos
 Mark the place you look at = Marcar el lugar que miras
+
+## A metal detector
+Metal detector = Detector de metales
+The detector hums: dig here = El detector zumba: cava aquí
+The detector beeps: {} m ahead = El detector pita: a {} m, delante
+The detector beeps: {} m behind you = El detector pita: a {} m, detrás de ti
+The detector beeps: {} m to the right = El detector pita: a {} m, a la derecha
+The detector beeps: {} m to the left = El detector pita: a {} m, a la izquierda
+{}: walk over sand and grass with it, and dig where it says = {}: camina con él sobre arena y hierba, y cava donde te diga
+a rusty nail = un clavo oxidado
+a house key = una llave de casa
+a pair of sunglasses = unas gafas de sol
+a wristwatch = un reloj de pulsera
+a gold ring = un anillo de oro

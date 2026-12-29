@@ -91,6 +91,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Punch => blows::punch(),
         Ball => blows::ball(),
         Whistle => fair::whistle(),
+        Beep => fair::beep(),
         Hook => blows::hook(),
         Canopy => blows::canopy(),
 
