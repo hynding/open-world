@@ -109,6 +109,7 @@ impl Seat {
         let chat = ow_session::Chat {
             from: String::new(),
             text: text.to_owned(),
+            to_group: false,
         };
         let _ = self
             .client

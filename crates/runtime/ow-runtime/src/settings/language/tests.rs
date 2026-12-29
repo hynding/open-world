@@ -40,8 +40,28 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
         ),
         ("Cup of coffee: sold out", "Taza de café: agotado"),
         (
+            "Missing: hood, front bumper, left mirror and 3 more. Loose: right door",
+            "Falta: capó, parachoques delantero, espejo izquierdo y 3 más. Suelto: puerta derecha",
+        ),
+        (
+            "Missing: outboard motor. Press 2 to mend it for $40.00 (you cannot pay), 3 to fill it up, E to get out",
+            "Falta: motor fueraborda. Pulsa 2 para repararlo por $40.00 (no te alcanza), 3 para llenar el depósito, E para bajar",
+        ),
+        (
+            "It is damaged. Press 2 to mend it for $40.00, E to get off",
+            "Está dañado. Pulsa 2 para repararlo por $40.00, E para bajar",
+        ),
+        (
             "40 km/h   gear 3   2100 rpm",
             "40 km/h   marcha 3   2100 rpm",
+        ),
+        (
+            "Ana: You again. Stay back.",
+            "Ana: Tú otra vez. No te acerques.",
+        ),
+        (
+            "Busy. I'm on my way to class.",
+            "Con mucho que hacer. Voy a clase.",
         ),
         (
             "Hello! How's it going? The Coral Cafe. It's 40 metres north of here.",

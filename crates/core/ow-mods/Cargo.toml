@@ -1,0 +1,18 @@
+[package]
+name = "ow-mods"
+description = "Mods: items, rules, models, places and scripts that anybody can add to the world, read from text with limits."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-assembly.workspace = true
+ow-destruction.workspace = true
+ow-inventory.workspace = true
+ow-math.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true

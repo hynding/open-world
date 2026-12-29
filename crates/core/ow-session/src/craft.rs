@@ -1,6 +1,7 @@
 //! A motorcycle, a boat or an aircraft as a save has it.
 
 use crate::handover::RideKind;
+use ow_vehicles::Parts;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The most of them a save may hold.
@@ -25,6 +26,10 @@ pub struct KeptCraft {
     pub heading_rad: f64,
     /// How full its tank is, from 0 to 1. Full for what has none.
     pub fuel: f32,
+    /// The share of its strength it has left, 0 to 1.
+    pub health: f32,
+    /// Which of its parts hang loose or are gone.
+    pub parts: Parts,
 }
 
 impl KeptCraft {
@@ -34,10 +39,12 @@ impl KeptCraft {
             && self.height_m.is_none_or(f64::is_finite)
             && self.heading_rad.is_finite()
             && (0.0..=1.0).contains(&self.fuel)
+            && (0.0..=1.0).contains(&self.health)
     }
 }
 
-/// Writes what someone rides, sails and flies.
+/// Writes what someone rides, sails and flies, but not what has become of it: a save has
+/// that further on.
 pub(crate) fn write_crafts(to: &mut ByteWriter, crafts: &[KeptCraft]) {
     let crafts = &crafts[..crafts.len().min(MAX_KEPT_CRAFTS)];
     to.varint(crafts.len() as u64);
@@ -72,6 +79,8 @@ pub(crate) fn read_crafts(from: &mut ByteReader<'_>) -> Result<Option<Vec<KeptCr
             longitude_rad: from.f64()?,
             heading_rad: from.f64()?,
             fuel: from.f32()?,
+            health: 1.0,
+            parts: Parts::WHOLE,
             height_m: match from.u8()? {
                 0 => None,
                 1 => Some(from.f64()?),
@@ -99,6 +108,8 @@ mod tests {
             height_m: Some(12.0),
             heading_rad: 1.0,
             fuel: 0.25,
+            health: 1.0,
+            parts: Parts::WHOLE,
         };
         let back = |crafts: &[KeptCraft]| {
             let mut w = ByteWriter::new();

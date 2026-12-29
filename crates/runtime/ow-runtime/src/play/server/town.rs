@@ -10,9 +10,12 @@
 mod aim;
 mod brawl;
 mod buskers;
+mod chats;
 mod company;
 mod concert;
 mod crossing;
+mod doings;
+mod fares;
 mod film;
 mod grip;
 mod homes;
@@ -30,6 +33,7 @@ mod shelves;
 mod sitters;
 mod treats;
 mod trucks;
+mod visits;
 mod work;
 mod yard_sales;
 
@@ -39,6 +43,9 @@ pub use brawl::StrikeWatch;
 pub use buskers::StreetWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
+pub use doings::DailyWatch;
+pub use fares::FareWatch;
+pub(super) use fares::Shift;
 pub(super) use film::Extra;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
@@ -64,13 +71,14 @@ use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use market::Market;
 use onward::Onward;
 use ow_agents::{
-    Composure, ConflictRules, Crossing, Deed, Identity, LawRules, RegardRules, RunRules, Stance,
-    StreetRules, Thrown, Topic, Walker, going_round, identity, say, share_outdoors,
+    Composure, ConflictRules, Crossing, DailyRules, Deed, Identity, LawRules, RegardRules,
+    RunRules, Stance, StreetRules, Thrown, Topic, Walker, going_round, identity, say,
+    share_outdoors,
 };
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
-use ow_economy::{EconomyRules, HireRules, Shop, ShopKind, TradeError, WorkRules};
+use ow_economy::{EconomyRules, FareRules, HireRules, Shop, ShopKind, TradeError, WorkRules};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Catalogue, Effect, GearKind, Inventory, InventoryError, money_text};
@@ -392,6 +400,14 @@ struct Person {
     at_market: bool,
     /// The house they came out of for a while, if they did.
     home: Option<homes::Home>,
+    /// The door of the shop they last went into, until they are well away from it.
+    been_to: Option<Geodetic>,
+    /// The number of whoever they last stopped to talk with.
+    met: Option<u64>,
+    /// The player they last called out to, until they are well away from them.
+    hailed: Option<PeerId>,
+    /// What they saw or were told of, and speak of.
+    news: Option<doings::News>,
     /// The bus stop they last had to do with, until they are well away from
     /// it.
     done_with: Option<Geodetic>,
@@ -431,13 +447,24 @@ pub(super) struct Town {
     /// What errands pay.
     pub(super) work: WorkRules,
     /// What people ask to come along.
-    hire: HireRules,
+    pub(super) hire: HireRules,
+    pub(super) fares: FareRules,
     /// How people remember what was done to them.
     regard: RegardRules,
     /// How music is played on the streets.
     pub(super) street: StreetRules,
     /// What there has been of it in this session.
     street_watch: StreetWatch,
+    /// What people do on the street besides walking along it.
+    pub(super) daily: DailyRules,
+    daily_watch: DailyWatch,
+    /// What people have begun to do since the last look, and where.
+    begun: Vec<(&'static str, Geodetic)>,
+    /// What the log has been told of.
+    told_of: Vec<&'static str>,
+    /// The houses there are, by tile, and how many times it was seen to who comes out of one.
+    doors: BTreeMap<TileId, Vec<homes::House>>,
+    looks: u64,
     /// What has happened that people stop to look at.
     sights: Vec<buskers::Stage>,
     /// Whether somebody stands and looks at one of them.
@@ -632,21 +659,29 @@ impl Town {
     }
 
     pub(super) fn new(
+        catalogue: Catalogue,
         economy: EconomyRules,
-        (work, hire, regard): (WorkRules, HireRules, RegardRules),
-        (street, running): (StreetRules, RunRules),
+        (work, hire, fares, regard): (WorkRules, HireRules, FareRules, RegardRules),
+        (street, running, daily): (StreetRules, RunRules, DailyRules),
         conflict: ConflictRules,
         law: LawRules,
         strike: StrikeRules,
     ) -> Self {
         Self {
-            catalogue: Catalogue::built_in(),
+            catalogue,
             economy,
             work,
             hire,
+            fares,
             regard,
             street,
             street_watch: StreetWatch::default(),
+            daily,
+            daily_watch: DailyWatch::default(),
+            begun: Vec::new(),
+            told_of: Vec::new(),
+            doors: BTreeMap::new(),
+            looks: 0,
             sights: Vec::new(),
             is_looked_at: false,
             is_bought_from: false,
@@ -946,6 +981,7 @@ impl Town {
                     || person.plays()
                     || person.brings_any_mail()
                     || person.at_market
+                    || person.beside().is_some()
                     || away <= INDOORS_BEYOND_M);
             if !stays {
                 person.vanish(physics, world);
@@ -956,6 +992,7 @@ impl Town {
             }
             stays
         });
+        let mut pairs: Vec<(u64, u64, Geodetic, f64)> = Vec::new();
         for (tile, list) in stretches.iter_mut() {
             for (number, stretch) in list.iter_mut().enumerate() {
                 let short_m = stretch.short_m();
@@ -1005,6 +1042,14 @@ impl Town {
                     let (entity, _) =
                         spawn_replicated(world, PlayServer::person_transform(at, heading), look);
                     slot.out = true;
+                    // Buses take people one by one.
+                    if runs.is_none()
+                        && !slot.races
+                        && !riders::takes_buses(slot.id)
+                        && let Some(with) = self.daily.walks_with(slot.id)
+                    {
+                        pairs.push((slot.id, with, at, heading));
+                    }
                     self.people.push(Person {
                         id: slot.id,
                         identity: who,
@@ -1029,6 +1074,10 @@ impl Town {
                         heard: None,
                         at_market: false,
                         home: None,
+                        been_to: None,
+                        met: None,
+                        hailed: None,
+                        news: None,
                         done_with: None,
                         place: at,
                         heading_rad: heading,
@@ -1047,6 +1096,14 @@ impl Town {
                     });
                 }
             }
+        }
+        for (who, with, at, heading_rad) in pairs {
+            if self.people.iter().any(|person| person.id == with) {
+                continue;
+            }
+            let mut person = self.someone_at(with, at, heading_rad, world);
+            person.music = Some(buskers::Music::Beside(chats::Beside::with(who)));
+            self.people.push(person);
         }
     }
 
@@ -1249,6 +1306,13 @@ impl Town {
         let stretches = &self.stretches;
         let wet_places = &self.wet;
         watch.waiting = 0;
+        // Those who stand and talk are walked round.
+        let stand: Vec<Geodetic> = self
+            .people
+            .iter()
+            .filter(|person| person.chats_with().is_some())
+            .map(|person| person.place)
+            .collect();
         for person in &mut self.people {
             if person.composure.is_down()
                 || person.composure.is_fighting()
@@ -1349,6 +1413,21 @@ impl Town {
                     wanted_m = round_m;
                 }
                 most_m *= RUNS_ASIDE_TIMES;
+            }
+            let stand: Vec<(f64, f64)> = stand
+                .iter()
+                .filter(|at| {
+                    let (away_m, up_m) = apart(person.place, **at);
+                    away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M
+                })
+                .map(|at| {
+                    let local = person.frame.to_local(at.to_ecef());
+                    (local.x, -local.z)
+                })
+                .collect();
+            let round_m = going_round(position, heading_rad, &stand, PASSES_M);
+            if round_m.abs() > wanted_m.abs() {
+                wanted_m = round_m;
             }
             person.aside_m += (wanted_m - person.aside_m).clamp(-most_m, most_m);
             watch.most_aside_m = watch.most_aside_m.max(person.aside_m.abs());
@@ -1570,7 +1649,9 @@ impl PlayServer {
             let players = self.watchers();
             // More are out at the hours when more people are, and in
             // weather that keeps fewer of them in.
-            let share = share_outdoors(hour) * self.weather.outdoor_share().clamp(0.0, 1.0);
+            let share = share_outdoors(hour)
+                * self.weather.outdoor_share().clamp(0.0, 1.0)
+                * self.town.daily.alone_share();
             self.town.sights = self.sights(&players);
             self.town.parked = self.car_spots().collect();
             self.town.set_race(turn.has_race);
@@ -1728,6 +1809,7 @@ impl PlayServer {
             }
             self.town
                 .set_buskers_out(&turn, &players, &self.ceded, &self.ground, context.world);
+            self.look_for_doings((passed_s, hour), &players, context);
         }
         self.step_grips(context);
         if settled {
@@ -1749,6 +1831,7 @@ impl PlayServer {
         self.step_knocks(dt, context);
         self.step_law(dt, context);
         self.step_company(dt, context);
+        self.step_fares(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
         in_the_way.extend(self.car_spots());
@@ -1756,14 +1839,9 @@ impl PlayServer {
             self.across_in_the_way()
                 .map(|held| Geodetic::from_ecef(held.transform.translation)),
         );
-        let talking: Vec<u64> = self
-            .players
-            .values()
-            .filter_map(|player| match player.panel {
-                Panel::Talk { person, .. } => Some(person),
-                _ => None,
-            })
-            .collect();
+        let mut talking = self.talked_to();
+        // Whoever is with them waits.
+        talking.extend(self.town.with_any_of(&talking));
         let (rules, dark) = self.traffic.lights_rules();
         let mut cars = self.traffic.cars();
         cars.extend(
@@ -1800,8 +1878,10 @@ impl PlayServer {
         let taken = self.seats_taken();
         self.town
             .step_sitters(dt, &benches, &taken, &talking, &self.ground, context.world);
-        self.town
+        let talks = self
+            .town
             .step_music(dt, &turn, &talking, &self.ground, context.world);
+        self.pass_on(&talks);
         self.note_music(context);
         self.note_onlookers(context);
         let stops = std::mem::take(&mut self.town.bus_stops);
@@ -2081,6 +2161,11 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.riding.is_some());
+        let used = self
+            .players
+            .get(&peer)
+            .and_then(|player| player.inventory.stacks().get(line))
+            .map(|stack| stack.item.clone());
         if let Some(said) = self.use_by_hand(peer, line, context) {
             if let Some(player) = self.players.get_mut(&peer) {
                 // Whoever is off on what they took out needs the bag no more.
@@ -2093,6 +2178,9 @@ impl PlayServer {
                         putting_down: false,
                     }
                 };
+            }
+            if let Some(item) = used {
+                self.tell_mod_of_item(peer, &item, context);
             }
             return;
         }
@@ -2155,7 +2243,11 @@ impl PlayServer {
                 | Effect::Petrol { .. }
                 | Effect::Tune(_),
             ) => {
-                format!("{name}: nothing to do with it here.")
+                if self.mods.answers_for(&id) {
+                    format!("{name}: used.")
+                } else {
+                    format!("{name}: nothing to do with it here.")
+                }
             }
             Err(_) => return,
         };
@@ -2164,6 +2256,7 @@ impl PlayServer {
             page,
             putting_down: false,
         };
+        self.tell_mod_of_item(peer, &id, context);
     }
 
     fn ask(&mut self, peer: PeerId, person: u64, line: usize, context: &mut ServerContext<'_>) {
@@ -2180,13 +2273,14 @@ impl PlayServer {
             0..=2 | 4 if wary => say(&who, &Topic::Refusal),
             0 => {
                 self.note_deed(peer, person, Deed::Talked);
-                self.speak(
-                    peer,
-                    &who,
-                    "Stopped in the street by a stranger who asks how they are.",
-                    &Topic::HowAreYou,
-                    context,
-                )
+                let seconds = context.clock.simulated_seconds();
+                let day = self.day_of(person, self.hour(seconds), seconds);
+                let situation = format!(
+                    "Stopped in the street by a stranger who asks how they are. On their mind: {}",
+                    day.as_deref().unwrap_or("nothing")
+                );
+                let said = self.speak(peer, &who, &situation, &Topic::HowAreYou, context);
+                day.map_or(said.clone(), |day| format!("{said} {day}"))
             }
             1 => {
                 let shop = self

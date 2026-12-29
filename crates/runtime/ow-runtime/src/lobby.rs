@@ -8,13 +8,13 @@
 //! of members is sent to all whenever it changes.
 
 use crate::voice_relay::{Speaker, VoiceRelay};
-use crate::{Eyes, VoiceRules};
+use crate::{Eyes, Groups, HouseInvitation, Secrets, VoiceRules};
 use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
-    About, Across, Ban, BanList, Chat, Handover, Hello, MessageKind, ModeratorList,
+    About, Across, Ban, BanList, Chat, GroupAsk, Handover, Hello, MessageKind, ModeratorList,
     PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Snapshot, Speech, SpeechAcross,
     StartPlace, Welcome, clean_chat, clean_name, message_kind,
 };
@@ -24,8 +24,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 const DEFAULT_NAME: &str = "Player";
 /// What a line that asks something of the server begins with.
 const COMMAND_MARK: char = '/';
+/// What a line for the speaker's group alone begins with.
+const GROUP_MARK: &str = "/g ";
 /// What a player is told who asks for something there is not.
-const COMMANDS: &str = "You can say /mute, /unmute, /block or /unblock and a NAME.";
+const COMMANDS: &str = "You can say /mute, /unmute, /block or /unblock and a NAME, and \
+     /g TEXT to your group.";
 /// What a moderator is told besides.
 const MODERATOR_COMMANDS: &str =
     " You can also say /kick, /ban or /unban and a NAME, and /say TEXT.";
@@ -44,6 +47,11 @@ rule_struct! {
         rejoin_seconds: 120.0,
         /// The most lines one player may say in ten seconds.
         chat_lines: 5.0,
+        /// Whether only those who come with an invitation may join: 1 for yes,
+        /// 0 for no.
+        invited_only: 0.0,
+        /// How long a mark for one's group stands, in seconds.
+        mark_seconds: 180.0,
     }
 }
 
@@ -84,6 +92,15 @@ impl Members {
     /// Whether nobody is in the session.
     pub fn is_empty(&self) -> bool {
         self.members.is_empty()
+    }
+
+    /// These members, for tests.
+    #[cfg(test)]
+    pub(crate) fn of_these(members: impl IntoIterator<Item = (PeerId, Member)>) -> Self {
+        Self {
+            members: members.into_iter().collect(),
+            left: Vec::new(),
+        }
     }
 
     /// The members who left since the last tick.
@@ -333,6 +350,20 @@ impl Lobby {
             || listed(&self.blocked, from, to))
     }
 
+    /// Whether either of two members has blocked the other.
+    fn are_apart(&self, members: &Members, one: PeerId, other: PeerId) -> bool {
+        let who = |peer: PeerId| members.of(peer).map(|member| Who::of(peer, member));
+        let (Some(one), Some(other)) = (who(one), who(other)) else {
+            return false;
+        };
+        let blocks = |by: Who, whom: Who| {
+            self.blocked
+                .get(&by)
+                .is_some_and(|list| list.contains(&whom))
+        };
+        blocks(one, other) || blocks(other, one)
+    }
+
     /// Passes on what a member says aloud to those near enough to hear it.
     fn carry_voice(
         &mut self,
@@ -547,6 +578,7 @@ impl Lobby {
         telemetry: &mut dyn TelemetryPort,
         speaker: PeerId,
         said: &Chat,
+        groups: &Groups,
     ) {
         let Some(from) = members.members.get(&speaker) else {
             return;
@@ -554,7 +586,9 @@ impl Lobby {
         let from = Who::of(speaker, from);
         let bytes = said.encode();
         for (peer, member) in &members.members {
-            if self.hears(Who::of(*peer, member), from) {
+            let is_for_them =
+                !said.to_group || *peer == speaker || groups.are_together(speaker, *peer);
+            if is_for_them && self.hears(Who::of(*peer, member), from) {
                 send(net, telemetry, *peer, bytes.clone());
             }
         }
@@ -682,6 +716,7 @@ impl Lobby {
                 let told = Chat {
                     from: String::new(),
                     text: format!("You are a moderator now.{MODERATOR_COMMANDS}"),
+                    to_group: false,
                 };
                 send(net, telemetry, *peer, told.encode());
                 format!("{name} is a moderator")
@@ -694,6 +729,7 @@ impl Lobby {
     fn put_out(
         &mut self,
         members: &mut Members,
+        groups: &mut Groups,
         net: &mut dyn NetPort,
         telemetry: &mut dyn TelemetryPort,
         name: &str,
@@ -734,6 +770,8 @@ impl Lobby {
         self.voices.forget(peer);
         // Someone put out is not put back where they were.
         self.went.remove(&member.token);
+        groups.exit(peer, member.token, None);
+        groups.turn_away(member.token);
         // With no number, so that no place is kept for them.
         members.left.push((
             peer,
@@ -750,6 +788,7 @@ impl Lobby {
                 member.name,
                 if ban { "banned" } else { "put out" }
             ),
+            to_group: false,
         };
         Self::say_to_all(members, net, telemetry, &said);
     }
@@ -783,6 +822,13 @@ impl Lobby {
         let remote = net.capabilities().remote;
         let mut members = world.resource::<Members>().cloned().unwrap_or_default();
         members.left.clear();
+        let mut groups = world.remove_resource::<Groups>().unwrap_or_default();
+        let mut secrets = world.remove_resource::<Secrets>().unwrap_or_default();
+        let house = world
+            .resource::<HouseInvitation>()
+            .map(|house| house.0.clone())
+            .unwrap_or_default();
+        let invited_only = rules.invited_only >= 0.5;
 
         for event in events {
             match event {
@@ -805,6 +851,8 @@ impl Lobby {
                         if member.token != 0 {
                             self.went.insert(member.token, seconds);
                         }
+                        let until_s = seconds + rules.rejoin_seconds;
+                        groups.exit(*peer, member.token, Some(until_s));
                         telemetry.log(
                             Severity::Info,
                             "lobby",
@@ -872,6 +920,23 @@ impl Lobby {
                             );
                             continue;
                         }
+                        let invited = groups.invited(&hello.invitation, &house);
+                        if invited_only && invited.is_none() && !groups.knows(hello.token) {
+                            Self::refuse(
+                                net,
+                                telemetry,
+                                *from,
+                                RefusalReason::Uninvited,
+                                if hello.invitation.is_empty() {
+                                    "Only invited players can join this server. Ask a friend \
+                                     who plays on it for an invitation."
+                                } else {
+                                    "This invitation is not good any more. Ask for a new one."
+                                }
+                                .to_owned(),
+                            );
+                            continue;
+                        }
                         if members.len() as f64 >= rules.max_players {
                             Self::refuse(
                                 net,
@@ -896,6 +961,19 @@ impl Lobby {
                                 handed: hello.handed,
                             },
                         );
+                        groups.enter(*from, hello.token, invited, &mut secrets, seconds);
+                        // Whoever is to start beside a friend waits over them from the
+                        // first, and not over where others start.
+                        let beside = groups
+                            .beside(*from)
+                            .filter(|_| !back)
+                            .and_then(|friend| world.resource::<Eyes>()?.of(friend))
+                            .map(ow_geo::Geodetic::from_ecef)
+                            .map(|place| StartPlace {
+                                latitude_rad: place.latitude_rad,
+                                longitude_rad: place.longitude_rad,
+                                heading_rad: greeting.start.map_or(0.0, |start| start.heading_rad),
+                            });
                         telemetry.log(
                             Severity::Info,
                             "lobby",
@@ -914,7 +992,7 @@ impl Lobby {
                                 server_name: server_name.clone(),
                                 max_players: rules.max_players.max(0.0) as u32,
                                 back,
-                                start: greeting.start,
+                                start: beside.or(greeting.start),
                                 rules: greeting.rules.clone(),
                             }
                             .encode(),
@@ -922,6 +1000,7 @@ impl Lobby {
                         let said = Chat {
                             from: String::new(),
                             text: format!("{name} {}.", if back { "is back" } else { "joined" }),
+                            to_group: false,
                         };
                         Self::say_to_all(&members, net, telemetry, &said);
                     }
@@ -931,6 +1010,7 @@ impl Lobby {
                             name: server_name.clone(),
                             players: members.len() as u32,
                             max_players: rules.max_players.max(0.0) as u32,
+                            by_invitation: invited_only,
                         };
                         send(net, telemetry, *from, about.encode());
                     }
@@ -938,7 +1018,9 @@ impl Lobby {
                         // From another server, which is nobody's member.
                         let key = world.resource::<ServerKey>().map_or(0, |key| key.0);
                         match Handover::decode(bytes) {
-                            Ok((given, handover)) if key != 0 && given == key => {
+                            Ok((given, mut handover)) if key != 0 && given == key => {
+                                let until_s = seconds + rules.rejoin_seconds;
+                                groups.expect(handover.token, handover.group.take(), until_s);
                                 telemetry.log(
                                     Severity::Info,
                                     "lobby",
@@ -1027,6 +1109,30 @@ impl Lobby {
                             }
                         }
                     }
+                    Some(MessageKind::GroupAsk) => {
+                        let Ok(Some(ask)) = GroupAsk::decode(bytes) else {
+                            continue;
+                        };
+                        if members.of(*from).is_none() {
+                            continue;
+                        }
+                        let answer = groups.ask(
+                            *from,
+                            ask,
+                            &members,
+                            &mut secrets,
+                            (seconds, rules.mark_seconds.max(0.0)),
+                            &|one, other| self.are_apart(&members, one, other),
+                        );
+                        if let Some(text) = answer {
+                            let answer = Chat {
+                                from: String::new(),
+                                text,
+                                to_group: false,
+                            };
+                            send(net, telemetry, *from, answer.encode());
+                        }
+                    }
                     Some(MessageKind::Chat) => {
                         let Some(member) = members.members.get(from) else {
                             continue;
@@ -1046,6 +1152,19 @@ impl Lobby {
                             continue;
                         }
                         spoke.push_back(seconds);
+                        if let Some(text) = text
+                            .strip_prefix(GROUP_MARK)
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty())
+                        {
+                            let said = Chat {
+                                from: member.name.clone(),
+                                text: text.to_owned(),
+                                to_group: true,
+                            };
+                            self.pass_on(&members, net, telemetry, *from, &said, &groups);
+                            continue;
+                        }
                         if let Some(line) = text.strip_prefix(COMMAND_MARK) {
                             let before = by_moderators.len();
                             let text = self.command(
@@ -1066,6 +1185,7 @@ impl Lobby {
                                 let answer = Chat {
                                     from: String::new(),
                                     text,
+                                    to_group: false,
                                 };
                                 send(net, telemetry, *from, answer.encode());
                             }
@@ -1074,8 +1194,9 @@ impl Lobby {
                         let said = Chat {
                             from: member.name.clone(),
                             text,
+                            to_group: false,
                         };
-                        self.pass_on(&members, net, telemetry, *from, &said);
+                        self.pass_on(&members, net, telemetry, *from, &said, &groups);
                     }
                     _ => {}
                 },
@@ -1090,10 +1211,11 @@ impl Lobby {
         for request in asked {
             match request {
                 AdminRequest::Kick(name) => {
-                    self.put_out(&mut members, net, telemetry, &name, None);
+                    self.put_out(&mut members, &mut groups, net, telemetry, &name, None);
                 }
                 AdminRequest::Ban(name) => {
-                    self.put_out(&mut members, net, telemetry, &name, Some(&mut bans));
+                    let bans = Some(&mut bans);
+                    self.put_out(&mut members, &mut groups, net, telemetry, &name, bans);
                 }
                 AdminRequest::Unban(name) => {
                     let words = if bans.lift(&name) > 0 {
@@ -1119,6 +1241,7 @@ impl Lobby {
                         let said = Chat {
                             from: String::new(),
                             text,
+                            to_group: false,
                         };
                         Self::say_to_all(&members, net, telemetry, &said);
                     }
@@ -1151,6 +1274,14 @@ impl Lobby {
             }
             self.roster_sent = roster;
         }
+        if remote {
+            let blocks = |one, other| self.are_apart(&members, one, other);
+            for (peer, news) in groups.news(&members, world.resource::<Eyes>(), seconds, &blocks) {
+                send(net, telemetry, peer, news.encode());
+            }
+        }
+        world.insert_resource(groups);
+        world.insert_resource(secrets);
         world.insert_resource(members);
         world.insert_resource(Bans(bans));
         world.insert_resource(Moderators(moderators));

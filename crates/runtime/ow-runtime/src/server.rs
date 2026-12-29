@@ -76,6 +76,7 @@ impl PlayerInputs {
 #[derive(Debug, Clone, Default)]
 pub struct Eyes {
     places: BTreeMap<PeerId, (ow_math::DVec3, Option<ow_session::NetId>)>,
+    doing: BTreeMap<PeerId, ow_session::PlayerActivity>,
 }
 
 impl Eyes {
@@ -100,9 +101,23 @@ impl Eyes {
         self.places.insert(peer, (place_m, figure));
     }
 
+    /// What one player is doing, once they are in the world.
+    pub fn doing(&self, peer: PeerId) -> Option<ow_session::PlayerActivity> {
+        self.doing.get(&peer).copied()
+    }
+
+    /// Says what one player is doing, or that they have yet to be in the world.
+    pub fn set_doing(&mut self, peer: PeerId, activity: Option<ow_session::PlayerActivity>) {
+        match activity {
+            Some(activity) => self.doing.insert(peer, activity),
+            None => self.doing.remove(&peer),
+        };
+    }
+
     /// Forgets a player who has gone.
     pub fn forget(&mut self, peer: PeerId) {
         self.places.remove(&peer);
+        self.doing.remove(&peer);
     }
 }
 

@@ -9,7 +9,8 @@
 //!
 //! [`pigeon`] says how the birds of a flock on the pavement walk about and fly up when
 //! somebody comes, and [`squirrel`] how one looks for nuts and runs up its
-//! tree, and [`sanderling`] how waders run after the waves. As with [`Small`] animals nothing
+//! tree, and [`sanderling`] how waders run after the waves, and [`percher`] how gulls,
+//! cormorants, pelicans and herons rest on posts by the water. As with [`Small`] animals nothing
 //! of them is sent.
 //!
 //! A [`Dog`] is a pet: it follows its owner, sits, stays, waits where
@@ -22,6 +23,7 @@ mod grunion;
 mod haulout;
 mod herd;
 mod insects;
+mod percher;
 mod pigeon;
 mod sanderling;
 mod snake;
@@ -36,6 +38,7 @@ pub use haulout::{HauloutRules, heave_rad, turned_rad};
 pub use insects::{
     Flight, LIZARD_SHY_M, Outdoors, Small, flight, lizard_is_back, lizard_push, lizard_ran_m,
 };
+pub use percher::{Percher, percher, percher_flies_s, perchers_are_out};
 pub use pigeon::{
     FLOCK_SPREADS_M, Pigeon, PigeonWings, flock_flies_s, flock_size, pigeon, pigeon_shy_m,
     pigeons_are_out,

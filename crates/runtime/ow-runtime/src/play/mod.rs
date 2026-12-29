@@ -30,21 +30,23 @@ pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated}
 pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]
 pub(crate) use hud::panel_line_middle_px;
-pub use hud::{Hud, Minimap};
+pub use hud::{Hud, MapShape, MapSign, Minimap};
 pub(crate) use hud::{TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
 pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
     BenchWatch, Blackout, BlastWatch, BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain,
-    CabStop, ChargingWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch,
-    DigWatch, EquipmentWatch, FishingWatch, Flood, GasWatch, GetIntoTrouble, GolfWatch,
-    HOST_FUNCTIONS, HaulWatch, HauloutWatch, HorseWatch, HouseWatch, HydrantWatch, Ignite,
-    KerbWatch, LandmarkWatch, LapWatch, LawWatch, LeakGas, LiftWatch, MedicsWatch, NoiseWatch,
-    PetWatch, PlacedCourt, PlacedTelescope, PlayConfig, PlayServer, PowerWatch, QuakeWatch,
-    RefreshWatch, RescueWatch, RiderWatch, RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip,
-    SnakeWatch, SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll,
-    TelescopeWatch, ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave,
-    VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch, WorksWatch,
+    CabStop, ChargingWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DailyWatch,
+    DamageWatch, DigWatch, EquipmentWatch, FareWatch, FishingWatch, Flood, GasWatch,
+    GetIntoTrouble, GolfWatch, HOST_FUNCTIONS, HaulWatch, HauloutWatch, HorseWatch, HouseWatch,
+    HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch, LawWatch, LeakGas, LiftWatch,
+    MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, ModLookedOver, ModWatch, NoiseWatch, PetWatch,
+    PlacedCourt, PlacedTelescope, PlayConfig, PlayServer, PowerWatch, QuakeWatch, RefreshWatch,
+    RescueWatch, RiderWatch, RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch,
+    SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch,
+    ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch,
+    VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch, WorksWatch, look_over_mod,
+    permission_for,
 };
 pub(crate) use server::{CAR_COLOR, STREET_COLORS};
 pub use sound::{Hearing, Volumes, WorldSound};

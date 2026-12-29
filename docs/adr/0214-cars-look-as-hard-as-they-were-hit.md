@@ -26,5 +26,5 @@ so in words. It was drawn as new all the while, so nobody else could tell.
 
 - Each different set of dents of each colour of car is a mesh of its own, made when it
   is first seen.
-- Doors, bonnets and wheels do not come off, and headlights of a dented car still light
-  the road at night if its engine runs.
+- Doors, bonnets and wheels do not come off (they do since ADR 0440), and headlights of a
+  dented car still light the road at night if its engine runs.

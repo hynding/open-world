@@ -11,7 +11,14 @@ rule_struct! {
         flag_dollars: 3.1,
         /// What each kilometre costs, in dollars.
         dollars_per_km: 1.85,
-        /// How long one takes to come, in seconds.
+        /// How far off a place is at least for a cab to go there, in metres.
+        least_m: 250.0,
+        /// 1 has a cab come along the roads and drive whoever called it; 0 has it take no
+        /// time to be seen: they are set down at the other end.
+        drives: 1.0,
+        /// How long one that drives waits for whoever called it, in seconds.
+        waits_s: 75.0,
+        /// How long one takes to come that is not driven, in seconds.
         comes_after_s: 6.0,
         /// 1 has somebody bring the car a player drove last when they phone for it; 0
         /// has nobody.

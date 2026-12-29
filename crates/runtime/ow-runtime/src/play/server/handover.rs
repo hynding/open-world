@@ -566,11 +566,11 @@ impl PlayServer {
             }
             // Whoever helps carry it arrives a moment later.
             let mut inventory = Inventory::new(handover.money_cents, f64::INFINITY);
-            for (item, count) in &handover.belongings {
-                // A thing this server's catalogue does not list is left
-                // behind.
-                let _ = inventory.add(item, *count, &self.town.catalogue);
-            }
+            let belongings = handover.belongings.iter();
+            inventory.bring(
+                belongings.map(|(item, count)| (item.as_str(), *count)),
+                &self.town.catalogue,
+            );
             inventory.capacity_kg = self.starting_inventory().capacity_kg;
             inventory.take_up(
                 handover.in_use.iter().map(String::as_str),
@@ -736,6 +736,7 @@ impl PlayServer {
             if let Some(unit) = self.crafts.get_mut(index) {
                 unit.fuel = f64::from(ride.fuel);
             }
+            self.wear_craft(index, (ride.health, ride.parts), context);
             self.mount(peer, index, context);
             context.ports.telemetry.log(
                 Severity::Info,
@@ -795,7 +796,11 @@ impl PlayServer {
                 None => None,
                 Some(Some(unit)) => {
                     match handed_ride(&unit.craft, unit.place.height_m, unit.fuel) {
-                        Some(ride) => Some(ride),
+                        Some(ride) => Some(HandedRide {
+                            health: unit.wear.health as f32,
+                            parts: unit.wear.parts(),
+                            ..ride
+                        }),
                         None => continue,
                     }
                 }
@@ -833,12 +838,7 @@ impl PlayServer {
                 health: (player.character.health / self.character_rules.health.max(f64::EPSILON))
                     .clamp(0.0, 1.0) as f32,
                 money_cents: player.inventory.money_cents,
-                belongings: player
-                    .inventory
-                    .stacks()
-                    .iter()
-                    .map(|stack| (stack.item.clone(), stack.count))
-                    .collect(),
+                belongings: player.inventory.everything(),
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),
@@ -857,6 +857,10 @@ impl PlayServer {
                         fit: unit.fit(),
                     }),
                 ride,
+                group: context
+                    .world
+                    .resource::<crate::Groups>()
+                    .and_then(|groups| groups.handed(*peer)),
             };
             going.push((
                 *peer,
@@ -955,10 +959,12 @@ fn handed_flyer(
         on_ground,
         fuel: fuel as f32,
         look: 0,
+        health: 1.0,
+        parts: ow_vehicles::Parts::WHOLE,
     }
 }
 
-/// What a vehicle at a height above the ellipsoid, in metres, is as its
+/// What a whole vehicle at a height above the ellipsoid, in metres, is as its
 /// rider is passed on, with its tank as full as `fuel` says from 0 to 1, or
 /// nothing when it stays behind, as a wrecked
 /// aeroplane does, or goes in the bag.
@@ -973,6 +979,8 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
         on_ground: false,
         fuel: fuel as f32,
         look: 0,
+        health: 1.0,
+        parts: ow_vehicles::Parts::WHOLE,
     };
     Some(match craft {
         // It goes in its rider's bag.
@@ -1233,6 +1241,7 @@ mod tests {
                 company: Vec::new(),
                 car: None,
                 ride: Some(ride),
+                group: None,
             }
             .encode(7);
             let (_, taken) = Handover::decode(&bytes).unwrap();

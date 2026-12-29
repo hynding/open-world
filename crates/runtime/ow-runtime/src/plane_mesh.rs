@@ -1,9 +1,11 @@
 //! A light aeroplane with a high wing, on wheels or on floats.
 
+use crate::apart::Marks;
 use crate::car_mesh::{GLASS, push_face, push_post};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
+use ow_vehicles::plane_part;
 
 /// The size it is drawn from: its wing span and length in metres. Everything below is in
 /// metres for an aeroplane of that size, forward of its balance point being negative.
@@ -120,13 +122,14 @@ fn push_wing(mesh: &mut MeshData, root: [Vec3; 2], tip: [Vec3; 2], up: Vec3, col
 }
 
 /// Adds an aeroplane so many metres across, high and long whose wheels, or the keels of
-/// whose `floats`, are at `floor`. It faces -Z and is painted `color`.
+/// whose `floats`, are at `floor`, and marks its parts. It faces -Z and is painted `color`.
 pub(crate) fn push_plane(
     mesh: &mut MeshData,
     size: Vec3,
     floor: f32,
     color: [f32; 4],
     floats: bool,
+    marks: &mut Marks,
 ) {
     let first = mesh.positions.len();
     let trim = if floats {
@@ -146,6 +149,7 @@ pub(crate) fn push_plane(
                 color,
             );
         }
+        let part = |left: usize| left + usize::from(side > 0.0);
         // The wing, a little up towards its tip, its strut and the tail.
         let at = |x: f32, y: f32, z: f32| Vec3::new(side * x, y, z);
         let thick = Vec3::new(0.0, 0.17, 0.0);
@@ -156,6 +160,7 @@ pub(crate) fn push_plane(
             thick,
             color,
         );
+        let from = mesh.positions.len();
         push_wing(
             mesh,
             [at(3.0, 1.03, -1.42), at(3.0, 1.03, 0.18)],
@@ -163,7 +168,9 @@ pub(crate) fn push_plane(
             thick * 0.8,
             color,
         );
+        marks.mark(part(plane_part::LEFT_WING), from, mesh);
         push_post(mesh, at(0.5, -0.36, -0.9), at(2.6, 0.95, -0.75), WHITE);
+        let from = mesh.positions.len();
         push_wing(
             mesh,
             [at(0.05, 0.26, 3.0), at(0.05, 0.26, 4.1)],
@@ -171,8 +178,10 @@ pub(crate) fn push_plane(
             thick * 0.5,
             color,
         );
+        marks.mark(part(plane_part::LEFT_TAIL), from, mesh);
     }
     let fin = |y: f32, z: f32| Vec3::new(0.0, y, z);
+    let from = mesh.positions.len();
     push_wing(
         mesh,
         [fin(0.28, 2.6), fin(0.2, 4.15)],
@@ -180,12 +189,16 @@ pub(crate) fn push_plane(
         Vec3::new(0.09, 0.0, 0.0),
         trim,
     );
+    marks.mark(plane_part::FIN, from, mesh);
     // The propeller stands across, with its hub before the nose.
+    let from = mesh.positions.len();
     push_box(mesh, fin(0.0, -4.02), Vec3::new(0.2, 0.2, 0.16), WHITE);
     push_box(mesh, fin(0.0, -4.05), Vec3::new(1.86, 0.13, 0.04), DARK);
+    marks.mark(plane_part::PROPELLER, from, mesh);
     if floats {
         for side in [-1.0, 1.0] {
             let keel = Vec3::new(side * FLOAT_OUT_M, floor, 0.0);
+            let from = mesh.positions.len();
             push_hull(mesh, &HULL, keel, [FLOAT, FLOAT, shade(FLOAT, 0.7)]);
             for z in [-1.7, 0.2] {
                 push_post(
@@ -202,10 +215,17 @@ pub(crate) fn push_plane(
                     WHITE,
                 );
             }
+            let float = plane_part::LEFT_GEAR + usize::from(side > 0.0);
+            marks.mark(float, from, mesh);
         }
     } else {
         let radius = 0.21;
-        for (x, z) in [(-1.15, -0.1), (1.15, -0.1), (0.0, -2.9)] {
+        for (x, z, part) in [
+            (-1.15, -0.1, plane_part::LEFT_GEAR),
+            (1.15, -0.1, plane_part::RIGHT_GEAR),
+            (0.0, -2.9, plane_part::NOSE_GEAR),
+        ] {
+            let from = mesh.positions.len();
             let hub = Vec3::new(x, floor + radius, z);
             push_wheel(mesh, hub, radius, 0.15, DARK);
             // The leg goes down outside of the wheel's rim.
@@ -215,6 +235,7 @@ pub(crate) fn push_plane(
                 hub + Vec3::Y * radius,
                 WHITE,
             );
+            marks.mark(part, from, mesh);
         }
     }
     let scale = Vec3::new(size.x / DRAWN_AT.0, 1.0, size.z / DRAWN_AT.1);

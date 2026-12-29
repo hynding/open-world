@@ -191,6 +191,11 @@ impl CarLead {
         }
     }
 
+    /// Goes on with the car's parts held like this.
+    pub(crate) fn worn(&mut self, parts: ow_vehicles::Parts) {
+        self.car.parts = parts;
+    }
+
     /// Goes on over ground of this kind in this weather.
     pub(crate) fn stands_on(&mut self, ground: Ground, weather: &Weather) {
         self.car.footing = self.ground.footing(ground, weather.wetness, weather.grip());

@@ -1,5 +1,6 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
+use crate::apart::Marks;
 use crate::bike_mesh::push_bike;
 use crate::body::{
     Cloth, Fineness, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh,
@@ -11,7 +12,7 @@ use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
 use crate::garbage_truck_mesh::{Arm, push_garbage_truck};
-use crate::helicopter_mesh::push_helicopter;
+use crate::helicopter_mesh::{hub, push_helicopter, rotor_mesh};
 use crate::horse_mesh::push_horse;
 use crate::ice_cream_truck_mesh::push_ice_cream_truck;
 use crate::jet_ski_mesh::push_jet_ski;
@@ -34,10 +35,11 @@ use crate::truck_mesh::push_food_truck;
 use crate::wind_board_mesh::push_wind_board;
 use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
 use crate::yard_sale_mesh::push_yard_sale;
-use ow_built::{OpenBoat, open_boat};
+use ow_built::{BoatPiece, OpenBoat, open_boat, open_boat_in_pieces};
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
 use ow_session::{Dents, StandIn};
+use ow_vehicles::{Build, Held, Parts, boat_part, helicopter_part};
 use std::f32::consts::{PI, TAU};
 
 /// A box one metre on each side, centred on the origin, with flat faces.
@@ -938,7 +940,73 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
     )
 }
 
-/// The same for a person with these looks, or a car with these dents.
+/// The mesh of one part that has come off a vehicle, about its own middle, and where that is
+/// on the vehicle. `size`, `color` and `ground_drop` are the vehicle's, and `dents` say which
+/// part it is.
+pub(crate) fn part_in_place(
+    build: Build,
+    (size, color, ground_drop): (Vec3, [f32; 4], f32),
+    dents: Dents,
+) -> (MeshData, Vec3) {
+    let mut mesh = MeshData::default();
+    let Some(part) = dents.part() else {
+        return (mesh, Vec3::ZERO);
+    };
+    if (build, part) == (Build::Helicopter, helicopter_part::ROTOR) {
+        return (rotor_mesh(size.x), hub(size, ground_drop));
+    }
+    let mut marks = Marks::new(Parts::WHOLE.with(part, Held::Off));
+    let floor = -ground_drop;
+    match build {
+        Build::Car => {
+            push_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
+            knock_in(&mut mesh, size, floor, dents);
+        }
+        Build::Motorcycle => push_bike(&mut mesh, size, floor, color, &mut marks),
+        Build::Boat => mesh = boat_mesh(size, color, ground_drop, &mut marks),
+        Build::Aeroplane => push_plane(&mut mesh, size, floor, color, false, &mut marks),
+        Build::Seaplane => push_plane(&mut mesh, size, floor, color, true, &mut marks),
+        Build::Helicopter => push_helicopter(&mut mesh, size, floor, color, &mut marks),
+    }
+    let middle = marks.only(&mut mesh, part);
+    (mesh, middle)
+}
+
+/// An open boat, and which vertices its parts have if any of them is loose or gone.
+fn boat_mesh(size: Vec3, color: [f32; 4], ground_drop: f32, marks: &mut Marks) -> MeshData {
+    let shape = OpenBoat {
+        length_m: size.z.into(),
+        width_m: size.x.into(),
+        floor_m: (size.y * DECK_UP_SHARE - ground_drop).into(),
+        draught_m: ground_drop.into(),
+    };
+    let is_whole = (0..Build::Boat.parts().len()).all(|part| !marks.is_open(part));
+    let boat = if is_whole {
+        open_boat(&shape, color)
+    } else {
+        let (boat, pieces) = open_boat_in_pieces(&shape, color);
+        for (piece, vertices) in pieces {
+            let part = match piece {
+                BoatPiece::Motor => boat_part::MOTOR,
+                BoatPiece::Windscreen => boat_part::WINDSCREEN,
+                BoatPiece::Foredeck => boat_part::FOREDECK,
+                BoatPiece::Seat(number) => boat_part::SEATS + number,
+            };
+            marks.add(part, vertices);
+        }
+        boat
+    };
+    MeshData {
+        positions: boat.positions,
+        normals: boat.normals,
+        uvs: Vec::new(),
+        colors: boat.colors,
+        indices: boat.indices,
+    }
+}
+
+/// The same for a person with these looks, or a vehicle with these dents and these parts
+/// loose or gone.
 pub(crate) fn figure_mesh_of(
     kind: StandIn,
     size: Vec3,
@@ -953,6 +1021,10 @@ pub(crate) fn figure_mesh_of(
     let mut mesh = MeshData::default();
     let (w, h, l) = (size.x, size.y, size.z);
     let floor = -ground_drop;
+    if let Some(build) = kind.came_off() {
+        return part_in_place(build, (size, color, ground_drop), dents).0;
+    }
+    let mut marks = Marks::new(dents.parts());
     match kind {
         StandIn::Person
         | StandIn::Striking
@@ -983,13 +1055,20 @@ pub(crate) fn figure_mesh_of(
             body_mesh(&mut mesh, h, floor, (color, looks), &pose, fineness);
         }
         StandIn::Car => {
-            push_car(&mut mesh, size, floor, color, ground_drop);
+            push_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
             knock_in(&mut mesh, size, floor, dents);
         }
         StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {
-            push_police_car(&mut mesh, size, floor, color, ground_drop);
+            push_police_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
             knock_in(&mut mesh, size, floor, dents);
         }
+        // Drawn above.
+        StandIn::CarPart
+        | StandIn::BikePart
+        | StandIn::BoatPart
+        | StandIn::PlanePart
+        | StandIn::SeaplanePart
+        | StandIn::HelicopterPart => {}
         StandIn::OpenHood => push_open_hood(&mut mesh, size, floor, color),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::CleaningRopes => push_ropes(&mut mesh, size, floor),
@@ -1017,10 +1096,11 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::Tram => push_tram(&mut mesh, size, floor, color),
         StandIn::Helicopter | StandIn::HelicopterRunning => {
-            push_helicopter(&mut mesh, size, floor, color);
+            push_helicopter(&mut mesh, size, floor, color, &mut marks);
         }
         StandIn::Plane | StandIn::Seaplane => {
-            push_plane(&mut mesh, size, floor, color, kind == StandIn::Seaplane);
+            let floats = kind == StandIn::Seaplane;
+            push_plane(&mut mesh, size, floor, color, floats, &mut marks);
         }
         StandIn::Dinghy => push_dinghy(&mut mesh, size, floor, color),
         StandIn::Breaker => {
@@ -1035,23 +1115,8 @@ pub(crate) fn figure_mesh_of(
             push_paddleboard(&mut mesh, size, floor, color);
         }
         StandIn::WindBoard => push_wind_board(&mut mesh, size, floor, color),
-        StandIn::Boat => {
-            let shape = OpenBoat {
-                length_m: l.into(),
-                width_m: w.into(),
-                floor_m: (floor + h * DECK_UP_SHARE).into(),
-                draught_m: ground_drop.into(),
-            };
-            let boat = open_boat(&shape, color);
-            mesh = MeshData {
-                positions: boat.positions,
-                normals: boat.normals,
-                uvs: Vec::new(),
-                colors: boat.colors,
-                indices: boat.indices,
-            };
-        }
-        StandIn::Bike => push_bike(&mut mesh, size, floor, color),
+        StandIn::Boat => mesh = boat_mesh(size, color, ground_drop, &mut marks),
+        StandIn::Bike => push_bike(&mut mesh, size, floor, color, &mut marks),
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::YardSale => push_yard_sale(&mut mesh, size, floor, color),
         StandIn::Telescope => push_telescope(&mut mesh, floor),
@@ -1452,6 +1517,9 @@ pub(crate) fn figure_mesh_of(
     // A picture's places are for all of a mesh or for none of it.
     if !mesh.uvs.is_empty() {
         mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
+    }
+    if let Some(build) = kind.build() {
+        marks.take_apart(&mut mesh, build);
     }
     mesh
 }

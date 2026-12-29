@@ -38,7 +38,7 @@ fn rough(at: Vec3, from: f32) -> f32 {
 /// Knocks in a car so many metres wide, high and long that stands on `floor`, facing
 /// -Z, whose vertices are the whole of `mesh`.
 pub(crate) fn knock_in(mesh: &mut MeshData, size: Vec3, floor: f32, dents: Dents) {
-    if dents == Dents::NONE {
+    if dents.sides() == [0; 4] {
         return;
     }
     let levels = dents.sides().map(usize::from);
@@ -206,13 +206,21 @@ fn face_anew(mesh: &mut MeshData) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apart::Marks;
     use crate::car_mesh::push_car;
+    use ow_vehicles::Parts;
 
     const SIZE: Vec3 = Vec3::new(1.8, 1.45, 4.4);
 
     fn car(gone: f64, blows: [f64; 4]) -> MeshData {
         let mut mesh = MeshData::default();
-        push_car(&mut mesh, SIZE, -0.52, [0.5, 0.1, 0.1, 1.0], 0.52);
+        let mut marks = Marks::new(Parts::WHOLE);
+        push_car(
+            &mut mesh,
+            (SIZE, -0.52, 0.52),
+            [0.5, 0.1, 0.1, 1.0],
+            &mut marks,
+        );
         knock_in(&mut mesh, SIZE, -0.52, Dents::of(gone, blows));
         mesh
     }

@@ -1,20 +1,20 @@
 //! The phone in a player's pocket: the weather to come, the tide and the sky, the
 //! last messages, a cab to somewhere else, and the car you left.
 //!
-//! A ride in a cab is not driven: the player waits for it, pays, and gets out where
-//! they wanted to go.
+//! A cab that is called comes along the roads: see [`super::cabs`]. Where no road leads the
+//! ride is not driven: the player waits for it, pays, and gets out where they wanted to go.
 
 use super::PlayServer;
+use super::cabs::Drive;
 use super::eclipses::{eclipse_ahead, eclipse_words};
 use super::fetch::Fetch;
 use super::open_ground::Room;
 use super::town::{Panel, apart};
 use super::weather::clock_text;
 use crate::ServerContext;
-use ow_character::{Character, Mode};
+use ow_character::Mode;
 use ow_geo::Geodetic;
 use ow_inventory::money_text;
-use ow_math::DVec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::NetId;
@@ -34,12 +34,14 @@ const LOOKS_EVERY_S: f64 = 300.0;
 const RISES_AT_RAD: f64 = -0.014_5;
 /// The most places a cab offers.
 const MOST_STOPS: usize = 8;
-/// A place nearer than this is walked to, in metres.
-const WALKED_M: f64 = 250.0;
 /// How much room someone who gets out needs, in metres, and how far from where they
 /// asked for they are set down at most.
 const ROOM_M: f64 = 1.0;
 const SET_DOWN_WITHIN_M: f64 = 60.0;
+/// How near a friend no cab is sent for, in metres.
+const BESIDE_M: f64 = 60.0;
+/// How far above the ground someone still counts as standing on it, in metres.
+const ON_THE_GROUND_M: f32 = 0.5;
 /// What a phone says that cannot reach a mast.
 const NO_SIGNAL: &str = "There is no signal.";
 /// How long what the phone says is shown, in seconds.
@@ -66,13 +68,26 @@ pub(super) enum Page {
     Messages,
 }
 
+/// Where a cab goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum To {
+    /// To this of the stops.
+    Stop(usize),
+    /// To a friend.
+    Friend(PeerId),
+}
+
 /// A cab a player has called.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Cab {
-    /// It comes in so many seconds and goes to this of the stops, for so many cents.
-    Coming { left_s: f64, to: usize, cents: i64 },
+pub(super) enum Cab {
+    /// It is on the road.
+    OnTheRoad(Drive),
+    /// It comes in so many seconds and goes there, for so many cents.
+    Coming { left_s: f64, to: To, cents: i64 },
     /// It is there, and the player gets out as soon as the ground is.
-    There { to: usize, cents: i64 },
+    /// `paid` is whether they have paid. Whoever has just joined and starts beside a
+    /// friend gets there in the same way, for nothing.
+    There { to: To, cents: i64, paid: bool },
 }
 
 /// A player's phone.
@@ -80,7 +95,12 @@ enum Cab {
 pub(super) struct Phone {
     /// The last messages, newest last, with the time of day each came.
     messages: VecDeque<(String, String)>,
-    cab: Option<Cab>,
+    pub(super) cab: Option<Cab>,
+    /// What its owner is called, as others see it: nothing if that is not known.
+    owner: String,
+    /// Where the player last stood on the ground, or drove over it: where a friend can
+    /// be set down beside them.
+    stood: Option<Geodetic>,
     /// The car its owner drove last.
     pub(super) drove: Option<NetId>,
     /// That car on its way to them, if they sent for it.
@@ -143,7 +163,7 @@ impl PlayServer {
             .enumerate()
             .filter(|(_, stop)| here(stop.place))
             .map(|(index, stop)| (apart(from, stop.place).0, stop, index))
-            .filter(|(away_m, ..)| *away_m > WALKED_M)
+            .filter(|(away_m, ..)| *away_m > self.cab_rules.least_m)
             .collect();
         offers.sort_by(|a, b| a.0.total_cmp(&b.0));
         offers
@@ -184,6 +204,7 @@ impl PlayServer {
                     ]
                     .map(str::to_owned),
                 );
+                lines.extend(self.shift_line(player).map(str::to_owned));
             }
             Page::Weather | Page::Cab if !has_signal => lines.push(NO_SIGNAL.to_owned()),
             Page::Weather => {
@@ -295,6 +316,10 @@ impl PlayServer {
                 }
                 return;
             }
+            (Page::Home, 5) => {
+                self.turn_shift(peer, context.clock.simulated_seconds());
+                return;
+            }
             (_, 8) => (Page::Home, String::new()),
             (Page::Cab, _) => match offer {
                 None => (page, String::new()),
@@ -306,13 +331,12 @@ impl PlayServer {
                     (page, "Wait for it on your own two feet.".to_owned())
                 }
                 Some((name, to, cents)) => {
-                    let left_s = self.cab_rules.comes_after_s.max(0.0);
-                    player.phone.cab = Some(Cab::Coming { left_s, to, cents });
                     player.panel = Panel::Closed;
                     player.said = Some((
                         format!("A cab to {name} is on its way to you."),
                         context.clock.simulated_seconds() + TOLD_FOR_S,
                     ));
+                    self.call_cab(peer, (To::Stop(to), cents), context);
                     return;
                 }
             },
@@ -327,10 +351,31 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let clock = clock_text(self.hour(seconds));
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        if let Some(members) = context.world.resource::<crate::Members>() {
+            for (peer, player) in &mut self.players {
+                let name = members.of(*peer).map_or("", |member| &member.name);
+                if player.phone.owner != name {
+                    name.clone_into(&mut player.phone.owner);
+                }
+            }
+        }
+        self.go_to_friends(context);
         for peer in peers {
+            let is_dry = self
+                .players
+                .get(&peer)
+                .is_some_and(|player| self.is_dry(player.place));
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
+            if is_dry
+                && player.character.mode == Mode::OnFoot
+                && player.world_known
+                && !player.is_carried()
+                && player.above_m < ON_THE_GROUND_M
+            {
+                player.phone.stood = Some(player.place);
+            }
             if let Some((words, _)) = &player.said
                 && player.phone.messages.back().map(|(_, last)| last) != Some(words)
             {
@@ -347,34 +392,115 @@ impl PlayServer {
                     player.phone.cab = Some(Cab::Coming { left_s, to, cents });
                 }
                 Some(Cab::Coming { to, cents, .. }) => {
-                    player.phone.cab = None;
-                    let stop = self.config.cab_stops.get(to);
-                    let Some(stop) = stop.filter(|_| may_get_in(player)) else {
-                        let words = "The cab did not find you and drove off.".to_owned();
-                        player.said = Some((words, seconds + TOLD_FOR_S));
-                        continue;
-                    };
-                    let health = player.character.health;
-                    player.character =
-                        Character::new(DVec3::ZERO, stop.heading_rad, &self.character_rules);
-                    player.character.health = health;
-                    player.place = stop.place;
-                    // Put there once the ground is.
-                    player.world_known = false;
-                    player.phone.cab = Some(Cab::There { to, cents });
+                    self.ride_unseen(peer, (to, cents), seconds);
                 }
-                Some(Cab::There { to, cents }) if player.world_known => {
-                    let Some(stop) = self.config.cab_stops.get(to).cloned() else {
-                        player.phone.cab = None;
+                Some(Cab::OnTheRoad(_)) => {}
+                Some(Cab::There { to, cents, paid }) if player.world_known => {
+                    let Some(stop) = self.stop_at(to) else {
+                        if let Some(player) = self.players.get_mut(&peer) {
+                            player.phone.cab = None;
+                        }
                         continue;
                     };
                     match self.room_near(stop.place, ROOM_M) {
                         Room::Unknown => {}
-                        room => self.gets_out_of_cab(peer, &stop, (room, cents), context),
+                        room => self.gets_out_of_cab(peer, &stop, (room, cents, paid), context),
                     }
                 }
                 Some(Cab::There { .. }) => {}
             }
+        }
+    }
+
+    /// The place a cab goes to, if it is still there. A friend is called by name.
+    pub(super) fn stop_at(&self, to: To) -> Option<CabStop> {
+        match to {
+            To::Stop(index) => self.config.cab_stops.get(index).cloned(),
+            To::Friend(friend) => {
+                let player = self.players.get(&friend)?;
+                Some(CabStop {
+                    name: Some(player.phone.owner.clone()).filter(|name| !name.is_empty())?,
+                    place: player.phone.stood.unwrap_or(player.place),
+                    heading_rad: player.character.facing_rad,
+                })
+            }
+        }
+    }
+
+    /// Has a player who has just joined start beside a friend.
+    pub(super) fn start_beside(&mut self, peer: PeerId, friend: PeerId) {
+        let place = self
+            .players
+            .get(&friend)
+            .map(|friend| friend.phone.stood.unwrap_or(friend.place));
+        if let (Some(place), Some(player)) = (place, self.players.get_mut(&peer)) {
+            player.place = place;
+            player.phone.cab = Some(Cab::There {
+                to: To::Friend(friend),
+                cents: 0,
+                paid: true,
+            });
+        }
+    }
+
+    /// Sends a cab to each player who asked to be taken to a friend.
+    fn go_to_friends(&mut self, context: &mut ServerContext<'_>) {
+        let going = context
+            .world
+            .resource_mut::<crate::Groups>()
+            .map(crate::Groups::take_going)
+            .unwrap_or_default();
+        let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+        let has_signal = self.masts.has_signal(&self.signal_rules);
+        for (peer, friend) in going {
+            let to = To::Friend(friend);
+            let Some(stop) = self.stop_at(to) else {
+                continue;
+            };
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            let away_m = apart(player.place, stop.place).0;
+            let cents = self.cab_rules.fare_cents(away_m).max(1);
+            let mut comes = false;
+            let words = if self.cab_rules.enabled < 0.5 {
+                "No cabs go from here.".to_owned()
+            } else if !has_signal {
+                NO_SIGNAL.to_owned()
+            } else if away_m < BESIDE_M {
+                format!("{} is right here.", stop.name)
+            } else if player.phone.cab.is_some() {
+                "Your cab is on its way.".to_owned()
+            } else if player.inventory.money_cents < cents {
+                format!("That is {}. You are short.", money_text(cents))
+            } else if !may_get_in(player) {
+                "Wait for it on your own two feet.".to_owned()
+            } else {
+                comes = true;
+                format!(
+                    "A cab to {} is on its way to you. The ride is {}.",
+                    stop.name,
+                    money_text(cents)
+                )
+            };
+            player.said = Some((words, until_s));
+            if comes {
+                self.call_cab(peer, (to, cents), context);
+            }
+        }
+    }
+
+    /// Has a cab come to a player who goes somewhere for so many cents: along the roads if
+    /// one can.
+    fn call_cab(&mut self, peer: PeerId, (to, cents): (To, i64), context: &mut ServerContext<'_>) {
+        let unseen = Cab::Coming {
+            left_s: self.cab_rules.comes_after_s.max(0.0),
+            to,
+            cents,
+        };
+        let cab = self.send_cab(peer, (to, cents), context);
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.phone.cab = Some(cab.unwrap_or(unseen));
         }
     }
 
@@ -384,7 +510,7 @@ impl PlayServer {
         &mut self,
         peer: PeerId,
         stop: &CabStop,
-        (room, cents): (Room, i64),
+        (room, cents, paid): (Room, i64, bool),
         context: &mut ServerContext<'_>,
     ) {
         let Some(player) = self.players.get_mut(&peer) else {
@@ -396,12 +522,27 @@ impl PlayServer {
             player.place = place;
         }
         player.phone.cab = None;
-        player.inventory.money_cents -= cents.min(player.inventory.money_cents);
+        if cents == 0 {
+            // They have just come in by an invitation, and paid for nothing.
+            player.said = Some((
+                format!("You are with {}.", stop.name),
+                context.clock.simulated_seconds() + TOLD_FOR_S,
+            ));
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!("a player starts beside {}", stop.name),
+            );
+            return;
+        }
         let fare = money_text(cents);
-        player.said = Some((
-            format!("{}. That was {fare}. Have a good one.", stop.name),
-            context.clock.simulated_seconds() + TOLD_FOR_S,
-        ));
+        let words = if paid {
+            format!("{}. Have a good one.", stop.name)
+        } else {
+            player.inventory.money_cents -= cents.min(player.inventory.money_cents);
+            format!("{}. That was {fare}. Have a good one.", stop.name)
+        };
+        player.said = Some((words, context.clock.simulated_seconds() + TOLD_FOR_S));
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -411,7 +552,7 @@ impl PlayServer {
 }
 
 /// Whether a player stands where a cab can pick them up, with empty hands.
-fn may_get_in(player: &super::Player) -> bool {
+pub(super) fn may_get_in(player: &super::Player) -> bool {
     player.driving.is_none()
         && player.riding.is_none()
         && player.air.is_none()

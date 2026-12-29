@@ -409,6 +409,10 @@ impl Town {
                     ));
                 }
                 person.draw(world);
+            } else if person.composure == Composure::Returning && person.is_in_shop() {
+                // They go on from where they are, and out by the door.
+                person.composure = Composure::Calm;
+                person.draw(world);
             } else if person.composure == Composure::Returning {
                 // Straight back to their place beside the road.
                 let Some((target, heading)) = person.walker.place(&person.line) else {

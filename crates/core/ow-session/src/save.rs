@@ -1,9 +1,9 @@
 //! A saved game: what must be kept to carry on a session another day.
 
 use crate::company::{KeptCompanion, read_company, write_company};
-use crate::craft::{KeptCraft, read_crafts, write_crafts};
+use crate::craft::{KeptCraft, MAX_KEPT_CRAFTS, read_crafts, write_crafts};
 use crate::errand::{KeptErrand, read_errand, write_errand};
-use crate::fit::CarFit;
+use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::look::CarLook;
 use crate::opinion::{read_regard, write_regard};
@@ -12,7 +12,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 9;
+pub const SAVE_FORMAT_VERSION: u32 = 10;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -199,6 +199,13 @@ impl SaveGame {
         write_company(&mut to, &self.company);
         write_cars(&mut to, &self.other_cars);
         write_crafts(&mut to, &self.crafts);
+        for car in self.car.iter().chain(kept_cars(&self.other_cars)) {
+            write_parts(&mut to, car.fit.parts);
+        }
+        for craft in self.crafts.iter().take(MAX_KEPT_CRAFTS) {
+            to.f32(craft.health);
+            write_parts(&mut to, craft.parts);
+        }
         to.into_bytes()
     }
 
@@ -308,17 +315,30 @@ impl SaveGame {
         } else {
             Vec::new()
         };
-        let other_cars = if version >= 7 {
+        let mut other_cars = if version >= 7 {
             read_cars(&mut from)?
         } else {
             Vec::new()
         };
-        let crafts = if version >= 8 {
+        let mut crafts = if version >= 8 {
             read_crafts(&mut from)?
                 .ok_or(SaveError::BadValue("something to ride that cannot be"))?
         } else {
             Vec::new()
         };
+        if version >= 10 {
+            const CANNOT_BE: SaveError = SaveError::BadValue("a part of a vehicle that cannot be");
+            for car in car.iter_mut().chain(&mut other_cars) {
+                car.fit.parts = read_parts(&mut from)?.ok_or(CANNOT_BE)?;
+            }
+            for craft in &mut crafts {
+                craft.health = from.f32()?;
+                craft.parts = read_parts(&mut from)?.ok_or(CANNOT_BE)?;
+                if !(0.0..=1.0).contains(&craft.health) {
+                    return Err(CANNOT_BE);
+                }
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -354,9 +374,14 @@ impl SaveGame {
     }
 }
 
+/// As many of these cars as a save holds.
+fn kept_cars(cars: &[SavedCar]) -> &[SavedCar] {
+    &cars[..cars.len().min(MAX_OTHER_CARS)]
+}
+
 /// Writes the cars that are someone's besides the first.
 fn write_cars(to: &mut ByteWriter, cars: &[SavedCar]) {
-    let cars = &cars[..cars.len().min(MAX_OTHER_CARS)];
+    let cars = kept_cars(cars);
     to.varint(cars.len() as u64);
     for car in cars {
         to.f64(car.latitude_rad);
@@ -432,6 +457,7 @@ mod tests {
     use crate::handover::RideKind;
     use ow_destruction::{Condition, ObjectKey, ObjectKind};
     use ow_geo::TileId;
+    use ow_vehicles::{Held, Parts};
 
     /// A save made before windows of houses broke: half the health, a house whose front door
     /// stands open five steps up with a wall section and a shop window gone, and a lamp out.
@@ -458,7 +484,11 @@ mod tests {
         assert_eq!(house.less_deep_m(), Some(0));
         assert!(house.wall_is_lost(3) && house.wall_is_lost(ow_destruction::SHOP_GLASS + 1));
         assert_eq!(save.damage.len(), 2);
-        assert_eq!(save.encode(), bytes);
+        // Written again it differs in its version alone, as it keeps no vehicle.
+        let again = save.encode();
+        let after_version = SAVE_MAGIC.len() + size_of::<u32>();
+        assert_eq!(again[after_version..], bytes[after_version..]);
+        assert_eq!(SaveGame::decode(&again).unwrap(), save);
     }
 
     fn sample() -> SaveGame {
@@ -515,6 +545,8 @@ mod tests {
                 height_m: Some(12.0),
                 heading_rad: 0.5,
                 fuel: 0.6,
+                health: 0.5,
+                parts: Parts::WHOLE.with(0, Held::Off),
             }],
             other_cars: vec![SavedCar {
                 latitude_rad: 0.5937,
@@ -538,6 +570,7 @@ mod tests {
                 fit: CarFit {
                     fuel: 0.35,
                     stages: [1, 0, 2],
+                    parts: Parts::WHOLE.with(9, Held::Off),
                 },
             }),
         }
@@ -573,8 +606,45 @@ mod tests {
         assert!(SaveGame::decode(&ill.encode()).is_err());
     }
 
-    /// The byte the count of nothing to ride takes, which came with version 8.
-    const CRAFT_BYTES: usize = 1;
+    /// The byte the parts of one car with nothing off it take, which came with version 10.
+    const PARTS_BYTES: usize = 1;
+    /// The byte the count of nothing to ride takes, which came with version 8, and all that
+    /// has come since.
+    const CRAFT_BYTES: usize = 1 + PARTS_BYTES;
+
+    /// Puts every part back on.
+    fn forget_the_parts(save: &mut SaveGame) {
+        for car in save.car.iter_mut().chain(&mut save.other_cars) {
+            car.fit.parts = Parts::WHOLE;
+        }
+        for craft in &mut save.crafts {
+            craft.health = 1.0;
+            craft.parts = Parts::WHOLE;
+        }
+    }
+
+    #[test]
+    fn a_save_from_before_parts_came_off_still_reads() {
+        let mut save = sample();
+        forget_the_parts(&mut save);
+        let mut bytes = save.encode();
+        // Two cars, and a motorcycle with its strength.
+        bytes.truncate(bytes.len() - 2 * PARTS_BYTES - (4 + PARTS_BYTES));
+        bytes[4..8].copy_from_slice(&9_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
+
+    #[test]
+    fn a_part_that_cannot_be_is_refused() {
+        let mut save = sample();
+        forget_the_parts(&mut save);
+        let mut bytes = save.encode();
+        // Three is no way for a part to be.
+        if let Some(last) = bytes.last_mut() {
+            *last = 3;
+        }
+        assert!(SaveGame::decode(&bytes).is_err());
+    }
     /// The bytes the counts of nobody along and of no other cars take, which
     /// came with version 7, and all that has come since.
     const COMPANY_BYTES: usize = 2 + CRAFT_BYTES;
@@ -586,8 +656,10 @@ mod tests {
     fn a_save_from_before_motorcycles_were_kept_still_reads() {
         let mut save = sample();
         save.crafts.clear();
+        forget_the_parts(&mut save);
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - CRAFT_BYTES);
+        // One car more than the first, with its own parts.
+        bytes.truncate(bytes.len() - CRAFT_BYTES - PARTS_BYTES);
         bytes[4..8].copy_from_slice(&7_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
     }
@@ -598,6 +670,7 @@ mod tests {
         save.company.clear();
         save.other_cars.clear();
         save.crafts.clear();
+        forget_the_parts(&mut save);
         let mut bytes = save.encode();
         bytes.truncate(bytes.len() - COMPANY_BYTES);
         bytes[4..8].copy_from_slice(&6_u32.to_le_bytes());

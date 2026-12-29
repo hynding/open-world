@@ -7,7 +7,9 @@
 //! and stand before them for a while, and some of these leave a coin.
 
 use super::super::traffic::PATH_WITHIN_M;
+use super::chats::{Beside, Chat};
 use super::riders::nearest_path;
+use super::visits::Visit;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Premises, REACH_HEIGHT_M, ShopUnit, Stretch, Town,
     apart, inside, is_by_a_car, offset,
@@ -16,7 +18,7 @@ use super::{mail, onlook};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::{ServerContext, spawn_replicated};
-use ow_agents::{Composure, Deed};
+use ow_agents::{Composure, Deed, Seen};
 use ow_built::{Building, GeoPoint};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -115,6 +117,14 @@ pub(super) enum Music {
     },
     /// They bring the mail along a road.
     Rounds(mail::Round),
+    /// They go into a shop.
+    Visits(Visit),
+    /// They talk with somebody they know.
+    Chats(Chat),
+    /// They walk with somebody.
+    Beside(Beside),
+    /// They come out of their house.
+    SetsOut,
     /// Going back to the path they walk along.
     Leaves,
 }
@@ -532,8 +542,10 @@ impl Town {
         talking: &[u64],
         ground: &GroundTiles,
         world: &mut World,
-    ) {
+    ) -> Vec<(u64, u64)> {
         let rules = self.street;
+        let daily = self.daily;
+        let mut talks = Vec::new();
         for person in &mut self.people {
             let calm = person.composure == Composure::Calm && person.hired.is_none();
             if !calm && person.brings_any_mail() {
@@ -577,10 +589,28 @@ impl Town {
             })
             .collect();
         let stretches = &self.stretches;
+        let walked_with = self.walked_with();
+        let chatting: Vec<(u64, u64)> = self
+            .people
+            .iter()
+            .filter_map(|person| Some((person.id, person.chats_with()?)))
+            .collect();
         for person in &mut self.people {
+            if let Some(news) = &mut person.news {
+                news.left_s -= dt;
+                if news.left_s <= 0.0 {
+                    person.news = None;
+                }
+            }
             let fleeing = person.composure.is_fleeing();
             let calm = person.composure == Composure::Calm && person.hired.is_none();
-            if !calm && !matches!(person.music, None | Some(Music::Leaves)) {
+            // Whoever is in a shop when something frightens them stays in it.
+            let shelters =
+                person.hired.is_none() && person.visit().is_some_and(|v| v.is_inside() || v.hides);
+            if !calm && !shelters && !matches!(person.music, None | Some(Music::Leaves)) {
+                if person.beside().is_some() {
+                    person.finds_path(stretches);
+                }
                 person.music = Some(Music::Leaves);
             }
             person.eats(dt, calm, world);
@@ -593,6 +623,52 @@ impl Town {
                     self.street_watch.mail_brought += brought;
                     if is_done {
                         person.packs_up(world);
+                        person.music = Some(Music::Leaves);
+                    }
+                }
+                Some(Music::Visits(_)) if calm && talking.contains(&person.id) => {}
+                Some(Music::Visits(_)) => {
+                    if !calm && !fleeing {
+                        continue;
+                    }
+                    let pace = if fleeing {
+                        self.conflict.flee_speed_times.max(1.0)
+                    } else {
+                        1.0
+                    };
+                    let had = person.has_bought();
+                    if person.goes_shopping(dt, pace, daily.bought_lasts_s, ground, world) {
+                        person.music = Some(Music::Leaves);
+                    }
+                    self.daily_watch.bought += u32::from(!had && person.has_bought());
+                }
+                Some(Music::Chats(_)) if talking.contains(&person.id) => {}
+                Some(Music::Chats(chat)) => {
+                    let with = chat.with;
+                    let is_heard = chatting.contains(&(with, person.id));
+                    if person.chats(dt, ground, world) {
+                        // Each of the two ends it in the same step: once is enough.
+                        if is_heard && person.id < with {
+                            talks.push((person.id, with));
+                        }
+                        person.music = Some(Music::Leaves);
+                    } else if !is_heard {
+                        person.music = Some(Music::Leaves);
+                    }
+                }
+                Some(Music::Beside(_)) if talking.contains(&person.id) => {}
+                Some(Music::Beside(with)) => {
+                    let ahead = walked_with.get(&with.who);
+                    let beside_m = with.is_beside_m(daily.together_apart_m);
+                    if !person.keeps_beside(ahead, beside_m, dt, ground, world) {
+                        person.finds_path(stretches);
+                        person.music = Some(Music::Leaves);
+                    }
+                }
+                Some(Music::SetsOut) if talking.contains(&person.id) => {}
+                Some(Music::SetsOut) => {
+                    if person.comes_out(dt, ground, world) {
+                        person.home = None;
                         person.music = Some(Music::Leaves);
                     }
                 }
@@ -739,6 +815,15 @@ impl Town {
                         self.street_watch.joined += u32::from(stage.kind == StageKind::Concert);
                         self.street_watch.looked_on +=
                             u32::from(matches!(stage.kind, StageKind::Sight(_)));
+                        let news = match stage.kind {
+                            StageKind::Guitar | StageKind::Concert => Some(Seen::Music),
+                            StageKind::Film => Some(Seen::Film),
+                            StageKind::Sight(off_m) => Some(onlook::seen_from(off_m)),
+                            StageKind::Stall | StageKind::IceCream => None,
+                        };
+                        if let Some(news) = news {
+                            person.hears_of(news, false, daily.speaks_of_it_s);
+                        }
                         person.music = Some(Music::stops(stage, place, spot, for_s, leaves_cents));
                         if let Some(Music::Stops { films: held_up, .. }) = &mut person.music {
                             *held_up = films;
@@ -772,6 +857,7 @@ impl Town {
         self.street_watch.filming = films;
         let plays = self.people.iter().filter(|person| person.plays()).count();
         self.street_watch.playing = plays;
+        talks
     }
 
     /// Whether the person of a number plays on the street now.
