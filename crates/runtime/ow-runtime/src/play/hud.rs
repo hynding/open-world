@@ -446,6 +446,36 @@ impl Hud {
         due
     }
 
+    /// Fits the small map to an interface drawn at a share of its usual size: it shrinks
+    /// by the square of that, for a prompt beside it needs more of a small window's width,
+    /// and never grows.
+    pub fn fit(&mut self, scale: f32) {
+        let side = (MAP_SIDE_PX as f32 * scale.clamp(0.1, 1.0).powi(2)).round() as u32;
+        if side != self.map.side {
+            let revision = self.map.revision.wrapping_add(1);
+            self.map = Minimap {
+                revision,
+                ..Minimap::new(side, MAP_RANGE_M)
+            };
+            // To be drawn at once.
+            self.frames = 0;
+        }
+    }
+
+    /// Lifts what is anchored to the bottom of a window clear of credits that reach
+    /// `credits_px` up it, for an interface drawn at `scale` of its usual size.
+    pub fn clear_credits(widgets: &mut [PlacedWidget], credits_px: f32, scale: f32) {
+        let lift_px = (credits_px - VOICE_ABOVE_PX * scale).max(0.0);
+        for placed in widgets {
+            if matches!(
+                placed.anchor,
+                Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight
+            ) {
+                placed.offset_px[1] -= lift_px;
+            }
+        }
+    }
+
     /// Says whether the bottom right corner is taken, so that the small map
     /// and the speed go to the left side.
     pub fn set_crowded(&mut self, crowded: bool) {
@@ -1152,6 +1182,61 @@ mod tests {
             Widget::Text { text, .. } if text.starts_with("Loading"))));
         assert!(!widgets.iter().any(|placed| matches!(&placed.widget,
             Widget::Text { text, .. } if text.contains("Free play"))));
+    }
+
+    #[test]
+    fn in_a_small_window_nothing_lies_over_the_map_or_the_credits() {
+        let scale = 0.75;
+        let (wide_px, high_px) = (480.0, 270.0);
+        let mut hud = Hud::new();
+        let before = hud.map_mut().revision;
+        hud.fit(scale);
+        hud.set_crowded(true);
+        assert!(hud.map_is_due());
+        assert_ne!(hud.map_mut().revision, before);
+        let status = PlayerStatus {
+            activity: PlayerActivity::OnFoot,
+            prompt: "Press E to talk to Elena".to_owned(),
+            ..PlayerStatus::default()
+        };
+        let mut widgets = hud.widgets(&status, None, "");
+        widgets.extend(Hud::voice_widget(false, "", &["Ada".to_owned()]));
+        Hud::enlarge(&mut widgets, scale);
+        let credits_px = 48.0;
+        Hud::clear_credits(&mut widgets, credits_px, scale);
+        let map = widgets
+            .iter()
+            .find_map(|placed| match placed.widget {
+                Widget::Image {
+                    width_px,
+                    height_px,
+                    ..
+                } => Some([
+                    placed.offset_px[0] + width_px as f32,
+                    placed.offset_px[1] + height_px as f32,
+                ]),
+                _ => None,
+            })
+            .unwrap();
+        for placed in &widgets {
+            let from_px = match placed.anchor {
+                Anchor::BottomCenter => wide_px / 2.0 + placed.offset_px[0],
+                Anchor::BottomLeft => placed.offset_px[0],
+                _ => continue,
+            };
+            assert!(placed.offset_px[1] <= -credits_px, "{placed:?}");
+            let tall_px = match placed.widget {
+                Widget::Text { size_px, .. } => size_px * 1.2,
+                _ => 20.0,
+            };
+            let top_px = high_px + placed.offset_px[1] - tall_px;
+            assert!(from_px > map[0] || top_px > map[1], "{map:?} {placed:?}");
+        }
+        // There is room in a usual window as it is.
+        let mut usual = hud.widgets(&status, None, "");
+        let as_it_was = usual.clone();
+        Hud::clear_credits(&mut usual, 34.0, 1.0);
+        assert_eq!(usual, as_it_was);
     }
 
     #[test]

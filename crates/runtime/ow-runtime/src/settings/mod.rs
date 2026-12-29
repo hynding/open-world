@@ -38,6 +38,10 @@ const VOLUME_PERCENT: [u32; 6] = [0, 20, 40, 60, 80, 100];
 /// The height and width of the screen that text of the usual size needs, in
 /// logical pixels: ten lines of a list, and one of a prompt.
 const NEEDS_PX: (f32, f32) = (640.0, 380.0);
+/// The height of a window below which the interface is drawn smaller so that all of it fits,
+/// in logical pixels, and the least it is drawn at, as a share of the usual.
+const FITS_FROM_PX: f32 = 360.0;
+const SMALLEST: f32 = 0.7;
 /// How often a store is asked for an answer before it is given up on.
 const ASKS: u32 = 4;
 
@@ -141,11 +145,15 @@ fn percent(gain: f32) -> u32 {
 
 impl Settings {
     /// How much larger than usual the interface is drawn on a screen: what the
-    /// player asked for, as far as there is room.
+    /// player asked for, as far as there is room. In a very low window it is smaller.
     pub fn text_scale(&self, viewport: Viewport) -> f32 {
         let scale = viewport.scale_factor.max(0.1);
+        let high_px = viewport.height_px as f32 / scale;
+        if high_px < FITS_FROM_PX {
+            return (high_px / FITS_FROM_PX).max(SMALLEST);
+        }
         let room = (viewport.width_px as f32 / scale / NEEDS_PX.0)
-            .min(viewport.height_px as f32 / scale / NEEDS_PX.1)
+            .min(high_px / NEEDS_PX.1)
             .max(1.0);
         (self.text_percent as f32 / 100.0).clamp(1.0, 2.0).min(room)
     }
@@ -418,5 +426,8 @@ mod tests {
         assert!(large.text_scale(screen(844, 390, 1.0)) < 1.1);
         assert_eq!(large.text_scale(screen(1170, 2532, 3.0)), 1.0);
         assert_eq!(Settings::default().text_scale(screen(1920, 1080, 1.0)), 1.0);
+        // A small window has the whole of it, smaller.
+        assert_eq!(large.text_scale(screen(480, 270, 1.0)), 0.75);
+        assert_eq!(large.text_scale(screen(480, 60, 1.0)), SMALLEST);
     }
 }

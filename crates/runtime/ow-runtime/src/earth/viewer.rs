@@ -163,6 +163,11 @@ const GUIDE_COLOR: [f32; 4] = [0.1, 0.75, 1.0, 1.0];
 const GUIDE_DEPTH_BIAS_FRACTION: f32 = 0.006;
 /// The height of the credit line, in logical pixels.
 const CREDIT_TEXT_PX: f32 = 11.0;
+/// The same in a window lower than this, both in logical pixels.
+const CREDIT_SMALL_TEXT_PX: f32 = 9.0;
+const CREDIT_SMALL_BELOW_PX: f32 = 360.0;
+/// How far apart its lines are, as a share of its height.
+const CREDIT_LINE_SHARE: f32 = 1.2;
 /// The gap between the credit line and the screen's corner, in logical
 /// pixels.
 const CREDIT_MARGIN_PX: f32 = 8.0;
@@ -977,7 +982,7 @@ impl EarthViewer {
             };
             widgets.extend((!words.is_empty()).then(|| Hud::told(words)));
         }
-        placed.extend(self.credits());
+        placed.extend(self.credits(viewport));
         if let (Some(play), Some(status)) = (&self.play, status) {
             // News shows for a moment even with a way being followed.
             let guidance = match &play.guide {
@@ -1028,7 +1033,7 @@ impl EarthViewer {
     }
 
     /// Whom the map is owed to, which every picture of it shows.
-    fn credits(&self) -> Option<PlacedWidget> {
+    fn credits(&self, viewport: ow_port_platform::Viewport) -> Option<PlacedWidget> {
         let credits = credits_once([
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
             self.built.as_ref().and_then(BuiltLayer::attribution),
@@ -1038,7 +1043,7 @@ impl EarthViewer {
             offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
             widget: Widget::Text {
                 text: credits.join(" | "),
-                size_px: CREDIT_TEXT_PX,
+                size_px: credit_text_px(viewport),
                 color: [1.0, 1.0, 1.0, 0.85],
             },
         })
@@ -2425,6 +2430,7 @@ impl ClientModule for EarthViewer {
         // for; the scene is still shown.
         let span = context.ports.telemetry.begin_span("client.interface");
         if let Some(play) = &mut self.play {
+            play.hud.fit(context.settings.text_scale(context.viewport));
             play.hud.set_crowded(Hud::is_crowded(
                 !context.on_screen.is_empty(),
                 context.viewport,
@@ -2437,7 +2443,8 @@ impl ClientModule for EarthViewer {
             let hour = context.status.map_or(0.0, |status| {
                 Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours
             });
-            let mut widgets: Vec<PlacedWidget> = self.credits().into_iter().collect();
+            let mut widgets: Vec<PlacedWidget> =
+                self.credits(context.viewport).into_iter().collect();
             widgets.extend(photo.widgets(
                 hour,
                 context.world_can_wait(),
@@ -2486,6 +2493,10 @@ impl ClientModule for EarthViewer {
                 own.extend(Hud::new().list_widgets(lines));
             }
             Hud::enlarge(&mut own, text_scale);
+            let credits = self.credits(context.viewport);
+            let credits_px =
+                credits.map_or(0.0, |credits| credits_high_px(&credits, context.viewport));
+            Hud::clear_credits(&mut own, credits_px, text_scale);
             widgets.append(&mut own);
             let mut interface = UiFrame {
                 widgets,
@@ -2855,6 +2866,27 @@ impl ClientModule for EarthViewer {
         let exposure_ev100 = light.exposure_ev100 - opened - stops as f32;
         context.set_camera(self.camera.camera_desc(ground, exposure_ev100));
     }
+}
+
+/// How high the letters of the credits are in a window, in logical pixels.
+fn credit_text_px(viewport: ow_port_platform::Viewport) -> f32 {
+    let high_px = viewport.height_px as f32 / viewport.scale_factor.max(0.1);
+    if high_px < CREDIT_SMALL_BELOW_PX {
+        CREDIT_SMALL_TEXT_PX
+    } else {
+        CREDIT_TEXT_PX
+    }
+}
+
+/// About how far up a window the credits reach, in logical pixels.
+fn credits_high_px(credits: &PlacedWidget, viewport: ow_port_platform::Viewport) -> f32 {
+    let Widget::Text { text, size_px, .. } = &credits.widget else {
+        return 0.0;
+    };
+    let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
+    let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
+    let lines = (crate::play::text_width_px(text, *size_px) / room_px).ceil();
+    CREDIT_MARGIN_PX + lines * size_px * CREDIT_LINE_SHARE
 }
 
 /// The credits that are not empty, without one that an earlier one already holds: the ground

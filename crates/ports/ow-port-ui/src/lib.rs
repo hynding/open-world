@@ -98,7 +98,7 @@ pub struct UiFrame {
     pub backing: [f32; 4],
     /// How much larger than usual to draw what says no size, such as buttons
     /// and bars, as a share of the usual: 0 for the usual size and 1 for twice
-    /// that.
+    /// that. Below 0 they are smaller, down to half at -0.5.
     pub enlarged: f32,
 }
 
