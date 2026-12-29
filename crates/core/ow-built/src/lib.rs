@@ -71,7 +71,7 @@ pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{FLAGPOLE_M, Fitting, FittingKind, TABLE_SEAT_OUT_M, add_fittings, fittings};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
 pub use hedge::hedges_mesh;
-pub use house_number::{add_house_numbers, house_numbers};
+pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops};
 pub use ladder::{Ladder, ladders};
 pub use leaves::{LeafPicture, leaf_picture};
 pub use lettering::add_shop_names;

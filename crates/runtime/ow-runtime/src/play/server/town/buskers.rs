@@ -7,12 +7,12 @@
 //! and stand before them for a while, and some of these leave a coin.
 
 use super::super::traffic::PATH_WITHIN_M;
-use super::onlook;
 use super::riders::nearest_path;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Premises, REACH_HEIGHT_M, ShopUnit, Stretch, Town,
     apart, inside, is_by_a_car, offset,
 };
+use super::{mail, onlook};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::{ServerContext, spawn_replicated};
@@ -112,6 +112,8 @@ pub(super) enum Music {
         /// Whether they film it with their phone.
         films: bool,
     },
+    /// They bring the mail along a road.
+    Rounds(mail::Round),
     /// Going back to the path they walk along.
     Leaves,
 }
@@ -274,6 +276,12 @@ pub struct StreetWatch {
     /// How many from the street are at the window of an ice cream truck or in line, or on
     /// their way there.
     pub buying: usize,
+    /// How many people bring the mail to houses now.
+    pub carriers: usize,
+    /// How many times somebody has come out with it.
+    pub carriers_out: u32,
+    /// How many houses have had theirs.
+    pub mail_brought: u32,
     /// How many have come out of their houses for one.
     pub came_out: u32,
     /// How many of them have bought one.
@@ -291,6 +299,8 @@ pub(super) struct Turn {
     pub(super) has_trucks: bool,
     /// The day it is, if there are yard sales.
     pub(super) yard_sales: Option<u64>,
+    /// How many houses of the day have had their mail, if any is brought.
+    pub(super) mail: Option<u64>,
     /// Whether concerts are.
     pub(super) has_concert: bool,
     /// Whether films are shot.
@@ -374,9 +384,11 @@ impl Person {
         matches!(self.music, Some(Music::Plays { .. }))
     }
 
-    /// Stops playing: the guitar goes, and what they had out.
+    /// Stops playing, or bringing the mail: the guitar goes, and what they had out.
     pub(super) fn packs_up(&mut self, world: &mut World) {
-        if let Some(Music::Plays { things, .. }) = self.music.take() {
+        let music = self.music.take();
+        if let Some(Music::Plays { things, .. } | Music::Rounds(mail::Round { things, .. })) = music
+        {
             for thing in things {
                 world.despawn(thing);
             }
@@ -387,7 +399,7 @@ impl Person {
     /// What they have before them as they play.
     pub(super) fn things(&self) -> &[Entity] {
         match &self.music {
-            Some(Music::Plays { things, .. }) => things,
+            Some(Music::Plays { things, .. } | Music::Rounds(mail::Round { things, .. })) => things,
             _ => &[],
         }
     }
@@ -520,10 +532,14 @@ impl Town {
     ) {
         let rules = self.street;
         for person in &mut self.people {
+            let calm = person.composure == Composure::Calm && person.hired.is_none();
+            if !calm && person.brings_any_mail() {
+                person.packs_up(world);
+                person.music = Some(Music::Leaves);
+            }
             let Some(Music::Plays { turn: theirs, .. }) = person.music else {
                 continue;
             };
-            let calm = person.composure == Composure::Calm && person.hired.is_none();
             if calm && turn.plays && theirs == turn.number {
                 continue;
             }
@@ -531,6 +547,7 @@ impl Town {
             person.music = Some(Music::Leaves);
             self.street_watch.ended += 1;
         }
+        self.street_watch.carriers = self.carriers();
         let mut stages: Vec<Stage> = self.stalls_out().collect();
         let out = |premises| {
             let there = |unit: &&ShopUnit| unit.premises == premises && !unit.entities.is_empty();
@@ -565,6 +582,16 @@ impl Town {
             }
             match &mut person.music {
                 Some(Music::Plays { .. }) => {}
+                Some(Music::Rounds(_)) if talking.contains(&person.id) => {}
+                Some(Music::Rounds(_)) => {
+                    let (brought, is_done) =
+                        person.brings_mail(dt, rules.mail_stands_s, ground, world);
+                    self.street_watch.mail_brought += brought;
+                    if is_done {
+                        person.packs_up(world);
+                        person.music = Some(Music::Leaves);
+                    }
+                }
                 // Whoever came out of a house goes back in, unless something else is the
                 // matter.
                 Some(Music::Leaves) if calm && person.home.is_some() => {
@@ -830,6 +857,7 @@ impl PlayServer {
             has_market: self.town.street.market_is_held(local_hours, outdoors),
             has_trucks: self.town.street.trucks_are_out(local_hours, outdoors),
             yard_sales: self.town.street.yard_sales_on(local_hours, outdoors),
+            mail: self.town.street.mail_has_come_to(local_hours, outdoors),
             has_concert: self.town.street.concert_is_held(local_hours, outdoors),
             has_film: self.town.street.film_is_shot(local_hours, outdoors),
             has_race: self.town.running.race_is_held(local_hours, outdoors),

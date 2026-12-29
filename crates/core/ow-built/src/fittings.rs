@@ -458,7 +458,7 @@ pub(crate) struct NearRoad {
     /// The way from there to the place, east and north, one metre long.
     pub(crate) side: (f64, f64),
     /// The height of the road there, in metres.
-    height_m: f32,
+    pub(crate) height_m: f32,
     /// Half its width, in metres.
     half_m: f64,
     /// Its pavement, if it has one.

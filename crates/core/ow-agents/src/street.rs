@@ -91,6 +91,21 @@ rule_struct! {
         /// There are some while at least this share of those who would be out are not kept in by
         /// the weather, from 0 to 1.
         yard_sale_weather: 0.7,
+        /// 1 has mail brought to the houses on foot; 0 has none.
+        mail: 1.0,
+        /// How many days a week it comes: Monday first, and Sunday last.
+        mail_days_a_week: 6.0,
+        /// The hour of the day at which the first house of a round has its mail.
+        mail_from_hour: 9.5,
+        /// The hour of the day at which whoever brings it is done.
+        mail_until_hour: 16.0,
+        /// It comes while at least this share of those who would be out are not kept in by the
+        /// weather, from 0 to 1: rain keeps nobody from it, but a storm does.
+        mail_weather: 0.1,
+        /// About how long a house takes, with the way to the next, in seconds.
+        mail_house_s: 24.0,
+        /// How long whoever brings it stands at the door or the letter box, in seconds.
+        mail_stands_s: 3.5,
         /// 1 has concerts held in the streets that have markets; 0 has none.
         concerts: 1.0,
         /// How many days a week they are held: Thursday first, then Friday,
@@ -169,6 +184,8 @@ const OUT_SALT: u64 = 0x6f75_7421;
 const MARKET_DAYS: [f64; 7] = [4.0, 3.0, 0.0, 2.0, 6.0, 5.0, 1.0];
 /// The same for the days of yard sales.
 const YARD_SALE_DAYS: [f64; 7] = [3.0, 2.0, 0.0, 1.0, 6.0, 5.0, 4.0];
+/// The same for the days mail comes.
+const MAIL_DAYS: [f64; 7] = [3.0, 4.0, 5.0, 6.0, 0.0, 1.0, 2.0];
 /// Mixed into the number of a house for the days it has a yard sale.
 const YARD_SALE_SALT: u64 = 0x7961_7264;
 /// The same for the days of concerts.
@@ -255,6 +272,18 @@ impl StreetRules {
         (rng.next_f64() < self.yard_sale_share).then(|| rng.next_u64())
     }
 
+    /// How far the mail has come at a moment of local time, given as in [`Self::turn`]: how
+    /// many houses of a round have had theirs. `None` when none is brought.
+    pub fn mail_has_come_to(&self, local_hours: f64, outdoor_share: f64) -> Option<u64> {
+        let hour = local_hours.rem_euclid(24.0);
+        let comes = self.mail >= 0.5
+            && is_one_of_the_days(local_hours, &MAIL_DAYS, self.mail_days_a_week)
+            && (self.mail_from_hour..self.mail_until_hour).contains(&hour)
+            && outdoor_share >= self.mail_weather;
+        let passed_s = (hour - self.mail_from_hour) * 3_600.0;
+        comes.then(|| (passed_s / self.mail_house_s.max(1.0)).max(0.0) as u64)
+    }
+
     /// Whether concerts are held at a moment of local time, given as in
     /// [`Self::turn`].
     pub fn concert_is_held(&self, local_hours: f64, outdoor_share: f64) -> bool {
@@ -336,6 +365,22 @@ impl StreetRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mail_comes_from_monday_to_saturday_in_all_but_the_worst_weather() {
+        let rules = StreetRules::default();
+        // The days are counted from a Thursday.
+        let on = |day: f64, hour: f64, share: f64| rules.mail_has_come_to(day * 24.0 + hour, share);
+        for day in [0.0, 1.0, 2.0, 4.0, 5.0, 6.0] {
+            assert!(on(day, 11.0, 1.0).is_some(), "{day}");
+        }
+        assert_eq!(on(3.0, 11.0, 1.0), None, "on a Sunday");
+        assert_eq!(on(0.0, 8.0, 1.0), None);
+        assert_eq!(on(0.0, 17.0, 1.0), None);
+        assert!(on(0.0, 11.0, 0.2).is_some(), "in the rain");
+        assert_eq!(on(0.0, 11.0, 0.0), None);
+        assert!(on(0.0, 12.0, 1.0) > on(0.0, 11.0, 1.0));
+    }
 
     #[test]
     fn some_buy_an_ice_cream_and_some_houses_send_somebody() {

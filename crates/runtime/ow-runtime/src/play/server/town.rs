@@ -18,6 +18,7 @@ mod grip;
 mod homes;
 mod knock;
 mod law;
+mod mail;
 mod market;
 mod onlook;
 mod onward;
@@ -462,6 +463,8 @@ pub(super) struct Town {
     looked_for_yard_sales: BTreeSet<TileId>,
     /// How many times the streets were looked over since each of the others arrived.
     looks_for_yard_sales: BTreeMap<TileId, u32>,
+    /// The mail of the tiles there are.
+    mail: BTreeMap<TileId, mail::TileMail>,
     /// The stages that can be put up.
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
@@ -650,6 +653,7 @@ impl Town {
             trucks: Vec::new(),
             looked_for_trucks: BTreeSet::new(),
             looks_for_trucks: BTreeMap::new(),
+            mail: BTreeMap::new(),
             yard_sales: Vec::new(),
             looked_for_yard_sales: BTreeSet::new(),
             looks_for_yard_sales: BTreeMap::new(),
@@ -930,7 +934,11 @@ impl Town {
             let stays = !PlayServer::is_ceded(ceded, home)
                 && away <= VANISH_BEYOND_M
                 && !person.home.as_ref().is_some_and(homes::Home::is_in)
-                && (wanted_out || person.plays() || person.at_market || away <= INDOORS_BEYOND_M);
+                && (wanted_out
+                    || person.plays()
+                    || person.brings_any_mail()
+                    || person.at_market
+                    || away <= INDOORS_BEYOND_M);
             if !stays {
                 person.vanish(physics, world);
                 if let Some(slot) = slot {
@@ -1642,6 +1650,24 @@ impl PlayServer {
                     "play",
                     &format!(
                         "a yard sale is held at {:.6}, {:.6}",
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
+            let carrier = self.town.set_carriers_out(
+                turn.mail,
+                &players,
+                &self.ceded,
+                &self.ground,
+                context.world,
+            );
+            if let Some(at) = carrier {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a mail carrier is on their round at {:.6}, {:.6}",
                         at.latitude_deg(),
                         at.longitude_deg()
                     ),

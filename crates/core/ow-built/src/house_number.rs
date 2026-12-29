@@ -10,7 +10,9 @@ use crate::entrance::{HouseDoor, house_doors};
 use crate::fittings::nearest;
 use crate::lettering::letters;
 use crate::mesh::{BuiltMesh, Site, linear, variation};
+use crate::paint::{Plan, pavement};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
+use ow_geo::Geodetic;
 use ow_math::DVec3;
 use std::collections::BTreeMap;
 
@@ -47,6 +49,8 @@ const POST_M: f64 = 0.09;
 const SUNK_M: f64 = 0.3;
 /// The corners of its round top from one side to the other.
 const TOP_STEPS: usize = 5;
+/// How far from a door or a letter box whoever brings the mail stands, in metres.
+const STANDS_M: f64 = 0.75;
 /// The height of the digits on its sides, in metres.
 const BOX_DIGITS_M: f64 = 0.09;
 
@@ -70,47 +74,185 @@ pub fn house_numbers(tile: &BuiltTile) -> BTreeMap<u32, u32> {
 }
 
 fn numbers_of(tile: &BuiltTile, doors: &[HouseDoor]) -> BTreeMap<u32, u32> {
-    let site = Site::at(GeoPoint::new(FROM_DEG.0, FROM_DEG.1), 0.0);
-    let from = tile.roads.first().and_then(|road| road.points.first());
-    let Some(from) = from.map(|at| at.point) else {
+    let Some(flat) = Flat::of(tile) else {
         return BTreeMap::new();
     };
-    // Flat metres about a place in the tile, which is itself so far from where numbers begin.
-    let (east_m, north_m, _) = site.local(from, 0.0);
-    let here = Site::at(from, 0.0);
-    let local = |point: GeoPoint| {
-        let (east, north, _) = here.local(point, 0.0);
+    let addresses = doors.iter().filter_map(|door| flat.address(tile, door));
+    addresses
+        .map(|address| (address.building, address.number))
+        .collect()
+}
+
+/// Where a house is in its street.
+struct Address {
+    /// The numbers of the house and of its road in the tile.
+    building: u32,
+    road: usize,
+    number: u32,
+    /// Whether it is on the side to the left of the way the numbers grow.
+    is_left: bool,
+    /// How far along the road it is that way, in metres.
+    on_m: f64,
+    /// The middle of the pavement before it.
+    pavement: (f64, f64),
+    /// The height of the road there, in metres above the ellipsoid.
+    road_m: f64,
+}
+
+/// The ground of a tile as metres east and north of a place in it.
+struct Flat {
+    here: Site,
+    /// How far that place is from where numbers begin.
+    from_m: (f64, f64),
+}
+
+impl Flat {
+    fn of(tile: &BuiltTile) -> Option<Self> {
+        let from = tile.roads.first()?.points.first()?.point;
+        let site = Site::at(GeoPoint::new(FROM_DEG.0, FROM_DEG.1), 0.0);
+        let (east_m, north_m, _) = site.local(from, 0.0);
+        Some(Self {
+            here: Site::at(from, 0.0),
+            from_m: (east_m, north_m),
+        })
+    }
+
+    fn local(&self, point: GeoPoint) -> (f64, f64) {
+        let (east, north, _) = self.here.local(point, 0.0);
         (east, north)
-    };
-    let has_houses = |kind| {
-        matches!(
-            kind,
-            RoadKind::Residential | RoadKind::Minor | RoadKind::Major
-        )
-    };
-    let number_of = |door: &HouseDoor| {
-        let near = nearest(tile, local(door.point), &local, WITHIN_M, has_houses)?;
-        let line: Vec<(f64, f64)> = tile
-            .roads
-            .get(near.number)?
-            .points
-            .iter()
-            .map(|at| local(at.point))
-            .collect();
+    }
+
+    fn point(&self, (east, north): (f64, f64)) -> GeoPoint {
+        let at = Geodetic::from_ecef(self.here.world(east, north, 0.0));
+        GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+    }
+
+    fn line(&self, tile: &BuiltTile, road: usize) -> Option<Vec<(f64, f64)>> {
+        let road = tile.roads.get(road)?;
+        Some(road.points.iter().map(|at| self.local(at.point)).collect())
+    }
+
+    /// How far along a road a place is the way its numbers grow, with that way, where the
+    /// road starts, and a metre of it, east and north.
+    fn on_road(&self, line: &[(f64, f64)], at: (f64, f64)) -> Option<(f64, Plan, Plan)> {
         let (first, last) = (*line.first()?, *line.last()?);
         let (grows, is_turned) = grows(first, last);
-        let (along_m, long_m) = along(&line, near.foot);
-        let (start, on_m) = if is_turned {
-            (last, long_m - along_m)
+        let (along_m, long_m) = along(line, at);
+        Some(if is_turned {
+            (long_m - along_m, last, grows)
         } else {
-            (first, along_m)
+            (along_m, first, grows)
+        })
+    }
+
+    fn address(&self, tile: &BuiltTile, door: &HouseDoor) -> Option<Address> {
+        let has_houses = |kind| {
+            matches!(
+                kind,
+                RoadKind::Residential | RoadKind::Minor | RoadKind::Major
+            )
         };
-        let before_m = (east_m + start.0) * grows.0 + (north_m + start.1) * grows.1;
+        let local = |point: GeoPoint| self.local(point);
+        let near = nearest(tile, local(door.point), &local, WITHIN_M, has_houses)?;
+        let line = self.line(tile, near.number)?;
+        let (on_m, start, grows) = self.on_road(&line, near.foot)?;
+        let before_m = (self.from_m.0 + start.0) * grows.0 + (self.from_m.1 + start.1) * grows.1;
         let pairs = (((before_m + on_m).abs() * PER_M + FIRST) * 0.5).floor() as u32;
         let is_left = grows.0 * near.side.1 - grows.1 * near.side.0 > 0.0;
-        Some((door.building, pairs * 2 + u32::from(!is_left)))
+        let road = tile.roads.get(near.number)?;
+        let (wide_m, begins_m) = pavement(road.kind)?;
+        let out_m = f64::from(road.width_m) * 0.5 + begins_m + wide_m * 0.5;
+        Some(Address {
+            building: door.building,
+            road: near.number,
+            number: pairs * 2 + u32::from(!is_left),
+            is_left,
+            on_m,
+            road_m: f64::from(near.height_m),
+            pavement: (
+                near.foot.0 + near.side.0 * out_m,
+                near.foot.1 + near.side.1 * out_m,
+            ),
+        })
+    }
+}
+
+/// A place where the mail of a house is left.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MailStop {
+    /// The number of its road among those of the tile.
+    pub road: u32,
+    /// The number of the house in its street.
+    pub number: u32,
+    /// The pavement before the house.
+    pub gate: GeoPoint,
+    /// The height of the road there, in metres above the ellipsoid.
+    pub road_m: f64,
+    /// Where whoever brings the mail stands: before the front door, or at the letter box at
+    /// the kerb.
+    pub at: GeoPoint,
+    /// The compass direction they look there, in radians.
+    pub looks_rad: f64,
+    /// Whether that is at a letter box at the kerb.
+    pub is_at_kerb: bool,
+}
+
+/// Where the mail of a tile's houses is left, road by road: up one side the way the numbers
+/// grow, and down the other.
+pub fn mail_stops(tile: &BuiltTile) -> Vec<MailStop> {
+    let Some(flat) = Flat::of(tile) else {
+        return Vec::new();
     };
-    doors.iter().filter_map(number_of).collect()
+    let boxes: BTreeMap<u32, KerbBins> = letter_boxes(tile)
+        .map(|(bins, _)| (bins.building, bins))
+        .collect();
+    let mut stops: Vec<((usize, bool, i64), MailStop)> = house_doors(tile)
+        .iter()
+        .filter_map(|door| {
+            let address = flat.address(tile, door)?;
+            let mut on_m = address.on_m;
+            let at_kerb = boxes.get(&door.building).and_then(|bins| {
+                let face = Facing::new(bins.point, 0.0, bins.faces_rad);
+                let (back_m, aside_m) = BOX_AT_M;
+                let at = Geodetic::from_ecef(face.at(aside_m, 0.0, -back_m - STANDS_M));
+                let at = GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees());
+                let line = flat.line(tile, address.road)?;
+                on_m = flat.on_road(&line, flat.local(at))?.0;
+                Some((at, at, bins.faces_rad))
+            });
+            let is_at_kerb = at_kerb.is_some();
+            let (gate, at, looks_rad) = at_kerb.unwrap_or_else(|| {
+                let door_at = flat.local(door.point);
+                let (east, north) = (door.outward_rad.sin(), door.outward_rad.cos());
+                let at = (door_at.0 + east * STANDS_M, door_at.1 + north * STANDS_M);
+                let looks_rad = door.outward_rad + std::f64::consts::PI;
+                (flat.point(address.pavement), flat.point(at), looks_rad)
+            });
+            let on_cm = (on_m * 100.0) as i64;
+            let order = if address.is_left { on_cm } else { -on_cm };
+            let stop = MailStop {
+                road: address.road as u32,
+                number: address.number,
+                gate,
+                road_m: address.road_m,
+                at,
+                looks_rad,
+                is_at_kerb,
+            };
+            Some(((address.road, !address.is_left, order), stop))
+        })
+        .collect();
+    stops.sort_by_key(|(order, _)| *order);
+    stops.into_iter().map(|(_, stop)| stop).collect()
+}
+
+/// The places for bins that have a letter box beside them, each with a number from 0 to 1
+/// for how it looks.
+fn letter_boxes(tile: &BuiltTile) -> impl Iterator<Item = (KerbBins, f32)> {
+    kerb_bins(tile).into_iter().filter_map(|bins| {
+        let drawn = variation(bins.point);
+        (drawn < SHARE).then_some((bins, drawn / SHARE))
+    })
 }
 
 /// The way numbers grow on a street between two places, as one of the eight chief points of
@@ -171,10 +313,9 @@ pub fn add_house_numbers(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dy
             add_plate(mesh, door, *number, porch);
         }
     }
-    for bins in kerb_bins(tile) {
-        let drawn = variation(bins.point);
-        if let Some(number) = numbers.get(&bins.building).filter(|_| drawn < SHARE) {
-            add_letter_box(mesh, &bins, *number, drawn / SHARE);
+    for (bins, drawn) in letter_boxes(tile) {
+        if let Some(number) = numbers.get(&bins.building) {
+            add_letter_box(mesh, &bins, *number, drawn);
         }
     }
     mesh.bare_from_here();
@@ -300,7 +441,6 @@ fn add_letter_box(mesh: &mut BuiltMesh, bins: &KerbBins, number: u32, drawn: f32
 mod tests {
     use super::*;
     use crate::entrance::tests::street;
-    use ow_geo::Geodetic;
     use ow_math::Vec3;
 
     #[test]
@@ -335,6 +475,26 @@ mod tests {
             .collect();
         for (one, other) in row.iter().zip(&again) {
             assert!(one.abs_diff(*other) <= 2, "{row:?} {again:?}");
+        }
+    }
+
+    #[test]
+    fn mail_goes_up_one_side_of_a_street_and_down_the_other() {
+        let tile = street();
+        let stops = mail_stops(&tile);
+        assert_eq!(stops.len(), house_doors(&tile).len());
+        let place = |point: GeoPoint| {
+            Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef()
+        };
+        for stop in &stops {
+            let away_m = place(stop.gate).distance(place(stop.at));
+            assert_eq!(stop.is_at_kerb, away_m < 1e-6, "{stop:?}");
+            assert!(away_m < WITHIN_M + 10.0, "{stop:?}");
+        }
+        for pair in stops.windows(2) {
+            let (a, b) = (pair[0].number, pair[1].number);
+            let same = pair[0].road == pair[1].road && a % 2 == b % 2;
+            assert!(!same || (a % 2 == 0) == (a <= b), "{pair:?}");
         }
     }
 
