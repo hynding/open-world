@@ -60,7 +60,9 @@ impl Player {
     }
 
     fn lines(&mut self) -> Vec<String> {
-        self.with(|workshop, around, _| workshop.lines(around))
+        let lines = self.with(|workshop, around, _| workshop.lines(around));
+        assert!(lines.len() <= 10, "too many for a phone: {lines:?}");
+        lines
     }
 
     /// Chooses the line that says this.
@@ -126,7 +128,6 @@ fn a_run_is_laid_out_tried_and_shared() {
     let lines = player.lines();
     assert_eq!(lines[0], "My challenge");
     assert_eq!(lines[1], "1 place, 100 m. Not tried yet");
-    assert_eq!(lines.len(), 12, "a list holds no more");
 
     // Nobody shares what they have not finished themselves.
     player.is_shared = true;
@@ -152,7 +153,7 @@ fn a_run_is_laid_out_tried_and_shared() {
     assert_eq!(told, "You can share it now. Gold is for 0:21 or less");
     player.workshop.open();
     assert!(player.lines()[1].contains("Your best: 20.0 s"));
-    assert!(player.lines()[8].ends_with("Try it"), "again");
+    assert!(player.lines()[4].ends_with("Try it"), "again");
     player.choose("Share it");
     let shared = player.choose("With everybody");
     let [Deed::Ask(ChallengeAsk::Share(text))] = shared.as_slice() else {
@@ -172,12 +173,15 @@ fn a_run_is_laid_out_tried_and_shared() {
 fn what_was_made_is_there_another_day() {
     let mut player = Player::new();
     player.lay_out();
+    player.choose("Vehicle, size");
     assert_eq!(player.choose("Name:"), vec![Deed::Name]);
     player.with(|workshop, _, store| workshop.named("pier dash", store));
+    player.choose("Vehicle, size");
     player.choose("Time for gold");
     player.choose("More time");
     let times = player.lines()[1].clone();
     assert!(times.starts_with("gold 0:26, silver"), "{times}");
+    player.with(|workshop, around, store| workshop.press(Key::Digit0, around, store));
     player.with(|workshop, around, store| workshop.press(Key::Digit0, around, store));
     let told = player.choose("stop making it");
     assert_eq!(
@@ -204,12 +208,14 @@ fn what_was_made_is_there_another_day() {
     player.choose("Pier dash");
     player.choose("Change it");
     assert!(player.lines()[1].contains("Your best: 19.0 s"));
+    player.choose("Vehicle, size");
     assert!(
         player
             .lines()
             .iter()
             .any(|line| line.ends_with("gold: 0:26"))
     );
+    player.with(|workshop, around, store| workshop.press(Key::Digit0, around, store));
     player.choose("stop making it");
 
     player.workshop.open();
@@ -300,7 +306,7 @@ fn what_others_share_is_found_page_by_page() {
     player.choose("Shared on this server: 9");
     let lines = player.lines();
     assert_eq!(lines[2], "1 Dash 1, by Bo: 0:31 by Cy");
-    assert_eq!(lines.len(), 11);
+    assert_eq!(lines.len(), 10);
     player.choose("More");
     player.choose("Dash 9");
     assert_eq!(player.lines()[1], "3 places, 240 m, car");

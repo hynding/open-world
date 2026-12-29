@@ -21,7 +21,9 @@ use std::collections::VecDeque;
 /// What a file with a challenge in it ends with.
 pub(crate) const FILE_ENDING: &str = ".scenario";
 /// How many lines of a longer list are shown at once.
-const A_PAGE: usize = 7;
+///
+/// With what is before and after them that makes ten, which fit the window of a phone.
+const A_PAGE: usize = 6;
 /// How far behind the start line players begin at least, in metres: outside of it, so that
 /// they are there and looking before the clock runs.
 const BEGINS_BEHIND_M: f64 = 11.0;
@@ -83,6 +85,8 @@ enum Page {
     #[default]
     Main,
     Making,
+    /// How the challenge that is being made is played, and what it is called.
+    Details,
     Times,
     /// The player's own, from a number on.
     Mine(usize),
@@ -447,6 +451,23 @@ impl Workshop {
                     Act::Place,
                 );
                 offer("Take back the last place".to_owned(), Act::TakeBack);
+                let is_going = around
+                    .attempt
+                    .is_some_and(|attempt| attempt.finish.is_none());
+                if is_in_one && is_going && self.trying.is_some() {
+                    offer("Leave this challenge".to_owned(), Act::Leave);
+                } else {
+                    offer("Try it".to_owned(), Act::Try);
+                }
+                let words = "Vehicle, size, medals and name".to_owned();
+                offer(words, Act::Go(Page::Details));
+                offer("Share it".to_owned(), Act::Go(Page::Share(draft.id())));
+                offer("Keep it and stop making it".to_owned(), Act::Finish);
+            }
+            Page::Details => {
+                let Some(draft) = &self.draft else {
+                    return offers;
+                };
                 offer(
                     match draft.vehicle() {
                         Some(vehicle) => format!("Vehicle: {}", vehicle.word()),
@@ -463,16 +484,6 @@ impl Workshop {
                     Act::Go(Page::Times),
                 );
                 offer(format!("Name: {}", draft.title), Act::Name);
-                let is_going = around
-                    .attempt
-                    .is_some_and(|attempt| attempt.finish.is_none());
-                if is_in_one && is_going && self.trying.is_some() {
-                    offer("Leave this challenge".to_owned(), Act::Leave);
-                } else {
-                    offer("Try it".to_owned(), Act::Try);
-                }
-                offer("Keep it and stop making it".to_owned(), Act::Finish);
-                offer("Share it".to_owned(), Act::Go(Page::Share(draft.id())));
             }
             Page::Times => {
                 offer("More time".to_owned(), Act::Gold(true));
@@ -563,6 +574,11 @@ impl Workshop {
                 };
                 (draft.title.clone(), hint)
             }
+            Page::Details => {
+                let title = self.draft.as_ref().map(|draft| draft.title.clone());
+                let hint = "How it is played, and what it is called";
+                (title.unwrap_or_default(), hint.to_owned())
+            }
             Page::Times => {
                 let timing = self.draft.as_ref().map(Draft::timing).unwrap_or_default();
                 let words = Medal::ALL.map(|medal| {
@@ -640,7 +656,8 @@ impl Workshop {
     fn before(&self, page: &Page) -> Option<Page> {
         match page {
             Page::Main | Page::Making => None,
-            Page::Times => Some(Page::Making),
+            Page::Details => Some(Page::Making),
+            Page::Times => Some(Page::Details),
             Page::Mine(_) | Page::Shared(_) => Some(Page::Main),
             Page::One(_) => Some(Page::Mine(0)),
             Page::ThrowAway(id) => Some(Page::One(id.clone())),
