@@ -1553,6 +1553,11 @@ impl TerrainLayer {
         !self.tiles.has_failed() && self.tiles.is_settled() && self.repainting.is_empty()
     }
 
+    /// Whether the source of the tiles could not be reached when last asked.
+    pub fn is_cut_off(&self) -> bool {
+        self.tiles.is_cut_off()
+    }
+
     /// Whether the finest ground there is at a place has been built.
     pub(crate) fn has_finest_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
         self.tiles.has_finest_at(latitude_rad, longitude_rad)

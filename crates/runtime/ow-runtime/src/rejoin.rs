@@ -60,9 +60,16 @@ impl Rejoin {
         }
     }
 
-    /// Says which server the client has been connected to, by the address it is
-    /// reached at.
+    /// Says which server the client is joining, by the address it is reached at.
     pub fn set_address(&mut self, address: &str) {
+        self.was_in = false;
+        self.follow_to(address);
+    }
+
+    /// Says that another server of the same map has the player now, and where it is
+    /// reached. They are as much in the game as before, though it has not welcomed
+    /// them yet.
+    pub fn follow_to(&mut self, address: &str) {
         self.address = Some(address.to_owned());
         self.stage = Stage::Fine;
     }
@@ -75,7 +82,7 @@ impl Rejoin {
     fn give_up(&mut self, client: &mut Client) {
         self.stage = Stage::Fine;
         self.was_in = false;
-        client.set_coming_back(false);
+        client.set_comes_back(false);
     }
 
     fn fail(&mut self, client: &mut Client, why: &str) {
@@ -104,14 +111,17 @@ impl Rejoin {
         match self.stage {
             Stage::Fine => match ended {
                 None => {
-                    self.was_in |= back.is_some();
+                    if back.is_some() {
+                        self.was_in = true;
+                        client.set_comes_back(true);
+                    }
                     if self.was_in && client.unheard_s() >= SILENT_FOR_S {
                         client.lose("nothing more came from it");
                     }
                 }
                 Some(why) if self.was_in => {
                     log(client, &format!("lost the server at {address}: {why}"));
-                    client.set_coming_back(true);
+                    client.set_comes_back(true);
                     self.lost_for_s = 0.0;
                     self.tries = Again::default();
                     self.tries.failed();
@@ -157,7 +167,6 @@ impl Rejoin {
             &format!("back after {:.0} seconds", self.lost_for_s),
         );
         self.stage = Stage::Fine;
-        client.set_coming_back(false);
         client.tell(if back {
             "You are back in the game"
         } else {

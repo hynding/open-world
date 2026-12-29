@@ -79,7 +79,7 @@ fn lay_on_roof(session: &mut Session, at: Geodetic) -> Result<bool, String> {
     let mut over = state.transform;
     let rolled: Quat = DQuat::from_rotation_z(PI).as_quat();
     over.rotation = over.rotation * rolled;
-    over.translation = over.translation + up * 0.6;
+    over.translation += up * 0.6;
     let laid = physics
         .set_body_transform(body, over)
         .and_then(|()| physics.set_body_velocity(body, Vec3::ZERO, Vec3::ZERO));

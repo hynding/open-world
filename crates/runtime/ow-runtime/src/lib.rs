@@ -98,8 +98,8 @@ pub use primitives::{
 };
 pub use rejoin::Rejoin;
 pub use saves::{
-    AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveKeeper, SaveNews, SavedGames,
-    Unreadable, saved_games,
+    AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveAtHand, SaveKeeper, SaveNews,
+    SavedGames, Unreadable, saved_games,
 };
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};

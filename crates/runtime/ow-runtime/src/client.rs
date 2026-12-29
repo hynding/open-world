@@ -41,9 +41,9 @@ pub struct SessionNews {
     pub refusal: Option<Refusal>,
     /// Why the connection ended, once it has.
     pub ended: Option<String>,
-    /// Whether the connection was lost and the host is making another, so that
-    /// the player waits rather than starts again.
-    pub coming_back: bool,
+    /// Whether the host brings the player back when the connection is lost, so
+    /// that they wait rather than start again.
+    pub comes_back: bool,
     /// Who is in the session.
     pub roster: Roster,
     /// The last things said, oldest first.
@@ -69,12 +69,19 @@ pub struct SessionNews {
 }
 
 impl SessionNews {
+    /// Whether the connection was lost and is being made again.
+    pub fn is_coming_back(&self) -> bool {
+        self.comes_back
+            && self.refusal.is_none()
+            && (self.ended.is_some() || self.welcome.is_none())
+    }
+
     /// What the player is to know of a session that has ended or is being
     /// entered again, or nothing while all is well.
     pub fn standing(&self) -> String {
         match (&self.refusal, &self.ended) {
             (Some(refusal), _) => refusal.words.clone(),
-            (None, _) if self.coming_back => {
+            (None, _) if self.is_coming_back() => {
                 "The connection to the server was lost. Trying to join again...".to_owned()
             }
             (None, Some(why)) => format!("The connection to the server ended: {why}."),
@@ -630,9 +637,9 @@ impl Client {
         self.session.ended = Some(why.to_owned());
     }
 
-    /// Says whether the host is making the lost connection again.
-    pub(crate) fn set_coming_back(&mut self, coming_back: bool) {
-        self.session.coming_back = coming_back;
+    /// Says whether the host brings the player back when the connection is lost.
+    pub(crate) fn set_comes_back(&mut self, comes_back: bool) {
+        self.session.comes_back = comes_back;
     }
 
     /// How long nothing at all has come from the server, in seconds.
@@ -654,7 +661,7 @@ impl Client {
         self.session.welcome = None;
         self.session.refusal = None;
         self.session.ended = None;
-        self.session.coming_back = false;
+        self.session.comes_back = false;
         self.session.move_to = None;
         self.session.roster = Roster::default();
         self.session.challenges.clear();
@@ -713,9 +720,9 @@ impl Client {
                 NetEvent::Message { bytes, .. } => bytes,
                 NetEvent::Connected(_) => {
                     if self.rejoining {
-                        let coming_back = self.session.coming_back;
+                        let comes_back = self.session.comes_back;
                         self.forget_server();
-                        self.session.coming_back = coming_back;
+                        self.session.comes_back = comes_back;
                     }
                     self.session.ended = None;
                     self.say_hello();

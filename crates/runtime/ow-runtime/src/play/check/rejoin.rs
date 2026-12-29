@@ -93,7 +93,7 @@ fn is_back(table: &Table) -> bool {
     let seat = &table.seats[BO_SITS];
     let session = seat.client.session();
     session.ended.is_none()
-        && !session.coming_back
+        && !session.is_coming_back()
         && session
             .welcome
             .as_ref()
@@ -163,7 +163,7 @@ pub fn check_rejoin(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Rejoin
         "a wire silent for a second counts as lost".to_owned()
     })?;
     bo.until(&mut table, "Bo noticing the silence", 15.0, |table| {
-        table.seats[BO_SITS].client.session().coming_back
+        table.seats[BO_SITS].client.session().is_coming_back()
     })?;
     let silent_for_s = bo.until(&mut table, "Bo coming back again", 20.0, is_back)?;
     bo.run(&mut table, 1.0);
@@ -200,7 +200,7 @@ pub fn check_rejoin(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Rejoin
     bo.run(&mut table, 5.0);
     let session = table.seats[BO_SITS].client.session();
     expect(
-        session.refusal.is_some() && !session.coming_back && !bo.rejoin.is_trying(),
+        session.refusal.is_some() && !session.is_coming_back() && !bo.rejoin.is_trying(),
         || format!("Bo was put out and tried again: {session:?}"),
     )?;
     Ok(RejoinReport {

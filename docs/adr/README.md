@@ -303,3 +303,8 @@ core crate, and any exception to the engineering standards.
 | [0472](0472-an-atlas-of-the-world.md) | The names and borders of the whole world are one file |
 | [0473](0473-three-kinds-of-map.md) | The ground is drawn as a satellite picture, a street map or a terrain map |
 | [0474](0474-stepping-into-the-world.md) | Whoever looks at the world can step into it and out again |
+| [0520](0520-lost-tiles-are-asked-for-again.md) | Tiles that could not be had are asked for again |
+| [0521](0521-a-way-out-for-the-stuck.md) | Whoever is stuck has themselves put on open ground |
+| [0522](0522-a-save-that-does-not-read-is-kept.md) | A saved game that does not read is kept and told of |
+| [0523](0523-coming-back-to-a-server.md) | The client goes back to a server it lost by itself |
+| [0524](0524-a-save-at-hand.md) | A save is kept at hand for a program that is ended without a turn |

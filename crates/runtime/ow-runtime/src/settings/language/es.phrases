@@ -233,6 +233,7 @@ legs = piernas
 the server = el servidor
 The connection to the server ended: {} = Se cortó la conexión con el servidor: {}
 The connection to the server was lost. Trying to join again... = Se perdió la conexión con el servidor. Intentando volver a entrar...
+Parts of the map cannot be loaded. Trying again... = No se pueden cargar partes del mapa. Intentándolo de nuevo...
 You are back in the game = Has vuelto al juego
 You are in again, but the server had not kept your place = Has entrado de nuevo, pero el servidor no había guardado tu sitio
 Nothing called "{}" is near here = No hay nada llamado "{}" cerca de aquí

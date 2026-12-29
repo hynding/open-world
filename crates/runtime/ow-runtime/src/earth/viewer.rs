@@ -406,6 +406,8 @@ pub struct EarthViewer {
     tour_seconds: f64,
     pointer_captured: bool,
     announced_settled: bool,
+    /// How long the tiles have not been to be had, in seconds.
+    cut_off_s: f64,
     /// Whether the log has been told what the wild plants come to.
     flora_told: bool,
     frames: u64,
@@ -418,6 +420,12 @@ pub struct EarthViewer {
 /// How far a car has to have moved since it was first seen to be marked on
 /// the small map, in metres.
 const MOVED_M: f64 = 2.0;
+
+/// When the player is told that tiles cannot be had: from so long after it began, since
+/// one that fails is had a moment later, and until this long after, in seconds.
+const CUT_OFF_TOLD_S: std::ops::Range<f64> = 3.0..12.0;
+/// What they are told.
+const CUT_OFF: &str = "Parts of the map cannot be loaded. Trying again...";
 
 /// The names of those heard speaking now.
 fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
@@ -769,6 +777,7 @@ impl EarthViewer {
             tour_seconds: 0.0,
             pointer_captured: false,
             announced_settled: false,
+            cut_off_s: 0.0,
             flora_told: false,
             frames: 0,
             config,
@@ -902,6 +911,30 @@ impl EarthViewer {
         self.camera.set_pose(pose);
     }
 
+    /// Notes whether the tiles can be had at all, for the player and the log.
+    fn watch_the_source(&mut self, context: &mut ClientContext<'_>) {
+        let is_cut_off = self.terrain.as_ref().is_some_and(|layer| layer.is_cut_off())
+            || self.built.as_ref().is_some_and(|layer| layer.is_cut_off());
+        let was_s = self.cut_off_s;
+        self.cut_off_s = if is_cut_off {
+            was_s + context.real_seconds
+        } else {
+            0.0
+        };
+        let told = CUT_OFF_TOLD_S.start;
+        let words = if was_s < told && self.cut_off_s >= told {
+            CUT_OFF
+        } else if was_s >= told && !is_cut_off {
+            "The map loads again."
+        } else {
+            return;
+        };
+        context
+            .ports
+            .telemetry
+            .log(Severity::Info, "earth_viewer", words);
+    }
+
     /// The names and the data credit to draw over the scene.
     fn interface(
         &self,
@@ -932,6 +965,9 @@ impl EarthViewer {
                 Vec::new()
             };
             let mut notice = session.standing();
+            if notice.is_empty() && CUT_OFF_TOLD_S.contains(&self.cut_off_s) {
+                notice.push_str(CUT_OFF);
+            }
             if !session.board.is_empty() {
                 // The servers there are to join, under why there is a choice.
                 if !notice.is_empty() {
@@ -1254,7 +1290,7 @@ impl EarthViewer {
         }
         let ending = match (&session.refusal, &session.ended) {
             (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
-            (None, _) if session.coming_back => {
+            (None, _) if session.is_coming_back() => {
                 Some("session: the connection was lost; trying to join again".to_owned())
             }
             (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
@@ -2730,6 +2766,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("built.tiles_waiting", stats.waiting as f64);
             telemetry.gauge("built.megabytes", stats.bytes as f64 / 1_048_576.0);
         }
+        self.watch_the_source(context);
         if self.is_settled() && !self.announced_settled {
             self.announced_settled = true;
             self.settled_at = Some(self.frames);

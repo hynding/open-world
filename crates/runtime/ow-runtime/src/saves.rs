@@ -16,6 +16,7 @@ use ow_port_storage::{StorageError, StoragePort, StorageRequestId};
 use ow_session::{SAVE_FORMAT_VERSION, SaveError, SaveGame};
 use ow_wire::WireError;
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The name of the save the player asks for.
 pub const REQUESTED_SAVE: &str = "saved.owsv";
@@ -24,6 +25,8 @@ pub const AUTOSAVES: u32 = 3;
 /// How often a session saves itself unless told otherwise, in seconds of
 /// real time.
 pub const AUTOSAVE_EVERY_S: f64 = 120.0;
+/// How often the save kept at hand is made anew, in seconds of real time.
+const AT_HAND_EVERY_S: f64 = 5.0;
 /// The name of the note that says which save is the newest.
 const NEWEST_NOTE: &str = "newest.txt";
 /// What comes after the name of a save that was put aside.
@@ -118,6 +121,44 @@ impl SavedGames {
     }
 }
 
+/// The game as it was a moment ago, ready to be stored by whoever ends the program
+/// without the keeper getting another turn.
+///
+/// A browser gives a page that is closed no time to end its session: it may only store
+/// what is there already.
+#[derive(Debug, Clone, Default)]
+pub struct SaveAtHand(Arc<Mutex<AtHand>>);
+
+#[derive(Debug, Default)]
+struct AtHand {
+    blobs: Vec<(String, Vec<u8>)>,
+    was_filled: bool,
+}
+
+impl SaveAtHand {
+    fn with<T>(&self, act: impl FnOnce(&mut AtHand) -> T) -> T {
+        act(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// What is to be stored, each under its name and in this order, or nothing when
+    /// the last save is as new. It is given once.
+    pub fn take(&self) -> Vec<(String, Vec<u8>)> {
+        self.with(|hand| std::mem::take(&mut hand.blobs))
+    }
+
+    /// Whether there has been a game to save at all.
+    pub fn was_filled(&self) -> bool {
+        self.with(|hand| hand.was_filled)
+    }
+
+    fn fill(&self, blobs: Vec<(String, Vec<u8>)>) {
+        self.with(|hand| {
+            hand.blobs = blobs;
+            hand.was_filled = true;
+        });
+    }
+}
+
 /// Saves a session into a store as it is played.
 pub struct SaveKeeper {
     store: Box<dyn StoragePort>,
@@ -130,6 +171,9 @@ pub struct SaveKeeper {
     asked: bool,
     /// The names this keeper has written to, or found free to write to.
     own: BTreeSet<String>,
+    /// Where a save is kept ready between those that are stored, and how old it is,
+    /// in seconds.
+    at_hand: Option<(SaveAtHand, f64)>,
 }
 
 impl SaveKeeper {
@@ -150,7 +194,16 @@ impl SaveKeeper {
             writing: None,
             asked: false,
             own: BTreeSet::new(),
+            at_hand: None,
         }
+    }
+
+    /// Keeps a save ready from now on, a few seconds old at most, for whoever holds
+    /// what this gives.
+    pub fn keep_at_hand(&mut self) -> SaveAtHand {
+        let hand = SaveAtHand::default();
+        self.at_hand = Some((hand.clone(), 0.0));
+        hand
     }
 
     /// Asks for a save at the next step.
@@ -168,6 +221,9 @@ impl SaveKeeper {
     ) -> Option<SaveNews> {
         if elapsed_s.is_finite() {
             self.since_s += elapsed_s.max(0.0);
+            if let Some((_, age_s)) = &mut self.at_hand {
+                *age_s += elapsed_s.max(0.0);
+            }
         }
         let news = self.collect();
         if self.writing.is_some() {
@@ -178,7 +234,10 @@ impl SaveKeeper {
         let why = match (self.asked, due) {
             (true, _) => Why::Asked,
             (false, true) => Why::Due,
-            (false, false) => return news,
+            (false, false) => {
+                self.lay_ready(game);
+                return news;
+            }
         };
         self.asked = false;
         match game() {
@@ -217,7 +276,8 @@ impl SaveKeeper {
         news
     }
 
-    fn write(&mut self, game: &SaveGame, why: Why) {
+    /// The name the next save goes under, free to be written to.
+    fn next_name(&mut self, why: Why) -> String {
         if !self.looked {
             self.looked = true;
             if let Some((_, next)) = read_note(self.store.as_mut()) {
@@ -230,6 +290,36 @@ impl SaveKeeper {
         };
         if self.own.insert(name.clone()) {
             put_aside(self.store.as_mut(), &name);
+        }
+        name
+    }
+
+    /// Makes the save at hand anew, when it is wanted and has grown old.
+    fn lay_ready(&mut self, game: impl FnOnce() -> Option<SaveGame>) {
+        let hand = match &mut self.at_hand {
+            Some((hand, age_s)) if *age_s >= AT_HAND_EVERY_S => {
+                *age_s = 0.0;
+                hand.clone()
+            }
+            _ => return,
+        };
+        let Some(game) = game().filter(|game| game.health > 0.0) else {
+            return;
+        };
+        let name = self.next_name(Why::Due);
+        let note = format!("{name} {}", slot_after(self.next_slot));
+        hand.fill(vec![
+            (name, game.encode()),
+            (NEWEST_NOTE.to_owned(), note.into_bytes()),
+        ]);
+    }
+
+    fn write(&mut self, game: &SaveGame, why: Why) {
+        let name = self.next_name(why);
+        if let Some((hand, age_s)) = &mut self.at_hand {
+            // This one is newer.
+            hand.take();
+            *age_s = 0.0;
         }
         let bytes = game.encode();
         let size_bytes = bytes.len();
@@ -405,6 +495,43 @@ mod tests {
         fn poll(&mut self) -> Vec<StorageResponse> {
             self.with(StoragePort::poll)
         }
+    }
+
+    #[test]
+    fn a_save_is_at_hand_for_a_page_that_closes() {
+        let store = Shared::default();
+        let mut keeper = SaveKeeper::new(Box::new(store.clone()), 120.0);
+        let hand = keeper.keep_at_hand();
+        for second in 0..123 {
+            keeper.step(1.0, || game(f64::from(second), 1.0));
+        }
+        // The third second after the save that was stored: that one is enough.
+        assert!(hand.take().is_empty() && hand.was_filled());
+        for second in 123..133 {
+            keeper.step(1.0, || game(f64::from(second), 1.0));
+        }
+        // The page closes: what is at hand goes in as it is, and is carried on from.
+        let mut page = store.clone();
+        for (name, bytes) in hand.take() {
+            page.write(&name, bytes);
+        }
+        page.poll();
+        let newest = saved_games(&mut page).newest.unwrap();
+        assert!(newest.save.world_seconds > 126.0, "{newest:?}");
+        assert_eq!(newest.name, "auto-2.owsv");
+        assert!(hand.take().is_empty());
+        // It was only hidden, and goes on: the next save is the newest again.
+        for second in 133..260 {
+            keeper.step(1.0, || game(f64::from(second), 1.0));
+        }
+        let newest = saved_games(&mut page).newest.unwrap();
+        assert!(newest.save.world_seconds > 230.0, "{newest:?}");
+        // Nobody who is down is kept so.
+        hand.take();
+        for _ in 0..20 {
+            keeper.step(1.0, || game(300.0, 0.0));
+        }
+        assert!(hand.take().is_empty());
     }
 
     fn game(world_seconds: f64, health: f32) -> Option<SaveGame> {
