@@ -74,6 +74,10 @@ const PARK_BEYOND_M: f64 = 90.0;
 /// How often the roads are looked over for cars to put out and take
 /// away, in ticks.
 const FILL_EVERY_TICKS: u64 = 30;
+/// Only so many fills after the last roads have arrived does an ice cream truck come out: about
+/// two seconds. Of two streets it is then always the same that has one, whichever arrived
+/// first.
+const ICE_CREAM_AFTER_FILLS: u32 = 4;
 /// The shortest lane cars are put on, in metres.
 const SHORTEST_LANE_M: f64 = 40.0;
 /// The shortest one-way lane cars are put on, in metres. The map has the
@@ -640,6 +644,8 @@ pub(super) struct Traffic {
     /// are, in Earth-centred metres, each with whether they stand still.
     ice_cream: IceCreamRules,
     sells_ice_cream: bool,
+    /// How many times cars were put out since roads last arrived.
+    fills_since_roads: u32,
     waiting: Vec<(DVec3, bool)>,
     /// Where people from the street stand or are to stand who buy from one, in Earth-centred
     /// metres.
@@ -963,6 +969,7 @@ impl Traffic {
             collecting: BTreeSet::new(),
             ice_cream,
             sells_ice_cream: false,
+            fills_since_roads: 0,
             waiting: Vec::new(),
             buying: Vec::new(),
             emergency,
@@ -1234,6 +1241,7 @@ impl Traffic {
         for tile in ground.built_tiles() {
             if !self.settled.contains(&tile.id) {
                 self.roads_arrive(tile);
+                self.fills_since_roads = 0;
             }
         }
         self.since_filled = FILL_EVERY_TICKS;
@@ -1259,6 +1267,8 @@ impl Traffic {
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min)
         };
+        self.fills_since_roads = self.fills_since_roads.saturating_add(1);
+        let has_every_road = self.fills_since_roads > ICE_CREAM_AFTER_FILLS;
         let lanes = &mut self.lanes;
         let collecting = &self.collecting;
         let sells_ice_cream = self.sells_ice_cream;
@@ -1309,7 +1319,9 @@ impl Traffic {
         let garbage_truck = collection::shape(shapes.car.ground_drop);
         let mut trucks = collection::places(&self.cars);
         let ice_cream_truck = ice_cream::shape(shapes.car.ground_drop);
-        let mut ice_cream_trucks = ice_cream::places(&self.cars);
+        let next_truck = (has_every_road && sells_ice_cream)
+            .then(|| ice_cream::next_out(&self.ice_cream, &self.cars, lanes, players))
+            .flatten();
         let room = f64::from(shapes.car.size.z) * 2.0;
         for (tile, list) in lanes.iter_mut() {
             for (number, lane) in list.iter_mut().enumerate() {
@@ -1339,14 +1351,7 @@ impl Traffic {
                             collecting.contains(tile)
                                 && Self::has_room_for_truck(&self.collection, &trucks, slot.home)
                         }
-                        Ride::IceCreamTruck => {
-                            sells_ice_cream
-                                && ice_cream::has_room(
-                                    &self.ice_cream,
-                                    &ice_cream_trucks,
-                                    slot.home,
-                                )
-                        }
+                        Ride::IceCreamTruck => next_truck == Some((*tile, number, place)),
                         _ => slot.off_below < wanted,
                     };
                     if slot.out
@@ -1390,7 +1395,6 @@ impl Traffic {
                         trucks.push(home);
                     }
                     if ride == Ride::IceCreamTruck {
-                        ice_cream_trucks.push(home);
                         let goes_m_s = self.ice_cream.goes_m_s.max(1.0);
                         car.driver.speed_m_s = car.driver.speed_m_s.min(goes_m_s);
                     }

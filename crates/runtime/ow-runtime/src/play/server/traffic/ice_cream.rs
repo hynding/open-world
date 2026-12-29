@@ -6,18 +6,19 @@
 
 use super::super::{PlayServer, Player};
 use super::buses::beside;
-use super::{CarShape, Lane, Ride, Slot, Traffic, TrafficCar};
+use super::{APPEAR_WITHIN_M, CarShape, Lane, NOT_WITHIN_M, Ride, Slot, Traffic, TrafficCar};
 use crate::ServerContext;
 use crate::ice_cream_truck_mesh::{ICE_CREAM_TRUCK_M, WINDOW_BEHIND_FRONT_M};
 use ow_character::Mode;
 use ow_entity::World;
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
 use ow_math::{DVec3, SeededRng};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_traffic::{IceCreamRules, RoadClass};
+use std::collections::BTreeMap;
 
 /// What the trucks are painted.
 pub(super) const TRUCK_PAINT: [f32; 4] = [0.82, 0.8, 0.74, 1.0];
@@ -89,16 +90,48 @@ pub(super) fn add_rounds(lanes: &mut [Lane], seed: u64) {
     }
 }
 
-/// Where the ice cream trucks among the cars in traffic are, in Earth-centred metres.
-pub(super) fn places(cars: &[TrafficCar]) -> Vec<DVec3> {
-    let trucks = cars.iter().filter(|car| car.ride == Ride::IceCreamTruck);
-    trucks.map(|car| car.place.to_ecef()).collect()
-}
-
-/// Whether a truck may come out at a place, given where those that are out are.
-pub(super) fn has_room(rules: &IceCreamRules, out: &[DVec3], at: DVec3) -> bool {
-    out.iter()
-        .all(|other| other.distance(at) > rules.trucks_apart_m)
+/// The place where the next truck comes out, if there is one: of those that are far enough
+/// from every truck there is among the cars, the one nearest to one of the `players`, who will
+/// not see it appear, and best on its way to them.
+pub(super) fn next_out(
+    rules: &IceCreamRules,
+    cars: &[TrafficCar],
+    lanes: &BTreeMap<TileId, Vec<Lane>>,
+    players: &[DVec3],
+) -> Option<(TileId, usize, usize)> {
+    let trucks: Vec<DVec3> = cars
+        .iter()
+        .filter(|car| car.ride == Ride::IceCreamTruck)
+        .map(|car| car.place.to_ecef())
+        .collect();
+    let of_tiles = lanes.iter().flat_map(|(tile, list)| {
+        let of_lanes = list.iter().enumerate();
+        of_lanes.map(move |(number, lane)| (*tile, number, lane))
+    });
+    of_tiles
+        .flat_map(|(tile, number, lane)| {
+            let slots = lane.slots.iter().enumerate();
+            slots.map(move |(place, slot)| ((tile, number, place), lane, slot))
+        })
+        .filter(|(_, _, slot)| slot.ride == Ride::IceCreamTruck && !slot.out)
+        .filter_map(|(at, lane, slot)| {
+            let near = players
+                .iter()
+                .map(|player| (player.distance(slot.home), *player))
+                .min_by(|a, b| a.0.total_cmp(&b.0))?;
+            let (_, heading_rad) = lane.place(slot.along_m, 0.0)?;
+            let to = LocalFrame::at(Geodetic::from_ecef(slot.home)).to_local(near.1);
+            let comes = to.x * heading_rad.sin() - to.z * heading_rad.cos() > 0.0;
+            Some((at, slot.home, near.0, comes))
+        })
+        .filter(|(_, home, away_m, _)| {
+            (NOT_WITHIN_M..=APPEAR_WITHIN_M).contains(away_m)
+                && trucks
+                    .iter()
+                    .all(|truck| truck.distance(*home) > rules.trucks_apart_m)
+        })
+        .min_by(|a, b| b.3.cmp(&a.3).then(a.2.total_cmp(&b.2)))
+        .map(|(at, ..)| at)
 }
 
 /// How far behind the front of a truck the middle of its window is, in metres.
@@ -271,13 +304,18 @@ impl PlayServer {
             .filter(|_| can_buy)
     }
 
+    /// What a player is told when an ice cream truck has stopped near them.
+    pub(in crate::play::server) fn ice_cream_call(&self, player: &Player) -> Option<String> {
+        let away_m = self.ice_cream_ahead_m(player)?;
+        (away_m <= self.traffic.ice_cream().calls_within_m)
+            .then(|| "The ice cream truck is here: go up to its window".to_owned())
+    }
+
     /// What the use control would do at the window of an ice cream truck.
     pub(in crate::play::server) fn ice_cream_prompt(&self, player: &Player) -> Option<String> {
-        let rules = self.traffic.ice_cream();
         let away_m = self.ice_cream_ahead_m(player)?;
-        if away_m > rules.reach_m {
-            return (away_m <= rules.calls_within_m)
-                .then(|| "The ice cream truck is here: go up to its window".to_owned());
+        if away_m > self.traffic.ice_cream().reach_m {
+            return None;
         }
         let price = money_text(self.ice_cream_cents());
         Some(if player.inventory.money_cents < self.ice_cream_cents() {

@@ -17,6 +17,9 @@ truck stood there by itself.
 - At most four stand in line, along the truck from its window to its back. The place before the
   window is left for a player.
 - The truck stays while somebody buys or is on the way, up to the 90 s it stands at most.
+- A truck comes out only about two seconds after the last roads have arrived, and at the place
+  nearest to a player from which it is on its way to them. Before, it was the first place found,
+  often streets away, and another one when the map came in another order.
 - The numbers are in the `street` rules, all beginning with `ice_cream`.
 
 ## Consequences

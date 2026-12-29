@@ -2525,6 +2525,10 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
             return;
         }
+        // At the window of an ice cream truck there are always others in line.
+        if !in_a_car && !panel_open && self.use_ice_cream(peer, context) {
+            return;
+        }
         // A car within reach comes before a passer-by, as the prompt
         // says it does: whoever stands by a car door means the car. An
         // open panel is closed first all the same.
@@ -2542,9 +2546,6 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
-            return;
-        }
-        if !in_a_car && self.use_ice_cream(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_drink(peer, context) {
@@ -2773,12 +2774,13 @@ impl PlayServer {
                 .or_else(|| self.breakdown_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
+                .or_else(|| self.ice_cream_prompt(player))
                 .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
                 .or_else(|| self.fishing_prompt(physics, peer))
-                .or_else(|| self.ice_cream_prompt(player))
+                .or_else(|| self.ice_cream_call(player))
                 .or_else(|| self.drink_prompt(player))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.company_prompt(peer, player))
