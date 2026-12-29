@@ -52,7 +52,7 @@ const TREE_ROUGHNESS: f32 = 1.0;
 /// How far a strong wind moves the top of a tall tree, in metres.
 const TREE_SWAY_M: f32 = 0.7;
 /// How near the camera a leaf may be and still be drawn, in metres.
-pub(super) const LEAF_CLEAR_M: f32 = 1.3;
+pub(super) const LEAF_CLEAR_M: f32 = 2.1;
 /// Below what alpha the picture of leaves has a gap.
 pub(super) const LEAF_CUTOFF: f32 = 0.5;
 /// Roads are treated as this fraction of their distance nearer than they
