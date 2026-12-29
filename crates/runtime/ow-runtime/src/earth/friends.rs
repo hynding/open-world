@@ -2,7 +2,7 @@
 //! of them is, and the places they mark for one another.
 
 use crate::earth::labels::project;
-use crate::earth::pins::far;
+use crate::earth::pins::{covers, far};
 use crate::play::{MapShape, MapSign};
 use crate::{ClientContext, Device, INVITATION_GAP};
 use ow_geo::{Geodetic, great_circle_distance_m};
@@ -24,6 +24,9 @@ const TOLD_FROM_M: f64 = 80.0;
 const WORDS_LIFT_M: f64 = 2.15;
 /// The height of the words at a friend or a mark, in logical pixels.
 const WORDS_PX: f32 = 15.0;
+/// How far apart words that would stand on each other are put, in logical pixels: room for
+/// the ground behind them too.
+const WORDS_APART_PX: f32 = 22.0;
 /// The width of an average letter as a fraction of the text height.
 const LETTER_WIDTH: f32 = 0.55;
 /// The colour of a friend: the green of players' names, and stronger.
@@ -238,6 +241,12 @@ fn words_at(text: String, middle: [f32; 2], color: [f32; 4]) -> PlacedWidget {
     }
 }
 
+/// Whether two places on the screen, each given by its left, top, right and bottom, have
+/// something in common.
+fn overlap(one: &[f32; 4], other: &[f32; 4]) -> bool {
+    one[0] < other[2] && other[0] < one[2] && one[1] < other[3] && other[1] < one[3]
+}
+
 /// What a friend's mark is called where places are looked up by name.
 fn mark_name(mark: &GroupMark, own: &str) -> String {
     if mark.by == own {
@@ -291,6 +300,7 @@ pub(super) fn signs(
     is_map: bool,
 ) -> Vec<PlacedWidget> {
     let mut widgets = Vec::new();
+    let mut taken: Vec<[f32; 4]> = Vec::new();
     for (name, at, is_mark) in places {
         let away_m = from.to_ecef().distance(at.to_ecef());
         if !is_mark && !is_map && away_m < TOLD_FROM_M {
@@ -307,11 +317,21 @@ pub(super) fn signs(
         // A cross under a mark and a ring under a friend tell them apart without colour.
         let sign = if *is_mark { "x" } else { "o" };
         widgets.push(words_at(sign.to_owned(), [x, y], color));
-        widgets.push(words_at(
-            format!("{name}, {}", far(away_m)),
-            [x, y - WORDS_PX],
-            color,
-        ));
+        // A friend beside a mark, seen from afar, is at the same point of the screen: the
+        // words of one then stand over those of the other.
+        let words = format!("{name}, {}", far(away_m));
+        let mut placed = words_at(words, [x, y - WORDS_PX], color);
+        for _ in 0..places.len() {
+            let Some(place) = covers(&placed) else {
+                break;
+            };
+            if !taken.iter().any(|other| overlap(&place, other)) {
+                taken.push(place);
+                break;
+            }
+            placed.offset_px[1] -= WORDS_APART_PX;
+        }
+        widgets.push(placed);
     }
     widgets
 }
@@ -785,6 +805,33 @@ mod tests {
             told(Some(&alone), &asked),
             ["Bo asks you into their group. Press Y"]
         );
+    }
+
+    #[test]
+    fn words_of_a_friend_beside_a_mark_do_not_cover_each_other() {
+        let screen = Viewport {
+            width_px: 1_280,
+            height_px: 720,
+            scale_factor: 1.0,
+        };
+        let from = Geodetic::from_degrees(34.0, -118.5, 0.0);
+        let there = Geodetic::from_degrees(34.001, -118.5, 0.0);
+        let pose = crate::earth::CameraPose::from_degrees(34.0, -118.5, 2.0, 0.0, 0.0);
+        let view = crate::earth::FlyCamera::new(pose).view(screen);
+        let places = [
+            ("Ann".to_owned(), there, false),
+            ("Ann's mark".to_owned(), there, true),
+        ];
+        let widgets = signs(&places, from, &view, screen, false);
+        let words: Vec<[f32; 4]> = [1, 3]
+            .iter()
+            .filter_map(|place| covers(widgets.get(*place)?))
+            .collect();
+        assert_eq!(words.len(), 2);
+        assert!(!overlap(&words[0], &words[1]), "{words:?}");
+        // One close by has their name over their head like everybody.
+        let near = [("Ann".to_owned(), from, false)];
+        assert!(signs(&near, from, &view, screen, false).is_empty());
     }
 
     #[test]
