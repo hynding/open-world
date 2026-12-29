@@ -8,7 +8,7 @@ use crate::spawn_replicated;
 use ow_built::{BuiltTile, RoadMark};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::{Appearance, StandIn};
 use ow_traffic::{Arm, Control, Lamp, RoadClass, TrafficRules, controls, place_on};
@@ -458,7 +458,7 @@ impl Turn {
             }
             // Heights differ on a slope, and the way is drawn flat.
             let away = LocalFrame::at_ecef(place).to_local(at);
-            away.x.hypot(away.z) < IN_THE_WAY_M
+            hypot(away.x, away.z) < IN_THE_WAY_M
         };
         let past = (self.to - self.by).normalize_or(DVec3::ZERO);
         let mut on_m = LOOK_EVERY_M;
@@ -611,7 +611,7 @@ impl Junctions {
         let frame = LocalFrame::at_ecef(stop.middle);
         if players.iter().any(|(at, speed_m_s)| {
             let from_middle = frame.to_local(*at);
-            let away_m = (from_middle.x.hypot(from_middle.z) - stop.back_m).max(0.0);
+            let away_m = (hypot(from_middle.x, from_middle.z) - stop.back_m).max(0.0);
             *speed_m_s > STANDING_M_S && away_m < speed_m_s * gap_s
         }) {
             return false;

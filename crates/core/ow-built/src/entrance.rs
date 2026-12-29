@@ -21,7 +21,7 @@ use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Ro
 use crate::trim::{add_balconies, add_trims};
 use ow_geo::Geodetic;
 use ow_math::polygon::{holds_origin, signed_area_m2};
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, hypot};
 
 /// The farthest a street is from a wall that has its door on it, and an alley
 /// from one that has its garage on it, in metres.
@@ -30,6 +30,8 @@ const ALLEY_WITHIN_M: f64 = 14.0;
 /// How squarely a wall looks at a road to be on it: the cosine of the most it
 /// may look past it.
 const LOOKS_AT: f64 = 0.6;
+/// By how much a square of a distance may be out from its rounding, and more.
+const NEARLY: f64 = 1.0 + 1e-9;
 /// Of the walls that look on a street, those at most this much farther from it
 /// than the nearest are as good, and the longest has the door, in metres.
 const AS_NEAR_M: f64 = 4.0;
@@ -180,7 +182,7 @@ impl Streets {
                 let way = (stretch.to.0 - stretch.from.0, stretch.to.1 - stretch.from.1);
                 let to = (stretch.from.0 - from.0, stretch.from.1 - from.1);
                 let cross = outward.0 * way.1 - outward.1 * way.0;
-                let long_m = way.0.hypot(way.1);
+                let long_m = hypot(way.0, way.1);
                 // How squarely the way ahead meets the road, 0 to 1.
                 let square = cross.abs() / long_m.max(1e-9);
                 if square < LOOKS_AT {
@@ -206,21 +208,32 @@ impl Streets {
         } else {
             STREET_WITHIN_M
         };
-        self.stretches
-            .iter()
-            .filter(|stretch| stretch.is_alley == alleys)
-            .filter_map(|stretch| {
-                let way = (stretch.to.0 - stretch.from.0, stretch.to.1 - stretch.from.1);
-                let to = (middle.0 - stretch.from.0, middle.1 - stretch.from.1);
-                let square = (way.0 * way.0 + way.1 * way.1).max(1e-9);
-                let share = ((to.0 * way.0 + to.1 * way.1) / square).clamp(0.0, 1.0);
-                let there = (way.0 * share - to.0, way.1 * share - to.1);
-                let distance = there.0.hypot(there.1);
-                let faces = there.0 * outward.0 + there.1 * outward.1 >= distance * LOOKS_AT;
+        let mut nearest: Option<(f64, f64)> = None;
+        // Nothing farther than this is asked how far exactly, a little more
+        // than what can still be the nearest.
+        let mut farthest_m2 = within * within * NEARLY;
+        for stretch in &self.stretches {
+            if stretch.is_alley != alleys {
+                continue;
+            }
+            let way = (stretch.to.0 - stretch.from.0, stretch.to.1 - stretch.from.1);
+            let to = (middle.0 - stretch.from.0, middle.1 - stretch.from.1);
+            let square = (way.0 * way.0 + way.1 * way.1).max(1e-9);
+            let share = ((to.0 * way.0 + to.1 * way.1) / square).clamp(0.0, 1.0);
+            let there = (way.0 * share - to.0, way.1 * share - to.1);
+            if there.0 * there.0 + there.1 * there.1 > farthest_m2 {
+                continue;
+            }
+            let distance = hypot(there.0, there.1);
+            let faces = there.0 * outward.0 + there.1 * outward.1 >= distance * LOOKS_AT;
+            let is_nearer = nearest.is_none_or(|(nearest_m, _)| distance < nearest_m);
+            if distance < within && faces && is_nearer {
                 let (from, to) = stretch.heights_m;
-                (distance < within && faces).then_some((distance, from + (to - from) * share))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+                nearest = Some((distance, from + (to - from) * share));
+                farthest_m2 = distance * distance * NEARLY;
+            }
+        }
+        nearest
     }
 }
 
@@ -251,7 +264,7 @@ fn wall_on(
         .zip(corners.iter().cycle().skip(1))
         .filter_map(|(from, to)| {
             let way = (to.0 - from.0, to.1 - from.1);
-            let length_m = way.0.hypot(way.1);
+            let length_m = hypot(way.0, way.1);
             if length_m < shortest_m {
                 return None;
             }
@@ -972,7 +985,7 @@ fn on_roof(corners: &[Plan], pads: &[Plan], (roof_m, draw): (f64, f64)) -> Vec<O
         return Vec::new();
     };
     let way = (second.0 - first.0, second.1 - first.1);
-    let length_m = way.0.hypot(way.1);
+    let length_m = hypot(way.0, way.1);
     if area_m2.is_nan() || area_m2 < MACHINES_FROM_M2 || length_m < 1e-6 {
         return Vec::new();
     }
@@ -999,7 +1012,7 @@ fn on_roof(corners: &[Plan], pads: &[Plan], (roof_m, draw): (f64, f64)) -> Vec<O
         } else {
             MACHINE_M.map(|(least, most)| rng.range(least, most))
         };
-        let clear_m = PAD_RADIUS_M + (size_m[0] / 2.0).hypot(size_m[1] / 2.0);
+        let clear_m = PAD_RADIUS_M + hypot(size_m[0] / 2.0, size_m[1] / 2.0);
         let spot = (0..TRIES)
             .map(|_| OnRoof {
                 middle: (rng.range(least.0, most.0), rng.range(least.1, most.1)),
@@ -1010,7 +1023,7 @@ fn on_roof(corners: &[Plan], pads: &[Plan], (roof_m, draw): (f64, f64)) -> Vec<O
             .find(|spot| {
                 let is_clear = pads
                     .iter()
-                    .all(|pad| (pad.0 - spot.middle.0).hypot(pad.1 - spot.middle.1) > clear_m);
+                    .all(|pad| hypot(pad.0 - spot.middle.0, pad.1 - spot.middle.1) > clear_m);
                 is_clear && spot.ring(FROM_EDGE_M).into_iter().all(is_on_roof)
             });
         found.extend(spot);
@@ -1038,7 +1051,7 @@ pub(crate) fn roof_machines(
 ) -> Vec<(Plan, f64)> {
     on_roof(corners, pads, (roof_m, draw))
         .iter()
-        .map(|thing| (thing.middle, thing.size_m[0].hypot(thing.size_m[1]) / 2.0))
+        .map(|thing| (thing.middle, hypot(thing.size_m[0], thing.size_m[1]) / 2.0))
         .collect()
 }
 

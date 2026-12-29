@@ -8,6 +8,7 @@
 use crate::mesh::{Site, local_corners};
 use crate::tile::{Building, GeoPoint};
 use ow_geo::Geodetic;
+use ow_math::hypot;
 use ow_math::polygon::holds_point;
 
 /// A place, or a way, in metres east and north.
@@ -113,7 +114,7 @@ fn within(corners: &[Plan], from: Plan, to: Plan) -> Vec<(Plan, Plan)> {
         .chain([0.0, 1.0])
         .collect();
     cuts.sort_by(f64::total_cmp);
-    let length_m = way.0.hypot(way.1);
+    let length_m = hypot(way.0, way.1);
     cuts.windows(2)
         .filter(|two| (two[1] - two[0]) * length_m > LEAST_PARTITION_M)
         .filter(|two| holds_point(corners, between(from, to, f64::midpoint(two[0], two[1]))))

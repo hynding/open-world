@@ -101,7 +101,22 @@ fn along(places: &[DVec3], mut far_m: f64) -> Option<DVec3> {
 /// The airliners on a route at `seconds` of the time everybody shares, at an hour of the
 /// day.
 pub(crate) fn flights(route: &AirRoute, number: u64, seconds: f64, hour: f64) -> Vec<Flight> {
-    let places: Vec<DVec3> = route.points.iter().map(Geodetic::to_ecef).collect();
+    flights_over(&places_of(route), route, number, seconds, hour)
+}
+
+/// The places a route goes by, in Earth-centred metres.
+pub(crate) fn places_of(route: &AirRoute) -> Vec<DVec3> {
+    route.points.iter().map(Geodetic::to_ecef).collect()
+}
+
+/// [`flights`] of a route whose [`places_of`] are known.
+pub(crate) fn flights_over(
+    places: &[DVec3],
+    route: &AirRoute,
+    number: u64,
+    seconds: f64,
+    hour: f64,
+) -> Vec<Flight> {
     let length_m: f64 = places
         .windows(2)
         .map(|pair| match pair {
@@ -128,12 +143,12 @@ pub(crate) fn flights(route: &AirRoute, number: u64, seconds: f64, hour: f64) ->
             }
             let from_s = (turn as f64 + rng.next_f64() * 0.6) * every_s;
             let gone_s = seconds - from_s;
-            let at = along(&places, gone_s * speed_m_s).filter(|_| gone_s >= LOOK_S)?;
-            let was = along(&places, (gone_s - LOOK_S) * speed_m_s)?;
+            let at = along(places, gone_s * speed_m_s).filter(|_| gone_s >= LOOK_S)?;
+            let was = along(places, (gone_s - LOOK_S) * speed_m_s)?;
             let ahead = (at - was).normalize_or(DVec3::X);
             let leans_rad = match route.sort {
                 AirSort::Paraglider => {
-                    let then = |ago_s: f64| along(&places, (gone_s - ago_s).max(0.0) * speed_m_s);
+                    let then = |ago_s: f64| along(places, (gone_s - ago_s).max(0.0) * speed_m_s);
                     let before = then(TURNS_S)? - then(TURNS_S + LOOK_S)?;
                     let right = ahead.cross(at.normalize_or(DVec3::Y));
                     let turns_rad_s = -right.dot(before.normalize_or(ahead)) / TURNS_S;
@@ -156,10 +171,19 @@ pub(crate) fn flights(route: &AirRoute, number: u64, seconds: f64, hour: f64) ->
 
 /// Where a flight of a route was so long ago, in seconds.
 pub(crate) fn earlier(route: &AirRoute, flight: &Flight, ago_s: f64) -> Option<DVec3> {
-    let places: Vec<DVec3> = route.points.iter().map(Geodetic::to_ecef).collect();
+    earlier_over(&places_of(route), route, flight, ago_s)
+}
+
+/// [`earlier`] on a route whose [`places_of`] are known.
+pub(crate) fn earlier_over(
+    places: &[DVec3],
+    route: &AirRoute,
+    flight: &Flight,
+    ago_s: f64,
+) -> Option<DVec3> {
     let gone_s = flight.gone_s - ago_s;
     (gone_s >= 0.0)
-        .then(|| along(&places, gone_s * route.speed_m_s))
+        .then(|| along(places, gone_s * route.speed_m_s))
         .flatten()
 }
 

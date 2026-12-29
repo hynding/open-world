@@ -10,7 +10,7 @@ use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, hypot};
 use std::f64::consts::PI;
 
 /// The number of the first thing in a tile, more than there are street
@@ -280,7 +280,7 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
     let shown = |kind: FittingKind, at: (f64, f64)| {
         known.iter().any(|(other, there)| {
             (kind.is_bus_stop() && other.is_bus_stop())
-                || (kind == *other && (there.0 - at.0).hypot(there.1 - at.1) < NONE_MADE_UP_M)
+                || (kind == *other && hypot(there.0 - at.0, there.1 - at.1) < NONE_MADE_UP_M)
         })
     };
     // Counted for every place there might be something, so that a thing's
@@ -302,7 +302,7 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         let lengths: Vec<f64> = line
             .windows(2)
             .map(|pair| match pair {
-                [a, b] => (b.0 - a.0).hypot(b.1 - a.1),
+                [a, b] => hypot(b.0 - a.0, b.1 - a.1),
                 _ => 0.0,
             })
             .collect();
@@ -373,7 +373,7 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
                 let room_m = CLEAR_OF_OTHERS_M + kind.size_m().0 * 0.5;
                 let alone = taken
                     .iter()
-                    .all(|other| (other.0 - at.0).hypot(other.1 - at.1) > room_m);
+                    .all(|other| hypot(other.0 - at.0, other.1 - at.1) > room_m);
                 if alone && clear.with_room(at, Some(number), CLEAR_OF_ROADS_M, room_m) {
                     taken.push(at);
                     found.push(Fitting {
@@ -429,7 +429,7 @@ fn mapped(
         let room_m = thing.kind.size_m().0 * 0.5;
         let alone = found.iter().all(|other| {
             let there = local(other.point);
-            (there.0 - at.0).hypot(there.1 - at.1) > room_m + other.kind.size_m().0 * 0.5
+            hypot(there.0 - at.0, there.1 - at.1) > room_m + other.kind.size_m().0 * 0.5
         });
         // Pumps have a roof over them, which is no building they are in.
         let has_room = thing.kind == FittingKind::Pump
@@ -482,7 +482,7 @@ pub(crate) fn nearest(
             let [from, to] = pair else { continue };
             let (a, b) = (local(from.point), local(to.point));
             let way = (b.0 - a.0, b.1 - a.1);
-            let length_m = way.0.hypot(way.1);
+            let length_m = hypot(way.0, way.1);
             if length_m <= 0.0 {
                 continue;
             }
@@ -490,7 +490,7 @@ pub(crate) fn nearest(
                 .clamp(0.0, 1.0);
             let foot = (a.0 + way.0 * share, a.1 + way.1 * share);
             let out = (at.0 - foot.0, at.1 - foot.1);
-            let away_m = out.0.hypot(out.1);
+            let away_m = hypot(out.0, out.1);
             let edge_m = away_m - half_m;
             if edge_m > within_m || best.as_ref().is_some_and(|b| b.away_m - b.half_m <= edge_m) {
                 continue;

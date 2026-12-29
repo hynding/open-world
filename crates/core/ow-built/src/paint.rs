@@ -15,7 +15,7 @@ use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind, Roof};
 use crate::worn::{gutters, worn};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_point, triangulate};
-use ow_math::{DVec3, length_2d};
+use ow_math::{DVec3, hypot, length_2d};
 use std::collections::BTreeMap;
 
 /// The coarsest tile level whose streets are painted. In coarser tiles the
@@ -542,7 +542,7 @@ impl Laid {
         for (index, (at, point)) in line.iter().zip(&road.points).enumerate() {
             let along_m = match points.last() {
                 Some(last) => {
-                    let step_m = (at.0 - last.at.0).hypot(at.1 - last.at.1);
+                    let step_m = hypot(at.0 - last.at.0, at.1 - last.at.1);
                     if step_m < 1e-3 {
                         alongs.push(last.along_m);
                         continue;
@@ -575,7 +575,7 @@ impl Laid {
                 continue;
             };
             let sum = (a.0 + b.0, a.1 + b.1);
-            let length = sum.0.hypot(sum.1);
+            let length = hypot(sum.0, sum.1);
             let (way, widen) = if length < 1e-6 {
                 (*b, 1.0)
             } else {

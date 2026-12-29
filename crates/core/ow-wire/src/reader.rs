@@ -155,6 +155,14 @@ impl<'a> ByteReader<'a> {
         }
     }
 
+    /// Reads a length-prefixed block of bytes, however long, that this same
+    /// program wrote. What comes from anybody else is read by
+    /// [`ByteReader::bytes`].
+    pub fn own_bytes(&mut self) -> Result<&'a [u8], WireError> {
+        let len = self.count(1)?;
+        self.take(len)
+    }
+
     /// Reads a length-prefixed block of bytes.
     pub fn bytes(&mut self) -> Result<&'a [u8], WireError> {
         let len = self.varint()?;
@@ -174,6 +182,17 @@ impl<'a> ByteReader<'a> {
 mod tests {
     use super::*;
     use crate::ByteWriter;
+
+    #[test]
+    fn only_ones_own_blocks_may_be_very_long() {
+        let block = vec![7; MAX_BLOCK_BYTES + 1];
+        let mut w = ByteWriter::with_room(block.len() + 10);
+        w.bytes(&block);
+        let bytes = w.into_bytes();
+        assert!(ByteReader::new(&bytes).bytes().is_err());
+        assert_eq!(ByteReader::new(&bytes).own_bytes().unwrap(), block);
+        assert!(ByteReader::new(&bytes[..9]).own_bytes().is_err());
+    }
 
     #[test]
     fn every_kind_of_value_round_trips() {

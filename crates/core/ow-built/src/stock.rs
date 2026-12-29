@@ -9,8 +9,8 @@ use crate::paint::PAINT_FROM_LEVEL;
 use crate::room::{Behind, DEEP_M};
 use crate::shopfront::{FRAME_M, Front, HEIGHT_M, each_front};
 use crate::tile::BuiltTile;
-use ow_math::SeededRng;
 use ow_math::polygon::signed_area_m2;
+use ow_math::{SeededRng, hypot};
 
 /// How wide a stand is with the room beside it, and how much of that is room, in metres.
 const STAND_M: f64 = 2.6;
@@ -32,7 +32,7 @@ const STOCK_SEED: u64 = 0x0570_CC5E;
 type Plan = (f64, f64);
 
 fn apart(a: Plan, b: Plan) -> f64 {
-    (a.0 - b.0).hypot(a.1 - b.1)
+    hypot(a.0 - b.0, a.1 - b.1)
 }
 
 /// Where stands have room in a room with these corners, counter-clockwise from above: the

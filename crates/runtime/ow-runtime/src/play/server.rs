@@ -8,7 +8,7 @@ use ow_built::{Building, Roof};
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
 use ow_ocean::Ocean;
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
@@ -76,7 +76,7 @@ mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
-pub(in crate::play) use damage::{Post, posts_of};
+pub(in crate::play) use damage::{Post, posts_beside, posts_of};
 mod atop;
 mod charging;
 mod horses;
@@ -259,7 +259,7 @@ fn origin_from_wall_m(from: (f64, f64), to: (f64, f64)) -> f64 {
     let way = (to.0 - from.0, to.1 - from.1);
     let along = -(from.0 * way.0 + from.1 * way.1);
     let share = (along / (way.0 * way.0 + way.1 * way.1).max(1e-9)).clamp(0.0, 1.0);
-    (from.0 + way.0 * share).hypot(from.1 + way.1 * share)
+    hypot(from.0 + way.0 * share, from.1 + way.1 * share)
 }
 
 /// Whether a place is inside the outline of a building or this near it, in
@@ -1123,7 +1123,7 @@ impl PlayServer {
                 let car_at = Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0);
                 let frame = LocalFrame::at(car_at);
                 let apart = frame.to_local(config.start.to_ecef());
-                if apart.x.hypot(apart.z) < WAKE_BESIDE_CAR_M {
+                if hypot(apart.x, apart.z) < WAKE_BESIDE_CAR_M {
                     let ahead = ow_character::heading_vector(car.heading_rad);
                     let left = DVec3::new(ahead.z, 0.0, -ahead.x);
                     let mut beside = Geodetic::from_ecef(frame.to_world(left * WAKE_BESIDE_CAR_M));
@@ -1693,7 +1693,7 @@ impl PlayServer {
             .find(|spot| {
                 taken
                     .iter()
-                    .all(|at| (at.0 - spot.0).hypot(at.1 - spot.1) >= JOINING_CLEAR_M)
+                    .all(|at| hypot(at.0 - spot.0, at.1 - spot.1) >= JOINING_CLEAR_M)
             })
             .unwrap_or(first)
     }

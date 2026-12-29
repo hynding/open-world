@@ -68,7 +68,7 @@ use crate::{
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
-use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -1775,7 +1775,8 @@ impl EarthViewer {
         // Each does so much and no more at a time: where frames are slow, several times.
         for turn in 0..self.pace {
             if turn == 0 || !self.flora.is_settled_on(&land) {
-                self.flora.update(context.ports, eye, &land);
+                self.flora
+                    .update(context.ports, &mut self.inbox, eye, &land);
             }
         }
         if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
@@ -1828,7 +1829,7 @@ impl EarthViewer {
         };
         let day = Outdoors {
             air_c: weather.temperature_c,
-            wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+            wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
             rain_mm_h: weather.rain_mm_h,
             sun_rad,
             day_of_year: self.flora.day_of_year(),
@@ -2051,7 +2052,7 @@ impl EarthViewer {
     fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
         self.sea_seconds += context.elapsed_seconds;
         let (east_m_s, north_m_s) = self.wind_m_s();
-        let wind_m_s = east_m_s.hypot(north_m_s);
+        let wind_m_s = hypot(east_m_s, north_m_s);
         let here = LocalFrame::at(Geodetic::from_ecef(self.camera.eye()));
         let told = context
             .status
@@ -2365,6 +2366,10 @@ impl ClientModule for EarthViewer {
         } else if self.play.is_some() {
             // Until the server has put the player in the world the camera
             // waits where it started.
+            if let Some(play) = &mut self.play {
+                // Before the first sound is made, so that none is made here.
+                play.sound.make_beside(context.ports, &mut self.inbox);
+            }
             self.advance_play(context);
             self.watch_run(context.elapsed_seconds);
         } else if self.map_on {
@@ -2691,7 +2696,7 @@ impl ClientModule for EarthViewer {
                     day: (local_hours / 24.0).floor() as i64,
                     air_c: weather.temperature_c,
                     rain_mm_h: weather.rain_mm_h,
-                    wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+                    wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
                 };
                 let built = self.built.as_ref();
                 let fine_m = |latitude, longitude| {

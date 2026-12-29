@@ -149,7 +149,7 @@ pub(crate) struct Home {
 
 fn way(from: Plan, to: Plan) -> Option<(Plan, f64)> {
     let (east, north) = (to.0 - from.0, to.1 - from.1);
-    let length_m = east.hypot(north);
+    let length_m = ow_math::hypot(east, north);
     (length_m > SAME_M).then(|| ((east / length_m, north / length_m), length_m))
 }
 
@@ -327,7 +327,7 @@ impl Home {
 fn stairs_in(outline: &[Plan], door: Plan, rise_m: f64) -> Option<Stairs> {
     let count = f64::from(Stairs::steps(rise_m));
     let wide_m = WALL_THICKNESS_M + STAIRS_WIDE_M;
-    let beside_m = |at: Plan| (at.0 - door.0).hypot(at.1 - door.1);
+    let beside_m = |at: Plan| ow_math::hypot(at.0 - door.0, at.1 - door.1);
     let mut walls: Vec<(usize, Plan, Plan, f64)> = sides(outline).collect();
     let middle = |wall: &(usize, Plan, Plan, f64)| {
         let half = wall.3 / 2.0;

@@ -9,7 +9,7 @@ use crate::{ClientPorts, OriginTracker, Presenter, Settings};
 use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
-use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
@@ -1068,12 +1068,12 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
         .filter(|entity| entity.id != own)
         .filter_map(|entity| {
             let at = frame.to_local(entity.transform.translation);
-            if at.x.hypot(at.z) > SEEN_WITHIN_M {
+            if hypot(at.x, at.z) > SEEN_WITHIN_M {
                 return None;
             }
             let scale = entity.transform.scale;
             let side = frame.direction_to_local((entity.transform.rotation * Vec3::X).as_dvec3());
-            let flat = side.x.hypot(side.z);
+            let flat = hypot(side.x, side.z);
             let axis = if flat > 0.5 {
                 (side.x / flat, side.z / flat)
             } else {

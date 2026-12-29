@@ -283,3 +283,5 @@ core crate, and any exception to the engineering standards.
 | [0420](0420-houses-have-an-upstairs.md) | Open houses have a room on every storey, stairs, real windows and enough lamps |
 | [0421](0421-windows-of-houses-and-offices-break.md) | Shots and blasts break the windows of houses and offices |
 | [0422](0422-houses-on-steep-ground-open.md) | Houses on steep ground open, with more steps and less deep rooms |
+| [0430](0430-lengths-doors-and-ways-are-worked-out-once.md) | Lengths, front doors, bus stops and the ways of boats are worked out once, and cheaply in a browser |
+| [0431](0431-errands-for-copies-of-the-program.md) | Work that is bytes in and bytes out can be run by another copy of the program |

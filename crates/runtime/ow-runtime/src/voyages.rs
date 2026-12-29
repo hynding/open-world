@@ -4,7 +4,7 @@
 //! Nothing of them is sent. A client draws those it can see, and the server makes those near
 //! players solid.
 
-use crate::airliners::{AirRoute, AirSort, Flight, earlier, flights};
+use crate::airliners::{AirRoute, AirSort, Flight, earlier_over, flights_over, places_of};
 use crate::sea::sea_map;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, SeededRng, Transform};
@@ -191,8 +191,9 @@ pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, gusts_m_s: f
             share: route.share,
             leaves_trails: false,
         };
+        let places = places_of(&way);
         // Those that leave by day are asked for, at whatever hour they come home.
-        for flight in flights(&way, SALT + number as u64, seconds, 12.0) {
+        for flight in flights_over(&places, &way, SALT + number as u64, seconds, 12.0) {
             let set_out = hour - flight.gone_s / 3_600.0;
             let mut rng = SeededRng::new(flight.id);
             if !is_out(route.sort, (set_out, gusts_m_s), rng.next_f64()) {
@@ -201,8 +202,8 @@ pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, gusts_m_s: f
             let right = rng.range(RIGHT_LEAST, 1.0);
             let look = rng.next_u64() % LOOKS;
             let place_at = |ago_s: f64| {
-                let at = earlier(&way, &flight, ago_s)?;
-                Some(kept_right(route, &flight, at, (ago_s, right)))
+                let at = earlier_over(&places, &way, &flight, ago_s)?;
+                Some(kept_right(route, &places, &flight, at, (ago_s, right)))
             };
             let (Some(now), Some(was)) = (place_at(0.0), place_at(LOOK_S)) else {
                 continue;
@@ -221,21 +222,22 @@ pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, gusts_m_s: f
 }
 
 /// Where a boat is that was in the middle of its way at `at` so long ago, in seconds: to the
-/// right of there, by a share of the most the route has.
+/// right of there, by a share of the most the route has. `places` are those the route goes by,
+/// in Earth-centred metres.
 fn kept_right(
     route: &SeaRoute,
+    places: &[DVec3],
     flight: &Flight,
     at: DVec3,
     (ago_s, share): (f64, f64),
 ) -> Geodetic {
     let mut gone_m = (flight.gone_s - ago_s) * route.speed_m_s;
     let mut most_m = 0.0;
-    for pair in route.points.windows(2) {
-        let [(from, from_m), (to, to_m)] = pair else {
+    for (pair, ends) in route.points.windows(2).zip(places.windows(2)) {
+        let ([(_, from_m), (_, to_m)], [from, to]) = (pair, ends) else {
             continue;
         };
-        let flat = |at: &Geodetic| Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0);
-        let long_m = flat(from).to_ecef().distance(flat(to).to_ecef()).max(1.0);
+        let long_m = from.distance(*to).max(1.0);
         most_m = from_m + (to_m - from_m) * (gone_m / long_m).min(1.0);
         if gone_m <= long_m {
             break;

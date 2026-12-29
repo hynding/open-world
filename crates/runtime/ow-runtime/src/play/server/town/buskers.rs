@@ -21,7 +21,7 @@ use ow_built::{Building, GeoPoint};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
-use ow_math::{DVec3, Vec3};
+use ow_math::{DVec3, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
@@ -167,7 +167,7 @@ impl Stage {
             StageKind::Concert | StageKind::Film => return in_the_crowd(place),
             StageKind::IceCream => {
                 let at = IN_LINE_M.get(place).copied().unwrap_or(IN_LINE_M[0]);
-                return (at.0.atan2(at.1), at.0.hypot(at.1));
+                return (at.0.atan2(at.1), hypot(at.0, at.1));
             }
             StageKind::Sight(off_m) => return onlook::round_it(place, off_m),
         };
@@ -202,7 +202,7 @@ fn in_the_crowd(place: usize) -> (f64, f64) {
     let uneven = ((place * 7 + row * 3) % 5) as f64 / 5.0 - 0.4;
     let aside_m = (step + uneven * 0.5) * CROWD_APART_M;
     let ahead_m = CROWD_FROM_M + (row as f64 + uneven * 0.4) * CROWD_APART_M;
-    (aside_m.atan2(ahead_m), aside_m.hypot(ahead_m))
+    (aside_m.atan2(ahead_m), hypot(aside_m, ahead_m))
 }
 
 impl Music {
@@ -463,7 +463,7 @@ impl Town {
     fn pitch_by(&self, unit: &ShopUnit, ground: &GroundTiles) -> Option<(Geodetic, f64)> {
         let frame = LocalFrame::at(unit.door);
         let inside_it = frame.to_local(unit.counter.to_ecef());
-        let deep_m = inside_it.x.hypot(inside_it.z);
+        let deep_m = hypot(inside_it.x, inside_it.z);
         if deep_m < 0.1 {
             return None;
         }

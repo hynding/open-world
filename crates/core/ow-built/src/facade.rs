@@ -10,7 +10,7 @@
 
 use crate::covering::{CELLS_HIGH, Covering};
 use crate::tile::Purpose;
-use ow_math::SeededRng;
+use ow_math::{SeededRng, hypot};
 use std::f64::consts::TAU;
 use std::sync::OnceLock;
 
@@ -551,7 +551,7 @@ fn room(window: &Window, across: f64, down: f64) -> f64 {
         return 1.0;
     }
     let lamp = (0.25 + 0.5 * window.own, 0.12);
-    let away = (across - lamp.0).hypot((down - lamp.1) * 1.2);
+    let away = hypot(across - lamp.0, (down - lamp.1) * 1.2);
     let wall = 0.38 + 0.62 * (1.0 - away / 0.9).clamp(0.0, 1.0).powi(2);
     let stands = (
         (window.own * 7.0).fract(),

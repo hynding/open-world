@@ -89,7 +89,7 @@ impl<'a> Walls<'a> {
             corner.unwrap_or((0.0, 0.0))
         };
         let (from, to) = (corner(index), corner(index + 1));
-        (from, to, (to.0 - from.0).hypot(to.1 - from.1))
+        (from, to, ow_math::hypot(to.0 - from.0, to.1 - from.1))
     }
 
     /// The windows of a wall, if it has any. From far off (`near` is false) nobody sees which
@@ -244,7 +244,7 @@ pub fn reach_of(building: &Building) -> Option<(DVec3, f64)> {
     let site = Site::at(first, f64::from(building.base_m));
     let far_m = local_corners(building, &site)
         .iter()
-        .map(|corner| corner.0.hypot(corner.1))
+        .map(|corner| ow_math::hypot(corner.0, corner.1))
         .fold(0.0, f64::max);
     Some((
         site.world(0.0, 0.0, high_m / 2.0),

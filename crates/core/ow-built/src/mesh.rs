@@ -20,7 +20,7 @@ use crate::trim::add_balconies;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
-use ow_math::{DVec3, Vec3, length_2d};
+use ow_math::{DVec3, Vec3, hypot, length_2d};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -1120,7 +1120,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
         // building goes on.
         if let [(wall, (start, end, ..))] = doorways[..] {
             let (from, to) = (corner(wall), corner(wall + 1));
-            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let length = hypot(to.0 - from.0, to.1 - from.1);
             let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
             let middle = f64::midpoint(start, end);
             let behind = Behind {

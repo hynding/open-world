@@ -5,6 +5,7 @@
 //! same for everybody who holds the same tile. They are solid.
 
 use crate::mesh::{BuiltMesh, Site, linear};
+use ow_math::hypot;
 use ow_math::polygon::holds_point;
 
 /// A place in metres east and north of a building's first corner.
@@ -193,7 +194,7 @@ const PLACES: usize = 5;
 pub(crate) type Standing = [Plan; 4];
 
 fn apart(a: Plan, b: Plan) -> f64 {
-    (a.0 - b.0).hypot(a.1 - b.1)
+    hypot(a.0 - b.0, a.1 - b.1)
 }
 
 /// The middle of a piece and how far its corners are from it.

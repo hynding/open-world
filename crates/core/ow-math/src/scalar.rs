@@ -29,6 +29,52 @@ pub fn length_2d(x: f64, y: f64) -> f64 {
     (x * x + y * y).sqrt()
 }
 
+/// The length of the flat vector `(x, y)`, in the unit of its parts, as
+/// `f64::hypot` gives it.
+///
+/// Outside a browser it is that function. In WebAssembly that is worked out
+/// with fused multiplications nothing there has an instruction for, and takes
+/// about a hundred times as long as a square root. There this works out the
+/// square root and what it is off by instead, so that walls and streets of the
+/// same length are told apart as they are everywhere else. For lengths where
+/// the last digits decide nothing, [`length_2d`] is quicker still.
+pub fn hypot(x: f64, y: f64) -> f64 {
+    if cfg!(target_family = "wasm") {
+        hypot_unfused(x, y)
+    } else {
+        x.hypot(y)
+    }
+}
+
+/// Outside these, squares of squares may be too large or too small to hold.
+const PLAIN_SIZES: std::ops::Range<f64> = 1e-70..1e70;
+
+/// `f64::hypot` with no fused multiplication: the square root of the sum of
+/// the squares, set right by what its own square lacks (Borges, "An Improved
+/// Algorithm for hypot(a, b)", 2019).
+fn hypot_unfused(x: f64, y: f64) -> f64 {
+    let (x, y) = (x.abs(), y.abs());
+    let (long, short) = if x < y { (y, x) } else { (x, y) };
+    if short == 0.0 {
+        return long;
+    }
+    if !PLAIN_SIZES.contains(&long) || !PLAIN_SIZES.contains(&short) {
+        return long.hypot(short);
+    }
+    let length = (long * long + short * short).sqrt();
+    // How much longer it is than the longer part is exact, as the two are near.
+    let (lacks, more) = if length <= 2.0 * short {
+        let more = length - short;
+        let lacks = long * (2.0 * more - long);
+        (lacks, (more - 2.0 * (long - short)) * more)
+    } else {
+        let more = length - long;
+        let lacks = 2.0 * more * (long - 2.0 * short);
+        (lacks, (4.0 * more - short) * short + more * more)
+    };
+    length - (lacks + more) / (2.0 * length)
+}
+
 /// How near its limit a length is measured again by `f64::hypot`, in the unit
 /// of the length. It is far more than [`length_2d`] is ever out by, for limits
 /// of up to a few kilometres.
@@ -69,6 +115,7 @@ pub fn approx_eq_f32(a: f32, b: f32, tolerance: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SeededRng;
 
     #[test]
     fn lerp_and_inverse_round_trip() {
@@ -94,6 +141,35 @@ mod tests {
         }
         assert_eq!(length_2d(3.0, -4.0), 5.0);
         assert_eq!(length_2d(0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn a_length_worked_out_for_a_browser_is_the_same_to_the_last_digit() {
+        let mut rng = SeededRng::new(7);
+        let (mut off, tries) = (0, 200_000);
+        for _ in 0..tries {
+            let size = 10.0_f64.powf(rng.range(-6.0, 7.0));
+            let (x, y) = (
+                rng.range(-1.0, 1.0) * size,
+                rng.range(-1.0, 1.0) * size * 10.0_f64.powf(rng.range(-4.0, 0.0)),
+            );
+            let (ours, theirs) = (hypot_unfused(x, y), x.hypot(y));
+            assert!((ours.to_bits().abs_diff(theirs.to_bits())) <= 1, "{x} {y}");
+            assert_eq!(ours.to_bits(), hypot_unfused(-y, x).to_bits());
+            off += u32::from(ours != theirs);
+        }
+        // Both may round a length halfway between two numbers either way.
+        assert!(off * 100 < tries, "{off} of {tries}");
+        for (x, y) in [
+            (0.0, 0.0),
+            (0.0, -2.5),
+            (3.0, 4.0),
+            (1e200, 1e200),
+            (1e-200, 0.1),
+        ] {
+            assert_eq!(hypot_unfused(x, y), f64::hypot(x, y));
+        }
+        assert!(hypot_unfused(f64::NAN, 1.0).is_nan());
     }
 
     #[test]

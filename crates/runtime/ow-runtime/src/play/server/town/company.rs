@@ -22,7 +22,7 @@ use ow_entity::Entity;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
-use ow_math::Transform;
+use ow_math::{Transform, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, KeptCompanion};
@@ -148,7 +148,7 @@ impl Hired {
             let frame = LocalFrame::at(at);
             let local = frame.to_local(next.to_ecef());
             let (east, north) = (local.x, -local.z);
-            let far = east.hypot(north);
+            let far = hypot(east, north);
             if far > 1e-6 {
                 faces = (east / far, north / far);
             }
@@ -528,7 +528,7 @@ impl PlayServer {
             let pace = person.fighter.pace(&self.town.strike);
             let (at, faces) = hired.step(person.place, speed_m_s.min(runs_m_s) * pace * dt);
             person.place = at;
-            if faces.0.hypot(faces.1) > 0.5 {
+            if hypot(faces.0, faces.1) > 0.5 {
                 person.heading_rad = faces.0.atan2(faces.1);
             }
             if let Some(transform) = context.world.get_mut::<Transform>(person.entity) {

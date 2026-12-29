@@ -63,7 +63,7 @@ pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
 pub use cladding::{CladdingPicture, cladding_picture};
-pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins};
+pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before};
 pub use display::{Goods, add_displays};
 pub use docks::{
     BerthedBoat, OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid, has_docks,
