@@ -32,19 +32,19 @@ pub(crate) use hud::panel_line_middle_px;
 pub use hud::{Hud, Minimap};
 pub(crate) use hud::{TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
 pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
-pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
     BenchWatch, Blackout, BlastWatch, BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain,
     CabStop, ChargingWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch,
     DigWatch, EquipmentWatch, FishingWatch, Flood, GasWatch, GetIntoTrouble, HOST_FUNCTIONS,
-    HaulWatch, HauloutWatch, HorseWatch, HouseWatch, HydrantWatch, Ignite, KerbWatch, LapWatch,
-    LawWatch, LeakGas, LiftWatch, MedicsWatch, NoiseWatch, PetWatch, PlacedCourt, PlacedTelescope,
-    PlayConfig, PlayServer, PowerWatch, QuakeWatch, RefreshWatch, RescueWatch, RiderWatch,
-    RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch, SportWatch, Stable,
-    StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch, ThicketWatch,
-    TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch, VoyageWatch,
-    WheelWatch, WildlifeWatch, WindowCleanerWatch, WorksWatch,
+    HaulWatch, HauloutWatch, HorseWatch, HouseWatch, HydrantWatch, Ignite, KerbWatch,
+    LandmarkWatch, LapWatch, LawWatch, LeakGas, LiftWatch, MedicsWatch, NoiseWatch, PetWatch,
+    PlacedCourt, PlacedTelescope, PlayConfig, PlayServer, PowerWatch, QuakeWatch, RefreshWatch,
+    RescueWatch, RiderWatch, RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch,
+    SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch,
+    ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch,
+    VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch, WorksWatch,
 };
+pub(crate) use server::{CAR_COLOR, STREET_COLORS};
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

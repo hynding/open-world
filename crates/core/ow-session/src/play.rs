@@ -380,7 +380,7 @@ impl PlayerActivity {
             Self::Surfing => "surfing",
             Self::OnWheel => "riding the big wheel",
             Self::OnBus => "riding a bus",
-            Self::OnTrain => "riding the roller coaster",
+            Self::OnTrain => "on a fairground ride",
             Self::OnCarousel => "riding the carousel",
             Self::Helicopter => "flying a helicopter",
             Self::Sailing => "sailing",

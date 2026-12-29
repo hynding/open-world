@@ -20,9 +20,9 @@ use ow_built::{
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
     add_street_signs, barriers_mesh_as, begin_sites, door_of, door_steps, escalators, fittings,
-    hedges_mesh, house_doors, is_a_boat, is_of_a_line, kerb_bins_before, lit_billboards,
-    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, street_signs,
-    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
+    hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line, kerb_bins_before, lit_billboards,
+    lost_piles, paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes,
+    street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -448,6 +448,7 @@ fn lights_down_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
         tile.iter()
             .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
             .map(|(key, _)| key.index)
+            .filter(|number| !is_a_pile(*number))
             .collect()
     })
 }
@@ -492,7 +493,8 @@ fn lights_of(
 /// the tile's list.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Breached {
-    /// The wall sections knocked out and what else their records say, as one bit each.
+    /// The wall sections knocked out and what else their records say, as one bit each, and then
+    /// the piles of piers that are gone.
     walls: Vec<(u32, u64)>,
     /// The numbers of the windows of houses and offices that are broken.
     panes: Vec<(u32, Vec<u32>)>,
@@ -532,6 +534,13 @@ fn breached_in(damage: &DamageBook, id: TileId) -> Breached {
             found.walls.push((key.index, condition.lost_walls));
         }
     }
+    let down = damage
+        .tile(id)
+        .into_iter()
+        .flat_map(|tile| tile.iter())
+        .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
+        .map(|(key, _)| key.index);
+    found.walls.extend(lost_piles(down));
     found
 }
 
@@ -1513,6 +1522,7 @@ fn town_input(id: TileId, bytes: &[u8], cleared: &[Cleared], damaged: &Damaged) 
         writer.f64(block.at.longitude_deg);
         writer.f64(block.at.latitude_deg);
         writer.f64(block.most_m2);
+        writer.f64(block.fences_m);
     }
     writer.varint(damaged.felled.len() as u64);
     for (tree, look) in &damaged.felled {
@@ -1567,11 +1577,12 @@ const PARTS_SENT: [Part; 8] = [
 /// Reads what [`town_input`] wrote, as far as the bytes of the tile.
 fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Damaged), WireError> {
     let mut cleared = Vec::new();
-    for _ in 0..reader.count(24)? {
+    for _ in 0..reader.count(32)? {
         let (longitude_deg, latitude_deg) = (reader.f64()?, reader.f64()?);
         cleared.push(Cleared {
             at: GeoPoint::new(longitude_deg, latitude_deg),
             most_m2: reader.f64()?,
+            fences_m: reader.f64()?,
         });
     }
     let mut felled = Vec::new();
@@ -2745,6 +2756,7 @@ mod tests {
         let cleared = [Cleared {
             at: tile.trees[2].point,
             most_m2: 50.0,
+            fences_m: 10.0,
         }];
         let made = |errand_sent| {
             let made = make(tile.id, &bytes, &cleared, damaged(), errand_sent).unwrap();

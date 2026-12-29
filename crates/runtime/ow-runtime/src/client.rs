@@ -169,6 +169,12 @@ impl ClientContext<'_> {
         self.aside.raised_m = raised_m;
     }
 
+    /// Says which figures of the client's own are drawn with the next frame, in
+    /// order of their numbers, which are past all that a server gives out.
+    pub(crate) fn also_show(&mut self, figures: Vec<ReplicatedEntity>) {
+        self.aside.figures = figures;
+    }
+
     /// Whether the world would wait for someone taking pictures.
     pub fn world_can_wait(&self) -> bool {
         self.can_wait
@@ -866,6 +872,9 @@ impl Client {
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
         self.presenter.look_from(eye, world_seconds);
+        // The client's own figures are only drawn: nothing else is told of them.
+        let from_server = self.snapshot.entities.len();
+        self.snapshot.entities.append(&mut self.aside.figures);
         let unseen = &self.aside.unseen;
         let seen = (!unseen.is_empty()).then(|| Snapshot {
             tick: self.snapshot.tick,
@@ -875,10 +884,12 @@ impl Client {
                 seen.cloned().collect()
             },
         });
-        if let Err(error) = self.presenter.sync(
+        let synced = self.presenter.sync(
             seen.as_ref().unwrap_or(&self.snapshot),
             self.ports.render.as_mut(),
-        ) {
+        );
+        self.snapshot.entities.truncate(from_server);
+        if let Err(error) = synced {
             self.ports.telemetry.log(
                 Severity::Error,
                 "client",

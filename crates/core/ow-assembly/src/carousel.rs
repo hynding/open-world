@@ -56,6 +56,10 @@ pub struct CarouselShape {
     pub stands_s: f32,
     /// How many times a mount rises and falls in one turn.
     pub rises_in_turn: u16,
+    /// The way on foot that townspeople come and go by, from its far end to
+    /// the edge of the deck, on the landmark, in metres. With none of it, none
+    /// ride.
+    pub way: Vec<Vec3>,
 }
 
 /// Why a shape makes no carousel.

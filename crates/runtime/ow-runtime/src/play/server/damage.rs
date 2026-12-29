@@ -19,12 +19,13 @@ use super::bench::{Bench, by_bench};
 use super::ladders::Stem;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
-    BarrierKind, BuiltTile, Fitting, FittingKind, GeoPoint, POST_RADIUS_M, Panel, RAIL_DEEP_M,
-    StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, panels, timber_poles, trunk_of,
+    BarrierKind, BuiltTile, Fitting, FittingKind, GeoPoint, POST_RADIUS_M, Panel, Pile,
+    RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, panels, pier_piles, timber_poles,
+    trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
-    ObjectKind, damage_from, impact_energy_j, lengths,
+    ObjectKind, damage_from, energy_to_break_j, impact_energy_j, lengths,
 };
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -32,7 +33,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, Dents, PrimitiveShape, SaveGame};
+use ow_session::{Appearance, Dents, NetId, PrimitiveShape, SaveGame};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -111,6 +112,12 @@ const RAIL_DENSITY_KG_M3: f32 = 180.0;
 const PANEL_LOOK_M: f64 = 0.4;
 /// The radius of a timber pole, in metres.
 const POLE_RADIUS_M: f64 = 0.14;
+/// How much of a pile takes the blow, in metres of its length, and in how many
+/// lengths one comes down.
+const PILE_STRUCK_M: f64 = 2.5;
+const PILE_LENGTHS: usize = 3;
+/// The colour of a pile, long in the sea.
+const PILE_COLOR: [f32; 4] = [0.07, 0.055, 0.042, 1.0];
 /// The colour of a fence's boards.
 const BOARD_COLOR: [f32; 4] = [0.254, 0.15, 0.077, 1.0];
 /// The colour of a garden wall, and of a guard rail.
@@ -163,6 +170,8 @@ pub struct DamageWatch {
     pub panels_down: u32,
     /// How many timber poles have come down in this session.
     pub poles_down: u32,
+    /// How many piles of piers have been broken in this session.
+    pub piles_down: u32,
     /// How many holes have been knocked in walls in this session.
     pub breached: u32,
     /// How many things are on fire.
@@ -197,6 +206,9 @@ pub(in crate::play) enum Top {
     Panel(Side),
     /// The arm of a timber pole.
     Wires,
+    /// The deck of a pier: it is a pile, whose sides are turned so far from east
+    /// towards north, in radians.
+    Deck(f64),
 }
 
 /// The shape of a panel of wall, fence, hedge or guard rail.
@@ -272,7 +284,7 @@ impl Top {
             Top::Crown(..) => Material::Plant,
             Top::Lamp(_) | Top::Fitting(..) => Material::Aluminium,
             Top::Panel(side) => side.material(),
-            Top::Wires => Material::Wood,
+            Top::Wires | Top::Deck(_) => Material::Wood,
         }
     }
 
@@ -284,6 +296,7 @@ impl Top {
             Top::Fitting(kind, _) => kind.name(),
             Top::Panel(side) => side.words(),
             Top::Wires => "power pole",
+            Top::Deck(_) => "pier pile",
         }
     }
 }
@@ -328,7 +341,17 @@ pub(in crate::play) fn posts_beside(tile: &BuiltTile) -> Vec<Post> {
             Top::Wires,
         )
     });
-    sides.chain(poles).collect()
+    let piles = pier_piles(tile).into_iter().map(pile_post);
+    sides.chain(poles).chain(piles).collect()
+}
+
+fn pile_post(pile: Pile) -> Post {
+    (
+        ObjectKey::new(ObjectKind::Prop, pile.number),
+        (pile.point, pile.foot_m),
+        (pile.thick_m * 0.5, pile.long_m, pile.long_m),
+        Top::Deck(pile.turned_rad),
+    )
 }
 
 /// A panel as something that stands on its middle.
@@ -393,6 +416,10 @@ impl Trunk {
                     * self.height_m
                     * Material::Wood.density_kg_m3()
             }
+            Top::Deck(_) => {
+                let across_m2 = 4.0 * self.radius_m * self.radius_m;
+                across_m2 * self.height_m.min(PILE_STRUCK_M) * Material::Wood.density_kg_m3()
+            }
         }
     }
 }
@@ -448,6 +475,16 @@ impl Trunk {
                 },
                 side.turned(),
             ),
+            Top::Deck(turned_rad) => (
+                Shape::Cuboid {
+                    half_extents_m: Vec3::new(
+                        self.radius_m as f32,
+                        (self.bare_m * 0.5) as f32,
+                        self.radius_m as f32,
+                    ),
+                },
+                Quat::from_rotation_y(turned_rad as f32),
+            ),
             _ => (
                 Shape::Capsule {
                     half_height_m: (self.bare_m * 0.5 - self.radius_m).max(0.05) as f32,
@@ -483,6 +520,8 @@ pub(super) struct Damage {
     /// The cars that are against a trunk: a car strikes once each time it
     /// arrives, not once a tick.
     against: BTreeSet<(usize, StandingKey)>,
+    /// The boats that are against a pile, by their numbers.
+    rammed: BTreeSet<(NetId, StandingKey)>,
     /// How fast each car was going a tick ago, in metres per second.
     car_velocity: Vec<Vec3>,
     ticks: u64,
@@ -502,6 +541,7 @@ pub(super) struct Damage {
     fittings_down: u32,
     panels_down: u32,
     poles_down: u32,
+    piles_down: u32,
 }
 
 impl Damage {
@@ -529,6 +569,8 @@ impl Damage {
             hydrants_off: Vec::new(),
             panels_down: 0,
             poles_down: 0,
+            piles_down: 0,
+            rammed: BTreeSet::new(),
         }
     }
 
@@ -926,6 +968,26 @@ impl Damage {
             self.lights_down += 1;
             return;
         }
+        if let Top::Deck(turned_rad) = trunk.top {
+            let turned = Quat::from_rotation_y(turned_rad as f32);
+            for log in lengths(whole, seed, PILE_LENGTHS) {
+                let up_m = trunk.bare_m * 0.5 + f64::from(log.centre.y);
+                self.throw(
+                    context,
+                    Transform::from_translation(frame.to_world(DVec3::Y * up_m))
+                        .with_rotation(rotation * turned),
+                    Shape::Cuboid {
+                        half_extents_m: log.size * 0.5,
+                    },
+                    (PrimitiveShape::Cuboid, log.size, PILE_COLOR),
+                    (Material::Wood, Material::Wood.density_kg_m3() as f32),
+                    velocity,
+                    spin,
+                );
+            }
+            self.piles_down += 1;
+            return;
+        }
         for log in lengths(whole, seed, TRUNK_LENGTHS) {
             let middle = frame.to_world(DVec3::new(
                 f64::from(log.centre.x),
@@ -1094,6 +1156,83 @@ pub(super) fn struck(blows: &mut [f64; 4], towards: Vec3, share: f64) {
 }
 
 impl PlayServer {
+    /// Blows from boats on the piles of piers, before the boats go on: one that
+    /// breaks a pile goes on through, slower.
+    pub(super) fn ram_piles(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let mut against = BTreeSet::new();
+        for index in 0..self.crafts.len() {
+            let Some(unit) = self.crafts.get(index) else {
+                continue;
+            };
+            let velocity = unit.craft.velocity();
+            let speed_m_s = velocity.length();
+            let Some((wide_m, long_m)) = unit.craft.hull_size_m(&self.gear) else {
+                continue;
+            };
+            let mass_kg = unit.craft.hull_mass_kg(&self.gear);
+            if speed_m_s < self.damage.rules.least_speed_m_s {
+                continue;
+            }
+            let (frame, boat) = (LocalFrame::at(unit.place), unit.net_id);
+            let way = velocity / speed_m_s;
+            let (reach_m, aside_m) = (
+                long_m * 0.5 + STRIKE_MARGIN_M + speed_m_s * dt,
+                wide_m * 0.5,
+            );
+            // The nearest pile in its way.
+            let struck = (self.damage.trunks.iter())
+                .filter(|(_, trunk)| matches!(trunk.top, Top::Deck(_)))
+                .filter_map(|(key, trunk)| {
+                    let foot = frame.to_local(trunk.foot_ecef);
+                    let ahead_m = foot.x * way.x + foot.z * way.z;
+                    let off_m = (foot.x * way.z - foot.z * way.x).abs();
+                    let is_deep = (-trunk.bare_m..0.0).contains(&foot.y);
+                    let is_met = (0.0..reach_m + trunk.radius_m).contains(&ahead_m)
+                        && off_m < aside_m + trunk.radius_m;
+                    (is_deep && is_met).then_some((ahead_m, *key, trunk.breaking_kg()))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, key, breaks_kg)) = struck else {
+                continue;
+            };
+            against.insert((boat, key));
+            if self.damage.rammed.contains(&(boat, key)) {
+                continue;
+            }
+            let energy_j = impact_energy_j(mass_kg, speed_m_s);
+            let rules = &self.damage.rules;
+            let share = damage_from(energy_j, speed_m_s, Material::Wood, breaks_kg, rules);
+            let mut condition = self.damage.book.condition(key.0, key.1);
+            let had = f64::from(condition.integrity);
+            let spent_j = had * energy_to_break_j(Material::Wood, breaks_kg, rules);
+            let is_down = condition.hit(share);
+            self.damage.book.set(key.0, key.1, condition);
+            if is_down {
+                let keeps = (1.0 - spent_j / energy_j.max(1e-6)).max(0.0).sqrt();
+                if let Some(unit) = self.crafts.get_mut(index) {
+                    unit.craft.slow_hull(keeps);
+                }
+                let physics = context.ports.physics.as_mut();
+                if let Some(trunk) = self.damage.drop_trunk(key, physics) {
+                    let along = frame.direction_to_world(velocity * keeps).as_vec3();
+                    self.noise
+                        .make(NoiseKind::Broke(Material::Wood), trunk.foot_ecef, spent_j);
+                    self.damage.fell(key, &trunk, along, context);
+                }
+            }
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "a boat at {speed_m_s:.0} m/s struck a pier pile, which has {:.0}% of its \
+                     strength left",
+                    condition.integrity * 100.0
+                ),
+            );
+        }
+        self.damage.rammed = against;
+    }
+
     /// Everything in the world that is not as built.
     pub fn damage(&self) -> &DamageBook {
         &self.damage.book
@@ -1341,6 +1480,7 @@ impl PlayServer {
                                 + self.damage.fittings_down
                                 + self.damage.panels_down
                                 + self.damage.poles_down
+                                + self.damage.piles_down
                         ),
                     );
                 } else {
@@ -1362,6 +1502,7 @@ impl PlayServer {
             // The lines it carried are cut.
             let _ = self.power.ask(self.power.rules.pole_cut_s);
         }
+        self.strike_landmarks(&moving, &mut crashes, &mut from, context);
         self.step_walls(dt, &moving, context);
 
         for (index, lost_m_s, from_m_s) in crashes {
@@ -1479,6 +1620,7 @@ impl PlayServer {
                 fittings_down: self.damage.fittings_down,
                 panels_down: self.damage.panels_down,
                 poles_down: self.damage.poles_down,
+                piles_down: self.damage.piles_down,
                 breached: self.damage.breached(),
                 burning: self.damage.fire_told.0,
                 burnt_out: self.damage.fire_told.1,

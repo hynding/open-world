@@ -42,6 +42,7 @@ mod own_walls;
 mod pads;
 mod paint;
 mod parking;
+mod piles;
 mod roof;
 mod room;
 mod shopfront;
@@ -102,6 +103,7 @@ pub use paint::{
     laid_over_m, streets_mesh,
 };
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
+pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use room::{home_places, room_places};
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;

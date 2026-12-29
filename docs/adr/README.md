@@ -285,3 +285,7 @@ core crate, and any exception to the engineering standards.
 | [0422](0422-houses-on-steep-ground-open.md) | Houses on steep ground open, with more steps and less deep rooms |
 | [0430](0430-lengths-doors-and-ways-are-worked-out-once.md) | Lengths, front doors, bus stops and the ways of boats are worked out once, and cheaply in a browser |
 | [0431](0431-errands-for-copies-of-the-program.md) | Work that is bytes in and bytes out can be run by another copy of the program |
+| [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
+| [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
+| [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
+| [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |

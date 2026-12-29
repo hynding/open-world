@@ -39,6 +39,7 @@ const OPEN_BELOW_M: f64 = 10.0;
 /// The number of the boat on the first of a tile's areas, more than any other thing in a tile
 /// has.
 pub(crate) const FIRST_BOAT: u32 = 1 << 23;
+pub(crate) const PAST_BOATS: u32 = 1 << 24;
 /// How far an open boat's bow is from the end of its berth, in metres.
 const OFF_THE_END_M: f64 = 0.3;
 /// How wide what is left of the deck at each side of an open boat is, in metres, and how far
@@ -152,7 +153,7 @@ pub struct BerthedBoat {
 
 /// Whether a number among what stands in a tile is that of a boat on its berth.
 pub fn is_a_boat(number: u32) -> bool {
-    number >= FIRST_BOAT
+    (FIRST_BOAT..PAST_BOATS).contains(&number)
 }
 
 /// The open motorboats on the berths of a tile, whether or not they have been taken.

@@ -52,7 +52,7 @@ pub struct Ladder {
 }
 
 /// Whether a building is the deck of a pier.
-fn is_pier(building: &Building) -> bool {
+pub(crate) fn is_pier(building: &Building) -> bool {
     building.roof == Roof::Deck
         && f64::from(building.base_m - building.roof_height_m) <= PILES_TO_M
         && f64::from(building.base_m + building.height_m) - DOWN_TO_M >= TALL_M

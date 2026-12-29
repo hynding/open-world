@@ -2,17 +2,24 @@
 //!
 //! Each is drawn whole from near by, and without its small pieces from
 //! further off. Its lamps and windows are lit after dark while there is
-//! power, and its trains and carousels run by the clock everyone shares.
-//! The rooms people can walk into are lit whenever there is power.
+//! power, and its rides run by the clock everyone shares, with townspeople on
+//! them. The rooms people can walk into are lit whenever there is power. What
+//! is broken of it is left out, and its rides stand still then.
 
+use crate::landmarks::Kept;
 use crate::pieces::pieces_mesh;
+use crate::play::STREET_COLORS;
 use crate::{ClientPorts, LandmarkModel, PlacedLandmark, RoomLight};
-use ow_assembly::{Piece, Ride, RideRun};
-use ow_math::{DVec3, Quat, Vec3};
+use ow_assembly::{Piece, Ride, RideRun, TownspersonAt};
+use ow_destruction::DamageBook;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DQuat, DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
 };
 use ow_port_telemetry::Severity;
+use ow_session::{Appearance, Dents, NetId, ReplicatedEntity, StandIn};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// How far away a landmark is drawn from, in metres.
@@ -33,6 +40,17 @@ const PLAIN_LEAST_SHARE: f32 = 0.05;
 /// indoors.
 const RUNS_WITHIN_M: f64 = 3_000.0;
 const TURNS_WITHIN_M: f64 = 250.0;
+/// How far away the townspeople on rides and on their way there are seen from,
+/// in metres.
+const RIDERS_WITHIN_M: f64 = 260.0;
+/// The size of one of them, across, up and through, in metres.
+const RIDER_SIZE_M: Vec3 = Vec3::new(0.51, 1.8, 0.27);
+/// The numbers they are drawn under start here, past all that a server gives
+/// out, and each ride has so many.
+const FIRST_RIDER: u64 = 1 << 62;
+const RIDERS_A_RIDE: u64 = 1 << 40;
+/// Mixed into a ride's place to say who rides it.
+const RIDERS_SALT: u64 = 0x0072_6964_6572_7321;
 /// The lamps are lit when the sun is lower than this, in radians.
 const LAMPS_BELOW_RAD: f64 = 0.05;
 /// How rough painted wood, plaster and steel are, 0 to 1.
@@ -113,6 +131,17 @@ struct Drawn {
     plain: InstanceHandle,
     rides: Vec<Running>,
     look: Look,
+    /// Whether what is broken of it has changed since it was drawn.
+    is_old: bool,
+    /// What is left of it, while anything of it is broken, in place of the
+    /// meshes it shares.
+    left: Option<Left>,
+}
+
+/// The meshes of what is left of a broken landmark.
+struct Left {
+    whole: Dressed,
+    plain: MeshHandle,
 }
 
 /// The landmarks of the world, drawn.
@@ -123,6 +152,12 @@ pub struct LandmarkLayer {
     meshes: Vec<Meshes>,
     paint: Option<MaterialHandle>,
     failed: bool,
+    /// Where what is broken of each is in the damage of the world, and which
+    /// pieces that is.
+    kept: Vec<Kept>,
+    lost: Vec<BTreeSet<u32>>,
+    /// The change of the damage that `lost` was last read from.
+    read: Option<u64>,
 }
 
 /// What a landmark is shown by.
@@ -143,6 +178,9 @@ impl LandmarkLayer {
     pub fn new(landmarks: Vec<PlacedLandmark>) -> Self {
         Self {
             drawn: landmarks.iter().map(|_| None).collect(),
+            kept: Kept::of(&landmarks),
+            lost: vec![BTreeSet::new(); landmarks.len()],
+            read: None,
             landmarks,
             meshes: Vec::new(),
             paint: None,
@@ -155,8 +193,8 @@ impl LandmarkLayer {
         self.landmarks.iter()
     }
 
-    /// Where the middle of each train that runs was last drawn, in
-    /// Earth-centred metres.
+    /// Where the middle of each train and each side of a drop tower that runs
+    /// was last drawn, in Earth-centred metres.
     pub(crate) fn trains(&self) -> impl Iterator<Item = DVec3> {
         self.landmarks
             .iter()
@@ -169,11 +207,12 @@ impl LandmarkLayer {
                     .iter()
                     .zip(&drawn.rides)
                     .filter_map(move |(ride, running)| {
-                        let Ride::Train(train) = ride else {
-                            return None;
+                        let middle = match ride {
+                            Ride::Train(train) => train.cars.len() / 2,
+                            Ride::Drop(_) => 0,
+                            Ride::Carousel(_) => return None,
                         };
-                        let middle = train.cars.len() / 2;
-                        let at = train.cars_at(running.gone?).nth(middle)?.at;
+                        let at = ride.car_at(middle, running.gone?)?.at;
                         Some(landmark.place(at, Quat::IDENTITY).translation)
                     })
             })
@@ -212,6 +251,89 @@ impl LandmarkLayer {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(most);
         near.into_iter().map(|(_, at, light)| (at, light)).collect()
+    }
+
+    /// Takes over what is broken of them. `change` counts the changes of the
+    /// damage.
+    pub(crate) fn show_damage(&mut self, (damage, change): (&DamageBook, u64)) {
+        if self.read == Some(change) {
+            return;
+        }
+        self.read = Some(change);
+        let models = self.landmarks.iter().map(|it| &it.model);
+        for ((model, kept), (lost, drawn)) in models
+            .zip(&self.kept)
+            .zip(self.lost.iter_mut().zip(&mut self.drawn))
+        {
+            let now = match model.made_of {
+                Some(_) => kept.lost(damage),
+                None => BTreeSet::new(),
+            };
+            if *lost != now {
+                *lost = now;
+                if let Some(drawn) = drawn {
+                    drawn.is_old = true;
+                }
+            }
+        }
+    }
+
+    /// The townspeople on the rides near `moment.eye` and on foot there, with
+    /// so large a share of their seats taken, 0 to 1.
+    pub(crate) fn riders(&self, moment: &Moment, share: f32) -> Vec<ReplicatedEntity> {
+        let mut riders = Vec::new();
+        let drawn = self.landmarks.iter().zip(&self.lost).zip(&self.drawn);
+        let rides = drawn.flat_map(|((landmark, lost), drawn)| {
+            let running = drawn.iter().flat_map(|drawn| &drawn.rides);
+            let rides = landmark.model.rides.iter().zip(running);
+            let powered = moment.powered && lost.is_empty();
+            rides.map(move |(ride, running)| (landmark, ride, running, powered))
+        });
+        for (number, (landmark, ride, running, powered)) in rides.enumerate() {
+            let away_m = landmark.foot.to_ecef().distance(moment.eye);
+            if away_m > RIDERS_WITHIN_M || running.gone.is_none() {
+                continue;
+            }
+            let first = FIRST_RIDER + number as u64 * RIDERS_A_RIDE;
+            let salt = RIDERS_SALT ^ number as u64;
+            let mut run = running.run;
+            let gone = run.step(ride, moment.seconds, powered);
+            for person in ride.townspeople(&run, moment.seconds, powered, share, salt) {
+                let (kind, transform) = match person.at {
+                    TownspersonAt::Seat { car, seat } => {
+                        let feet = ride.seats(car).get(seat);
+                        let Some((bearing, feet)) = ride.car_at(car, gone).zip(feet) else {
+                            continue;
+                        };
+                        let kind = if ride.is_astride(car) {
+                            StandIn::Riding
+                        } else {
+                            StandIn::Sitting
+                        };
+                        let at = bearing.at + bearing.rotation.rotate(*feet);
+                        (kind, landmark.place(at, bearing.rotation))
+                    }
+                    TownspersonAt::Foot { at, ahead } => {
+                        (StandIn::Person, standing(landmark, at, ahead))
+                    }
+                };
+                let color = STREET_COLORS[person.who as usize % STREET_COLORS.len()];
+                riders.push(ReplicatedEntity {
+                    id: NetId(first + person.who % RIDERS_A_RIDE),
+                    transform,
+                    appearance: Appearance::Figure {
+                        kind,
+                        size: RIDER_SIZE_M,
+                        color,
+                        ground_drop: 0.0,
+                        dents: Dents::NONE,
+                    },
+                });
+            }
+        }
+        riders.sort_by_key(|rider| rider.id);
+        riders.dedup_by_key(|rider| rider.id);
+        riders
     }
 
     /// Shows the landmarks as they are at a moment.
@@ -283,6 +405,13 @@ impl LandmarkLayer {
         let Some(meshes) = self.meshes.get(drawn.meshes) else {
             return Ok(());
         };
+        let nothing = BTreeSet::new();
+        let lost = self.lost.get(index).unwrap_or(&nothing);
+        if drawn.is_old
+            && let Some(paint) = self.paint
+        {
+            drawn.make_again(render, landmark, meshes, lost, paint)?;
+        }
         let slack = if matches!(drawn.look, Look::Whole(_)) {
             WHOLE_SLACK
         } else {
@@ -306,10 +435,10 @@ impl LandmarkLayer {
             drawn.look = look;
         }
         for (ride, running) in landmark.model.rides.iter().zip(&mut drawn.rides) {
-            // Trains are lit as the landmark is. A carousel is indoors, and
-            // its lamps are on whenever there is power.
+            // Trains and towers are lit as the landmark is. A carousel is
+            // indoors, and its lamps are on whenever there is power.
             let (within_m, lit) = match ride {
-                Ride::Train(_) => (RUNS_WITHIN_M, look == Look::Whole(true)),
+                Ride::Train(_) | Ride::Drop(_) => (RUNS_WITHIN_M, look == Look::Whole(true)),
                 Ride::Carousel(_) => (TURNS_WITHIN_M, moment.powered),
             };
             let indoors = matches!(ride, Ride::Carousel(_));
@@ -324,7 +453,10 @@ impl LandmarkLayer {
             if hidden || (running.gone.is_some() && away > within_m * slack) {
                 continue;
             }
-            let gone = running.run.step(ride, moment.seconds, moment.powered);
+            let gone = {
+                let powered = moment.powered && lost.is_empty();
+                running.run.step(ride, moment.seconds, powered)
+            };
             if running.gone == Some(gone) {
                 continue;
             }
@@ -417,6 +549,105 @@ fn dress(render: &mut dyn RenderPort, pieces: &[Piece]) -> Result<Dressed, Rende
     Ok(Dressed { paint, lamps })
 }
 
+/// How someone stands at a place on a landmark, looking `ahead`: upright where
+/// they are, as other people do.
+fn standing(landmark: &PlacedLandmark, at: Vec3, ahead: Vec3) -> Transform {
+    let placed = landmark.place(at, Quat::IDENTITY);
+    let frame = LocalFrame::at(Geodetic::from_ecef(placed.translation));
+    let ahead = frame.direction_to_local(placed.rotation.rotate(ahead).as_dvec3());
+    let turn = DQuat::from_rotation_y(-ahead.x.atan2(-ahead.z));
+    Transform::from_translation(placed.translation)
+        .with_rotation((frame.orientation() * turn).as_quat())
+}
+
+/// Puts one mesh of a landmark up, hidden.
+fn put(
+    render: &mut dyn RenderPort,
+    landmark: &PlacedLandmark,
+    (mesh, material): (MeshHandle, MaterialHandle),
+    casts_shadows: bool,
+) -> Result<InstanceHandle, RenderError> {
+    let here = landmark.place(Vec3::ZERO, Quat::IDENTITY);
+    render.spawn_instance(InstanceDesc {
+        visible: false,
+        casts_shadows,
+        ..InstanceDesc::new(mesh, material, here)
+    })
+}
+
+/// Puts pieces that keep together up, hidden.
+fn stood(
+    render: &mut dyn RenderPort,
+    landmark: &PlacedLandmark,
+    pieces: &Dressed,
+    paint: MaterialHandle,
+) -> Result<Stood, RenderError> {
+    let painted = pieces
+        .paint
+        .map(|mesh| put(render, landmark, (mesh, paint), true))
+        .transpose()?;
+    let mut lamps = Vec::new();
+    for (mesh, glow) in &pieces.lamps {
+        lamps.push([
+            put(render, landmark, (*mesh, paint), false)?,
+            put(render, landmark, (*mesh, *glow), false)?,
+        ]);
+    }
+    Ok(Stood {
+        paint: painted,
+        lamps,
+    })
+}
+
+impl Drawn {
+    /// Draws what stands still again, hidden, without the pieces in `lost`.
+    fn make_again(
+        &mut self,
+        render: &mut dyn RenderPort,
+        landmark: &PlacedLandmark,
+        meshes: &Meshes,
+        lost: &BTreeSet<u32>,
+        paint: MaterialHandle,
+    ) -> Result<(), RenderError> {
+        self.is_old = false;
+        if lost.is_empty() && self.left.is_none() {
+            return Ok(());
+        }
+        for instance in self.whole.all().chain([self.plain]) {
+            render.despawn_instance(instance)?;
+        }
+        if let Some(old) = self.left.take() {
+            for mesh in (old.whole.paint.into_iter())
+                .chain(old.whole.lamps.iter().map(|lamp| lamp.0))
+                .chain([old.plain])
+            {
+                render.destroy_mesh(mesh)?;
+            }
+            for (_, glow) in old.whole.lamps {
+                render.destroy_material(glow)?;
+            }
+        }
+        let (whole, plain) = if lost.is_empty() {
+            (&meshes.whole, meshes.plain)
+        } else {
+            let pieces = (0..).zip(landmark.model.pieces());
+            let pieces: Vec<Piece> = pieces
+                .filter(|(number, _)| !lost.contains(number))
+                .map(|(_, piece)| piece)
+                .collect();
+            let whole = dress(render, &pieces)?;
+            let small = pieces_mesh(plain_pieces(&pieces, meshes.reach_m as f32));
+            let plain = render.create_mesh(small)?;
+            let left = self.left.insert(Left { whole, plain });
+            (&left.whole, left.plain)
+        };
+        self.whole = stood(render, landmark, whole, paint)?;
+        self.plain = put(render, landmark, (plain, paint), true)?;
+        self.look = Look::Hidden;
+        Ok(())
+    }
+}
+
 /// Puts a landmark up, hidden.
 fn stand(
     render: &mut dyn RenderPort,
@@ -425,28 +656,7 @@ fn stand(
     meshes: &Meshes,
     paint: MaterialHandle,
 ) -> Result<Drawn, RenderError> {
-    let here = landmark.place(Vec3::ZERO, Quat::IDENTITY);
-    let mut put = |mesh, material, casts_shadows| {
-        render.spawn_instance(InstanceDesc {
-            visible: false,
-            casts_shadows,
-            ..InstanceDesc::new(mesh, material, here)
-        })
-    };
-    let mut stood = |pieces: &Dressed| -> Result<Stood, RenderError> {
-        let painted = pieces
-            .paint
-            .map(|mesh| put(mesh, paint, true))
-            .transpose()?;
-        let mut lamps = Vec::new();
-        for (mesh, glow) in &pieces.lamps {
-            lamps.push([put(*mesh, paint, false)?, put(*mesh, *glow, false)?]);
-        }
-        Ok(Stood {
-            paint: painted,
-            lamps,
-        })
-    };
+    let mut stood = |pieces: &Dressed| stood(render, landmark, pieces, paint);
     let whole = stood(&meshes.whole)?;
     let mut rides = Vec::new();
     for cars in &meshes.cars {
@@ -458,13 +668,16 @@ fn stand(
             run: RideRun::default(),
         });
     }
-    let plain = put(meshes.plain, paint, true)?;
+    let plain = put(render, landmark, (meshes.plain, paint), true)?;
     Ok(Drawn {
         meshes: index,
         whole,
         plain,
         rides,
         look: Look::Hidden,
+        // It may have been broken before it was first seen.
+        is_old: true,
+        left: None,
     })
 }
 
@@ -507,11 +720,13 @@ mod tests {
                 track,
                 cars: vec![vec![block(1.0)]; 2],
                 spacing_m: 2.0,
-                seats: Vec::new(),
-                door: Vec3::ZERO,
+                seats: vec![Vec3::Y; 4],
+                door: Vec3::X,
+                way: vec![Vec3::new(9.0, 0.0, -6.0)],
             })],
             rooms: Vec::new(),
             flags: Vec::new(),
+            made_of: Some(ow_destruction::Material::Steel),
         })
     }
 
@@ -605,6 +820,47 @@ mod tests {
         assert_eq!(at_m(lap + 6.0, true), 0.0);
         at_m(lap * 2.0 - 2.0, true);
         assert!(at_m(lap * 2.0 + 5.0, true) > 1.0);
+    }
+
+    #[test]
+    fn what_is_broken_is_left_out_and_nobody_rides() {
+        let model = model();
+        let place = placed(&model, 34.0);
+        let mut layer = LandmarkLayer::new(vec![place.clone()]);
+        let mut ports = ClientPorts::null();
+        let near = moment(&place, 20.0, 5.0);
+        layer.update(&mut ports, &near);
+        let sit = |layer: &LandmarkLayer, now: &Moment| {
+            let riders = layer.riders(now, 1.0);
+            let kinds = riders.iter().map(|rider| match rider.appearance {
+                Appearance::Figure { kind, .. } => kind,
+                _ => StandIn::Person,
+            });
+            kinds.filter(|kind| *kind == StandIn::Sitting).count()
+        };
+        assert_eq!(sit(&layer, &near), 4);
+        let far = moment(&place, 900.0, 5.0);
+        assert!(layer.riders(&far, 1.0).is_empty());
+
+        let mut book = DamageBook::new();
+        let mut condition = ow_destruction::Condition::AS_BUILT;
+        condition.hit(1.0);
+        let (tile, key) = layer.kept[0].record(1).unwrap();
+        book.set(tile, key, condition);
+        layer.show_damage((&book, 1));
+        layer.update(&mut ports, &near);
+        let drawn = layer.drawn[0].as_ref().unwrap();
+        assert!(drawn.left.is_some() && !drawn.is_old && drawn.look == Look::Whole(false));
+        // The next train stays in.
+        let lap = f64::from(model.rides[0].lap_s());
+        for into_s in [-0.5, 5.0] {
+            let now = moment(&place, 20.0, lap + into_s);
+            layer.update(&mut ports, &now);
+            assert_eq!(sit(&layer, &now), 0, "{into_s}");
+        }
+        layer.show_damage((&DamageBook::new(), 2));
+        layer.update(&mut ports, &near);
+        assert!(layer.drawn[0].as_ref().unwrap().left.is_none() && !layer.failed);
     }
 
     #[test]

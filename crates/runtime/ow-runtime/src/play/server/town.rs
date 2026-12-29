@@ -117,7 +117,7 @@ const COUNTER_COLOR: [f32; 4] = [0.42, 0.27, 0.14, 1.0];
 /// A shopkeeper's colour: a green apron.
 pub(crate) const KEEPER_COLOR: [f32; 4] = [0.1, 0.42, 0.22, 1.0];
 /// The colours people on the street wear.
-const STREET_COLORS: [[f32; 4]; 6] = [
+pub(crate) const STREET_COLORS: [[f32; 4]; 6] = [
     [0.7, 0.2, 0.2, 1.0],
     [0.85, 0.75, 0.3, 1.0],
     [0.35, 0.35, 0.4, 1.0],

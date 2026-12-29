@@ -1,12 +1,13 @@
-//! What carries riders round and brings them back: a train on its track or
-//! a carousel. Either goes by the time alone, so both are run the same way.
+//! What carries riders round or up and brings them back: a train on its track,
+//! a carousel or a drop tower. Each goes by the time alone, so all are run the
+//! same way.
 
-use crate::{Bearing, Carousel, Piece, Train};
+use crate::{Bearing, Carousel, DropTower, Piece, Train};
 use ow_math::Vec3;
 use ow_rules::rule_struct;
 
 rule_struct! {
-    /// How trains and carousels take riders.
+    /// How trains, carousels and drop towers take riders.
     pub struct TrainRules under "train" {
         /// 1 lets people on; 0 has them run empty.
         enabled: 1.0,
@@ -19,7 +20,8 @@ rule_struct! {
 /// A machine that sets off, comes back and stands to let people on and off.
 ///
 /// How far it has gone is one number: metres along the track for a train,
-/// radians turned for a carousel. It is 0 when it sets off.
+/// radians turned for a carousel, metres up and down together for a drop
+/// tower. It is 0 when it sets off.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ride {
     /// A train that runs round a track. Its cars are the train's.
@@ -27,6 +29,8 @@ pub enum Ride {
     /// A carousel. Its first car is the deck, which has no seats, and the
     /// rest are its mounts.
     Carousel(Carousel),
+    /// A drop tower. Its cars are its sides.
+    Drop(DropTower),
 }
 
 impl Ride {
@@ -43,6 +47,9 @@ impl Ride {
                         .map(|it| it.pieces.as_slice()),
                 )
                 .collect(),
+            Self::Drop(tower) => {
+                vec![tower.shape().side.as_slice(); usize::from(tower.shape().sides)]
+            }
         }
     }
 
@@ -57,6 +64,7 @@ impl Ride {
                     Some(carousel.mount_at(mount, gone))
                 }
             },
+            Self::Drop(tower) => tower.side_at(car, gone),
         }
     }
 
@@ -70,6 +78,8 @@ impl Ride {
                 .checked_sub(1)
                 .and_then(|mount| carousel.shape().mounts.get(mount))
                 .map_or(&[], |mount| &mount.seats),
+            Self::Drop(tower) if car < usize::from(tower.shape().sides) => &tower.shape().seats,
+            Self::Drop(_) => &[],
         }
     }
 
@@ -77,7 +87,7 @@ impl Ride {
     /// and not on a bench.
     pub fn is_astride(&self, car: usize) -> bool {
         match self {
-            Self::Train(_) => false,
+            Self::Train(_) | Self::Drop(_) => false,
             // The horses are what rises and falls.
             Self::Carousel(carousel) => car
                 .checked_sub(1)
@@ -95,6 +105,7 @@ impl Ride {
                 .mounts
                 .iter()
                 .any(|it| !it.seats.is_empty()),
+            Self::Drop(tower) => !tower.shape().seats.is_empty(),
         }
     }
 
@@ -116,6 +127,10 @@ impl Ride {
                 .filter(|(_, mount)| !mount.seats.is_empty())
                 .map(|(index, mount)| (index + 1, carousel.door_at(mount, gone)))
                 .collect(),
+            Self::Drop(tower) => (0..usize::from(tower.shape().sides))
+                .filter(|_| !tower.shape().seats.is_empty())
+                .filter_map(|side| Some((side, tower.door_at(side)?)))
+                .collect(),
         }
     }
 
@@ -124,6 +139,7 @@ impl Ride {
         match self {
             Self::Train(train) => train.track.length_m(),
             Self::Carousel(carousel) => carousel.ride_rad(),
+            Self::Drop(tower) => tower.way_m(),
         }
     }
 
@@ -133,6 +149,7 @@ impl Ride {
         match self {
             Self::Train(train) => train.track.distance_m(seconds),
             Self::Carousel(carousel) => carousel.turned_rad(seconds),
+            Self::Drop(tower) => tower.gone_m(seconds),
         }
     }
 
@@ -142,6 +159,7 @@ impl Ride {
         match self {
             Self::Train(train) => train.track.back_in_s(seconds),
             Self::Carousel(carousel) => carousel.back_in_s(seconds),
+            Self::Drop(tower) => tower.back_in_s(seconds),
         }
     }
 
@@ -150,6 +168,35 @@ impl Ride {
         match self {
             Self::Train(train) => train.track.lap_s(),
             Self::Carousel(carousel) => carousel.lap_s(),
+            Self::Drop(tower) => tower.lap_s(),
+        }
+    }
+
+    /// The way on foot that townspeople come and go by, from its far end, on
+    /// the landmark, in metres.
+    pub(crate) fn way(&self) -> &[Vec3] {
+        match self {
+            Self::Train(train) => &train.way,
+            Self::Carousel(carousel) => &carousel.shape().way,
+            Self::Drop(tower) => &tower.shape().way,
+        }
+    }
+
+    /// What people walk round to get to a car, if it is in the middle of the
+    /// ride: where its middle is and how far from that they keep, in metres.
+    pub(crate) fn walked_round(&self) -> Option<(Vec3, f32)> {
+        /// How far outside the edge of a deck they walk, in metres.
+        const BESIDE_M: f32 = 0.35;
+        match self {
+            Self::Train(_) => None,
+            Self::Carousel(carousel) => {
+                let shape = carousel.shape();
+                Some((shape.middle, shape.deck_m.1 + BESIDE_M))
+            }
+            Self::Drop(tower) => {
+                let door = tower.shape().door;
+                Some((tower.shape().middle, door.x.hypot(door.z)))
+            }
         }
     }
 }
@@ -159,6 +206,8 @@ impl Ride {
 pub struct RideRun {
     waits: bool,
     stands: bool,
+    /// Whether it stood through the round it was last seen in.
+    stood: bool,
 }
 
 impl RideRun {
@@ -170,6 +219,8 @@ impl RideRun {
         let due_in = wanted >= ride.round() || wanted < 1e-3;
         if due_in {
             self.waits = !powered;
+        } else {
+            self.stood = self.waits;
         }
         self.stands = due_in || self.waits;
         if self.waits { 0.0 } else { wanted }
@@ -178,6 +229,16 @@ impl RideRun {
     /// Whether it stood when it was last stepped.
     pub fn stands(&self) -> bool {
         self.stands
+    }
+
+    /// Whether it waits for the power.
+    pub(crate) fn waits(&self) -> bool {
+        self.waits
+    }
+
+    /// Whether it stood through the round it was last seen in.
+    pub(crate) fn stood(&self) -> bool {
+        self.stood
     }
 }
 
@@ -194,6 +255,7 @@ mod tests {
             spacing_m: 2.5,
             seats: vec![Vec3::ZERO; 2],
             door: Vec3::X * 1.5,
+            way: Vec::new(),
         })
     }
 
@@ -224,7 +286,8 @@ mod tests {
 
     #[test]
     fn a_ride_with_no_power_comes_in_and_stays() {
-        for ride in [train(), carousel()] {
+        let tower = Ride::Drop(DropTower::new(crate::drop::tests::shape()).unwrap());
+        for ride in [train(), carousel(), tower] {
             let lap = f64::from(ride.lap_s());
             assert!((ride.back_in_s(4.0) - (lap - 24.0)).abs() < 1e-3);
             assert!(ride.back_in_s(lap - 1.0) < 1e-6);

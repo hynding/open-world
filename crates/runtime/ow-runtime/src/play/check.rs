@@ -60,6 +60,7 @@ mod deck;
 mod dig;
 mod dock;
 mod drive_lead;
+mod drop;
 mod equipment;
 mod escalator;
 mod fence;
@@ -97,6 +98,7 @@ mod paddleboard;
 mod pass;
 mod pet;
 mod phone;
+mod pile;
 mod pool;
 mod pursuit;
 mod quake;
@@ -189,6 +191,7 @@ pub use deck::{DeckReport, check_deck};
 pub use dig::{DigReport, check_dig};
 pub use dock::{DockReport, check_dock};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
+pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use escalator::{EscalatorReport, check_escalator};
 pub use fence::{
@@ -216,7 +219,7 @@ pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
 pub use ladder::{LadderReport, check_ladder};
 pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
-pub use landmark::{LandmarkReport, check_landmark};
+pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, check_landmark};
 pub use laps::{LapReport, check_laps};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
@@ -229,6 +232,7 @@ pub use paddleboard::{PaddleboardReport, check_paddleboard};
 pub use pass::{PassReport, check_pass};
 pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
+pub use pile::{PileReport, check_pile};
 pub use pool::{PoolReport, check_pool};
 pub use pursuit::{PursuitReport, check_pursuit};
 pub use quake::{QuakeReport, check_quake};
@@ -324,6 +328,10 @@ const HELIPADS_NORTH_M: f64 = 15.0;
 const APRON_M: ((f64, f64), (f64, f64)) = ((70.0, 145.0), (40.0, 90.0));
 /// The height of the top of the made-up deck, in metres.
 const DECK_M: f64 = 16.0;
+/// The height of the top of a pier on piles, and how thick its deck is, in
+/// metres.
+const PIER_DECK_M: f32 = 7.0;
+const PIER_THICK_M: f32 = 1.0;
 /// Half the length of each side of the made-up deck, in metres.
 const DECK_HALF_M: f64 = 20.0;
 /// The height of the made-up cabin's walls, in metres.
@@ -566,6 +574,8 @@ pub(super) struct Coast {
     deck_north_m: Option<f64>,
     /// A tall palm: how far east and north of the start it stands, in metres.
     palm_m: Option<(f64, f64)>,
+    /// The middle of a pier as wide, which stands on piles in the sea.
+    pier_north_m: Option<f64>,
     /// The height of the top of that deck, in metres above the ellipsoid.
     deck_top_m: f64,
     /// A stair of a raised station, tall enough to move, that begins this many metres
@@ -661,6 +671,7 @@ impl Coast {
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
             palm_m: None,
+            pier_north_m: None,
             deck_top_m: DECK_M,
             stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
@@ -1273,6 +1284,19 @@ impl Coast {
         let mut things = BuiltTile::empty(id);
         if id == house_tile {
             things.buildings.push(self.house());
+        }
+        if let Some(north_m) = self.pier_north_m {
+            let at = self.place(0.0, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                let deck = self.wide_deck(north_m);
+                let under_m = PIER_DECK_M - PIER_THICK_M;
+                things.buildings.push(Building {
+                    base_m: under_m,
+                    height_m: PIER_THICK_M,
+                    roof_height_m: under_m - deck.base_m,
+                    ..deck
+                });
+            }
         }
         if let Some((east_m, north_m)) = self.palm_m {
             let at = self.place(east_m, north_m);
