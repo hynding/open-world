@@ -41,8 +41,8 @@ pub use pigeon::{
     pigeons_are_out,
 };
 pub use sanderling::{
-    SANDERLINGS_ROAM_M, sanderling, sanderling_shy_m, sanderlings_along_m, sanderlings_are_out,
-    sanderlings_fly_s, sanderlings_in_flock,
+    EdgeM, SANDERLINGS_ROAM_M, sanderling, sanderling_shy_m, sanderlings_along_m,
+    sanderlings_are_out, sanderlings_fly_s, sanderlings_in_flock,
 };
 pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use species::{Habitat, Species, WildlifeRules};

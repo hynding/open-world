@@ -46,10 +46,13 @@ use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
 use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
+use crate::earth::swash::SwashLayer;
+use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
+use crate::earth::wrack::WrackLayer;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
     LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
@@ -71,7 +74,7 @@ use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
-use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
+use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope, white_share};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort, SeaDesc,
@@ -353,6 +356,10 @@ pub struct EarthViewer {
     small: SmallLife,
     pigeons: Pigeons,
     waders: Waders,
+    /// The sea that runs up the sand.
+    swash: SwashLayer,
+    /// What it leaves on the beach.
+    wrack: WrackLayer,
     squirrels: Squirrels,
     kerb_bins: BinLayer,
     heavens: HeavensLayer,
@@ -713,6 +720,8 @@ impl EarthViewer {
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
             waders: Waders::default(),
+            swash: SwashLayer::default(),
+            wrack: WrackLayer::default(),
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             heavens: HeavensLayer::default(),
@@ -1910,7 +1919,7 @@ impl EarthViewer {
             .update(context.ports, &day, seconds, &figures);
         if let Some(terrain) = &self.terrain {
             let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
-            let now = (&day, seconds, self.sea_level_m);
+            let now = (&day, seconds, self.sea_level_m, self.swash.waves());
             self.waders
                 .update(context.ports, eye, now, &figures, &ground_m);
         }
@@ -2079,6 +2088,8 @@ impl EarthViewer {
             seconds,
             swell_m,
             ripple_scale: steeper.sqrt() as f32,
+            white: white_share(wind_m_s) as f32,
+            tide_m: (self.sea_level_m - MEAN_TIDE_M) as f32,
             wind: (here.east * east_m_s + here.north * north_m_s).as_vec3(),
         }
     }
@@ -2731,6 +2742,16 @@ impl ClientModule for EarthViewer {
                 .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
+            let drawn_m = terrain.drawn_height_m();
+            let now = (sea.seconds, self.sea_level_m, f64::from(sea.swell_m));
+            self.swash
+                .update(context.ports, context.snapshot, eye, now, &drawn_m);
+            if let Some(waves) = self.swash.at_sea() {
+                let day = self.sky.time().julian_day();
+                let high_m = TideRules::default().highest_before_m(day);
+                let now = (sea.seconds, high_m.max(self.sea_level_m));
+                self.wrack.update(context.ports, eye, now, &waves, &drawn_m);
+            }
             if let (Some(weather), Some(status)) = (self.sky.weather(), context.status) {
                 let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
                 let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
@@ -2760,6 +2781,8 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("beach.groups", self.bathers.count() as f64);
             telemetry.gauge("beach.kites", self.kites.count() as f64);
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
+            telemetry.gauge("sea.wrack", self.wrack.count() as f64);
+            telemetry.gauge("sea.swash", self.swash.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }

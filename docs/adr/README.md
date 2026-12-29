@@ -294,3 +294,7 @@ core crate, and any exception to the engineering standards.
 | [0450](0450-challenges-laid-out-in-the-game.md) | A player lays a challenge out by going where it leads, and shares it once they have finished it |
 | [0451](0451-a-players-own-challenge-on-the-server.md) | A player begins a challenge alone on the server, which takes only timed courses and keeps a board of shared ones |
 | [0452](0452-files-to-and-from-players.md) | Files that players pass on go through a port of their own |
+| [0530](0530-waves-run-up-the-sand.md) | Waves run up the sand by a published formula, on the client alone, and leave it wet |
+| [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
+| [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
+| [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |

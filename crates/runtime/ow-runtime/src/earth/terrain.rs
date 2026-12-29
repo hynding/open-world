@@ -13,8 +13,9 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
-    Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData,
-    MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureFormat, TextureHandle,
+    Bluffs, Foam, Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle,
+    MeshData, MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureFormat,
+    TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
@@ -56,6 +57,12 @@ const GRASS_SEEN: f64 = 0.12;
 const REPAINT_PRIORITY: f32 = 0.0;
 /// Heights are drawn at true scale.
 const TRUE_SCALE: f64 = 1.0;
+/// How steep the ground is where layers of rock and earth begin to show, and where nothing
+/// else is seen, in metres up for each metre along: earth keeps no steeper slope than 32 to 41
+/// degrees.
+const BLUFFS_FROM: [f32; 2] = [0.62, 0.88];
+/// After how many metres along them what runs along the layers starts anew.
+const BLUFFS_REPEAT_M: f64 = 16_384.0;
 /// The level of the sea's surface, in metres above the ellipsoid.
 const SEA_LEVEL_M: f64 = 0.0;
 /// Water is drawn over ground lower than this far above the sea's level,
@@ -66,7 +73,7 @@ const WATER_REACH_M: f64 = 0.3;
 const TIDE_FROM_LEVEL: u8 = 12;
 /// The level of the sea between the tides, in metres above the ellipsoid, which
 /// the depths under such a tile's water are for.
-const MEAN_TIDE_M: f64 = 0.79;
+pub(crate) const MEAN_TIDE_M: f64 = 0.79;
 /// Water that goes with the tide is drawn over ground lower than this far above
 /// that level, in metres: the highest tides reach 1.4 m over it.
 const TIDE_REACH_M: f64 = 1.7;
@@ -777,14 +784,16 @@ fn water_of(tile: &TerrainTile) -> Option<Placeable> {
         surface: water,
         depths_m,
     } = build_water_mesh(tile, level_m, reach_m, cells)?;
-    // How much room for waves there is at each vertex, for a surface
+    // How deep it is and how much room for waves there is at each vertex, for a surface
     // that has them.
     let colors: Vec<[f32; 4]> = if moves {
         depths_m
             .iter()
             .map(|depth_m| {
                 let share = f64::from(*depth_m) / SWELL_FULL_DEPTH_M;
-                [1.0, 1.0, 1.0, share.clamp(0.0, 1.0) as f32]
+                let [least, most] = Foam::DEPTHS_M;
+                let deep = (*depth_m - least) / (most - least);
+                [deep.clamp(0.0, 1.0), 1.0, 1.0, share.clamp(0.0, 1.0) as f32]
             })
             .collect()
     } else {
@@ -963,6 +972,7 @@ impl TerrainContent {
         let material = match self.water_materials.get(&level) {
             Some(material) => *material,
             None => {
+                let (east_m, north_m) = patch_m();
                 let material = render
                     .create_material(MaterialDesc {
                         base_color: WATER_COLOR,
@@ -973,6 +983,11 @@ impl TerrainContent {
                         swell: sea_swell(level),
                         swell_room_m: ow_ocean::room_for_waves_m(SWELL_FULL_DEPTH_M) as f32,
                         swell_fades_m: SWELL_FADES_M,
+                        foam: Some(Foam {
+                            share: 1.0,
+                            metres_per_uv: [east_m, north_m]
+                                .map(|metres| (metres * patches_across(level)) as f32),
+                        }),
                         ..MaterialDesc::default()
                     })
                     .ok()?;
@@ -1008,8 +1023,10 @@ impl TerrainContent {
     }
 }
 
-/// The fine pattern of the ground of a tile, if it is seen from near.
-fn grain_of(id: TileId) -> Option<Grain> {
+/// The fine pattern of the ground of a tile whose mesh is measured from `center`, if it is
+/// seen from near.
+fn grain_of(id: TileId, center: DVec3) -> Option<Grain> {
+    let middle = Geodetic::from_ecef(center);
     let north_m = TileId::size_rad(id.level) * MEAN_RADIUS_M;
     let east_m = north_m * id.bounds().center().latitude_rad.cos();
     (id.level >= GRAIN_FROM_LEVEL && east_m > 0.0).then_some(Grain {
@@ -1017,6 +1034,13 @@ fn grain_of(id: TileId) -> Option<Grain> {
         depth: GRAIN_DEPTH,
         fades_m: GRAIN_FADES_M,
         slabs: None,
+        bluffs: Some(Bluffs {
+            up: LocalFrame::at(middle).up.as_vec3().to_array(),
+            foot_m: middle.height_m as f32,
+            steep: BLUFFS_FROM,
+            from_m: [f64::from(id.x) * east_m, f64::from(id.y) * north_m]
+                .map(|metres| metres.rem_euclid(BLUFFS_REPEAT_M) as f32),
+        }),
     })
 }
 
@@ -1033,12 +1057,16 @@ fn ground_color(has_picture: bool, damp: f32) -> [f32; 4] {
 }
 
 /// The material of the ground of a tile with a picture, or without, so damp, 0 to 1.
-fn ground_material(id: TileId, texture: Option<TextureHandle>, damp: f32) -> MaterialDesc {
+fn ground_material(
+    (id, center): (TileId, DVec3),
+    texture: Option<TextureHandle>,
+    damp: f32,
+) -> MaterialDesc {
     MaterialDesc {
         base_color: ground_color(texture.is_some(), damp),
         base_color_texture: texture,
         roughness: GROUND_ROUGHNESS,
-        grain: grain_of(id),
+        grain: grain_of(id, center),
         ..MaterialDesc::default()
     }
 }
@@ -1055,7 +1083,9 @@ fn repaint(
     let Ok(texture) = render.create_texture(picture) else {
         return;
     };
-    let Ok(material) = render.create_material(ground_material(id, Some(texture), damp)) else {
+    let Ok(material) =
+        render.create_material(ground_material((id, drawn.center), Some(texture), damp))
+    else {
         let _ = render.destroy_texture(texture);
         return;
     };
@@ -1156,7 +1186,11 @@ impl TileContent for TerrainContent {
             }
             let _ = render.destroy_mesh(mesh_handle);
         };
-        let material = match render.create_material(ground_material(id, texture, self.damp)) {
+        let material = match render.create_material(ground_material(
+            (id, ground.center),
+            texture,
+            self.damp,
+        )) {
             Ok(handle) => handle,
             Err(error) => {
                 release(render);
