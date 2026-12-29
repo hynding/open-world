@@ -566,11 +566,11 @@ impl PlayServer {
             }
             // Whoever helps carry it arrives a moment later.
             let mut inventory = Inventory::new(handover.money_cents, f64::INFINITY);
-            for (item, count) in &handover.belongings {
-                // A thing this server's catalogue does not list is left
-                // behind.
-                let _ = inventory.add(item, *count, &self.town.catalogue);
-            }
+            let belongings = handover.belongings.iter();
+            inventory.bring(
+                belongings.map(|(item, count)| (item.as_str(), *count)),
+                &self.town.catalogue,
+            );
             inventory.capacity_kg = self.starting_inventory().capacity_kg;
             inventory.take_up(
                 handover.in_use.iter().map(String::as_str),
@@ -833,12 +833,7 @@ impl PlayServer {
                 health: (player.character.health / self.character_rules.health.max(f64::EPSILON))
                     .clamp(0.0, 1.0) as f32,
                 money_cents: player.inventory.money_cents,
-                belongings: player
-                    .inventory
-                    .stacks()
-                    .iter()
-                    .map(|stack| (stack.item.clone(), stack.count))
-                    .collect(),
+                belongings: player.inventory.everything(),
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),

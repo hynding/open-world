@@ -1258,12 +1258,7 @@ impl PlayServer {
             health: (player.character.health / self.character_rules.health.max(1.0)).clamp(0.0, 1.0)
                 as f32,
             money_cents: player.inventory.money_cents,
-            belongings: player
-                .inventory
-                .stacks()
-                .iter()
-                .map(|stack| (stack.item.clone(), stack.count))
-                .collect(),
+            belongings: player.inventory.everything(),
             in_use: player.inventory.in_use().map(str::to_owned).collect(),
             errand: player
                 .errand

@@ -13,6 +13,7 @@
 
 use super::{Mark, PlayConfig};
 use ow_geo::Geodetic;
+use ow_mods::Mod;
 use ow_ocean::Ocean;
 use ow_port_net::PeerId;
 use ow_rules::RuleSet;
@@ -25,7 +26,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a recording.
 pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
 /// The version of the recording format this build writes and reads.
-pub const REPLAY_FORMAT_VERSION: u32 = 5;
+pub const REPLAY_FORMAT_VERSION: u32 = 6;
 /// The oldest version of the format this build still reads: one without
 /// marks or a maker.
 const OLDEST_FORMAT_VERSION: u32 = 2;
@@ -33,6 +34,8 @@ const OLDEST_FORMAT_VERSION: u32 = 2;
 const CARRIES_SINCE_VERSION: u32 = 4;
 /// The first version that says which challenges players began themselves.
 const BEGINS_SINCE_VERSION: u32 = 5;
+/// The first version that has the mods of the session.
+const MODS_SINCE_VERSION: u32 = 6;
 /// How often a digest of the world is taken, in ticks.
 pub const DIGEST_EVERY_TICKS: u64 = 60;
 /// A replay has kept to the course when a player was astray at no more than
@@ -140,6 +143,9 @@ pub struct Recording {
     /// What players had with them besides the usual: items and how many.
     /// None in an old recording.
     pub carries: Vec<(String, u32)>,
+    /// The mods in use, as their texts, in the order they were laid over the
+    /// world. None in an old recording.
+    pub mods: Vec<String>,
     /// The players present on each tick and their controls.
     pub ticks: Vec<TickInputs>,
     /// The digest of the world after some of the ticks: the number of
@@ -172,6 +178,7 @@ impl Recording {
             start_unix_seconds: config.start_time.unix_seconds,
             weather_seed: config.weather_seed,
             carries: config.carries.clone(),
+            mods: config.mods.iter().map(|it| it.text.clone()).collect(),
             ticks: Vec::new(),
             digests: Vec::new(),
             maker: Maker {
@@ -219,6 +226,14 @@ impl Recording {
             stables: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
+            mods: self
+                .mods
+                .iter()
+                .map(|text| {
+                    Mod::parse(text)
+                        .map_err(|error| format!("a mod of the recording does not read: {error}"))
+                })
+                .collect::<Result<_, _>>()?,
         })
     }
 
@@ -281,6 +296,10 @@ impl Recording {
             w.varint(peer.0);
             w.bool(text.is_some());
             w.string(text.as_deref().unwrap_or_default());
+        }
+        w.varint(self.mods.len() as u64);
+        for text in &self.mods {
+            w.string(text);
         }
         w.into_bytes()
     }
@@ -366,6 +385,12 @@ impl Recording {
                 begins.push((tick, peer, began.then_some(text)));
             }
         }
+        let mut mods = Vec::new();
+        if version >= u64::from(MODS_SINCE_VERSION) {
+            for _ in 0..r.count(1)? {
+                mods.push(r.string()?.to_owned());
+            }
+        }
         Ok(Self {
             tick_rate_hz,
             start_deg,
@@ -379,6 +404,7 @@ impl Recording {
             start_unix_seconds,
             weather_seed,
             carries,
+            mods,
             ticks,
             digests,
             maker,
@@ -448,6 +474,7 @@ mod tests {
         recording.aloft_m = Some(800.0);
         recording.deck_m = Some(7.2);
         recording.carries = vec![("bat".to_owned(), 1)];
+        recording.mods = vec!["mod a\ntitle A\nversion 1\nfor 1\n".to_owned()];
         let input = PlayerInput {
             sequence: 7,
             forward: 1.0,
@@ -483,6 +510,7 @@ mod tests {
         assert_eq!(config.aloft_m, Some(800.0));
         assert_eq!(config.deck_m, Some(7.2));
         assert_eq!(config.carries, vec![("bat".to_owned(), 1)]);
+        assert_eq!(config.mods[0].id, "a");
         assert!(config.lockstep);
     }
 
@@ -493,10 +521,11 @@ mod tests {
         old.marks = Vec::new();
         old.carries = Vec::new();
         old.begins = Vec::new();
+        old.mods = Vec::new();
         let mut bytes = old.encode();
         // Two empty strings and a count of none are what version 3 added,
-        // and one more count of none is what versions 4 and 5 each did.
-        bytes.truncate(bytes.len() - 5);
+        // and one more count of none is what each version from 4 to 6 did.
+        bytes.truncate(bytes.len() - 6);
         bytes[4] = 2;
         assert_eq!(Recording::decode(&bytes).unwrap(), old);
     }

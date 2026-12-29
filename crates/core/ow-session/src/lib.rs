@@ -18,6 +18,7 @@ mod handover;
 mod home;
 mod lobby;
 mod look;
+mod modded;
 mod moderators;
 mod opinion;
 mod play;
@@ -50,6 +51,7 @@ pub use lobby::{
     Welcome, clean_chat, clean_name,
 };
 pub use look::CarLook;
+pub use modded::{MODDED_FORMAT_VERSION, MODDED_MAGIC, ModShown, Modded, ModdedError};
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
     HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION,

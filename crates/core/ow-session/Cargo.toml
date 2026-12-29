@@ -19,6 +19,7 @@ ow-ecology.workspace = true
 ow-destruction.workspace = true
 ow-sound.workspace = true
 ow-scenario.workspace = true
+ow-mods.workspace = true
 
 [dev-dependencies]
 ow-geo.workspace = true

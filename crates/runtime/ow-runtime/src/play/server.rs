@@ -56,6 +56,7 @@ mod ladders;
 mod landmarks;
 mod lifts;
 mod medics;
+mod mods;
 mod noise;
 mod pet;
 mod phone;
@@ -129,6 +130,10 @@ pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lifts::LiftWatch;
 pub use medics::{MedicsWatch, TakeIll};
+pub use mods::{
+    CALLED as MOD_CALLED, MOD_FUNCTIONS, ModLookedOver, ModWatch, look_over as look_over_mod,
+    permission_for,
+};
 pub use noise::NoiseWatch;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
@@ -374,6 +379,8 @@ pub struct PlayConfig {
     pub sea_routes: Vec<crate::SeaRoute>,
     /// The coin telescopes of the world.
     pub telescopes: Vec<PlacedTelescope>,
+    /// The mods laid over it, in the order they were chosen.
+    pub mods: Vec<ow_mods::Mod>,
 }
 
 impl PlayConfig {
@@ -416,6 +423,7 @@ impl PlayConfig {
             stables: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
+            mods: Vec::new(),
         }
     }
 
@@ -1029,6 +1037,7 @@ pub struct PlayServer {
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
+    mods: mods::Mods,
     trains: trains::Trains,
     courts: volley::Courts,
     sports: sport::Sports,
@@ -1250,7 +1259,12 @@ impl PlayServer {
         let mut voice_rules = crate::VoiceRules::default();
         let mut strike_rules = ow_bodies::StrikeRules::default();
         let mut ragdoll_rules = ow_bodies::RagdollRules::default();
-        let mut rules = config.rules.clone();
+        let (mods, mut rules, mod_problems) =
+            mods::ready(std::mem::take(&mut config.mods), config.arcade);
+        config.mods = mods;
+        // Whoever runs the world has the last word, and a scenario is played
+        // by its own rules.
+        rules.overlay(&config.rules);
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
             .apply(&rules)
@@ -1334,7 +1348,9 @@ impl PlayServer {
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
-        let landmarks = landmarks::Landmarks::new(&config.landmarks);
+        let landmarks =
+            landmarks::Landmarks::new(&config.landmarks, mods::Mods::added(&config.mods));
+        let mods = mods::Mods::new(&config.mods, mod_problems, config.weather_seed);
         let trains = trains::Trains::new(train_rules, &config.landmarks);
         let sports = sport::Sports::new(
             tennis_rules,
@@ -1359,6 +1375,7 @@ impl PlayServer {
             craft_spawned: [false; 6],
             gear,
             town: Town::new(
+                mods::catalogue_with(&config_at_start.mods),
                 economy,
                 (work_rules, hire_rules, regard_rules),
                 (street_rules, run_rules),
@@ -1419,6 +1436,7 @@ impl PlayServer {
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
+            mods,
             trains,
             courts,
             sports,
@@ -1762,9 +1780,20 @@ impl PlayServer {
             // it is there. Nothing of it is lost for that.
             let room_kg = inventory.capacity_kg;
             inventory = Inventory::new(save.money_cents, f64::INFINITY);
-            for (item, count) in &save.belongings {
-                // A thing the catalogue no longer lists is left behind.
-                let _ = inventory.add(item, *count, &self.town.catalogue);
+            let belongings = save.belongings.iter();
+            let unknown = inventory.bring(
+                belongings.map(|(item, count)| (item.as_str(), *count)),
+                &self.town.catalogue,
+            );
+            if unknown > 0 {
+                context.ports.telemetry.log(
+                    Severity::Warning,
+                    "play",
+                    &format!(
+                        "{unknown} kinds of things carried are not known here, perhaps from a \
+                         mod that is not in use: they are kept and saved again"
+                    ),
+                );
             }
             inventory.capacity_kg = room_kg;
             homes = save.homes.clone();
@@ -2631,6 +2660,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_mod_place(peer, context) {
+            return;
+        }
         // At the window of an ice cream truck there are always others in line.
         if !in_a_car && !panel_open && self.use_ice_cream(peer, context) {
             return;
@@ -2906,6 +2938,7 @@ impl PlayServer {
                 .or_else(|| self.aid_prompt(player))
                 .or_else(|| self.breakdown_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
+                .or_else(|| self.mod_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
                 .or_else(|| self.town_prompt(player, hour))
@@ -3582,6 +3615,7 @@ impl ServerModule for PlayServer {
         self.step_eclipses(context);
         self.step_swell(dt, context.clock.simulated_seconds());
         self.step_script(context);
+        self.step_mods(context);
         self.step_power(context);
 
         // The ground around every player, and around where the car waits.

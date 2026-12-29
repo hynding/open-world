@@ -632,6 +632,7 @@ impl Town {
     }
 
     pub(super) fn new(
+        catalogue: Catalogue,
         economy: EconomyRules,
         (work, hire, regard): (WorkRules, HireRules, RegardRules),
         (street, running): (StreetRules, RunRules),
@@ -640,7 +641,7 @@ impl Town {
         strike: StrikeRules,
     ) -> Self {
         Self {
-            catalogue: Catalogue::built_in(),
+            catalogue,
             economy,
             work,
             hire,
@@ -2081,6 +2082,11 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.riding.is_some());
+        let used = self
+            .players
+            .get(&peer)
+            .and_then(|player| player.inventory.stacks().get(line))
+            .map(|stack| stack.item.clone());
         if let Some(said) = self.use_by_hand(peer, line, context) {
             if let Some(player) = self.players.get_mut(&peer) {
                 // Whoever is off on what they took out needs the bag no more.
@@ -2093,6 +2099,9 @@ impl PlayServer {
                         putting_down: false,
                     }
                 };
+            }
+            if let Some(item) = used {
+                self.tell_mod_of_item(peer, &item, context);
             }
             return;
         }
@@ -2155,7 +2164,11 @@ impl PlayServer {
                 | Effect::Petrol { .. }
                 | Effect::Tune(_),
             ) => {
-                format!("{name}: nothing to do with it here.")
+                if self.mods.answers_for(&id) {
+                    format!("{name}: used.")
+                } else {
+                    format!("{name}: nothing to do with it here.")
+                }
             }
             Err(_) => return,
         };
@@ -2164,6 +2177,7 @@ impl PlayServer {
             page,
             putting_down: false,
         };
+        self.tell_mod_of_item(peer, &id, context);
     }
 
     fn ask(&mut self, peer: PeerId, person: u64, line: usize, context: &mut ServerContext<'_>) {

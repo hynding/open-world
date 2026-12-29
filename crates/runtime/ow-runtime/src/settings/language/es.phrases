@@ -1445,3 +1445,7 @@ level with par = en el par
 After {} hole: {} = Tras {} hoyo: {}
 After {} holes: {} = Tras {} hoyos: {}
 That is enough strokes for one hole = Son bastantes golpes para un hoyo
+
+## Mods, whose own words stay as whoever wrote them
+Mods in this world: {} = Mods de este mundo: {}
+Press {} to {} = Pulsa {} para {}

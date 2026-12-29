@@ -90,6 +90,8 @@ pub enum MessageKind {
     ChallengeAsk,
     /// A [`crate::ChallengeNews`].
     ChallengeNews,
+    /// A [`crate::Modded`]: the mods of the server's world.
+    Modded,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -115,6 +117,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == ow_sound::NOISES_MAGIC => Some(MessageKind::Noises),
         magic if magic == crate::CHALLENGE_ASK_MAGIC => Some(MessageKind::ChallengeAsk),
         magic if magic == crate::CHALLENGE_NEWS_MAGIC => Some(MessageKind::ChallengeNews),
+        magic if magic == crate::MODDED_MAGIC => Some(MessageKind::Modded),
         _ => None,
     }
 }

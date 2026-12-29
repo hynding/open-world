@@ -14,14 +14,15 @@ use super::PlayServer;
 use super::breach::Moving;
 use super::damage::Damage;
 use crate::landmarks::Kept;
+use crate::mods::Added;
 use crate::pieces::pieces_mesh;
-use crate::play::MakeTiles;
+use crate::play::{GroundTiles, MakeTiles};
 use crate::{LandmarkModel, PlacedLandmark, ServerContext};
 use ow_assembly::{Holding, Piece, Solid};
 use ow_destruction::{
     Condition, Material, damage_from, energy_to_break_j, impact_energy_j, lengths,
 };
-use ow_geo::LocalFrame;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
 use ow_port_task::{TaskId, TaskOutput};
@@ -143,6 +144,9 @@ struct Standing {
     /// When somebody was last near it while it was broken, in seconds of
     /// play.
     minded_s: Option<f64>,
+    /// How far over the ground its foot belongs, in metres, while the ground
+    /// there is not known yet.
+    awaits_ground: Option<f64>,
 }
 
 impl Standing {
@@ -202,17 +206,31 @@ pub(super) struct Landmarks {
     /// The change of the damage that `lost` was last read from.
     read: Option<u64>,
     watch: LandmarkWatch,
+    /// Where those that mods added begin in the list.
+    added_from: usize,
+    /// The feet of those that have become known, by their numbers among the
+    /// added, in metres above the ellipsoid, until somebody asks.
+    feet: Vec<(u32, f64)>,
 }
 
 impl Landmarks {
-    pub(super) fn new(landmarks: &[PlacedLandmark]) -> Self {
+    /// The landmarks of the world, and after them those that mods `added`.
+    pub(super) fn new(landmarks: &[PlacedLandmark], added: Vec<Added>) -> Self {
+        let own = landmarks.iter().map(|it| (it.clone(), None));
+        let added = added.into_iter().map(|it| (it.placed, Some(it.raised_m)));
+        let (all, raised): (Vec<PlacedLandmark>, Vec<Option<f64>>) = own.chain(added).unzip();
+        let kept = Kept::of(&all);
         Self {
-            standing: landmarks
-                .iter()
-                .zip(Kept::of(landmarks))
-                .map(|(placed, kept)| Standing {
-                    placed: placed.clone(),
+            added_from: landmarks.len(),
+            feet: Vec::new(),
+            standing: all
+                .into_iter()
+                .zip(raised)
+                .zip(kept)
+                .map(|((placed, awaits_ground), kept)| Standing {
+                    awaits_ground,
                     foot: placed.foot.to_ecef(),
+                    placed,
                     kept,
                     lost: BTreeSet::new(),
                     groups: Vec::new(),
@@ -225,6 +243,38 @@ impl Landmarks {
             against: BTreeSet::new(),
             read: None,
             watch: LandmarkWatch::default(),
+        }
+    }
+
+    /// The feet of those that mods added which have become known since this
+    /// was last asked, by their numbers among them, in metres above the
+    /// ellipsoid.
+    pub(super) fn take_feet(&mut self) -> Vec<(u32, f64)> {
+        std::mem::take(&mut self.feet)
+    }
+
+    /// Finds the ground under those near `players` that wait for it.
+    fn settle(&mut self, players: &[Geodetic], ground: &GroundTiles) {
+        let from = self.added_from;
+        for (number, standing) in self.standing.iter_mut().skip(from).enumerate() {
+            let Some(raised_m) = standing.awaits_ground else {
+                continue;
+            };
+            let foot = standing.placed.foot;
+            let (latitude, longitude) = (foot.latitude_rad, foot.longitude_rad);
+            let is_near = players.iter().any(|at| {
+                let level = Geodetic::new(latitude, longitude, at.height_m);
+                level.to_ecef().distance(at.to_ecef()) < SOLID_WITHIN_M
+            });
+            if !is_near || !ground.is_ready_at(latitude, longitude) {
+                continue;
+            }
+            if let Some(ground_m) = ground.surface_m(latitude, longitude, f64::MAX / 4.0) {
+                standing.awaits_ground = None;
+                standing.placed.foot.height_m = ground_m + raised_m;
+                standing.foot = standing.placed.foot.to_ecef();
+                self.feet.push((number as u32, ground_m + raised_m));
+            }
         }
     }
 
@@ -384,7 +434,12 @@ impl PlayServer {
         let beside = how == MakeTiles::AsTheyCome && !context.ports.task.capabilities().runs_inline;
         let mends_s = self.damage.rules.landmark_mends_s;
         let mut to_mend = Vec::new();
+        let players: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
+        self.landmarks.settle(&players, &self.ground);
         for (index, standing) in self.landmarks.standing.iter_mut().enumerate() {
+            if standing.awaits_ground.is_some() {
+                continue;
+            }
             let nearest_m = self
                 .players
                 .values()

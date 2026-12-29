@@ -306,3 +306,5 @@ core crate, and any exception to the engineering standards.
 | [0472](0472-an-atlas-of-the-world.md) | The names and borders of the whole world are one file |
 | [0473](0473-three-kinds-of-map.md) | The ground is drawn as a satellite picture, a street map or a terrain map |
 | [0474](0474-stepping-into-the-world.md) | Whoever looks at the world can step into it and out again |
+| [0480](0480-mods-are-text-laid-over-the-world.md) | A mod is one text file of rules, items, models, places and a script that the server lays over the world |
+| [0481](0481-what-a-mod-may-do.md) | A mod does what it says it may, within fixed limits, and players' machines get only models in words |

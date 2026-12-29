@@ -39,12 +39,13 @@ pub use server::{
     CabStop, ChargingWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch,
     DigWatch, EquipmentWatch, FishingWatch, Flood, GasWatch, GetIntoTrouble, GolfWatch,
     HOST_FUNCTIONS, HaulWatch, HauloutWatch, HorseWatch, HouseWatch, HydrantWatch, Ignite,
-    KerbWatch, LandmarkWatch, LapWatch, LawWatch, LeakGas, LiftWatch, MedicsWatch, NoiseWatch,
-    PetWatch, PlacedCourt, PlacedTelescope, PlayConfig, PlayServer, PowerWatch, QuakeWatch,
-    RefreshWatch, RescueWatch, RiderWatch, RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip,
-    SnakeWatch, SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll,
-    TelescopeWatch, ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave,
-    VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch, WorksWatch,
+    KerbWatch, LandmarkWatch, LapWatch, LawWatch, LeakGas, LiftWatch, MOD_CALLED, MOD_FUNCTIONS,
+    MedicsWatch, ModLookedOver, ModWatch, NoiseWatch, PetWatch, PlacedCourt, PlacedTelescope,
+    PlayConfig, PlayServer, PowerWatch, QuakeWatch, RefreshWatch, RescueWatch, RiderWatch,
+    RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch, SportWatch, Stable,
+    StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch, ThicketWatch,
+    TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch, VoyageWatch,
+    WheelWatch, WildlifeWatch, WindowCleanerWatch, WorksWatch, look_over_mod, permission_for,
 };
 pub(crate) use server::{CAR_COLOR, STREET_COLORS};
 pub use sound::{Hearing, Volumes, WorldSound};

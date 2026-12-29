@@ -95,6 +95,7 @@ mod lift;
 mod mail;
 mod market;
 mod medics;
+mod mods;
 mod off_road;
 mod onlookers;
 mod paddleboard;
@@ -232,6 +233,7 @@ pub use lift::{LiftReport, check_lift};
 pub use mail::{MailReport, check_mail};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
+pub use mods::{ModsReport, check_mods};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use onlookers::{OnlookersReport, check_onlookers};
 pub use paddleboard::{PaddleboardReport, check_paddleboard};
@@ -1622,6 +1624,8 @@ struct Shared {
     damage: DamageBook,
     /// Every noise the server has told of, in order.
     noises: Vec<Noise>,
+    /// What the server has said of its mods.
+    mods: crate::ModsHere,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -1652,6 +1656,9 @@ impl ClientModule for Scripted {
         shared.noises.extend(context.noises);
         let news = context.challenge_news.iter().cloned();
         shared.challenge_news.extend(news);
+        if shared.mods != context.session.mods {
+            shared.mods = context.session.mods.clone();
+        }
         let followed = context
             .status
             .and_then(|status| status.follow)

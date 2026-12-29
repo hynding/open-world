@@ -1440,3 +1440,7 @@ level with par = مساو للمعدل
 After {} hole: {} = بعد {} حفرة: {}
 After {} holes: {} = بعد {} حفر: {}
 That is enough strokes for one hole = هذا يكفي من الضربات لحفرة واحدة
+
+## Mods, whose own words stay as whoever wrote them
+Mods in this world: {} = التعديلات في هذا العالم: {}
+Press {} to {} = اضغط {} من أجل {}
