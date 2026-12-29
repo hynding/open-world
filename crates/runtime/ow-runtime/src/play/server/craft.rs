@@ -8,21 +8,22 @@
 
 use super::decks::{beside_the_helm, bumps_up_to_m, craft_body, is_solid};
 use super::open_ground::Room;
+use super::parts::{Shed, Wear, in_words, show_parts};
 use super::scooters::OnHire;
 use super::surf::thick_m;
 use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
-    Wheels, bike_controls, boat_controls, canopy_controls, dinghy_controls, freefall_controls,
-    freefall_pitch_rad, helicopter_controls, jetpack_controls, pace_of, plane_controls, reins,
-    run_dry, stand_on_jets, sub_controls, wingsuit_controls,
+    PADDLED_SHARE, Wheels, bike_controls, boat_controls, canopy_controls, dinghy_controls,
+    freefall_controls, freefall_pitch_rad, helicopter_controls, jetpack_controls, pace_of,
+    plane_controls, reins, run_dry, stand_on_jets, sub_controls, wingsuit_controls,
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Blocked, Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
 use ow_entity::Entity;
 use ow_flight::{
     Canopy, CanopyRules, FlightControls, FloatRules, Flyer, Freefall, FreefallRules, Helicopter,
-    HelicopterControls, HelicopterRules, Jetpack, JetpackRules, PlaneRules, WingsuitRules,
+    HelicopterControls, HelicopterRules, Jetpack, JetpackRules, PlaneRules, Wing, WingsuitRules,
     air_density_kg_m3, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
@@ -36,10 +37,10 @@ use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideKind, StandIn};
 use ow_terrain::Ground;
 use ow_vehicles::{
-    BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
-    DinghyControls, DinghyRules, DockRules, FuelRules, HorseRules, JetSki, JetSkiRules, Leap, Pace,
-    Paddleboard, PaddleboardRules, ScooterRules, SkateboardRules, Sub, SubControls, SubRules,
-    Windsurfer, WindsurferRules,
+    BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Build, Dinghy,
+    DinghyControls, DinghyRules, DockRules, FuelRules, Handling, HorseRules, JetSki, JetSkiRules,
+    Leap, Pace, Paddleboard, PaddleboardRules, PartRules, Parts, ScooterRules, SkateboardRules,
+    Sub, SubControls, SubRules, Windsurfer, WindsurferRules, helicopter_part, plane_part,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -361,6 +362,10 @@ pub(crate) struct GearRules {
     pub(crate) skateboard: SkateboardRules,
     pub(crate) horse: HorseRules,
     pub(crate) sub: SubRules,
+    pub(crate) parts: PartRules,
+    /// What a vehicle that has lost parts can still do of what the rules say, where that is
+    /// not in the rules themselves.
+    pub(crate) left: Handling,
 }
 
 impl GearRules {
@@ -388,6 +393,8 @@ impl GearRules {
                 skateboard: SkateboardRules::default(),
                 horse: HorseRules::default(),
                 sub: SubRules::arcade(),
+                parts: PartRules::default(),
+                left: Handling::default(),
             }
         } else {
             Self {
@@ -411,6 +418,8 @@ impl GearRules {
                 skateboard: SkateboardRules::default(),
                 horse: HorseRules::default(),
                 sub: SubRules::realistic(),
+                parts: PartRules::default(),
+                left: Handling::default(),
             }
         }
     }
@@ -421,6 +430,68 @@ impl GearRules {
             self.floats.under(&self.plane)
         } else {
             self.plane
+        }
+    }
+
+    /// The rules of a vehicle whose parts are like this.
+    #[must_use]
+    pub(crate) fn worn(&self, build: Build, parts: Parts) -> Self {
+        let mut worn = *self;
+        if parts == Parts::WHOLE {
+            return worn;
+        }
+        let left = parts.handling(build);
+        worn.left = left;
+        match build {
+            // Each wheel of a car is reckoned with by itself.
+            Build::Car => {}
+            Build::Motorcycle => {
+                let bike = &mut worn.bike;
+                bike.power_w *= left.power;
+                bike.drive_n *= left.power;
+                bike.braking_m_s2 *= left.grip;
+                bike.max_lean_rad = (bike.max_lean_rad.clamp(0.0, 1.4).tan() * left.grip).atan();
+                bike.rolling_drag += left.scrapes;
+            }
+            Build::Boat => {
+                // Without its motor it is paddled.
+                worn.boat.thrust_n *= left.power.max(PADDLED_SHARE.into());
+                worn.boat.turn_rate_rad_s *= left.steering;
+                worn.boat.hull_drag_n_s2_per_m2 *= left.drag;
+            }
+            Build::Aeroplane | Build::Seaplane => {
+                let plane = &mut worn.plane;
+                plane.wing_area_m2 *= left.lift;
+                plane.thrust_n *= left.power;
+                plane.power_w *= left.power;
+                plane.pitch_rate_rad_s *= left.steering;
+                plane.drag_at_zero_lift *= left.drag;
+            }
+            Build::Helicopter => {
+                let helicopter = &mut worn.helicopter;
+                helicopter.power_w *= left.power;
+                // It spins faster than its pedals ever turned it.
+                helicopter.turn_rate_rad_s *= left.steering.max(left.rolls * SPINS_TIMES);
+            }
+        }
+        worn
+    }
+
+    /// What is left of a wing and of its pilot's hold on it when the aeroplane has lost
+    /// parts: it slides, falls to one side and scrapes along the ground.
+    pub(crate) fn wear_wing(&self, wing: &mut Wing, controls: &mut FlightControls, grounded: bool) {
+        wing.side_force *= self.left.tracks;
+        wing.rolling_drag += self.left.scrapes;
+        if !grounded {
+            controls.roll = (controls.roll + self.left.rolls).clamp(-1.0, 1.0);
+        }
+    }
+
+    /// The same for a helicopter: without its tail rotor it turns round and round in the air.
+    pub(crate) fn wear_rotors(&self, controls: &mut HelicopterControls, grounded: bool) {
+        if !grounded {
+            let keeps = 1.0 - self.left.rolls;
+            controls.turn = (controls.turn * keeps + self.left.rolls).clamp(-1.0, 1.0);
         }
     }
 
@@ -440,6 +511,7 @@ impl GearRules {
         self.paddleboard.apply(rules)?;
         self.windsurfer.apply(rules)?;
         self.sub.apply(rules)?;
+        self.parts.apply(rules)?;
         self.bicycle.apply(rules)?;
         self.scooter.apply(rules)?;
         self.dock.apply(rules)?;
@@ -470,12 +542,16 @@ impl GearRules {
             self.dock.rule_set(),
             self.skateboard.rule_set(),
             self.sub.rule_set(),
+            self.parts.rule_set(),
         ] {
             rules.overlay(&part);
         }
         rules
     }
 }
+
+/// How many times as fast as its pedals turn it a helicopter spins without its tail rotor.
+const SPINS_TIMES: f64 = 2.4;
 
 /// How a player is off the ground without a vehicle.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -769,6 +845,65 @@ impl Craft {
     }
 }
 
+/// How hard a landing at the fastest that does no harm strains what an aircraft stands on, as
+/// a share of a car's strength. Twice as fast strains it four times as hard.
+const LANDING_SHARE: f64 = 0.075;
+/// The share of its speed that an aeroplane loses at once when it comes down on what it
+/// cannot roll on.
+const DIGS_IN: f64 = 0.6;
+/// An aeroplane that goes faster than this tears a wing off on what the wing meets, in metres
+/// per second. Slower it only touches.
+const TIP_FROM_M_S: f64 = 7.0;
+/// How far such a blow swings the nose round, in radians, and the share of its speed it takes.
+const TIP_SWINGS_RAD: f64 = 0.3;
+const TIP_SLOWS: f64 = 0.15;
+/// Where the outer piece of a wing is, as a share of the half span, how high over the balance
+/// point it is, in metres, and half its size, in metres.
+const TIP_OUT_SHARE: f64 = 0.8;
+const TIP_UP_M: f64 = 1.05;
+const TIP_HALF_M: Vec3 = Vec3::new(1.0, 0.08, 0.5);
+
+/// A level way in the axes of something that heads so: X to its right and -Z ahead.
+fn in_own_axes(heading_rad: f64, way: DVec3) -> Vec3 {
+    let ahead = heading_vector(heading_rad);
+    let right = DVec3::new(-ahead.z, 0.0, ahead.x);
+    DVec3::new(way.dot(right), way.y, -way.dot(ahead)).as_vec3()
+}
+
+/// The blow of a landing at `sink_m_s` metres per second downward on what an aircraft
+/// stands on.
+fn landed(sink_m_s: f64, safe_m_s: f64) -> (Vec3, f64) {
+    let share = (sink_m_s / safe_m_s.max(0.1)).powi(2) * LANDING_SHARE;
+    // A gentle one strains nothing.
+    let felt = if sink_m_s > safe_m_s * 0.5 {
+        share
+    } else {
+        0.0
+    };
+    (-Vec3::Y, felt)
+}
+
+/// Whether the outer piece of a wing, the right one for a `side` of 1 and the left one for
+/// -1, meets something solid as the aeroplane moves by `motion`.
+fn tip_strikes(
+    around: &Around<'_>,
+    plane: &PlaneRules,
+    flyer: &Flyer,
+    from: DVec3,
+    side: f64,
+    motion: DVec3,
+) -> bool {
+    let (_, top, right) = flyer.axes();
+    let tip = from + right * (side * plane.span_m * 0.5 * TIP_OUT_SHARE) + top * TIP_UP_M;
+    let shape = Shape::Cuboid {
+        half_extents_m: TIP_HALF_M,
+    };
+    let rotation = Hull::rotation(&around.frame, flyer.heading_rad);
+    around
+        .sweep_shape(&shape, tip, rotation, motion)
+        .is_some_and(|(met, _)| motion.dot(met.normal.as_dvec3()) < 0.0)
+}
+
 /// The figure of a helicopter whose rotor turns, or stands still.
 fn running(turns: bool) -> StandIn {
     if turns {
@@ -811,9 +946,30 @@ pub(super) struct CraftUnit {
     pub(super) ground: Ground,
     /// What others stand on and come up against, if it is a boat with a deck.
     pub(super) solid: Option<BodyId>,
+    /// How whole it is.
+    pub(super) wear: Wear,
 }
 
 impl CraftUnit {
+    /// Whether it is an aircraft that will not fly again until it is mended.
+    pub(super) fn is_wrecked(&self) -> bool {
+        matches!(
+            self.craft,
+            Craft::Plane { wrecked: true, .. } | Craft::Helicopter { wrecked: true, .. }
+        )
+    }
+
+    /// Puts it back as it was made.
+    pub(super) fn mend(&mut self) {
+        self.wear.health = 1.0;
+        if let Some(fixings) = &mut self.wear.fixings {
+            fixings.mend();
+        }
+        if let Craft::Plane { wrecked, .. } | Craft::Helicopter { wrecked, .. } = &mut self.craft {
+            *wrecked = false;
+        }
+    }
+
     /// How much its tank holds, in litres. Nothing for what burns no petrol.
     pub(super) fn tank_l(&self, rules: &FuelRules) -> Option<f64> {
         let holds_l = match self.craft {
@@ -875,6 +1031,23 @@ pub(crate) fn frame_under(place: Geodetic) -> LocalFrame {
 fn place_of(frame: &LocalFrame, position: DVec3) -> Geodetic {
     let moved = Geodetic::from_ecef(frame.to_world(position));
     Geodetic::new(moved.latitude_rad, moved.longitude_rad, position.y)
+}
+
+/// Below this speed an aeroplane that nobody flies stands, in metres per second.
+const STANDS_BELOW_M_S: f64 = 0.5;
+/// How far an aeroplane without its nose wheel stands on its nose, in radians.
+const ON_ITS_NOSE_RAD: f64 = 0.17;
+/// How far one without the wheel under a wing leans that way, in radians.
+const ON_ITS_WING_RAD: f64 = 0.14;
+
+/// How far an aeroplane that stands on what is left of its wheels is pitched and banked, in
+/// radians.
+fn stands_on(parts: Parts) -> (f64, f64) {
+    let gone = |part: usize| f64::from(u8::from(parts.is_off(part)));
+    (
+        -ON_ITS_NOSE_RAD * gone(plane_part::NOSE_GEAR),
+        ON_ITS_WING_RAD * (gone(plane_part::RIGHT_GEAR) - gone(plane_part::LEFT_GEAR)),
+    )
 }
 
 /// The rotation of something heading, pitched and banked as given, in the
@@ -1031,6 +1204,28 @@ impl PlayServer {
                 }
                 Craft::Scooter(_) | Craft::DockCycle(_) if unit.is_dry(&self.garage.fuel) => {
                     "You cannot pay for more, and it has stopped. Press E to get off".to_owned()
+                }
+                _ if slow && let Some(price) = self.craft_mending_cents(unit) => {
+                    let cannot = if player.inventory.money_cents < price {
+                        " (you cannot pay)"
+                    } else {
+                        ""
+                    };
+                    let state = unit
+                        .wear
+                        .worn()
+                        .and_then(|(build, parts)| in_words(build, parts))
+                        .unwrap_or_else(|| "It is damaged".to_owned());
+                    let fill = if self.can_fill_craft_up(unit) {
+                        ", 3 to fill it up"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{state}. Press 2 to mend it for {}{cannot}{fill}, E to {}",
+                        ow_inventory::money_text(price),
+                        unit.craft.left_by()
+                    )
                 }
                 _ if slow && self.can_fill_craft_up(unit) => {
                     let price = self.craft_filling_cents(unit);
@@ -1514,6 +1709,7 @@ impl PlayServer {
             })
             .flatten();
         self.crafts.push(CraftUnit {
+            wear: Wear::new(&craft, net_id.0, 1.0, Parts::WHOLE),
             craft,
             entity,
             net_id,
@@ -1524,6 +1720,19 @@ impl PlayServer {
             solid,
         });
         self.crafts.len() - 1
+    }
+
+    /// Gives a vehicle the strength and the parts that were kept of it.
+    pub(super) fn wear_craft(
+        &mut self,
+        index: usize,
+        (health, parts): (f32, Parts),
+        context: &mut ServerContext<'_>,
+    ) {
+        if let Some(unit) = self.crafts.get_mut(index) {
+            unit.wear = Wear::new(&unit.craft, unit.net_id.0, health.into(), parts);
+            show_parts(context.world, unit.entity, unit.wear.parts());
+        }
     }
 
     /// True when a saved game brought something of this kind, or will.
@@ -1943,8 +2152,10 @@ impl PlayServer {
     ) {
         let seconds = context.clock.simulated_seconds();
         let physics = &*context.ports.physics;
-        let gear = self.gear;
+        let made = self.gear;
         let weather = self.weather;
+        let breaking = self.damage.rules;
+        let mut shed: Vec<Shed> = Vec::new();
         let mut thrown: Vec<(PeerId, usize, f64)> = Vec::new();
         let mut told: Vec<String> = Vec::new();
         // Loose things a motorcycle or bicycle ran into, and the push
@@ -1955,6 +2166,16 @@ impl PlayServer {
         let mut decks: Vec<(BodyId, Transform)> = Vec::new();
         for (index, unit) in self.crafts.iter_mut().enumerate() {
             let frame = frame_under(unit.place);
+            let gear = match unit.wear.worn() {
+                Some((build, parts)) => made.worn(build, parts),
+                None => made,
+            };
+            let went = unit.craft.velocity();
+            // The blows it takes in this tick: what lies so in its own axes, and the share
+            // of a car's strength that would cost. And the parts that come off.
+            let mut blows: Vec<(Vec3, f64)> = Vec::new();
+            let mut off: Vec<usize> = Vec::new();
+            let crash = |lost_m_s: f64| ow_destruction::crash(lost_m_s, dt, &breaking).0;
             let around = Around {
                 frame,
                 ground: &self.ground,
@@ -2049,6 +2270,7 @@ impl PlayServer {
                             controls.brake = 1.0;
                         }
                     }
+                    gear.wear_wing(&mut wing, &mut controls, *on_ground);
                     power_w = *throttle * wing.power_w;
                     let banked = flyer.bank_rad.abs();
                     let was_flying = !*on_ground;
@@ -2070,6 +2292,7 @@ impl PlayServer {
                     if let Some(met) = against_walls(&around, feet, flyer.position - from) {
                         flyer.position = from + met.moved;
                         let speed = flyer.velocity.length();
+                        blows.push((in_own_axes(flyer.heading_rad, flyer.velocity), crash(speed)));
                         if speed > PLANE_BUMP_M_S && !*wrecked {
                             *wrecked = true;
                             told.push(format!("an aeroplane hit a wall at {speed:.0} m/s"));
@@ -2079,6 +2302,9 @@ impl PlayServer {
                         }
                         flyer.velocity = DVec3::new(0.0, flyer.velocity.y.min(0.0), 0.0);
                     } else if report.on_ground && !*wrecked {
+                        if let Some(sink) = report.touchdown_m_s {
+                            blows.push(landed(sink, plane.safe_touchdown_m_s));
+                        }
                         let hard = report
                             .touchdown_m_s
                             .is_some_and(|sink| sink > plane.safe_touchdown_m_s);
@@ -2090,15 +2316,46 @@ impl PlayServer {
                         if hard || ditched || bad_ground {
                             *wrecked = true;
                             let speed = flyer.velocity.length();
+                            // It digs in with its nose.
+                            blows.push((-Vec3::Z, crash(speed * DIGS_IN)));
                             flyer.velocity = DVec3::ZERO;
                             if let Some(peer) = unit.rider {
                                 thrown.push((peer, index, if ditched { 0.0 } else { speed }));
                             }
                         }
                     }
+                    if unit.rider.is_some() && flyer.velocity.length() > TIP_FROM_M_S {
+                        let motion = flyer.position - from;
+                        for (part, side) in
+                            [(plane_part::LEFT_WING, -1.0), (plane_part::RIGHT_WING, 1.0)]
+                        {
+                            let is_on = !unit.wear.parts().is_off(part);
+                            if is_on && tip_strikes(&around, &plane, flyer, from, side, motion) {
+                                unit.wear.torn(part, &gear.parts, &mut off);
+                                // It is swung round and held back by that wing.
+                                flyer.heading_rad += side * TIP_SWINGS_RAD;
+                                flyer.velocity *= 1.0 - TIP_SLOWS;
+                                told.push("an aeroplane struck something with a wing".to_owned());
+                            }
+                        }
+                    }
+                    let is_left = unit.rider.is_none()
+                        && *on_ground
+                        && !*floats
+                        && flyer.velocity.length() < STANDS_BELOW_M_S;
+                    let (dips, leans) = if is_left {
+                        stands_on(unit.wear.parts())
+                    } else {
+                        (0.0, 0.0)
+                    };
                     (
                         flyer.position,
-                        attitude(&frame, flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad),
+                        attitude(
+                            &frame,
+                            flyer.heading_rad,
+                            flyer.pitch_rad + dips,
+                            flyer.bank_rad + leans,
+                        ),
                     )
                 }
                 Craft::Helicopter {
@@ -2131,7 +2388,7 @@ impl PlayServer {
                             height - water.unwrap_or(ground)
                         }),
                     );
-                    let controls = match input {
+                    let mut controls = match input {
                         // One that has come down with nothing in its tank
                         // stays down.
                         Some(input) if !*wrecked && !(dry && *on_ground) => {
@@ -2140,6 +2397,7 @@ impl PlayServer {
                         // Nobody at the controls: the engine stops.
                         _ => HelicopterControls::default(),
                     };
+                    gear.wear_rotors(&mut controls, *on_ground);
                     let was_flying = !*on_ground;
                     let turning = machine.rotor_share > ROTOR_TURNS_SHARE;
                     let report = machine.step(
@@ -2161,6 +2419,8 @@ impl PlayServer {
                     let heading_rad = machine.flyer.heading_rad;
                     let mut broken = None;
                     if let Some(met) = against_walls(&around, feet, motion) {
+                        let towards = in_own_axes(heading_rad, machine.flyer.velocity);
+                        blows.push((towards, crash(speed)));
                         machine.flyer.position = from + met.moved;
                         machine.flyer.velocity =
                             DVec3::new(0.0, machine.flyer.velocity.y.min(0.0), 0.0);
@@ -2174,10 +2434,15 @@ impl PlayServer {
                     {
                         machine.flyer.position = from;
                         machine.flyer.velocity = DVec3::ZERO;
+                        unit.wear
+                            .torn(helicopter_part::ROTOR, &gear.parts, &mut off);
                         broken = Some((
                             "put its rotor into something".to_owned(),
                             speed.max(ROTOR_STRUCK_M_S),
                         ));
+                    }
+                    if let Some(sink) = report.touchdown_m_s.filter(|_| !*wrecked) {
+                        blows.push(landed(sink, rules.safe_touchdown_m_s));
                     }
                     if report.on_ground && broken.is_none() {
                         let level = around
@@ -2366,7 +2631,7 @@ impl PlayServer {
                             let hull = Hull {
                                 length_m: rules.length_m,
                                 width_m: rules.width_m,
-                                height_m: bumps_up_to_m(&gear),
+                                height_m: bumps_up_to_m(&made),
                             };
                             (boat, 0.0, hull, rules.draught_m)
                         }
@@ -2390,6 +2655,10 @@ impl PlayServer {
                         let into_m_s = -boat.velocity().dot(met.normal);
                         boat.stop_against(met.normal);
                         if into_m_s > HULL_BUMP_M_S {
+                            blows.push((
+                                in_own_axes(boat.heading_rad, -met.normal),
+                                crash(into_m_s),
+                            ));
                             told.push(format!("a boat ran into something at {into_m_s:.0} m/s"));
                             if let Some(peer) = unit.rider {
                                 thrown.push((peer, usize::MAX, into_m_s));
@@ -2541,6 +2810,7 @@ impl PlayServer {
                         // Into a wall: the bike stops and the rider feels it. A horse
                         // stops of itself.
                         let hit = bike.speed_m_s;
+                        blows.push((-Vec3::Z, crash(hit)));
                         bike.speed_m_s = 0.0;
                         motion =
                             motion.normalize_or(DVec3::ZERO) * (blocked.distance_m - 0.05).max(0.0);
@@ -2571,6 +2841,20 @@ impl PlayServer {
                     )
                 }
             };
+            for (towards, share) in blows {
+                unit.wear.crashed(towards, share, &gear.parts, &mut off);
+            }
+            if let Some(fixings) = &mut unit.wear.fixings {
+                off.extend(fixings.dragged(went.length() * dt, &gear.parts));
+            }
+            show_parts(context.world, unit.entity, unit.wear.parts());
+            if !off.is_empty() {
+                shed.push(Shed {
+                    entity: unit.entity,
+                    parts: off,
+                    velocity: frame.direction_to_world(went).as_vec3(),
+                });
+            }
             unit.place = place_of(&frame, position);
             if unit.rider.is_some() {
                 unit.burn(power_w, dt, &self.garage.fuel);
@@ -2585,6 +2869,7 @@ impl PlayServer {
             let _ = context.ports.physics.set_body_transform(solid, transform);
         }
         self.solidify_crafts(context);
+        self.throw_parts(shed, context);
 
         for line in told {
             context.ports.telemetry.log(Severity::Info, "play", &line);

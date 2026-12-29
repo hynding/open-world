@@ -2,10 +2,12 @@
 //! with its fins and small rotor, a mast and two skids, and the main rotor,
 //! which is drawn apart because it turns.
 
+use crate::apart::Marks;
 use crate::car_mesh::{push_face, push_post};
 use crate::primitives::{push_box, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
+use ow_vehicles::helicopter_part;
 
 const GLASS: [f32; 4] = [0.06, 0.09, 0.12, 1.0];
 const METAL: [f32; 4] = [0.3, 0.31, 0.33, 1.0];
@@ -78,8 +80,14 @@ fn corners(ring: &Ring, size: Vec3, floor: f32) -> [Vec3; 8] {
 }
 
 /// Adds a helicopter without its main rotor. `size` is the rotor's width, the
-/// height from the skids to the rotor and the length, in metres.
-pub(crate) fn push_helicopter(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+/// height from the skids to the rotor and the length, in metres. Its parts are marked.
+pub(crate) fn push_helicopter(
+    mesh: &mut MeshData,
+    size: Vec3,
+    floor: f32,
+    color: [f32; 4],
+    marks: &mut Marks,
+) {
     let (h, l) = (size.y, size.z);
     let rings = RINGS.map(|ring| corners(&ring, size, floor));
     for (piece, pair) in rings.windows(2).enumerate() {
@@ -144,6 +152,7 @@ pub(crate) fn push_helicopter(mesh: &mut MeshData, size: Vec3, floor: f32, color
 
     // The fins, and the small rotor on the left of the tail.
     let tail = l * 0.7;
+    let from = mesh.positions.len();
     push_box(
         mesh,
         Vec3::new(0.0, up(0.62), tail),
@@ -156,6 +165,8 @@ pub(crate) fn push_helicopter(mesh: &mut MeshData, size: Vec3, floor: f32, color
         Vec3::new(l * 0.13, 0.05, l * 0.045),
         color,
     );
+    marks.mark(helicopter_part::FINS, from, mesh);
+    let from = mesh.positions.len();
     push_box(
         mesh,
         Vec3::new(-0.13, up(0.6), tail),
@@ -168,11 +179,13 @@ pub(crate) fn push_helicopter(mesh: &mut MeshData, size: Vec3, floor: f32, color
         Vec3::new(0.03, l * 0.14, 0.12),
         BLADE,
     );
+    marks.mark(helicopter_part::TAIL_ROTOR, from, mesh);
 
     // Two skids, turned up in front, on four legs.
     let skid_top = floor + 0.07;
     for side in [-1.0_f32, 1.0] {
         let x = side * half * 1.25;
+        let from = mesh.positions.len();
         push_box(
             mesh,
             Vec3::new(x, floor + 0.035, -l * 0.02),
@@ -193,6 +206,8 @@ pub(crate) fn push_helicopter(mesh: &mut MeshData, size: Vec3, floor: f32, color
                 METAL,
             );
         }
+        let skid = helicopter_part::LEFT_SKID + usize::from(side > 0.0);
+        marks.mark(skid, from, mesh);
     }
 }
 

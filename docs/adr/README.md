@@ -283,24 +283,26 @@ core crate, and any exception to the engineering standards.
 | [0326](0326-birds-rest-on-posts-by-the-water.md) | Gulls rest on street lights near the sea, and cormorants, pelicans and herons on the piles of docks |
 | [0327](0327-cabs-come-and-drive.md) | A called cab comes along the roads and drives the player there |
 | [0328](0328-drivers-go-round-a-car-someone-has-got-into.md) | Drivers keep going round a car that somebody has just got into |
+| [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
+| [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
+| [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
+| [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |
 | [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
 | [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |
-| [0460](0460-gamepad-buttons-and-sticks.md) | A player chooses what each gamepad button and stick does, and a touch screen can be left-handed |
-| [0461](0461-a-world-of-ones-own-goes-slower.md) | A world of a player's own can go at half to all of the usual speed; what times a person uses real seconds |
-| [0462](0462-easy-colours-and-calm-lights.md) | Colours that nobody confuses, and lights that do not flash |
-| [0463](0463-languages-read-from-the-right.md) | In a language read from the right the screen is a mirror of the usual; Arabic is the first |
 | [0420](0420-houses-have-an-upstairs.md) | Open houses have a room on every storey, stairs, real windows and enough lamps |
 | [0421](0421-windows-of-houses-and-offices-break.md) | Shots and blasts break the windows of houses and offices |
 | [0422](0422-houses-on-steep-ground-open.md) | Houses on steep ground open, with more steps and less deep rooms |
 | [0430](0430-lengths-doors-and-ways-are-worked-out-once.md) | Lengths, front doors, bus stops and the ways of boats are worked out once, and cheaply in a browser |
 | [0431](0431-errands-for-copies-of-the-program.md) | Work that is bytes in and bytes out can be run by another copy of the program |
-| [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
-| [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
-| [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
-| [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |
+| [0440](0440-vehicles-come-apart.md) | Vehicles are made of parts that hang loose, come off, lie in the world and are missed until they are paid for |
+| [0441](0441-parts-are-cut-from-the-mesh-of-the-whole.md) | Lost and loose parts are cut from the mesh of the whole vehicle |
 | [0450](0450-challenges-laid-out-in-the-game.md) | A player lays a challenge out by going where it leads, and shares it once they have finished it |
 | [0451](0451-a-players-own-challenge-on-the-server.md) | A player begins a challenge alone on the server, which takes only timed courses and keeps a board of shared ones |
 | [0452](0452-files-to-and-from-players.md) | Files that players pass on go through a port of their own |
+| [0460](0460-gamepad-buttons-and-sticks.md) | A player chooses what each gamepad button and stick does, and a touch screen can be left-handed |
+| [0461](0461-a-world-of-ones-own-goes-slower.md) | A world of a player's own can go at half to all of the usual speed; what times a person uses real seconds |
+| [0462](0462-easy-colours-and-calm-lights.md) | Colours that nobody confuses, and lights that do not flash |
+| [0463](0463-languages-read-from-the-right.md) | In a language read from the right the screen is a mirror of the usual; Arabic is the first |
 | [0470](0470-the-globe-is-held-by-the-pointer.md) | The pointer holds the ground it is put on |
 | [0471](0471-flights-rise-and-come-down.md) | A flight to a place rises, crosses and comes down as one move |
 | [0472](0472-an-atlas-of-the-world.md) | The names and borders of the whole world are one file |

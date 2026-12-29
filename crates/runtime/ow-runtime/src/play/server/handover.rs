@@ -736,6 +736,7 @@ impl PlayServer {
             if let Some(unit) = self.crafts.get_mut(index) {
                 unit.fuel = f64::from(ride.fuel);
             }
+            self.wear_craft(index, (ride.health, ride.parts), context);
             self.mount(peer, index, context);
             context.ports.telemetry.log(
                 Severity::Info,
@@ -795,7 +796,11 @@ impl PlayServer {
                 None => None,
                 Some(Some(unit)) => {
                     match handed_ride(&unit.craft, unit.place.height_m, unit.fuel) {
-                        Some(ride) => Some(ride),
+                        Some(ride) => Some(HandedRide {
+                            health: unit.wear.health as f32,
+                            parts: unit.wear.parts(),
+                            ..ride
+                        }),
                         None => continue,
                     }
                 }
@@ -950,10 +955,12 @@ fn handed_flyer(
         on_ground,
         fuel: fuel as f32,
         look: 0,
+        health: 1.0,
+        parts: ow_vehicles::Parts::WHOLE,
     }
 }
 
-/// What a vehicle at a height above the ellipsoid, in metres, is as its
+/// What a whole vehicle at a height above the ellipsoid, in metres, is as its
 /// rider is passed on, with its tank as full as `fuel` says from 0 to 1, or
 /// nothing when it stays behind, as a wrecked
 /// aeroplane does, or goes in the bag.
@@ -968,6 +975,8 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
         on_ground: false,
         fuel: fuel as f32,
         look: 0,
+        health: 1.0,
+        parts: ow_vehicles::Parts::WHOLE,
     };
     Some(match craft {
         // It goes in its rider's bag.

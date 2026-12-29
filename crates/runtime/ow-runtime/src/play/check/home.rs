@@ -211,6 +211,7 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
         fit: CarFit {
             fuel: 0.5,
             stages: [0, 0, 1],
+            parts: ow_vehicles::Parts::WHOLE,
         },
     };
     save.other_cars = vec![second];
@@ -222,6 +223,8 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
         height_m: None,
         heading_rad: 1.0,
         fuel: 0.25,
+        health: 1.0,
+        parts: ow_vehicles::Parts::WHOLE,
     };
     save.crafts = vec![bike];
     let save = SaveGame::decode(&save.encode()).map_err(|error| error.to_string())?;

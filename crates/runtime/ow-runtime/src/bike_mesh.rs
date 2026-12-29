@@ -4,10 +4,12 @@
 //! motorcycle's bars is a bicycle, what is narrower
 //! still a scooter, and what is as narrow as a foot is long a skateboard.
 
+use crate::apart::Marks;
 use crate::primitives::{push_box, shade};
 use crate::seats::SADDLE_UP_SHARE;
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
+use ow_vehicles::bike_part;
 use std::f32::consts::TAU;
 
 /// Two wheels at least this wide, in metres, are a motorcycle.
@@ -119,10 +121,16 @@ fn tyre(mesh: &mut MeshData, middle: Vec3, radius: f32, thick: (f32, f32), color
 }
 
 /// Adds a motorcycle, a bicycle, a scooter or a skateboard of a size to a mesh, its wheels on `floor`
-/// and facing -Z.
-pub(crate) fn push_bike(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+/// and facing -Z, and marks the parts of a motorcycle.
+pub(crate) fn push_bike(
+    mesh: &mut MeshData,
+    size: Vec3,
+    floor: f32,
+    color: [f32; 4],
+    marks: &mut Marks,
+) {
     if size.x >= MOTORCYCLE_FROM_M {
-        push_motorcycle(mesh, size, floor, color);
+        push_motorcycle(mesh, size, floor, color, marks);
     } else if size.x < SKATEBOARD_BELOW_M {
         push_skateboard(mesh, size, floor, color);
     } else if size.x < SCOOTER_BELOW_M {
@@ -295,13 +303,23 @@ fn push_scooter(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     }
 }
 
-fn push_motorcycle(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+fn push_motorcycle(
+    mesh: &mut MeshData,
+    size: Vec3,
+    floor: f32,
+    color: [f32; 4],
+    marks: &mut Marks,
+) {
     let (w, h, l) = (size.x, size.y, size.z);
     let radius = h * 0.235;
     let at = |x: f32, y: f32, z: f32| Vec3::new(x, floor + y, z);
     let (front, back) = (-l * 0.5 + radius, l * 0.5 - radius);
-    for (z, wide) in [(front, 0.11), (back, 0.15)] {
+    for (z, wide, part) in [
+        (front, 0.11, bike_part::FRONT_WHEEL),
+        (back, 0.15, bike_part::REAR_WHEEL),
+    ] {
         let hub = at(0.0, radius, z);
+        let first = mesh.positions.len();
         tyre(mesh, hub, radius, (wide, 0.1), TYRE);
         for spoke in 0..5 {
             let (sin, cos) = (spoke as f32 / 5.0 * TAU).sin_cos();
@@ -315,6 +333,7 @@ fn push_motorcycle(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4])
             0.045,
             METAL,
         );
+        marks.mark(part, first, mesh);
     }
     let saddle_m = h * SADDLE_UP_SHARE;
     // The fork, from the front wheel up to the bars.
@@ -344,8 +363,10 @@ fn push_motorcycle(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4])
         DARK,
     );
     let pipe = at(0.17, radius * 0.75, 0.1);
+    let first = mesh.positions.len();
     tube(mesh, at(0.12, radius + 0.1, -0.24), pipe, 0.025, METAL);
     tube(mesh, pipe, at(0.2, radius + 0.03, back + 0.1), 0.045, METAL);
+    marks.mark(bike_part::EXHAUST, first, mesh);
     // The tank, rounded off by tubes along its edges, the seat and the tail.
     let tank = at(0.0, saddle_m + 0.02, -0.17);
     push_box(mesh, tank, Vec3::new(0.24, 0.2, 0.44), color);
@@ -357,12 +378,15 @@ fn push_motorcycle(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4])
     let seat = at(0.0, saddle_m - 0.03, l * 0.17);
     push_box(mesh, seat, Vec3::new(0.27, 0.08, 0.62), LEATHER);
     let tail = at(0.0, saddle_m - 0.02, l * 0.35);
+    let first = mesh.positions.len();
     push_box(mesh, tail, Vec3::new(0.18, 0.12, 0.22), color);
     let light = tail + Vec3::Z * 0.12;
     push_box(mesh, light, Vec3::new(0.12, 0.05, 0.02), TAIL);
+    marks.mark(bike_part::TAIL, first, mesh);
     // The mudguards follow the wheels.
     for (z, wide, from, to) in [(front, 0.13, -0.5, 0.7), (back, 0.17, -0.9, 0.7)] {
         let hub = at(0.0, radius, z);
+        let first = mesh.positions.len();
         let steps = 5;
         for step in 0..steps {
             let angle = |step: i32| from + (to - from) * step as f32 / steps as f32;
@@ -376,12 +400,17 @@ fn push_motorcycle(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4])
                 tube(mesh, a, b, 0.022, shade(color, 0.9));
             }
         }
+        if z < 0.0 {
+            marks.mark(bike_part::MUDGUARD, first, mesh);
+        }
     }
     // Lamp and bars.
     let lamp = top + Vec3::new(0.0, -0.05, -0.1);
+    let first = mesh.positions.len();
     tube(mesh, lamp, lamp - Vec3::Z * 0.1, 0.09, DARK);
     let glass = lamp - Vec3::Z * 0.1;
     tube(mesh, glass, glass - Vec3::Z * 0.01, 0.075, LAMP);
+    marks.mark(bike_part::HEADLAMP, first, mesh);
     let bars = at(0.0, h * 0.63, front + 0.36);
     tube(mesh, top, bars, 0.03, DARK);
     for side in [-1.0, 1.0] {

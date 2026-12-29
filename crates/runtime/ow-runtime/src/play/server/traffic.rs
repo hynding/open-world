@@ -23,6 +23,7 @@ mod sweeping;
 mod works;
 
 use super::PlayServer;
+use super::parts::{Shed, fixings_of};
 use super::struck::Oncoming;
 use super::weather::clock_text;
 use crate::car_mesh::drawn_size;
@@ -56,6 +57,7 @@ use ow_traffic::{
     Ahead, CollectionRules, Driver, EmergencyRules, IceCreamRules, RoadClass, TrafficRules,
     height_on, length_of, place_on, share_on_road, weather_speed_factor,
 };
+use ow_vehicles::{Build, Held, Parts};
 use ow_weather::Weather;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
 use riders::{Ride, Rider, Shapes};
@@ -621,6 +623,8 @@ struct TrafficCar {
     /// How much of it blows on its front, back, left and right have taken, each 0 or
     /// more.
     blows: [f64; 4],
+    /// What holds its parts, once it has been struck.
+    fixings: Option<ow_vehicles::Fixings>,
     /// How much longer its driver stays stopped after a crash, in seconds.
     halted_s: f64,
     /// Whether its tyres are flat.
@@ -1021,6 +1025,7 @@ fn put_out(
         rider,
         health: 1.0,
         blows: [0.0; 4],
+        fixings: None,
         halted_s: 0.0,
         is_flat: false,
         is_broken: false,
@@ -2875,6 +2880,7 @@ impl PlayServer {
         let half_long = self.car_rules.length_m * 0.5;
         let mut touching: BTreeSet<(usize, u64)> = BTreeSet::new();
         let mut collisions: Vec<Collision> = Vec::new();
+        let mut shed: Vec<Shed> = Vec::new();
         for (index, unit) in self.cars.iter().enumerate() {
             if unit.gone {
                 continue;
@@ -2928,11 +2934,22 @@ impl PlayServer {
                 // The blow came from where the other car is.
                 let ahead = toward.dot(along);
                 let up = frame.up;
-                super::damage::struck(
-                    &mut car.blows,
-                    Vec3::new(-toward.dot(along.cross(up)) as f32, 0.0, ahead as f32),
-                    share,
-                );
+                let towards = Vec3::new(-toward.dot(along.cross(up)) as f32, 0.0, ahead as f32);
+                super::damage::struck(&mut car.blows, towards, share);
+                if car.fixings.is_none() {
+                    car.fixings = fixings_of(context.world, car.entity, car.id);
+                }
+                let parts = car.fixings.as_mut().map_or(Vec::new(), |fixings| {
+                    fixings.struck(towards, share, &self.gear.parts)
+                });
+                if !parts.is_empty() {
+                    shed.push(Shed {
+                        entity: car.entity,
+                        parts,
+                        velocity: (toward * its_loss).as_vec3(),
+                    });
+                }
+                let held = car.fixings.map_or(Parts::WHOLE, |fixings| fixings.parts());
                 let threw = car.throw_rider(
                     closing,
                     along * car.driver.speed_m_s + toward * its_loss,
@@ -2940,14 +2957,17 @@ impl PlayServer {
                 );
                 car.driver.speed_m_s = 0.0;
                 car.halted_s = rules.stopped_after_crash_s.max(0.0);
-                let wreck = car.health < rules.wreck_below;
+                // Nor does it go on without one of its wheels.
+                let lame = car.fixings.is_some_and(|it| it.build() == Build::Car)
+                    && held.wheels().contains(&Held::Off);
+                let wreck = car.health < rules.wreck_below || lame;
                 if wreck && car.wreck_s.is_none() {
                     car.wreck_s = Some(0.0);
                 }
                 if let Some(Appearance::Figure { color, dents, .. }) =
                     context.world.get_mut::<Appearance>(car.entity)
                 {
-                    *dents = Dents::of(1.0 - car.health, car.blows);
+                    *dents = Dents::of(1.0 - car.health, car.blows).with_parts(held);
                     let shade = if wreck {
                         WRECK_SHADE
                     } else {
@@ -2975,6 +2995,7 @@ impl PlayServer {
             }
         }
         self.traffic.touching = touching;
+        self.throw_parts(shed, context);
         let heat = self.town.law.collision_heat;
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
         for collision in collisions {
