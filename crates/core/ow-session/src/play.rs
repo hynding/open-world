@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 68;
+pub const PLAY_FORMAT_VERSION: u32 = 72;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -90,6 +90,10 @@ pub enum MessageKind {
     Group,
     /// A [`crate::GroupAsk`].
     GroupAsk,
+    /// A [`crate::ChallengeAsk`].
+    ChallengeAsk,
+    /// A [`crate::ChallengeNews`].
+    ChallengeNews,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -115,6 +119,8 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == ow_sound::NOISES_MAGIC => Some(MessageKind::Noises),
         magic if magic == crate::GROUP_MAGIC => Some(MessageKind::Group),
         magic if magic == crate::GROUP_ASK_MAGIC => Some(MessageKind::GroupAsk),
+        magic if magic == crate::CHALLENGE_ASK_MAGIC => Some(MessageKind::ChallengeAsk),
+        magic if magic == crate::CHALLENGE_NEWS_MAGIC => Some(MessageKind::ChallengeNews),
         _ => None,
     }
 }
@@ -1038,6 +1044,7 @@ mod tests {
                 from_m: 1.4,
             }),
             attempt: Some(AttemptStatus {
+                chosen: true,
                 id: "pier-slalom".to_owned(),
                 course: 0xdead_beef,
                 clock_s: 62.5,

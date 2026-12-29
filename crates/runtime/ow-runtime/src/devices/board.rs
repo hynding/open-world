@@ -41,18 +41,21 @@ const REVISION: u64 = 1 << 41;
 
 /// What the long keys under the letters are, with how many letters wide each
 /// is.
-fn long_keys(spelling: Spelling) -> [(&'static str, Key, usize); 5] {
+fn long_keys(spelling: Spelling) -> Vec<(&'static str, Key, usize)> {
     let (other, done) = match spelling {
-        Spelling::Finding => ("To say", "Find"),
-        Spelling::Saying => ("To find", "Say"),
+        Spelling::Finding => (Some("To say"), "Find"),
+        Spelling::Saying => (Some("To find"), "Say"),
+        Spelling::Naming => (None, "Done"),
     };
-    [
+    let mut keys = vec![
         ("Close", Key::Escape, 2),
         ("Space", Key::Space, 2),
         ("Delete", Key::Backspace, 2),
-        (other, Key::Tab, 2),
-        (done, Key::Enter, 2),
-    ]
+    ];
+    keys.extend(other.map(|other| (other, Key::Tab, 2)));
+    // The last goes on to the end of the row.
+    keys.push((done, Key::Enter, if other.is_some() { 2 } else { 4 }));
+    keys
 }
 
 /// One key of the board.
@@ -80,7 +83,7 @@ fn caps(spelling: Spelling) -> Vec<Cap> {
             })
     });
     let mut from = 0;
-    let long = long_keys(spelling).map(|(label, key, wide)| {
+    let long = long_keys(spelling).into_iter().map(|(label, key, wide)| {
         let cap = Cap {
             label: label.to_owned(),
             key,

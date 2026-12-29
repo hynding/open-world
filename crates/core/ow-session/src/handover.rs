@@ -344,6 +344,13 @@ impl Handover {
         write_regard(&mut w, &self.regard);
         write_homes(&mut w, &self.homes);
         write_company(&mut w, &self.company);
+        w.bool(self.group.is_some());
+        if let Some(group) = &self.group {
+            w.u64((group.number >> 64) as u64);
+            w.u64(group.number as u64);
+            w.string(&group.invitation);
+            w.bool(group.hides);
+        }
         match &self.car {
             None => w.u8(0),
             Some(car) => {
@@ -368,13 +375,6 @@ impl Handover {
                 w.f32(ride.fuel);
                 w.u8(ride.look);
             }
-        }
-        w.bool(self.group.is_some());
-        if let Some(group) = &self.group {
-            w.u64((group.number >> 64) as u64);
-            w.u64(group.number as u64);
-            w.string(&group.invitation);
-            w.bool(group.hides);
         }
         w.into_bytes()
     }
@@ -418,6 +418,16 @@ impl Handover {
         let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let group = if r.bool()? {
+            let number = u128::from(r.u64()?) << 64 | u128::from(r.u64()?);
+            Some(HandedGroup {
+                number,
+                invitation: r.string()?.to_owned(),
+                hides: r.bool()?,
+            })
+        } else {
+            None
+        };
         let car = match r.u8()? {
             0 => None,
             1 => {
@@ -477,16 +487,6 @@ impl Handover {
                 }
                 Some(ride)
             }
-        };
-        let group = if r.bool()? {
-            let number = u128::from(r.u64()?) << 64 | u128::from(r.u64()?);
-            Some(HandedGroup {
-                number,
-                invitation: r.string()?.to_owned(),
-                hides: r.bool()?,
-            })
-        } else {
-            None
         };
         Ok((
             key,

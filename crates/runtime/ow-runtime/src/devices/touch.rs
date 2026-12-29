@@ -206,8 +206,10 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Find", Key::T),
         ]
     };
-    if moment.races {
-        // At the end, so that no other button moves.
+    // At the end, so that no other button moves.
+    if moment.making {
+        labels.push(("Make", Key::U));
+    } else if moment.races {
         labels.push(("Runs", Key::U));
     }
     let mut buttons = top(&labels);

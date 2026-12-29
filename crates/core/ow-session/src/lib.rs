@@ -9,6 +9,7 @@ mod about;
 mod appearance;
 mod attempt;
 mod bans;
+mod challenge;
 mod company;
 mod craft;
 mod errand;
@@ -31,6 +32,10 @@ pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, StandIn};
 pub use attempt::{AttemptStatus, Finish};
 pub use bans::{Ban, BanError, BanList};
+pub use challenge::{
+    CHALLENGE_ASK_MAGIC, CHALLENGE_NEWS_MAGIC, ChallengeAsk, ChallengeList, ChallengeListError,
+    ChallengeNews, MAX_SHARED, MAX_SHARED_EACH, SharedChallenge,
+};
 pub use company::KeptCompanion;
 pub use craft::{KeptCraft, MAX_KEPT_CRAFTS};
 pub use errand::KeptErrand;
@@ -40,8 +45,8 @@ pub use group::{
     INVITATION_LETTERS, MAX_GROUP, clean_invitation, invitation_of,
 };
 pub use handover::{
-    ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover, HandoverError,
-    MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
+    ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,
+    HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
 };
 pub use home::KeptHome;
 pub use lobby::{
