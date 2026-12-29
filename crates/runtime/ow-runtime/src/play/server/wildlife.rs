@@ -545,6 +545,18 @@ impl PlayServer {
                 continue;
             }
             let home = Geodetic::new(spot.latitude_rad, spot.longitude_rad, surface_m);
+            if species == Species::Skunk {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a skunk is about {:.0} m from a player, at {:.6}, {:.6}",
+                        nearest(home.to_ecef()),
+                        home.latitude_deg(),
+                        home.longitude_deg()
+                    ),
+                );
+            }
             let frame = LocalFrame::at(home);
             if species.flies() {
                 // Not inside a building: over whatever roof is there.
