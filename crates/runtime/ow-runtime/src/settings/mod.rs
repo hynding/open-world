@@ -48,7 +48,7 @@ const VOLUME_PERCENT: [u32; 6] = [0, 20, 40, 60, 80, 100];
 const NEEDS_PX: (f32, f32) = (640.0, 380.0);
 /// The height of a window below which the interface is drawn smaller so that all of it fits,
 /// in logical pixels, and the least it is drawn at, as a share of the usual.
-const FITS_FROM_PX: f32 = 360.0;
+const FITS_FROM_PX: f32 = 380.0;
 const SMALLEST: f32 = 0.7;
 /// How often a store is asked for an answer before it is given up on.
 const ASKS: u32 = 4;
@@ -493,7 +493,13 @@ mod tests {
         assert_eq!(large.text_scale(screen(1170, 2532, 3.0)), 1.0);
         assert_eq!(Settings::default().text_scale(screen(1920, 1080, 1.0)), 1.0);
         // A small window has the whole of it, smaller.
-        assert_eq!(large.text_scale(screen(480, 270, 1.0)), 0.75);
+        assert_eq!(
+            large.text_scale(screen(480, 270, 1.0)),
+            270.0 / FITS_FROM_PX
+        );
+        // A heading, a hint and nine choices reach the bottom of a phone on its side.
+        let scale = large.text_scale(screen(740, 360, 1.0));
+        assert!(crate::play::panel_line_middle_px(10) * scale < 360.0 - 10.0);
         assert_eq!(large.text_scale(screen(480, 60, 1.0)), SMALLEST);
     }
 }

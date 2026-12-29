@@ -255,6 +255,8 @@ D-pad up and down the light, left and right the hour; Y and the right stick lean
 Lens {} degrees, light {}, {} = العدسة {} درجة، الضوء {}، {}
 
 ## Weather, directions and the sky
+{}, {} C = {}، {}°م
+{}, {} F = {}، {}°ف
 {}, still air = {}، هواء ساكن
 {}, wind {} from the {} = {}، رياح {} من {}
 clear = صاف

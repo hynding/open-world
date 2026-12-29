@@ -157,6 +157,7 @@ fn every_line_of_the_settings_is_in_every_book() {
 fn arabic_keeps_numbers_and_names_and_is_laid_out_from_the_right() {
     let arabic = |text: &str| Language::Arabic.line(text);
     assert_eq!(arabic("1 Text size: 120%"), "1 حجم النص: 120%");
+    assert_eq!(arabic("12:00  clear, 23 C"), "12:00  صاف، 23°م");
     assert_eq!(arabic("Press E to talk to Ana"), "اضغط E للتحدث مع Ana");
     assert_eq!(
         arabic("Tap Use to talk to Ana"),

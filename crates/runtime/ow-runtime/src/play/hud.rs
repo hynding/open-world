@@ -70,7 +70,7 @@ impl Palette {
 const RIM: [u8; 4] = [235, 235, 235, 255];
 const PLAYER: [u8; 4] = [255, 255, 255, 255];
 /// How wide a character of the HUD's text is, as a share of its size.
-const GLYPH_WIDTH_SHARE: f32 = 0.58;
+const GLYPH_WIDTH_SHARE: f32 = 0.6;
 /// The same for an Arabic letter among others.
 const ARABIC_WIDTH_SHARE: f32 = 0.5;
 /// How much room there is right of the middle for what the player is told, before the
@@ -759,6 +759,7 @@ impl Hud {
     }
 
     /// Moves what the player is told, at the top of a window `wide_px` logical pixels wide,
+    /// left until it is clear of what is at the right, such as the time and the weather, and
     /// down until it lies over no text that begins at the left, such as a long task.
     pub fn clear_task(widgets: &mut [PlacedWidget], wide_px: f32) {
         let text_of = |placed: &PlacedWidget, anchor: Anchor| match &placed.widget {
@@ -776,10 +777,26 @@ impl Hud {
             })
             .collect();
         left.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        let right: Vec<[f32; 3]> = widgets
+            .iter()
+            .filter_map(|placed| {
+                let (width_px, line_px) = text_of(placed, Anchor::TopRight)?;
+                let [x, y] = placed.offset_px;
+                Some([wide_px + x - width_px, y, y + line_px])
+            })
+            .collect();
         for placed in widgets {
-            let Some((_, line_px)) = text_of(placed, Anchor::TopCenter) else {
+            let Some((width_px, line_px)) = text_of(placed, Anchor::TopCenter) else {
                 continue;
             };
+            let y = placed.offset_px[1];
+            let room_to_px = right
+                .iter()
+                .filter(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px)
+                .map(|[left_px, ..]| left_px - BESIDE_MAP_PX - width_px)
+                .fold(f32::INFINITY, f32::min)
+                .max(MARGIN_PX);
+            placed.offset_px[0] = placed.offset_px[0].min(room_to_px - wide_px * 0.5);
             let from_px = wide_px * 0.5 + placed.offset_px[0];
             for [right_px, top_px, bottom_px] in &left {
                 let y = &mut placed.offset_px[1];
@@ -1791,5 +1808,30 @@ mod tests {
         assert_eq!(usual, Hud::told(String::new()).offset_px[1]);
         let under = told_at_px("On to the turn. (76 m north-west)  0:12 of 2:40, and on");
         assert!((20.0..60.0).contains(&(under - usual)), "{under}");
+    }
+
+    #[test]
+    fn what_is_told_ends_before_the_time_and_the_weather() {
+        let status = PlayerStatus::default();
+        let told_ends_px = |wide_px: f32| {
+            let mut widgets = vec![
+                Hud::sky_line(&status, 0.0),
+                Hud::told("Game saved by itself".to_owned()),
+            ];
+            let Widget::Text { text, size_px, .. } = &mut widgets[0].widget else {
+                panic!("the time is text");
+            };
+            *text = "12:36  partly cloudy, 22 C".to_owned();
+            let weather_px = wide_px - MARGIN_PX - text_width_px(text, *size_px);
+            Hud::clear_task(&mut widgets, wide_px);
+            let from_px = wide_px * 0.5 + widgets[1].offset_px[0];
+            let told_px = text_width_px("Game saved by itself", TEXT_PX);
+            (from_px, from_px + told_px, weather_px)
+        };
+        for wide_px in [640.0, 740.0, 1280.0] {
+            let (from_px, to_px, weather_px) = told_ends_px(wide_px);
+            assert!(from_px >= MARGIN_PX && to_px < weather_px, "{wide_px}");
+        }
+        assert_eq!(told_ends_px(1280.0).0, 640.0);
     }
 }

@@ -258,6 +258,8 @@ D-pad up and down the light, left and right the hour; Y and the right stick lean
 Lens {} degrees, light {}, {} = Objetivo {} grados, luz {}, {}
 
 ## Weather, directions and the sky
+{}, {} C = {}, {} C
+{}, {} F = {}, {} F
 {}, still air = {}, sin viento
 {}, wind {} from the {} = {}, viento {} del {}
 clear = despejado
