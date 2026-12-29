@@ -47,6 +47,8 @@ pub enum Spelling {
     Finding,
     /// Something to say to the others in the session.
     Saying,
+    /// The name of something the player makes.
+    Naming,
 }
 
 /// What sticks and drags ask for in one frame, beside any keys.
@@ -84,6 +86,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) watching: bool,
     /// Whether the player is in a challenge that is timed.
     pub(crate) races: bool,
+    /// Whether they are laying a challenge out.
+    pub(crate) making: bool,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
     /// How much larger than usual lists are drawn.
@@ -97,6 +101,8 @@ pub(crate) struct Aside {
     pub(crate) picturing: bool,
     /// The player is watching a run of theirs again. The world goes on meanwhile.
     pub(crate) watching: bool,
+    /// The player is laying a challenge out.
+    pub(crate) making: bool,
     /// Who is not to be drawn.
     pub(crate) unseen: Vec<NetId>,
     /// A list of the client's own, empty when none is open.
@@ -139,6 +145,7 @@ impl<'a> Moment<'a> {
                 picturing: aside.picturing,
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
+                making: false,
                 spelling: aside.spelling,
                 text_scale: 1.0,
             };
@@ -151,6 +158,7 @@ impl<'a> Moment<'a> {
             picturing: false,
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
+            making: aside.making,
             spelling: aside.spelling,
             text_scale: 1.0,
         }
@@ -1179,6 +1187,7 @@ mod tests {
         let mut running = status(PlayerActivity::Driving, "", &[]);
         assert!(!has(&labels(&running, &Aside::default()), "Runs"));
         running.attempt = Some(ow_session::AttemptStatus {
+            chosen: false,
             id: "dash".to_owned(),
             course: 1,
             clock_s: 0.0,

@@ -24,19 +24,27 @@
 //! finished begins again at the first step. `place boat LATITUDE
 //! LONGITUDE HEADING` puts a vehicle out for it.
 //!
+//! A [`Draft`] is a challenge that is still being laid out in the game, and
+//! [`Scenario::from_player`] reads one that came from a player a server has
+//! no reason to trust.
+//!
 //! The [`Runner`] is fed what the player did each tick as an
 //! [`Observation`] and reports steps as they complete. It knows nothing
 //! about how the world is simulated.
 
 mod builtin;
+mod draft;
 mod parse;
 mod runner;
+mod sharing;
 mod timing;
 
 pub use builtin::{BUILT_IN, built_in};
+pub use draft::{Draft, DraftPlace, MAX_PLACES};
 pub use parse::ScenarioError;
 pub use runner::{Activity, Observation, Runner, ScenarioEvent, distance_m};
-pub use timing::{Medal, Outcome, Timing};
+pub use sharing::{MAX_SHARED_BYTES, MAX_TITLE_CHARS};
+pub use timing::{Medal, Outcome, Timing, minutes};
 
 use ow_rules::RuleSet;
 
@@ -104,6 +112,9 @@ pub struct Start {
     /// How high above the ground the player starts, in metres, falling;
     /// `None` to start on it.
     pub aloft_m: Option<f64>,
+    /// About how high what the player stands on is, such as the deck of a
+    /// pier, in metres above the ellipsoid; `None` for the ground.
+    pub deck_m: Option<f64>,
 }
 
 /// A vehicle a scenario may put out.
@@ -179,6 +190,9 @@ pub struct Prop {
     pub longitude_deg: f64,
     /// The compass direction it points, in degrees clockwise from north.
     pub heading_deg: f64,
+    /// About how high what it stands on is, such as the deck of a pier, in
+    /// metres above the ellipsoid; `None` for the ground.
+    pub deck_m: Option<f64>,
 }
 
 /// A scenario: where it starts, the rules it changes and its steps.
@@ -188,6 +202,8 @@ pub struct Scenario {
     pub id: String,
     /// The name shown to the player.
     pub title: String,
+    /// Who made it; empty when it does not say.
+    pub author: String,
     /// Where the player starts, if the scenario says.
     pub start: Option<Start>,
     /// Rules laid over the world's rule set while the scenario runs.
@@ -198,6 +214,8 @@ pub struct Scenario {
     pub script: String,
     /// How it is timed.
     pub timing: Timing,
+    /// The best time of whoever made it, in seconds, if they have finished it.
+    pub tried_s: Option<f64>,
     /// The vehicles it puts out.
     pub props: Vec<Prop>,
 }

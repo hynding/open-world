@@ -1,0 +1,931 @@
+//! Making challenges in the game: laying one out, trying it, keeping it and passing it on.
+//!
+//! Whoever makes one goes where it is to lead and puts places down. All of it is the
+//! client's: the server hears of a challenge as it is begun or shared, as a scenario file
+//! like any other. What there is to choose stands in a list; what a choice asks of others
+//! comes out of it as [`Deed`]s.
+
+mod shelf;
+
+use crate::play::digit;
+use ow_port_platform::Key;
+use ow_port_storage::StoragePort;
+use ow_scenario::{
+    Activity, Draft, DraftPlace, MAX_TITLE_CHARS, Medal, PropKind, Scenario, Start, distance_m,
+    minutes,
+};
+use ow_session::{AttemptStatus, ChallengeAsk, SharedChallenge};
+use shelf::Shelf;
+use std::collections::VecDeque;
+
+/// What a file with a challenge in it ends with.
+pub(crate) const FILE_ENDING: &str = ".scenario";
+/// How many lines of a longer list are shown at once.
+const A_PAGE: usize = 7;
+/// How far behind the start line players begin at least, in metres: outside of it, so that
+/// they are there and looking before the clock runs.
+const BEGINS_BEHIND_M: f64 = 11.0;
+/// How far back the way somebody came is known, in places and in metres between two.
+const TRAIL: (usize, f64) = (60, 1.0);
+/// A move of more than this between two frames is none that was gone, in metres.
+const JUMP_M: f64 = 50.0;
+/// Whoever is in the air higher than this begins there and does not stand, in metres.
+const ALOFT_FROM_M: f64 = 20.0;
+/// The least metres of longitude in a degree that are divided by, near the poles.
+const LEAST_M_PER_DEG: f64 = 1.0;
+/// How many metres a degree of latitude has, near enough for a compass direction.
+const M_PER_DEG: f64 = 111_195.0;
+
+/// Where a player is and in what, as they lay a challenge out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Here {
+    pub(crate) place: DraftPlace,
+    /// The vehicle they are in, if a challenge can put one like it out.
+    pub(crate) vehicle: Option<PropKind>,
+    /// How high they are above what is under them, in metres.
+    pub(crate) above_m: f64,
+}
+
+/// What a player's choices depend on, beside what is kept here.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Around<'a> {
+    pub(crate) here: Option<Here>,
+    /// Whether the server is another machine, where others play.
+    pub(crate) is_shared: bool,
+    /// Whether files can be passed on and taken in.
+    pub(crate) has_files: bool,
+    /// What others share on the server.
+    pub(crate) shared: &'a [SharedChallenge],
+    /// How the player's attempt at a challenge stands, if they are in one.
+    pub(crate) attempt: Option<&'a AttemptStatus>,
+    /// What the player goes by.
+    pub(crate) name: &'a str,
+}
+
+/// Something that is done for a choice by others than the list.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Deed {
+    /// Ask the server.
+    Ask(ChallengeAsk),
+    /// Give the player a file: its name, and what is in it.
+    Give(String, String),
+    /// Ask the player for files.
+    TakeFiles,
+    /// Have the player type a name.
+    Name,
+    /// Tell the player something.
+    Tell(String),
+}
+
+/// What is chosen from.
+#[derive(Debug, Clone, PartialEq, Default)]
+enum Page {
+    #[default]
+    Main,
+    Making,
+    Times,
+    /// The player's own, from a number on.
+    Mine(usize),
+    One(String),
+    ThrowAway(String),
+    Share(String),
+    /// What others share here, from a number on.
+    Shared(usize),
+    OneShared(u32),
+}
+
+/// What a line of the list does.
+#[derive(Debug, Clone, PartialEq)]
+enum Act {
+    Go(Page),
+    New,
+    Place,
+    TakeBack,
+    Vehicle,
+    Size,
+    Gold(bool),
+    OwnTime,
+    Name,
+    Try,
+    Leave,
+    Finish,
+    Play(String),
+    Change(String),
+    ThrowAway(String),
+    ShareHere(String),
+    ShareFile(String),
+    BeginShared(u32),
+    Copy(u32),
+    TakeDown(u32),
+    TakeFiles,
+}
+
+/// A player's challenges, and the one they are making.
+#[derive(Debug, Default)]
+pub(crate) struct Workshop {
+    draft: Option<Draft>,
+    /// The short name the draft is kept under, once it is.
+    kept_as: Option<String>,
+    /// The short name of the draft that is being tried as it is now.
+    trying: Option<String>,
+    /// What the player asked for last, to begin it again.
+    begun: Option<ChallengeAsk>,
+    /// The player's challenges, once they have been looked for.
+    shelf: Option<Shelf>,
+    page: Option<Page>,
+    hint: String,
+    /// The way the player came, the newest last.
+    trail: VecDeque<DraftPlace>,
+    was_finished: bool,
+}
+
+type Store<'a> = Option<&'a mut (dyn StoragePort + 'static)>;
+
+fn at(place: &DraftPlace) -> (f64, f64) {
+    (place.latitude_deg, place.longitude_deg)
+}
+
+/// The compass direction from one place to another, in degrees from 0 to 360.
+fn bearing_deg(from: (f64, f64), to: (f64, f64)) -> f64 {
+    let north_m = (to.0 - from.0) * M_PER_DEG;
+    let east_m = (to.1 - from.1) * (M_PER_DEG * from.0.to_radians().cos()).max(LEAST_M_PER_DEG);
+    east_m.atan2(north_m).to_degrees().rem_euclid(360.0)
+}
+
+/// A vehicle in a word, as it stands after "by".
+fn by_words(vehicle: Option<PropKind>) -> &'static str {
+    vehicle.map_or("on foot", PropKind::word)
+}
+
+fn places_words(places: usize) -> String {
+    if places == 1 {
+        "1 place".to_owned()
+    } else {
+        format!("{places} places")
+    }
+}
+
+/// How many places a challenge leads to and how far that is.
+fn course_words(scenario: &Scenario) -> String {
+    match Draft::of(scenario) {
+        Some(draft) => {
+            let places = places_words(draft.places().len().saturating_sub(1));
+            let by = by_words(draft.vehicle());
+            format!("{places}, {:.0} m, {by}", draft.length_m())
+        }
+        None => format!("{} steps", scenario.steps.len()),
+    }
+}
+
+fn shared_words(shared: &SharedChallenge) -> String {
+    let SharedChallenge { title, by, .. } = shared;
+    match &shared.best {
+        Some((seconds, name)) => {
+            format!(
+                "{title}, by {by}: {} by {name}",
+                minutes(f64::from(*seconds))
+            )
+        }
+        None => format!("{title}, by {by}"),
+    }
+}
+
+/// The lines of a longer list from a number on, with one to go on from there.
+fn paged<T>(
+    all: &[T],
+    from: usize,
+    offer: impl Fn(&T) -> (String, Act),
+    page: impl Fn(usize) -> Page,
+) -> Vec<(String, Act)> {
+    let mut offers: Vec<_> = all.iter().skip(from).take(A_PAGE).map(offer).collect();
+    if all.len() > from + A_PAGE {
+        offers.push(("More".to_owned(), Act::Go(page(from + A_PAGE))));
+    } else if from > 0 {
+        offers.push(("Back to the first".to_owned(), Act::Go(page(0))));
+    }
+    offers
+}
+
+impl Workshop {
+    /// Whether a challenge is being laid out.
+    pub(crate) fn is_making(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// Whether the list is open.
+    pub(crate) fn is_open(&self) -> bool {
+        self.page.is_some()
+    }
+
+    /// Opens the list: at the challenge that is being made, if one is.
+    pub(crate) fn open(&mut self) {
+        self.hint.clear();
+        self.page = Some(if self.is_making() {
+            Page::Making
+        } else {
+            Page::Main
+        });
+    }
+
+    /// Whether the player's challenge can be begun again from its start.
+    pub(crate) fn can_begin_again(&self) -> bool {
+        self.begun.is_some()
+    }
+
+    /// Asks for the challenge the player began last to begin again.
+    pub(crate) fn begin_again(&self) -> Vec<Deed> {
+        self.begun.iter().cloned().map(Deed::Ask).collect()
+    }
+
+    /// Has the player leave the challenge they began.
+    pub(crate) fn leave(&mut self) -> Vec<Deed> {
+        self.page = None;
+        self.trying = None;
+        self.begun = None;
+        vec![Deed::Ask(ChallengeAsk::Leave)]
+    }
+
+    /// The places of the challenge that is being laid out, for them to be shown, the start
+    /// line first. None while it is tried: the server shows where to go then.
+    pub(crate) fn shown(&self) -> &[DraftPlace] {
+        match &self.draft {
+            Some(draft) if self.trying.is_none() => draft.places(),
+            _ => &[],
+        }
+    }
+
+    fn shelf(&mut self, store: Store<'_>) -> &mut Shelf {
+        self.shelf.get_or_insert_with(|| Shelf::open(store))
+    }
+
+    /// Keeps the draft as it is now, if there is enough of it.
+    fn keep_draft(&mut self, mut store: Store<'_>) -> Result<Scenario, &'static str> {
+        let draft = self.draft.as_ref().ok_or("There is nothing to keep")?;
+        let scenario = draft.scenario()?;
+        let before = self.kept_as.take();
+        let shelf = self.shelf(store.as_deref_mut());
+        if let Some(before) = before.filter(|before| *before != scenario.id) {
+            shelf.throw_away(&before, store.as_deref_mut());
+        }
+        if !shelf.put(scenario.clone(), store) {
+            return Err("You have as many challenges as can be kept: throw one away first");
+        }
+        self.kept_as = Some(scenario.id.clone());
+        Ok(scenario)
+    }
+
+    /// A name for a new challenge that none of the player's has yet.
+    fn free_title(&self, wanted: &str) -> String {
+        let is_free = |title: &str| {
+            let id = Draft::new(title, "").id();
+            let shelf = self.shelf.as_ref();
+            shelf.is_none_or(|shelf| shelf.get(&id).is_none())
+        };
+        if is_free(wanted) {
+            return wanted.to_owned();
+        }
+        // Room for the number at its end.
+        let short: String = wanted.chars().take(MAX_TITLE_CHARS - 4).collect();
+        (2..100)
+            .map(|number| format!("{short} {number}"))
+            .find(|title| is_free(title))
+            .unwrap_or(short)
+    }
+
+    /// Takes in where the player is and how their attempt stands. Returns something to tell
+    /// them.
+    pub(crate) fn follow(&mut self, around: &Around<'_>, mut store: Store<'_>) -> Option<String> {
+        self.shelf(store.as_deref_mut());
+        if let Some(here) = around
+            .here
+            .filter(|here| here.place.activity != Activity::Airborne)
+        {
+            let far_m = self
+                .trail
+                .back()
+                .map(|last| distance_m(at(last), at(&here.place)));
+            if far_m.is_some_and(|far_m| far_m > JUMP_M) {
+                self.trail.clear();
+            }
+            if far_m.is_none_or(|far_m| far_m >= TRAIL.1) {
+                self.trail.push_back(here.place);
+                if self.trail.len() > TRAIL.0 {
+                    self.trail.pop_front();
+                }
+            }
+        }
+        let finish = around
+            .attempt
+            .filter(|attempt| attempt.chosen)
+            .and_then(|attempt| Some((attempt.id.clone(), attempt.finish?)));
+        let was_finished = std::mem::replace(&mut self.was_finished, finish.is_some());
+        let (id, finish) = finish.filter(|_| !was_finished)?;
+        self.finished(&id, f64::from(finish.seconds), store)
+    }
+
+    /// Notes that the player finished a challenge in so many seconds.
+    fn finished(&mut self, id: &str, seconds: f64, mut store: Store<'_>) -> Option<String> {
+        if self.trying.as_deref() == Some(id) {
+            let draft = self.draft.as_mut()?;
+            draft.tried(seconds);
+            let gold = minutes(draft.gold_s());
+            let _ = self.keep_draft(store);
+            return Some(format!("You can share it now. Gold is for {gold} or less"));
+        }
+        // Only what they began from their own file is theirs to note a time in.
+        let Some(ChallengeAsk::Begin(text)) = &self.begun else {
+            return None;
+        };
+        let text = text.clone();
+        let shelf = self.shelf(store.as_deref_mut());
+        let mut scenario = shelf.get(id).filter(|kept| kept.to_text() == text)?.clone();
+        if scenario.tried_s.is_some_and(|tried_s| tried_s <= seconds) {
+            return None;
+        }
+        scenario.tried_s = Some((seconds * 100.0).round() / 100.0);
+        self.begun = Some(ChallengeAsk::Begin(scenario.to_text()));
+        self.shelf(None).put(scenario, store);
+        None
+    }
+
+    /// Where players begin a challenge whose start line is here: a little way back along the
+    /// way the player came, or in the air they fall through.
+    fn begins(&self, here: &Here) -> Start {
+        let place = here.place;
+        let mut start = Start {
+            latitude_deg: place.latitude_deg,
+            longitude_deg: place.longitude_deg,
+            heading_deg: place.heading_deg,
+            aloft_m: None,
+            deck_m: place.height_m,
+        };
+        if place.activity == Activity::Airborne && here.vehicle.is_none() {
+            start.aloft_m = Some(here.above_m).filter(|above_m| *above_m > 0.0);
+            start.deck_m = None;
+            return start;
+        }
+        let behind = self
+            .trail
+            .iter()
+            .rev()
+            .find(|back| distance_m(at(back), at(&place)) >= BEGINS_BEHIND_M)
+            // Whoever came less far begins where they came from.
+            .or(self.trail.front())
+            .filter(|back| distance_m(at(back), at(&place)) >= TRAIL.1);
+        if let Some(back) = behind {
+            start.latitude_deg = back.latitude_deg;
+            start.longitude_deg = back.longitude_deg;
+            start.heading_deg = bearing_deg(at(back), at(&place));
+            start.deck_m = back.height_m;
+        }
+        start
+    }
+
+    /// Puts the next place down where the player is. Returns what to tell them of it.
+    fn put_down(&mut self, around: &Around<'_>) -> Result<String, &'static str> {
+        let here = around.here.ok_or("Wait until you are somewhere")?;
+        let begins = self.begins(&here);
+        let draft = self.draft.as_mut().ok_or("There is nothing to add to")?;
+        let before_m = draft.length_m();
+        draft.add(here.place, begins, here.vehicle)?;
+        let count = draft.places().len() - 1;
+        Ok(if count == 0 {
+            "The start line is here. Go to where the first place is to be".to_owned()
+        } else {
+            let far_m = draft.length_m() - before_m;
+            format!("Place {count} is here, {far_m:.0} m from the last")
+        })
+    }
+
+    /// What there is to choose on a page, each with what it does.
+    fn offers(&self, page: &Page, around: &Around<'_>) -> Vec<(String, Act)> {
+        let mine = self
+            .shelf
+            .as_ref()
+            .map_or(&[][..], |shelf| &shelf.scenarios);
+        let is_in_one = around.attempt.is_some_and(|attempt| attempt.chosen);
+        let mut offers = Vec::new();
+        let mut offer = |words: String, act: Act| offers.push((words, act));
+        match page {
+            Page::Main => {
+                match &self.draft {
+                    Some(draft) => offer(
+                        format!("Go on making {}", draft.title),
+                        Act::Go(Page::Making),
+                    ),
+                    None => offer("Make a challenge from here".to_owned(), Act::New),
+                }
+                if !mine.is_empty() {
+                    offer(
+                        format!("Your challenges: {}", mine.len()),
+                        Act::Go(Page::Mine(0)),
+                    );
+                }
+                if around.is_shared {
+                    offer(
+                        format!("Shared on this server: {}", around.shared.len()),
+                        Act::Go(Page::Shared(0)),
+                    );
+                }
+                if around.has_files {
+                    offer("Take in a challenge from a file".to_owned(), Act::TakeFiles);
+                }
+                if is_in_one {
+                    offer("Leave this challenge".to_owned(), Act::Leave);
+                }
+            }
+            Page::Making => {
+                let Some(draft) = &self.draft else {
+                    return offers;
+                };
+                offer(
+                    if draft.places().is_empty() {
+                        "Put the start line here".to_owned()
+                    } else {
+                        "Put the next place here".to_owned()
+                    },
+                    Act::Place,
+                );
+                offer("Take back the last place".to_owned(), Act::TakeBack);
+                offer(
+                    match draft.vehicle() {
+                        Some(vehicle) => format!("Vehicle: {}", vehicle.word()),
+                        None => "Vehicle: none".to_owned(),
+                    },
+                    Act::Vehicle,
+                );
+                offer(
+                    format!("Reached within: {:.0} m", draft.size_m()),
+                    Act::Size,
+                );
+                offer(
+                    format!("Time for gold: {}", minutes(draft.gold_s())),
+                    Act::Go(Page::Times),
+                );
+                offer(format!("Name: {}", draft.title), Act::Name);
+                let is_going = around
+                    .attempt
+                    .is_some_and(|attempt| attempt.finish.is_none());
+                if is_in_one && is_going && self.trying.is_some() {
+                    offer("Leave this challenge".to_owned(), Act::Leave);
+                } else {
+                    offer("Try it".to_owned(), Act::Try);
+                }
+                offer("Keep it and stop making it".to_owned(), Act::Finish);
+                offer("Share it".to_owned(), Act::Go(Page::Share(draft.id())));
+            }
+            Page::Times => {
+                offer("More time".to_owned(), Act::Gold(true));
+                offer("Less time".to_owned(), Act::Gold(false));
+                offer("By your own best time".to_owned(), Act::OwnTime);
+            }
+            Page::Mine(from) => {
+                let one = |scenario: &Scenario| {
+                    let page = Page::One(scenario.id.clone());
+                    (scenario.title.clone(), Act::Go(page))
+                };
+                return paged(mine, *from, one, Page::Mine);
+            }
+            Page::One(id) => {
+                offer("Play it".to_owned(), Act::Play(id.clone()));
+                offer("Change it".to_owned(), Act::Change(id.clone()));
+                offer("Share it".to_owned(), Act::Go(Page::Share(id.clone())));
+                offer(
+                    "Throw it away".to_owned(),
+                    Act::Go(Page::ThrowAway(id.clone())),
+                );
+            }
+            Page::ThrowAway(id) => {
+                offer("Yes, throw it away".to_owned(), Act::ThrowAway(id.clone()));
+            }
+            Page::Share(id) => {
+                let is_tried = |scenario: &Scenario| scenario.tried_s.is_some();
+                let kept = mine.iter().find(|scenario| scenario.id == *id);
+                if kept.is_some_and(is_tried) {
+                    if around.is_shared {
+                        let words = "With everybody on this server".to_owned();
+                        offer(words, Act::ShareHere(id.clone()));
+                    }
+                    if around.has_files {
+                        offer("As a file".to_owned(), Act::ShareFile(id.clone()));
+                    }
+                }
+            }
+            Page::Shared(from) => {
+                let one = |shared: &SharedChallenge| {
+                    let page = Page::OneShared(shared.number);
+                    (shared_words(shared), Act::Go(page))
+                };
+                return paged(around.shared, *from, one, Page::Shared);
+            }
+            Page::OneShared(number) => {
+                offer("Play it".to_owned(), Act::BeginShared(*number));
+                offer("Keep it with yours".to_owned(), Act::Copy(*number));
+                let shared = around.shared.iter().find(|one| one.number == *number);
+                if shared.is_some_and(|shared| shared.own) {
+                    offer("Stop sharing it".to_owned(), Act::TakeDown(*number));
+                }
+            }
+        }
+        offers
+    }
+
+    /// What a page is called and what there is to say about it.
+    fn heading(&self, page: &Page, around: &Around<'_>) -> (String, String) {
+        let kept = |id: &String| self.shelf.as_ref().and_then(|shelf| shelf.get(id));
+        let of = |id: &String| {
+            let scenario = kept(id);
+            let title = scenario.map_or(String::new(), |scenario| scenario.title.clone());
+            (title, scenario)
+        };
+        match page {
+            Page::Main => (
+                "Challenges".to_owned(),
+                "Lay out places to reach, and race the clock".to_owned(),
+            ),
+            Page::Making => {
+                let Some(draft) = &self.draft else {
+                    return (String::new(), String::new());
+                };
+                let hint = match draft.places().len() {
+                    0 => "Go to where it is to begin".to_owned(),
+                    1 => "Go to where the first place is to be".to_owned(),
+                    count => {
+                        let places = places_words(count - 1);
+                        let far_m = draft.length_m();
+                        match draft.tried_s() {
+                            Some(tried_s) => {
+                                format!("{places}, {far_m:.0} m. Your best: {tried_s:.1} s")
+                            }
+                            None => format!("{places}, {far_m:.0} m. Not tried yet"),
+                        }
+                    }
+                };
+                (draft.title.clone(), hint)
+            }
+            Page::Times => {
+                let timing = self.draft.as_ref().map(Draft::timing).unwrap_or_default();
+                let words = Medal::ALL.map(|medal| {
+                    let time = timing.medal_s(medal).unwrap_or_default();
+                    format!("{} {}", medal.word(), minutes(time))
+                });
+                ("Times to beat".to_owned(), words.join(", "))
+            }
+            Page::Mine(_) => ("Your challenges".to_owned(), "Choose one".to_owned()),
+            Page::One(id) => {
+                let (title, scenario) = of(id);
+                (title, scenario.map(course_words).unwrap_or_default())
+            }
+            Page::ThrowAway(id) => {
+                let hint = "It cannot be brought back".to_owned();
+                (of(id).0, hint)
+            }
+            Page::Share(id) => {
+                let (title, scenario) = of(id);
+                let hint = if scenario.is_some_and(|scenario| scenario.tried_s.is_some()) {
+                    if around.is_shared || around.has_files {
+                        "Who is it for?"
+                    } else {
+                        "There is nobody here to share it with"
+                    }
+                } else {
+                    "Finish it once yourself, so that others can too"
+                };
+                (title, hint.to_owned())
+            }
+            Page::Shared(_) if around.shared.is_empty() => (
+                "Shared on this server".to_owned(),
+                "Nobody shares one here yet".to_owned(),
+            ),
+            Page::Shared(_) => (
+                "Shared on this server".to_owned(),
+                "Choose one, with its best time here".to_owned(),
+            ),
+            Page::OneShared(number) => {
+                let shared = around.shared.iter().find(|one| one.number == *number);
+                shared.map_or((String::new(), String::new()), |shared| {
+                    let places = places_words(shared.places as usize);
+                    let by = by_words(shared.vehicle);
+                    let hint = format!("{places}, {:.0} m, {by}", shared.length_m);
+                    (shared_words(shared), hint)
+                })
+            }
+        }
+    }
+
+    /// The open list: what it is of, what there is to say, and the choices, each after its
+    /// number. Empty when it is closed.
+    pub(crate) fn lines(&self, around: &Around<'_>) -> Vec<String> {
+        let Some(page) = &self.page else {
+            return Vec::new();
+        };
+        let (title, hint) = self.heading(page, around);
+        let hint = if self.hint.is_empty() {
+            hint
+        } else {
+            self.hint.clone()
+        };
+        let mut lines = vec![title, hint];
+        let offers = self.offers(page, around).into_iter().enumerate();
+        lines.extend(offers.map(|(place, (words, _))| format!("{} {words}", place + 1)));
+        lines.push(if matches!(page, Page::Main | Page::Making) {
+            "0 Back to the game".to_owned()
+        } else {
+            "0 Back".to_owned()
+        });
+        lines
+    }
+
+    /// The page before another.
+    fn before(&self, page: &Page) -> Option<Page> {
+        match page {
+            Page::Main | Page::Making => None,
+            Page::Times => Some(Page::Making),
+            Page::Mine(_) | Page::Shared(_) => Some(Page::Main),
+            Page::One(_) => Some(Page::Mine(0)),
+            Page::ThrowAway(id) => Some(Page::One(id.clone())),
+            Page::Share(_) if self.is_making() => Some(Page::Making),
+            Page::Share(id) => Some(Page::One(id.clone())),
+            Page::OneShared(_) => Some(Page::Shared(0)),
+        }
+    }
+
+    /// Takes a key pressed while the list is open.
+    pub(crate) fn press(&mut self, key: Key, around: &Around<'_>, store: Store<'_>) -> Vec<Deed> {
+        let Some(page) = self.page.clone() else {
+            return Vec::new();
+        };
+        let number = match key {
+            Key::U => {
+                self.page = None;
+                return Vec::new();
+            }
+            Key::Escape => 0,
+            other => match digit(other) {
+                Some(number) => usize::from(number),
+                None => return Vec::new(),
+            },
+        };
+        self.hint.clear();
+        if number == 0 {
+            self.page = self.before(&page);
+            return Vec::new();
+        }
+        let act = self
+            .offers(&page, around)
+            .into_iter()
+            .nth(number - 1)
+            .map(|(_, act)| act);
+        act.map_or(Vec::new(), |act| self.act(act, around, store))
+    }
+
+    /// Has the server take the player to the start of a challenge.
+    fn begin(&mut self, ask: ChallengeAsk) -> Vec<Deed> {
+        self.page = None;
+        self.was_finished = false;
+        self.begun = Some(ask.clone());
+        vec![Deed::Ask(ask)]
+    }
+
+    fn act(&mut self, act: Act, around: &Around<'_>, mut store: Store<'_>) -> Vec<Deed> {
+        // What has another course is no longer what is being tried.
+        if matches!(
+            act,
+            Act::Place | Act::TakeBack | Act::Vehicle | Act::Size | Act::New | Act::Change(_)
+        ) {
+            self.trying = None;
+        }
+        match act {
+            Act::Go(page) => {
+                if let Page::Share(_) | Page::Mine(_) | Page::Making = page {
+                    self.shelf(store.as_deref_mut());
+                }
+                if let (Page::Share(_), true) = (&page, self.is_making())
+                    && let Err(problem) = self.keep_draft(store)
+                {
+                    problem.clone_into(&mut self.hint);
+                    return Vec::new();
+                }
+                self.page = Some(page);
+            }
+            Act::New => {
+                self.shelf(store);
+                self.draft = Some(Draft::new(&self.free_title("My challenge"), around.name));
+                self.kept_as = None;
+                self.page = Some(Page::Making);
+            }
+            Act::Place => match self.put_down(around) {
+                Ok(words) => {
+                    // They go on to the next.
+                    self.page = None;
+                    let _ = self.keep_draft(store);
+                    return vec![Deed::Tell(words)];
+                }
+                Err(problem) => problem.clone_into(&mut self.hint),
+            },
+            Act::TakeBack => {
+                let had = self.draft.as_mut().is_some_and(Draft::take_back);
+                if !had {
+                    "There is none to take back".clone_into(&mut self.hint);
+                }
+                let _ = self.keep_draft(store);
+            }
+            Act::Vehicle | Act::Size | Act::Gold(_) | Act::OwnTime => {
+                if let Some(draft) = &mut self.draft {
+                    match act {
+                        Act::Vehicle => draft.next_vehicle(),
+                        Act::Size => draft.next_size(),
+                        Act::Gold(longer) => draft.change_gold(longer),
+                        _ if draft.tried_s().is_none() => {
+                            "You have not finished it yet".clone_into(&mut self.hint);
+                        }
+                        _ => draft.forget_gold(),
+                    }
+                }
+                let _ = self.keep_draft(store);
+            }
+            Act::Name => {
+                self.page = None;
+                return vec![Deed::Name];
+            }
+            Act::Try => match self.keep_draft(store) {
+                Ok(scenario) => {
+                    self.trying = Some(scenario.id.clone());
+                    return self.begin(ChallengeAsk::Begin(scenario.to_text()));
+                }
+                Err(problem) => problem.clone_into(&mut self.hint),
+            },
+            Act::Leave => return self.leave(),
+            Act::Finish => {
+                let words = match self.keep_draft(store) {
+                    Ok(scenario) => format!("{} is with your challenges", scenario.title),
+                    Err(problem) if self.has_enough() => {
+                        problem.clone_into(&mut self.hint);
+                        return Vec::new();
+                    }
+                    Err(_) => "There was nothing to keep".to_owned(),
+                };
+                self.draft = None;
+                self.kept_as = None;
+                self.trying = None;
+                self.page = None;
+                return vec![Deed::Tell(words)];
+            }
+            Act::Play(id) => {
+                let kept = self.shelf(store).get(&id).map(Scenario::to_text);
+                if let Some(text) = kept {
+                    self.trying = None;
+                    return self.begin(ChallengeAsk::Begin(text));
+                }
+            }
+            Act::Change(id) => {
+                // What was being made is with the others already.
+                let kept = self.shelf(store).get(&id).and_then(Draft::of);
+                match kept {
+                    Some(draft) => {
+                        self.draft = Some(draft);
+                        self.kept_as = Some(id);
+                        self.page = Some(Page::Making);
+                    }
+                    None => {
+                        "It was not made in the game and cannot be changed here"
+                            .clone_into(&mut self.hint);
+                    }
+                }
+            }
+            Act::ThrowAway(id) => {
+                self.shelf(store.as_deref_mut()).throw_away(&id, store);
+                if self.kept_as.as_ref() == Some(&id) {
+                    self.draft = None;
+                    self.kept_as = None;
+                    self.trying = None;
+                }
+                "It is gone".clone_into(&mut self.hint);
+                self.page = Some(Page::Main);
+            }
+            Act::ShareHere(id) => {
+                let kept = self.shelf(store).get(&id).map(Scenario::to_text);
+                self.page = None;
+                return kept
+                    .map(|text| Deed::Ask(ChallengeAsk::Share(text)))
+                    .into_iter()
+                    .collect();
+            }
+            Act::ShareFile(id) => {
+                let kept = self.shelf(store).get(&id).map(Scenario::to_text);
+                self.page = None;
+                return kept
+                    .map(|text| Deed::Give(format!("{id}{FILE_ENDING}"), text))
+                    .into_iter()
+                    .collect();
+            }
+            Act::BeginShared(number) => {
+                self.trying = None;
+                return self.begin(ChallengeAsk::BeginShared(number));
+            }
+            Act::Copy(number) => {
+                self.page = None;
+                return vec![Deed::Ask(ChallengeAsk::Copy(number))];
+            }
+            Act::TakeDown(number) => {
+                self.page = None;
+                return vec![Deed::Ask(ChallengeAsk::TakeDown(number))];
+            }
+            Act::TakeFiles => {
+                self.page = None;
+                return vec![Deed::TakeFiles];
+            }
+        }
+        Vec::new()
+    }
+
+    /// Whether there is enough of the draft that it would be a pity to lose it.
+    fn has_enough(&self) -> bool {
+        let draft = self.draft.as_ref();
+        draft.is_some_and(|draft| draft.places().len() > 1)
+    }
+
+    /// Takes the name that was typed for the draft.
+    pub(crate) fn named(&mut self, name: &str, mut store: Store<'_>) {
+        self.open();
+        let title: String = name.trim().chars().take(MAX_TITLE_CHARS).collect();
+        let mut letters = title.chars();
+        let Some(first) = letters.next() else {
+            return;
+        };
+        let title: String = first.to_uppercase().chain(letters).collect();
+        let id = Draft::new(&title, "").id();
+        let kept_as = self.kept_as.clone();
+        let is_taken = self.shelf(store.as_deref_mut()).get(&id).is_some();
+        if is_taken && kept_as.as_ref() != Some(&id) {
+            "Another of your challenges has that name".clone_into(&mut self.hint);
+            return;
+        }
+        if let Some(draft) = &mut self.draft {
+            draft.title = title;
+        }
+        let was_tried = self.trying.is_some();
+        if let Ok(scenario) = self.keep_draft(store)
+            && was_tried
+        {
+            // What is being tried goes by its old name on the server until it begins again.
+            self.trying = None;
+            self.begun = Some(ChallengeAsk::Begin(scenario.to_text()));
+        }
+    }
+
+    /// Takes in challenges that came from others, each as the text of a file. Returns what to
+    /// tell the player.
+    pub(crate) fn take_in(&mut self, texts: &[String], mut store: Store<'_>) -> String {
+        let mut came = Vec::new();
+        let mut problem = None;
+        let mut had = 0;
+        for text in texts {
+            let mut scenario = match Scenario::from_player(text) {
+                Ok(scenario) => scenario,
+                Err(why) => {
+                    problem = Some(why);
+                    continue;
+                }
+            };
+            let shelf = self.shelf(store.as_deref_mut());
+            // The same one again is no other. What anybody's best is does not matter.
+            let is_same = |kept: &Scenario| {
+                let timing = kept.timing == scenario.timing;
+                timing && kept.title == scenario.title && kept.course() == scenario.course()
+            };
+            if shelf.scenarios.iter().any(is_same) {
+                had += 1;
+                continue;
+            }
+            if shelf.get(&scenario.id).is_some() {
+                scenario.title = self.free_title(&scenario.title);
+                scenario.id = Draft::new(&scenario.title, "").id();
+            }
+            let title = scenario.title.clone();
+            if self
+                .shelf(store.as_deref_mut())
+                .put(scenario, store.as_deref_mut())
+            {
+                came.push(title);
+            } else {
+                problem = Some("You have as many challenges as can be kept".to_owned());
+            }
+        }
+        match (came.as_slice(), problem) {
+            ([], Some(problem)) => problem,
+            ([], None) if had > 0 => "You have it already".to_owned(),
+            ([], None) => "There was no challenge".to_owned(),
+            ([title], _) => format!("{title} is with your challenges"),
+            (several, _) => format!("{} are with your challenges", several.len()),
+        }
+    }
+}
+
+/// How high somebody has to be to begin in the air, for whoever says how they are going.
+pub(crate) fn is_aloft(above_m: f64) -> bool {
+    above_m > ALOFT_FROM_M
+}
+
+#[cfg(test)]
+mod tests;

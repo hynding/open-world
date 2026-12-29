@@ -16,6 +16,7 @@ mod ground;
 mod hud;
 pub(crate) mod lamps;
 pub(crate) mod lead;
+pub(crate) mod making;
 mod replay;
 pub mod runs;
 mod server;
@@ -31,7 +32,7 @@ pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 pub(crate) use hud::panel_line_middle_px;
 pub use hud::{Hud, Minimap};
 pub(crate) use hud::{TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
-pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
+pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{

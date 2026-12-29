@@ -28,7 +28,7 @@ pub const ACTIONS: [(&str, &str, Key); 24] = [
     ("Pin in the map", "pin", Key::K),
     ("Find a place", "find", Key::T),
     ("Photo mode", "photo", Key::P),
-    ("Your runs", "runs", Key::U),
+    ("Challenges", "runs", Key::U),
     ("Settings", "settings", Key::O),
 ];
 

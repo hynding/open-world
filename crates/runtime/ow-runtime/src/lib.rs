@@ -14,6 +14,7 @@ mod body;
 mod breaker_mesh;
 mod car_mesh;
 mod carried;
+mod challenges;
 mod cleaners_mesh;
 mod client;
 mod cone_mesh;
@@ -73,6 +74,7 @@ mod works_mesh;
 mod yard_sale_mesh;
 
 pub use airliners::{AirRoute, AirSort};
+pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use fairground::PlacedWheel;

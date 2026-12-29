@@ -147,3 +147,28 @@ fn an_interpreter_changes_its_language_when_told() {
     interpreter.reword(label.iter_mut());
     assert!(matches!(&label[0].widget, Widget::Progress { label, .. } if label == "Salud"));
 }
+
+#[test]
+fn the_maker_of_challenges_speaks_it() {
+    for (line, said) in [
+        (
+            "1 Place 3 is here, 40 m from the last",
+            "1 El lugar 3 está aquí, a 40 m del anterior",
+        ),
+        ("1 place, 100 m, on foot", "1 lugar, 100 m, a pie"),
+        ("4 places, 240 m, bicycle", "4 lugares, 240 m, bicicleta"),
+        ("3 Vehicle: none", "3 Vehículo: ninguno"),
+        (
+            "2 Pier dash, by Bo: 0:31 by Cy",
+            "2 Pier dash, de Bo: 0:31 de Cy",
+        ),
+        ("My challenge 2", "Mi reto 2"),
+        ("On to place 1 of 3.", "Sigue al lugar 1 de 3."),
+        (
+            "gold 0:31, silver 0:39, bronze 0:52",
+            "oro 0:31, plata 0:39, bronce 0:52",
+        ),
+    ] {
+        assert_eq!(spanish(line), said);
+    }
+}

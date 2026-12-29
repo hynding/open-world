@@ -271,3 +271,6 @@ core crate, and any exception to the engineering standards.
 | [0314](0314-window-cleaners.md) | On working days somebody cleans the windows of a quarter of the tall buildings |
 | [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
 | [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |
+| [0450](0450-challenges-laid-out-in-the-game.md) | A player lays a challenge out by going where it leads, and shares it once they have finished it |
+| [0451](0451-a-players-own-challenge-on-the-server.md) | A player begins a challenge alone on the server, which takes only timed courses and keeps a board of shared ones |
+| [0452](0452-files-to-and-from-players.md) | Files that players pass on go through a port of their own |

@@ -29,6 +29,7 @@ use crate::earth::kites::KiteLayer;
 use crate::earth::labels::put_before;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
+use crate::earth::maker_layer::MakerLayer;
 use crate::earth::marks::MarkLayer;
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pigeons::{self, Pigeons};
@@ -56,6 +57,7 @@ use crate::earth::{
 use crate::garbage_truck_mesh::reached_m;
 use crate::play::lamps::shown_by;
 use crate::play::round_of_tile;
+use crate::play::runs::RunsAsk;
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
@@ -279,6 +281,8 @@ pub struct EarthViewer {
     play: Option<Play>,
     /// The player's own runs of a challenge.
     runs: RunLayer,
+    /// The player's challenges, and the one they are making.
+    maker: MakerLayer,
     config: EarthViewerConfig,
     camera: FlyCamera,
     /// The units the player reads.
@@ -655,6 +659,7 @@ impl EarthViewer {
                 money_cents: None,
             }),
             runs: RunLayer::default(),
+            maker: MakerLayer::default(),
             menu: None,
             spells: None,
             camera: FlyCamera::new(config.start),
@@ -1003,10 +1008,12 @@ impl EarthViewer {
                 _ => play.notice.0.clone(),
             };
             // What is being typed to say stands where the way does.
-            let guidance = match play.controls.saying() {
-                Some(_) => "",
-                None => &guidance,
+            let guidance = match (play.controls.saying(), play.controls.naming()) {
+                (Some(_), _) => String::new(),
+                (None, Some(name)) => format!("Name: {name}_"),
+                (None, None) => guidance,
             };
+            let guidance = guidance.as_str();
             widgets.extend(play.hud.widgets(status, play.controls.typing(), guidance));
             if status.world_seconds > 0.0 && status.activity != PlayerActivity::Waiting {
                 let longitude_deg = play.followed.map_or_else(
@@ -1083,7 +1090,8 @@ impl EarthViewer {
         }
         // While pictures are taken the camera has the controls, and the
         // player stands as they were.
-        let input = if play.photo.is_some() || self.menu.is_some() || self.runs.has_keys() {
+        let is_choosing = self.menu.is_some() || self.runs.has_keys() || self.maker.has_keys();
+        let input = if play.photo.is_some() || is_choosing {
             play.controls.let_go();
             play.controls.handle(&[], 0.0)
         } else {
@@ -1580,6 +1588,7 @@ impl EarthViewer {
             && play.photo.is_none()
             && self.menu.is_none()
             && !self.runs.has_keys()
+            && !self.maker.has_keys()
             && !play.controls.is_typing()
             && status.panel.is_empty()
             && !self.map_on;
@@ -2128,10 +2137,10 @@ impl EarthViewer {
                         self.menu = None;
                         break;
                     }
-                    Pressed::Runs => {
+                    Pressed::Challenges => {
                         self.menu = None;
-                        if !self.runs.open() {
-                            self.tell("Only a timed challenge has runs to watch".to_owned());
+                        if self.maker.is_making() || !self.runs.open(self.maker.can_begin_again()) {
+                            self.maker.open();
                         }
                         break;
                     }
@@ -2162,6 +2171,38 @@ impl EarthViewer {
             context.spell(spelling);
         }
         was_open
+    }
+
+    /// Takes the keys that are for the player's runs and challenges, and tells them what came
+    /// of it. `busy` is whether the keys are for something else.
+    fn step_challenges(&mut self, context: &mut ClientContext<'_>, busy: bool) {
+        let Some(play) = &mut self.play else {
+            return;
+        };
+        let looks_deg = play.controls.rig().heading_rad.to_degrees();
+        if let Some(name) = play.controls.take_name() {
+            self.maker.named(&name, context);
+        }
+        let can_begin_again = self.maker.can_begin_again();
+        // The key for one is the key for the other: a list that is open has it, and whoever
+        // is making a challenge goes on with that, also while they try it.
+        let runs_busy = busy || self.maker.is_up() || self.maker.is_making();
+        if let Some(words) = self.runs.step(context, runs_busy, can_begin_again) {
+            self.tell(words);
+        }
+        match self.runs.take_asked() {
+            Some(RunsAsk::Again) => self.maker.begin_again(context),
+            Some(RunsAsk::Leave) => self.maker.leave(context),
+            Some(RunsAsk::Others) => self.maker.open(),
+            None => {}
+        }
+        let maker_busy = busy || self.runs.has_keys();
+        let (told, spelling) = self.maker.step(context, maker_busy, looks_deg);
+        if let Some(words) = told {
+            self.tell(words);
+        }
+        // The key that chose it is not its first letter.
+        self.spells = spelling.or(self.spells.take());
     }
 
     /// Tells the player something for a moment.
@@ -2292,18 +2333,15 @@ impl ClientModule for EarthViewer {
             .as_ref()
             .is_some_and(|play| play.controls.is_typing() || play.photo.is_some());
         // Neither do the settings open over a run that is watched.
-        let is_busy = typing || self.runs.is_up();
+        let is_busy = typing || self.runs.is_up() || self.maker.is_up();
         let typing = self.step_menu(context, is_busy) || typing;
         if self.play.is_some() {
-            let told = self.runs.step(context, typing);
-            if let Some(words) = told {
-                self.tell(words);
-            }
+            self.step_challenges(context, typing);
             if self.runs.is_watching() && self.map_on {
                 self.set_map(false);
             }
         }
-        let typing = typing || self.runs.has_keys();
+        let typing = typing || self.runs.has_keys() || self.maker.has_keys();
         let list_open = self.play.is_some()
             && context
                 .status
@@ -2553,7 +2591,7 @@ impl ClientModule for EarthViewer {
             // The settings are drawn like any other list, in place of one.
             let list = match &self.menu {
                 Some(menu) => Some(menu.lines(context.settings)),
-                None => self.runs.list(context),
+                None => self.runs.list(context).or_else(|| self.maker.list(context)),
             };
             let settings = list.map(|mut lines| {
                 if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
@@ -2647,6 +2685,11 @@ impl ClientModule for EarthViewer {
             .gauge("sky.rainbow", f64::from(self.rainbow.shows()));
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.runs.draw(context, eye, elapsed);
+        let terrain = self.terrain.as_ref();
+        self.maker
+            .draw(context, eye, elapsed, &|latitude_rad, longitude_rad| {
+                terrain?.ground_height_m(latitude_rad, longitude_rad)
+            });
         self.wakes.update(
             context.ports,
             (context.snapshot, self.voyages.hulls()),
@@ -2902,7 +2945,7 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, self.landmarks.placed(), &poles, &air);
         let flying = self.flags.count() as f64;
         context.ports.telemetry.gauge("flags", flying);
-        let is_hidden = self.menu.is_some() || self.runs.has_keys();
+        let is_hidden = self.menu.is_some() || self.runs.has_keys() || self.maker.has_keys();
         if let Some(play) = &mut self.play {
             play.aim
                 .draw(context.ports, eye, is_hidden || play.photo.is_some());

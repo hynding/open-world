@@ -41,6 +41,7 @@ mod labels;
 mod lamps;
 mod landmarks;
 mod lawn;
+mod maker_layer;
 mod marks;
 mod photo;
 mod pigeons;

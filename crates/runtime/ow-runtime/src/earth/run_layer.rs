@@ -1,7 +1,7 @@
 //! The player's own runs of a challenge over the world: the ghost they race, the run they
 //! watch again, and the list to choose from.
 
-use crate::play::runs::{Asked, RunMoment, Runs};
+use crate::play::runs::{Asked, RunMoment, Runs, RunsAsk};
 use crate::play::{CameraRoom, PlayControls};
 use crate::seats::sits_on;
 use crate::settings::KeyMap;
@@ -87,14 +87,26 @@ fn hint(device: Device, keys: &KeyMap) -> String {
 }
 
 impl RunLayer {
-    /// Opens the list of runs. Returns false where there is no challenge that is timed.
-    pub(super) fn open(&mut self) -> bool {
-        self.runs.open()
+    /// Opens the list of runs. `can_begin_again` is whether the player began the challenge and
+    /// can begin it again. Returns false where there is no challenge that is timed.
+    pub(super) fn open(&mut self, can_begin_again: bool) -> bool {
+        self.runs.open(can_begin_again)
+    }
+
+    /// What was asked for in the list that is not about runs, once.
+    pub(super) fn take_asked(&mut self) -> Option<RunsAsk> {
+        self.runs.take_asked()
     }
 
     /// Follows the player's attempt and takes the keys that are for their runs. `busy` is
-    /// whether the keys are for something else. Returns something to tell the player.
-    pub(super) fn step(&mut self, context: &mut ClientContext<'_>, busy: bool) -> Option<String> {
+    /// whether the keys are for something else, and `can_begin_again` whether the player
+    /// began the challenge and can begin it again. Returns something to tell the player.
+    pub(super) fn step(
+        &mut self,
+        context: &mut ClientContext<'_>,
+        busy: bool,
+        can_begin_again: bool,
+    ) -> Option<String> {
         self.has_keys = false;
         self.seen = None;
         let status = context.status?;
@@ -140,10 +152,8 @@ impl RunLayer {
                 self.runs.watch = None;
             }
         } else if !busy && status.panel.is_empty() && pressed.into_iter().any(|key| key == Key::U) {
-            self.has_keys = true;
-            if !self.runs.open() {
-                tell = Some("Only a timed challenge has runs to watch".to_owned());
-            }
+            // Where there is no challenge the key is for finding one.
+            self.has_keys = self.runs.open(can_begin_again);
         }
         for line in self.runs.take_news() {
             context.ports.telemetry.log(

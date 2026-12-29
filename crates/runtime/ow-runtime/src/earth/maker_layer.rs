@@ -1,0 +1,362 @@
+//! The player's challenges over the world: the list to make and choose them in, the places of
+//! the one they are laying out, and the files they pass on.
+
+use crate::play::making::{Around, Deed, FILE_ENDING, Here, Workshop, is_aloft};
+use crate::{ClientContext, Presenter, Spelling};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, Transform, Vec3};
+use ow_port_net::Delivery;
+use ow_port_platform::{InputEvent, Key};
+use ow_port_telemetry::Severity;
+use ow_scenario::{Activity, DraftPlace, PropKind};
+use ow_session::{
+    Appearance, ChallengeNews, NetId, PlayerActivity, PlayerStatus, PrimitiveShape,
+    ReplicatedEntity, Snapshot, StandIn,
+};
+
+/// How tall and how wide what stands at a place that is laid out is, in metres: less than what
+/// shows where to go in a challenge, as many stand at once.
+const MARK_SIZE_M: (f32, f32) = (14.0, 0.5);
+/// The colours of the start line and of the places after it, as linear red, green and blue.
+const START_COLOR: [f32; 4] = [0.05, 0.75, 0.2, 1.0];
+const PLACE_COLOR: [f32; 4] = [0.05, 0.4, 1.0, 1.0];
+/// From what length on, in metres, something on two wheels is a bicycle and a motorcycle, and
+/// not a scooter or a board.
+const BICYCLE_FROM_M: f32 = 1.5;
+const MOTORCYCLE_FROM_M: f32 = 1.95;
+
+/// The player's challenges, as the viewer shows them.
+pub(super) struct MakerLayer {
+    workshop: Workshop,
+    marks: Presenter,
+    /// Whether the keys were for this in this frame.
+    has_keys: bool,
+    here: Option<Here>,
+}
+
+impl Default for MakerLayer {
+    fn default() -> Self {
+        Self {
+            workshop: Workshop::default(),
+            marks: Presenter::new(),
+            has_keys: false,
+            here: None,
+        }
+    }
+}
+
+/// The vehicle somebody is in, if a challenge can put one like it out.
+fn vehicle_of(activity: PlayerActivity, followed: &Appearance) -> Option<PropKind> {
+    let Appearance::Figure { kind, size, .. } = followed else {
+        return None;
+    };
+    match (activity, kind) {
+        (PlayerActivity::Driving, _) => Some(PropKind::Car),
+        (PlayerActivity::Flying, StandIn::Seaplane) => Some(PropKind::Seaplane),
+        (PlayerActivity::Flying, _) => Some(PropKind::Aeroplane),
+        (PlayerActivity::Helicopter, _) => Some(PropKind::Helicopter),
+        (PlayerActivity::Boating, _) => Some(PropKind::Boat),
+        (PlayerActivity::Sailing, _) => Some(PropKind::Dinghy),
+        (PlayerActivity::JetSkiing, _) => Some(PropKind::JetSki),
+        (PlayerActivity::Paddling, _) => Some(PropKind::Paddleboard),
+        (PlayerActivity::Riding, StandIn::Bike) if size.z >= MOTORCYCLE_FROM_M => {
+            Some(PropKind::Motorcycle)
+        }
+        (PlayerActivity::Riding, StandIn::Bike) if size.z >= BICYCLE_FROM_M => {
+            Some(PropKind::Bicycle)
+        }
+        _ => None,
+    }
+}
+
+/// Where the player is and what they are in.
+fn here(status: &PlayerStatus, snapshot: &Snapshot, looks_deg: f64) -> Option<Here> {
+    let own = status.follow?;
+    if status.activity == PlayerActivity::Waiting {
+        return None;
+    }
+    let followed = snapshot.entities.iter().find(|entity| entity.id == own)?;
+    let place = Geodetic::from_ecef(followed.transform.translation);
+    let vehicle = vehicle_of(status.activity, &followed.appearance);
+    let above_m = f64::from(status.above_m);
+    let is_afoot = matches!(
+        status.activity,
+        PlayerActivity::OnFoot | PlayerActivity::Climbing
+    );
+    let activity = match status.activity {
+        PlayerActivity::Swimming | PlayerActivity::Diving => Activity::Swimming,
+        activity if activity.airborne() && is_aloft(above_m) => Activity::Airborne,
+        _ if vehicle.is_some() => Activity::Driving,
+        PlayerActivity::Falling => Activity::OnFoot,
+        _ if is_afoot => Activity::OnFoot,
+        _ => Activity::Driving,
+    };
+    // Whoever is in something begins the way it points, and others the way they look.
+    let frame = LocalFrame::at(place);
+    let ahead = followed
+        .transform
+        .rotation
+        .rotate(Vec3::new(0.0, 0.0, -1.0));
+    let ahead = frame.direction_to_local(ahead.as_dvec3());
+    let points_deg = ahead.x.atan2(-ahead.z).to_degrees();
+    Some(Here {
+        place: DraftPlace {
+            latitude_deg: place.latitude_rad.to_degrees(),
+            longitude_deg: place.longitude_rad.to_degrees(),
+            heading_deg: if vehicle.is_some() {
+                points_deg
+            } else {
+                looks_deg
+            }
+            .rem_euclid(360.0),
+            height_m: (activity != Activity::Airborne).then_some(place.height_m),
+            activity,
+        },
+        vehicle,
+        above_m,
+    })
+}
+
+fn around<'a>(context: &'a ClientContext<'_>, here: Option<Here>) -> Around<'a> {
+    let is_shared = context.ports.net.capabilities().remote;
+    let welcome = context.session.welcome.as_ref();
+    Around {
+        here,
+        is_shared,
+        has_files: context.has_files(),
+        shared: &context.session.challenges,
+        attempt: context.status.and_then(|status| status.attempt.as_ref()),
+        name: welcome
+            .filter(|_| is_shared)
+            .map_or("", |welcome| welcome.name.as_str()),
+    }
+}
+
+impl MakerLayer {
+    /// Opens the player's challenges.
+    pub(super) fn open(&mut self) {
+        self.workshop.open();
+    }
+
+    /// Whether the keys were for the player's challenges in this frame.
+    pub(super) fn has_keys(&self) -> bool {
+        self.has_keys
+    }
+
+    /// Whether the list is open.
+    pub(super) fn is_up(&self) -> bool {
+        self.workshop.is_open()
+    }
+
+    /// Whether a challenge is being laid out.
+    pub(super) fn is_making(&self) -> bool {
+        self.workshop.is_making()
+    }
+
+    /// Whether the player's challenge can be begun again from its start.
+    pub(super) fn can_begin_again(&self) -> bool {
+        self.workshop.can_begin_again()
+    }
+
+    /// Has the player's challenge begin again from its start.
+    pub(super) fn begin_again(&mut self, context: &mut ClientContext<'_>) {
+        let deeds = self.workshop.begin_again();
+        let _ = self.do_all(deeds, context);
+    }
+
+    /// Has the player leave the challenge they began.
+    pub(super) fn leave(&mut self, context: &mut ClientContext<'_>) {
+        let deeds = self.workshop.leave();
+        let _ = self.do_all(deeds, context);
+    }
+
+    /// Follows where the player is and takes the keys that are for their challenges. `busy` is
+    /// whether the keys are for something else; `looks_deg` is the way they look, in degrees
+    /// clockwise from north. Returns something to tell the player, and whether they are to type
+    /// a name.
+    pub(super) fn step(
+        &mut self,
+        context: &mut ClientContext<'_>,
+        busy: bool,
+        looks_deg: f64,
+    ) -> (Option<String>, Option<Spelling>) {
+        self.has_keys = false;
+        let Some(status) = context.status else {
+            return (None, None);
+        };
+        self.here = here(status, context.snapshot, looks_deg);
+        // The store is lent out for as long as something is kept in it.
+        let mut store = context.take_runs_store();
+        let mut tell = self
+            .workshop
+            .follow(&around(context, self.here), store.as_deref_mut());
+        let mut texts = Vec::new();
+        for news in context.challenge_news {
+            match news {
+                ChallengeNews::Copy(text) => texts.push(text.clone()),
+                ChallengeNews::Said(words) => tell = Some(words.clone()),
+                ChallengeNews::Board(_) => {}
+            }
+        }
+        for file in context.taken_files() {
+            texts.push(String::from_utf8(file.bytes).unwrap_or_default());
+        }
+        if !texts.is_empty() {
+            tell = Some(self.workshop.take_in(&texts, store.as_deref_mut()));
+        }
+
+        let mut deeds = Vec::new();
+        let is_wanted = status.panel.is_empty() && !busy;
+        if self.workshop.is_open() {
+            self.has_keys = true;
+            for event in context.input {
+                let InputEvent::Key { key, pressed: true } = event else {
+                    continue;
+                };
+                let around = around(context, self.here);
+                deeds.extend(self.workshop.press(*key, &around, store.as_deref_mut()));
+                if !self.workshop.is_open() {
+                    break;
+                }
+            }
+        } else if is_wanted
+            && context.input.iter().any(|event| {
+                matches!(
+                    event,
+                    InputEvent::Key {
+                        key: Key::U,
+                        pressed: true
+                    }
+                )
+            })
+        {
+            self.has_keys = true;
+            self.workshop.open();
+        }
+        context.give_back_runs_store(store);
+        let (said, spelling) = self.do_all(deeds, context);
+        let tell = said.or(tell);
+        if let Some(words) = &tell {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!("challenges: {words}"),
+            );
+        }
+        if self.workshop.is_open() {
+            context.show_list(&self.workshop.lines(&around(context, self.here)));
+        }
+        if self.workshop.is_making() {
+            context.show_making();
+        }
+        (tell, spelling)
+    }
+
+    /// Does what was chosen. Returns something to tell the player, and whether they are to type
+    /// a name.
+    fn do_all(
+        &mut self,
+        deeds: Vec<Deed>,
+        context: &mut ClientContext<'_>,
+    ) -> (Option<String>, Option<Spelling>) {
+        let (mut tell, mut spelling) = (None, None);
+        for deed in deeds {
+            match deed {
+                Deed::Ask(ask) => {
+                    let sent = context
+                        .ports
+                        .net
+                        .broadcast(Delivery::ReliableOrdered, ask.encode());
+                    if let Err(error) = sent {
+                        tell = Some(format!("The server was not reached: {error}"));
+                    }
+                }
+                Deed::Give(name, text) => {
+                    tell = Some(match context.give_file(&name, text.as_bytes()) {
+                        Ok(place) => format!("{name} is in {place}"),
+                        Err(problem) => problem,
+                    });
+                }
+                Deed::TakeFiles => {
+                    let words = context.ask_for_files(FILE_ENDING);
+                    tell = Some(words.unwrap_or_else(|problem| problem)).filter(|w| !w.is_empty());
+                }
+                Deed::Name => spelling = Some(Spelling::Naming),
+                Deed::Tell(words) => tell = Some(words),
+            }
+        }
+        (tell, spelling)
+    }
+
+    /// Takes the name the player typed for the challenge they are making.
+    pub(super) fn named(&mut self, name: &str, context: &mut ClientContext<'_>) {
+        let mut store = context.take_runs_store();
+        self.workshop.named(name, store.as_deref_mut());
+        context.give_back_runs_store(store);
+    }
+
+    /// The list, when it is open.
+    pub(super) fn list(&self, context: &ClientContext<'_>) -> Option<Vec<String>> {
+        self.workshop
+            .is_open()
+            .then(|| self.workshop.lines(&around(context, self.here)))
+    }
+
+    /// Stands something at every place that is laid out, as seen from `eye` after `elapsed_s`
+    /// seconds. `ground_m` is how high the ground is somewhere, in metres above the ellipsoid.
+    pub(super) fn draw(
+        &mut self,
+        context: &mut ClientContext<'_>,
+        eye: DVec3,
+        elapsed_s: f64,
+        ground_m: &dyn Fn(f64, f64) -> Option<f64>,
+    ) {
+        let places = self.workshop.shown();
+        if places.is_empty() && self.marks.drawn_count() == 0 {
+            return;
+        }
+        let near_m = self.here.and_then(|here| here.place.height_m);
+        let marks = places.iter().enumerate().map(|(number, place)| {
+            let (latitude, longitude) = (
+                place.latitude_deg.to_radians(),
+                place.longitude_deg.to_radians(),
+            );
+            let foot_m = place
+                .height_m
+                .or_else(|| ground_m(latitude, longitude))
+                .or(near_m)
+                .unwrap_or(0.0);
+            let (tall, wide) = MARK_SIZE_M;
+            let middle = Geodetic::new(latitude, longitude, foot_m + f64::from(tall) * 0.5);
+            let frame = LocalFrame::at(middle);
+            ReplicatedEntity {
+                id: NetId(number as u64 + 1),
+                transform: Transform::from_translation(frame.origin)
+                    .with_rotation(frame.orientation().as_quat()),
+                appearance: Appearance::Primitive {
+                    shape: PrimitiveShape::Sphere,
+                    size: Vec3::new(wide, tall, wide),
+                    color: if number == 0 {
+                        START_COLOR
+                    } else {
+                        PLACE_COLOR
+                    },
+                },
+            }
+        });
+        let snapshot = Snapshot {
+            tick: context.snapshot.tick,
+            entities: marks.collect(),
+        };
+        self.marks.look_from(Some(eye), elapsed_s);
+        if let Err(error) = self.marks.sync(&snapshot, context.ports.render.as_mut()) {
+            context.ports.telemetry.log(
+                Severity::Error,
+                "earth_viewer",
+                &format!("the places of a challenge are not drawn: {error}"),
+            );
+        }
+        let shown = self.marks.drawn_count() as f64;
+        context.ports.telemetry.gauge("challenge.places", shown);
+    }
+}

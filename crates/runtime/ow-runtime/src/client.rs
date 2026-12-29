@@ -11,15 +11,15 @@ use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::{Delivery, NetEvent};
-use ow_port_platform::{InputEvent, Viewport};
+use ow_port_platform::{FilePort, InputEvent, TakenFile, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
-    Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
-    PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, ReplicatedEntity, Roster,
-    Snapshot, Speech, StandIn, Update, Welcome, message_kind,
+    Appearance, ChallengeNews, Chat, ClientView, Hello, MessageKind, MoveTo, NetId,
+    PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal,
+    ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Welcome, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::CarRules;
@@ -57,6 +57,8 @@ pub struct SessionNews {
     pub board: Vec<String>,
     /// How the escalators there go, by the server's rules.
     pub escalators: ow_assembly::EscalatorRules,
+    /// The challenges that players share on the server.
+    pub challenges: Vec<ow_session::SharedChallenge>,
 }
 
 /// What a client module can reach during a frame.
@@ -74,6 +76,8 @@ pub struct ClientContext<'a> {
     pub session: &'a SessionNews,
     /// What was heard said since the previous frame, as it came.
     pub speech: &'a [Speech],
+    /// What the server said about challenges since the previous frame.
+    pub(crate) challenge_news: &'a [ChallengeNews],
     /// What the server said was heard since the previous frame.
     pub noises: &'a [Noise],
     /// Input since the previous frame, in the order it happened.
@@ -111,6 +115,7 @@ pub struct ClientContext<'a> {
     server_chosen: &'a mut Option<usize>,
     aside: &'a mut Aside,
     runs_store: &'a mut Option<Box<dyn ow_port_storage::StoragePort>>,
+    files: &'a mut Option<Box<dyn FilePort>>,
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
 }
@@ -142,6 +147,56 @@ impl ClientContext<'_> {
         &mut self,
     ) -> Option<&mut (dyn ow_port_storage::StoragePort + 'static)> {
         self.runs_store.as_deref_mut()
+    }
+
+    /// The same store, for as long as it takes to keep something in it. It is given back with
+    /// [`ClientContext::give_back_runs_store`].
+    pub(crate) fn take_runs_store(&mut self) -> Option<Box<dyn ow_port_storage::StoragePort>> {
+        self.runs_store.take()
+    }
+
+    /// Takes the store back that was lent.
+    pub(crate) fn give_back_runs_store(
+        &mut self,
+        store: Option<Box<dyn ow_port_storage::StoragePort>>,
+    ) {
+        *self.runs_store = store;
+    }
+
+    /// Whether files can be passed on to others and taken in from them.
+    pub(crate) fn has_files(&self) -> bool {
+        self.files.is_some()
+    }
+
+    /// Gives the player a file to pass on. Returns where they find it, or what is wrong, in
+    /// words for them.
+    pub(crate) fn give_file(&mut self, name: &str, bytes: &[u8]) -> Result<String, String> {
+        let files = self
+            .files
+            .as_mut()
+            .ok_or("There is nowhere to put a file")?;
+        files.give(name, bytes).map_err(|error| error.to_string())
+    }
+
+    /// Asks the player for files whose names end so. Returns what they have to do, or what is
+    /// wrong, in words for them.
+    pub(crate) fn ask_for_files(&mut self, ending: &str) -> Result<String, String> {
+        let files = self
+            .files
+            .as_mut()
+            .ok_or("There is nowhere to take a file from")?;
+        files.ask(ending).map_err(|error| error.to_string())
+    }
+
+    /// The files the player gave the game since this was last asked.
+    pub(crate) fn taken_files(&mut self) -> Vec<TakenFile> {
+        let files = self.files.as_mut();
+        files.map(|files| files.poll()).unwrap_or_default()
+    }
+
+    /// Says for this frame that the player is laying a challenge out.
+    pub(crate) fn show_making(&mut self) {
+        self.aside.making = true;
     }
 
     /// Asks for the keys of the next frame as they are, and not as what they
@@ -313,6 +368,8 @@ pub struct Client {
     /// What was heard said since the last frame.
     speech: Vec<Speech>,
     noises: Vec<Noise>,
+    /// What the server said about challenges since the last frame.
+    challenge_news: Vec<ChallengeNews>,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
     /// Whether the server this client is connected to was moved to.
@@ -331,6 +388,8 @@ pub struct Client {
     settings_keeper: Option<SettingsKeeper>,
     /// Where the player's runs of challenges are kept.
     runs_store: Option<Box<dyn ow_port_storage::StoragePort>>,
+    /// How files are passed on and taken in.
+    files: Option<Box<dyn FilePort>>,
     narrator: Narrator,
     /// Puts what the player is told in their language.
     interpreter: crate::settings::Interpreter,
@@ -356,6 +415,7 @@ impl Client {
             session: SessionNews::default(),
             speech: Vec::new(),
             noises: Vec::new(),
+            challenge_news: Vec::new(),
             identity: None,
             handed: false,
             status: None,
@@ -371,6 +431,7 @@ impl Client {
             settings: Settings::default(),
             settings_keeper: None,
             runs_store: None,
+            files: None,
             narrator: Narrator::default(),
             interpreter: crate::settings::Interpreter::default(),
         }
@@ -445,6 +506,7 @@ impl Client {
         self.session.ended = None;
         self.session.move_to = None;
         self.session.roster = Roster::default();
+        self.session.challenges.clear();
         self.handed = true;
     }
 
@@ -580,6 +642,12 @@ impl Client {
                         self.session.chat_count += 1;
                     })
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::ChallengeNews) => ChallengeNews::decode(&bytes)
+                    .map(|news| match news {
+                        ChallengeNews::Board(shared) => self.session.challenges = shared,
+                        news => self.challenge_news.push(news),
+                    })
+                    .map_err(|error| error.to_string()),
                 Some(MessageKind::MoveTo) => MoveTo::decode(&bytes)
                     .map(|to| self.session.move_to = Some(to))
                     .map_err(|error| error.to_string()),
@@ -597,7 +665,8 @@ impl Client {
                     | MessageKind::Across
                     | MessageKind::SpeechAcross
                     | MessageKind::Ask
-                    | MessageKind::About,
+                    | MessageKind::About
+                    | MessageKind::ChallengeAsk,
                 )
                 | None => Ok(()),
             };
@@ -801,8 +870,14 @@ impl Client {
         self.settings = settings;
     }
 
-    /// Keeps the player's best and last runs of each challenge in `store` from now on, and
-    /// races and shows those that are there. The store must answer at once or be one that can
+    /// Has the player pass challenges on as files, and take them in, through `files`. Without
+    /// that they are not offered to.
+    pub fn share_files(&mut self, files: Box<dyn FilePort>) {
+        self.files = Some(files);
+    }
+
+    /// Keeps the player's challenges, and their best and last runs of each, in `store` from now
+    /// on, and races and shows those that are there. The store must answer at once or be one that can
     /// be waited for. Without one they last as long as this client.
     pub fn keep_runs(&mut self, store: Box<dyn ow_port_storage::StoragePort>) {
         self.runs_store = Some(store);
@@ -950,6 +1025,8 @@ impl Client {
             settings,
             settings_keeper,
             runs_store,
+            files,
+            challenge_news,
             narrator,
             ..
         } = self;
@@ -962,6 +1039,7 @@ impl Client {
             session,
             speech,
             noises,
+            challenge_news,
             input: &input,
             steering,
             on_screen: &on_screen,
@@ -979,6 +1057,7 @@ impl Client {
             server_chosen,
             aside,
             runs_store,
+            files,
             can_wait: *can_wait,
             device: devices.using(),
             settings,
@@ -1040,6 +1119,7 @@ impl Client {
         context.ports.telemetry.frame_mark();
         self.speech.clear();
         self.noises.clear();
+        self.challenge_news.clear();
     }
 }
 

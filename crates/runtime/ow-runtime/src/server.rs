@@ -179,6 +179,7 @@ impl Server {
         let mut world = World::new();
         world.insert_resource(NetIdAllocator::default());
         world.insert_resource(PlayerInputs::default());
+        world.insert_resource(crate::ChallengeAsks::default());
         Self {
             world,
             clock: SimClock::new(tick_rate_hz),
@@ -256,6 +257,7 @@ impl Server {
         // Only members' controls count, and a member put out this tick
         // is gone as surely as one who left.
         let members = world.resource::<crate::Members>().cloned();
+        world.insert_resource(crate::ChallengeAsks::of(&events, members.as_ref()));
         if let Some(inputs) = world.resource_mut::<PlayerInputs>() {
             inputs.take(&events, members.as_ref());
             if let Some(members) = &members {
