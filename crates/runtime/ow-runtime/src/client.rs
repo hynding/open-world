@@ -101,8 +101,11 @@ pub struct ClientContext<'a> {
     pub at_line: Option<usize>,
     /// The size of the drawing area.
     pub viewport: Viewport,
-    /// Real seconds since the previous frame.
+    /// Seconds of play since the previous frame: fewer than real ones where the player
+    /// slowed a world of their own down.
     pub elapsed_seconds: f64,
+    /// Real seconds since the previous frame.
+    pub real_seconds: f64,
     origin: &'a mut OriginTracker,
     lead: &'a mut OwnLead,
     car_lead: &'a mut CarLead,
@@ -113,6 +116,7 @@ pub struct ClientContext<'a> {
     exit_requested: &'a mut bool,
     save_requested: &'a mut bool,
     server_chosen: &'a mut Option<usize>,
+    door: &'a mut Door,
     aside: &'a mut Aside,
     runs_store: &'a mut Option<Box<dyn ow_port_storage::StoragePort>>,
     files: &'a mut Option<Box<dyn FilePort>>,
@@ -120,7 +124,62 @@ pub struct ClientContext<'a> {
     can_wait: bool,
 }
 
+/// The way between looking at the world from outside and playing in it, as the host
+/// of a client that can do both keeps it.
+#[derive(Debug, Default)]
+struct Door {
+    stands: DoorStands,
+    asked: Option<DoorRequest>,
+}
+
+/// Which side of it somebody can go through the door of their world from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DoorStands {
+    /// There is no door: whoever plays goes on playing, and whoever looks, looking.
+    #[default]
+    Shut,
+    /// The player looks at the world from outside and can step in.
+    Outside,
+    /// The player plays in it and can step out.
+    Inside,
+}
+
+/// What a player asked of the door.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DoorRequest {
+    /// To step into the world.
+    Enter(Entry),
+    /// To step out of it and look at it from outside again.
+    Leave,
+}
+
+/// Where and when somebody steps into the world.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Entry {
+    /// Latitude in radians, north positive.
+    pub latitude_rad: f64,
+    /// Longitude in radians, east positive.
+    pub longitude_rad: f64,
+    /// The compass direction faced, in radians clockwise from north.
+    pub heading_rad: f64,
+    /// The moment, in seconds since 1 January 1970 at 00:00 UTC.
+    pub world_seconds: f64,
+    /// The weather there is, held, or `None` to let it follow the climate.
+    pub weather: Option<ow_weather::WeatherKind>,
+}
+
 impl ClientContext<'_> {
+    /// Whether the player can step into the world or out of it.
+    pub fn door(&self) -> DoorStands {
+        self.door.stands
+    }
+
+    /// Asks to step into the world or out of it. Nothing comes of it where
+    /// [`ClientContext::door`] says that there is no way.
+    pub fn ask_door(&mut self, request: DoorRequest) {
+        self.door.asked = Some(request);
+    }
+
     /// Says for this frame that the player is taking pictures. A world this
     /// process keeps by itself waits meanwhile; returns whether it does.
     pub fn take_pictures(&mut self) -> bool {
@@ -203,6 +262,12 @@ impl ClientContext<'_> {
     /// mean to this player.
     pub fn take_keys_as_they_are(&mut self) {
         self.aside.raw_keys = true;
+    }
+
+    /// Asks for the buttons of a gamepad in the next frame as they are, and not as the keys
+    /// they stand for.
+    pub fn take_buttons_as_they_are(&mut self) {
+        self.aside.raw_buttons = true;
     }
 
     /// Says for this frame that the player is spelling something out, which asks
@@ -388,6 +453,7 @@ pub struct Client {
     exit_requested: bool,
     save_requested: bool,
     server_chosen: Option<usize>,
+    door: Door,
     aside: Aside,
     can_wait: bool,
     settings: Settings,
@@ -432,6 +498,7 @@ impl Client {
             exit_requested: false,
             save_requested: false,
             server_chosen: None,
+            door: Door::default(),
             aside: Aside::default(),
             can_wait: false,
             settings: Settings::default(),
@@ -471,6 +538,16 @@ impl Client {
     /// was called, counted from 1.
     pub fn take_server_choice(&mut self) -> Option<usize> {
         self.server_chosen.take()
+    }
+
+    /// Says which side of the door of their world the player is on.
+    pub fn set_door(&mut self, stands: DoorStands) {
+        self.door.stands = stands;
+    }
+
+    /// What the player asked of the door since the last time this was called.
+    pub fn take_door_request(&mut self) -> Option<DoorRequest> {
+        self.door.asked.take()
     }
 
     /// Whether this client is in a session, or still waiting to hear
@@ -901,8 +978,19 @@ impl Client {
         self.can_wait && self.aside.is_away()
     }
 
+    /// How fast the world goes, as a share of the usual: slower where a player with a world
+    /// of their own asked for it. One that is shared goes as fast for everybody.
+    pub(crate) fn pace(&self) -> f64 {
+        if self.can_wait && !self.is_waiting() {
+            f64::from(self.settings.pace_percent.clamp(50, 100)) / 100.0
+        } else {
+            1.0
+        }
+    }
+
     /// Runs one frame: receive, present, then every module in order.
-    pub fn frame(&mut self, elapsed_seconds: f64) {
+    pub fn frame(&mut self, real_seconds: f64) {
+        let elapsed_seconds = real_seconds * self.pace();
         let span = self.ports.telemetry.begin_span("client.receive");
         self.receive();
         // A world that waits is drawn as it was, with nothing on its way.
@@ -974,22 +1062,23 @@ impl Client {
         self.ports.telemetry.end_span(span);
         let input = self.ports.platform.poll_input();
         let viewport = self.ports.platform.viewport();
-        let aside = std::mem::take(&mut self.aside);
+        let mut aside = std::mem::take(&mut self.aside);
+        aside.door = self.door.stands;
         let moment = Moment::of(self.status.as_ref(), viewport, &aside)
             .scaled(self.settings.text_scale(viewport));
         let (input, steering) = self.devices.read(
             &input,
             &moment,
-            elapsed_seconds,
+            real_seconds,
             &self.settings,
-            aside.raw_keys,
+            (aside.raw_keys, aside.raw_buttons),
         );
         // It is read whatever is used, so that nothing old is felt on the first press
         // of a gamepad.
         let rumbles = self
             .status
             .as_ref()
-            .map(|status| self.rumbler.read(status, elapsed_seconds))
+            .map(|status| self.rumbler.read(status, real_seconds))
             .unwrap_or_default();
         if self.settings.rumble && self.devices.using() == Device::Gamepad {
             for rumble in rumbles {
@@ -1030,6 +1119,7 @@ impl Client {
             exit_requested,
             save_requested,
             server_chosen,
+            door,
             aside,
             can_wait,
             devices,
@@ -1056,6 +1146,7 @@ impl Client {
             on_screen: &on_screen,
             viewport,
             elapsed_seconds,
+            real_seconds,
             origin,
             lead,
             car_lead,
@@ -1066,6 +1157,7 @@ impl Client {
             exit_requested,
             save_requested,
             server_chosen,
+            door,
             aside,
             runs_store,
             files,
@@ -1113,7 +1205,7 @@ impl Client {
         let mute = narrator.frame(
             &told,
             context.settings,
-            elapsed_seconds,
+            real_seconds,
             context.ports.narrator.as_mut(),
         );
         if let Some(why) = mute {
@@ -1126,7 +1218,7 @@ impl Client {
         context
             .ports
             .telemetry
-            .gauge("client.frame_ms", elapsed_seconds * 1000.0);
+            .gauge("client.frame_ms", real_seconds * 1000.0);
         context.ports.telemetry.frame_mark();
         self.speech.clear();
         self.noises.clear();

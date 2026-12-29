@@ -402,7 +402,7 @@ impl VoiceChat {
             context.snapshot,
             context.speech,
             range_m,
-            context.elapsed_seconds,
+            context.real_seconds,
         );
         for problem in problems {
             context
@@ -413,7 +413,7 @@ impl VoiceChat {
     }
 
     fn speak(&mut self, context: &mut ClientContext<'_>, talk: bool, may: bool) {
-        let elapsed_s = context.elapsed_seconds;
+        let elapsed_s = context.real_seconds;
         self.talking_s = (self.talking_s - elapsed_s).max(0.0);
         let wanted = may && (self.mode == VoiceMode::Open || talk);
         let microphone = context.ports.microphone.as_mut();

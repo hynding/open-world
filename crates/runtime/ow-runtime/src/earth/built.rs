@@ -1914,6 +1914,11 @@ impl BuiltLayer {
         self.tiles.is_settled()
     }
 
+    /// Whether the finest there is of what is built at a place has been made.
+    pub(crate) fn has_finest_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        self.tiles.has_finest_at(latitude_rad, longitude_rad)
+    }
+
     /// Draws the world as `damage` says it is: every tree that is down, on fire
     /// or burnt drawn as it is and every knocked-out wall section as a hole,
     /// in the tiles held now and in those built later.

@@ -174,6 +174,19 @@ impl Mixer {
         self.mono = mono;
     }
 
+    /// Ends everything that goes on, for good.
+    pub(super) fn end(&mut self, audio: &mut dyn AudioPort) {
+        self.wanted.clear();
+        self.waiting.clear();
+        for voice in std::mem::take(&mut self.loops).into_values() {
+            let _ = audio.stop(voice, ENDS_S);
+        }
+        self.receivers.end(audio);
+        for sound in std::mem::take(&mut self.loaded).into_values().flatten() {
+            let _ = audio.unload_sound(sound);
+        }
+    }
+
     pub(super) fn new(rules: EarRules, mono: bool) -> Self {
         use Recipe::*;
         Self {

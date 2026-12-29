@@ -16,12 +16,16 @@ const GREEN_M: ((f64, f64), (f64, f64)) = ((6.0, 95.0), (22.0, 18.0));
 const STANDS_WITHIN_M: f64 = 1.2;
 /// How long they have for the hole, in seconds.
 const PLAYS_FOR_S: f64 = 240.0;
+/// How long the others have for it after that, in seconds.
+const OTHERS_TAKE_S: u32 = 300;
 
 /// What the check of the golf course measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GolfReport {
     /// How many strokes the player needed.
     pub strokes: u32,
+    /// How many strokes the two others who play there had made by the end.
+    pub others: u32,
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -47,6 +51,7 @@ fn starts(physics: Box<dyn PhysicsPort>, enabled: f64) -> Result<Session, String
     coast.grounds.push((PavedKind::Green, GREEN_M.0, GREEN_M.1));
     let mut session = Session::start(physics, coast, |config| {
         let _ = config.rules.set("golf.enabled", enabled);
+        let _ = config.rules.set("golf.in_use_share", 1.0);
     })?;
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
@@ -64,6 +69,10 @@ pub fn check_golf(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<GolfRepo
         format!("golf is offered though the rules say no: {prompt:?}")
     })?;
     let mut session = starts(physics(), 1.0)?;
+    let playing = watch(&session).parties;
+    expect(playing == 1, || {
+        format!("{playing} parties of others play the only hole")
+    })?;
     let prompt = session.status().prompt;
     expect(prompt.contains("tee off"), || {
         format!("nothing is offered on the tee: {prompt:?}")
@@ -112,8 +121,21 @@ pub fn check_golf(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<GolfRepo
     expect(seen.holed == 1 && seen.playing == 0, || {
         format!("the ball did not get into the hole: {seen:?}")
     })?;
+    // The others walk after their balls and hole them too.
+    let mut others = seen;
+    for _ in 0..OTHERS_TAKE_S {
+        if others.others_holed >= 2 {
+            break;
+        }
+        session.run("watching the others", 1.0)?;
+        others = watch(&session);
+    }
+    expect(others.others_holed >= 2, || {
+        format!("the others did not finish the hole: {others:?}")
+    })?;
     Ok(GolfReport {
         strokes: seen.strokes,
+        others: others.others,
         frames: session.frames,
     })
 }
