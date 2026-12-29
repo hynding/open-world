@@ -65,6 +65,7 @@ mod tiles;
 mod tour;
 mod viewer;
 mod voyages;
+mod waders;
 mod wakes;
 mod wheels;
 

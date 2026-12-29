@@ -91,6 +91,18 @@ const YELLOW_SAND: [f64; 2] = [0.06, 0.14];
 const REDDER_THAN_LEAVES: f64 = 0.96;
 /// The colour of dry sand where the picture is at its brightest, as a picture has it.
 const DRY_SAND: [f64; 3] = [243.0, 214.0, 178.0];
+/// Up the beach from the wet sand a pixel is part sea and part sand, and looks green. So far up,
+/// from and to, in metres above the ellipsoid, what is as green as this, as shares of its red,
+/// is sand too where bright sand is no farther than this, in metres.
+const MIXED_UP_TO_M: [f64; 2] = [3.0, 3.8];
+const MIXED_GREEN: [f64; 2] = [0.9, 0.98];
+const SAND_WITHIN_M: f64 = 40.0;
+/// And it lies no farther than this from ground as low as the open sea's, in metres.
+const MIXED_WITHIN_M: f64 = 100.0;
+/// How bright that sand is made, as a share of the brightest there is, and how bright and how
+/// yellow a pixel of a beach is at least, as shares of the brightest there is and of its red.
+const MIXED_BRIGHT: f64 = 0.74;
+const BEACH: (f64, f64) = (0.68, 0.14);
 /// It lies no farther than this from ground as low as the open sea's, both in
 /// metres.
 const SEA_WITHIN_M: f64 = 60.0;
@@ -430,7 +442,46 @@ fn near(side: i32, reach: i32, is_so: &dyn Fn(i32, i32) -> bool) -> Vec<bool> {
         .collect()
 }
 
-/// Colours the strand of a tile, where the tide comes and goes, as wet sand. The
+/// 0 at the first of two values, 1 at the second and a straight line between.
+fn ramp(value: f64, [from, to]: [f64; 2]) -> f64 {
+    ((value - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// For each pixel of a picture `across_m` metres wide, whether there is bright sand by it. At
+/// the edge of a picture that shows some, there may be more in the next.
+fn near_beach(picture: &TextureData, across_m: f64) -> Vec<bool> {
+    let side = picture.width as i32;
+    if picture.width != picture.height || side == 0 {
+        return Vec::new();
+    }
+    let pixels = picture.pixels.as_chunks::<4>().0;
+    let is_beach: Vec<bool> = pixels
+        .iter()
+        .map(|pixel| {
+            let [red, green, blue, _] = pixel.map(f64::from);
+            red >= BEACH.0 * 255.0 && red > green && red - blue >= BEACH.1 * red
+        })
+        .collect();
+    if !is_beach.contains(&true) {
+        return Vec::new();
+    }
+    let reach = (SAND_WITHIN_M / across_m * f64::from(side)).ceil().max(1.0) as i32;
+    let is_there = |column: i32, row: i32| {
+        is_beach
+            .get((row * side + column) as usize)
+            .is_some_and(|is_beach| *is_beach)
+    };
+    let mut found = near(side, reach, &is_there);
+    let inner = reach..side - reach;
+    for (at, found) in found.iter_mut().enumerate() {
+        let (column, row) = (at as i32 % side, at as i32 / side);
+        *found |= !inner.contains(&column) || !inner.contains(&row);
+    }
+    found
+}
+
+/// Colours the strand of a tile, where the tide comes and goes, as wet sand, and what is part
+/// sea in the picture above it as dry sand. The
 /// picture from above was taken with the sea over it, and shows water there.
 fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
     let across_m = tile.id().bounds().height_rad() * MEAN_RADIUS_M;
@@ -446,9 +497,9 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
     let within = |far_m: f64, is_so: &dyn Fn(i32, i32) -> bool| {
         near(side, (far_m / step_m).ceil().max(1.0) as i32, is_so)
     };
-    let by_sea = within(SEA_WITHIN_M, &|column, row| {
-        f64::from(tile.height_m(column, row)) < SEA_BESIDE_M
-    });
+    let is_low = |column: i32, row: i32| f64::from(tile.height_m(column, row)) < SEA_BESIDE_M;
+    let by_sea = within(SEA_WITHIN_M, &is_low);
+    let by_beach = within(MIXED_WITHIN_M, &is_low);
     let by_no_floor = within(NO_FLOOR_WITHIN_M, &|column, row| {
         (row - 1..=row + 1).all(|row| {
             (column - 1..=column + 1).all(|column| {
@@ -456,16 +507,12 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
             })
         })
     });
-    let is_strand: Vec<bool> = by_sea
-        .iter()
-        .zip(by_no_floor)
-        .map(|(by_sea, by_no_floor)| *by_sea && !by_no_floor)
-        .collect();
     let (from, mut to) = WET_SAND_M;
     let (fades_m, dries_m) = WET_FADES_M;
     if tile.id().level < TIDE_FROM_LEVEL {
         to = COARSE_SAND_TO_M;
     }
+    let is_near_beach = near_beach(picture, across_m);
     let (width, height) = (picture.width.max(1), picture.height.max(1));
     let pixels = picture.pixels.as_chunks_mut::<4>().0;
     for (at, pixel) in pixels.iter_mut().enumerate() {
@@ -473,13 +520,24 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
         let u = (f64::from(x) + 0.5) / f64::from(width);
         let v = 1.0 - (f64::from(y) + 0.5) / f64::from(height);
         let cell = |share: f64| (share * f64::from(last)).round() as i32;
-        if !is_strand
-            .get((cell(v) * side + cell(u)) as usize)
-            .is_some_and(|is_strand| *is_strand)
-        {
+        let cell = (cell(v) * side + cell(u)) as usize;
+        let is_so = |cells: &[bool]| cells.get(cell).is_some_and(|is_so| *is_so);
+        if !is_so(&by_beach) || is_so(&by_no_floor) {
             continue;
         }
         let ground_m = tile.sample_height_m(u, v);
+        if is_near_beach.get(at).is_some_and(|is_near| *is_near) {
+            let [red, green, ..] = pixel.map(f64::from);
+            let up = 1.0 - ramp(ground_m, MIXED_UP_TO_M);
+            let share = ramp(green / red.max(1.0), MIXED_GREEN) * up;
+            for (channel, sand) in pixel.iter_mut().zip(DRY_SAND) {
+                let was = f64::from(*channel);
+                *channel = (was + (sand * MIXED_BRIGHT - was) * share).round() as u8;
+            }
+        }
+        if !is_so(&by_sea) {
+            continue;
+        }
         let wet = ((ground_m - from) / fades_m)
             .min((to - ground_m) / dries_m)
             .clamp(0.0, 1.0);
@@ -492,7 +550,6 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
 
 /// Gives dry sand its own colour in a picture from above, its light and shade kept.
 fn color_dry_sand(picture: &mut TextureData) {
-    let ramp = |value: f64, [from, to]: [f64; 2]| ((value - from) / (to - from)).clamp(0.0, 1.0);
     for pixel in picture.pixels.as_chunks_mut::<4>().0 {
         let [red, green, blue, _] = pixel;
         let was = [*red, *green, *blue].map(f64::from);
@@ -1450,6 +1507,40 @@ mod tests {
         let before = picture.pixels.clone();
         color_strand(&mut picture, &tile);
         assert_eq!(picture.pixels, before);
+    }
+
+    #[test]
+    fn what_is_part_sea_on_a_beach_is_sand_and_a_lawn_by_the_water_stays() {
+        const SAMPLES: u16 = 17;
+        let id = TileId::containing(PATCH_LEVEL, 0.594, -2.068);
+        let side = usize::from(SAMPLES) + 2;
+        // From the sea in the west up to land in the east.
+        let heights = (0..side * side)
+            .map(|at| (at % side) as f32 * 1.5 - 12.0)
+            .collect();
+        let tile = TerrainTile::new(id, SAMPLES, heights, Vec::new()).unwrap();
+        let green = [104, 116, 84, 255];
+        let colored = |inland: [u8; 4]| {
+            let row = |_| (0..64).flat_map(move |x| if x < 36 { green } else { inland });
+            let mut picture = TextureData {
+                width: 64,
+                height: 64,
+                pixels: (0..64).flat_map(row).collect(),
+                format: ow_port_render::TextureFormat::Rgba8Srgb,
+                repeat: false,
+            };
+            color_strand(&mut picture, &tile);
+            let at = |x: usize| {
+                let pixel = &picture.pixels[(32 * 64 + x) * 4..][..4];
+                [pixel[0], pixel[1], pixel[2]].map(f64::from)
+            };
+            (at(33), at(12))
+        };
+        let (by_beach, deep) = colored([230, 205, 168, 255]);
+        let (by_lawn, _) = colored(green);
+        assert!(by_beach[0] > by_beach[1] * 1.08, "{by_beach:?}");
+        assert_eq!(by_lawn, [104.0, 116.0, 84.0]);
+        assert!(deep[0] > deep[1], "wet sand under the water: {deep:?}");
     }
 
     /// The middle of the picture of a tile near the coast whose ground is at

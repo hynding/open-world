@@ -276,3 +276,5 @@ core crate, and any exception to the engineering standards.
 | [0319](0319-paragliders.md) | Paragliders soar along ways through the air that the map names |
 | [0320](0320-trees-are-climbed.md) | Jumping at the trunk of a tree takes hold of it, and it is climbed as a ladder is |
 | [0321](0321-players-go-windsurfing.md) | A windsurfing board goes by its sail as a dinghy does, and skims once there is wind |
+| [0322](0322-sanderlings-run-after-the-waves.md) | Sanderlings run up and down the beach before the waves, drawn by each client alone |
+| [0323](0323-beaches-are-sand-to-the-water.md) | What is part sea and part sand in the picture of a beach is drawn as sand |
