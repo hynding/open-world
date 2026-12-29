@@ -514,6 +514,9 @@ impl ow_port_platform::PlatformPort for HoldsForward {
     }
     fn set_pointer_captured(&mut self, _captured: bool) {}
     fn rumble(&mut self, _: ow_port_platform::Rumble) {}
+    fn copy_text(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn request_exit(&mut self) {}
 }
 
@@ -699,6 +702,9 @@ impl ow_port_platform::PlatformPort for Types {
     }
     fn set_pointer_captured(&mut self, _captured: bool) {}
     fn rumble(&mut self, _: ow_port_platform::Rumble) {}
+    fn copy_text(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn request_exit(&mut self) {
         *self.asked_to_exit.lock().unwrap() = true;
     }

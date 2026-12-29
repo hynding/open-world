@@ -17,7 +17,7 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
-    Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
+    Appearance, Chat, ClientView, GroupAsk, GroupNews, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
     PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, ReplicatedEntity, Roster,
     Snapshot, Speech, StandIn, Update, Welcome, message_kind,
 };
@@ -27,6 +27,9 @@ use std::collections::BTreeMap;
 
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
+
+/// What stands for the invitation in [`SessionNews::way_in`].
+pub const INVITATION_GAP: &str = "{invitation}";
 
 /// What a client knows of the session it is in, beyond the world.
 #[derive(Debug, Clone, Default)]
@@ -39,6 +42,11 @@ pub struct SessionNews {
     pub ended: Option<String>,
     /// Who is in the session.
     pub roster: Roster,
+    /// Who the player is together with, and the invitation to them.
+    pub group: GroupNews,
+    /// What a friend needs to come to this server, with [`INVITATION_GAP`] where the
+    /// invitation goes, as the host gave it. Empty when it gave none.
+    pub way_in: String,
     /// The last things said, oldest first.
     pub chat: Vec<Chat>,
     /// How many things have been said in all: it goes up with each.
@@ -251,11 +259,20 @@ impl ClientContext<'_> {
         let chat = Chat {
             from: String::new(),
             text: text.to_owned(),
+            to_group: false,
         };
         let _ = self
             .ports
             .net
             .broadcast(Delivery::ReliableOrdered, chat.encode());
+    }
+
+    /// Asks the server for something about the player's group.
+    pub fn ask_group(&mut self, ask: &GroupAsk) {
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::ReliableOrdered, ask.encode());
     }
 
     /// Sets the camera, moving the renderer's origin to stay near it.
@@ -321,6 +338,8 @@ pub struct Client {
     noises: Vec<Noise>,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
+    /// The invitation it comes with, or empty.
+    invitation: String,
     /// Whether the server this client is connected to was moved to.
     handed: bool,
     status: Option<PlayerStatus>,
@@ -363,6 +382,7 @@ impl Client {
             speech: Vec::new(),
             noises: Vec::new(),
             identity: None,
+            invitation: String::new(),
             handed: false,
             status: None,
             damage: DamageBook::new(),
@@ -387,6 +407,18 @@ impl Client {
     /// connects; a server across a network lets nobody in without.
     pub fn set_identity(&mut self, name: &str, token: u64) {
         self.identity = Some((name.to_owned(), token));
+    }
+
+    /// Sets the invitation this client comes with to the server it is to join, or an
+    /// empty one for none.
+    pub fn set_invitation(&mut self, invitation: &str) {
+        invitation.clone_into(&mut self.invitation);
+    }
+
+    /// Sets what a friend needs to come to this server: an address, or a page's, with
+    /// [`INVITATION_GAP`] where the invitation goes.
+    pub fn set_way_in(&mut self, way_in: &str) {
+        way_in.clone_into(&mut self.session.way_in);
     }
 
     /// What this client knows of its session beyond the world.
@@ -451,6 +483,7 @@ impl Client {
         self.session.ended = None;
         self.session.move_to = None;
         self.session.roster = Roster::default();
+        self.session.group = GroupNews::default();
         self.handed = true;
     }
 
@@ -463,6 +496,7 @@ impl Client {
             name: name.clone(),
             token: *token,
             handed: self.handed,
+            invitation: self.invitation.clone(),
         };
         let _ = self
             .ports
@@ -577,6 +611,9 @@ impl Client {
                 Some(MessageKind::Roster) => Roster::decode(&bytes)
                     .map(|roster| self.session.roster = roster)
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Group) => GroupNews::decode(&bytes)
+                    .map(|group| self.session.group = group)
+                    .map_err(|error| error.to_string()),
                 Some(MessageKind::Chat) => Chat::decode(&bytes)
                     .map(|chat| {
                         self.session.chat.push(chat);
@@ -603,6 +640,7 @@ impl Client {
                     | MessageKind::Across
                     | MessageKind::SpeechAcross
                     | MessageKind::Ask
+                    | MessageKind::GroupAsk
                     | MessageKind::About,
                 )
                 | None => Ok(()),

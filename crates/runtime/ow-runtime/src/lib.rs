@@ -31,6 +31,7 @@ mod horse_mesh;
 mod ice_cream_truck_mesh;
 mod jet_ski_mesh;
 mod landmarks;
+mod groups;
 mod lobby;
 mod mail_truck_mesh;
 mod narrator;
@@ -75,11 +76,12 @@ mod works_mesh;
 mod yard_sale_mesh;
 
 pub use airliners::{AirRoute, AirSort};
-pub use client::{Client, ClientContext, ClientModule, SessionNews};
+pub use client::{INVITATION_GAP, Client, ClientContext, ClientModule, SessionNews};
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;
 pub use fairground::PlacedWheel;
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
+pub use groups::{Groups, HouseInvitation, SECRETS_KEPT, Secrets};
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
     Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,

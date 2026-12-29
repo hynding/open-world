@@ -86,6 +86,10 @@ pub enum MessageKind {
     SpeechAcross,
     /// An [`ow_sound::Noises`]: what was heard just now.
     Noises,
+    /// A [`crate::GroupNews`].
+    Group,
+    /// A [`crate::GroupAsk`].
+    GroupAsk,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -109,6 +113,8 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::SPEECH_MAGIC => Some(MessageKind::Speech),
         magic if magic == crate::SPEECH_ACROSS_MAGIC => Some(MessageKind::SpeechAcross),
         magic if magic == ow_sound::NOISES_MAGIC => Some(MessageKind::Noises),
+        magic if magic == crate::GROUP_MAGIC => Some(MessageKind::Group),
+        magic if magic == crate::GROUP_ASK_MAGIC => Some(MessageKind::GroupAsk),
         _ => None,
     }
 }
@@ -356,6 +362,19 @@ impl PlayerActivity {
         Self::Paddling,
         Self::Windsurfing,
     ];
+
+    /// The activity's code on the wire.
+    pub fn number(self) -> u8 {
+        Self::ALL
+            .iter()
+            .position(|activity| *activity == self)
+            .unwrap_or(0) as u8
+    }
+
+    /// The activity with a code, if there is one.
+    pub fn from_number(number: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(number)).copied()
+    }
 
     /// A few plain words for the activity, such as "on foot".
     pub fn words(self) -> &'static str {
