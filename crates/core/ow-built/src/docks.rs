@@ -20,6 +20,8 @@ const DOCK_THICK_M: f64 = 0.55;
 /// How high the piles that hold a dock in its place stand over it, how deep they go under it,
 /// and how thick they are, in metres.
 const PILE_M: (f64, f64, f64) = (1.7, 5.0, 0.3);
+/// How thick the cap of a pile is, in metres.
+const CAP_M: f64 = 0.12;
 /// How high over its water a dock floats at most, in metres, for it to have a pile: a gangway
 /// has none.
 const AFLOAT_M: f32 = 0.7;
@@ -225,6 +227,41 @@ fn afloat(tile: &BuiltTile, sea_m: f64, gone: &[u32], is_seen: bool) -> BuiltMes
     mesh
 }
 
+/// Whether one end of a dock has a pile at its left corner.
+fn has_pile(left: Edge, right: Edge, is_last: bool) -> bool {
+    let (a, b) = (left.0.0, right.0.0);
+    let is_narrow = hypot(b.0 - a.0, b.1 - a.1) < NARROW_M;
+    // A narrow one begins on the deck of the one it leads off.
+    left.1 && right.1 && (is_last || !is_narrow)
+}
+
+/// The piles of the docks of a tile: where each stands, and how high over the sea its top is,
+/// in metres.
+pub fn dock_piles(tile: &BuiltTile) -> Vec<(GeoPoint, f64)> {
+    let mut piles = Vec::new();
+    if !has_docks(tile) {
+        return piles;
+    }
+    each_area(tile, &mut |_, laid, frame| {
+        let half = laid.corners.len() / 2;
+        if laid.area.kind != PavedKind::Dock || half < 2 {
+            return;
+        }
+        let edge = |number: usize| -> Option<Edge> {
+            let height_m = laid.area.outline.get(number)?.height_m;
+            Some(((*laid.corners.get(number)?, height_m), height_m <= AFLOAT_M))
+        };
+        for (number, is_last) in [(0, false), (half - 1, true)] {
+            let ends = edge(number).zip(edge(laid.corners.len() - 1 - number));
+            if let Some((left, _)) = ends.filter(|(left, right)| has_pile(*left, *right, is_last)) {
+                let top_m = f64::from(left.0.1) + PILE_M.0 + CAP_M;
+                piles.push((point_at(frame, left.0.0), top_m));
+            }
+        }
+    });
+    piles
+}
+
 /// Puts up a dock. The first half of its corners is one side of it and the second half the
 /// other, back again.
 fn dock(laid: &Laid<'_>, sea_m: f64, is_seen: bool, kit_at: &mut KitAt<'_>) {
@@ -282,10 +319,7 @@ fn dock(laid: &Laid<'_>, sea_m: f64, is_seen: bool, kit_at: &mut KitAt<'_>) {
                 (right, left)
             };
             kit.face([at(a, 0.0), at(b, 0.0), at(b, low), at(a, low)], FLOAT);
-            let (a, b) = (left.0.0, right.0.0);
-            let is_narrow = hypot(b.0 - a.0, b.1 - a.1) < NARROW_M;
-            // A narrow one begins on the deck of the one it leads off.
-            if !is_seen || !left.1 || !right.1 || (is_narrow && !is_last) {
+            if !is_seen || !has_pile(left, right, is_last) {
                 continue;
             }
             let (post, other) = (at(left, 0.0), at(right, 0.0));
@@ -298,7 +332,7 @@ fn dock(laid: &Laid<'_>, sea_m: f64, is_seen: bool, kit_at: &mut KitAt<'_>) {
             );
             kit.block(
                 (post.0 - wide, post.1 - wide, post.2 + over_m),
-                (post.0 + wide, post.1 + wide, post.2 + over_m + 0.12),
+                (post.0 + wide, post.1 + wide, post.2 + over_m + CAP_M),
                 CAP,
             );
             let (box_m, high_m) = (POWER_BOX_M.0 * 0.5, POWER_BOX_M.1);
@@ -964,11 +998,16 @@ mod tests {
                 (2.0, 0.0, 0.5),
             ],
         );
+        let piles = super::dock_piles(&tile);
+        assert_eq!(piles.len(), 1, "{piles:?}");
         let mut decks = Vec::new();
         for sea_m in [0.0, 1.5] {
             let (low, high) = reach(&docks_mesh(&tile, sea_m, &[]), &frame);
             assert!((2.3..2.6 + sea_m).contains(&high.y), "{high:?}");
             assert!(low.y < -3.0, "a pile holds it: {low:?}");
+            // At high water nothing stands higher than the pile.
+            let over_m = high.y - sea_m - piles[0].1;
+            assert!(sea_m < 1.0 || over_m.abs() < 0.02, "{high:?} {piles:?}");
             let solid = docks_solid(&tile, sea_m, &[]);
             decks.push(reach(&solid, &frame).0.y);
         }

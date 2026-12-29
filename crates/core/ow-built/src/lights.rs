@@ -133,6 +133,13 @@ impl StreetLight {
         self.site().world(east, north, f64::from(self.height_m))
     }
 
+    /// The top of the end of the arm, in Earth-centred metres: a bird has room to stand there.
+    pub fn top(&self) -> DVec3 {
+        let (east, north) = self.over_road(ARM_M - POST_RADIUS_M);
+        let up_m = f64::from(self.height_m) + POST_RADIUS_M * 0.5;
+        self.site().world(east, north, up_m)
+    }
+
     /// Where the lamp is from the foot of the post, in metres east and north.
     pub fn lamp_from_foot(&self) -> (f64, f64) {
         self.over_road(ARM_M)
