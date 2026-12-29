@@ -663,7 +663,7 @@ struct Around<'a> {
     escalators: (&'a [ow_built::Escalator], f64),
     /// How what they stand on has moved, in metres per second in the frame.
     carried_m_s: DVec3,
-    /// The bodies of the cars in traffic, which come up to people of themselves.
+    /// The bodies of the cars in traffic and of trams, which come up to people of themselves.
     traffic: &'a [BodyId],
 }
 
@@ -2872,7 +2872,7 @@ impl PlayServer {
         let tick = context.clock.tick().0;
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
-        let traffic: Vec<BodyId> = self.traffic.bodies().collect();
+        let traffic: Vec<BodyId> = self.traffic.bodies().chain(self.trams.bodies()).collect();
         let nudging = self.nudging();
         let conflict = self.town.conflict;
         let strike = self.town.strike;

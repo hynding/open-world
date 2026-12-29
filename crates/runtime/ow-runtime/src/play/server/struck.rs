@@ -143,7 +143,7 @@ impl Oncoming {
 
 impl Around<'_> {
     /// Moves whoever has their feet at `feet` in the frame for `dt` seconds out of the way of
-    /// a car in traffic that has come up against them, unless something else is there.
+    /// a car in traffic or a tram that has come up against them, unless something else is there.
     pub(super) fn nudge(&self, feet: &mut DVec3, traffic: &[Oncoming], dt: f64) {
         let at = self.frame.to_world(*feet);
         let near = traffic.iter().filter(|car| {
@@ -165,10 +165,11 @@ impl Around<'_> {
 }
 
 impl PlayServer {
-    /// The cars in traffic as they come up against people without striking them.
+    /// The cars in traffic and the trams as they come up against people without striking them.
     pub(super) fn nudging(&self) -> Vec<Oncoming> {
         let reach_m = self.character_rules.radius_m as f32 - NUDGES_FROM_M;
-        self.traffic.oncoming(reach_m).collect()
+        let trams = self.trams.oncoming(reach_m);
+        self.traffic.oncoming(reach_m).chain(trams).collect()
     }
 
     /// Everything that moves fast enough to knock someone down.
