@@ -15,6 +15,7 @@ mod concert;
 mod crossing;
 mod film;
 mod grip;
+mod homes;
 mod knock;
 mod law;
 mod market;
@@ -381,6 +382,8 @@ struct Person {
     heard: Option<u64>,
     /// Whether they came for a market.
     at_market: bool,
+    /// The house they came out of for a while, if they did.
+    home: Option<homes::Home>,
     /// The bus stop they last had to do with, until they are well away from
     /// it.
     done_with: Option<Geodetic>,
@@ -429,6 +432,11 @@ pub(super) struct Town {
     sights: Vec<buskers::Stage>,
     /// Whether somebody stands and looks at one of them.
     is_looked_at: bool,
+    /// Whether somebody from the street stood before the window of an ice cream truck at the
+    /// last look.
+    is_bought_from: bool,
+    /// The trucks there are that people have come out of their houses for, by number.
+    called_out: Vec<u64>,
     /// How people run.
     running: RunRules,
     run_watch: RunWatch,
@@ -622,6 +630,8 @@ impl Town {
             street_watch: StreetWatch::default(),
             sights: Vec::new(),
             is_looked_at: false,
+            is_bought_from: false,
+            called_out: Vec::new(),
             running,
             run_watch: RunWatch::default(),
             race_is_on: false,
@@ -907,6 +917,7 @@ impl Town {
                 .map_or(person.place.to_ecef(), |slot| slot.home);
             let stays = !PlayServer::is_ceded(ceded, home)
                 && away <= VANISH_BEYOND_M
+                && !person.home.as_ref().is_some_and(homes::Home::is_in)
                 && (wanted_out || person.plays() || person.at_market || away <= INDOORS_BEYOND_M);
             if !stays {
                 person.vanish(physics, world);
@@ -989,6 +1000,7 @@ impl Town {
                         on_wide_path,
                         heard: None,
                         at_market: false,
+                        home: None,
                         done_with: None,
                         place: at,
                         heading_rad: heading,
@@ -1530,6 +1542,7 @@ impl PlayServer {
                 size,
                 context.ports.physics.as_mut(),
             );
+            self.town.call_out(&self.ceded, &self.ground, context.world);
             let arch = self.town.set_arches_up(
                 &players,
                 &self.ceded,

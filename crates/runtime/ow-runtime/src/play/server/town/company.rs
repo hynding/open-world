@@ -308,6 +308,7 @@ impl Town {
             on_wide_path: false,
             heard: None,
             at_market: false,
+            home: None,
             done_with: None,
             place: at,
             heading_rad: facing_rad,

@@ -2,6 +2,7 @@
 //! hydrant, someone who is helped, police or firefighters at work. They stay some way off,
 //! on the side they came from, and some film it with their phones.
 
+use super::Person;
 use super::buskers::{Stage, StageKind};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
@@ -33,6 +34,7 @@ const SEEN_WITHIN_M: f64 = 250.0;
 const HURT: u64 = 0x6875_7274 << 32;
 const HELPERS: u64 = 0x6865_6c70 << 32;
 const WATER: u64 = 0x7761_7465 << 32;
+const ICE_CREAM: u64 = 0x636f_6e65 << 32;
 const FIRE: u64 = 0x6669_7265 << 32;
 
 /// A place round something, by how far to the side of straight ahead it is, in radians, and
@@ -75,6 +77,13 @@ impl PlayServer {
             players.iter().any(|eye| eye.distance(at) < SEEN_WITHIN_M)
         };
         sights.retain(|sight| near(sight.at));
+        let windows = self.traffic.windows_that_sell();
+        sights.extend(windows.map(|(id, at, faces_rad)| Stage {
+            id: ICE_CREAM ^ id,
+            at,
+            faces_rad,
+            kind: StageKind::IceCream,
+        }));
         let mut fires: Vec<Stage> = Vec::new();
         for (tile, things) in self.damage.book.tiles() {
             let mut burning = things
@@ -110,6 +119,13 @@ impl PlayServer {
         sights
     }
 
+    /// Where those from the street who buy from an ice cream truck stand or are to stand, in
+    /// Earth-centred metres.
+    pub(in crate::play::server) fn who_buys(&self) -> Vec<DVec3> {
+        let places = self.town.people.iter().filter_map(Person::buys_at);
+        places.map(|at| at.to_ecef()).collect()
+    }
+
     /// Says so when the first of them stands there and looks on.
     pub(super) fn note_onlookers(&mut self, context: &mut ServerContext<'_>) {
         let there = self.town.people.iter().find(|person| person.looks_on());
@@ -126,6 +142,21 @@ impl PlayServer {
             );
         }
         self.town.is_looked_at = there.is_some();
+        let mut buyers = self.town.people.iter();
+        let buyer = buyers.find(|person| person.buys_at().is_some_and(|at| person.is_at(at)));
+        if let Some(at) = buyer
+            .filter(|_| !self.town.is_bought_from)
+            .map(|person| person.place)
+        {
+            let line = format!(
+                "people line up at an ice cream truck, at {:.5}, {:.5}",
+                at.latitude_deg(),
+                at.longitude_deg()
+            );
+            let telemetry = &mut context.ports.telemetry;
+            telemetry.log(Severity::Info, "play", &line);
+        }
+        self.town.is_bought_from = buyer.is_some();
     }
 }
 

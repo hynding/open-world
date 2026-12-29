@@ -641,6 +641,9 @@ pub(super) struct Traffic {
     ice_cream: IceCreamRules,
     sells_ice_cream: bool,
     waiting: Vec<(DVec3, bool)>,
+    /// Where people from the street stand or are to stand who buy from one, in Earth-centred
+    /// metres.
+    buying: Vec<DVec3>,
     since_filled: u64,
     /// The player's cars and the cars in traffic that are touching: the
     /// number of the one and the id of the other.
@@ -961,6 +964,7 @@ impl Traffic {
             ice_cream,
             sells_ice_cream: false,
             waiting: Vec::new(),
+            buying: Vec::new(),
             emergency,
             lanes: BTreeMap::new(),
             cars: Vec::new(),
@@ -2452,8 +2456,8 @@ impl PlayServer {
         let hour = self.hour(seconds);
         let (air_c, rain_mm_h) = (self.weather.temperature_c, self.weather.rain_mm_h);
         let are_out = self.traffic.ice_cream().are_out(hour, air_c, rain_mm_h);
-        let waiting = self.who_waits();
-        self.traffic.see_who_waits(are_out, waiting);
+        let (waiting, buying) = (self.who_waits(), self.who_buys());
+        self.traffic.see_who_waits(are_out, waiting, buying);
         let shapes = self.traffic_shapes();
         let physics = &mut *context.ports.physics;
         let settled = self.traffic.settle(&self.ground, context.world, physics);

@@ -60,6 +60,16 @@ const LEAST_M_PER_DEG: f64 = 110_000.0;
 const STANDS_AT: [(f64, f64); 3] = [(-0.3, 2.0), (0.32, 2.05), (0.0, 1.95)];
 /// How near a stall those who walk by see what it has, in metres.
 const SEES_WITHIN_M: f64 = 6.5;
+/// Where those who buy from an ice cream truck stand in line, along its side from the window
+/// towards its back and out from it, in metres. Before the window itself there is room for a
+/// player.
+const IN_LINE_M: [(f64, f64); 5] = [
+    (0.75, 0.8),
+    (1.55, 1.0),
+    (2.4, 0.85),
+    (3.2, 1.05),
+    (4.05, 0.9),
+];
 /// How near their place someone is in it, in metres.
 const THERE_M: f64 = 0.4;
 /// How near a stage those who walk by decide whether to stay, in metres.
@@ -117,6 +127,8 @@ pub(super) enum StageKind {
     Concert,
     /// A film crew at work.
     Film,
+    /// The window of an ice cream truck that sells.
+    IceCream,
     /// Something that has happened, and how far off people stay, in metres.
     Sight(u8),
 }
@@ -138,6 +150,7 @@ impl Stage {
             StageKind::Guitar => LISTENS_AT.len(),
             StageKind::Stall => STANDS_AT.len(),
             StageKind::Concert | StageKind::Film => CROWD_ROWS * CROWD_ACROSS,
+            StageKind::IceCream => IN_LINE_M.len(),
             StageKind::Sight(_) => onlook::ROUND * onlook::ROWS,
         }
     }
@@ -149,9 +162,19 @@ impl Stage {
             StageKind::Guitar => &LISTENS_AT,
             StageKind::Stall => &STANDS_AT,
             StageKind::Concert | StageKind::Film => return in_the_crowd(place),
+            StageKind::IceCream => {
+                let at = IN_LINE_M.get(place).copied().unwrap_or(IN_LINE_M[0]);
+                return (at.0.atan2(at.1), at.0.hypot(at.1));
+            }
             StageKind::Sight(off_m) => return onlook::round_it(place, off_m),
         };
         known.get(place).copied().unwrap_or((0.0, 2.0))
+    }
+
+    /// Whether a place is on the side it faces.
+    pub(super) fn is_before(&self, place: Geodetic) -> bool {
+        let to = LocalFrame::at(self.at).to_local(place.to_ecef());
+        to.x * self.faces_rad.sin() - to.z * self.faces_rad.cos() > 0.0
     }
 
     /// Where the place of a number before it is, and which way to look there.
@@ -246,6 +269,13 @@ pub struct StreetWatch {
     pub filming: usize,
     /// How many times someone has stopped to look on.
     pub looked_on: u32,
+    /// How many from the street are at the window of an ice cream truck or in line, or on
+    /// their way there.
+    pub buying: usize,
+    /// How many have come out of their houses for one.
+    pub came_out: u32,
+    /// How many of them have bought one.
+    pub ice_creams: u32,
 }
 
 /// A moment on the streets, as it matters to whoever plays there.
@@ -299,6 +329,23 @@ impl Person {
             Some(Music::Stops { kind: StageKind::Concert, at, .. })
                 if apart(self.place, at).0 < THERE_M
         )
+    }
+
+    /// Whether they are at a place, near enough to be in it.
+    pub(super) fn is_at(&self, at: Geodetic) -> bool {
+        apart(self.place, at).0 < THERE_M
+    }
+
+    /// Where they stand or are to stand to buy an ice cream, if they do.
+    pub(super) fn buys_at(&self) -> Option<Geodetic> {
+        match self.music {
+            Some(Music::Stops {
+                kind: StageKind::IceCream,
+                at,
+                ..
+            }) => Some(at),
+            _ => None,
+        }
     }
 
     /// Whether they stand where they look at what has happened.
@@ -513,7 +560,15 @@ impl Town {
             }
             match &mut person.music {
                 Some(Music::Plays { .. }) => {}
+                // Whoever came out of a house goes back in, unless something else is the
+                // matter.
+                Some(Music::Leaves) if calm && person.home.is_some() => {
+                    if person.goes_home(dt, ground, world) {
+                        person.music = None;
+                    }
+                }
                 Some(Music::Leaves) => {
+                    person.home = None;
                     let pace = if fleeing {
                         self.conflict.flee_speed_times.max(1.0)
                     } else {
@@ -530,21 +585,30 @@ impl Town {
                     faces_rad,
                     left_s,
                     leaves_cents,
+                    kind,
                     ..
                 }) => {
                     let there = stages.iter().any(|stage| stage.id == *to);
                     if there && talking.contains(&person.id) {
                         continue;
                     }
-                    *left_s -= dt;
+                    // Whoever buys takes their time once they are at the window.
+                    let buys = *kind == StageKind::IceCream;
+                    if !buys || apart(person.place, *at).0 < THERE_M {
+                        *left_s -= dt;
+                    }
                     if !there || *left_s <= 0.0 {
                         if there {
                             self.street_watch.left_cents += *leaves_cents;
+                            self.street_watch.ice_creams += u32::from(buys);
                         }
                         person.music = Some(Music::Leaves);
                         continue;
                     }
                     let (at, faces_rad) = (*at, *faces_rad);
+                    if !person.comes_out(dt, ground, world) {
+                        continue;
+                    }
                     if person.go_toward(at, dt, ground, world) && person.heading_rad != faces_rad {
                         person.heading_rad = faces_rad;
                         person.show(world);
@@ -566,11 +630,13 @@ impl Town {
                             StageKind::Guitar => rules.gathers_within_m,
                             StageKind::Stall => SEES_WITHIN_M,
                             StageKind::Concert | StageKind::Film => HEARS_WITHIN_M,
+                            StageKind::IceCream => rules.ice_cream_within_m,
                             StageKind::Sight(_) => rules.onlooks_within_m,
                         };
                         person.heard != Some(stage.id)
                             && away_m < within_m
                             && up_m.abs() < REACH_HEIGHT_M
+                            && (stage.kind != StageKind::IceCream || stage.is_before(here))
                     });
                     let Some(stage) = near else {
                         continue;
@@ -584,6 +650,9 @@ impl Town {
                             looks_on.map(|(for_s, _)| (for_s, 0))
                         }
                         StageKind::Guitar => rules.listens(person.id, stage.id),
+                        StageKind::IceCream => rules
+                            .buys_ice_cream(person.id, stage.id)
+                            .map(|for_s| (for_s, 0)),
                         StageKind::Stall => {
                             rules.browses(person.id, stage.id).map(|for_s| (for_s, 0))
                         }
@@ -598,6 +667,7 @@ impl Town {
                     let most = match stage.kind {
                         StageKind::Guitar => rules.listeners_most,
                         StageKind::Sight(_) => rules.onlookers_most,
+                        StageKind::IceCream => rules.ice_cream_most,
                         _ => f64::INFINITY,
                     };
                     if there as f64 >= most {
@@ -614,9 +684,13 @@ impl Town {
                         });
                     }
                     let spot = spots.into_iter().find(|(_, (at, _))| {
-                        // Nobody crosses a road for it.
+                        // Nobody crosses a road for it. The truck stands in one, and they
+                        // are on the side it sells to.
                         let halfway = midway(here, *at);
-                        [halfway, *at].iter().all(|at| !is_on_road(stretches, *at))
+                        let steps_off_kerb = stage.kind == StageKind::IceCream;
+                        [halfway, *at]
+                            .iter()
+                            .all(|at| steps_off_kerb || !is_on_road(stretches, *at))
                             && !is_in_building(ground, *at)
                             && !is_by_a_car(&self.parked, *at)
                     });
@@ -644,6 +718,7 @@ impl Town {
         self.street_watch.browsing = stops_at(StageKind::Stall);
         self.street_watch.crowd = stops_at(StageKind::Concert);
         self.street_watch.watching = stops_at(StageKind::Film);
+        self.street_watch.buying = stops_at(StageKind::IceCream);
         let looks_on = |person: &&Person| {
             matches!(
                 person.music,

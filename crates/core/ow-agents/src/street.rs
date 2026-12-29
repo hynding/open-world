@@ -125,6 +125,20 @@ rule_struct! {
         onlooks_most_s: 100.0,
         /// The share of them who film it with their phone, from 0 to 1.
         films_share: 0.45,
+        /// How far off those who walk by come to an ice cream truck that sells, in metres.
+        ice_cream_within_m: 30.0,
+        /// The share of them who do, from 0 to 1.
+        ice_cream_share: 0.6,
+        /// How far off people hear it at home and come out for it, in metres.
+        ice_cream_homes_within_m: 45.0,
+        /// The share of the houses there somebody comes out of, from 0 to 1.
+        ice_cream_homes_share: 0.3,
+        /// The most from the street who stand in line at one at once.
+        ice_cream_most: 4.0,
+        /// The shortest that someone is at the window or in line, in seconds.
+        ice_cream_least_s: 9.0,
+        /// The longest that someone is, in seconds.
+        ice_cream_most_s: 26.0,
         /// The shortest that someone stays, in seconds.
         stays_least_s: 60.0,
         /// The longest that someone stays, in seconds.
@@ -132,6 +146,8 @@ rule_struct! {
     }
 }
 
+/// Mixed into the number of a house for who comes out of it.
+const OUT_SALT: u64 = 0x6f75_7421;
 /// How early each day of the week becomes a market day as there are more of
 /// them, from Thursday on.
 const MARKET_DAYS: [f64; 7] = [4.0, 3.0, 0.0, 2.0, 6.0, 5.0, 1.0];
@@ -254,6 +270,25 @@ impl StreetRules {
         Some((for_s, rng.next_f64() < self.films_share))
     }
 
+    /// Whether someone with a number buys an ice cream from a truck where it stands, which has
+    /// another, and if so how long that takes them, in seconds.
+    pub fn buys_ice_cream(&self, who: u64, truck: u64) -> Option<f64> {
+        let buys = SeededRng::new(who).fork(truck).next_f64() < self.ice_cream_share;
+        buys.then(|| self.takes_s(who))
+    }
+
+    /// How long somebody with a number is in line and at the window, in seconds.
+    pub fn takes_s(&self, who: u64) -> f64 {
+        let least_s = self.ice_cream_least_s.max(0.0);
+        SeededRng::new(who).range(least_s, self.ice_cream_most_s.max(least_s + 1.0))
+    }
+
+    /// Whether somebody comes out of the house of a number for a truck that stands where it
+    /// can be heard from there, which has another.
+    pub fn comes_out(&self, house: u64, truck: u64) -> bool {
+        SeededRng::new(house ^ OUT_SALT).fork(truck).next_f64() < self.ice_cream_homes_share
+    }
+
     /// What one coin is worth, in cents.
     pub fn tip_cents(&self) -> i64 {
         (self.tip_dollars.max(0.0) * 100.0).round() as i64
@@ -263,6 +298,22 @@ impl StreetRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_buy_an_ice_cream_and_some_houses_send_somebody() {
+        let rules = StreetRules::default();
+        let share = |count: usize| count as f64 / 2_000.0;
+        let buy: Vec<f64> = (0..2_000)
+            .filter_map(|who| rules.buys_ice_cream(who, 7))
+            .collect();
+        assert!((share(buy.len()) - rules.ice_cream_share).abs() < 0.05);
+        let (least, most) = (rules.ice_cream_least_s, rules.ice_cream_most_s);
+        assert!(buy.iter().all(|for_s| (least..=most).contains(for_s)));
+        let out = (0..2_000)
+            .filter(|house| rules.comes_out(*house, 7))
+            .count();
+        assert!((share(out) - rules.ice_cream_homes_share).abs() < 0.05);
+    }
 
     #[test]
     fn they_play_in_turns_by_day_in_fair_weather() {

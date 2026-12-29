@@ -112,6 +112,27 @@ pub fn paved_ways(tile: &BuiltTile) -> Vec<PavedWay> {
     paved
 }
 
+/// The ways from the front doors of the houses of a tile that nobody trades in to their
+/// roads, each from the wall to the end at the road.
+pub fn front_paths(tile: &BuiltTile) -> Vec<(GeoPoint, GeoPoint)> {
+    let mut paths = Vec::new();
+    each_house(tile, &mut |_, lot, doors, _| {
+        let front = doors.front.as_ref();
+        let way = front.and_then(|door| lot.way(door, Some(PATH_WIDE_M), false, DRIVES[0]));
+        paths.extend(way.map(|way| {
+            let between = |a: GeoPoint, b: GeoPoint| {
+                GeoPoint::new(
+                    f64::midpoint(a.longitude_deg, b.longitude_deg),
+                    f64::midpoint(a.latitude_deg, b.latitude_deg),
+                )
+            };
+            let [a, b, c, d] = way.corners;
+            (between(a, b), between(c, d))
+        }));
+    });
+    paths
+}
+
 type TakeHouse<'a> = dyn FnMut(u32, &mut Lot<'_>, &Doors, &[Plan]) + 'a;
 
 /// Gives `take` each house of a tile that nobody trades in, with its number, its doors and
@@ -344,6 +365,13 @@ mod tests {
             assert!((c + way.long_m).abs() < 0.1 && (d + way.long_m).abs() < 0.1);
         }
         assert!(paved_ways(&sample()).is_empty());
+        let paths = front_paths(&tile);
+        let [(door, road)] = paths.as_slice() else {
+            unreachable!("one house has one front path: {paths:?}")
+        };
+        let north_m = |at: &GeoPoint| (at.latitude_deg - wall) * 110_900.0;
+        assert!(north_m(door).abs() < 0.1, "it begins at the wall");
+        assert!(north_m(road) < -0.5, "it leads to the road");
     }
 
     #[test]

@@ -123,8 +123,15 @@ impl TrafficCar {
 
 impl Traffic {
     /// Notes whether ice cream trucks are out at an hour of the day in some weather, and
-    /// where players on foot are, in Earth-centred metres, each with whether they stand still.
-    pub(super) fn see_who_waits(&mut self, are_out: bool, waiting: Vec<(DVec3, bool)>) {
+    /// where players on foot are, in Earth-centred metres, each with whether they stand still,
+    /// and where people from the street buy.
+    pub(super) fn see_who_waits(
+        &mut self,
+        are_out: bool,
+        waiting: Vec<(DVec3, bool)>,
+        buying: Vec<DVec3>,
+    ) {
+        self.buying = buying;
         self.sells_ice_cream = are_out;
         self.waiting = waiting;
     }
@@ -183,7 +190,26 @@ impl Traffic {
             let near_m = self.ice_cream.calls_within_m;
             self.waiting
                 .iter()
-                .any(|(who, _)| who.distance(at) <= near_m)
+                .map(|(who, _)| who)
+                .chain(&self.buying)
+                .any(|who| who.distance(at) <= near_m)
+        })
+    }
+
+    /// The windows of ice cream trucks that sell: a number for each truck where it stands, the
+    /// place, and the compass direction the window faces, in radians.
+    pub(in crate::play::server) fn windows_that_sell(
+        &self,
+    ) -> impl Iterator<Item = (u64, Geodetic, f64)> + '_ {
+        self.cars.iter().filter_map(|car| {
+            car.sells_at()?;
+            let ahead_m = car.half_m.1 - window_m();
+            let at = beside(car.place, car.heading_rad, ahead_m, car.half_m.0);
+            // Another for each place it stands at, so that whoever bought at the last may
+            // buy again.
+            let stood = (car.driver.along_m.abs() / WAITS_APART_M) as u64;
+            let faces_rad = car.heading_rad + std::f64::consts::FRAC_PI_2;
+            Some((car.id.rotate_left(8) ^ stood, at, faces_rad))
         })
     }
 

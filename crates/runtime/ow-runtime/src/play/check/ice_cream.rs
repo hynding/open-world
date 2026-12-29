@@ -1,16 +1,17 @@
 //! The headless check of an ice cream truck.
 //!
 //! On a warm afternoon one comes slowly along a street of houses, stops with its window by
-//! whoever stands at the kerb, sells them an ice cream and goes on. In the morning there is
-//! none.
+//! whoever stands at the kerb, sells them an ice cream and goes on. People from the
+//! street buy one too. In the morning there is none.
 
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, STREET_NORTH_M, STREET_WIDTH_M, Session, expect};
-use crate::play::server::TrafficWatch;
+use crate::play::server::{StreetWatch, TrafficWatch};
 use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
+use ow_weather::WeatherKind;
 
 /// How far north of the start the player waits, in metres: 1.6 m south of the street, where
 /// cars go by with their right side to it.
@@ -22,7 +23,7 @@ const ON_STREET_M: f64 = 60.0;
 /// The longest the truck may take to come, in seconds.
 const COMES_WITHIN_S: f64 = 240.0;
 /// The longest it may take to go on once it has sold, in seconds.
-const GOES_WITHIN_S: f64 = 120.0;
+const GOES_WITHIN_S: f64 = 150.0;
 
 /// What the check of an ice cream truck measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,6 +75,11 @@ pub fn check_ice_cream(
                 ("breakdown.every_s", 0.0),
                 ("ice_cream.warm_from_c", -40.0),
                 ("ice_cream.rain_most_mm_h", 1000.0),
+                ("weather.fixed", f64::from(WeatherKind::Clear.number())),
+                ("street.ice_cream_share", 1.0),
+                ("street.ice_cream_homes_share", 1.0),
+                // Few live on the made-up street: they come from all along it.
+                ("street.ice_cream_within_m", 90.0),
                 ("time.fixed_hour", hour),
             ] {
                 let _ = config.rules.set(rule, value);
@@ -133,11 +139,18 @@ pub fn check_ice_cream(
         format!("sold {} for {paid} cents", watch.ice_creams)
     })?;
     let mut left_s = 0.0;
+    let mut in_line = 0;
     while truck(&session).is_some_and(|(at, _)| away_m(at) < 12.0) {
         expect(left_s < GOES_WITHIN_S, || "it does not go on".to_owned())?;
         session.run("the truck going on", 0.5)?;
         left_s += 0.5;
+        in_line = in_line.max(resource::<StreetWatch>(&session).buying);
     }
+    let street = resource::<StreetWatch>(&session);
+    expect(
+        street.ice_creams > 0 && street.came_out > 0 && in_line > 0,
+        || format!("{in_line} from the street in line: {street:?}"),
+    )?;
     let mut frames = session.frames;
 
     let mut session = begin(9.0)?;
