@@ -230,6 +230,8 @@ pub struct SoundScene<'a> {
     /// The airliners that are heard: the number of each, what it is, and where the sound
     /// that arrives now was made, in Earth-centred metres.
     pub airliners: &'a [(u64, AirSort, DVec3)],
+    /// Where flocks of pigeons went up since the frame before, in Earth-centred metres.
+    pub flocks_up: &'a [DVec3],
     /// How high the sun is, in radians.
     pub sun_rad: f64,
     /// The hour of the day by the sun, 0 to 24.

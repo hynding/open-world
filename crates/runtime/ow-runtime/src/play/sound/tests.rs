@@ -19,6 +19,7 @@ struct Listener {
     rides: Vec<Ride>,
     fixed: Vec<FixedSound>,
     airliners: Vec<(u64, AirSort, DVec3)>,
+    flocks_up: Vec<DVec3>,
     sun_rad: f64,
     hour: f64,
     seconds: f64,
@@ -54,6 +55,7 @@ impl Listener {
             rides: Vec::new(),
             fixed: Vec::new(),
             airliners: Vec::new(),
+            flocks_up: Vec::new(),
             sun_rad: 1.0,
             hour: 12.0,
             seconds: 1_000.0,
@@ -91,6 +93,7 @@ impl Listener {
             fixed: &self.fixed,
             fireworks_from: Some(Geodetic::from_ecef(aside(500.0))),
             airliners: &self.airliners,
+            flocks_up: &self.flocks_up,
             sun_rad: self.sun_rad,
             hour: self.hour,
         };
@@ -519,4 +522,28 @@ fn a_radio_goes_by_with_its_car_and_not_with_a_parked_one() {
         heard += listener.sound.mixer.stations().len();
     }
     assert!((6..20).contains(&heard), "{heard} of 20");
+}
+
+#[test]
+fn a_garbage_trucks_arm_is_heard_while_it_works() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let truck = Vec3::new(1.2, 1.6, 4.2);
+    listener.put(5, StandIn::GarbageTruck, truck, aside(12.0));
+    listener.run(1.0);
+    assert!(!listener.goes_on(Recipe::Hydraulics));
+    listener.put(5, StandIn::GarbageTruckTipping, truck, aside(12.0));
+    listener.run(1.0);
+    assert!(listener.goes_on(Recipe::Hydraulics));
+    assert!(listener.goes_on(Recipe::Diesel));
+}
+
+#[test]
+fn a_flock_that_goes_up_claps_its_wings_once() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(1.0);
+    listener.flocks_up = vec![aside(6.0)];
+    listener.frame();
+    listener.flocks_up.clear();
+    listener.run(1.0);
+    assert_eq!(listener.times(Recipe::WingClaps), 1);
 }

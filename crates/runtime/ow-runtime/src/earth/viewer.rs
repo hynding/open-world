@@ -1667,6 +1667,7 @@ impl EarthViewer {
                 fixed: &self.config.fixed_sounds,
                 fireworks_from: self.config.fireworks_from,
                 airliners: self.airliners.heard(),
+                flocks_up: self.pigeons.rose(),
                 sun_rad: self.by_light_rad,
                 hour: Hud::hour(status, place.longitude_rad.to_degrees()),
             },

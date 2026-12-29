@@ -427,6 +427,10 @@ fn vehicle(
     let from = Some((entity.transform.translation, velocity));
     let wetness = scene.status.weather.wetness;
     let runs = mover.runs();
+    let works = matches!(
+        kind,
+        StandIn::GarbageTruckReaching | StandIn::GarbageTruckTipping
+    );
     let mut hold = |what: &'static str, sounding: Sounding| {
         mixer.hold((what, id), Sounding { from, ..sounding });
     };
@@ -447,7 +451,7 @@ fn vehicle(
         | StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching
         | StandIn::GarbageTruckTipping
-            if runs =>
+            if runs || works =>
         {
             let recipe = Recipe::Diesel;
             let pitch = turns_at(speed * 1.4) * DIESEL_SHARE / recipe.made_at();
@@ -458,6 +462,9 @@ fn vehicle(
             );
             if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
                 hold("tyres", tyres.louder(3.0));
+            }
+            if works {
+                hold("arm", Sounding::here(Recipe::Hydraulics));
             }
         }
         StandIn::IceCreamTruck | StandIn::IceCreamTruckSelling => {

@@ -231,6 +231,28 @@ pub(super) fn jet() -> Tape {
     roar.with(&whine, 0.06)
 }
 
+pub(super) fn hydraulics() -> Tape {
+    // A gear pump whines, the oil hisses through its valves, and the arm groans as it goes.
+    // Each part goes round a whole number of times.
+    let seconds = 3.0;
+    let pump = Tape::of(seconds, |t| {
+        let bends = 1.4 * (TAU * t / seconds).sin();
+        [(210.0, 1.0), (420.0, 0.55), (630.0, 0.4), (1_050.0, 0.15)]
+            .iter()
+            .enumerate()
+            .map(|(over, (hz, loud))| (TAU * hz * t + bends * (over + 1) as f32).sin() * loud)
+            .sum::<f32>()
+    });
+    let hiss = Tape::noise(seconds + 0.3, 164)
+        .band(2_600.0, 0.7)
+        .seamless(0.3);
+    let groan = Tape::noise(seconds + 0.3, 165)
+        .band(260.0, 4.0)
+        .seamless(0.3)
+        .shaped(|t| 0.6 + 0.4 * (TAU * t / 1.5).sin());
+    pump.with(&hiss, 0.35).with(&groan, 1.2)
+}
+
 pub(super) fn airliner() -> Tape {
     // From far below the air behind the engines is heard, which rumbles and tears, and
     // hardly the engines themselves. It comes and goes with the air between.

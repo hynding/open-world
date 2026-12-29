@@ -178,6 +178,10 @@ pub enum Recipe {
     Organ,
     /// The chimes of an ice cream truck, playing its tune.
     Chimes,
+    /// The pump and the arm of a garbage truck at work.
+    Hydraulics,
+    /// A flock of pigeons that claps up from the ground.
+    WingClaps,
 
     /// A choice made.
     Tick,
@@ -212,7 +216,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 83] = [
+        const PLAIN: [Recipe; 85] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -292,6 +296,8 @@ impl Recipe {
             BigWheel,
             Organ,
             Chimes,
+            Hydraulics,
+            WingClaps,
             Tick,
             Open,
             Coins,
@@ -348,6 +354,7 @@ impl Recipe {
                 | BigWheel
                 | Organ
                 | Chimes
+                | Hydraulics
         )
     }
 
@@ -445,6 +452,8 @@ impl Recipe {
             BigWheel => 68.0,
             Organ => 84.0,
             Chimes => 88.0,
+            Hydraulics => 80.0,
+            WingClaps => 70.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -644,6 +653,8 @@ impl Recipe {
             Coaster => like((1.5, 8.0), (150.0, 1_500.0), (0.0, 0.7)),
             BigWheel => like((2.0, 10.0), (90.0, 700.0), (0.0, 0.3)),
             Organ => like((12.0, 60.0), (250.0, 1_500.0), (0.0, 0.1)),
+            Hydraulics => like((1.5, 8.0), (120.0, 1_600.0), (0.0, 0.7)),
+            WingClaps => like((0.6, 3.0), (300.0, 4_000.0), (0.1, 1.0)),
             Chimes => like((10.0, 60.0), (700.0, 3_000.0), (0.0, 0.1)),
 
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
@@ -676,6 +687,7 @@ impl Recipe {
         Some(match self {
             Horn | BusHorn => "horn",
             Siren => "a siren",
+            WingClaps => "wings clapping",
             Chimes => "an ice cream truck's tune",
             Bell => "a church bell",
             Skid => "tyres screeching",
@@ -819,6 +831,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 80 + 25);
+        assert_eq!(Recipe::all().count(), 82 + 25);
     }
 }

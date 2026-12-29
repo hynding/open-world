@@ -95,6 +95,8 @@ pub(crate) struct Pigeons {
     material: Option<MaterialHandle>,
     drawn: Option<(MeshHandle, InstanceHandle)>,
     count: usize,
+    /// Where flocks went up since the frame before.
+    rose: Vec<DVec3>,
 }
 
 /// The flock at a bench or a bin, if it has one: `faces_rad` is the compass direction
@@ -457,9 +459,15 @@ impl Pigeons {
                     continue;
                 }
                 self.flew.insert(flock.seed, seconds);
+                self.rose.push(flock.at);
             }
         }
         self.seen = (who.iter().copied().collect(), seconds);
+    }
+
+    /// Where flocks went up since the frame before, in Earth-centred metres.
+    pub(crate) fn rose(&self) -> &[DVec3] {
+        &self.rose
     }
 
     /// Draws them as they are at `seconds` of the world's clock on a day like `day`, with
@@ -473,6 +481,7 @@ impl Pigeons {
     ) {
         let render = ports.render.as_mut();
         self.clear(render);
+        self.rose.clear();
         if !pigeons_are_out(day) || self.flocks.is_empty() {
             return;
         }

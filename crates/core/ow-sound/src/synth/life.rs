@@ -152,6 +152,33 @@ pub(super) fn hawk() -> Tape {
         .shaped(|t| (t / 0.08).min(1.0) * (1.0 - t / 1.9).powf(0.7))
 }
 
+pub(super) fn wing_claps() -> Tape {
+    // A dozen birds clap their wings together as they go up, each at its own pace and fainter
+    // as it gets away, with the rush of the air under them.
+    let seconds = 1.8;
+    let clap = |seed: u64| {
+        Tape::noise(0.05, seed)
+            .band(900.0, 0.8)
+            .with(&Tape::noise(0.05, seed + 400).band(2_400.0, 0.9), 0.5)
+            .struck(0.003, 0.012)
+    };
+    let mut out = Tape::noise(seconds, 171)
+        .band(600.0, 0.6)
+        .shaped(|t| 0.12 * (t * 9.0).min(1.0) * (-t * 2.2).exp());
+    for bird in 0..12_u64 {
+        let turn = bird as f32;
+        let (from_s, every_s) = (0.03 * (turn * 1.7).rem_euclid(5.0), 0.088 + 0.0021 * turn);
+        for beat in 0..14_u64 {
+            let at = from_s + beat as f32 * every_s;
+            if at < seconds - 0.06 {
+                let loud = 0.5 * (-at * 1.9).exp();
+                out = out.with_at(&clap(180 + bird * 20 + beat), at, loud);
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn songbird() -> Tape {
     // Three clear notes, a trill, and a flourish.
     let note = |seconds: f32, from: f32, to: f32| {

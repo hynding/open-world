@@ -112,6 +112,9 @@ impl Air {
             airliners(scene, mixer);
         }
         near_things(scene, mixer);
+        for flock in scene.flocks_up {
+            mixer.once(Sounding::at(Recipe::WingClaps, *flock));
+        }
         if let Some(before_s) = before_s.filter(|before_s| *before_s <= scene.seconds) {
             let since = (before_s, scene.seconds);
             waves(scene, since, mixer);

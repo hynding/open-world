@@ -99,6 +99,8 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         BigWheel => fair::big_wheel(),
         Organ => fair::organ(),
         Chimes => fair::chimes(),
+        Hydraulics => machines::hydraulics(),
+        WingClaps => life::wing_claps(),
 
         Tick => fair::tick(),
         Open => fair::open(),
