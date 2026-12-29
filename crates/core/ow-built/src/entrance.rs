@@ -6,6 +6,7 @@
 //! garage beside it or on the alley behind, and a wide flat roof has machines
 //! on it, the same for everybody who holds the same tile.
 
+use crate::billboard::add_billboards;
 use crate::facade::is_house;
 use crate::fittings::FittingKind;
 use crate::mesh::{
@@ -292,6 +293,7 @@ pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn
     }
     add_balconies(mesh, tile, lost_walls);
     add_trims(mesh, tile, lost_walls);
+    add_billboards(mesh, tile, true);
     let Some(streets) = Streets::of(tile) else {
         return;
     };
@@ -962,6 +964,19 @@ pub(crate) fn pads_on(tile: &BuiltTile, site: &Site, base_m: f64) -> Vec<Plan> {
         .filter(|thing| thing.kind == FittingKind::Helipad)
         .map(|pad| site.local(pad.point, base_m))
         .map(|(east, north, _)| (east, north))
+        .collect()
+}
+
+/// The middles of the machines on a flat roof and how far each reaches from there, in metres,
+/// as [`add_roof_machines`] has them.
+pub(crate) fn roof_machines(
+    corners: &[Plan],
+    pads: &[Plan],
+    (roof_m, draw): (f64, f64),
+) -> Vec<(Plan, f64)> {
+    on_roof(corners, pads, (roof_m, draw))
+        .iter()
+        .map(|thing| (thing.middle, thing.size_m[0].hypot(thing.size_m[1]) / 2.0))
         .collect()
 }
 

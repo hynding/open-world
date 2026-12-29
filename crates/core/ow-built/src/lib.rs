@@ -13,6 +13,7 @@
 mod approach;
 mod barrier;
 mod bike_lane;
+mod billboard;
 mod bridge;
 mod burials;
 mod car_park;

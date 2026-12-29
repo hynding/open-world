@@ -262,3 +262,4 @@ core crate, and any exception to the engineering standards.
 | [0305](0305-people-come-out-for-ice-cream.md) | People on the street and from the houses near buy from an ice cream truck |
 | [0306](0306-wheels-and-flight-sticks-are-learned.md) | A steering wheel or flight stick of any make is shown to the game once in the settings |
 | [0307](0307-yard-sales.md) | On weekend mornings some houses sell second-hand things from a table on the grass |
+| [0308](0308-billboards-on-roofs.md) | Billboards with invented advertisements stand on low roofs by main roads |

@@ -1,5 +1,6 @@
 //! Turning a built tile into triangles.
 
+use crate::billboard::add_billboards;
 use crate::covering::{Covering, Skin};
 use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways, pads_on};
 use crate::escalator::{add_escalators, moving_steps};
@@ -1250,6 +1251,7 @@ pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Bui
     add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
     add_grounds(&mut mesh, tile);
+    add_billboards(&mut mesh, tile, false);
     mesh.bare_from_here();
     mesh
 }
