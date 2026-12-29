@@ -448,6 +448,8 @@ struct Player {
     character: Character,
     /// Where the feet are: latitude, longitude and height.
     place: Geodetic,
+    /// The weather there.
+    weather: Weather,
     body: Option<BodyId>,
     /// The index of the car being driven.
     driving: Option<usize>,
@@ -1892,6 +1894,7 @@ impl PlayServer {
                 net_id,
                 character,
                 place,
+                weather: Weather::fair(),
                 body: None,
                 driving: None,
                 riding: None,
@@ -3554,7 +3557,7 @@ impl PlayServer {
                     let blast_m_s = self.blasts.shaking_m_s(at, seconds);
                     self.quakes.shaking_m_s().max(blast_m_s) as f32
                 },
-                weather: self.weather,
+                weather: player.weather,
                 wheels: self.rides.states(),
                 wave_height_m: self.wave_height_m() as f32,
                 sea_level_m: self.tide_level_m() as f32,

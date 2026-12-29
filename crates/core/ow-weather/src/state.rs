@@ -1,7 +1,7 @@
 //! The weather of one moment at one place, and what it does to other
 //! things.
 
-use crate::WeatherKind;
+use crate::{LowCloud, WeatherKind};
 
 /// The height above the ground at which wind is stated, in metres.
 const WIND_REFERENCE_HEIGHT_M: f64 = 10.0;
@@ -64,6 +64,9 @@ pub struct Weather {
     pub lightning_per_min: f64,
     /// The temperature of the sea surface, in degrees Celsius.
     pub sea_c: f64,
+    /// The low cloud off the sea over the whole region. What it does at this
+    /// place is in the other numbers already.
+    pub low_cloud: LowCloud,
 }
 
 impl Default for Weather {
@@ -89,6 +92,7 @@ impl Weather {
             wetness: 0.0,
             lightning_per_min: 0.0,
             sea_c: 17.0,
+            low_cloud: LowCloud::NONE,
         }
     }
 

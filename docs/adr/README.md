@@ -321,3 +321,7 @@ core crate, and any exception to the engineering standards.
 | [0500](0500-invitations.md) | Friends come in by an invitation of the player's own, and a session can be for the invited only |
 | [0501](0501-groups-know-where-each-other-is.md) | A group knows where its members are, shares marks and its own talk, and nobody else is told |
 | [0502](0502-a-cab-to-a-friend.md) | A cab takes a player to a friend, and those who come by invitation start beside theirs |
+| [0510](0510-weather-differs-from-place-to-place.md) | Weather is worked out for each place, from an outline of the coast and fronts that cross it |
+| [0511](0511-low-cloud-off-the-sea.md) | Low cloud off the sea is a deck with an edge and a top, which hills stand out of |
+| [0512](0512-lightning-is-seen.md) | Lightning is dealt out by time and place, so that it is seen, heard and strikes the same for all |
+| [0513](0513-high-thin-cloud.md) | High thin cloud takes the colours of the sun after it has set on the ground |

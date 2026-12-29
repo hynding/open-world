@@ -4,11 +4,12 @@ use super::mixer::{Mixer, Sounding};
 use super::scene::{Shut, SoundScene};
 use crate::airliners::AirSort;
 use crate::fireworks::Display;
-use ow_geo::LocalFrame;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng};
 use ow_port_audio::AudioBus;
 use ow_session::PlayerActivity;
 use ow_sound::Recipe;
+use ow_weather::strikes;
 use std::f64::consts::TAU;
 
 /// The rain, in millimetres an hour, that the sound of rain was made for.
@@ -26,14 +27,11 @@ const WAVE_EVERY_S: f64 = 11.0;
 const TOLD_APART_M: f64 = 160.0;
 /// How far off the sound of the sea was made for, in metres.
 const SURF_AT_M: f64 = 60.0;
-/// The length of the slots lightning is dealt out in, in seconds, and how
-/// near and far it strikes, in metres.
-const STRIKE_EVERY_S: f64 = 6.0;
-const STRIKES_M: (f64, f64) = (400.0, 9_000.0);
+/// How far off thunder is heard, in metres.
+const HEARD_WITHIN_M: f64 = 9_000.0;
 /// Thunder from nearer than this cracks.
 const CRACKS_WITHIN_M: f64 = 1_600.0;
-/// Mixed into the time to deal out lightning, waves and birds.
-const LIGHTNING_SALT: u64 = 0x626f_6c74;
+/// Mixed into the time to deal out waves and birds.
 const WAVE_SALT: u64 = 0x7761_7665;
 const BIRD_SALT: u64 = 0x6269_7264;
 /// How often a tree has the chance of a bird that sings, in seconds.
@@ -381,32 +379,28 @@ fn waves(scene: &SoundScene<'_>, (before_s, now_s): (f64, f64), mixer: &mut Mixe
     }
 }
 
-/// Thunder, as late as it is far. It strikes at the same places and moments
-/// for everyone.
+/// Thunder, as late as it is far. It is the thunder of the strikes that are
+/// seen.
 fn thunder(scene: &SoundScene<'_>, (before_s, now_s): (f64, f64), mixer: &mut Mixer) {
     let per_min = scene.status.weather.lightning_per_min;
     if per_min <= 0.0 {
         return;
     }
-    let turn = (now_s / STRIKE_EVERY_S).floor();
-    let (at_s, mut rng) = dealt(LIGHTNING_SALT, 0, turn, STRIKE_EVERY_S);
-    if !(before_s..now_s).contains(&at_s) || rng.next_f64() > per_min * STRIKE_EVERY_S / 60.0 {
-        return;
+    let ear = Geodetic::from_ecef(scene.ear.translation);
+    let here = (ear.latitude_rad, ear.longitude_rad);
+    for strike in strikes(here, HEARD_WITHIN_M, per_min, (before_s, now_s)) {
+        let (latitude_rad, longitude_rad) = (strike.latitude_rad, strike.longitude_rad);
+        let place = Geodetic::new(latitude_rad, longitude_rad, ear.height_m + 300.0).to_ecef();
+        let recipe = if place.distance(scene.ear.translation) < CRACKS_WITHIN_M {
+            Recipe::ThunderNear
+        } else {
+            Recipe::ThunderFar
+        };
+        mixer.once(Sounding {
+            bus: AudioBus::Ambience,
+            ..Sounding::at(recipe, place)
+        });
     }
-    // As much of the sky is far off as near by.
-    let away_m = STRIKES_M.0 + (STRIKES_M.1 - STRIKES_M.0) * rng.next_f64().sqrt();
-    let (sin, cos) = rng.range(0.0, TAU).sin_cos();
-    let frame = LocalFrame::at_ecef(scene.ear.translation);
-    let place = frame.to_world(DVec3::new(sin * away_m, 300.0, cos * away_m));
-    let recipe = if away_m < CRACKS_WITHIN_M {
-        Recipe::ThunderNear
-    } else {
-        Recipe::ThunderFar
-    };
-    mixer.once(Sounding {
-        bus: AudioBus::Ambience,
-        ..Sounding::at(recipe, place)
-    });
 }
 
 /// Small birds in the trees: most of them early in the day.

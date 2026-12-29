@@ -5,6 +5,7 @@ use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::beacons::BeaconLayer;
+use crate::earth::bolts::Bolts;
 use crate::earth::burials::BurialLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
@@ -32,6 +33,7 @@ use crate::earth::kites::KiteLayer;
 use crate::earth::labels::put_before;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
+use crate::earth::low_deck::LowDeck;
 use crate::earth::maker_layer::MakerLayer;
 use crate::earth::marks::MarkLayer;
 use crate::earth::perchers::{self, Perchers, Posts, way_to_sea};
@@ -55,6 +57,7 @@ use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
+use crate::earth::wisps::Wisps;
 use crate::earth::{
     AtlasLayer, BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide,
     LandmarkLayer, LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats,
@@ -77,7 +80,7 @@ use crate::{
 use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
-use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
+use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -91,6 +94,7 @@ use ow_sound::NoiseKind;
 use ow_terrain::TerrainTile;
 use ow_traffic::Lamp;
 use ow_viewer::MapStyle;
+use ow_weather::Weather;
 use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualityTier};
 use std::collections::BTreeMap;
@@ -358,6 +362,9 @@ pub struct EarthViewer {
     kites: KiteLayer,
     sparks: SparkLayer,
     rainbow: Rainbow,
+    low_deck: LowDeck,
+    wisps: Wisps,
+    bolts: Bolts,
     airliners: AirlinerLayer,
     voyages: VoyageLayer,
     /// The dark edge of what is seen through a telescope, and whether the player looks
@@ -683,6 +690,23 @@ fn pace_after(pace: usize, elapsed_s: f64) -> usize {
     }
 }
 
+/// The share of the sky under low cloud from which it begins to hide the clouds over it, and
+/// at which it hides them all.
+const HIDES_CLOUDS: (f64, f64) = (0.6, 0.95);
+
+/// A weather with only the clouds over the low ones off the sea, for an eye in Earth-centred
+/// metres that is so far from the sea, in metres.
+fn over_low_cloud(weather: &Weather, coast_m: f64, eye: DVec3) -> Weather {
+    let height_m = Geodetic::from_ecef(eye).height_m;
+    let low = weather.low_cloud.over(coast_m, height_m);
+    let over_it = (1.0 - (1.0 - weather.cloud_cover) / (1.0 - low).max(0.01)).clamp(0.0, 1.0);
+    Weather {
+        // Nothing is seen of them through a whole deck.
+        cloud_cover: over_it * (1.0 - smoothstep(HIDES_CLOUDS.0, HIDES_CLOUDS.1, low)),
+        ..*weather
+    }
+}
+
 impl EarthViewer {
     /// A viewer that starts as `config` says.
     pub fn new(config: EarthViewerConfig) -> Self {
@@ -733,6 +757,9 @@ impl EarthViewer {
             seabed: SeabedLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
+            low_deck: LowDeck::default(),
+            wisps: Wisps::default(),
+            bolts: Bolts::default(),
             airliners: AirlinerLayer::default(),
             voyages: VoyageLayer::default(),
             scope: (ScopeEdge::default(), false),
@@ -2103,6 +2130,34 @@ impl EarthViewer {
             .update(context.ports, self.sky.time(), light, looks);
     }
 
+    /// Shows the lightning there is and lights up the sky with it.
+    fn strike(&mut self, context: &mut ClientContext<'_>) {
+        let eye = self.camera.eye();
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
+        let is_calm = context.settings.calm_lights;
+        self.bolts
+            .update(context.ports, eye, weather, seconds, is_calm);
+        self.sky.set_flash(self.bolts.flash());
+        if let Some(away_m) = self.bolts.struck_m() {
+            let line = format!("lightning {:.1} km away", away_m / 1_000.0);
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "earth_viewer", &line);
+        }
+        let coast_m = self.low_deck.coast_m(eye);
+        let height_m = Geodetic::from_ecef(eye).height_m;
+        let low = self
+            .sky
+            .weather()
+            .map_or(0.0, |weather| weather.low_cloud.over(coast_m, height_m));
+        self.sky.set_low_cloud_over(low);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("sky.lightning", self.bolts.count() as f64);
+        telemetry.gauge("sky.low_cloud", f64::from(self.low_deck.is_drawn()));
+    }
+
     /// Shows the airliners that pass over.
     fn show_airliners(&mut self, context: &mut ClientContext<'_>, light: &ow_sky::SkyLight) {
         let eye = self.camera.eye();
@@ -3012,6 +3067,7 @@ impl ClientModule for EarthViewer {
                 self.clouds.shade(context.ports, eye, toward, elapsed)
             });
         self.sky.set_shade(shade);
+        self.strike(context);
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
@@ -3026,8 +3082,16 @@ impl ClientModule for EarthViewer {
         self.show_small_life(context, self.camera.eye(), by_light_rad);
         let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
+        // The deck off the sea is drawn where it is, and the other clouds over it.
+        let coast_m = self.low_deck.coast_m(eye);
+        let over = weather.map(|weather| over_low_cloud(weather, coast_m, eye));
         self.clouds
+            .update(context.ports, eye, elapsed, over.as_ref(), &light);
+        self.low_deck
             .update(context.ports, eye, elapsed, weather, &light);
+        let cloud = weather.map(|weather| weather.cloud_cover);
+        self.wisps
+            .update(context.ports, eye, self.sky.time(), cloud, &light);
         let falling = weather.filter(|_| !self.in_tunnel(eye));
         self.rain.update(context.ports, eye, elapsed, falling);
         self.rainbow.update(context.ports, eye, &light, weather);
