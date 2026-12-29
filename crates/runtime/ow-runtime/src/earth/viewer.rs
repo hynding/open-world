@@ -1456,10 +1456,18 @@ impl EarthViewer {
         }
         play.followed = Some(place);
         // A change is logged as it happens. The line says how far above the
-        // ground the player is only when the fine ground there is drawn; a
-        // coarse tile can be hundreds of metres out. A line that could not
-        // say is written again when the ground arrives.
-        let drawn = terrain.is_some_and(TerrainLayer::is_settled);
+        // ground the player is only when the finest ground there has come, and
+        // what is built on it; a coarse tile can be hundreds of metres out. A
+        // line that could not say is written again when the ground arrives.
+        let (latitude_rad, longitude_rad) = (place.latitude_rad, place.longitude_rad);
+        let drawn = terrain.is_some_and(|terrain| {
+            terrain.is_settled()
+                || (terrain.has_finest_at(latitude_rad, longitude_rad)
+                    && self
+                        .built
+                        .as_ref()
+                        .is_none_or(|built| built.has_finest_at(latitude_rad, longitude_rad)))
+        });
         let changed = play.activity != Some(status.activity);
         let above = (drawn && (changed || !play.height_logged))
             .then_some(place)

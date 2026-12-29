@@ -1553,6 +1553,11 @@ impl TerrainLayer {
         !self.tiles.has_failed() && self.tiles.is_settled() && self.repainting.is_empty()
     }
 
+    /// Whether the finest ground there is at a place has been built.
+    pub(crate) fn has_finest_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        self.tiles.has_finest_at(latitude_rad, longitude_rad)
+    }
+
     /// True when the tileset's index could not be read, so nothing will
     /// ever be drawn.
     pub fn has_failed(&self) -> bool {

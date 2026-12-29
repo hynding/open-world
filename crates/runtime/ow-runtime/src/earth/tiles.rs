@@ -380,6 +380,21 @@ impl<C: TileContent> TileLayer<C> {
         self.held.get(&id).map(|held| &held.drawn)
     }
 
+    /// Whether the finest tile the tileset has at a place is built, or it has none there.
+    pub(crate) fn has_finest_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        if self.index_failed {
+            return true;
+        }
+        let Some(index) = self.index() else {
+            return false;
+        };
+        let finest = (0..=index.max_level().unwrap_or(0))
+            .rev()
+            .map(|level| TileId::containing(level, latitude_rad, longitude_rad))
+            .find(|id| index.contains(*id));
+        finest.is_none_or(|id| self.held.contains_key(&id))
+    }
+
     /// The finest level of any built tile.
     pub(crate) fn finest_level_held(&self) -> Option<u8> {
         // Addresses are in order of their level first.
