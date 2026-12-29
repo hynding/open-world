@@ -649,7 +649,12 @@ fn told(event: GolfEvent, golf: &Golf, card: &mut Card) -> Option<String> {
         GolfEvent::Knocked => "It hit something.".to_owned(),
         GolfEvent::Stopped(turf) => {
             format!(
-                "On {}, {} from the flag.",
+                "{} {}, {} from the flag.",
+                if matches!(turf, Turf::Rough | Turf::Sand) {
+                    "In"
+                } else {
+                    "On"
+                },
                 turf.name(),
                 metres(golf.left_m())
             )
