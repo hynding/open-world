@@ -19,6 +19,9 @@ pub enum PrimitiveShape {
     /// A racket with its head towards -Z. Its size is how wide the head is, how thick the
     /// frame is and how long it is altogether; the frame has its colour.
     Racket,
+    /// An ice cream upright in its cone. Its size is how wide the scoop is, how high it is
+    /// altogether and how wide the scoop is again; the scoop has its colour.
+    IceCream,
 }
 
 /// A simple figure the client builds from a few solids, standing in for a
@@ -401,11 +404,19 @@ pub enum CarriedAt {
     Legs,
     /// Round all of them, as a net is.
     Around,
+    /// In the right hand, which is held up before the shoulder.
+    Raised,
 }
 
 impl CarriedAt {
     /// Every place, in the order of their codes on the wire.
-    pub const ALL: [Self; 4] = [Self::Hand, Self::Head, Self::Legs, Self::Around];
+    pub const ALL: [Self; 5] = [
+        Self::Hand,
+        Self::Head,
+        Self::Legs,
+        Self::Around,
+        Self::Raised,
+    ];
 }
 
 /// How knocked in the four sides of a car are, each 0 for whole to 3 for crushed.
@@ -501,12 +512,13 @@ pub enum Appearance {
 
 impl PrimitiveShape {
     /// Every solid, in the order of their codes on the wire.
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Cuboid,
         Self::Sphere,
         Self::Plane,
         Self::Spade,
         Self::Racket,
+        Self::IceCream,
     ];
 
     fn code(self) -> u8 {

@@ -77,6 +77,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_of};
+mod atop;
 mod charging;
 mod horses;
 mod open_ground;
@@ -2925,14 +2926,12 @@ impl PlayServer {
                 }
                 // Nobody climbs with their hands full, nor up somebody else.
                 let here = player.place.to_ecef();
-                let is_by_someone = people_in_the_way
-                    .iter()
-                    .chain(
-                        players_at
-                            .iter()
-                            .filter(|(who, _)| *who != peer)
-                            .map(|(_, at)| at),
-                    )
+                let others = || {
+                    let players = players_at.iter().filter(|(who, _)| *who != peer);
+                    let people = people_in_the_way.iter().copied();
+                    people.chain(players.map(|(_, at)| *at))
+                };
+                let is_by_someone = others()
                     .any(|at| at.distance(here) < rules.radius_m * 2.0 + rules.climb_reach_m);
                 if player.holds.is_some() || player.lifts.is_some() || is_by_someone {
                     rules.climb_reach_m = 0.0;
@@ -2941,6 +2940,14 @@ impl PlayServer {
                     player.character.forget_floor();
                 }
                 let carried = player.stands.moved(player.place.to_ecef(), &*physics) / dt.max(1e-6);
+                let feet = (&frame, player.place.height_m);
+                let off_m_s = (player.character.mode == Mode::OnFoot)
+                    .then(|| {
+                        let facing_rad = player.character.facing_rad;
+                        atop::slides_off(feet, others(), rules.height_m, facing_rad)
+                    })
+                    .flatten()
+                    .unwrap_or(DVec3::ZERO);
                 let escalators_m_s = self.escalator_rules.goes_m_s(self.power.is_on());
                 let around = Around {
                     frame,
@@ -2954,7 +2961,7 @@ impl PlayServer {
                     people: &people_in_the_way,
                     ladders: self.ladders.all(),
                     escalators: (self.ladders.escalators(), escalators_m_s),
-                    carried_m_s: frame.direction_to_local(carried),
+                    carried_m_s: frame.direction_to_local(carried) + off_m_s,
                 };
                 // Nobody moves until everything solid around them is there.
                 let mut ready = self

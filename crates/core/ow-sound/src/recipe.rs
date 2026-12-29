@@ -837,6 +837,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 82 + 25);
+        assert_eq!(Recipe::all().count(), 83 + 25);
     }
 }

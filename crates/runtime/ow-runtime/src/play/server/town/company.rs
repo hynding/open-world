@@ -318,6 +318,7 @@ impl Town {
             fall: None,
             ragdoll: None,
             is_ill: false,
+            treat: None,
             fighter: Fighter::default(),
             foe: None,
             hired: None,

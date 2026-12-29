@@ -187,6 +187,8 @@ rule_struct! {
         ice_cream_least_s: 9.0,
         /// The longest that someone is, in seconds.
         ice_cream_most_s: 26.0,
+        /// How long an ice cream lasts whoever bought it, in seconds.
+        ice_cream_lasts_s: 110.0,
         /// The shortest that someone stays, in seconds.
         stays_least_s: 60.0,
         /// The longest that someone stays, in seconds.

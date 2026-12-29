@@ -397,12 +397,14 @@ impl Person {
         }
     }
 
-    /// What they have before them as they play.
-    pub(super) fn things(&self) -> &[Entity] {
-        match &self.music {
+    /// What they have before them as they play, and what they hold.
+    pub(super) fn things(&self) -> impl Iterator<Item = Entity> + '_ {
+        let things: &[Entity] = match &self.music {
             Some(Music::Plays { things, .. } | Music::Rounds(mail::Round { things, .. })) => things,
             _ => &[],
-        }
+        };
+        let held = self.treat.iter().map(|treat| treat.entity);
+        things.iter().copied().chain(held)
     }
 }
 
@@ -581,6 +583,7 @@ impl Town {
             if !calm && !matches!(person.music, None | Some(Music::Leaves)) {
                 person.music = Some(Music::Leaves);
             }
+            person.eats(dt, calm, world);
             match &mut person.music {
                 Some(Music::Plays { .. }) => {}
                 Some(Music::Rounds(_)) if talking.contains(&person.id) => {}
@@ -634,6 +637,9 @@ impl Town {
                         if there {
                             self.street_watch.left_cents += *leaves_cents;
                             self.street_watch.ice_creams += u32::from(buys);
+                            if buys {
+                                person.takes_ice_cream(rules.ice_cream_lasts_s, world);
+                            }
                         }
                         person.music = Some(Music::Leaves);
                         continue;

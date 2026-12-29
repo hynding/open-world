@@ -188,8 +188,8 @@ impl Person {
         if let Some(ragdoll) = self.ragdoll.take() {
             ragdoll.end(physics, world);
         }
-        for thing in self.things() {
-            world.despawn(*thing);
+        for thing in self.things().collect::<Vec<_>>() {
+            world.despawn(thing);
         }
         world.despawn(self.entity);
     }

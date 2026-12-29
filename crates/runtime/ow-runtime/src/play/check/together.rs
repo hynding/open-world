@@ -36,6 +36,8 @@ pub(super) const STEP_MOST_M: f64 = 0.25;
 pub(super) const OWN_AHEAD_MOST_M: f64 = 1.0;
 /// The reach of interest in the last part of the check, in metres.
 const REACH_M: f64 = 10.0;
+/// How high somebody leaps to land on another, in metres.
+const LEAPS_M: f64 = 2.7;
 /// How long everyone walks, in seconds.
 const WALK_SECONDS: f64 = 5.0;
 
@@ -356,6 +358,59 @@ fn out_of_reach(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
     Ok((apart, table.frames))
 }
 
+/// Two players, one of whom leaps onto the other's head: they do not stay there. Returns the
+/// frames it took. Nothing is solid on some adapters, and there nobody lands on anybody.
+fn off_a_head(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    if !physics.capabilities().collisions {
+        return Ok(0);
+    }
+    let mut table = table(physics, |config| {
+        let _ = config.rules.set("character.jump_height_m", LEAPS_M);
+    })?;
+    table.sit();
+    table.sit();
+    table.until("two players seeing each other", 30.0, |table| {
+        table.everyone_sees(1)
+    })?;
+    table.run(1.0);
+    // Where the server has a player in the frame.
+    let at = |table: &Table, seat: usize| {
+        let eyes = table.server.world().resource::<crate::Eyes>()?;
+        Some(table.frame.to_local(eyes.of(table.seats[seat].peer)?))
+    };
+    let over = |table: &Table| {
+        let (under, leaps) = (at(table, 0)?, at(table, 1)?);
+        Some((
+            leaps.y - under.y,
+            (leaps.x - under.x).hypot(leaps.z - under.z),
+        ))
+    };
+    {
+        let mut shared = lock(&table.seats[1].shared);
+        shared.input.forward = 1.0;
+        shared.input.jump = true;
+    }
+    table.until("getting over somebody", 3.0, |table| {
+        over(table).is_some_and(|(up_m, aside_m)| up_m > 1.0 && aside_m < 0.35)
+    })?;
+    {
+        let mut shared = lock(&table.seats[1].shared);
+        shared.input.forward = 0.0;
+        shared.input.jump = false;
+    }
+    let mut stood_on = false;
+    for _ in 0..(4.0 * RATE_HZ) as u32 {
+        table.step();
+        let is_on = over(&table).is_some_and(|(up_m, _)| (1.5..2.0).contains(&up_m));
+        stood_on |= is_on && table.seats[1].activity() == Some(PlayerActivity::OnFoot);
+    }
+    let (up_m, aside_m) = over(&table).ok_or("someone lost sight of themselves")?;
+    expect(stood_on && up_m.abs() < 0.3, || {
+        format!("landed: {stood_on}; at the end {up_m:.1} m over them, {aside_m:.1} m aside")
+    })?;
+    Ok(table.frames)
+}
+
 /// Runs a shared session on the adapter `physics` makes and reports how
 /// it went, or says what went wrong.
 pub fn check_together(
@@ -512,6 +567,8 @@ pub fn check_together(
         || format!("sight was lost {lost_sight_at_m:.1} m apart with a reach of {REACH_M} m"),
     )?;
 
+    let on_a_head = off_a_head(physics())?;
+
     Ok(TogetherReport {
         players: PLAYERS,
         answered_after_s,
@@ -523,7 +580,7 @@ pub fn check_together(
         bytes_per_second,
         largest_step_m,
         lost_sight_at_m,
-        frames: table.frames + frames,
+        frames: table.frames + frames + on_a_head,
     })
 }
 

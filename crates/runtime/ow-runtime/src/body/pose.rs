@@ -878,7 +878,8 @@ impl Pose {
         self
     }
 
-    /// The same with the right hand before the shoulder, at the stick of an umbrella.
+    /// The same with the right hand before the shoulder, at the stick of an umbrella or with an
+    /// ice cream.
     pub(crate) fn under_umbrella(mut self) -> Self {
         let side = &mut self.sides[1];
         side.shoulder_rad = UNDER_UMBRELLA.0;
@@ -1075,6 +1076,11 @@ pub(crate) fn hand_of(kind: StandIn, height_m: f32) -> Vec3 {
         kind => Pose::of(kind),
     };
     Frames::of(&pose).hand() * (height_m / MADE_FOR_M)
+}
+
+/// The same of somebody who holds that hand up before the shoulder.
+pub(crate) fn raised_hand_of(height_m: f32) -> Vec3 {
+    Frames::of(&Pose::standing().under_umbrella()).hand() * (height_m / MADE_FOR_M)
 }
 
 /// How much lower the head of someone `height_m` tall is while they sit, in

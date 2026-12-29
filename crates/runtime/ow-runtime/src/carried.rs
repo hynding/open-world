@@ -4,7 +4,7 @@
 //! it there, on the figure as it is drawn at that moment, so that it moves
 //! with the arm and never trails behind.
 
-use crate::body::{hand_of, sits_lower_m};
+use crate::body::{hand_of, raised_hand_of, sits_lower_m};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{LightDesc, LightKind};
 use ow_session::{Appearance, CarriedAt, NetId, ReplicatedEntity, Snapshot, StandIn};
@@ -16,6 +16,8 @@ const LONG_M: f32 = 0.6;
 const HELD_UP_RAD: f32 = 0.6;
 /// How much of something held is behind the hand, in metres at most.
 const BEHIND_HAND_M: f32 = 0.1;
+/// How far up from its lower end something upright is held, as a share of its height.
+const HELD_AT: f32 = 0.3;
 /// How bright a torch is, in lumens.
 const TORCH_LUMENS: f32 = 3_000.0;
 /// The half-angle of a torch's cone, in radians.
@@ -55,6 +57,11 @@ fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(V
             let ahead = thing.z * 0.5 - (thing.z * 0.5).min(BEHIND_HAND_M);
             (hand + turned.rotate(Vec3::new(0.0, 0.0, -ahead)), turned)
         }
+        CarriedAt::Raised if kind == StandIn::Person => {
+            let over_hand = Vec3::Y * (thing.y * (0.5 - HELD_AT));
+            (raised_hand_of(h) + over_hand, Quat::IDENTITY)
+        }
+        CarriedAt::Raised => return None,
         CarriedAt::Head => (hat(h), Quat::IDENTITY),
         CarriedAt::Legs => (Vec3::new(0.0, h * 0.26, 0.0), Quat::IDENTITY),
         CarriedAt::Around => (Vec3::new(0.0, h * 0.5, 0.0), Quat::IDENTITY),
@@ -135,6 +142,19 @@ mod tests {
         assert_eq!(along, Quat::IDENTITY);
         assert!(guarding.y > BUILD.y && guarding.z > struck.z);
         assert!(on_figure(StandIn::Car, BUILD, CarriedAt::Hand, BAT).is_none());
+    }
+
+    #[test]
+    fn an_ice_cream_is_held_up_before_the_shoulder() {
+        let cone = Vec3::new(0.08, 0.2, 0.08);
+        let at = |kind| on_figure(kind, BUILD, CarriedAt::Raised, cone);
+        let (middle, turned) = at(StandIn::Person).unwrap();
+        assert!(
+            (1.1..1.6).contains(&middle.y) && middle.z < -0.1,
+            "{middle:?}"
+        );
+        assert_eq!(turned, Quat::IDENTITY);
+        assert!(at(StandIn::Guarding).is_none());
     }
 
     #[test]

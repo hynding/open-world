@@ -10,7 +10,7 @@ use super::{Coast, STREET_NORTH_M, STREET_WIDTH_M, Session, expect};
 use crate::play::server::{StreetWatch, TrafficWatch};
 use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
-use ow_session::{Appearance, PlayerActivity, StandIn};
+use ow_session::{Appearance, PlayerActivity, PrimitiveShape, StandIn};
 use ow_weather::WeatherKind;
 
 /// How far north of the start the player waits, in metres: 1.6 m south of the street, where
@@ -60,6 +60,16 @@ fn truck(session: &Session) -> Option<(DVec3, bool)> {
     })
 }
 
+/// How many people hold an ice cream.
+fn cones(session: &Session) -> usize {
+    let is_cone = |look: &Appearance| matches!(look, Appearance::Carried { shape, .. } if *shape == PrimitiveShape::IceCream);
+    let looks = session.simulation.server().map(|server| {
+        let looks = server.world().iter::<Appearance>();
+        looks.filter(|(_, look)| is_cone(look)).count()
+    });
+    looks.unwrap_or(0)
+}
+
 /// Waits for an ice cream truck with the adapter `physics` makes, buys from it, and reports
 /// how it went, or says what went wrong.
 pub fn check_ice_cream(
@@ -106,6 +116,8 @@ pub fn check_ice_cream(
         at.x.hypot(-at.z - KERB_NORTH_M)
     };
     let money = session.status().money_cents;
+    // Most people from the houses buy at its stop before the one at the player's kerb.
+    let mut in_hand = 0;
     let (mut came_s, mut fastest_m_s, mut last) = (0.0, 0.0_f64, None);
     let off_m = loop {
         expect(came_s < COMES_WITHIN_S, || {
@@ -114,6 +126,7 @@ pub fn check_ice_cream(
         })?;
         session.run("waiting for the truck", 0.25)?;
         came_s += 0.25;
+        in_hand = in_hand.max(cones(&session));
         let Some((at, sells)) = truck(&session) else {
             continue;
         };
@@ -151,6 +164,7 @@ pub fn check_ice_cream(
         street.ice_creams > 0 && street.came_out > 0 && in_line > 0,
         || format!("{in_line} from the street in line: {street:?}"),
     )?;
+    expect(in_hand > 0, || "nobody holds an ice cream".to_owned())?;
     let mut frames = session.frames;
 
     let mut session = begin(9.0)?;

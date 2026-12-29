@@ -21,7 +21,7 @@ use ow_session::{
     Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
 };
 use ow_vehicles::boom_rad;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 /// The number of divisions around a primitive sphere.
 const SPHERE_SEGMENTS: u32 = 32;
@@ -306,6 +306,7 @@ impl Presenter {
             (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
             (Shape::Solid(PrimitiveShape::Spade), _) => spade_mesh(),
             (Shape::Solid(PrimitiveShape::Racket), _) => racket_mesh(),
+            (Shape::Solid(PrimitiveShape::IceCream), _) => crate::cone_mesh::ice_cream_mesh(),
             (Shape::Solid(PrimitiveShape::Cuboid), _) | (Shape::Figure { .. }, _) => cuboid_mesh(),
         };
         let handle = render.create_mesh(data)?;
@@ -529,7 +530,7 @@ impl Presenter {
     fn walks(
         &mut self,
         entity: &ReplicatedEntity,
-        (carries, umbrella): (bool, bool),
+        (holds, umbrella): (Option<bool>, bool),
         mounts: &[Mounted],
         render: &mut dyn RenderPort,
     ) -> Result<bool, RenderError> {
@@ -564,7 +565,8 @@ impl Presenter {
                 height_m: size.y,
                 drop_m: *ground_drop,
                 shirt: *color,
-                carries,
+                carries: holds.is_some(),
+                raises: holds == Some(true),
                 umbrella,
                 mount: mount_of(entity, *kind, mounts),
             },
@@ -640,22 +642,22 @@ impl Presenter {
             self.umbrellas.seen.remove(&id);
         }
         // Whoever has something in their hand holds that arm still.
-        let holders: BTreeSet<NetId> = snapshot
+        let holders: BTreeMap<NetId, bool> = snapshot
             .entities
             .iter()
             .filter_map(|entity| match &entity.appearance {
                 Appearance::Carried {
                     by,
-                    at: CarriedAt::Hand,
+                    at: at @ (CarriedAt::Hand | CarriedAt::Raised),
                     ..
-                } => Some(*by),
+                } => Some((*by, *at == CarriedAt::Raised)),
                 _ => None,
             })
             .collect();
         let mounts: Vec<Mounted> = snapshot.entities.iter().filter_map(mounted).collect();
         for entity in &snapshot.entities {
-            let holds = holders.contains(&entity.id);
-            let umbrella = self.umbrellas.over(entity, holds);
+            let holds = holders.get(&entity.id).copied();
+            let umbrella = self.umbrellas.over(entity, holds.is_some());
             if self.walks(entity, (holds, umbrella), &mounts, render)? {
                 continue;
             }

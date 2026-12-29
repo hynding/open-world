@@ -16,6 +16,7 @@ mod car_mesh;
 mod carried;
 mod cleaners_mesh;
 mod client;
+mod cone_mesh;
 mod dents;
 mod devices;
 pub mod earth;

@@ -27,6 +27,7 @@ mod race;
 mod riders;
 mod shelves;
 mod sitters;
+mod treats;
 mod trucks;
 mod work;
 mod yard_sales;
@@ -407,6 +408,8 @@ struct Person {
     ragdoll: Option<Ragdoll>,
     /// Whether they were taken ill and lie until they are better.
     is_ill: bool,
+    /// The ice cream in their hand.
+    treat: Option<treats::Treat>,
     /// What hurts, and their blows and guard.
     fighter: Fighter,
     /// The player they strike back at.
@@ -1030,6 +1033,7 @@ impl Town {
                         fall: None,
                         ragdoll: None,
                         is_ill: false,
+                        treat: None,
                         fighter: Fighter::default(),
                         foe: None,
                         hired: None,
@@ -1175,7 +1179,7 @@ impl Town {
                 let limbs = person.ragdoll.as_ref().map(Ragdoll::limbs);
                 std::iter::once(person.entity)
                     .chain(limbs.unwrap_or_default().iter().copied())
-                    .chain(person.things().iter().copied())
+                    .chain(person.things())
             })
     }
 

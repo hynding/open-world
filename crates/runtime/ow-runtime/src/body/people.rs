@@ -54,6 +54,8 @@ pub(crate) struct Body {
     pub(crate) shirt: [f32; 4],
     /// Whether they have something in their right hand.
     pub(crate) carries: bool,
+    /// Whether they hold that hand up before the shoulder.
+    pub(crate) raises: bool,
     /// Whether they hold their umbrella over them.
     pub(crate) umbrella: bool,
     /// What they steer by its bars, if they sit on such a thing.
@@ -280,7 +282,7 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         Pose::walking(speed_m_s, turns_rad)
     };
     match body.kind {
-        StandIn::Person if body.umbrella => walks.under_umbrella(),
+        StandIn::Person if body.umbrella || body.raises => walks.under_umbrella(),
         StandIn::Person if body.carries => walks.carrying(),
         StandIn::Person => walks,
         StandIn::Guarding => walks.guarding(),
@@ -355,6 +357,7 @@ impl Drawn {
         }
         let changes = body.kind != self.body.kind
             || body.carries != self.body.carries
+            || body.raises != self.body.raises
             || body.umbrella != self.body.umbrella
             || body.mount != self.body.mount;
         if changes {
@@ -393,6 +396,7 @@ mod tests {
             drop_m: 0.0,
             shirt: [0.7, 0.2, 0.2, 1.0],
             carries: false,
+            raises: false,
             umbrella: false,
             mount: None,
         }
