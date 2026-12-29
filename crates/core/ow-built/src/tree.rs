@@ -32,6 +32,10 @@ const CLUMP_RINGS: usize = 1;
 /// How much a clump is lumpy: the most a corner is moved in or out, as a share
 /// of the clump's radius.
 const LUMPY: f64 = 0.26;
+/// How big the ball of a clump is, of the clump with its sprays, and how far below its middle
+/// its foot is, as a share of its half height: flat, so that it is no point from below.
+const BALL_SHARE: f64 = 0.86;
+const FOOT: f64 = 0.55;
 /// How many sprays stand out from a clump, how far from its middle they are and how far they
 /// reach to each side, the least and the most, as shares of its radius, and how far from the
 /// trunk they may be, as a share of the crown's.
@@ -217,13 +221,13 @@ impl Growing<'_> {
             let bump = 1.0 + growing.rng.range(-LUMPY, LUMPY);
             let (sin, cos) = angle.sin_cos();
             let normal = (cos * out, sin * out, up);
-            let height = (at.2 + up * high * bump).min(top_m);
+            let height = (at.2 + up * high * BALL_SHARE * bump).min(top_m);
             let lit = ((height - crown_m.0) / (crown_m.1 - crown_m.0).max(0.1)).clamp(0.0, 1.0);
             let color = growing.leaf(color, tone * (SHADED + (1.15 - SHADED) * lit));
             growing.vertex(
                 (
-                    at.0 + cos * out * wide * bump,
-                    at.1 + sin * out * wide * bump,
+                    at.0 + cos * out * wide * BALL_SHARE * bump,
+                    at.1 + sin * out * wide * BALL_SHARE * bump,
                     height,
                 ),
                 normal,
@@ -231,7 +235,7 @@ impl Growing<'_> {
                 leaf_uv(across, 0.5 * (1.0 - up) * high / wide),
             )
         };
-        let foot = place(self, (0.0, -1.0), 0.0, 0.5);
+        let foot = place(self, (0.0, -FOOT), 0.0, 0.5);
         let rings: Vec<Vec<Option<u32>>> = (1..=CLUMP_RINGS)
             .map(|ring| {
                 let tilt = FRAC_PI_2 * (2.0 * ring as f64 / (CLUMP_RINGS + 1) as f64 - 1.0);

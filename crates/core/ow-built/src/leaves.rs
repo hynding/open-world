@@ -14,42 +14,42 @@ use ow_math::SeededRng;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// How many pixels the picture is wide and high.
-const SIDE_PX: u32 = 512;
+const SIDE_PX: u32 = 1024;
 /// How wide the leaves are, and how wide the frond and a spray are, in pixels.
 const HALF_PX: u32 = SIDE_PX / 2;
 const QUARTER_PX: u32 = SIDE_PX / 4;
 /// The place of bare bark and wood in the picture, as texture coordinates.
 pub(crate) const SOLID_UV: [f32; 2] = [0.0, 0.0];
 /// How far from that place the picture is whole, in pixels.
-const SOLID_PX: u32 = 3;
+const SOLID_PX: u32 = 6;
 /// How many leaves there are, and how long and wide each is, in pixels.
-const LEAVES: usize = 500;
-const LEAF_PX: (f64, f64) = (34.0, 15.0);
+const LEAVES: usize = 1300;
+const LEAF_PX: (f64, f64) = (42.0, 18.5);
 /// How many sprays there are, how many leaves each has, how long and wide those are, and how
 /// far from its middle they reach, in pixels.
 pub(crate) const SPRAYS: usize = 3;
-const SPRAY_LEAVES: usize = 100;
-const SPRAY_LEAF_PX: (f64, f64) = (25.0, 10.5);
-const SPRAY_REACH_PX: f64 = 61.0;
+const SPRAY_LEAVES: usize = 230;
+const SPRAY_LEAF_PX: (f64, f64) = (32.0, 13.5);
+const SPRAY_REACH_PX: f64 = 122.0;
 /// How long the picture of a bough is, how many twigs it has and how long the longest is, how
 /// long and wide a needle is, and how far it is from one to the next, in pixels.
-const BOUGH_PX: f64 = 112.0;
+const BOUGH_PX: f64 = 224.0;
 const TWIGS: usize = 19;
-const TWIG_PX: f64 = 64.0;
-const NEEDLE_PX: (f64, f64) = (13.0, 2.6);
-const NEEDLE_EVERY_PX: f64 = 2.8;
+const TWIG_PX: f64 = 128.0;
+const NEEDLE_PX: (f64, f64) = (26.0, 5.2);
+const NEEDLE_EVERY_PX: f64 = 5.6;
 /// How much a gap between needles counts as whole, of 255, and how near a needle such a gap is,
 /// in pixels. It is less than what is drawn, so that it stays a gap from near; from afar, where
 /// many needles and gaps fall on one point of the screen, it keeps the bough from vanishing.
 const NEEDLE_GAP_ALPHA: u8 = 88;
-const NEEDLE_GAP_PX: u32 = 3;
+const NEEDLE_GAP_PX: u32 = 6;
 /// How far apart the leaflets of a frond are along it, how much of that each
 /// takes, and how far they reach to each side, in pixels.
-const LEAFLET_EVERY_PX: u32 = 12;
-const LEAFLET_WIDE_PX: u32 = 8;
-const LEAFLET_LONG_PX: u32 = 61;
+const LEAFLET_EVERY_PX: u32 = 24;
+const LEAFLET_WIDE_PX: u32 = 16;
+const LEAFLET_LONG_PX: u32 = 122;
 /// Half the width of the rib down the middle of a frond, in pixels.
-const RIB_PX: u32 = 2;
+const RIB_PX: u32 = 4;
 /// The least and the most of the crown's colour a leaf keeps, of 255.
 const KEEPS: (f64, f64) = (150.0, 255.0);
 /// The seed of the picture: the same draws the same on every machine.
@@ -159,7 +159,7 @@ fn draw_sprays(rng: &mut SeededRng, kept: &mut [Option<u8>]) {
 /// Draws a conifer's bough: twigs that point on towards its tip, each with needles along it.
 fn draw_bough(rng: &mut SeededRng, kept: &mut [Option<u8>]) {
     let left = f64::from(HALF_PX + QUARTER_PX);
-    let root = (left + f64::from(QUARTER_PX) * 0.5, f64::from(SIDE_PX) - 4.0);
+    let root = (left + f64::from(QUARTER_PX) * 0.5, f64::from(SIDE_PX) - 8.0);
     let mut needles = |from: (f64, f64), way_rad: f64, long_px: f64, dull: f64| {
         let steps = (long_px / NEEDLE_EVERY_PX) as usize;
         for step in 0..steps {
@@ -190,7 +190,7 @@ fn draw_bough(rng: &mut SeededRng, kept: &mut [Option<u8>]) {
     for twig in 0..TWIGS {
         let share = twig as f64 / TWIGS as f64;
         let side = if twig % 2 == 0 { 1.0 } else { -1.0 };
-        let from = (root.0, root.1 - 6.0 - share * BOUGH_PX * 0.88);
+        let from = (root.0, root.1 - 12.0 - share * BOUGH_PX * 0.88);
         // Longest a third of the way along.
         let long = TWIG_PX * (1.0 - share).powf(0.75) * (0.55 + share * 1.5).min(1.0);
         needles(from, FRAC_PI_2 + side * 0.8, long, 22.0 * (1.0 - share));
@@ -230,7 +230,7 @@ pub fn leaf_picture() -> LeafPicture {
             let at = y + SIDE_PX - aside / 2;
             let is_leaflet = at % LEAFLET_EVERY_PX < LEAFLET_WIDE_PX && aside < LEAFLET_LONG_PX;
             if is_leaflet || aside <= RIB_PX {
-                let shade = 40 * ((at / LEAFLET_EVERY_PX) % 2) + aside / 4;
+                let shade = 40 * ((at / LEAFLET_EVERY_PX) % 2) + aside / 8;
                 if let Some(pixel) = kept.get_mut(index(x, y)) {
                     *pixel = Some(255_u32.saturating_sub(shade) as u8);
                 }
@@ -304,7 +304,7 @@ mod tests {
                     circle += 1;
                     leaves += usize::from(whole);
                 } else {
-                    let is_corner = x + 3 >= side / 4 && (top + y < 3 || top + y + 3 >= side);
+                    let is_corner = x + 6 >= side / 4 && (top + y < 6 || top + y + 6 >= side);
                     assert!(!whole || is_corner, "{spray} at {x}, {y}");
                 }
             }
@@ -320,8 +320,8 @@ mod tests {
         // The bough is under them, wide near its root and narrow at its tip.
         assert!(bough_uv(0.0, 0.0)[1] > 0.99 && bough_uv(0.0, 1.0)[1] > 0.75);
         let wide = |y: usize| (side * 3 / 4..side).filter(|x| is_whole(*x, y)).count();
-        let across = |from: usize| (from..from + 12).map(wide).max().unwrap_or(0);
-        assert!(across(side - 60) > side / 8, "{}", across(side - 60));
-        assert!((1..side / 12).contains(&across(side - side / 4 + 4)));
+        let across = |from: usize| (from..from + 24).map(wide).max().unwrap_or(0);
+        assert!(across(side - 120) > side / 8, "{}", across(side - 120));
+        assert!((1..side / 12).contains(&across(side - side / 4 + 8)));
     }
 }
