@@ -1602,6 +1602,8 @@ Mark the place you look at = ضع علامة على المكان الذي تنظ
 
 ## A metal detector
 Metal detector = كاشف المعادن
+The detector is silent = الكاشف صامت
+Walk on over the sand = واصل السير فوق الرمل
 The detector hums: dig here = الكاشف يطن: احفر هنا
 The detector beeps: {} m ahead = الكاشف يصفر: على بعد {} م أمامك
 The detector beeps: {} m behind you = الكاشف يصفر: على بعد {} م خلفك

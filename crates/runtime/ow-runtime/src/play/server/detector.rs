@@ -10,7 +10,7 @@ use crate::ServerContext;
 use ow_character::Mode;
 use ow_destruction::{Buried, BuriedRules, buried_near};
 use ow_geo::{Geodetic, LocalFrame, WGS84_A_M};
-use ow_inventory::GearKind;
+use ow_inventory::{Effect, GearKind};
 use ow_math::{DVec3, wrap_angle};
 use ow_port_net::PeerId;
 use ow_sound::NoiseKind;
@@ -181,8 +181,15 @@ impl PlayServer {
 
     /// What a player's detector tells them.
     pub(super) fn detector_prompt(&self, peer: PeerId) -> Option<String> {
-        let hears = self.detectors.hear.get(&peer)?;
         let player = self.players.get(&peer)?;
+        let Some(hears) = self.detectors.hear.get(&peer) else {
+            // Whoever has it in the hand wants to know that it is on.
+            let held = player.inventory.held(&self.town.catalogue)?;
+            let is_on = held.effect == Effect::Gear(GearKind::Detector)
+                && self.detectors.rules.enabled >= 0.5
+                && self.sweeps(peer);
+            return is_on.then(|| "The detector is silent. Walk on over the sand".to_owned());
+        };
         let (far_m, heading_rad) = way_to(player.place, hears.at);
         let off_rad = wrap_angle(heading_rad - player.character.facing_rad);
         let metres = far_m.round().max(1.0);
