@@ -28,6 +28,7 @@ mod film_set_mesh;
 mod fire_engine_mesh;
 mod fireworks;
 mod garbage_truck_mesh;
+mod groups;
 mod helicopter_mesh;
 mod horse_mesh;
 mod ice_cream_truck_mesh;
@@ -80,11 +81,13 @@ mod yard_sale_mesh;
 pub use airliners::{AirRoute, AirSort};
 pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{
-    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, ModsHere, SessionNews,
+    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModsHere,
+    SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;
 pub use fairground::PlacedWheel;
+pub use groups::{Groups, HouseInvitation, SECRETS_KEPT, Secrets};
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,

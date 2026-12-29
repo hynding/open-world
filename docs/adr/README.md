@@ -316,3 +316,6 @@ core crate, and any exception to the engineering standards.
 | [0492](0492-people-stop-to-talk-and-walk-in-pairs.md) | People who know each other stop to talk, and some walk in pairs |
 | [0493](0493-people-speak-of-their-day.md) | People say what they are out for and what they saw or were told |
 | [0494](0494-word-gets-round-of-who-did-harm.md) | Who sees a player do harm is wary of them and tells others, and the timid hide in shops |
+| [0500](0500-invitations.md) | Friends come in by an invitation of the player's own, and a session can be for the invited only |
+| [0501](0501-groups-know-where-each-other-is.md) | A group knows where its members are, shares marks and its own talk, and nobody else is told |
+| [0502](0502-a-cab-to-a-friend.md) | A cab takes a player to a friend, and those who come by invitation start beside theirs |

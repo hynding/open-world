@@ -857,6 +857,10 @@ impl PlayServer {
                         fit: unit.fit(),
                     }),
                 ride,
+                group: context
+                    .world
+                    .resource::<crate::Groups>()
+                    .and_then(|groups| groups.handed(*peer)),
             };
             going.push((
                 *peer,
@@ -1237,6 +1241,7 @@ mod tests {
                 company: Vec::new(),
                 car: None,
                 ride: Some(ride),
+                group: None,
             }
             .encode(7);
             let (_, taken) = Handover::decode(&bytes).unwrap();

@@ -14,6 +14,7 @@ pub struct NullPlatform {
     exit_requested: bool,
     pointer_captured: bool,
     rumbles: Vec<Rumble>,
+    copied: Option<String>,
 }
 
 impl NullPlatform {
@@ -35,6 +36,11 @@ impl NullPlatform {
     /// The rumbles the core has asked for, oldest first.
     pub fn rumbles(&self) -> &[Rumble] {
         &self.rumbles
+    }
+
+    /// The last text the core has put where it can be pasted from.
+    pub fn copied(&self) -> Option<&str> {
+        self.copied.as_deref()
     }
 
     /// True while the core has the pointer captured.
@@ -69,6 +75,11 @@ impl PlatformPort for NullPlatform {
 
     fn rumble(&mut self, rumble: Rumble) {
         self.rumbles.extend(rumble.felt());
+    }
+
+    fn copy_text(&mut self, text: &str) -> Result<(), String> {
+        self.copied = Some(text.to_owned());
+        Ok(())
     }
 
     fn request_exit(&mut self) {

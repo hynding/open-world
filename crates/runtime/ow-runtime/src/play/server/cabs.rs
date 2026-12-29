@@ -2,7 +2,7 @@
 //! them and whoever gets in with them to where they want to go. Where no road leads to them,
 //! or on from them, the ride is not seen: they are set down at the other end.
 
-use super::phone::Cab;
+use super::phone::{Cab, To};
 use super::town::apart;
 use super::traffic::{BESIDE_ROAD_M, Service};
 use super::{PlayServer, Player};
@@ -37,6 +37,9 @@ const HEADWAY_WITHIN_S: f64 = 150.0;
 /// How long what a driver says is shown, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
 
+/// What is said when a cab has nowhere to go any more.
+const NO_FARTHER: &str = "The cab can go no farther.";
+
 /// What a cab on the road does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Leg {
@@ -57,8 +60,8 @@ pub(super) enum Leg {
 pub(super) struct Drive {
     /// Which car.
     pub(super) car: u64,
-    /// Which of the stops it goes to.
-    pub(super) to: usize,
+    /// Where it goes.
+    pub(super) to: To,
     /// What that costs, in cents.
     pub(super) cents: i64,
     pub(super) leg: Leg,
@@ -81,12 +84,11 @@ fn taken_to(player: &mut Player, stop: &super::phone::CabStop, rules: &Character
 }
 
 impl PlayServer {
-    /// Sends a cab along the roads to a player who goes to one of the stops for so many
-    /// cents. Returns nothing if none can come.
+    /// Sends a cab along the roads to a player who goes somewhere for so many cents. Returns nothing if none can come.
     pub(super) fn send_cab(
         &mut self,
         peer: PeerId,
-        (to, cents): (usize, i64),
+        (to, cents): (To, i64),
         context: &mut ServerContext<'_>,
     ) -> Option<Cab> {
         if self.cab_rules.drives < 0.5 {
@@ -146,7 +148,7 @@ impl PlayServer {
         if matches!(drive.leg, Leg::PullsOver { .. }) {
             return Some("The cab pulls over".to_owned());
         }
-        let stop = self.config.cab_stops.get(drive.to)?;
+        let stop = self.stop_at(drive.to)?;
         let km = apart(player.place, stop.place).0 / 1_000.0;
         Some(format!(
             "To {}: {km:.1} km. Press E to get out, Q to be there at once",
@@ -179,7 +181,7 @@ impl PlayServer {
 
     /// Sets everybody in a cab down at the other end.
     fn be_there(&mut self, drive: Drive) {
-        let Some(stop) = self.config.cab_stops.get(drive.to).cloned() else {
+        let Some(stop) = self.stop_at(drive.to) else {
             return;
         };
         for player in self.players.values_mut() {
@@ -196,18 +198,18 @@ impl PlayServer {
     }
 
     /// Has a player who waits for a cab be at a stop, whom none has driven there.
-    pub(super) fn ride_unseen(&mut self, peer: PeerId, (to, cents): (usize, i64), seconds: f64) {
+    pub(super) fn ride_unseen(&mut self, peer: PeerId, (to, cents): (To, i64), seconds: f64) {
+        let stop = self.stop_at(to);
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
         player.phone.cab = None;
-        let stop = self.config.cab_stops.get(to);
         let Some(stop) = stop.filter(|_| super::phone::may_get_in(player)) else {
             let words = "The cab did not find you and drove off.".to_owned();
             player.said = Some((words, seconds + TOLD_FOR_S));
             return;
         };
-        taken_to(player, stop, &self.character_rules);
+        taken_to(player, &stop, &self.character_rules);
         player.phone.cab = Some(Cab::There {
             to,
             cents,
@@ -263,8 +265,7 @@ impl PlayServer {
                     cents: drive.cents,
                 });
             }
-            let words = "The cab can go no farther.".to_owned();
-            self.driver_says(peer, words, seconds);
+            self.driver_says(peer, NO_FARTHER.to_owned(), seconds);
             return None;
         };
         let looks = drive.looks_s <= 0.0;
@@ -327,7 +328,11 @@ impl PlayServer {
                 drive.since_s = 0.0;
             }
             Leg::Drives { last } => {
-                let stop = self.config.cab_stops.get(drive.to)?.clone();
+                let Some(stop) = self.stop_at(drive.to) else {
+                    // The friend they were on their way to has left.
+                    self.driver_says(peer, NO_FARTHER.to_owned(), seconds);
+                    return None;
+                };
                 let left_m = apart(car.place, stop.place).0;
                 if left_m < drive.nearest_m - HEADWAY_M {
                     drive.nearest_m = left_m;

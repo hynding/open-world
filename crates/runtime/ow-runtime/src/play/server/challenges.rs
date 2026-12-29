@@ -444,6 +444,7 @@ impl PlayServer {
         let said = Chat {
             from: String::new(),
             text: format!("{name} has the best time on {title}: {time}"),
+            to_group: false,
         };
         let bytes = said.encode();
         for peer in self.players.keys() {

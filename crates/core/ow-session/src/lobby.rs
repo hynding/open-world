@@ -9,7 +9,7 @@ use crate::NetId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The version of these messages' wire format.
-pub const LOBBY_FORMAT_VERSION: u32 = 13;
+pub const LOBBY_FORMAT_VERSION: u32 = 14;
 /// The four bytes a [`Hello`] begins with.
 pub const HELLO_MAGIC: [u8; 4] = *b"OWHI";
 /// The four bytes a [`Welcome`] begins with.
@@ -90,6 +90,8 @@ pub struct Hello {
     /// Whether another server of the same map sent the client here, so
     /// that this one should have been told of the player.
     pub handed: bool,
+    /// The invitation the player comes with, or empty.
+    pub invitation: String,
 }
 
 impl Hello {
@@ -100,6 +102,7 @@ impl Hello {
         w.string(&self.name);
         w.u64(self.token);
         w.bool(self.handed);
+        w.string(&self.invitation);
         w.into_bytes()
     }
 
@@ -111,6 +114,7 @@ impl Hello {
             name: r.string()?.to_owned(),
             token: r.u64()?,
             handed: r.bool()?,
+            invitation: r.string()?.to_owned(),
         })
     }
 }
@@ -199,15 +203,19 @@ pub enum RefusalReason {
     Kicked,
     /// The name asked for cannot be used.
     BadName,
+    /// Only invited players may come in, and the player has no invitation that is
+    /// good here.
+    Uninvited,
 }
 
 impl RefusalReason {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::WrongVersion,
         Self::Full,
         Self::Banned,
         Self::Kicked,
         Self::BadName,
+        Self::Uninvited,
     ];
 }
 
@@ -254,6 +262,8 @@ pub struct Chat {
     pub from: String,
     /// What was said.
     pub text: String,
+    /// Whether only the speaker's group hears it.
+    pub to_group: bool,
 }
 
 impl Chat {
@@ -262,6 +272,7 @@ impl Chat {
         let mut w = begin(CHAT_MAGIC);
         w.string(&self.from);
         w.string(&self.text);
+        w.bool(self.to_group);
         w.into_bytes()
     }
 
@@ -271,6 +282,7 @@ impl Chat {
         Ok(Self {
             from: r.string()?.to_owned(),
             text: r.string()?.to_owned(),
+            to_group: r.bool()?,
         })
     }
 }
@@ -353,6 +365,7 @@ mod tests {
             name: "Ada".to_owned(),
             token: 0xDEAD_BEEF_0123_4567,
             handed: true,
+            invitation: "abcdefghjkmnpqrs".to_owned(),
         };
         let welcome = Welcome {
             name: "Ada 2".to_owned(),
@@ -373,6 +386,7 @@ mod tests {
         let chat = Chat {
             from: "Ada".to_owned(),
             text: "Race you to the pier.".to_owned(),
+            to_group: true,
         };
         let roster = Roster {
             members: vec![("Ada".to_owned(), Some(NetId(7))), ("Bo".to_owned(), None)],

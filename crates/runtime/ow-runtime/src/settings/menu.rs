@@ -47,6 +47,8 @@ pub enum Pressed {
     Closed,
     /// They were closed for the player's challenges, or for their runs of the one they are in.
     Challenges,
+    /// They were closed for the player's friends.
+    Friends,
     /// They were closed to spell something out.
     Spell(Spelling),
 }
@@ -205,6 +207,7 @@ impl Menu {
                     format!("Race against: {}", settings.race.words()),
                     "Challenges".to_owned(),
                     format!("Speed of a world of your own: {}%", settings.pace_percent),
+                    "Friends".to_owned(),
                 ],
             ),
             Page::Held => (
@@ -415,6 +418,7 @@ impl Menu {
             (Page::Main, 8) => return Pressed::Spell(Spelling::Finding),
             (Page::Main, 9) => return Pressed::Spell(Spelling::Saying),
             (Page::Help, 5) => return Pressed::Challenges,
+            (Page::Help, 7) => return Pressed::Friends,
             _ => self.choose(number, settings),
         }
         Pressed::Open
@@ -716,5 +720,14 @@ mod tests {
         assert_eq!(menu.lines(&settings)[5], "4 Race against: your last run");
         let pressed = press(&mut menu, &mut settings, &[Key::Digit5]);
         assert_eq!(pressed, Pressed::Challenges);
+    }
+
+    #[test]
+    fn friends_are_found_without_a_keyboard() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit8]);
+        assert_eq!(menu.lines(&settings)[8], "7 Friends");
+        let pressed = press(&mut menu, &mut settings, &[Key::Digit7]);
+        assert_eq!(pressed, Pressed::Friends);
     }
 }
