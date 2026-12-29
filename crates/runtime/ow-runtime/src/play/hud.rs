@@ -42,6 +42,13 @@ const TOLD_ROOM_PX: f32 = 250.0;
 /// How far down the screen what is told, the money and the time and weather reach, in
 /// logical pixels. No name in the world is written there.
 pub(crate) const TOP_LINES_PX: f32 = 2.0 * MARGIN_PX + 2.0 * TEXT_PX + 4.0;
+/// How far a line in the lower middle keeps from the small map, or from the side of the
+/// window, in logical pixels.
+const BESIDE_MAP_PX: f32 = 8.0;
+/// A line is not broken for less room than this, in logical pixels.
+const LEAST_ROOM_PX: f32 = 120.0;
+/// How far one line lies over the next, as a share of the size of its letters.
+const LINE_SHARE: f32 = 1.3;
 /// A prompt longer than this is split at its sentences, in characters.
 const PROMPT_LINE_CHARS: usize = 44;
 /// The height of a line of an open list, in logical pixels.
@@ -475,6 +482,76 @@ impl Hud {
                 Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight
             ) {
                 placed.offset_px[1] -= lift_px;
+            }
+        }
+    }
+
+    /// Breaks the lines in the lower middle of a window `wide_px` by `high_px` logical pixels
+    /// that are wider than there is room for beside the small map, or in the window, between
+    /// their words. Those above are lifted by as much.
+    pub fn break_lines(widgets: &mut Vec<PlacedWidget>, (wide_px, high_px): (f32, f32)) {
+        let map = widgets
+            .iter()
+            .find_map(|placed| match (placed.anchor, &placed.widget) {
+                (
+                    Anchor::TopLeft,
+                    Widget::Image {
+                        width_px,
+                        height_px,
+                        ..
+                    },
+                ) => Some([
+                    placed.offset_px[0] + *width_px as f32,
+                    placed.offset_px[1] + *height_px as f32,
+                ]),
+                _ => None,
+            });
+        let (mut lines, others): (Vec<_>, Vec<_>) =
+            std::mem::take(widgets).into_iter().partition(|placed| {
+                placed.anchor == Anchor::BottomCenter
+                    && matches!(placed.widget, Widget::Text { .. })
+            });
+        *widgets = others;
+        // From the lowest up.
+        lines.sort_by(|a, b| b.offset_px[1].total_cmp(&a.offset_px[1]));
+        let mut lift_px = 0.0;
+        for mut placed in lines {
+            placed.offset_px[1] -= lift_px;
+            let Widget::Text {
+                text,
+                size_px,
+                color,
+            } = &placed.widget
+            else {
+                continue;
+            };
+            let (size_px, color) = (*size_px, *color);
+            let line_px = size_px * LINE_SHARE;
+            let top_px = high_px + placed.offset_px[1] - line_px;
+            let taken_px = map
+                .filter(|map| top_px < map[1])
+                .map_or(0.0, |[right_px, _]| right_px);
+            let room_px = wide_px - 2.0 * (taken_px + BESIDE_MAP_PX);
+            let fits = text_width_px(text, size_px) <= room_px;
+            if fits || room_px < LEAST_ROOM_PX {
+                widgets.push(placed);
+                continue;
+            }
+            let broken = broken_to(text, room_px, size_px);
+            lift_px += line_px * broken.len().saturating_sub(1) as f32;
+            for (above, text) in broken.into_iter().rev().enumerate() {
+                widgets.push(PlacedWidget {
+                    anchor: placed.anchor,
+                    offset_px: [
+                        -0.5 * text_width_px(&text, size_px),
+                        placed.offset_px[1] - line_px * above as f32,
+                    ],
+                    widget: Widget::Text {
+                        text,
+                        size_px,
+                        color,
+                    },
+                });
             }
         }
     }
@@ -937,6 +1014,22 @@ fn sore_words(injuries: &[u8; 4]) -> String {
     format!("Hurt: {}", words.join(", "))
 }
 
+/// A line broken between its words so that each part is at most `room_px` wide, where a word
+/// allows it.
+fn broken_to(line: &str, room_px: f32, size_px: f32) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for word in line.split_whitespace() {
+        match parts.last_mut() {
+            Some(part) if text_width_px(&format!("{part} {word}"), size_px) <= room_px => {
+                part.push(' ');
+                part.push_str(word);
+            }
+            _ => parts.push(word.to_owned()),
+        }
+    }
+    parts
+}
+
 /// A prompt as the lines it is shown in: whole when it is short, and a
 /// sentence to a line when it is long.
 pub(crate) fn prompt_lines(prompt: &str) -> Vec<String> {
@@ -1200,7 +1293,7 @@ mod tests {
         assert_ne!(hud.map_mut().revision, before);
         let status = PlayerStatus {
             activity: PlayerActivity::OnFoot,
-            prompt: "Press E to talk to Elena".to_owned(),
+            prompt: "Press E to kick it, or C with E to lift it".to_owned(),
             ..PlayerStatus::default()
         };
         let mut widgets = hud.widgets(&status, None, "");
@@ -1208,6 +1301,7 @@ mod tests {
         Hud::enlarge(&mut widgets, scale);
         let credits_px = 48.0;
         Hud::clear_credits(&mut widgets, credits_px, scale);
+        Hud::break_lines(&mut widgets, (wide_px, high_px));
         let map = widgets
             .iter()
             .find_map(|placed| match placed.widget {
@@ -1245,6 +1339,11 @@ mod tests {
         let mut usual = hud.widgets(&status, None, "");
         let as_it_was = usual.clone();
         Hud::clear_credits(&mut usual, 34.0, 1.0);
+        usual.sort_by_key(|placed| format!("{placed:?}"));
+        let mut as_it_was = as_it_was;
+        as_it_was.sort_by_key(|placed| format!("{placed:?}"));
+        Hud::break_lines(&mut usual, (1280.0, 720.0));
+        usual.sort_by_key(|placed| format!("{placed:?}"));
         assert_eq!(usual, as_it_was);
     }
 
