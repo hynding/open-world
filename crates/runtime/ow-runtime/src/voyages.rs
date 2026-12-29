@@ -1,5 +1,5 @@
-//! Boats that sail along the coast by day: where each is, worked out from the time all players
-//! share.
+//! Boats that sail along the coast by day, people on boards nearer to it and ships farther out:
+//! where each is, worked out from the time all players share.
 //!
 //! Nothing of them is sent. A client draws those it can see, and the server makes those near
 //! players solid.
@@ -19,6 +19,12 @@ pub enum SeaSort {
     Motors,
     /// People who stand on paddleboards.
     Paddles,
+    /// People on boards with a sail, who need some wind.
+    Windsurfers,
+    /// People on boards that a kite pulls, who need some wind too.
+    Kitesurfers,
+    /// Ships that carry goods, which go by night too and in any wind.
+    Ships,
 }
 
 /// A way over the sea that boats take one after another.
@@ -27,7 +33,8 @@ pub struct SeaRoute {
     /// The places it goes by, in order, and how far to the right of each boats keep at most,
     /// in metres. The heights do not count.
     pub points: Vec<(Geodetic, f64)>,
-    /// How fast they go, in metres per second.
+    /// How fast they go, in metres per second. Where it is 0 there is always one, which lies at
+    /// the first place with its bow to the second.
     pub speed_m_s: f64,
     /// How long after one the next comes, in seconds, if there is one.
     pub every_s: f64,
@@ -39,10 +46,14 @@ pub struct SeaRoute {
 
 /// Between which hours of the day, by the sun, boats set out.
 const SET_OUT_HOURS: (f64, f64) = (8.0, 17.0);
-/// Between which winds boats go home, the first to do so before the last, in metres per second.
-const HOME_FROM_M_S: (f64, f64) = (13.0, 19.0);
+/// Between which winds in their gusts boats go home, the first to do so before the last, in
+/// metres per second.
+const HOME_FROM_M_S: (f64, f64) = (16.0, 23.0);
 /// The same for people on paddleboards.
-const PADDLES_HOME_FROM_M_S: (f64, f64) = (5.0, 8.0);
+const PADDLES_HOME_FROM_M_S: (f64, f64) = (6.0, 9.5);
+/// Between which winds in their gusts people on boards with a sail or a kite come out, the
+/// first to do so before the last, in metres per second.
+const BLOWN_OUT_FROM_M_S: (f64, f64) = (4.5, 6.5);
 /// How far to the right of the route a boat keeps at least, as a share of the most there.
 const RIGHT_LEAST: f64 = 0.3;
 /// How far apart the places are that the way a boat points is taken from, in seconds.
@@ -58,6 +69,17 @@ const MOTORS_LONG_M: (f64, f64) = (7.5, 1.7);
 const BOARDS_LONG_M: (f64, f64) = (3.2, 0.1);
 const BOARD_WIDE_M: f64 = 0.8;
 const BOARD_UP_M: f64 = 0.08;
+/// How long the first look of a ship is and how much longer each after it, how wide one is as a
+/// share of that, and how high its deck is, in metres.
+const SHIPS_LONG_M: (f64, f64) = (190.0, 22.0);
+const SHIP_WIDE: f64 = 0.14;
+const SHIP_DECK_M: f64 = 9.0;
+/// How much of the swell a ship goes up and down with.
+const SHIP_HEAVES: f64 = 0.1;
+/// The same as the length of a paddleboard for one with a sail and one with a kite, and how
+/// wide those are, in metres.
+const SAIL_BOARD_M: (f64, f64) = (2.45, 0.64);
+const KITE_BOARD_M: (f64, f64) = (1.38, 0.42);
 /// How wide a boat is and how much wider for each metre it is long, in metres.
 const WIDE_M: (f64, f64) = (1.1, 0.24);
 /// How high the sides stand out of the water and how much for each metre of length, for one
@@ -89,16 +111,22 @@ pub(crate) fn long_m(sort: SeaSort, look: u64) -> f64 {
         SeaSort::Sails => SAILS_LONG_M,
         SeaSort::Motors => MOTORS_LONG_M,
         SeaSort::Paddles => BOARDS_LONG_M,
+        SeaSort::Windsurfers => (SAIL_BOARD_M.0, 0.0),
+        SeaSort::Kitesurfers => (KITE_BOARD_M.0, 0.0),
+        SeaSort::Ships => SHIPS_LONG_M,
     };
     first_m + look as f64 * more_m
 }
 
 /// How wide one of a sort so long is, in metres.
 pub(crate) fn wide_m(sort: SeaSort, long_m: f64) -> f64 {
-    if sort == SeaSort::Paddles {
-        return BOARD_WIDE_M;
+    match sort {
+        SeaSort::Paddles => BOARD_WIDE_M,
+        SeaSort::Windsurfers => SAIL_BOARD_M.1,
+        SeaSort::Kitesurfers => KITE_BOARD_M.1,
+        SeaSort::Ships => SHIP_WIDE * long_m,
+        SeaSort::Sails | SeaSort::Motors => WIDE_M.0 + WIDE_M.1 * long_m,
     }
-    WIDE_M.0 + WIDE_M.1 * long_m
 }
 
 /// How high its deck is over the water, in metres.
@@ -106,15 +134,52 @@ pub(crate) fn deck_m(sort: SeaSort, long_m: f64) -> f64 {
     match sort {
         SeaSort::Sails => SIDE_M + long_m * SIDE_PER_M.0,
         SeaSort::Motors => SIDE_M + long_m * SIDE_PER_M.1,
-        SeaSort::Paddles => BOARD_UP_M,
+        SeaSort::Paddles | SeaSort::Windsurfers | SeaSort::Kitesurfers => BOARD_UP_M,
+        SeaSort::Ships => SHIP_DECK_M,
     }
 }
 
+/// Whether somebody of a sort is out who set out at an hour of the day by the sun, in a wind
+/// whose gusts are so fast, in metres per second. `share` is from 0 to 1 and says how much wind
+/// they put up with.
+fn is_out(sort: SeaSort, (set_out, gusts_m_s): (f64, f64), share: f64) -> bool {
+    let within = |(from, to): (f64, f64)| from + (to - from) * share;
+    let home_from_m_s = match sort {
+        SeaSort::Ships => return true,
+        SeaSort::Paddles => within(PADDLES_HOME_FROM_M_S),
+        _ => within(HOME_FROM_M_S),
+    };
+    let is_blown = matches!(sort, SeaSort::Windsurfers | SeaSort::Kitesurfers);
+    (SET_OUT_HOURS.0..SET_OUT_HOURS.1).contains(&set_out)
+        && gusts_m_s <= home_from_m_s
+        && (!is_blown || gusts_m_s >= within(BLOWN_OUT_FROM_M_S))
+}
+
+/// The ship that always lies on a route nothing goes along, by the number of the route.
+fn moored(route: &SeaRoute, number: usize) -> Option<Voyage> {
+    let [(at, _), (toward, _), ..] = route.points.as_slice() else {
+        return None;
+    };
+    let id = SeededRng::new(SALT).fork(number as u64).next_u64();
+    let bow = LocalFrame::at(*at).to_local(toward.to_ecef());
+    Some(Voyage {
+        id,
+        at: at.to_ecef(),
+        heading_rad: bow.x.atan2(-bow.z),
+        look: LOOKS - 1,
+        sort: route.sort,
+    })
+}
+
 /// The boats that are out at `seconds` of the time everybody shares, at an hour of the day by
-/// the sun, in a wind in metres per second.
-pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, wind_m_s: f64) -> Vec<Voyage> {
+/// the sun, in a wind whose gusts are so fast, in metres per second.
+pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, gusts_m_s: f64) -> Vec<Voyage> {
     let mut out = Vec::new();
     for (number, route) in routes.iter().enumerate() {
+        if route.speed_m_s <= 0.0 {
+            out.extend(moored(route, number));
+            continue;
+        }
         let points = route.points.iter();
         let way = AirRoute {
             sort: AirSort::default(),
@@ -130,14 +195,7 @@ pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, wind_m_s: f6
         for flight in flights(&way, SALT + number as u64, seconds, 12.0) {
             let set_out = hour - flight.gone_s / 3_600.0;
             let mut rng = SeededRng::new(flight.id);
-            let home_from_m_s = if route.sort == SeaSort::Paddles {
-                PADDLES_HOME_FROM_M_S
-            } else {
-                HOME_FROM_M_S
-            };
-            if !(SET_OUT_HOURS.0..SET_OUT_HOURS.1).contains(&set_out)
-                || wind_m_s > rng.range(home_from_m_s.0, home_from_m_s.1)
-            {
+            if !is_out(route.sort, (set_out, gusts_m_s), rng.next_f64()) {
                 continue;
             }
             let right = rng.range(RIGHT_LEAST, 1.0);
@@ -200,7 +258,14 @@ pub(crate) fn lies(boat: &Voyage, lean_rad: f64, ocean: &Ocean, seconds: f64) ->
     let (east_m, north_m) = sea_map(place);
     let at =
         |ahead_m: f64| ocean.height_m(east_m + sin * ahead_m, north_m + cos * ahead_m, seconds);
-    let (bow_m, stern_m) = (at(quarter_m), at(-quarter_m));
+    let still_m = ocean.level_m();
+    let goes = if boat.sort == SeaSort::Ships {
+        SHIP_HEAVES
+    } else {
+        1.0
+    };
+    let [bow_m, stern_m] =
+        [quarter_m, -quarter_m].map(|ahead_m| still_m + (at(ahead_m) - still_m) * goes);
     place.height_m = (bow_m + stern_m) * 0.5;
     let lifts_rad = if boat.sort == SeaSort::Motors {
         LIFTS_RAD
@@ -238,7 +303,7 @@ mod tests {
         let by_day = voyages(&routes, 50_000.0, 13.0, 5.0);
         assert!(by_day.len() > 8, "{}", by_day.len());
         assert_eq!(by_day, voyages(&routes, 50_000.0, 13.0, 9.0));
-        for (hour, wind_m_s) in [(2.0, 5.0), (13.0, 22.0), (23.0, 5.0)] {
+        for (hour, wind_m_s) in [(2.0, 5.0), (13.0, 24.0), (23.0, 5.0)] {
             assert!(voyages(&routes, 50_000.0, hour, wind_m_s).is_empty());
         }
     }
@@ -251,10 +316,56 @@ mod tests {
             ..route()
         }];
         let out = |wind_m_s| voyages(&boards, 50_000.0, 11.0, wind_m_s).len();
-        assert!(out(3.0) > 8 && out(9.0) == 0, "{} {}", out(3.0), out(9.0));
-        assert!(out(6.5) < out(3.0));
+        assert!(out(3.0) > 8 && out(9.6) == 0, "{} {}", out(3.0), out(9.6));
+        assert!(out(7.5) < out(3.0));
         let long_m = long_m(SeaSort::Paddles, 2);
         assert!((3.0..4.0).contains(&long_m) && wide_m(SeaSort::Paddles, long_m) < 1.0);
+    }
+
+    #[test]
+    fn people_with_sails_and_kites_come_out_when_the_wind_does() {
+        for sort in [SeaSort::Windsurfers, SeaSort::Kitesurfers] {
+            let blown = [SeaRoute {
+                speed_m_s: 7.0,
+                sort,
+                ..route()
+            }];
+            let out = |gusts_m_s| voyages(&blown, 50_000.0, 14.0, gusts_m_s).len();
+            assert!(out(3.0) == 0 && out(24.0) == 0);
+            assert!(out(8.0) > 3 && out(5.5) <= out(8.0), "{}", out(8.0));
+        }
+    }
+
+    #[test]
+    fn ships_go_by_night_and_one_lies_where_it_is() {
+        let ships = [
+            SeaRoute {
+                speed_m_s: 8.0,
+                sort: SeaSort::Ships,
+                ..route()
+            },
+            SeaRoute {
+                speed_m_s: 0.0,
+                sort: SeaSort::Ships,
+                ..route()
+            },
+        ];
+        let by_night = voyages(&ships, 50_000.0, 2.0, 24.0);
+        assert!(by_night.len() > 3, "{}", by_night.len());
+        let lies_there = |seconds| {
+            let all = voyages(&ships, seconds, 2.0, 5.0);
+            all.last().copied()
+        };
+        let ship = lies_there(50_000.0).unwrap();
+        assert_eq!(Some(ship), lies_there(90_000.0));
+        assert!(ship.at.distance(ships[1].points[0].0.to_ecef()) < 0.001);
+        // Two metres of swell hardly move it.
+        let ocean = Ocean::with_swell(0.0, 2.0, 1.0, 3);
+        let height_m = |seconds| {
+            let at = lies(&ship, 0.0, &ocean, seconds).translation;
+            Geodetic::from_ecef(at).height_m
+        };
+        assert!((0..40).all(|second| height_m(f64::from(second)).abs() < 0.2));
     }
 
     #[test]

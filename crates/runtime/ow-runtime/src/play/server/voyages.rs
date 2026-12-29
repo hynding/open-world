@@ -7,12 +7,11 @@ use ow_math::{DVec3, Transform, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use std::collections::BTreeMap;
 
-/// How near a player a boat is solid, in metres.
+/// How near a player the end of a boat is that is solid, in metres.
 const SOLID_WITHIN_M: f64 = 250.0;
-/// How far under the water its hull goes, in metres.
+/// How far under the water the hull of a boat and of a ship goes, in metres.
 const DRAUGHT_M: f64 = 0.7;
-/// The height above the sea of the wind boats go by, in metres.
-const WIND_AT_M: f64 = 10.0;
+const SHIP_DRAUGHT_M: f64 = 9.0;
 
 /// The bodies of the boats near players, by the numbers of the boats.
 #[derive(Default)]
@@ -41,12 +40,13 @@ impl PlayServer {
             &self.config.sea_routes,
             simulated_seconds,
             self.hour(simulated_seconds),
-            self.wind_at(WIND_AT_M).length(),
+            self.weather().gust_m_s,
         );
         let physics = context.ports.physics.as_mut();
         let mut near = BTreeMap::new();
         for boat in boats {
-            let is_near = |player: &DVec3| player.distance(boat.at) < SOLID_WITHIN_M;
+            let solid_m = SOLID_WITHIN_M + long_m(boat.sort, boat.look) * 0.5;
+            let is_near = |player: &DVec3| player.distance(boat.at) < solid_m;
             if !players.iter().any(is_near) {
                 continue;
             }
@@ -77,15 +77,20 @@ fn hull(physics: &mut dyn PhysicsPort, at: Transform, sort: SeaSort, look: u64) 
         .ok()?;
     let long_m = long_m(sort, look);
     let deck_m = deck_m(sort, long_m);
+    let draught_m = if sort == SeaSort::Ships {
+        SHIP_DRAUGHT_M
+    } else {
+        DRAUGHT_M
+    };
     let size = Vec3::new(
         wide_m(sort, long_m) as f32,
-        (deck_m + DRAUGHT_M) as f32,
+        (deck_m + draught_m) as f32,
         long_m as f32,
     );
     let mut collider = ColliderDesc::new(Shape::Cuboid {
         half_extents_m: size * 0.5,
     });
-    collider.offset_m = Vec3::new(0.0, (deck_m - DRAUGHT_M) as f32 * 0.5, 0.0);
+    collider.offset_m = Vec3::new(0.0, (deck_m - draught_m) as f32 * 0.5, 0.0);
     let _ = physics.add_collider(body, collider);
     Some(body)
 }

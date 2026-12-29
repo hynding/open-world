@@ -135,6 +135,8 @@ const GROUND_LABEL_REACH: f64 = 0.12;
 /// much light is left on them then.
 const TRAILS_DARK_RAD: f64 = 0.12;
 const TRAILS_BY_NIGHT: f64 = 0.06;
+/// How fast the gusts of the sea breeze are where no weather is known, in metres per second.
+const SEA_BREEZE_GUSTS_M_S: f64 = 5.4;
 /// The height the wind over the sea is measured at, in metres.
 const WIND_AT_M: f64 = 10.0;
 /// How full creeks are while the ground is wet from rain, against when all the soil is,
@@ -1950,11 +1952,14 @@ impl EarthViewer {
         } else {
             &[]
         };
+        let wind = self.wind_m_s();
+        let weather = self.sky.weather();
+        let gusts_m_s = weather.map_or(SEA_BREEZE_GUSTS_M_S, |weather| weather.gust_m_s);
         self.voyages.update(
             context.ports,
             routes,
             eye,
-            (seconds, world_hours.rem_euclid(24.0), self.wind_m_s()),
+            (seconds, world_hours.rem_euclid(24.0), (wind, gusts_m_s)),
             (sea, self.sea_level_m),
         );
         context

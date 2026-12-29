@@ -47,6 +47,7 @@ mod seats;
 mod server;
 mod server_board;
 mod settings;
+mod ship_mesh;
 mod signal_mesh;
 mod simulation;
 mod sky_mesh;
@@ -62,6 +63,7 @@ mod truck_mesh;
 mod voice_relay;
 mod voyages;
 mod wild;
+mod wind_board_mesh;
 mod works_mesh;
 mod yard_sale_mesh;
 

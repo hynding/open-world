@@ -1,11 +1,15 @@
 //! The boats out at sea as they are seen: on the swell, those with sails leaning away from the
-//! wind with their sails set to it, and with people aboard those that are near.
+//! wind with their sails set to it, and with people aboard those that are near. People on boards
+//! with a sail or a kite have it to the lee and lean out from it. Ships far out are lit at
+//! night.
 
 use crate::ClientPorts;
 use crate::body::{Fineness, Looks, Pose, body_mesh};
 use crate::sea::{swell_trains, waves};
+use crate::ship_mesh::{ship_lights_mesh, ship_mesh};
 use crate::surfboard_mesh::push_paddleboard;
 use crate::voyages::{SeaRoute, SeaSort, Voyage, deck_m, lies, long_m, voyages, wide_m};
+use crate::wind_board_mesh::{Trim, kitesurfer_mesh, windsurfer_mesh};
 use ow_built::boat_under_way;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_ocean::{Ocean, SwellTrain};
@@ -18,6 +22,13 @@ use std::f32::consts::TAU;
 
 /// How far off boats are drawn, in metres, and the most of them at once.
 const SEEN_WITHIN_M: f64 = 9_000.0;
+/// The same for ships, and for people on boards.
+const SHIPS_WITHIN_M: f64 = 45_000.0;
+const BOARDS_WITHIN_M: f64 = 4_000.0;
+/// Between which hours of the day by the sun a ship is not lit, and how bright its lights are,
+/// in candelas per square metre.
+const UNLIT_HOURS: (f64, f64) = (6.3, 17.7);
+const SHIP_LIGHTS_CD_M2: [f32; 3] = [1_100.0, 880.0, 560.0];
 const MOST: usize = 60;
 /// How near they are whose people are drawn, in metres.
 const PEOPLE_WITHIN_M: f64 = 220.0;
@@ -54,6 +65,16 @@ struct Out {
     look: Look,
     has_people: bool,
     instance: InstanceHandle,
+    /// What is lit of it.
+    lights: Option<InstanceHandle>,
+}
+
+impl Out {
+    fn goes(self, render: &mut dyn RenderPort) {
+        for instance in std::iter::once(self.instance).chain(self.lights) {
+            let _ = render.despawn_instance(instance);
+        }
+    }
 }
 
 /// The boats there are.
@@ -62,6 +83,9 @@ pub(crate) struct VoyageLayer {
     drawn: BTreeMap<u64, Out>,
     meshes: BTreeMap<(Look, bool), MeshHandle>,
     material: Option<MaterialHandle>,
+    /// The lights of ships by their looks, and what they are drawn with.
+    lights: BTreeMap<u64, MeshHandle>,
+    lit: Option<MaterialHandle>,
     trains: Vec<SwellTrain>,
     /// Where each is, for the foam it leaves: its number, where it is and its size in metres.
     hulls: Vec<(u64, Transform, Vec3)>,
@@ -81,12 +105,36 @@ fn trimmed(boat: &Voyage, (east_m_s, north_m_s): (f64, f64)) -> (usize, bool) {
 }
 
 fn look_of(boat: &Voyage, wind: (f64, f64)) -> Look {
-    let (trim, is_left) = if boat.sort == SeaSort::Sails {
+    let has_sail = matches!(
+        boat.sort,
+        SeaSort::Sails | SeaSort::Windsurfers | SeaSort::Kitesurfers
+    );
+    let (trim, is_left) = if has_sail {
         trimmed(boat, wind)
     } else {
         (0, false)
     };
     (boat.sort, boat.look, trim, is_left)
+}
+
+/// How far off one of a sort is drawn, in metres.
+fn seen_within_m(sort: SeaSort) -> f64 {
+    match sort {
+        SeaSort::Ships => SHIPS_WITHIN_M,
+        SeaSort::Paddles | SeaSort::Windsurfers | SeaSort::Kitesurfers => BOARDS_WITHIN_M,
+        SeaSort::Sails | SeaSort::Motors => SEEN_WITHIN_M,
+    }
+}
+
+/// How large a ship of a look is over the water, in metres.
+fn ship_size(number: u64) -> Vec3 {
+    let sort = SeaSort::Ships;
+    let long_m = long_m(sort, number);
+    Vec3::new(
+        wide_m(sort, long_m) as f32,
+        deck_m(sort, long_m) as f32,
+        long_m as f32,
+    )
 }
 
 /// How far through a stroke somebody on a paddleboard is at `seconds`, as the number of its
@@ -124,10 +172,23 @@ fn paddler_mesh(number: u64, step: usize, is_near: bool) -> MeshData {
 
 fn mesh_of(look: Look, has_people: bool) -> MeshData {
     let (sort, number, trim, is_left) = look;
-    if sort == SeaSort::Paddles {
-        return paddler_mesh(number, trim, has_people);
-    }
     let boom_rad = BOOMS_RAD.get(trim).copied().unwrap_or(0.5);
+    let fineness = if has_people {
+        Fineness::Middle
+    } else {
+        Fineness::Far
+    };
+    let set = Trim {
+        out_rad: boom_rad as f32,
+        is_left,
+    };
+    match sort {
+        SeaSort::Paddles => return paddler_mesh(number, trim, has_people),
+        SeaSort::Windsurfers => return windsurfer_mesh(number, set, fineness),
+        SeaSort::Kitesurfers => return kitesurfer_mesh(number, set, fineness),
+        SeaSort::Ships => return ship_mesh(number, ship_size(number)),
+        SeaSort::Sails | SeaSort::Motors => {}
+    }
     let boom_rad = (sort == SeaSort::Sails).then_some(if is_left { boom_rad } else { -boom_rad });
     let long_m = long_m(sort, number);
     let shape = (long_m, wide_m(sort, long_m), deck_m(sort, long_m));
@@ -178,32 +239,31 @@ impl VoyageLayer {
     }
 
     /// Shows the boats as they are at `seconds` of the time everybody shares and at an hour of
-    /// the day by the sun, in a wind in metres per second east and north, on the sea `sea`
-    /// says there is, which stands at `level_m`.
+    /// the day by the sun, in a wind in metres per second east and north and in its gusts, on
+    /// the sea `sea` says there is, which stands at `level_m`.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
         routes: &[SeaRoute],
         eye: DVec3,
-        (seconds, hour, wind): (f64, f64, (f64, f64)),
+        (seconds, hour, (wind, gusts_m_s)): (f64, f64, ((f64, f64), f64)),
         (sea, level_m): (&SeaDesc, f64),
     ) {
         let render = ports.render.as_mut();
         let blows_m_s = wind.0.hypot(wind.1);
-        let mut near: Vec<(f64, Voyage)> = voyages(routes, seconds, hour, blows_m_s)
+        let mut near: Vec<(f64, Voyage)> = voyages(routes, seconds, hour, gusts_m_s)
             .into_iter()
             .map(|boat| (boat.at.distance(eye), boat))
-            .filter(|(away_m, _)| *away_m < SEEN_WITHIN_M)
+            .filter(|(away_m, boat)| *away_m < seen_within_m(boat.sort))
             .collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Those that are drawn from farther off come first where there are too many.
+        let share = |(away_m, boat): &(f64, Voyage)| away_m / seen_within_m(boat.sort);
+        near.sort_by(|a, b| share(a).total_cmp(&share(b)));
         near.truncate(MOST);
-        self.drawn.retain(|id, out| {
-            let stays = near.iter().any(|(_, boat)| boat.id == *id);
-            if !stays {
-                let _ = render.despawn_instance(out.instance);
-            }
-            stays
-        });
+        let is_near = |id: &u64| near.iter().any(|(_, boat)| boat.id == *id);
+        for (_, out) in self.drawn.extract_if(.., |id, _| !is_near(id)) {
+            out.goes(render);
+        }
         self.hulls.clear();
         if near.is_empty() {
             return;
@@ -222,11 +282,16 @@ impl VoyageLayer {
             let long_m = long_m(boat.sort, boat.look);
             let size = Vec3::new(wide_m(boat.sort, long_m) as f32, 1.0, long_m as f32);
             self.hulls.push((boat.id, place, size));
-            let has_people = away_m < PEOPLE_WITHIN_M;
+            let has_people = away_m < PEOPLE_WITHIN_M && boat.sort != SeaSort::Ships;
+            let is_lit =
+                boat.sort == SeaSort::Ships && !(UNLIT_HOURS.0..UNLIT_HOURS.1).contains(&hour);
             let known = self.drawn.get(&boat.id);
-            if let Some(out) = known.filter(|out| out.look == look && out.has_people == has_people)
-            {
-                let _ = render.set_instance_transform(out.instance, place);
+            if let Some(out) = known.filter(|out| {
+                (out.look, out.has_people, out.lights.is_some()) == (look, has_people, is_lit)
+            }) {
+                for instance in std::iter::once(out.instance).chain(out.lights) {
+                    let _ = render.set_instance_transform(instance, place);
+                }
                 continue;
             }
             // One that cannot be drawn is left out.
@@ -235,12 +300,44 @@ impl VoyageLayer {
                     look,
                     has_people,
                     instance,
+                    lights: is_lit
+                        .then(|| self.light(render, boat.look, place))
+                        .flatten(),
                 };
                 if let Some(old) = self.drawn.insert(boat.id, out) {
-                    let _ = render.despawn_instance(old.instance);
+                    old.goes(render);
                 }
             }
         }
+    }
+
+    /// Lights a ship of a look.
+    fn light(
+        &mut self,
+        render: &mut dyn RenderPort,
+        number: u64,
+        place: Transform,
+    ) -> Option<InstanceHandle> {
+        if self.lit.is_none() {
+            let lit = MaterialDesc {
+                emissive: SHIP_LIGHTS_CD_M2,
+                ..MaterialDesc::default()
+            };
+            self.lit = render.create_material(lit).ok();
+        }
+        let material = self.lit?;
+        let mesh = match self.lights.get(&number) {
+            Some(mesh) => *mesh,
+            None => {
+                let shape = ship_lights_mesh(number, ship_size(number));
+                let mesh = render.create_mesh(shape).ok()?;
+                self.lights.insert(number, mesh);
+                mesh
+            }
+        };
+        render
+            .spawn_instance(InstanceDesc::new(mesh, material, place))
+            .ok()
     }
 
     fn draw(
@@ -333,7 +430,7 @@ mod tests {
         let sea = (&SeaDesc::default(), 0.5);
         let mut steps = std::collections::BTreeSet::new();
         for frame in 0..300 {
-            let now = (40_000.0 + f64::from(frame) * 0.1, 11.0, (2.0, 0.0));
+            let now = (40_000.0 + f64::from(frame) * 0.1, 11.0, ((2.0, 0.0), 2.0));
             layer.update(&mut ports, &routes, eye, now, sea);
             steps.extend(layer.drawn.values().map(|out| out.look.2));
         }
@@ -366,14 +463,42 @@ mod tests {
         let eye = Geodetic::from_degrees(34.0, -118.53, 5.0).to_ecef();
         let sea = (&SeaDesc::default(), 0.5);
         for frame in 0..60 {
-            let now = (40_000.0 + f64::from(frame), 14.0, (6.0, 1.0));
+            let now = (40_000.0 + f64::from(frame), 14.0, ((6.0, 1.0), 7.0));
             layer.update(&mut ports, &routes, eye, now, sea);
         }
         assert!(layer.count() > 5, "{}", layer.count());
         assert_eq!(layer.hulls().len(), layer.count());
         assert_eq!(ports.render.stats().instances, layer.count());
         assert!(layer.drawn.values().any(|out| out.has_people));
-        layer.update(&mut ports, &routes, eye, (40_100.0, 23.0, (6.0, 1.0)), sea);
+        layer.update(
+            &mut ports,
+            &routes,
+            eye,
+            (40_100.0, 23.0, ((6.0, 1.0), 7.0)),
+            sea,
+        );
         assert_eq!(ports.render.stats().instances, 0);
+    }
+
+    #[test]
+    fn ships_are_seen_from_far_off_and_are_lit_at_night() {
+        let at = |north, east| (Geodetic::from_degrees(north, east, 0.0), 0.0);
+        let routes = [SeaRoute {
+            points: vec![at(33.90, -118.45), at(33.91, -118.45)],
+            speed_m_s: 0.0,
+            every_s: 0.0,
+            share: 1.0,
+            sort: SeaSort::Ships,
+        }];
+        let mut ports = ClientPorts::null();
+        let mut layer = VoyageLayer::default();
+        let eye = Geodetic::from_degrees(34.01, -118.50, 30.0).to_ecef();
+        let sea = (&SeaDesc::default(), 0.5);
+        for (hour, instances) in [(12.0, 1), (22.0, 2), (3.0, 2), (9.0, 1)] {
+            let now = (40_000.0, hour, ((3.0, 0.0), 3.5));
+            layer.update(&mut ports, &routes, eye, now, sea);
+            assert_eq!(layer.count(), 1);
+            assert_eq!(ports.render.stats().instances, instances, "{hour}");
+        }
     }
 }

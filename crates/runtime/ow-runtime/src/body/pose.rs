@@ -630,6 +630,26 @@ impl Pose {
         pose(from).toward(&pose(to), share)
     }
 
+    /// Someone who holds on to something at the height of their shoulders and hangs back from
+    /// it, with their knees a little bent.
+    pub(crate) fn hanging_on() -> Self {
+        let side = Side {
+            hip_rad: 0.42,
+            knee_rad: 0.5,
+            spread_rad: 0.22,
+            foot_rad: 0.0,
+            shoulder_rad: 1.25,
+            out_rad: 0.08,
+            elbow_rad: 0.3,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side; 2],
+            leans_rad: 0.12,
+            ..Self::default()
+        }
+    }
+
     /// Upright in the water with the head just out of it, waving one arm and beating
     /// the water with the other.
     pub(crate) fn struggling(turns_rad: f32) -> Self {
