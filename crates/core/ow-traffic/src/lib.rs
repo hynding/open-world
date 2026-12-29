@@ -7,9 +7,10 @@
 //! hour of the day says how many are out, and [`controls`] who goes first
 //! where roads meet. [`WorksRules`] say which roads have works,
 //! [`BreakdownRules`] how often a car breaks down, and [`EmergencyRules`] when an
-//! ambulance is needed. All of it is plain maths, the same on every machine.
+//! ambulance is needed. [`CollectionRules`] say when garbage trucks come. All of it is plain maths, the same on every machine.
 
 mod breakdown;
+mod collection;
 mod driver;
 mod emergency;
 mod flow;
@@ -19,6 +20,7 @@ mod rails;
 mod works;
 
 pub use breakdown::BreakdownRules;
+pub use collection::{CollectionRules, ROUNDS, round_of};
 pub use driver::{Ahead, Driver, DriverStep};
 pub use emergency::EmergencyRules;
 pub use flow::{RoadClass, TrafficRules, TramRules, share_on_road, weather_speed_factor};

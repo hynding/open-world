@@ -11,6 +11,7 @@
 
 mod breakdowns;
 mod buses;
+mod collection;
 mod emergency;
 mod junctions;
 mod passing;
@@ -28,6 +29,7 @@ pub use breakdowns::BreakdownWatch;
 pub(super) use breakdowns::Breakdowns;
 use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
 pub(super) use buses::{BusSeat, Carrier, OpenBus, PATH_WITHIN_M};
+pub(crate) use collection::round_of_tile;
 pub(super) use emergency::{BESIDE_ROAD_M, Responder, Service};
 use emergency::{Errand, PULLS_OVER_M, PULLS_OVER_M_S};
 pub(crate) use junctions::road_marks;
@@ -47,8 +49,8 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use ow_traffic::{
-    Ahead, Driver, EmergencyRules, RoadClass, TrafficRules, height_on, length_of, place_on,
-    share_on_road, weather_speed_factor,
+    Ahead, CollectionRules, Driver, EmergencyRules, RoadClass, TrafficRules, height_on, length_of,
+    place_on, share_on_road, weather_speed_factor,
 };
 use ow_weather::Weather;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
@@ -167,6 +169,11 @@ pub struct TrafficWatch {
     pub at_bus_stops: usize,
     /// See [`TrafficWatch::buses`].
     pub bus_stops: u32,
+    /// How many garbage trucks are in traffic, and how many times one has set off from
+    /// before a house.
+    pub garbage_trucks: usize,
+    /// See [`TrafficWatch::garbage_trucks`].
+    pub houses_emptied: u32,
     /// How many times a player has got on a bus, and off one.
     pub got_on_bus: u32,
     /// See [`TrafficWatch::got_on_bus`].
@@ -357,6 +364,8 @@ struct Lane {
     slots: Vec<Slot>,
     /// Where buses stop on it, as how far from where it starts, in metres.
     bus_stops: Vec<f64>,
+    /// Where the front of a garbage truck stands for the bins beside it, in the same way.
+    bins_m: Vec<f64>,
 }
 
 impl Lane {
@@ -614,6 +623,9 @@ pub(super) struct Traffic {
     closed: Vec<works::Closure>,
     /// How drivers make way for a siren.
     emergency: EmergencyRules,
+    /// When garbage trucks come, and the tiles they come to now.
+    collection: CollectionRules,
+    collecting: BTreeSet<TileId>,
     since_filled: u64,
     /// The player's cars and the cars in traffic that are touching: the
     /// number of the one and the id of the other.
@@ -834,6 +846,7 @@ fn put_out(
             kind: match ride {
                 Ride::Car => StandIn::Car,
                 Ride::Bus => StandIn::Bus,
+                Ride::GarbageTruck => StandIn::GarbageTruck,
                 Ride::Motorcycle | Ride::Bicycle => StandIn::Bike,
                 Ride::Ambulance => StandIn::Ambulance,
                 Ride::PoliceCar => StandIn::PoliceCar,
@@ -878,7 +891,7 @@ fn put_out(
         half_m: (f64::from(shape.size.x) * 0.5, f64::from(shape.size.z) * 0.5),
         ground_drop: shape.ground_drop,
         ride,
-        bus: (ride == Ride::Bus).then(BusRun::default),
+        bus: ride.has_stops().then(BusRun::default),
         errand: None,
         makes_way_s: 0.0,
         rider,
@@ -919,9 +932,15 @@ impl Traffic {
             })
     }
 
-    pub(super) fn new(rules: TrafficRules, emergency: EmergencyRules) -> Self {
+    pub(super) fn new(
+        rules: TrafficRules,
+        emergency: EmergencyRules,
+        collection: CollectionRules,
+    ) -> Self {
         Self {
             rules,
+            collection,
+            collecting: BTreeSet::new(),
             emergency,
             lanes: BTreeMap::new(),
             cars: Vec::new(),
@@ -961,7 +980,7 @@ impl Traffic {
         heard.map(|car| super::noise::HeardCar {
             id: car.id,
             place: car.place,
-            is_bus: car.bus.is_some(),
+            is_bus: car.ride.has_stops(),
             at_stop: car.at_stop(),
             held_s: car.held_s,
         })
@@ -1142,10 +1161,12 @@ impl Traffic {
                     end_back_m: back_m(stop),
                     slots,
                     bus_stops: Vec::new(),
+                    bins_m: Vec::new(),
                 });
             }
         }
         buses::add_stops(tile, &mut lanes, self.rules.stops_per_bus, tile_seed);
+        collection::add_bins(tile, &mut lanes, tile_seed);
         self.lanes.insert(tile.id, lanes);
         self.lights.insert(tile.id, lights);
     }
@@ -1213,6 +1234,7 @@ impl Traffic {
                 .fold(f64::MAX, f64::min)
         };
         let lanes = &mut self.lanes;
+        let collecting = &self.collecting;
         self.cars.retain_mut(|car| {
             let away = nearest(car.place.to_ecef());
             let slot = lanes
@@ -1220,8 +1242,10 @@ impl Traffic {
                 .and_then(|list| list.get_mut(car.home.1))
                 .map(|lane| (lane.class, lane.slots.get_mut(car.home.2)));
             let wanted = slot.as_ref().is_some_and(|(class, slot)| {
-                slot.as_ref()
-                    .is_some_and(|slot| slot.off_below < share * class.busyness())
+                slot.as_ref().is_some_and(|slot| match slot.ride {
+                    Ride::GarbageTruck => collecting.contains(&car.home.0),
+                    _ => slot.off_below < share * class.busyness(),
+                })
             });
             let ours = slot
                 .as_ref()
@@ -1254,6 +1278,8 @@ impl Traffic {
             })
             .collect();
         let bus = buses::shape(shapes.car.ground_drop);
+        let garbage_truck = collection::shape(shapes.car.ground_drop);
+        let mut trucks = collection::places(&self.cars);
         let room = f64::from(shapes.car.size.z) * 2.0;
         for (tile, list) in lanes.iter_mut() {
             for (number, lane) in list.iter_mut().enumerate() {
@@ -1270,14 +1296,22 @@ impl Traffic {
                     let shape = match slot.ride {
                         Ride::Car => shapes.car,
                         Ride::Bus => bus,
+                        Ride::GarbageTruck => garbage_truck,
                         Ride::Motorcycle => shapes.motorcycle,
                         Ride::Bicycle => shapes.bicycle,
                         // None waits at a place on a lane.
                         Ride::Ambulance | Ride::PoliceCar | Ride::FireEngine => continue,
                     };
                     let room = room.max(f64::from(shape.size.z) * 1.5);
+                    let is_wanted = match slot.ride {
+                        Ride::GarbageTruck => {
+                            collecting.contains(tile)
+                                && Self::has_room_for_truck(&self.collection, &trucks, slot.home)
+                        }
+                        _ => slot.off_below < wanted,
+                    };
                     if slot.out
-                        || slot.off_below >= wanted
+                        || !is_wanted
                         || away > APPEAR_WITHIN_M
                         || away < NOT_WITHIN_M
                         || taken.iter().any(|(other, in_lane)| {
@@ -1313,6 +1347,9 @@ impl Traffic {
                         slot.out = true;
                     }
                     taken.push((home, (*tile, number)));
+                    if ride == Ride::GarbageTruck {
+                        trucks.push(home);
+                    }
                     self.cars.push(car);
                 }
             }
@@ -1340,7 +1377,7 @@ impl Traffic {
         // and which way a driver turns to take it.
         let mut onward: Vec<(TileId, Vec<usize>, Way)> = Vec::new();
         // Buses and bicycles stay by the edge of the road.
-        let keeps_out = matches!(car.ride, Ride::Bus | Ride::Bicycle);
+        let keeps_out = car.ride.has_stops() || car.ride == Ride::Bicycle;
         let mut back: Option<(TileId, usize)> = None;
         for (tile, list) in &self.lanes {
             for (number, other) in list.iter().enumerate() {
@@ -1399,7 +1436,7 @@ impl Traffic {
         // A bus keeps to the roads that have stops, and goes straight on along
         // them where it can.
         if car.bus.is_some() {
-            buses::keep_to_route(&mut onward, |tile, number| {
+            buses::keep_to_route(car.ride, &mut onward, |tile, number| {
                 self.lanes.get(&tile).and_then(|list| list.get(number))
             });
         }
@@ -1675,7 +1712,7 @@ impl Traffic {
             let mut coming: Vec<f64> = Vec::new();
             // For passing something slow: the nearest thing that goes this
             // way in the lane, or the one being passed, and all else there is.
-            let may_overtake = !matches!(car.ride, Ride::Bus | Ride::Bicycle);
+            let may_overtake = !(car.ride.has_stops() || car.ride == Ride::Bicycle);
             let hurries = car.hurries();
             let makes_way = car.makes_way(&sirens, self.emergency.pulls_over_within_m);
             let stands_aside =
@@ -1871,7 +1908,7 @@ impl Traffic {
             // A bus has its stop to come to first, if that is before the line.
             let bus_stop = turn
                 .is_none()
-                .then(|| car.stop_ahead(lane))
+                .then(|| self.stop_ahead_of(car, lane))
                 .flatten()
                 .filter(|(_, gap_m)| *gap_m < BUS_LOOKS_M);
             // And an ambulance its errand, which no red light keeps it from.
@@ -2010,6 +2047,7 @@ impl Traffic {
             };
             let usual = usual
                 .min(car.ride.fastest_m_s(&self.rules))
+                .min(self.round_m_s(car, lane))
                 .min(self.past_works_m_s(car.place.to_ecef()));
             let usual = if car.is_flat {
                 usual.min(self.rules.flat_tyres_m_s.max(0.0))
@@ -2069,7 +2107,12 @@ impl Traffic {
             } else {
                 None
             };
-            let stands_s = self.rules.bus_stands_s.max(0.0);
+            let is_bus = car.ride == Ride::Bus;
+            let stands_s = if is_bus {
+                self.rules.bus_stands_s
+            } else {
+                self.collection.stands_s
+            };
             let Some(car) = self.cars.get_mut(index) else {
                 continue;
             };
@@ -2079,9 +2122,13 @@ impl Traffic {
                 car.arrive(gap_m);
             }
             if let Some((stop, gap_m)) = bus_stop
-                && car.stand_at(stop, gap_m, dt, stands_s)
+                && car.stand_at(stop, gap_m, dt, stands_s.max(0.0))
             {
-                self.watch.bus_stops += 1;
+                if is_bus {
+                    self.watch.bus_stops += 1;
+                } else {
+                    self.watch.houses_emptied += 1;
+                }
             }
             match told {
                 Order::Go => {}
@@ -2180,6 +2227,7 @@ impl Traffic {
         self.watch.at_line = at_line;
         self.watch.at_the_side = self.at_the_side();
         self.show_sirens(world);
+        self.show_lifts(world);
 
         // Cars at the end of their lanes carry on along another, or go.
         self.watch.towed += towed.len() as u32;
@@ -2370,6 +2418,8 @@ impl PlayServer {
             let players = self.watchers();
             let share = share_on_road(hour) * self.traffic.rules.density.max(0.0);
             let before = self.traffic.count();
+            let trucks = self.traffic.trucks();
+            self.traffic.begin_rounds(self.local_hours(seconds));
             self.traffic.fill(
                 &players,
                 &self.ceded,
@@ -2378,6 +2428,17 @@ impl PlayServer {
                 context.world,
                 physics,
             );
+            for (id, at) in self.traffic.trucks() {
+                if trucks.iter().all(|(other, _)| *other != id) {
+                    let (latitude, longitude) = (at.latitude_rad, at.longitude_rad);
+                    let line = format!(
+                        "a garbage truck is on its round at {:.6}, {:.6}",
+                        latitude.to_degrees(),
+                        longitude.to_degrees()
+                    );
+                    context.ports.telemetry.log(Severity::Info, "play", &line);
+                }
+            }
             if (settled || before == 0) && self.traffic.count() > 0 {
                 context.ports.telemetry.log(
                     Severity::Info,
@@ -2541,11 +2602,16 @@ impl Traffic {
                 .fold(0.0, f64::max),
             wrecks: self.cars.iter().filter(|car| car.wreck_s.is_some()).count(),
             rounding: self.cars.iter().filter(|car| car.rounding).count(),
-            buses: self.cars.iter().filter(|car| car.bus.is_some()).count(),
+            buses: self.count_of(Ride::Bus),
+            garbage_trucks: self.count_of(Ride::GarbageTruck),
             motorcycles: self.count_of(Ride::Motorcycle),
             bicycles: self.count_of(Ride::Bicycle),
             riders_off: self.cars.iter().filter(|car| car.is_riderless()).count(),
-            at_bus_stops: self.cars.iter().filter(|car| car.at_stop()).count(),
+            at_bus_stops: self
+                .cars
+                .iter()
+                .filter(|car| car.ride == Ride::Bus && car.at_stop())
+                .count(),
             crossing: self
                 .cars
                 .iter()

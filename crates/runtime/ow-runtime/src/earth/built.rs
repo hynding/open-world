@@ -14,14 +14,15 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, DOOR_HEIGHT_M,
-    DOOR_STEP_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, Label,
-    PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
-    SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
-    add_entrances, add_fittings, add_porches, add_shop_names, add_stock, add_street_signs,
-    barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, cladding_picture, door_of,
-    door_steps, escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_a_boat,
-    is_of_a_line, leaf_picture, paved_areas, paved_ways, shop_awnings, street_lights,
-    street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as,
+    DOOR_STEP_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, KerbBins,
+    Label, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark,
+    Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part,
+    add_displays, add_entrances, add_fittings, add_porches, add_shop_names, add_stock,
+    add_street_signs, barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as,
+    cladding_picture, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
+    house_doors, is_a_boat, is_of_a_line, kerb_bins, leaf_picture, paved_areas, paved_ways,
+    shop_awnings, street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as,
+    trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -249,6 +250,8 @@ pub(crate) struct DrawnBuilt {
     home_rooms: Vec<Room>,
     /// The fronts of its houses.
     fronts: Vec<HouseFront>,
+    /// Where its houses put their bins out.
+    bins: Vec<KerbBins>,
     /// Its escalators.
     escalators: Vec<Escalator>,
 }
@@ -1359,6 +1362,7 @@ fn made_of(making: Making) -> MadeBuilt {
         })
         .filter(|front| has_a_yard(front, &tile.buildings))
         .collect();
+    let bins = kerb_bins(&tile);
     let escalators = escalators(&tile);
     MadeBuilt {
         drawn: DrawnBuilt {
@@ -1389,6 +1393,7 @@ fn made_of(making: Making) -> MadeBuilt {
             rooms,
             home_rooms,
             fronts,
+            bins,
             escalators,
             near: false,
             goods: Default::default(),
@@ -2190,6 +2195,34 @@ impl BuiltLayer {
             })
             .filter(|(place, _)| place.to_ecef().distance(at) < within_m)
             .collect()
+    }
+
+    /// The bins of houses at the kerb within so many metres of a place in Earth-centred
+    /// metres, in the tiles that `are_out` says have theirs out, as far as they are drawn.
+    pub(crate) fn kerb_bins_near(
+        &self,
+        at: DVec3,
+        within_m: f64,
+        are_out: impl Fn(TileId) -> bool,
+    ) -> Vec<KerbBins> {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown
+            .filter(|(id, _, _)| are_out(*id))
+            .flat_map(|(_, drawn, _)| drawn.bins.iter())
+            .filter(|bins| {
+                let (latitude, longitude) = (bins.point.latitude_deg, bins.point.longitude_deg);
+                let height_m = f64::from(bins.base_m);
+                let place = Geodetic::from_degrees(latitude, longitude, height_m);
+                place.to_ecef().distance(at) < within_m
+            })
+            .copied()
+            .collect()
+    }
+
+    /// How many tiles are drawn that have bins of houses.
+    pub(crate) fn tiles_with_bins(&self) -> usize {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown.filter(|(_, drawn, _)| !drawn.bins.is_empty()).count()
     }
 
     /// The tops of the flagpoles that stand near a place, as far as they are drawn.

@@ -252,3 +252,4 @@ core crate, and any exception to the engineering standards.
 | [0295](0295-food-trucks.md) | A food truck is a shop at a parking place near other shops, at lunch and in the evening |
 | [0296](0296-pigeons.md) | Pigeons keep to benches and bins, fly up when somebody comes, and are drawn by each client alone |
 | [0297](0297-lighter-walls-far-off.md) | Walls far off keep the windows that are in the ground, which halves what such buildings take |
+| [0298](0298-garbage-trucks.md) | Garbage trucks come once a week to each neighbourhood, stop as buses do, and lift bins that clients draw |

@@ -28,6 +28,8 @@ const RIDE_SALT: u64 = 0x7269_6465;
 /// whoever is on it.
 const MOTORCYCLE_WEIGHS: f64 = 0.2;
 const BICYCLE_WEIGHS: f64 = 0.06;
+/// How far short of a bin a garbage truck may stand and still reach it, in metres.
+const AT_BINS_M: f64 = 1.0;
 /// How far from the edge of the road the middle of a bicycle keeps, in
 /// metres.
 const FROM_EDGE_M: f64 = 0.9;
@@ -69,6 +71,7 @@ const JERSEYS: [[f32; 4]; 6] = [
 pub(super) enum Ride {
     Car,
     Bus,
+    GarbageTruck,
     Motorcycle,
     Bicycle,
     Ambulance,
@@ -109,11 +112,25 @@ impl Ride {
         matches!(self, Self::Motorcycle | Self::Bicycle)
     }
 
+    /// Whether it stands at stops of its own along the lanes, as a bus does.
+    pub(super) fn has_stops(self) -> bool {
+        matches!(self, Self::Bus | Self::GarbageTruck)
+    }
+
+    /// How far short of a stop it counts as at it once it stands, in metres.
+    pub(super) fn at_stop_m(self) -> f64 {
+        if self == Self::GarbageTruck {
+            AT_BINS_M
+        } else {
+            super::buses::AT_STOP_M
+        }
+    }
+
     /// How many times as heavy as a car it is.
     pub(super) fn weighs(self) -> f64 {
         match self {
             Self::Car | Self::PoliceCar => 1.0,
-            Self::Bus | Self::FireEngine => super::BUS_WEIGHS,
+            Self::Bus | Self::FireEngine | Self::GarbageTruck => super::BUS_WEIGHS,
             Self::Motorcycle => MOTORCYCLE_WEIGHS,
             Self::Bicycle => BICYCLE_WEIGHS,
             Self::Ambulance => super::emergency::AMBULANCE_WEIGHS,
@@ -125,6 +142,7 @@ impl Ride {
         match self {
             Self::Car => "a car",
             Self::Bus => "a bus",
+            Self::GarbageTruck => "a garbage truck",
             Self::Motorcycle => "a motorcycle",
             Self::Bicycle => "a bicycle",
             Self::Ambulance => "an ambulance",
@@ -137,6 +155,7 @@ impl Ride {
     pub(super) fn paint(self, id: u64) -> [f32; 4] {
         match self {
             Self::Bus => super::BUS_PAINT,
+            Self::GarbageTruck => super::collection::TRUCK_PAINT,
             Self::Ambulance => super::emergency::AMBULANCE_PAINT,
             Self::PoliceCar => super::emergency::POLICE_PAINT,
             Self::FireEngine => super::emergency::FIRE_ENGINE_PAINT,
@@ -155,7 +174,9 @@ impl Ride {
 
     /// How far right of the middle of a lane it keeps, in metres.
     pub(super) fn keeps_m(self, lane: &Lane) -> f64 {
-        if self == Self::Bicycle && lane.index + 1 == lane.of {
+        if self == Self::GarbageTruck {
+            super::collection::keeps_m(lane)
+        } else if self == Self::Bicycle && lane.index + 1 == lane.of {
             (lane.half_wide_m - FROM_EDGE_M).max(0.0)
         } else {
             0.0

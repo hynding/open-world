@@ -262,11 +262,17 @@ pub enum StandIn {
     /// A food truck with its window open on its right side. It faces -Z; the origin is on
     /// the ground under its middle.
     FoodTruck,
+    /// A garbage truck. It faces -Z and lifts bins on its right side.
+    GarbageTruck,
+    /// One with its arm out and a bin in its grip on the ground.
+    GarbageTruckReaching,
+    /// One with the bin tipped out over its top.
+    GarbageTruckTipping,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 85] = [
+    pub const ALL: [Self; 88] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -352,6 +358,9 @@ impl StandIn {
         Self::Paddleboard,
         Self::Paddling,
         Self::FoodTruck,
+        Self::GarbageTruck,
+        Self::GarbageTruckReaching,
+        Self::GarbageTruckTipping,
     ];
 }
 

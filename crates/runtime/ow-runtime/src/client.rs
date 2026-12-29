@@ -1066,6 +1066,9 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                         kind @ (StandIn::Car
                         | StandIn::Boat
                         | StandIn::Bus
+                        | StandIn::GarbageTruck
+                        | StandIn::GarbageTruckReaching
+                        | StandIn::GarbageTruckTipping
                         | StandIn::FoodTruck
                         | StandIn::Ambulance
                         | StandIn::AmbulanceHurrying

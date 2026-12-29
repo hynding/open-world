@@ -22,7 +22,7 @@ pub(super) const BUS_PAINT: [f32; 4] = [0.02, 0.32, 0.36, 1.0];
 /// metres.
 pub(super) const BUS_LOOKS_M: f64 = 60.0;
 /// How far short of a stop a bus counts as at it, once it stands, in metres.
-const AT_STOP_M: f64 = 5.0;
+pub(super) const AT_STOP_M: f64 = 5.0;
 /// How far past a stop the front of a bus may be and still stand at it, in
 /// metres.
 const PAST_STOP_M: f64 = 1.5;
@@ -114,9 +114,14 @@ pub(super) fn shape(ground_drop: f32) -> CarShape {
 }
 
 impl TrafficCar {
-    /// Whether it is a bus that stands at a stop.
+    /// Whether it is a bus that stands at a stop, or a garbage truck before a house.
     pub(super) fn at_stop(&self) -> bool {
-        self.bus.is_some_and(|bus| bus.stood_s.is_some())
+        self.stood_s().is_some()
+    }
+
+    /// How long it has stood there, in seconds.
+    pub(super) fn stood_s(&self) -> Option<f64> {
+        self.bus?.stood_s
     }
 
     /// Whether it is going nowhere for now: a wreck, stopped after a crash,
@@ -130,13 +135,14 @@ impl TrafficCar {
             || self.is_at_errand()
     }
 
-    /// The next stop a bus is to stand at on the lane it is on, and how far
+    /// The next of the `stops` a bus is to stand at on the lane it is on, and how far
     /// the front of the bus has to go to it, in metres.
-    pub(super) fn stop_ahead(&self, lane: &Lane) -> Option<(usize, f64)> {
+    pub(super) fn stop_ahead(&self, lane: &Lane, stops: &[f64]) -> Option<(usize, f64)> {
         let bus = self.bus?;
         let front_m = lane.gone_m(self.driver.along_m) + self.half_m.1;
-        let stops = lane.bus_stops.iter().enumerate();
         stops
+            .iter()
+            .enumerate()
             .map(|(number, at_m)| (number, at_m - front_m))
             .find(|(number, gap_m)| {
                 *gap_m > -PAST_STOP_M && bus.left != Some(((self.tile, self.lane), *number))
@@ -147,7 +153,7 @@ impl TrafficCar {
     /// Returns whether it sets off again now.
     pub(super) fn stand_at(&mut self, stop: usize, gap_m: f64, dt: f64, stands_s: f64) -> bool {
         let here = (self.tile, self.lane);
-        let stands = self.driver.speed_m_s < STANDS_BELOW_M_S && gap_m < AT_STOP_M;
+        let stands = self.driver.speed_m_s < STANDS_BELOW_M_S && gap_m < self.ride.at_stop_m();
         let Some(bus) = self.bus.as_mut() else {
             return false;
         };
@@ -169,15 +175,22 @@ impl TrafficCar {
 }
 
 /// Leaves a bus only the roads it keeps to, if any are among those that lead
-/// on: those with stops first, else main roads, and of those straight on
+/// on: those with stops first, else main roads for a bus and streets for a garbage truck, and of those straight on
 /// before a turn.
 pub(super) fn keep_to_route<'a>(
+    ride: Ride,
     onward: &mut Vec<(TileId, Vec<usize>, Way)>,
     lane: impl Fn(TileId, usize) -> Option<&'a Lane>,
 ) {
     let worth = |(tile, numbers, way): &(TileId, Vec<usize>, Way)| {
         let last = numbers.last().and_then(|number| lane(*tile, *number));
         let road = last.map_or(0, |lane| match lane.class {
+            _ if ride == Ride::GarbageTruck => match lane.class {
+                _ if !lane.bins_m.is_empty() => 3,
+                RoadClass::Street => 2,
+                RoadClass::Minor => 1,
+                RoadClass::Major | RoadClass::Motorway => 0,
+            },
             _ if !lane.bus_stops.is_empty() => 3,
             RoadClass::Major => 2,
             RoadClass::Minor => 1,
@@ -263,7 +276,7 @@ fn takes_buses(class: RoadClass) -> bool {
 impl Lane {
     /// How far from the middle of the road the edge by this lane is, for the
     /// lane by the edge, in metres.
-    fn edge_m(&self) -> f64 {
+    pub(super) fn edge_m(&self) -> f64 {
         self.side_m + self.half_wide_m
     }
 
@@ -336,7 +349,7 @@ impl PlayServer {
     /// Every bus and tram there is.
     fn carriers(&self) -> impl Iterator<Item = Carrier> + '_ {
         let fare = self.traffic.rules.bus_fare;
-        let buses = self.traffic.cars.iter().filter(|car| car.bus.is_some());
+        let buses = self.traffic.cars.iter().filter(|car| car.ride == Ride::Bus);
         buses
             .map(move |car| Carrier {
                 id: car.id,

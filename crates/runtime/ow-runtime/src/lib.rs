@@ -9,6 +9,7 @@
 
 mod airliners;
 mod bike_mesh;
+mod bin_mesh;
 mod body;
 mod breaker_mesh;
 mod car_mesh;
@@ -21,6 +22,7 @@ mod fairground;
 mod film_set_mesh;
 mod fire_engine_mesh;
 mod fireworks;
+mod garbage_truck_mesh;
 mod helicopter_mesh;
 mod horse_mesh;
 mod jet_ski_mesh;

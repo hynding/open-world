@@ -18,10 +18,10 @@ pub const PARKED_CAR_M: (f64, f64) = (4.6, 1.9);
 /// metres: its side is at the edge, so that traffic has the road.
 const BESIDE_ROAD_M: f64 = 1.05;
 /// The spacing of the places, in metres.
-const EVERY_M: f64 = 6.5;
+pub(crate) const EVERY_M: f64 = 6.5;
 /// How much of each end of a road is left clear, in metres, so that drivers
 /// see round the corner.
-const CLEAR_OF_ENDS_M: f64 = 9.0;
+pub(crate) const CLEAR_OF_ENDS_M: f64 = 9.0;
 /// The nearest either end of a parked car's middle line is to the edge of its
 /// own road, in metres.
 const CLEAR_OF_BEND_M: f64 = 0.7;

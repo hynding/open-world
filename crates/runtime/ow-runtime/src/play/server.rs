@@ -87,7 +87,7 @@ mod slide;
 mod snakes;
 mod trains;
 mod trams;
-pub(crate) use traffic::road_marks;
+pub(crate) use traffic::{road_marks, round_of_tile};
 mod dig;
 mod gas;
 mod laps;
@@ -1135,6 +1135,7 @@ impl PlayServer {
         let mut show_rules = ow_agents::ShowRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
+        let mut collection_rules = ow_traffic::CollectionRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
@@ -1207,6 +1208,7 @@ impl PlayServer {
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
+            .and_then(|()| collection_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
@@ -1309,7 +1311,7 @@ impl PlayServer {
                     ..strike_rules
                 },
             ),
-            traffic: traffic::Traffic::new(traffic_rules, emergency_rules),
+            traffic: traffic::Traffic::new(traffic_rules, emergency_rules, collection_rules),
             brigade: brigade::Brigade::new(brigade_rules),
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             buckets: bucket::Buckets::new(bucket_rules),
@@ -3303,6 +3305,10 @@ impl PlayServer {
                 grunion: self.grunion() as f32,
                 sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
                 power_on: self.power.is_on(),
+                bins_out: self
+                    .traffic
+                    .collection()
+                    .bins_out(self.local_hours(seconds)),
                 has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),

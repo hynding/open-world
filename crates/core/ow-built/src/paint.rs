@@ -38,7 +38,7 @@ const CORNER_DROP_M: f64 = 0.065;
 /// floats where the ground falls away.
 const SKIRT_M: f64 = 0.7;
 /// The width of the strip to park on beside a residential street, in metres.
-const PARKING_M: f64 = 2.1;
+pub(crate) const PARKING_M: f64 = 2.1;
 /// The width of a kerb, in metres.
 pub(crate) const KERB_M: f64 = 0.16;
 /// The width of a painted line, in metres.

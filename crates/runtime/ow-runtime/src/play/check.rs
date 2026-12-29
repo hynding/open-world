@@ -45,6 +45,7 @@ mod carousel;
 mod challenge;
 mod charging;
 mod climb;
+mod collection;
 mod collide;
 mod company;
 mod concert;
@@ -164,6 +165,7 @@ pub use carousel::{CarouselReport, check_carousel};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use charging::{ChargingReport, check_charging};
 pub use climb::{ClimbReport, check_climb};
+pub use collection::{CollectionReport, check_collection};
 pub use collide::{CollideReport, check_collide};
 pub use company::{CompanyReport, check_company};
 pub use concert::{ConcertReport, check_concert};
@@ -517,6 +519,8 @@ pub(super) struct Coast {
     /// Whether a main road with two bus stops on it runs north, west of the
     /// start.
     bus_road: bool,
+    /// Whether houses stand along a street north of the start.
+    homes: bool,
     /// Whether the ground where the first car stands is paved, and north of it.
     driveway: bool,
     /// Where a bench stands, in metres east and north of the start, if one
@@ -627,6 +631,7 @@ impl Coast {
             helipads: 0,
             grounds: Vec::new(),
             bus_road: false,
+            homes: false,
             driveway: false,
             bench_at_m: None,
             drinks_at_m: None,
@@ -1393,6 +1398,15 @@ impl Coast {
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
             {
                 things.roads.extend(self.bridged_roads());
+            }
+            if self.homes
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                things.roads.push(self.street());
+                let homes = collection::HOMES_EAST_M
+                    .map(|east_m| self.block(east_m, collection::HOMES_NORTH_M));
+                things.buildings.extend(homes);
             }
             if self.town {
                 let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);

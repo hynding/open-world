@@ -18,7 +18,7 @@ pub(crate) mod lamps;
 pub(crate) mod lead;
 mod replay;
 mod server;
-pub(crate) use server::road_marks;
+pub(crate) use server::{road_marks, round_of_tile};
 pub mod sound;
 mod voice;
 

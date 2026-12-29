@@ -101,6 +101,9 @@ fn lamps_of(kind: StandIn, size: Vec3) -> Option<Lamps> {
         | StandIn::PoliceCarHurrying
         | StandIn::PoliceCarThere => ((0.34, 0.36), (0.37, 0.5)),
         StandIn::Bus => ((0.38, 0.22), (0.42, 0.3)),
+        StandIn::GarbageTruck | StandIn::GarbageTruckReaching | StandIn::GarbageTruckTipping => {
+            ((0.4, 0.2), (0.4, 0.24))
+        }
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere => {
             ((0.35, 0.28), (0.42, 0.28))
         }

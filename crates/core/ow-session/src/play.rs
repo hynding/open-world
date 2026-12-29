@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 60;
+pub const PLAY_FORMAT_VERSION: u32 = 61;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -505,6 +505,9 @@ pub struct PlayerStatus {
     pub sea_glow: f32,
     /// Whether the power is on where the player is.
     pub power_on: bool,
+    /// Which rounds of the garbage trucks have their bins at the kerb, one bit for each of
+    /// the five, the first round the lowest.
+    pub bins_out: u8,
     /// Whether fireworks are let off now.
     pub has_fireworks: bool,
     /// The grappling line the player hangs on, if they do.
@@ -641,7 +644,9 @@ impl PlayerStatus {
         w.f32(self.sea_level_m);
         w.u8((self.grunion.clamp(0.0, 1.0) * 255.0).round() as u8);
         w.u8((self.sea_glow.clamp(0.0, 1.0) * 255.0).round() as u8);
-        w.u8(u8::from(self.power_on) | u8::from(self.has_fireworks) << 1);
+        w.u8(u8::from(self.power_on)
+            | u8::from(self.has_fireworks) << 1
+            | (self.bins_out & 31) << 2);
         w.u8(u8::from(self.line.is_some()));
         if let Some(line) = self.line {
             w.f32(line.to_hook_m.x);
@@ -731,6 +736,7 @@ impl PlayerStatus {
             grunion: 0.0,
             sea_glow: 0.0,
             power_on: true,
+            bins_out: 0,
             has_fireworks: false,
             line: None,
             injuries: [0; 4],
@@ -818,6 +824,7 @@ impl PlayerStatus {
         status.sea_glow = f32::from(r.u8()?) / 255.0;
         let flags = r.u8()?;
         status.power_on = flags & 1 != 0;
+        status.bins_out = flags >> 2 & 31;
         status.has_fireworks = flags & 2 != 0;
         if r.u8()? != 0 {
             let line = HeldLine {
@@ -963,6 +970,7 @@ mod tests {
             wave_height_m: 1.5,
             sea_level_m: -0.625,
             grunion: 0.4,
+            bins_out: 0b10010,
             sea_glow: 0.6,
             power_on: false,
             has_fireworks: true,

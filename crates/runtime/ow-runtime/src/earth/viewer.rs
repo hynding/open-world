@@ -23,6 +23,7 @@ use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
+use crate::earth::kerb_bins::{self, BinLayer, Comer};
 use crate::earth::labels::put_before;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
@@ -47,7 +48,9 @@ use crate::earth::{
     LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
     WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
+use crate::garbage_truck_mesh::reached_m;
 use crate::play::lamps::shown_by;
+use crate::play::round_of_tile;
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
@@ -325,6 +328,7 @@ pub struct EarthViewer {
     flames: FlameLayer,
     small: SmallLife,
     pigeons: Pigeons,
+    kerb_bins: BinLayer,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -546,6 +550,9 @@ impl Play {
                 kind:
                     StandIn::Car
                     | StandIn::Bus
+                    | StandIn::GarbageTruck
+                    | StandIn::GarbageTruckReaching
+                    | StandIn::GarbageTruckTipping
                     | StandIn::Ambulance
                     | StandIn::AmbulanceHurrying
                     | StandIn::AmbulanceThere
@@ -672,6 +679,7 @@ impl EarthViewer {
             flames: FlameLayer::default(),
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
+            kerb_bins: BinLayer::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -1789,6 +1797,46 @@ impl EarthViewer {
             .update(context.ports, &day, seconds, figures.collect());
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
+        self.show_kerb_bins(context, eye);
+    }
+
+    /// Shows the bins at the kerb round the eye where they are to be emptied today.
+    fn show_kerb_bins(&mut self, context: &mut ClientContext<'_>, eye: DVec3) {
+        let Some(built) = &self.built else {
+            return;
+        };
+        let rounds = context.status.map_or(0, |status| status.bins_out);
+        let tiles = built.tiles_with_bins();
+        if self.kerb_bins.wants_a_look(eye, rounds, tiles) {
+            let are_out = |tile| rounds & (1 << round_of_tile(tile)) != 0;
+            let near = built.kerb_bins_near(eye, kerb_bins::SEEN_WITHIN_M, are_out);
+            self.kerb_bins.look(eye, rounds, tiles, near);
+        }
+        let (mut comers, mut gripped) = (Vec::new(), Vec::new());
+        for entity in &context.snapshot.entities {
+            let at = entity.transform;
+            let Appearance::Figure { kind, size, .. } = &entity.appearance else {
+                continue;
+            };
+            if at.translation.distance(eye) > kerb_bins::SEEN_WITHIN_M {
+                continue;
+            }
+            match kind {
+                StandIn::GarbageTruckReaching | StandIn::GarbageTruckTipping => {
+                    let (right_m, ahead_m) = reached_m(*size);
+                    let away = Vec3::new(right_m as f32, 0.0, -ahead_m as f32);
+                    gripped.push(at.translation + (at.rotation * away).as_dvec3());
+                }
+                _ => comers.push(Comer {
+                    at,
+                    half_m: (size.x * 0.5, size.z * 0.5),
+                }),
+            }
+        }
+        self.kerb_bins.update(context.ports, &comers, &gripped);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("street.bins", self.kerb_bins.count() as f64);
+        telemetry.gauge("street.bins_down", self.kerb_bins.fallen() as f64);
     }
 
     /// Draws the sun, the moon and the stars as they are now.

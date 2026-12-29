@@ -448,9 +448,9 @@ fn mapped(
 }
 
 /// The road nearest a place.
-struct NearRoad {
+pub(crate) struct NearRoad {
     /// Its number in the tile.
-    number: usize,
+    pub(crate) number: usize,
     /// How far its line is, in metres.
     away_m: f64,
     /// The nearest place on its line, in metres east and north.
@@ -467,7 +467,7 @@ struct NearRoad {
 
 /// The road of a kind that `is_meant` nearest to a place, by its edge, if one is within so
 /// many metres of it.
-fn nearest(
+pub(crate) fn nearest(
     tile: &BuiltTile,
     at: (f64, f64),
     local: &dyn Fn(GeoPoint) -> (f64, f64),

@@ -9,6 +9,7 @@ use crate::car_mesh::{push_car, push_open_hood, push_police_car};
 use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
+use crate::garbage_truck_mesh::{Arm, push_garbage_truck};
 use crate::helicopter_mesh::push_helicopter;
 use crate::horse_mesh::push_horse;
 use crate::jet_ski_mesh::push_jet_ski;
@@ -955,6 +956,13 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::OpenHood => push_open_hood(&mut mesh, size, floor, color),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
+        StandIn::GarbageTruck => push_garbage_truck(&mut mesh, size, floor, color, Arm::In),
+        StandIn::GarbageTruckReaching => {
+            push_garbage_truck(&mut mesh, size, floor, color, Arm::Out);
+        }
+        StandIn::GarbageTruckTipping => {
+            push_garbage_truck(&mut mesh, size, floor, color, Arm::Over);
+        }
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere => {
             push_ambulance(&mut mesh, size, floor, color)
         }
@@ -1412,6 +1420,12 @@ mod figure_tests {
             (StandIn::Car, Vec3::new(1.8, 1.74, 4.58), 0.52, 1.0),
             (StandIn::Car, Vec3::new(1.84, 1.72, 4.93), 0.52, 1.0),
             (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
+            (
+                StandIn::GarbageTruck,
+                crate::garbage_truck_mesh::GARBAGE_TRUCK_M,
+                0.52,
+                1.0,
+            ),
             (StandIn::Ambulance, Vec3::new(2.3, 2.75, 6.2), 0.52, 1.0),
             (StandIn::FireEngine, Vec3::new(2.5, 3.1, 9.2), 0.52, 1.0),
             (StandIn::Tram, Vec3::new(2.65, 3.6, 13.3), 0.0, 1.0),

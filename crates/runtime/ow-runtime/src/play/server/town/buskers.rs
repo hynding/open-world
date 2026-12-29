@@ -730,12 +730,18 @@ pub(super) fn is_in_one<'a>(
 }
 
 impl PlayServer {
+    /// How many hours of local time have gone by since 1 January 1970 after so many seconds
+    /// of play.
+    pub(in crate::play::server) fn local_hours(&self, simulated_seconds: f64) -> f64 {
+        let time = self.world_time(simulated_seconds);
+        let day_hours = self.weather_model.local_day(time) as f64 * 24.0;
+        day_hours + self.weather_model.local_hour(time)
+    }
+
     /// Which turn at playing on the street it is after so many seconds of
     /// play.
     pub(super) fn street_turn(&self, simulated_seconds: f64) -> Turn {
-        let time = self.world_time(simulated_seconds);
-        let day_hours = self.weather_model.local_day(time) as f64 * 24.0;
-        let local_hours = day_hours + self.weather_model.local_hour(time);
+        let local_hours = self.local_hours(simulated_seconds);
         let outdoors = self.weather.outdoor_share();
         let (number, plays) = self.town.street.turn(local_hours, outdoors);
         Turn {

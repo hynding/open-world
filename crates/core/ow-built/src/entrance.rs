@@ -1077,7 +1077,7 @@ pub fn lifts(tile: &BuiltTile) -> Vec<Lift> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mesh::{buildings_look_as, buildings_mesh};
     use crate::tile::Roof;
@@ -1085,7 +1085,7 @@ mod tests {
     use ow_math::Vec3;
 
     /// The sample without its shop: a house 10 m north of a street.
-    fn street() -> BuiltTile {
+    pub(crate) fn street() -> BuiltTile {
         let mut tile = sample();
         tile.places.clear();
         tile

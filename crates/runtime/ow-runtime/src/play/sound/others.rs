@@ -443,7 +443,12 @@ fn vehicle(
                 hold("tyres", tyres);
             }
         }
-        StandIn::Bus if runs => {
+        StandIn::Bus
+        | StandIn::GarbageTruck
+        | StandIn::GarbageTruckReaching
+        | StandIn::GarbageTruckTipping
+            if runs =>
+        {
             let recipe = Recipe::Diesel;
             let pitch = turns_at(speed * 1.4) * DIESEL_SHARE / recipe.made_at();
             let work_db = if speed > 0.5 { 0.0 } else { -8.0 };

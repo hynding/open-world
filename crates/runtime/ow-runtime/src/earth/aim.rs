@@ -140,6 +140,9 @@ fn kind_of(kind: StandIn) -> Option<bool> {
         | StandIn::Horse => Some(true),
         StandIn::Car
         | StandIn::Bus
+        | StandIn::GarbageTruck
+        | StandIn::GarbageTruckReaching
+        | StandIn::GarbageTruckTipping
         | StandIn::Ambulance
         | StandIn::PoliceCar
         | StandIn::FireEngine

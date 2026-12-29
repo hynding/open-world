@@ -422,6 +422,9 @@ impl PlayServer {
                         kind:
                             StandIn::Car
                             | StandIn::Bus
+                            | StandIn::GarbageTruck
+                            | StandIn::GarbageTruckReaching
+                            | StandIn::GarbageTruckTipping
                             | StandIn::Ambulance
                             | StandIn::AmbulanceHurrying
                             | StandIn::AmbulanceThere

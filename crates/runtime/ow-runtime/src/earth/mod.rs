@@ -34,6 +34,7 @@ mod hearing;
 mod heavens;
 mod hoses;
 mod kelp;
+mod kerb_bins;
 mod labels;
 mod lamps;
 mod landmarks;
