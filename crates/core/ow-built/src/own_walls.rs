@@ -11,6 +11,7 @@ use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, Purpose, Roof};
 use ow_geo::Geodetic;
+use ow_math::hypot;
 use ow_math::polygon::signed_area_m2;
 
 /// Walls whose lengths differ by less than this are as long as each other, in metres.
@@ -472,18 +473,18 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
         .collect();
     let (tone, draw) = (tone_of(first), f64::from(variation(first)));
     let ends = corners.iter().zip(corners.iter().cycle().skip(1));
-    let length_m = |(from, to): (&Plan, &Plan)| (to.0 - from.0).hypot(to.1 - from.1);
+    let length_m = |(from, to): (&Plan, &Plan)| hypot(to.0 - from.0, to.1 - from.1);
     let longest_m = ends.clone().map(length_m).fold(0.0, f64::max);
     let mut has_door = false;
     for (wall, (from, to)) in ends.enumerate() {
         let way = (to.0 - from.0, to.1 - from.1);
-        let long_m = way.0.hypot(way.1);
+        let long_m = hypot(way.0, way.1);
         if long_m.is_nan() || long_m < SHORTEST_M {
             continue;
         }
         let is_here = |door: &&DoorIn| {
             let at = door.0.from;
-            (at.0 - from.0).hypot(at.1 - from.1) < 0.01
+            hypot(at.0 - from.0, at.1 - from.1) < 0.01
         };
         let taken = |door: &DoorIn| (door.1 - door.2.0 * 0.5, door.1 + door.2.0 * 0.5);
         let here = Here {

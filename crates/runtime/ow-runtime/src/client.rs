@@ -9,7 +9,7 @@ use crate::{ClientPorts, OriginTracker, Presenter, Settings};
 use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
-use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
@@ -176,6 +176,12 @@ impl ClientContext<'_> {
     /// Says how much higher than it is to draw each thing that stands on a street, in metres.
     pub(crate) fn raise(&mut self, raised_m: BTreeMap<NetId, f32>) {
         self.aside.raised_m = raised_m;
+    }
+
+    /// Says which figures of the client's own are drawn with the next frame, in
+    /// order of their numbers, which are past all that a server gives out.
+    pub(crate) fn also_show(&mut self, figures: Vec<ReplicatedEntity>) {
+        self.aside.figures = figures;
     }
 
     /// Whether the world would wait for someone taking pictures.
@@ -886,6 +892,9 @@ impl Client {
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
         self.presenter.look_from(eye, world_seconds);
+        // The client's own figures are only drawn: nothing else is told of them.
+        let from_server = self.snapshot.entities.len();
+        self.snapshot.entities.append(&mut self.aside.figures);
         let unseen = &self.aside.unseen;
         let seen = (!unseen.is_empty()).then(|| Snapshot {
             tick: self.snapshot.tick,
@@ -895,10 +904,12 @@ impl Client {
                 seen.cloned().collect()
             },
         });
-        if let Err(error) = self.presenter.sync(
+        let synced = self.presenter.sync(
             seen.as_ref().unwrap_or(&self.snapshot),
             self.ports.render.as_mut(),
-        ) {
+        );
+        self.snapshot.entities.truncate(from_server);
+        if let Err(error) = synced {
             self.ports.telemetry.log(
                 Severity::Error,
                 "client",
@@ -1089,12 +1100,12 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
         .filter(|entity| entity.id != own)
         .filter_map(|entity| {
             let at = frame.to_local(entity.transform.translation);
-            if at.x.hypot(at.z) > SEEN_WITHIN_M {
+            if hypot(at.x, at.z) > SEEN_WITHIN_M {
                 return None;
             }
             let scale = entity.transform.scale;
             let side = frame.direction_to_local((entity.transform.rotation * Vec3::X).as_dvec3());
-            let flat = side.x.hypot(side.z);
+            let flat = hypot(side.x, side.z);
             let axis = if flat > 0.5 {
                 (side.x / flat, side.z / flat)
             } else {
@@ -1211,7 +1222,7 @@ fn sits(entity: &ReplicatedEntity) -> bool {
     matches!(
         entity.appearance,
         Appearance::Figure {
-            kind: StandIn::Sitting | StandIn::Riding | StandIn::Paddling,
+            kind: StandIn::Sitting | StandIn::Riding | StandIn::Paddling | StandIn::Windsurfing,
             ..
         }
     )

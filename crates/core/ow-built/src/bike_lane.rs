@@ -5,6 +5,7 @@
 //! bicycle with an arrow now and then, and green where it comes to a junction.
 
 use crate::tile::{Road, RoadKind};
+use ow_math::hypot;
 use std::f64::consts::TAU;
 
 /// How wide such a lane is, in metres.
@@ -110,7 +111,7 @@ pub(crate) fn bicycle() -> Vec<[(f64, f64); 4]> {
 /// length.
 fn bar(from: (f64, f64), to: (f64, f64)) -> Option<[(f64, f64); 4]> {
     let along = (to.0 - from.0, to.1 - from.1);
-    let long_m = along.0.hypot(along.1);
+    let long_m = hypot(along.0, along.1);
     if long_m <= 0.0 {
         return None;
     }

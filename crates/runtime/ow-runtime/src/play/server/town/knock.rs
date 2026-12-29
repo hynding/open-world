@@ -17,7 +17,7 @@ use ow_bodies::{BodyPlan, RagdollRules, Region};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
-use ow_math::{DQuat, DVec3, SeededRng, Transform};
+use ow_math::{DQuat, DVec3, SeededRng, Transform, hypot};
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::Appearance;
@@ -403,7 +403,10 @@ impl Town {
                 person.place = offset(&person.frame, thrown.at.0, thrown.at.1, thrown.at.2);
                 person.thrown = (!still).then_some(thrown);
                 if still {
-                    landed.push((thrown.at.0 - thrown.from.0).hypot(thrown.at.1 - thrown.from.1));
+                    landed.push(hypot(
+                        thrown.at.0 - thrown.from.0,
+                        thrown.at.1 - thrown.from.1,
+                    ));
                 }
                 person.draw(world);
             } else if person.composure == Composure::Returning {
@@ -414,7 +417,7 @@ impl Town {
                 };
                 let (east, north) = person.local();
                 let (to_east, to_north) = (target.0 - east, target.1 - north);
-                let left = to_east.hypot(to_north);
+                let left = hypot(to_east, to_north);
                 let pace = person.fighter.pace(&self.strike);
                 let step = person.walker.speed_m_s.max(0.1) * pace * dt;
                 if left <= BACK_WITHIN_M.max(step) {

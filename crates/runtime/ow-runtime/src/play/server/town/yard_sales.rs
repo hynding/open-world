@@ -20,7 +20,7 @@ use ow_built::{BuiltTile, front_paths};
 use ow_economy::Shop;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Vec3, hypot};
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_session::{Appearance, Dents, ServerArea, StandIn};
 
@@ -86,7 +86,7 @@ fn beside_path(door: Geodetic, gate: Geodetic) -> Option<[Pitch; 2]> {
     let frame = LocalFrame::at(gate);
     let to_door = frame.to_local(door.to_ecef());
     let (east, north) = (to_door.x, -to_door.z);
-    let long_m = east.hypot(north);
+    let long_m = hypot(east, north);
     if long_m < PATH_FROM_M {
         return None;
     }

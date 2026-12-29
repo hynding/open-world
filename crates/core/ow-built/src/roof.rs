@@ -11,8 +11,8 @@
 use crate::covering::Skin;
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
-use ow_math::DVec3;
 use ow_math::polygon::{holds_origin, signed_area_m2};
+use ow_math::{DVec3, hypot};
 
 /// The most corners an outline may have to be cut into wings.
 const MOST_CORNERS: usize = 16;
@@ -63,7 +63,7 @@ impl Wings {
             .zip(corners.iter().cycle().skip(1))
             .map(|(a, b)| {
                 let way = (b.0 - a.0, b.1 - a.1);
-                (way, way.0.hypot(way.1))
+                (way, hypot(way.0, way.1))
             })
             .collect();
         let (way, length_m) = ways.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;
@@ -275,7 +275,7 @@ impl Slopes {
         let mut inward = Vec::with_capacity(self.ring.len());
         for (from, to) in self.ring.iter().zip(ahead) {
             let way = (to.0 - from.0, to.1 - from.1);
-            let length = way.0.hypot(way.1);
+            let length = hypot(way.0, way.1);
             if length.is_nan() || length <= 0.0 {
                 return None;
             }
@@ -309,7 +309,7 @@ impl Slopes {
             .map(|((from, from_way), (to, to_way))| {
                 let wall = (to.0 - from.0, to.1 - from.1);
                 let grows = (to_way.0 - from_way.0, to_way.1 - from_way.1);
-                let length = wall.0.hypot(wall.1);
+                let length = hypot(wall.0, wall.1);
                 let shrinks = -(wall.0 * grows.0 + wall.1 * grows.1) / length;
                 if shrinks > 1e-9 {
                     length / shrinks
@@ -322,7 +322,7 @@ impl Slopes {
 
     /// Takes the corners as they are, those that have met as one.
     fn settle(&mut self, corners: Vec<Plan>) {
-        let is_one = |a: &Plan, b: &Plan| (a.0 - b.0).hypot(a.1 - b.1) < ONE_CORNER_M;
+        let is_one = |a: &Plan, b: &Plan| hypot(a.0 - b.0, a.1 - b.1) < ONE_CORNER_M;
         self.ring.clear();
         for corner in corners {
             if self.ring.last().is_none_or(|last| !is_one(last, &corner)) {

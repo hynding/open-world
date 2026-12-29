@@ -1,9 +1,10 @@
 //! Places along a road's centre line.
+use ow_math::hypot;
 
 /// The length of a line of points given in metres, in metres.
 pub fn length_of(line: &[(f64, f64)]) -> f64 {
     line.windows(2)
-        .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+        .map(|pair| hypot(pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
         .sum()
 }
 
@@ -13,7 +14,7 @@ pub fn length_of(line: &[(f64, f64)]) -> f64 {
 pub fn height_on(line: &[(f64, f64)], heights: &[f64], along_m: f64) -> Option<f64> {
     let mut left = along_m.max(0.0);
     for (pair, ends) in line.windows(2).zip(heights.windows(2)) {
-        let length = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+        let length = hypot(pair[1].0 - pair[0].0, pair[1].1 - pair[0].1);
         if left <= length && length > 0.0 {
             return Some(ends[0] + (ends[1] - ends[0]) * left / length);
         }
@@ -38,7 +39,7 @@ pub fn place_on(
     for pair in line.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let length = dx.hypot(dy);
+        let length = hypot(dx, dy);
         if length < 1e-9 {
             continue;
         }

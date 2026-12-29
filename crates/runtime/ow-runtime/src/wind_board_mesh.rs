@@ -9,6 +9,7 @@ use crate::car_mesh::{push_face, push_line};
 use crate::surfboard_mesh::push_paddleboard;
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
+use std::f32::consts::FRAC_PI_2;
 
 type Color = [f32; 4];
 
@@ -66,8 +67,10 @@ const TALL_M: f32 = 1.74;
 
 const SPAR: Color = [0.03, 0.03, 0.035, 1.0];
 const LINE: Color = [0.5, 0.5, 0.48, 1.0];
+/// The colour of the light part of the sail of a board that is moored.
+const PANEL: Color = [0.85, 0.83, 0.78, 1.0];
 /// The colours of sails and kites, two for each.
-const CLOTHS: [[Color; 2]; 5] = [
+pub(crate) const CLOTHS: [[Color; 2]; 5] = [
     [[0.75, 0.05, 0.03, 1.0], [0.85, 0.83, 0.78, 1.0]],
     [[0.02, 0.3, 0.6, 1.0], [0.85, 0.6, 0.03, 1.0]],
     [[0.05, 0.45, 0.2, 1.0], [0.85, 0.83, 0.78, 1.0]],
@@ -93,7 +96,7 @@ impl Trim {
 }
 
 /// Adds a face seen from both sides.
-fn push_cloth(mesh: &mut MeshData, corners: [Vec3; 4], color: Color) {
+pub(crate) fn push_cloth(mesh: &mut MeshData, corners: [Vec3; 4], color: Color) {
     let [a, b, c, d] = corners;
     push_face(mesh, corners, color);
     push_face(mesh, [d, c, b, a], color);
@@ -101,7 +104,7 @@ fn push_cloth(mesh: &mut MeshData, corners: [Vec3; 4], color: Color) {
 
 /// Adds somebody who holds on to something in front of them, who stands at `feet`, looks
 /// `toward` a level way and leans back from there.
-fn push_rider(
+pub(crate) fn push_rider(
     mesh: &mut MeshData,
     (feet, toward, leans_rad): (Vec3, Vec3, f32),
     who: ([f32; 4], Looks),
@@ -126,6 +129,114 @@ fn dressed(number: u64) -> ([f32; 4], Looks) {
     ([0.03, 0.03, 0.04, 1.0], looks)
 }
 
+/// Adds a mast from its foot along itself, and a sail on it that goes back `along` a level way
+/// and is `blown` out to the side of that.
+fn push_sail(
+    mesh: &mut MeshData,
+    (foot, mast): (Vec3, Vec3),
+    (along, blown): (Vec3, Vec3),
+    [cloth, panel]: [Color; 2],
+) {
+    push_line(mesh, SPAR_M, (foot, foot + mast), SPAR);
+    let row = |(up, reach_m): (f32, f32)| {
+        let luff = foot + mast * up;
+        let belly = luff + along * (reach_m * 0.45) + blown * (reach_m * FULL);
+        [luff, belly, luff + along * reach_m]
+    };
+    for (number, pair) in SAIL.windows(2).enumerate() {
+        let [low, high] = pair else { continue };
+        let (low, high) = (row(*low), row(*high));
+        let color = if number % 3 == 1 { panel } else { cloth };
+        for part in 0..2 {
+            let corners = [low[part], low[part + 1], high[part + 1], high[part]];
+            push_cloth(mesh, corners, color);
+        }
+    }
+    let boom = foot + mast * BOOM_UP;
+    let end = boom + along * 2.0;
+    for side in [-1.0_f32, 1.0] {
+        let bend = boom + along * 0.8 + blown * (side * 0.3);
+        push_line(mesh, SPAR_M, (boom, bend), SPAR);
+        push_line(mesh, SPAR_M, (bend, end), SPAR);
+    }
+}
+
+/// Where whoever holds a sail stands on a board `wide_m` wide, from where the sail goes and is
+/// blown.
+fn stands_at(foot: Vec3, (along, blown): (Vec3, Vec3), wide_m: f32) -> Vec3 {
+    let (along_m, aside_m) = STANDS_M;
+    let feet = foot + along * along_m - blown * aside_m;
+    let edge_m = wide_m * 0.32;
+    Vec3::new(feet.x.clamp(-edge_m, edge_m), foot.y, feet.z.min(0.95))
+}
+
+/// Where the foot of the mast is on a windsurfing board of `size` whose underside is
+/// `ground_drop` metres below its origin.
+pub(crate) fn board_mast_foot(size: Vec3, ground_drop: f32) -> Vec3 {
+    Vec3::new(0.0, size.y - ground_drop, MAST_AHEAD_M)
+}
+
+/// How the sail of a windsurfing board is turned whose boom is `out_rad` to starboard: leaned
+/// to the wind and back.
+pub(crate) fn board_rig_turned(out_rad: f32) -> Quat {
+    let lee = if out_rad < 0.0 { -1.0 } else { 1.0 };
+    let (to_wind, back) = MAST_LEANS;
+    let leaned = Quat::from_rotation_z(lee * to_wind) * Quat::from_rotation_x(back);
+    leaned * Quat::from_rotation_y(out_rad)
+}
+
+/// The mast and the sail of a windsurfing board by themselves. The foot of the mast is the
+/// origin, the mast goes straight up and the boom straight back, and the wind blows the sail
+/// out to the left or the right.
+pub(crate) fn board_rig_mesh(cloth: Color, is_left: bool) -> MeshData {
+    let mut mesh = MeshData::default();
+    let lee = if is_left { -1.0 } else { 1.0 };
+    let ways = (Vec3::Z, Vec3::X * lee);
+    push_sail(
+        &mut mesh,
+        (Vec3::ZERO, Vec3::Y * MAST_M),
+        ways,
+        [cloth, PANEL],
+    );
+    mesh.uvs.clear();
+    mesh
+}
+
+/// Adds a windsurfing board of `size` with its underside at `floor` and its sail on the water
+/// to starboard.
+pub(crate) fn push_wind_board(mesh: &mut MeshData, size: Vec3, floor: f32, color: Color) {
+    push_paddleboard(mesh, size, floor, color);
+    let mut rig = board_rig_mesh(color, false);
+    let foot = board_mast_foot(size, -floor);
+    // The tip of the mast lies on the water, which is at the origin.
+    let down = Quat::from_rotation_z(-FRAC_PI_2 - (foot.y / MAST_M).clamp(-1.0, 1.0).asin());
+    for position in &mut rig.positions {
+        *position = (foot + down.rotate(Vec3::from_array(*position))).to_array();
+    }
+    for normal in &mut rig.normals {
+        *normal = down.rotate(Vec3::from_array(*normal)).to_array();
+    }
+    let first = mesh.positions.len() as u32;
+    mesh.positions.append(&mut rig.positions);
+    mesh.normals.append(&mut rig.normals);
+    mesh.colors.append(&mut rig.colors);
+    mesh.indices
+        .extend(rig.indices.iter().map(|index| first + index));
+}
+
+/// Where the feet of whoever sails a board of `size` are over the middle of its underside, and
+/// how they are turned, with its boom `out_rad` to starboard: facing the sail and leaning back
+/// from it.
+pub(crate) fn sailor_on_board(size: Vec3, out_rad: f32) -> (Vec3, Quat) {
+    let lee = if out_rad < 0.0 { -1.0 } else { 1.0 };
+    let (sin, cos) = out_rad.sin_cos();
+    let along = Vec3::new(sin, 0.0, cos);
+    let blown = Vec3::new(cos, 0.0, -sin) * lee;
+    let feet = stands_at(board_mast_foot(size, 0.0), (along, blown), size.x);
+    let faces = Quat::from_rotation_y((-blown.x).atan2(-blown.z));
+    (feet, faces * Quat::from_rotation_x(LEANS_OUT_RAD))
+}
+
 /// A windsurfer of a look with the sail set to the wind.
 pub(crate) fn windsurfer_mesh(number: u64, trim: Trim, fineness: Fineness) -> MeshData {
     let mut mesh = MeshData::default();
@@ -140,32 +251,8 @@ pub(crate) fn windsurfer_mesh(number: u64, trim: Trim, fineness: Fineness) -> Me
     // Along the boom, and the way the sail is blown out.
     let along = Vec3::new(lee * sin, 0.0, cos);
     let blown = Vec3::new(lee * cos, 0.0, -sin);
-    push_line(&mut mesh, SPAR_M, (foot, foot + mast), SPAR);
-    let row = |(up, reach_m): (f32, f32)| {
-        let luff = foot + mast * up;
-        let belly = luff + along * (reach_m * 0.45) + blown * (reach_m * FULL);
-        [luff, belly, luff + along * reach_m]
-    };
-    for (number, pair) in SAIL.windows(2).enumerate() {
-        let [low, high] = pair else { continue };
-        let (low, high) = (row(*low), row(*high));
-        let color = if number % 3 == 1 { panel } else { cloth };
-        for part in 0..2 {
-            let corners = [low[part], low[part + 1], high[part + 1], high[part]];
-            push_cloth(&mut mesh, corners, color);
-        }
-    }
-    let boom = foot + mast * BOOM_UP;
-    let end = boom + along * 2.0;
-    for side in [-1.0_f32, 1.0] {
-        let bend = boom + along * 0.8 + blown * (side * 0.3);
-        push_line(&mut mesh, SPAR_M, (boom, bend), SPAR);
-        push_line(&mut mesh, SPAR_M, (bend, end), SPAR);
-    }
-    let (along_m, aside_m) = STANDS_M;
-    let mut feet = foot + along * along_m - blown * aside_m;
-    let edge_m = SAIL_BOARD_M.x * 0.32;
-    feet = Vec3::new(feet.x.clamp(-edge_m, edge_m), deck_m, feet.z.min(0.95));
+    push_sail(&mut mesh, (foot, mast), (along, blown), [cloth, panel]);
+    let feet = stands_at(foot, (along, blown), SAIL_BOARD_M.x);
     push_rider(
         &mut mesh,
         (feet, blown, LEANS_OUT_RAD),
@@ -269,5 +356,32 @@ mod tests {
                 assert!(aside_m(&mesh, 4.2) * side < -0.5);
             }
         }
+    }
+
+    #[test]
+    fn whoever_sails_a_board_stands_on_it_to_the_wind_and_leans_out() {
+        let size = Vec3::new(0.64, 0.12, 2.45);
+        for (out_rad, lee) in [(0.3, 1.0), (1.2, 1.0), (-0.3, -1.0), (-1.2, -1.0)] {
+            let (feet, turned) = sailor_on_board(size, out_rad);
+            assert!(feet.x.abs() < 0.3 && feet.z.abs() < 1.1, "{feet:?}");
+            let head = feet + turned.rotate(Vec3::Y * 1.7);
+            assert!((head.x - feet.x) * lee < -0.1, "{out_rad}: {head:?}");
+            let faces = turned.rotate(-Vec3::Z);
+            assert!(faces.x * lee > 0.3, "{out_rad}: {faces:?}");
+            // The mast leans to the wind and the boom is out to the lee.
+            let rig = board_rig_turned(out_rad);
+            assert!(rig.rotate(Vec3::Y).x * lee < -0.1);
+            assert!(rig.rotate(Vec3::Z).x * lee > 0.1);
+        }
+    }
+
+    #[test]
+    fn the_sail_of_a_moored_board_lies_on_the_water() {
+        let mut mesh = MeshData::default();
+        push_wind_board(&mut mesh, Vec3::new(0.64, 0.12, 2.45), -0.05, PANEL);
+        let highest = mesh.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
+        let widest = mesh.positions.iter().map(|at| at[0]).fold(0.0, f32::max);
+        assert!(highest < 0.5 && widest > 4.0, "{highest} m and {widest} m");
+        assert_eq!(mesh.colors.len(), mesh.positions.len());
     }
 }

@@ -16,7 +16,7 @@
 
 use super::PlayServer;
 use super::breach::{BuildingKey, wall_of};
-use super::damage::PaneKey;
+use super::damage::{Glass, PaneKey};
 use crate::ServerContext;
 use ow_built::{GeoPoint, WALL_SECTIONS, wall_section_near};
 use ow_destruction::{Material, Quake, aftershocks, share_failing};
@@ -345,7 +345,7 @@ impl PlayServer {
                 let pane = PaneKey {
                     tile: tile.id,
                     building: window.building,
-                    section: window.section,
+                    glass: Glass::Shop(window.section),
                 };
                 due.push((after_s, pane, window.middle));
             }

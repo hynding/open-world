@@ -50,6 +50,7 @@ const DINGHY_SIZE_M: (f32, f32) = (1.6, 4.2);
 /// The same for a jet ski.
 const JET_SKI_SIZE_M: (f32, f32) = (1.2, 3.3);
 const PADDLEBOARD_SIZE_M: (f32, f32) = (0.8, 3.4);
+const WINDSURFER_SIZE_M: (f32, f32) = (0.65, 2.45);
 
 /// How far a car in traffic has come into somebody before it pushes them aside, in metres.
 const NUDGES_FROM_M: f32 = 0.02;
@@ -216,6 +217,7 @@ impl PlayServer {
                 Craft::Dinghy(_) => ("a dinghy", DINGHY_SIZE_M),
                 Craft::JetSki(_) => ("a jet ski", JET_SKI_SIZE_M),
                 Craft::Paddleboard(_) => ("a paddleboard", PADDLEBOARD_SIZE_M),
+                Craft::Windsurfer(_) => ("a windsurfer", WINDSURFER_SIZE_M),
                 Craft::Sub(_) => return None,
             };
             let transform = Self::person_transform(unit.place, heading_rad);

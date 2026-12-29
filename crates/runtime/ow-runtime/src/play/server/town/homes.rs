@@ -8,6 +8,7 @@ use crate::play::server::PlayServer;
 use ow_built::{BuiltTile, GeoPoint, front_paths};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
+use ow_math::hypot;
 use ow_session::ServerArea;
 
 /// How far before their door somebody is first seen, in metres.
@@ -162,7 +163,7 @@ impl Town {
             let frame = LocalFrame::at(wall);
             let way = frame.to_local(gate.to_ecef());
             let (east, north) = (way.x, -way.z);
-            let long_m = east.hypot(north);
+            let long_m = hypot(east, north);
             if long_m < BEFORE_DOOR_M || self.people.iter().any(|person| person.id == id) {
                 continue;
             }

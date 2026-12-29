@@ -5,7 +5,7 @@ use super::PlayServer;
 use super::town::inside;
 use ow_built::{GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::DVec3;
+use ow_math::{DVec3, hypot};
 use std::f64::consts::TAU;
 
 /// How far round is looked, in metres, and in what steps.
@@ -39,7 +39,10 @@ pub(super) fn from_side_m(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f6
     } else {
         0.0
     };
-    (a.0 + share * along_x - point.0).hypot(a.1 + share * along_y - point.1)
+    hypot(
+        a.0 + share * along_x - point.0,
+        a.1 + share * along_y - point.1,
+    )
 }
 
 /// A stretch of road: from, to and half its width, all in metres.

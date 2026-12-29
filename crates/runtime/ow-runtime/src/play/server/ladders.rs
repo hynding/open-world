@@ -1,4 +1,4 @@
-//! The ladders players can climb, those down the sides of the map's piers, and the
+//! The ladders and trunks players can climb, the ladders those down the sides of the map's piers, and the
 //! escalators that carry them.
 
 use super::PlayServer;
@@ -10,6 +10,12 @@ use std::collections::BTreeSet;
 /// How near a ladder has to be for a player to be told of it, in metres along the
 /// ground.
 const NEAR_M: f64 = 3.0;
+/// The least bare trunk a tree has that people climb, in metres.
+const CLIMBED_FROM_M: f64 = 2.8;
+/// How near the bark somebody is who may take hold of a trunk, and how much nearer than to a
+/// ladder they keep to it, in metres.
+const HELD_FROM_M: f64 = 1.2;
+const CLASPED_M: f64 = 0.15;
 
 /// The ladders and escalators of the tiles that are here.
 #[derive(Default)]
@@ -50,6 +56,44 @@ pub(super) fn nearest(
                 top,
                 way: flat(frame.direction_to_local(ladder.inward)).try_normalize()?,
                 tall_m: ladder.tall_m,
+                is_trunk: false,
+            })
+        })
+}
+
+/// The bare trunk of a tree near a player that somebody can climb.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Stem {
+    /// Its foot, in Earth-centred metres.
+    pub(super) foot: DVec3,
+    /// How thick it is from its middle, and how high it goes, in metres.
+    pub(super) radius_m: f64,
+    pub(super) bare_m: f64,
+}
+
+/// The nearest of some trunks to a place in a frame, to be climbed on the side the place is on.
+pub(super) fn nearest_stem(
+    stems: &[Stem],
+    frame: &LocalFrame,
+    at: DVec3,
+) -> Option<ow_character::Ladder> {
+    let flat = |way: DVec3| DVec3::new(way.x, 0.0, way.z);
+    let here = frame.to_world(at);
+    stems
+        .iter()
+        .filter(|stem| stem.bare_m >= CLIMBED_FROM_M)
+        .filter(|stem| stem.foot.distance(here) < stem.bare_m + NEAR_M)
+        .map(|stem| (stem, frame.to_local(stem.foot)))
+        .map(|(stem, foot)| (flat(foot - at).length() - stem.radius_m, stem, foot))
+        .filter(|(away_m, ..)| *away_m < HELD_FROM_M)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .and_then(|(_, stem, foot)| {
+            let way = flat(foot - at).try_normalize()?;
+            Some(ow_character::Ladder {
+                top: foot + DVec3::Y * stem.bare_m - way * (stem.radius_m - CLASPED_M),
+                way,
+                tall_m: stem.bare_m,
+                is_trunk: true,
             })
         })
 }

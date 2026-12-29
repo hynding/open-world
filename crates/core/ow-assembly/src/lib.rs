@@ -14,27 +14,35 @@
 //! A [`Track`] is a closed run of rails that a [`Train`] goes round. How
 //! fast it goes at each place follows from the shape of the track, so where
 //! the train is depends on the time alone. A [`Carousel`] turns by the time
-//! alone too, and a [`Ride`] is either. [`lettering`] writes words in
-//! pieces, for signs.
+//! alone too, as do the seats of a [`DropTower`], and a [`Ride`] is any of
+//! them. [`Ride::townspeople`] says who rides it and who walks there. The
+//! pieces of something hold each other up, which [`Holding`] works out.
+//! [`lettering`] writes words in pieces, for signs.
 
 mod assembly;
 mod carousel;
+mod drop;
 mod escalator;
+mod holding;
 mod lettering;
 mod lift;
 mod power;
 mod ride;
+mod riders;
 mod signal;
 mod track;
 mod wheel;
 
 pub use assembly::{Assembly, AssemblyError, Connection, Part, Piece, PieceShape, Placed};
 pub use carousel::{Carousel, CarouselError, CarouselShape, Mount};
+pub use drop::{DropError, DropLeg, DropShape, DropTower};
 pub use escalator::EscalatorRules;
+pub use holding::{Holding, Solid};
 pub use lettering::{lettering, lettering_width_m};
 pub use lift::{LiftRules, lift_share};
 pub use power::{Mains, PowerRules};
 pub use ride::{Ride, RideRun, TrainRules};
+pub use riders::{Townsperson, TownspersonAt, riders_share};
 pub use signal::{Masts, SignalRules};
 pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train};
 pub use wheel::{BigWheel, WheelRules, WheelShape, WheelState};

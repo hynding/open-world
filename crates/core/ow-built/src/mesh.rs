@@ -2,24 +2,26 @@
 
 use crate::billboard::add_billboards;
 use crate::covering::{Covering, Skin};
-use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways, pads_on};
+use crate::entrance::{Doorway, OpenDoors, add_entrances, add_roof_machines, add_steps, pads_on};
 use crate::escalator::{add_escalators, moving_steps};
-use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows, is_shed};
+use crate::facade::{BARE_WALL_UV, Piece, WallWindows};
+use crate::glass::{HOLLOW_M, Pane, Walls, add_hollow, add_splinters_in};
 use crate::grounds::add_grounds;
-use crate::interior::furnish;
-use crate::ladder::add_ladders;
+use crate::home::{Around, add_home};
+use crate::ladder::{add_ladders, is_pier};
 use crate::leaves::SOLID_UV;
 use crate::pads::add_pads;
 use crate::paint::PAINT_FROM_LEVEL;
+use crate::piles::pile_is_lost;
 use crate::roof::{Wings, add_slopes};
-use crate::room::Behind;
+use crate::room::{Behind, DEEP_M};
 use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::tree::add_near_tree;
 use crate::trim::add_balconies;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
-use ow_math::{DVec3, Vec3, length_2d};
+use ow_math::{DVec3, Vec3, hypot, length_2d};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -44,13 +46,13 @@ const NARROWEST_DOOR_M: f64 = 0.8;
 /// How far the inside face of a wall stands in from the outside face, in metres.
 pub(crate) const WALL_THICKNESS_M: f64 = 0.12;
 /// How far the floor of a room is drawn above the height at its door, in metres.
-const FLOOR_LIFT_M: f64 = 0.06;
+pub(crate) const FLOOR_LIFT_M: f64 = 0.06;
 /// The colour of the inside of a wall, as sRGB.
-const INSIDE_WALL: [u8; 3] = [226, 221, 210];
+pub(crate) const INSIDE_WALL: [u8; 3] = [226, 221, 210];
 /// The colour of a floor, as sRGB.
-const FLOOR: [u8; 3] = [150, 122, 92];
+pub(crate) const FLOOR: [u8; 3] = [150, 122, 92];
 /// The colour of a ceiling, as sRGB.
-const CEILING: [u8; 3] = [236, 236, 232];
+pub(crate) const CEILING: [u8; 3] = [236, 236, 232];
 /// How many sections a building's outline is divided into for damage:
 /// each is a thirty-second of the way round, counted from the first
 /// corner in the order the corners are stored.
@@ -71,6 +73,15 @@ const STEPS_UNDER_FLOOR_M: f64 = 0.02;
 /// after [`OPEN_DOOR`] name, in metres: a house on a slope has its floor above
 /// the ground under it.
 pub const DOOR_STEP_M: f64 = 0.17;
+/// The first of three bits of a building's record that say how many metres less deep than others
+/// the rooms behind its open front door are: after the windows of its shop. Where the ground
+/// climbs behind the door it would come up through a deeper floor.
+pub const LESS_DEEP: u32 = SHOP_GLASS + 2;
+/// The most those three bits can say.
+pub(crate) const MOST_LESS_DEEP: u32 = 7;
+/// The bit of a building's record that says its open front door is eight steps higher than the
+/// three bits after [`OPEN_DOOR`] name.
+pub const EIGHT_STEPS_UP: u32 = LESS_DEEP + 3;
 /// The width of the hole a knocked-out wall section leaves, in metres.
 const BREACH_WIDTH_M: f64 = 3.0;
 /// The height of the hole a knocked-out wall section leaves, in metres.
@@ -81,11 +92,6 @@ const BREACH_MARGIN_M: f64 = 0.2;
 const NARROWEST_BREACH_M: f64 = 0.8;
 /// The least wall left over a hole, in metres.
 const BREACH_UNDER_EAVES_M: f64 = 0.3;
-/// How far behind a hole the dark inside of a building with no room is
-/// drawn, in metres.
-const BREACH_DEPTH_M: f64 = 0.9;
-/// The colour of the unlit inside seen through a hole, as sRGB.
-const BREACH_DARK: [u8; 3] = [34, 31, 28];
 /// How far apart the piles under a deck are, in metres.
 const PILES_APART_M: f64 = 6.0;
 /// The most piles one deck has. A larger one has them further apart.
@@ -601,6 +607,11 @@ pub(crate) fn breaches_of(
         .collect()
 }
 
+/// Whether the corners of a building are stored clockwise.
+pub(crate) fn is_reversed(building: &Building, site: &Site) -> bool {
+    signed_area_m2(&local_corners(building, site)) < 0.0
+}
+
 pub(crate) fn local_corners(building: &Building, site: &Site) -> Vec<(f64, f64)> {
     let base = f64::from(building.base_m);
     building
@@ -669,43 +680,61 @@ pub fn door_of(tile: &BuiltTile, place: &Place) -> Option<Door> {
     })
 }
 
-/// The rectangles of wall left around the doorways in one wall, each as
+/// A part of a wall from one place along it to another, with the heights between which it has
+/// holes, in metres.
+type Strip = (f64, f64, Vec<(f64, f64)>);
+
+/// The rectangles of wall left around the holes in one wall, each as
 /// its start and end along the wall and its bottom and top, in metres.
-/// `doors` are the doorways as start, end, bottom and top.
-fn wall_pieces(
-    length: f64,
-    bottom: f64,
-    top: f64,
-    doors: &[(f64, f64, f64, f64)],
-) -> Vec<(f64, f64, f64, f64)> {
-    let mut doors: Vec<_> = doors
+/// The holes may be over one another and may overlap.
+pub(crate) fn wall_pieces(length: f64, bottom: f64, top: f64, holes: &[Hole]) -> Vec<Piece> {
+    let holes: Vec<Hole> = holes
         .iter()
         .copied()
-        .filter(|door| door.1 > door.0 && door.3 > door.2)
+        .map(|(start, end, low, high)| {
+            (
+                start.max(0.0),
+                end.min(length),
+                low.max(bottom),
+                high.min(top),
+            )
+        })
+        .filter(|hole| hole.1 > hole.0 && hole.3 > hole.2)
         .collect();
-    doors.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut pieces = Vec::new();
-    let mut at = 0.0;
-    for (start, end, low, high) in doors {
-        let (start, end) = (start.max(at), end.min(length));
+    let mut cuts: Vec<f64> = holes.iter().flat_map(|hole| [hole.0, hole.1]).collect();
+    cuts.extend([0.0, length]);
+    cuts.sort_by(f64::total_cmp);
+    // From one cut to the next the same holes are over one another.
+    let mut strips: Vec<Strip> = Vec::new();
+    for ends in cuts.windows(2) {
+        let [start, end] = *ends else { continue };
         if end <= start {
             continue;
         }
-        if start > at {
-            pieces.push((at, start, bottom, top));
+        let middle = f64::midpoint(start, end);
+        let mut here: Vec<(f64, f64)> = holes
+            .iter()
+            .filter(|hole| (hole.0..hole.1).contains(&middle))
+            .map(|hole| (hole.2, hole.3))
+            .collect();
+        here.sort_by(|a, b| a.0.total_cmp(&b.0));
+        match strips.last_mut() {
+            Some(last) if last.2 == here => last.1 = end,
+            _ => strips.push((start, end, here)),
         }
-        // Under the doorway, where the floor is above the wall's foot,
-        // and over it.
-        if low > bottom {
-            pieces.push((start, end, bottom, low.min(top)));
-        }
-        if high < top {
-            pieces.push((start, end, high.max(bottom), top));
-        }
-        at = end;
     }
-    if length > at {
-        pieces.push((at, length, bottom, top));
+    let mut pieces = Vec::new();
+    for (start, end, here) in strips {
+        let mut from = bottom;
+        for (low, high) in here {
+            if low > from {
+                pieces.push((start, end, from, low));
+            }
+            from = from.max(high);
+        }
+        if top > from {
+            pieces.push((start, end, from, top));
+        }
     }
     pieces
 }
@@ -722,6 +751,13 @@ pub(crate) struct Piles {
     pub(crate) half_m: f64,
     /// The middle of each, in metres as the corners are.
     pub(crate) at: Vec<(f64, f64)>,
+}
+
+impl Piles {
+    /// How their rows run, in radians from east towards north.
+    pub(crate) fn turned_rad(&self) -> f64 {
+        self.along.1.atan2(self.along.0)
+    }
 }
 
 /// The piles that a deck with these corners stands on, which run counter-clockwise, in metres.
@@ -787,13 +823,15 @@ pub(crate) fn piles_under(corners: &[(f64, f64)], deep_m: f64) -> Option<Piles> 
 
 /// Adds what is under a deck: its underside and the piles it stands on,
 /// which go `deep_m` metres down. `corners` run counter-clockwise, in
-/// metres from the site, which is as high as the underside.
+/// metres from the site, which is as high as the underside. `has_pile` says
+/// which of the piles are there.
 fn add_underside(
     mesh: &mut BuiltMesh,
     site: &Site,
     corners: &[(f64, f64)],
     deep_m: f64,
     color: [f32; 4],
+    has_pile: &dyn Fn(usize) -> bool,
 ) {
     let down = site.world(0.0, 0.0, 0.0) - site.world(0.0, 0.0, 1.0);
     let ring: Vec<Option<u32>> = corners
@@ -817,7 +855,8 @@ fn add_underside(
         alpha,
     ];
     let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    for (east, north) in piles.at {
+    let there = piles.at.into_iter().enumerate();
+    for (_, (east, north)) in there.filter(|(pile, _)| has_pile(*pile)) {
         let at = |side: usize, up: f64| {
             let (a, b) = square[side % square.len()];
             site.world(
@@ -840,14 +879,31 @@ fn add_underside(
     }
 }
 
-fn add_building(
-    mesh: &mut BuiltMesh,
-    building: &Building,
-    places: &[&Place],
+/// What is not as built of a building, and how it is looked at.
+struct Now<'a> {
+    /// The sections of its walls that are knocked in, one bit each.
     lost_walls: u64,
-    near: Option<&BuiltTile>,
-    open: Option<(usize, Hole)>,
-) {
+    /// The numbers of its broken windows.
+    broken: &'a [u32],
+    /// The tile, for whoever is near enough to see small things.
+    near: Option<&'a BuiltTile>,
+    /// Its front doorway, if that stands open.
+    open: Option<Doorway>,
+    /// Whether whole windows of its rooms are seen through, or things are stopped by them.
+    sees: bool,
+    /// Which of the piles it stands on are there.
+    has_pile: &'a dyn Fn(usize) -> bool,
+}
+
+fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], now: &Now<'_>) {
+    let Now {
+        lost_walls,
+        broken,
+        near,
+        open,
+        sees,
+        has_pile,
+    } = *now;
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -891,7 +947,6 @@ fn add_building(
                 ),
             ))
         })
-        .chain(open)
         .collect();
     let breaches = breaches_of(&stored, wall_height, lost_walls);
     let tone = tone_of(first);
@@ -902,46 +957,27 @@ fn add_building(
     let top = |index: usize| site.world(corner(index).0, corner(index).1, wall_height);
 
     let draw = f64::from(variation(first));
-    let area_m2 = signed_area_m2(&corners).abs();
-    let front = Front::of(building.purpose, wall_height, area_m2, draw);
-    let over_m = wall_height - building.highest_ground_m();
-    let is_shed = places.is_empty() && is_shed(building.purpose, over_m, area_m2);
-    // How high the ground is at a corner. A shop's front counts from the foot of its wall.
-    let is_level = building.ground_m.is_empty() || !places.is_empty();
-    let floor_m = if is_level {
-        0.0
+    let walls = Walls::of(building, &corners, reversed, !places.is_empty());
+    let windows = |index: usize| walls.windows(index, near.is_some());
+    let gone: Vec<Pane> = if broken.is_empty() {
+        Vec::new()
     } else {
-        building.highest_ground_m()
-    };
-    let ground = |index: usize| {
-        let index = index % count;
-        let stored = if reversed { count - 1 - index } else { index };
-        building
-            .ground_m
-            .get(stored)
-            .map_or(0.0, |ground_m| f64::from(*ground_m))
-    };
-    // The windows of a wall, if it has any.
-    let windows = |index: usize| {
-        let (from, to) = (corner(index), corner(index + 1));
-        let length = length_2d(to.0 - from.0, to.1 - from.1);
-        // From far off nobody sees which windows are half in the ground, and leaving them out
-        // takes many more pieces of wall.
-        if near.is_none() {
-            return (!is_shed)
-                .then(|| WallWindows::on(front, length, (floor_m, wall_height), draw, index))?;
-        }
-        let on = WallWindows::on(front, length, (floor_m, wall_height), draw, index)?;
-        Some(if is_shed {
-            on.shut()
-        } else if is_level {
-            on
-        } else {
-            on.on_ground((ground(index), ground(index + 1)), length)
-        })
+        let mut panes = walls.panes();
+        panes.retain(|pane| broken.contains(&pane.number));
+        panes
     };
 
-    if doorways.is_empty() && breaches.is_empty() {
+    if let Some(doorway) = &open {
+        let around = Around {
+            site: &site,
+            corners: &corners,
+            walls: &walls,
+            color: wall,
+            near: near.is_some(),
+            sees,
+        };
+        add_home(mesh, &around, doorway, &breaches, broken);
+    } else if doorways.is_empty() && breaches.is_empty() && gone.is_empty() {
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
             let length = length_2d(to.0 - from.0, to.1 - from.1);
@@ -956,7 +992,6 @@ fn add_building(
     } else if doorways.is_empty() {
         // A building nobody goes into, with holes knocked in it: the
         // walls around the holes, and the dark inside behind each.
-        let dark = linear(BREACH_DARK, 1.0);
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
             let length = length_2d(to.0 - from.0, to.1 - from.1);
@@ -969,6 +1004,11 @@ fn add_building(
                 .iter()
                 .filter(|(wall, _)| *wall == index)
                 .map(|(_, hole)| *hole)
+                .chain(
+                    gone.iter()
+                        .filter(|pane| pane.wall == index)
+                        .map(|pane| pane.hole),
+                )
                 .collect();
             let at = |distance: f64, up: f64, inset: f64| {
                 site.world(
@@ -982,46 +1022,11 @@ fn add_building(
                 mesh.windowed_wall(windows(index), &outside, (start, end, low, high), wall);
             }
             for (start, end, low, high) in here {
-                let (start, end) = (start.max(0.0), end.min(length));
-                let d = BREACH_DEPTH_M;
-                // The back, the two sides, the ground and the top of the
-                // hollow, all facing whoever looks in.
-                mesh.quad(
-                    [
-                        at(start, low, d),
-                        at(end, low, d),
-                        at(end, high, d),
-                        at(start, high, d),
-                    ],
-                    dark,
-                );
-                mesh.quad(
-                    [
-                        at(start, low, 0.0),
-                        at(start, low, d),
-                        at(start, high, d),
-                        at(start, high, 0.0),
-                    ],
-                    dark,
-                );
-                mesh.quad(
-                    [
-                        at(end, low, d),
-                        at(end, low, 0.0),
-                        at(end, high, 0.0),
-                        at(end, high, d),
-                    ],
-                    dark,
-                );
-                mesh.quad(
-                    [
-                        at(start, high, 0.0),
-                        at(start, high, d),
-                        at(end, high, d),
-                        at(end, high, 0.0),
-                    ],
-                    dark,
-                );
+                let hole = (start.max(0.0), end.min(length), low, high);
+                add_hollow(mesh, &at, hole, HOLLOW_M);
+            }
+            for pane in gone.iter().filter(|pane| pane.wall == index) {
+                add_splinters_in(mesh, &at, pane.hole);
             }
         }
     } else {
@@ -1060,7 +1065,7 @@ fn add_building(
             let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
             // The corners run counter-clockwise, so inside is to the left.
             let inward = (-along.1, along.0);
-            let here: Vec<_> = holes
+            let mut here: Vec<_> = holes
                 .iter()
                 .filter(|(wall, _)| *wall == index)
                 .map(|(_, door)| *door)
@@ -1072,6 +1077,20 @@ fn add_building(
                     up,
                 )
             };
+            // A window is before the room or over it, where nobody goes.
+            for pane in gone.iter().filter(|pane| pane.wall == index) {
+                here.push(pane.hole);
+                if pane.hole.2 < floor || pane.hole.3 > ceiling {
+                    let over_m = (pane.hole.2 - ceiling).max(0.0);
+                    let deep_m = if over_m > 0.0 {
+                        HOLLOW_M
+                    } else {
+                        WALL_THICKNESS_M
+                    };
+                    add_hollow(mesh, &at, pane.hole, deep_m);
+                }
+                add_splinters_in(mesh, &at, pane.hole);
+            }
             for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
                 let outside = |distance: f64, up: f64| at(distance, up, 0.0);
                 mesh.windowed_wall(windows(index), &outside, (start, end, low, high), wall);
@@ -1115,12 +1134,13 @@ fn add_building(
         // building goes on.
         if let [(wall, (start, end, ..))] = doorways[..] {
             let (from, to) = (corner(wall), corner(wall + 1));
-            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let length = hypot(to.0 - from.0, to.1 - from.1);
             let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
             let middle = f64::midpoint(start, end);
             let behind = Behind {
                 door: (from.0 + along.0 * middle, from.1 + along.1 * middle),
                 inward: (-along.1, along.0),
+                deep_m: DEEP_M,
             };
             for (from, to) in behind.partitions(&corners) {
                 let at = |end: (f64, f64), up: f64| site.world(end.0, end.1, up);
@@ -1135,10 +1155,6 @@ fn add_building(
                         inside,
                     );
                 }
-            }
-            if open.is_some() {
-                let room = behind.outline(&corners);
-                furnish(mesh, &site, &room, behind.door, (floor, WALL_THICKNESS_M));
             }
         }
     }
@@ -1219,7 +1235,7 @@ fn add_building(
         }
         _ => {
             if building.roof == Roof::Deck {
-                add_underside(mesh, &site, &corners, rise, wall);
+                add_underside(mesh, &site, &corners, rise, wall, has_pile);
             }
             let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
             mesh.level(
@@ -1239,15 +1255,36 @@ fn add_building(
 
 /// The mesh of every building in a tile, with nothing that only lies on it.
 pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
-    buildings_solid(tile, &|_| 0)
+    whole_mesh(tile, (&|_| 0, &|_| &[]), true)
 }
 
 /// The mesh of every building in a tile, with nothing that only lies on it
-/// and with what `lost_walls` names as in [`buildings_mesh_as`].
+/// and with what `lost_walls` names as in [`buildings_mesh_as`]. The piles of
+/// piers are not in it: they are solid by themselves, as
+/// [`pier_piles`](crate::pier_piles) says.
 pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
+    solid_as(tile, lost_walls, &|_| &[])
+}
+
+/// The same with the windows broken whose numbers `broken` gives for a building.
+pub fn solid_as<'a>(
+    tile: &BuiltTile,
+    lost_walls: &dyn Fn(u32) -> u64,
+    broken: &dyn Fn(u32) -> &'a [u32],
+) -> BuiltMesh {
+    whole_mesh(tile, (lost_walls, broken), false)
+}
+
+fn whole_mesh<'a>(tile: &BuiltTile, lost: Broken<'_, 'a>, with_piles: bool) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     let all = 0..tile.buildings.len();
-    add_buildings(&mut mesh, tile, all, lost_walls, &BTreeSet::new());
+    let has_pile = |building: usize, _| {
+        let building = tile.buildings.get(building);
+        with_piles || !building.is_some_and(is_pier)
+    };
+    let nothing = BTreeSet::new();
+    let lost_walls = lost.0;
+    add_buildings(&mut mesh, tile, all, lost, (&nothing, false), &has_pile);
     add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
     add_grounds(&mut mesh, tile);
@@ -1263,7 +1300,7 @@ pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Bui
 pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for part in 0..BUILDING_PARTS {
-        add_buildings_part(&mut mesh, tile, part, lost_walls);
+        add_buildings_part(&mut mesh, tile, part, lost_walls, &|_| &[]);
     }
     mesh
 }
@@ -1272,17 +1309,22 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> B
 pub const BUILDING_PARTS: usize = 4;
 
 /// Adds one part of what [`buildings_mesh_as`] makes to `mesh`, for a program
-/// that has other things to do in between. Adding part 0, 1 and so on up to
+/// that has other things to do in between. `broken` gives the numbers of the broken windows of a
+/// building, as [`window_panes`](crate::window_panes) has them. Adding part 0, 1 and so on up to
 /// [`BUILDING_PARTS`] to an empty mesh gives the same mesh as that does.
-pub fn add_buildings_part(
+pub fn add_buildings_part<'a>(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
     part: usize,
     lost_walls: &dyn Fn(u32) -> u64,
+    broken: &dyn Fn(u32) -> &'a [u32],
 ) {
     let until = |part: usize| tile.buildings.len() * part / BUILDING_PARTS;
     let part_of = until(part)..until(part + 1);
-    add_buildings(mesh, tile, part_of, lost_walls, &moving_steps(tile));
+    let has_pile = |building, pile| !pile_is_lost(building, pile, lost_walls);
+    let steps = moving_steps(tile);
+    let lost = (lost_walls, broken);
+    add_buildings(mesh, tile, part_of, lost, (&steps, true), &has_pile);
     if part + 1 == BUILDING_PARTS {
         add_pads(mesh, tile);
         add_ladders(mesh, tile);
@@ -1330,14 +1372,18 @@ fn add_shop_steps(mesh: &mut BuiltMesh, building: &Building, place: &Place) {
     add_steps(mesh, &at, (-half, half), foot, count.min(MOST_SHOP_STEPS));
 }
 
-fn add_buildings(
+/// What says the damage record of a building and which of its windows are broken.
+type Broken<'a, 'b> = (&'a dyn Fn(u32) -> u64, &'a dyn Fn(u32) -> &'b [u32]);
+
+fn add_buildings<'a>(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
     which: Range<usize>,
-    lost_walls: &dyn Fn(u32) -> u64,
-    left_out: &BTreeSet<usize>,
+    (lost_walls, broken): Broken<'_, 'a>,
+    (left_out, sees): (&BTreeSet<usize>, bool),
+    has_pile: &dyn Fn(usize, usize) -> bool,
 ) {
-    let mut open = open_doorways(mesh, tile, which.clone(), lost_walls);
+    let mut doors = OpenDoors::of(tile, lost_walls);
     let buildings = tile.buildings.iter().enumerate();
     for (index, building) in buildings.skip(which.start).take(which.len()) {
         if left_out.contains(&index) {
@@ -1349,9 +1395,16 @@ fn add_buildings(
             .filter(|place| place.building as usize == index)
             .collect();
         let lost = lost_walls(index as u32);
-        let near = (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile);
-        let doorway = open.remove(&(index as u32));
-        add_building(mesh, building, &places, lost, near, doorway);
+        let has_pile = |pile| has_pile(index, pile);
+        let now = Now {
+            lost_walls: lost,
+            broken: broken(index as u32),
+            near: (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile),
+            open: doors.add_way_in(mesh, index as u32),
+            sees,
+            has_pile: &has_pile,
+        };
+        add_building(mesh, building, &places, &now);
         for place in &places {
             add_shop_steps(mesh, building, place);
         }
@@ -1721,6 +1774,21 @@ mod tests {
             assert!((Vec3::from_array(*normal).length() - 1.0).abs() < 1e-4);
         }
         assert!(mesh.positions.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn what_is_left_of_a_wall_goes_round_holes_that_are_over_one_another() {
+        let holes = [
+            (1.0, 2.0, 0.5, 1.5),
+            (1.0, 2.0, 3.5, 4.5),
+            (1.5, 3.0, 1.0, 2.0),
+            (5.0, 9.0, -1.0, 9.0),
+        ];
+        let pieces = wall_pieces(6.0, 0.0, 6.0, &holes);
+        let area: f64 = pieces.iter().map(|p| (p.1 - p.0) * (p.3 - p.2)).sum();
+        // The second and the third overlap by a quarter of a square metre.
+        assert!((area - (36.0 - 1.0 - 1.0 - 1.5 + 0.25 - 6.0)).abs() < 1e-9);
+        assert_eq!(wall_pieces(4.0, 0.0, 3.0, &[]), [(0.0, 4.0, 0.0, 3.0)]);
     }
 
     #[test]

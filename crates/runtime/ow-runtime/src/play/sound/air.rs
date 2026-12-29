@@ -274,6 +274,7 @@ fn airliners(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         let sound = match sort {
             AirSort::Airliner => Sounding::at(Recipe::Airliner, *from),
             AirSort::Airship => Sounding::at(Recipe::Propeller, *from).pitched(SHIP_PITCH),
+            AirSort::Paraglider => continue,
         };
         mixer.hold(
             ("airliner", *id),

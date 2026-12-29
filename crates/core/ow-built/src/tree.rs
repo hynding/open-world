@@ -8,7 +8,7 @@ use crate::mesh::{
     TRUNK_RADIUS_SHARE, linear, trunk_of, variation,
 };
 use crate::tile::{Tree, TreeKind};
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Vec3, hypot};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// The share of the leaves of a burning tree that glow, and what tells one leaf from
@@ -307,7 +307,7 @@ impl Growing<'_> {
         let picture = self.rng.index(SPRAYS);
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(across, high)| {
             let corner = middle + (right * across + rise * high) * half;
-            let far = corner.x.hypot(corner.y) / (self.radius * TWIGS_WITHIN);
+            let far = hypot(corner.x, corner.y) / (self.radius * TWIGS_WITHIN);
             let far = far.max(1.0);
             let height = corner.z.min(self.height);
             let lit = ((height - crown_m.0) / (crown_m.1 - crown_m.0).max(0.1)).clamp(0.0, 1.0);

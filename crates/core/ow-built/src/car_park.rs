@@ -15,7 +15,7 @@ use crate::parking::ParkingPlace;
 use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadKind, Roof};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::signed_area_m2;
-use ow_math::{DVec3, SeededRng, shorter_2d};
+use ow_math::{DVec3, SeededRng, hypot, shorter_2d};
 
 /// How wide a bay is, how long, and how wide the aisle between two rows of them, in metres.
 const BAY_M: (f64, f64) = (2.6, 4.9);
@@ -145,7 +145,7 @@ fn sides(corners: &[Plan]) -> impl Iterator<Item = (Plan, Plan)> {
 /// The way from one place to another, one metre long, and how far it is in metres.
 fn way(a: Plan, b: Plan) -> Option<(Plan, f64)> {
     let (east, north) = (b.0 - a.0, b.1 - a.1);
-    let long_m = east.hypot(north);
+    let long_m = hypot(east, north);
     (long_m > 1e-6).then(|| ((east / long_m, north / long_m), long_m))
 }
 
@@ -699,7 +699,7 @@ fn is_free_to_stand<'a>(
         .collect();
     move |at: Plan| {
         let near = |place: &Plan| {
-            (place.0 - at.0).hypot(place.1 - at.1) < crate::pads::PAD_RADIUS_M + STAND_ROOM_M
+            hypot(place.0 - at.0, place.1 - at.1) < crate::pads::PAD_RADIUS_M + STAND_ROOM_M
         };
         clear.with_room(at, None, FROM_ROADS_M, FROM_TREES_M)
             && !pads.iter().any(near)
@@ -764,7 +764,7 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
         let mut lay = |corners: [Plan; 4], color: [u8; 3], over_m: f64| {
             // Going round the way that a drive does, with the clock.
             let [d, c, b, a] = corners;
-            let long_m = |a: Plan, b: Plan| (b.0 - a.0).hypot(b.1 - a.1);
+            let long_m = |a: Plan, b: Plan| hypot(b.0 - a.0, b.1 - a.1);
             paved.push(PavedWay {
                 corners: [a, b, c, d].map(|corner| point_at(frame, corner)),
                 long_m: long_m(b, c).max(long_m(a, d)),

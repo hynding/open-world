@@ -26,6 +26,7 @@ use super::struck::Oncoming;
 use super::weather::clock_text;
 use crate::car_mesh::drawn_size;
 use crate::play::GroundTiles;
+use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
 pub use breakdowns::BreakdownWatch;
 pub(super) use breakdowns::Breakdowns;
@@ -44,7 +45,7 @@ use ow_built::BuiltTile;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
-use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
@@ -1065,7 +1066,7 @@ impl Traffic {
     }
 
     /// Splits the roads of a tile that has just arrived into lanes.
-    fn roads_arrive(&mut self, tile: &BuiltTile) {
+    fn roads_arrive(&mut self, tile: &BuiltTile, worked: &BuiltWork) {
         let tile_seed = tile_seed(tile.id);
         let every = self.rules.car_every_m.max(10.0);
         let mut lanes = Vec::new();
@@ -1206,8 +1207,9 @@ impl Traffic {
                 });
             }
         }
-        buses::add_stops(tile, &mut lanes, self.rules.stops_per_bus, tile_seed);
-        collection::add_bins(tile, &mut lanes, tile_seed);
+        let stops_per_bus = self.rules.stops_per_bus;
+        buses::add_stops(&worked.bus_stops, &mut lanes, stops_per_bus, tile_seed);
+        collection::add_bins(&worked.bins, &mut lanes, tile_seed);
         sweeping::add_rounds(&mut lanes, tile_seed);
         ice_cream::add_rounds(&mut lanes, tile_seed);
         self.lanes.insert(tile.id, lanes);
@@ -1248,9 +1250,9 @@ impl Traffic {
             self.lanes.remove(tile);
             self.lights_go(*tile, world, physics);
         }
-        for tile in ground.built_tiles() {
+        for (tile, worked) in ground.built_worked() {
             if !self.settled.contains(&tile.id) {
-                self.roads_arrive(tile);
+                self.roads_arrive(tile, worked);
                 self.fills_since_roads = 0;
             }
         }
@@ -1692,7 +1694,7 @@ impl Traffic {
             let same_road = |at: DVec3| {
                 let local = frame.to_local(at);
                 let ahead = local.x * facing.0 - local.z * facing.1;
-                let room_m = LEVELS_APART_M + local.x.hypot(local.z) * LEVELS_APART_SHARE;
+                let room_m = LEVELS_APART_M + hypot(local.x, local.z) * LEVELS_APART_SHARE;
                 (local.y - ahead * rise).abs() < room_m
             };
             let from_car = |at: DVec3| {
@@ -2447,7 +2449,7 @@ impl Traffic {
         };
         // Over the ground: a car just put out drops onto the road.
         let step = LocalFrame::at(place).to_local(car.place.to_ecef());
-        let step_m = step.x.hypot(step.z);
+        let step_m = hypot(step.x, step.z);
         car.place = place;
         car.slope_rad = pitch_rad;
         car.heading_rad = heading_rad;

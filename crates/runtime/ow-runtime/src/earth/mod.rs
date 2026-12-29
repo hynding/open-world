@@ -66,6 +66,7 @@ mod tiles;
 mod tour;
 mod viewer;
 mod voyages;
+mod waders;
 mod wakes;
 mod wheels;
 
@@ -74,6 +75,7 @@ mod wheels;
 /// and fall back to this one for the rest.
 pub const BASE_STATE: &str = "base";
 
+pub(crate) use built::town_errand;
 pub use built::{BUILT_LAYER, BuiltLayer};
 pub use camera::{CameraPose, FlyCamera};
 pub use clouds::CloudLayer;
@@ -85,6 +87,7 @@ pub use landmarks::{LandmarkLayer, Moment};
 pub use pins::{Pinned, Pins};
 pub use rain::RainLayer;
 pub use sky::SkyLayer;
+pub(crate) use terrain::ground_errand;
 pub use terrain::{TerrainLayer, TerrainStats};
 pub use tiles::{LayerStats, TileInbox};
 pub use tour::{Tour, TourStop};

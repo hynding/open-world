@@ -14,6 +14,8 @@ pub enum AirSort {
     Airliner,
     /// An airship, filled with a gas lighter than air, with a cabin below it.
     Airship,
+    /// Somebody who soars under a wing of cloth from a hill to where they land.
+    Paraglider,
 }
 
 /// A way through the air that airliners or airships take one after another.
@@ -37,6 +39,12 @@ pub struct AirRoute {
 /// that is.
 const AT_NIGHT: f64 = 0.3;
 const NIGHT_HOURS: (f64, f64) = (23.5, 6.0);
+/// Between which hours people soar under paragliders: the hills have to be warm.
+const SOARS_HOURS: (f64, f64) = (10.0, 18.5);
+/// How long it takes one to come round to a turn, in seconds.
+const TURNS_S: f64 = 2.0;
+/// The acceleration of falling, in metres per second squared.
+const GRAVITY_M_S2: f64 = 9.81;
 /// The share of those high up that leave a trail: the air has to be right for it.
 const TRAILS: f64 = 0.6;
 /// How far apart the places are that the way they point is taken from, in seconds.
@@ -57,6 +65,8 @@ pub(crate) struct Flight {
     /// How long it has been on its way, in seconds.
     pub(crate) gone_s: f64,
     pub(crate) leaves_trail: bool,
+    /// How far it leans into a turn, in radians, to the right.
+    pub(crate) leans_rad: f64,
 }
 
 /// Where a route is so far along it, in metres, as a curve through its places.
@@ -91,7 +101,22 @@ fn along(places: &[DVec3], mut far_m: f64) -> Option<DVec3> {
 /// The airliners on a route at `seconds` of the time everybody shares, at an hour of the
 /// day.
 pub(crate) fn flights(route: &AirRoute, number: u64, seconds: f64, hour: f64) -> Vec<Flight> {
-    let places: Vec<DVec3> = route.points.iter().map(Geodetic::to_ecef).collect();
+    flights_over(&places_of(route), route, number, seconds, hour)
+}
+
+/// The places a route goes by, in Earth-centred metres.
+pub(crate) fn places_of(route: &AirRoute) -> Vec<DVec3> {
+    route.points.iter().map(Geodetic::to_ecef).collect()
+}
+
+/// [`flights`] of a route whose [`places_of`] are known.
+pub(crate) fn flights_over(
+    places: &[DVec3],
+    route: &AirRoute,
+    number: u64,
+    seconds: f64,
+    hour: f64,
+) -> Vec<Flight> {
     let length_m: f64 = places
         .windows(2)
         .map(|pair| match pair {
@@ -104,7 +129,11 @@ pub(crate) fn flights(route: &AirRoute, number: u64, seconds: f64, hour: f64) ->
     let first = ((seconds - takes_s) / every_s).floor() as i64 - 1;
     let last = (seconds / every_s).floor() as i64;
     let is_night = hour >= NIGHT_HOURS.0 || hour < NIGHT_HOURS.1;
-    let share = route.share * if is_night { AT_NIGHT } else { 1.0 };
+    let share = match route.sort {
+        AirSort::Paraglider if !(SOARS_HOURS.0..SOARS_HOURS.1).contains(&hour) => 0.0,
+        AirSort::Airliner | AirSort::Airship if is_night => route.share * AT_NIGHT,
+        _ => route.share,
+    };
     (first..=last)
         .filter_map(|turn| {
             let mut rng = SeededRng::new(SALT).fork(number).fork(turn as u64);
@@ -114,13 +143,25 @@ pub(crate) fn flights(route: &AirRoute, number: u64, seconds: f64, hour: f64) ->
             }
             let from_s = (turn as f64 + rng.next_f64() * 0.6) * every_s;
             let gone_s = seconds - from_s;
-            let at = along(&places, gone_s * speed_m_s).filter(|_| gone_s >= LOOK_S)?;
-            let was = along(&places, (gone_s - LOOK_S) * speed_m_s)?;
+            let at = along(places, gone_s * speed_m_s).filter(|_| gone_s >= LOOK_S)?;
+            let was = along(places, (gone_s - LOOK_S) * speed_m_s)?;
+            let ahead = (at - was).normalize_or(DVec3::X);
+            let leans_rad = match route.sort {
+                AirSort::Paraglider => {
+                    let then = |ago_s: f64| along(places, (gone_s - ago_s).max(0.0) * speed_m_s);
+                    let before = then(TURNS_S)? - then(TURNS_S + LOOK_S)?;
+                    let right = ahead.cross(at.normalize_or(DVec3::Y));
+                    let turns_rad_s = -right.dot(before.normalize_or(ahead)) / TURNS_S;
+                    (turns_rad_s * speed_m_s / GRAVITY_M_S2).atan()
+                }
+                AirSort::Airliner | AirSort::Airship => 0.0,
+            };
             Some(Flight {
                 id,
                 sort: route.sort,
                 at,
-                ahead: (at - was).normalize_or(DVec3::X),
+                ahead,
+                leans_rad,
                 gone_s,
                 leaves_trail: route.leaves_trails && rng.next_f64() < TRAILS,
             })
@@ -130,10 +171,19 @@ pub(crate) fn flights(route: &AirRoute, number: u64, seconds: f64, hour: f64) ->
 
 /// Where a flight of a route was so long ago, in seconds.
 pub(crate) fn earlier(route: &AirRoute, flight: &Flight, ago_s: f64) -> Option<DVec3> {
-    let places: Vec<DVec3> = route.points.iter().map(Geodetic::to_ecef).collect();
+    earlier_over(&places_of(route), route, flight, ago_s)
+}
+
+/// [`earlier`] on a route whose [`places_of`] are known.
+pub(crate) fn earlier_over(
+    places: &[DVec3],
+    route: &AirRoute,
+    flight: &Flight,
+    ago_s: f64,
+) -> Option<DVec3> {
     let gone_s = flight.gone_s - ago_s;
     (gone_s >= 0.0)
-        .then(|| along(&places, gone_s * route.speed_m_s))
+        .then(|| along(places, gone_s * route.speed_m_s))
         .flatten()
 }
 
@@ -461,6 +511,34 @@ mod tests {
             .map(|step| flights(&route, 1, f64::from(step) * 500.0, 12.0).len())
             .sum();
         assert!(by_night * 2 < by_day, "{by_night} and {by_day}");
+    }
+
+    #[test]
+    fn paragliders_fly_by_day_and_lean_into_their_turns() {
+        let to_the_right = AirRoute {
+            sort: AirSort::Paraglider,
+            points: [
+                (34.0500, -118.5400),
+                (34.0600, -118.5400),
+                (34.0600, -118.5280),
+            ]
+            .map(|(north, east)| Geodetic::from_degrees(north, east, 400.0))
+            .to_vec(),
+            speed_m_s: 10.0,
+            every_s: 40.0,
+            share: 1.0,
+            leaves_trails: false,
+        };
+        let mut to_the_left = to_the_right.clone();
+        to_the_left.points.reverse();
+        let lean = |route: &AirRoute| {
+            let all = flights(route, 1, 9_000.0, 13.0);
+            assert!(all.len() > 3, "{all:?}");
+            all.iter().map(|flight| flight.leans_rad).sum::<f64>()
+        };
+        let (right, left) = (lean(&to_the_right), lean(&to_the_left));
+        assert!(right > 0.01 && left < -0.01, "{right} and {left}");
+        assert!(flights(&to_the_right, 1, 9_000.0, 21.0).is_empty());
     }
 
     #[test]

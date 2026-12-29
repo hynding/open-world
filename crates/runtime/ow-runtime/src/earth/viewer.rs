@@ -47,6 +47,7 @@ use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
+use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
@@ -64,10 +65,10 @@ use crate::voyages::SeaRoute;
 use crate::{
     ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings, Spelling,
 };
-use ow_assembly::{BigWheel, WheelRules, WheelState};
+use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
-use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -347,6 +348,7 @@ pub struct EarthViewer {
     flames: FlameLayer,
     small: SmallLife,
     pigeons: Pigeons,
+    waders: Waders,
     squirrels: Squirrels,
     kerb_bins: BinLayer,
     heavens: HeavensLayer,
@@ -707,6 +709,7 @@ impl EarthViewer {
             flames: FlameLayer::default(),
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
+            waders: Waders::default(),
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             heavens: HeavensLayer::default(),
@@ -1779,7 +1782,8 @@ impl EarthViewer {
         // Each does so much and no more at a time: where frames are slow, several times.
         for turn in 0..self.pace {
             if turn == 0 || !self.flora.is_settled_on(&land) {
-                self.flora.update(context.ports, eye, &land);
+                self.flora
+                    .update(context.ports, &mut self.inbox, eye, &land);
             }
         }
         if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
@@ -1832,7 +1836,7 @@ impl EarthViewer {
         };
         let day = Outdoors {
             air_c: weather.temperature_c,
-            wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+            wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
             rain_mm_h: weather.rain_mm_h,
             sun_rad,
             day_of_year: self.flora.day_of_year(),
@@ -1882,7 +1886,8 @@ impl EarthViewer {
             self.pigeons.look(eye, seconds, spots, &ground_m);
         }
         let figures = context.snapshot.entities.iter().filter_map(|entity| {
-            let is_near = entity.transform.translation.distance(eye) < pigeons::SEEN_WITHIN_M;
+            let within_m = pigeons::SEEN_WITHIN_M.max(waders::SEEN_WITHIN_M);
+            let is_near = entity.transform.translation.distance(eye) < within_m;
             let is_figure = matches!(entity.appearance, Appearance::Figure { .. });
             (is_figure && is_near).then_some((entity.id, entity.transform.translation))
         });
@@ -1901,10 +1906,17 @@ impl EarthViewer {
         }
         self.squirrels
             .update(context.ports, &day, seconds, &figures);
+        if let Some(terrain) = &self.terrain {
+            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
+            let now = (&day, seconds, self.sea_level_m);
+            self.waders
+                .update(context.ports, eye, now, &figures, &ground_m);
+        }
         self.pigeons.update(context.ports, &day, seconds, figures);
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
+        telemetry.gauge("wildlife.sanderlings", self.waders.count() as f64);
         self.show_kerb_bins(context, eye);
     }
 
@@ -1985,11 +1997,13 @@ impl EarthViewer {
         } else {
             &[]
         };
+        let weather = self.sky.weather();
+        let gusts_m_s = weather.map_or(SEA_BREEZE_GUSTS_M_S, |weather| weather.gust_m_s);
         self.airliners.update(
             context.ports,
             routes,
             eye,
-            (seconds, world_hours.rem_euclid(24.0)),
+            (seconds, world_hours.rem_euclid(24.0), gusts_m_s),
             (sun_rad, trails),
         );
         context
@@ -2045,7 +2059,7 @@ impl EarthViewer {
     fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
         self.sea_seconds += context.elapsed_seconds;
         let (east_m_s, north_m_s) = self.wind_m_s();
-        let wind_m_s = east_m_s.hypot(north_m_s);
+        let wind_m_s = hypot(east_m_s, north_m_s);
         let here = LocalFrame::at(Geodetic::from_ecef(self.camera.eye()));
         let told = context
             .status
@@ -2362,6 +2376,10 @@ impl ClientModule for EarthViewer {
         } else if self.play.is_some() {
             // Until the server has put the player in the world the camera
             // waits where it started.
+            if let Some(play) = &mut self.play {
+                // Before the first sound is made, so that none is made here.
+                play.sound.make_beside(context.ports, &mut self.inbox);
+            }
             self.advance_play(context);
             self.watch_run(context.elapsed_seconds);
         } else if self.map_on {
@@ -2705,7 +2723,7 @@ impl ClientModule for EarthViewer {
                     day: (local_hours / 24.0).floor() as i64,
                     air_c: weather.temperature_c,
                     rain_mm_h: weather.rain_mm_h,
-                    wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+                    wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
                 };
                 let built = self.built.as_ref();
                 let fine_m = |latitude, longitude| {
@@ -2913,15 +2931,25 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, &wheels, by_light_rad);
         let power = context.status.is_none_or(|status| status.power_on);
         self.viewed_seconds += elapsed;
-        self.landmarks.update(
-            context.ports,
-            &Moment {
-                eye,
-                seconds: seconds.unwrap_or(self.viewed_seconds),
-                sun_rad: by_light_rad,
-                powered: power,
-            },
-        );
+        let moment = Moment {
+            eye,
+            seconds: seconds.unwrap_or(self.viewed_seconds),
+            sun_rad: by_light_rad,
+            powered: power,
+        };
+        self.landmarks.show_damage(context.damage);
+        self.landmarks.update(context.ports, &moment);
+        // They are drawn with the next frame, and are to be on their ride then.
+        let next = Moment {
+            seconds: moment.seconds + elapsed,
+            ..moment
+        };
+        let share = context.status.map_or(0.0, |status| {
+            let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+            let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
+            riders_share(local_hours.rem_euclid(24.0))
+        });
+        context.also_show(self.landmarks.riders(&next, share));
         let air = Air {
             wind_m_s: self.wind_m_s(),
             waves_m: context.status.map_or(0.0, |status| status.wave_height_m),

@@ -124,7 +124,9 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
         PlayerActivity::Boating | PlayerActivity::JetSkiing | PlayerActivity::Paddling => {
             &[("Go", Key::W), ("Back", Key::S), ("Out", Key::E)]
         }
-        PlayerActivity::Sailing => &[("Haul", Key::W), ("Ease", Key::S), ("Out", Key::E)],
+        PlayerActivity::Sailing | PlayerActivity::Windsurfing => {
+            &[("Haul", Key::W), ("Ease", Key::S), ("Out", Key::E)]
+        }
         PlayerActivity::Flying => &[("Faster", Key::W), ("Slower", Key::S), ("Out", Key::E)],
         PlayerActivity::Helicopter | PlayerActivity::Submerged => {
             &[("Up", Key::Space), ("Down", Key::C), ("Out", Key::E)]
