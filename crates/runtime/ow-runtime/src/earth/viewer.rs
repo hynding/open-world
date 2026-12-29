@@ -168,7 +168,7 @@ const ARRIVED_WITHIN_M: f64 = 12.0;
 /// show, in frames.
 const NOTICE_FRAMES: u32 = 300;
 /// What somebody who has just stepped into the world is told.
-const STEPPED_IN: &str = "You are in the world. Z goes back to looking at it from outside";
+const STEPPED_IN: &str = "You are in the world. Z leads out again";
 /// The colour of the line drawn along the way to a place.
 const GUIDE_COLOR: [f32; 4] = [0.1, 0.75, 1.0, 1.0];
 /// How far the line along the way is pulled toward the camera, as a

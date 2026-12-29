@@ -62,6 +62,9 @@ const LEAST_SLANT: f64 = 0.12;
 /// How soon the name of a part of the world that is built in full comes, as the zoom of a web
 /// map: after the great countries and before nearly all towns.
 const AREA_ZOOM: f64 = 2.5;
+/// How much greater a country counts than a city that a web map shows from the same zoom on,
+/// in zooms.
+const COUNTRY_FIRST_ZOOM: f64 = 1.0;
 /// How near the middle of the view the nearest town is looked for, in metres.
 const NEAR_TOWN_M: f64 = 60_000.0;
 
@@ -508,7 +511,11 @@ impl AtlasLayer {
             };
             let (size_px, color) = looks_of(place);
             found.push((
-                f64::from(place.zoom),
+                match place.kind {
+                    // The land before the cities in it, which are as great.
+                    PlaceKind::Country => f64::from(place.zoom) - COUNTRY_FIRST_ZOOM,
+                    _ => f64::from(place.zoom),
+                },
                 Named {
                     text: &place.name,
                     screen_px,
