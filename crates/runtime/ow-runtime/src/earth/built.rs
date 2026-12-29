@@ -21,8 +21,8 @@ use ow_built::{
     add_stock, add_street_signs, barriers_mesh_as, begin_sites, buildings_look_as,
     buildings_mesh_as, cladding_picture, door_of, door_steps, escalators, facade_pictures,
     fittings, hedges_mesh, house_doors, is_a_boat, is_of_a_line, kerb_bins, leaf_picture,
-    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, street_signs,
-    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
+    lit_billboards, paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes,
+    street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -89,6 +89,9 @@ const POST_ROUGHNESS: f32 = 0.6;
 /// How brightly the brightest window shines at night, in candela per square
 /// metre.
 const WINDOW_CD_M2: [f32; 3] = [11.0, 11.0, 11.0];
+/// How much of its own colour a lit billboard shows, whatever the light: red, green, blue and
+/// how opaque it is.
+const LIT_BOARD: [f32; 4] = [0.6, 0.58, 0.52, 1.0];
 /// How brightly a street lamp's glass shines, in candela per square metre,
 /// as red, green and blue: a warm white.
 const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
@@ -141,6 +144,8 @@ enum Part {
     Barriers,
     /// The posts of the street lights, with their lamps dark.
     Posts,
+    /// The pictures on billboards, lit.
+    Boards,
     /// The lamps of the street lights, lit.
     Lamps,
     /// The ground the street lights light.
@@ -150,7 +155,7 @@ enum Part {
 impl Part {
     /// Whether it is only there to be seen while the street lights are on.
     fn needs_power(self) -> bool {
-        matches!(self, Part::Lamps | Part::Pools)
+        matches!(self, Part::Boards | Part::Lamps | Part::Pools)
     }
 }
 
@@ -274,6 +279,7 @@ pub(crate) struct BuiltContent {
     posts: Option<MaterialHandle>,
     lamps: Option<MaterialHandle>,
     pools: Option<MaterialHandle>,
+    boards: Option<MaterialHandle>,
     /// Whether the street lights are on.
     lit: bool,
     /// How wet the streets look, 0 to 1.
@@ -827,6 +833,14 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
+            Part::Boards => (
+                &mut self.boards,
+                MaterialDesc {
+                    base_color: LIT_BOARD,
+                    unlit: true,
+                    ..MaterialDesc::default()
+                },
+            ),
             Part::Lamps => (
                 &mut self.lamps,
                 MaterialDesc {
@@ -1270,6 +1284,9 @@ const MAKING: [Act<Making>; 5 + BUILDING_PARTS] = [
             (&making.damaged.lights_down, &making.damaged.lamps_out),
         );
         making.meshes.extend(lamps);
+        making
+            .meshes
+            .push((Part::Boards, lit_billboards(&making.tile)));
     },
 ];
 

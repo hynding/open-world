@@ -26,3 +26,6 @@ downloaded.
 - Tiles and the messages between players stay as they are: everybody works out the same ones.
 - The frame, the walkway and the posts are solid. The picture is drawn in the near look only.
 - They are not lit at night.
+
+After dark the pictures are lit: the client draws them once more, a hair before the boards and
+without any shade, while the street lights are on. A power cut puts them out.

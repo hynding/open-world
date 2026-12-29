@@ -40,6 +40,8 @@ const MOST: usize = 4;
 const SHARE: f32 = 0.6;
 /// How far before each other the layers of a picture are, in metres.
 const LAYER_M: f64 = 0.03;
+/// How far before a picture the same one is when it is lit, in metres.
+const LIT_BEFORE_M: f64 = 0.012;
 /// The steps in which room for one is looked for, in metres.
 const STEP_M: f64 = 0.5;
 /// How many corners stand for a circle.
@@ -340,6 +342,34 @@ pub(crate) fn add_billboards(mesh: &mut BuiltMesh, tile: &BuiltTile, painted: bo
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
+    with_faces(tile, |face, shows| {
+        face.add_frame(mesh);
+        if let Some(advert) = ADVERTS.get(shows).filter(|_| painted) {
+            face.add_advert(mesh, advert);
+        }
+    });
+    mesh.bare_from_here();
+}
+
+/// The pictures on the billboards of a tile alone, a little before their boards, in the colours
+/// they have. They are lit after dark, and then this is to be drawn without any shade.
+pub fn lit_billboards(tile: &BuiltTile) -> BuiltMesh {
+    let mut mesh = BuiltMesh::new(tile);
+    if tile.id.level >= PAINT_FROM_LEVEL {
+        with_faces(tile, |mut face, shows| {
+            face.before_m = LIT_BEFORE_M;
+            if let Some(advert) = ADVERTS.get(shows) {
+                face.add_advert(&mut mesh, advert);
+            }
+        });
+    }
+    mesh.bare_from_here();
+    mesh
+}
+
+/// Goes over both sides of all billboards of a tile, each with the place of what is on it in
+/// the list.
+fn with_faces(tile: &BuiltTile, mut each: impl FnMut(Face<'_>, usize)) {
     for board in billboards(tile) {
         let Some((building, first)) = tile
             .buildings
@@ -354,14 +384,11 @@ pub(crate) fn add_billboards(mesh: &mut BuiltMesh, tile: &BuiltTile, painted: bo
                 site: &site,
                 board: &board,
                 right: (board.along.0 * side, board.along.1 * side),
+                before_m: 0.0,
             };
-            face.add_frame(mesh);
-            if let Some(advert) = ADVERTS.get(shows).filter(|_| painted) {
-                face.add_advert(mesh, advert);
-            }
+            each(face, shows);
         }
     }
-    mesh.bare_from_here();
 }
 
 /// One side of a billboard.
@@ -370,6 +397,8 @@ struct Face<'a> {
     board: &'a Billboard,
     /// The way to the right of whoever looks at it.
     right: Plan,
+    /// How far before its board the picture is, in metres.
+    before_m: f64,
 }
 
 impl Face<'_> {
@@ -388,7 +417,7 @@ impl Face<'_> {
     /// A flat shape whose corners run anticlockwise and which bulges nowhere inwards, on a
     /// layer of the picture.
     fn shape(&self, mesh: &mut BuiltMesh, corners: &[(f64, f64)], layer: u8, color: [u8; 3]) {
-        let out = THICK_M * 0.5 + LAYER_M * f64::from(layer);
+        let out = THICK_M * 0.5 + LAYER_M * f64::from(layer) + self.before_m;
         let color = linear(color, 1.0);
         let Some((first, others)) = corners.split_first() else {
             return;
@@ -667,6 +696,21 @@ mod tests {
             change(&mut other);
             assert!(billboards(&other).is_empty());
         }
+    }
+
+    #[test]
+    fn its_pictures_are_lit_where_they_are() {
+        let tile = with_shop();
+        let mut painted = BuiltMesh::new(&tile);
+        add_billboards(&mut painted, &tile, true);
+        let mut bare = BuiltMesh::new(&tile);
+        add_billboards(&mut bare, &tile, false);
+        let lit = lit_billboards(&tile);
+        assert!(!lit.is_empty());
+        assert_eq!(
+            lit.positions.len(),
+            painted.positions.len() - bare.positions.len()
+        );
     }
 
     #[test]
