@@ -303,3 +303,6 @@ core crate, and any exception to the engineering standards.
 | [0472](0472-an-atlas-of-the-world.md) | The names and borders of the whole world are one file |
 | [0473](0473-three-kinds-of-map.md) | The ground is drawn as a satellite picture, a street map or a terrain map |
 | [0474](0474-stepping-into-the-world.md) | Whoever looks at the world can step into it and out again |
+| [0540](0540-walls-have-relief.md) | Walls and roofs have relief when seen from near, from the picture that says how rough they are |
+| [0541](0541-soft-shade-where-things-meet-the-ground.md) | Strips and patches of soft shade lie where walls and things meet the ground |
+| [0542](0542-fewer-dots-when-the-device-is-behind.md) | The scene is drawn with fewer dots than the screen has, on fine screens and when the device is behind |

@@ -30,6 +30,7 @@ mod fireball;
 mod flags;
 mod flames;
 mod flora;
+mod footing;
 mod glow;
 mod grunion;
 mod guide;
