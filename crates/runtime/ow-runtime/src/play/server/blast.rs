@@ -6,7 +6,7 @@
 //! cars, whoever goes down gets up again.
 
 use super::PlayServer;
-use super::damage::{PaneKey, struck};
+use super::damage::{Glass, PaneKey, struck};
 use super::struck::Oncoming;
 use crate::{ServerContext, spawn_replicated};
 use ow_destruction::{BlastRules, blast_kpa};
@@ -28,6 +28,10 @@ const TUMBLES_RAD_M: f32 = 0.5;
 const OVER_GROUND_M: f64 = 0.5;
 /// A prop this heavy goes half as fast as something light, in kilograms.
 const HALF_AS_FAST_KG: f32 = 60.0;
+/// How many windows of houses and offices one blast breaks at most, since everyone is told of
+/// each, and how far off they are looked for, in metres.
+const MOST_HOUSE_WINDOWS: usize = 60;
+const MOST_WINDOWS_WITHIN_M: u32 = 120;
 /// The most windows one blast is seen and heard to break, and how loud one that breaks
 /// is, as the energy of an impact in joules.
 const MOST_SEEN_WINDOWS: usize = 12;
@@ -237,7 +241,7 @@ impl PlayServer {
         self.blasts.watch.pushed += pushed;
     }
 
-    /// Breaks the windows of the shops that it reaches, the nearest first.
+    /// Breaks the windows that it reaches, the nearest first.
     fn blast_windows(&mut self, middle: DVec3, energy_j: f64, context: &mut ServerContext<'_>) {
         let least_kpa = self.blasts.rules.windows_kpa;
         let mut reached: Vec<(f64, PaneKey, DVec3)> = Vec::new();
@@ -248,12 +252,25 @@ impl PlayServer {
                     let pane = PaneKey {
                         tile: tile.id,
                         building: window.building,
-                        section: window.section,
+                        glass: Glass::Shop(window.section),
                     };
                     reached.push((away_m, pane, window.middle));
                 }
             }
         }
+        let reach_m = (1..=MOST_WINDOWS_WITHIN_M)
+            .map(f64::from)
+            .take_while(|away_m| blast_kpa(energy_j, *away_m) >= least_kpa)
+            .last();
+        let mut others: Vec<(f64, PaneKey, DVec3)> = self
+            .panes_near(middle, reach_m.unwrap_or(0.0))
+            .into_iter()
+            .map(|(pane, window)| (window.middle.distance(middle), pane, window.middle))
+            .filter(|(away_m, ..)| blast_kpa(energy_j, *away_m) >= least_kpa)
+            .collect();
+        others.sort_by(|a, b| a.0.total_cmp(&b.0));
+        others.truncate(MOST_HOUSE_WINDOWS);
+        reached.append(&mut others);
         reached.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut broken = 0;
         for (_, pane, at) in reached {

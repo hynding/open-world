@@ -120,6 +120,29 @@ const BOOKCASE: [Part; 14] = [
     part((0.55, 0.85), (0.05, 0.28), (0.08, 0.36), [120, 92, 66]),
 ];
 
+/// Which storey of a home a room is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Story {
+    /// The only one.
+    All,
+    /// The one with the front door, with others over it.
+    Ground,
+    /// One over that.
+    Upper,
+}
+
+impl Story {
+    /// What stands there, the first the farthest from the door.
+    fn pieces(self) -> impl Iterator<Item = &'static Piece> {
+        let numbers: &[usize] = match self {
+            Self::All => &[0, 1, 2, 3, 4, 5],
+            Self::Ground => &[2, 3, 4, 5],
+            Self::Upper => &[0, 1, 5],
+        };
+        numbers.iter().filter_map(|number| PIECES.get(*number))
+    }
+}
+
 /// What a home has, the first the farthest from its door.
 const PIECES: [Piece; 6] = [
     Piece {
@@ -167,7 +190,7 @@ const LEAST_WALL_M: f64 = 1.8;
 const PLACES: usize = 5;
 
 /// Where a piece stands: its corners, counter-clockwise from above.
-type Standing = [Plan; 4];
+pub(crate) type Standing = [Plan; 4];
 
 fn apart(a: Plan, b: Plan) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
@@ -182,10 +205,30 @@ fn round(corners: &Standing) -> (Plan, f64) {
     (middle, apart(middle, corners[0]))
 }
 
+/// Whether two pieces of floor with four corners each touch: there is no side of either with all
+/// of the other beyond it.
+fn touch(a: &Standing, b: &Standing) -> bool {
+    let is_beyond = |of: &Standing, other: &Standing| {
+        (0..of.len()).any(|side| {
+            let (from, to) = (of[side], of[(side + 1) % of.len()]);
+            let out = (to.1 - from.1, from.0 - to.0);
+            let over = |at: &Plan| (at.0 - from.0) * out.0 + (at.1 - from.1) * out.1;
+            // The corners of either may run either way round.
+            let own = over(&of[(side + 2) % of.len()]);
+            other.iter().all(|at| over(at) * own <= 0.0)
+        })
+    };
+    !is_beyond(a, b) && !is_beyond(b, a)
+}
+
 /// Where the pieces stand in a room whose walls' insides are `thick_m` in
 /// from `corners`, which run counter-clockwise, with the middle of its door at
-/// `door`.
-fn places(corners: &[Plan], door: Plan, thick_m: f64) -> Vec<(&'static Piece, Standing)> {
+/// `door` and nothing on what is `taken`.
+fn places(
+    (corners, door, taken): (&[Plan], Plan, &[Standing]),
+    story: Story,
+    thick_m: f64,
+) -> Vec<(&'static Piece, Standing)> {
     let mut walls: Vec<(Plan, Plan, f64)> = corners
         .iter()
         .zip(corners.iter().cycle().skip(1))
@@ -201,7 +244,7 @@ fn places(corners: &[Plan], door: Plan, thick_m: f64) -> Vec<(&'static Piece, St
     };
     walls.sort_by(|a, b| apart(middle(b), door).total_cmp(&apart(middle(a), door)));
     let mut stand: Vec<(&'static Piece, Standing)> = Vec::new();
-    for piece in &PIECES {
+    for piece in story.pieces() {
         let (wide, deep) = piece.size_m;
         let back = thick_m + piece.off_wall_m;
         let found = walls.iter().find_map(|(from, along, length_m)| {
@@ -237,6 +280,7 @@ fn places(corners: &[Plan], door: Plan, thick_m: f64) -> Vec<(&'static Piece, St
                     .chain(&front)
                     .all(|corner| holds_point(corners, *corner));
                 let clear = apart(middle, door) > CLEAR_OF_DOOR_M + reach
+                    && !taken.iter().any(|taken| touch(taken, &corners_of))
                     && stand.iter().all(|(_, other)| {
                         let (there, far) = round(other);
                         apart(middle, there) > reach + far + APART_M / 2.0
@@ -249,16 +293,17 @@ fn places(corners: &[Plan], door: Plan, thick_m: f64) -> Vec<(&'static Piece, St
     stand
 }
 
-/// Adds the furniture of a home to its building's mesh. Its floor is
-/// `floor_m` above the building's base.
+/// Adds the furniture of a room of a home to its building's mesh. The room has these corners, the
+/// place people come in by, and floor that is taken. Its floor is `floor_m` above the building's
+/// base.
 pub(crate) fn furnish(
     mesh: &mut BuiltMesh,
     site: &Site,
-    corners: &[Plan],
-    door: Plan,
+    room: (&[Plan], Plan, &[Standing]),
+    story: Story,
     (floor_m, thick_m): (f64, f64),
 ) {
-    for (piece, [back, end, _, front]) in places(corners, door, thick_m) {
+    for (piece, [back, end, _, front]) in places(room, story, thick_m) {
         let (wide, deep) = piece.size_m;
         let along = ((end.0 - back.0) / wide, (end.1 - back.1) / wide);
         let into = ((front.0 - back.0) / deep, (front.1 - back.1) / deep);
@@ -322,7 +367,7 @@ mod tests {
     fn a_house_is_furnished_and_the_way_in_is_clear() {
         let room = [(0.0, 0.0), (12.0, 0.0), (12.0, 9.0), (0.0, 9.0)];
         let door = (4.0, 0.0);
-        let stand = places(&room, door, 0.12);
+        let stand = places((&room, door, &[]), Story::All, 0.12);
         assert_eq!(stand.len(), PIECES.len());
         for (_, corners) in &stand {
             assert!(corners.iter().all(|corner| holds_point(&room, *corner)));
@@ -341,12 +386,12 @@ mod tests {
             (4.0, 10.0),
             (0.0, 10.0),
         ];
-        let stand = places(&bent, (8.0, 0.0), 0.12);
+        let stand = places((&bent, (8.0, 0.0), &[]), Story::All, 0.12);
         assert!(!stand.is_empty());
         for (_, corners) in &stand {
             assert!(corners.iter().all(|corner| holds_point(&bent, *corner)));
         }
         let cupboard = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
-        assert!(places(&cupboard, (1.0, 0.0), 0.12).is_empty());
+        assert!(places((&cupboard, (1.0, 0.0), &[]), Story::All, 0.12).is_empty());
     }
 }

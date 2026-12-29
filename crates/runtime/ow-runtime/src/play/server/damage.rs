@@ -12,7 +12,7 @@
 
 mod by_hand;
 mod by_shot;
-pub(super) use by_shot::PaneKey;
+pub(super) use by_shot::{Glass, PaneKey};
 
 use super::bench::{Bench, by_bench};
 use super::{PlayServer, road_marks};
@@ -147,11 +147,13 @@ pub struct DamageWatch {
     /// How many street lamps have been broken by something thrown or fired in
     /// this session.
     pub lamps_broken: u32,
-    /// How many shop windows shots and earthquakes have broken.
+    /// How many windows shots, blasts and earthquakes have broken.
     pub windows_broken: u32,
     /// How many shops have walls that let things through where their windows
     /// are broken.
     pub shops_open: usize,
+    /// How many windows of houses and offices have holes in the walls where they were.
+    pub panes_open: usize,
     /// How many benches, bins and other things along the streets have been
     /// knocked down in this session.
     pub fittings_down: u32,
@@ -487,6 +489,8 @@ pub(super) struct Damage {
     /// How many street lamps something thrown or fired has broken.
     lamps_broken: u32,
     windows_broken: u32,
+    /// How many windows of houses and offices are broken.
+    panes_broken: usize,
     /// The feet of the hydrants that have come off since they were last looked at.
     pub(super) hydrants_off: Vec<Geodetic>,
     fittings_down: u32,
@@ -496,6 +500,7 @@ pub(super) struct Damage {
 
 impl Damage {
     pub(super) fn new(rules: DestructionRules, fire_rules: FireRules, book: DamageBook) -> Self {
+        let panes_broken = book.windows();
         Self {
             walls: super::breach::Walls::default(),
             rules,
@@ -513,6 +518,7 @@ impl Damage {
             lights_down: 0,
             lamps_broken: 0,
             windows_broken: 0,
+            panes_broken,
             fittings_down: 0,
             hydrants_off: Vec::new(),
             panels_down: 0,
@@ -1451,6 +1457,7 @@ impl PlayServer {
                 lamps_broken: self.damage.lamps_broken,
                 windows_broken: self.damage.windows_broken,
                 shops_open: self.shops_let_through(),
+                panes_open: self.panes_let_through(),
                 fittings_down: self.damage.fittings_down,
                 panels_down: self.damage.panels_down,
                 poles_down: self.damage.poles_down,

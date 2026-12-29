@@ -43,7 +43,7 @@ pub use blast::{BlastRules, blast_kpa};
 pub use brigade::BrigadeRules;
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FRONT_DOOR,
-    LAMP_GLASS, MOST_DOOR_STEPS, ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
+    LAMP_GLASS, MOST_DOOR_STEPS, MOST_LESS_DEEP, ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
 };
 pub use debris::{Debris, DebrisStage};
 pub use dig::{DigRules, heap_size_m, hole_across_m};

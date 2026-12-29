@@ -269,3 +269,6 @@ core crate, and any exception to the engineering standards.
 | [0312](0312-coin-telescopes.md) | For a dollar a player looks through a telescope on the pier or the bluff |
 | [0313](0313-street-sweepers.md) | Once a week a sweeper goes along the kerb of every street with houses |
 | [0314](0314-window-cleaners.md) | On working days somebody cleans the windows of a quarter of the tall buildings |
+| [0420](0420-houses-have-an-upstairs.md) | Open houses have a room on every storey, stairs, real windows and enough lamps |
+| [0421](0421-windows-of-houses-and-offices-break.md) | Shots and blasts break the windows of houses and offices |
+| [0422](0422-houses-on-steep-ground-open.md) | Houses on steep ground open, with more steps and less deep rooms |

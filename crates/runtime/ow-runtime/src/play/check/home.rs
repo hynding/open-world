@@ -49,12 +49,12 @@ pub struct HomeReport {
 
 /// Starts a session down the street from the house, walks up to its front
 /// door, and says what is offered there.
-fn at_the_door(
+pub(super) fn at_the_door(
     physics: Box<dyn PhysicsPort>,
+    coast: Coast,
     load: Option<SaveGame>,
     enabled: f64,
 ) -> Result<(Session, PlayerStatus), String> {
-    let coast = Coast::with_town()?;
     // Away from the door, where the vehicles that come with a session are
     // put out.
     let start = coast.place(0.0, 0.0);
@@ -106,7 +106,7 @@ fn at_the_door(
 
 /// A place this far out from the one front door there is, in metres east and
 /// north; one behind it is in the house.
-fn out_from_door(session: &Session, out_m: f64) -> Result<(f64, f64), String> {
+pub(super) fn out_from_door(session: &Session, out_m: f64) -> Result<(f64, f64), String> {
     let doors = resource::<HouseWatch>(session).doors;
     let (door, outward_rad) = doors.first().ok_or("no house has a front door")?;
     let local = session.frame.to_local(door.to_ecef());
@@ -116,7 +116,7 @@ fn out_from_door(session: &Session, out_m: f64) -> Result<(f64, f64), String> {
 
 /// Walks into a house that stands open. Returns how far over the ground its
 /// floor is.
-fn walk_in(session: &mut Session) -> Result<f64, String> {
+pub(super) fn walk_in(session: &mut Session) -> Result<f64, String> {
     session.run("the door being opened", 1.5)?;
     let open = resource::<HouseWatch>(session).open;
     expect(open == 1, || format!("{open} houses stand open"))?;
@@ -166,7 +166,7 @@ fn carry_on_inside(
 /// what it cost, or says what went wrong.
 pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeReport, String> {
     let solid = physics().capabilities().triangle_meshes;
-    let (mut session, offered) = at_the_door(physics(), None, 1.0)?;
+    let (mut session, offered) = at_the_door(physics(), Coast::with_town()?, None, 1.0)?;
     expect(offered.prompt == "Press E to look this house over", || {
         format!("the house is not offered: {offered:?}")
     })?;
@@ -242,7 +242,7 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
     frames += carry_on_inside(physics(), inside, floor_over_ground_m)?;
 
     // Another day.
-    let (mut session, offered) = at_the_door(physics(), Some(save), 1.0)?;
+    let (mut session, offered) = at_the_door(physics(), Coast::with_town()?, Some(save), 1.0)?;
     expect(
         offered.prompt == "Press E to rest, store things or sell the house",
         || format!("the house is no longer the player's: {offered:?}"),
@@ -314,7 +314,7 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
     frames += session.frames;
     drop(session);
 
-    let (session, _) = at_the_door(physics(), None, 0.0)?;
+    let (session, _) = at_the_door(physics(), Coast::with_town()?, None, 0.0)?;
     frames += session.frames;
     Ok(HomeReport {
         paid_cents,

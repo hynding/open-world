@@ -8,10 +8,10 @@
 use super::shelves::{NEXT_PAGE, OTHER_USE, PER_PAGE, page_after, page_of};
 use super::{Panel, REACH_HEIGHT_M, apart};
 use crate::ServerContext;
-use crate::play::ground::Open;
+use crate::play::ground::{Open, Opened};
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
-use ow_built::{DOOR_STEP_M, GeoPoint, room_places};
+use ow_built::{DOOR_STEP_M, GeoPoint, door_treads, home_deep_m, home_places};
 use ow_destruction::{Condition, MOST_DOOR_STEPS, ObjectKey, ObjectKind};
 use ow_economy::PropertyRules;
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -24,10 +24,19 @@ use std::f64::consts::PI;
 
 /// How often tiles that have come are looked through for doors, in ticks.
 const LOOK_EVERY_TICKS: u64 = 20;
-/// How far before a front door the ground its steps lead to is measured, and
-/// how far below the door that ground may be when the door is shut, in metres.
+/// How far before a front door the ground that must not be over its floor is
+/// measured, in metres.
 const BEFORE_DOOR_M: f64 = 1.5;
-const FALL_BEFORE_DOOR_M: f64 = 0.7;
+/// How far over the ground the lowest step before a front door may end, in
+/// metres: people step up that far.
+const STEP_UP_M: f64 = 0.15;
+/// About half the width of those steps, and how far from them people stand, in
+/// metres.
+const STEPS_HALF_WIDE_M: f64 = 0.8;
+const STANDS_CLEAR_M: f64 = 0.5;
+/// How many metres less deep the rooms of a house may be than most where the
+/// ground rises behind it: less than that is no room.
+const LESS_DEEP_AT_MOST_M: u32 = 5;
 /// A front door is not shut while somebody is within this of it, in metres:
 /// they may be inside.
 const SHUT_BEYOND_M: f64 = 35.0;
@@ -57,8 +66,9 @@ pub(in crate::play::server) struct House {
 /// How people walk into a house.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WayIn {
-    /// Up this many steps more than its shut door has.
-    Up(u32),
+    /// Up this many steps more than its shut door has, into rooms this many metres less deep
+    /// than most.
+    Up(u32, u32),
     /// Not at all: it stands on too steep ground.
     None,
 }
@@ -116,6 +126,13 @@ impl Houses {
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
             .map(|(house, _)| *house)
     }
+}
+
+/// The place so far before the wall of a house's front door, in metres, as high as its floor.
+fn before_door(house: &House, out_m: f64) -> Geodetic {
+    let (east, north) = house.outward_rad.sin_cos();
+    let frame = LocalFrame::at(house.door);
+    super::offset(&frame, east * out_m, north * out_m, house.door.height_m)
 }
 
 fn door_of_home(home: &KeptHome) -> Geodetic {
@@ -180,8 +197,9 @@ impl PlayServer {
     }
 
     /// How many steps the front door of a house must be higher for its floor
-    /// to lie over the ground, or that nobody could walk in. `None` while some
-    /// of that ground has not come.
+    /// to lie over the ground, or that nobody could walk in. Where the ground
+    /// rises behind the house its rooms are less deep. `None` while some of
+    /// that ground has not come.
     fn steps_to(&self, tile: TileId, house: &House) -> Option<WayIn> {
         let building = self
             .ground
@@ -193,31 +211,81 @@ impl PlayServer {
             house.door.longitude_rad.to_degrees(),
             house.door.latitude_rad.to_degrees(),
         );
-        let mut highest_m = f64::NEG_INFINITY;
-        for place in room_places(building, door, house.outward_rad + PI) {
-            let (latitude, longitude) = (
-                place.latitude_deg.to_radians(),
-                place.longitude_deg.to_radians(),
-            );
-            highest_m = highest_m.max(self.ground.height_m(latitude, longitude)?);
-        }
-        let (out_east, out_north) = house.outward_rad.sin_cos();
-        let before = super::offset(
-            &LocalFrame::at(house.door),
-            out_east * BEFORE_DOOR_M,
-            out_north * BEFORE_DOOR_M,
-            house.door.height_m,
-        );
-        let before_m = self
+        let before = before_door(house, BEFORE_DOOR_M);
+        let by_door_m = self
             .ground
             .height_m(before.latitude_rad, before.longitude_rad)?;
-        highest_m = highest_m.max(before_m);
         let floor_m = house.door.height_m;
-        let steps = ((highest_m - floor_m) / DOOR_STEP_M).ceil().max(0.0) as u32;
-        let fits = steps <= MOST_DOOR_STEPS
-            && f64::from(steps) * DOOR_STEP_M <= house.rises_m
-            && floor_m - before_m <= FALL_BEFORE_DOOR_M;
-        Some(if fits { WayIn::Up(steps) } else { WayIn::None })
+        for less_deep_m in 0..=LESS_DEEP_AT_MOST_M {
+            let mut highest_m = by_door_m;
+            let mut deep = Condition::AS_BUILT;
+            deep.open_door(0, less_deep_m);
+            let deep_m = home_deep_m(deep.lost_walls);
+            for place in home_places(building, door, house.outward_rad + PI, deep_m) {
+                let (latitude, longitude) = (
+                    place.latitude_deg.to_radians(),
+                    place.longitude_deg.to_radians(),
+                );
+                highest_m = highest_m.max(self.ground.height_m(latitude, longitude)?);
+            }
+            let steps = ((highest_m - floor_m) / DOOR_STEP_M).ceil().max(0.0) as u32;
+            let rises_m = f64::from(steps) * DOOR_STEP_M;
+            if steps > MOST_DOOR_STEPS || rises_m > house.rises_m {
+                continue;
+            }
+            // Its steps have to come down to the ground.
+            if self.foot_of_steps(house, steps)?.is_some() {
+                return Some(WayIn::Up(steps, less_deep_m));
+            }
+        }
+        Some(WayIn::None)
+    }
+
+    /// How far before the wall the steps to a front door so many steps up end on the ground, in
+    /// metres, with 0 at the wall: `Some(None)` where they hang over it. `None` while some of
+    /// that ground has not come.
+    fn foot_of_steps(&self, house: &House, steps: u32) -> Option<Option<f64>> {
+        let floor_m = house.door.height_m + f64::from(steps) * DOOR_STEP_M;
+        for (out_m, down_m) in door_treads(steps) {
+            let at = before_door(house, out_m);
+            let ground_m = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
+            if floor_m - down_m <= ground_m + STEP_UP_M {
+                return Some(Some(out_m));
+            }
+        }
+        Some(None)
+    }
+
+    /// Has whoever stands where the steps to a front door are about to be stand before them.
+    fn clear_steps(&mut self, house: &House, steps: u32) {
+        let Some(Some(foot_m)) = self.foot_of_steps(house, steps) else {
+            return;
+        };
+        let floor_m = house.door.height_m + f64::from(steps) * DOOR_STEP_M;
+        let frame = LocalFrame::at(house.door);
+        let (out_east, out_north) = house.outward_rad.sin_cos();
+        let ground = &self.ground;
+        for player in self.players.values_mut() {
+            if player.driving.is_some() || player.riding.is_some() || player.air.is_some() {
+                continue;
+            }
+            let at = frame.to_local(player.place.to_ecef());
+            let out_m = at.x * out_east - at.z * out_north;
+            let aside_m = at.x * out_north + at.z * out_east;
+            let is_by_them = (0.0..foot_m + STANDS_CLEAR_M).contains(&out_m)
+                && aside_m.abs() < STEPS_HALF_WIDE_M + STANDS_CLEAR_M;
+            // The step over them, or the one at the foot for whoever is just before it.
+            let step_m = door_treads(steps)
+                .find(|(end_m, _)| *end_m + STANDS_CLEAR_M > out_m)
+                .map_or(0.0, |(_, down_m)| floor_m - down_m + DOOR_STEP_M);
+            if !is_by_them || step_m <= player.place.height_m + STEP_UP_M {
+                continue;
+            }
+            let to = before_door(house, foot_m + STANDS_CLEAR_M);
+            if let Some(height_m) = ground.height_m(to.latitude_rad, to.longitude_rad) {
+                player.place = Geodetic { height_m, ..to };
+            }
+        }
     }
 
     /// Opens the front doors of the houses that players own, and shuts those
@@ -236,7 +304,7 @@ impl PlayServer {
             for house in houses {
                 let key = ObjectKey::new(ObjectKind::Building, house.building);
                 let mut condition = self.damage.book.condition(*tile, key);
-                let stands = condition.door_steps();
+                let stands = condition.door_steps().zip(condition.less_deep_m());
                 let is_owned = owned
                     .iter()
                     .any(|door| apart(*door, house.door).0 < SAME_DOOR_M);
@@ -254,22 +322,26 @@ impl PlayServer {
                         .any(|player| apart(player.place, house.door).0 < SHUT_BEYOND_M);
                 let wanted = match house.way_in {
                     _ if !stays => None,
-                    Some(WayIn::Up(steps)) => Some(steps),
+                    Some(WayIn::Up(steps, less_deep_m)) => Some((steps, less_deep_m)),
                     Some(WayIn::None) => None,
                     None => stands,
                 };
-                if let Some(steps) = wanted {
+                if let Some((steps, less_deep_m)) = wanted {
                     let mut door = Condition::AS_BUILT;
-                    door.open_door(steps);
+                    door.open_door(steps, less_deep_m);
                     let open = open.entry(*tile).or_default();
-                    open.push((house.building, door.lost_walls));
+                    open.push(Opened {
+                        building: house.building,
+                        record: door.lost_walls,
+                        panes: Vec::new(),
+                    });
                 }
                 if wanted == stands {
                     continue;
                 }
                 condition.shut_door();
-                if let Some(steps) = wanted {
-                    condition.open_door(steps);
+                if let Some((steps, less_deep_m)) = wanted {
+                    condition.open_door(steps, less_deep_m);
                     context.ports.telemetry.log(
                         Severity::Info,
                         "play",
@@ -277,6 +349,9 @@ impl PlayServer {
                     );
                 }
                 self.damage.book.set(*tile, key, condition);
+                if let Some((steps, _)) = wanted.filter(|_| stands.is_none()) {
+                    self.clear_steps(house, steps);
+                }
             }
         }
         self.houses.found = found;
@@ -292,6 +367,18 @@ impl PlayServer {
             .flat_map(|player| &player.homes)
             .chain(self.parked.values().flat_map(|parked| &parked.homes))
             .any(|home| door_of_home(home).to_ecef().distance(at) <= within_m)
+    }
+
+    /// Whether a player is where the rooms of a player's house may be.
+    pub(in crate::play::server) fn is_in_a_home(&self, peer: PeerId) -> bool {
+        let Some(at) = self.players.get(&peer).map(|player| player.place) else {
+            return false;
+        };
+        self.players
+            .values()
+            .flat_map(|player| &player.homes)
+            .chain(self.parked.values().flat_map(|parked| &parked.homes))
+            .any(|home| apart(door_of_home(home), at).0 <= AT_HOME_WITHIN_M)
     }
 
     /// Whether the session is carried on from a save made at home.

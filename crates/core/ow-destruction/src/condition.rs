@@ -15,21 +15,33 @@ use DAMAGE_MAGIC as MAGIC;
 /// one after its thirty-two sections of wall.
 pub const FRONT_DOOR: u32 = 32;
 /// The most steps up to a front door that a building's record can name.
-pub const MOST_DOOR_STEPS: u32 = 7;
+pub const MOST_DOOR_STEPS: u32 = 15;
+/// How many of those steps the three bits after its front door count: a bit of its own at the end
+/// of the record says that there are eight more.
+const STEPS_IN_THREE: u32 = 7;
 /// The first of two sections of a building's record that say the windows of
 /// its shop are broken: after the steps up to its front door.
-pub const SHOP_GLASS: u32 = FRONT_DOOR + 1 + MOST_DOOR_STEPS.count_ones();
+pub const SHOP_GLASS: u32 = FRONT_DOOR + 1 + STEPS_IN_THREE.count_ones();
 /// The section of a street light's record that says its lamp is broken.
 pub const LAMP_GLASS: u32 = 0;
 /// The most sections a thing's record can name as lost.
 const MOST_WALLS: u32 = FRONT_DOOR + 1;
-/// How many bits a building's record has: its sections of wall, its front
-/// door, the steps up to that, and two shop windows.
-const RECORD_BITS: u32 = SHOP_GLASS + 2;
+/// The first of the bits of a building's record that say how many metres less deep than others the
+/// rooms behind its open front door are: after the windows of its shop.
+const LESS_DEEP: u32 = SHOP_GLASS + 2;
+/// The most metres less deep that a building's record can name.
+pub const MOST_LESS_DEEP: u32 = 7;
+/// The bit of a building's record that says there are eight more steps up to its front door.
+const EIGHT_MORE_STEPS: u32 = LESS_DEEP + MOST_LESS_DEEP.count_ones();
+/// How many bits a building's record has with all of that.
+const RECORD_BITS: u32 = EIGHT_MORE_STEPS + 1;
+/// How many bits of the number of a window say which of its building's windows it is. The rest
+/// say which building.
+const WINDOW_BITS: u32 = 13;
 /// A thing with less strength left than this is destroyed, 0 to 1.
 const DESTROYED_BELOW: f32 = 0.01;
 /// The least bytes one thing's record takes.
-const LEAST_OBJECT_BYTES: usize = 5;
+const LEAST_OBJECT_BYTES: usize = 2;
 /// The least bytes one tile's record takes.
 const LEAST_TILE_BYTES: usize = 4;
 
@@ -42,6 +54,9 @@ pub enum ObjectKind {
     Tree,
     /// A street light, sign, bench or other small fixed thing.
     Prop,
+    /// A window of a building other than those of its shop. It is whole or
+    /// it is broken, so its record says nothing more.
+    Window,
 }
 
 impl ObjectKind {
@@ -51,6 +66,7 @@ impl ObjectKind {
             ObjectKind::Building => 0,
             ObjectKind::Tree => 1,
             ObjectKind::Prop => 2,
+            ObjectKind::Window => 3,
         }
     }
 
@@ -60,6 +76,7 @@ impl ObjectKind {
             0 => Some(ObjectKind::Building),
             1 => Some(ObjectKind::Tree),
             2 => Some(ObjectKind::Prop),
+            3 => Some(ObjectKind::Window),
             _ => None,
         }
     }
@@ -70,6 +87,7 @@ impl ObjectKind {
             ObjectKind::Building => "building",
             ObjectKind::Tree => "tree",
             ObjectKind::Prop => "street fitting",
+            ObjectKind::Window => "window",
         }
     }
 }
@@ -89,6 +107,21 @@ impl ObjectKey {
     pub fn new(kind: ObjectKind, index: u32) -> Self {
         Self { kind, index }
     }
+
+    /// The key of a window of a building, by the building's place in the
+    /// tile's list and the window's number among the building's. `None` for
+    /// numbers too large to be told.
+    pub fn window(building: u32, number: u32) -> Option<Self> {
+        let fits = number >> WINDOW_BITS == 0 && building >> (u32::BITS - WINDOW_BITS) == 0;
+        fits.then(|| Self::new(ObjectKind::Window, building << WINDOW_BITS | number))
+    }
+
+    /// The building's place in the tile's list and the window's number among
+    /// the building's, if this is a window.
+    pub fn as_window(self) -> Option<(u32, u32)> {
+        let number = self.index & ((1 << WINDOW_BITS) - 1);
+        (self.kind == ObjectKind::Window).then_some((self.index >> WINDOW_BITS, number))
+    }
 }
 
 /// The state a thing is in.
@@ -103,14 +136,15 @@ pub struct Condition {
     /// The wall sections that have been knocked out, one bit each,
     /// counted round the outline from its first corner; then
     /// [`FRONT_DOOR`], and in the three bits after it how many steps lead up
-    /// to that; last two from [`SHOP_GLASS`]. A street light has only
+    /// to that; two from [`SHOP_GLASS`]; and last three that say how many
+    /// metres less deep the rooms behind the front door are. A street light has only
     /// [`LAMP_GLASS`].
     pub lost_walls: u64,
 }
 
 /// Whether a thing's record has a section of this number.
 fn is_section(section: u32) -> bool {
-    section < MOST_WALLS || (SHOP_GLASS..RECORD_BITS).contains(&section)
+    section < MOST_WALLS || (SHOP_GLASS..LESS_DEEP).contains(&section)
 }
 
 impl Default for Condition {
@@ -126,6 +160,12 @@ impl Condition {
         burnt: 0.0,
         burning: false,
         lost_walls: 0,
+    };
+
+    /// A thing that is in pieces.
+    pub const IN_PIECES: Self = Self {
+        integrity: 0.0,
+        ..Self::AS_BUILT
     };
 
     /// True when nothing has happened to the thing.
@@ -185,24 +225,40 @@ impl Condition {
     }
 
     /// Has the front door of a building stand open, with this many steps up
-    /// to it from where it was, at most [`MOST_DOOR_STEPS`].
-    pub fn open_door(&mut self, steps: u32) {
+    /// to it from where it was, at most [`MOST_DOOR_STEPS`], and the rooms
+    /// behind it this many metres less deep than others, at most
+    /// [`MOST_LESS_DEEP`].
+    pub fn open_door(&mut self, steps: u32, less_deep_m: u32) {
         self.shut_door();
+        self.lost_walls |= u64::from(less_deep_m.min(MOST_LESS_DEEP)) << LESS_DEEP;
         self.lose_wall(FRONT_DOOR);
-        self.lost_walls |= u64::from(steps.min(MOST_DOOR_STEPS)) << MOST_WALLS;
+        let steps = steps.min(MOST_DOOR_STEPS);
+        self.lost_walls |= u64::from(steps & STEPS_IN_THREE) << MOST_WALLS;
+        self.lost_walls |= u64::from(steps > STEPS_IN_THREE) << EIGHT_MORE_STEPS;
     }
 
     /// Undoes [`Condition::open_door`].
     pub fn shut_door(&mut self) {
-        let door = 1 | u64::from(MOST_DOOR_STEPS) << 1;
-        self.lost_walls &= !(door << FRONT_DOOR);
+        let door = 1 | u64::from(STEPS_IN_THREE) << 1;
+        let depth = u64::from(MOST_LESS_DEEP) << LESS_DEEP;
+        self.lost_walls &= !(door << FRONT_DOOR | depth | 1 << EIGHT_MORE_STEPS);
+    }
+
+    /// How many metres less deep than others the rooms behind the front door
+    /// of a building are, if that stands open.
+    pub fn less_deep_m(&self) -> Option<u32> {
+        self.wall_is_lost(FRONT_DOOR)
+            .then_some((self.lost_walls >> LESS_DEEP) as u32 & MOST_LESS_DEEP)
     }
 
     /// How many steps lead up to the front door of a building, if that
     /// stands open.
     pub fn door_steps(&self) -> Option<u32> {
-        self.wall_is_lost(FRONT_DOOR)
-            .then_some((self.lost_walls >> MOST_WALLS) as u32 & MOST_DOOR_STEPS)
+        self.wall_is_lost(FRONT_DOOR).then(|| {
+            let few = (self.lost_walls >> MOST_WALLS) as u32 & STEPS_IN_THREE;
+            let more = (self.lost_walls >> EIGHT_MORE_STEPS) as u32 & 1;
+            few + more * (STEPS_IN_THREE + 1)
+        })
     }
 
     /// True when wall section `section` has been knocked out.
@@ -286,10 +342,12 @@ impl TileDamage {
     }
 
     /// Records the state of one thing. A thing that is as built again is
-    /// dropped from the record.
+    /// dropped from the record. Of a window only that it is broken is kept.
     pub fn set(&mut self, key: ObjectKey, condition: Condition) {
         if condition.is_as_built() {
             self.things.remove(&key);
+        } else if key.kind == ObjectKind::Window {
+            self.things.insert(key, Condition::IN_PIECES);
         } else {
             self.things.insert(key, condition);
         }
@@ -325,7 +383,9 @@ impl TileDamage {
         for (key, condition) in &self.things {
             to.u8(key.kind.number());
             to.varint(u64::from(key.index));
-            condition.write(to);
+            if key.kind != ObjectKind::Window {
+                condition.write(to);
+            }
         }
     }
 
@@ -337,7 +397,10 @@ impl TileDamage {
             let kind = ObjectKind::from_number(tag).ok_or(WireError::UnknownTag(tag))?;
             let index = u32::try_from(from.varint()?)
                 .map_err(|_| DamageError::BadValue("a place in a tile's list past its end"))?;
-            let condition = Condition::read(from)?;
+            let condition = match kind {
+                ObjectKind::Window => Condition::IN_PIECES,
+                _ => Condition::read(from)?,
+            };
             if !condition.is_as_built() {
                 things.insert(ObjectKey { kind, index }, condition);
             }
@@ -407,6 +470,13 @@ impl DamageBook {
     /// How many things are not as built, over every tile.
     pub fn len(&self) -> usize {
         self.tiles.values().map(TileDamage::len).sum()
+    }
+
+    /// How many windows of houses and offices are broken, over every tile.
+    pub fn windows(&self) -> usize {
+        let keys = self.tiles.values().flat_map(TileDamage::iter);
+        keys.filter(|(key, _)| key.kind == ObjectKind::Window)
+            .count()
     }
 
     /// Every tile with damage, in tile order.
@@ -548,17 +618,22 @@ mod tests {
         state.lose_wall(4);
         state.lose_wall(SHOP_GLASS + 1);
         assert_eq!(state.door_steps(), None);
-        state.open_door(5);
+        state.open_door(5, 6);
         assert_eq!(state.door_steps(), Some(5));
-        state.open_door(2);
+        assert_eq!(state.less_deep_m(), Some(6));
+        state.open_door(2, 3);
         assert_eq!(state.door_steps(), Some(2));
+        assert_eq!(state.less_deep_m(), Some(3));
         let mut written = ByteWriter::new();
         state.write(&mut written);
         let bytes = written.into_bytes();
         let read = Condition::read(&mut ByteReader::new(&bytes));
         assert_eq!(read, Ok(state));
-        state.open_door(9);
+        state.open_door(11, 1);
+        assert_eq!(state.door_steps(), Some(11));
+        state.open_door(99, 9);
         assert_eq!(state.door_steps(), Some(MOST_DOOR_STEPS));
+        assert_eq!(state.less_deep_m(), Some(MOST_LESS_DEEP));
         state.shut_door();
         assert!(state.door_steps().is_none() && state.wall_is_lost(4));
         assert!(!state.wall_is_lost(SHOP_GLASS) && state.wall_is_lost(SHOP_GLASS + 1));
@@ -615,6 +690,27 @@ mod tests {
         );
         other.set(tile(9), tree(0), felled);
         assert_eq!(other.encode(), bytes);
+    }
+
+    #[test]
+    fn a_broken_window_takes_a_few_bytes_and_reads_back() {
+        let key = ObjectKey::window(1_200, 77).expect("a window");
+        assert_eq!(key.as_window(), Some((1_200, 77)));
+        assert_eq!(tree(5).as_window(), None);
+        assert_eq!(ObjectKey::window(1, 1 << WINDOW_BITS), None);
+        assert_eq!(ObjectKey::window(u32::MAX, 0), None);
+        let mut book = DamageBook::new();
+        let mut hurt = Condition::AS_BUILT;
+        hurt.hit(0.5);
+        book.set(tile(1), key, hurt);
+        assert!(book.condition(tile(1), key).is_destroyed());
+        let one = book.encode().len();
+        let next = ObjectKey::window(1_200, 78).expect("a window");
+        book.set(tile(1), next, Condition::IN_PIECES);
+        assert_eq!(book.windows(), 2);
+        let bytes = book.encode();
+        assert!(bytes.len() - one <= 5, "{} bytes", bytes.len() - one);
+        assert_eq!(DamageBook::decode(&bytes), Ok(book));
     }
 
     #[test]
