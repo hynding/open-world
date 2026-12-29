@@ -125,6 +125,7 @@ fn is_polished(kind: StandIn) -> bool {
             | StandIn::GarbageTruck
             | StandIn::GarbageTruckReaching
             | StandIn::GarbageTruckTipping
+            | StandIn::Sweeper
             | StandIn::IceCreamTruck
             | StandIn::IceCreamTruckSelling
             | StandIn::FoodTruck

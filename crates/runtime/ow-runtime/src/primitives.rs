@@ -959,6 +959,7 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::OpenHood => push_open_hood(&mut mesh, size, floor, color),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
+        StandIn::Sweeper => crate::sweeper_mesh::push_sweeper(&mut mesh, size, floor, color),
         StandIn::GarbageTruck => push_garbage_truck(&mut mesh, size, floor, color, Arm::In),
         StandIn::GarbageTruckReaching => {
             push_garbage_truck(&mut mesh, size, floor, color, Arm::Out);
@@ -1435,6 +1436,7 @@ mod figure_tests {
                 0.52,
                 1.0,
             ),
+            (StandIn::Sweeper, crate::sweeper_mesh::SWEEPER_M, 0.52, 1.0),
             (
                 StandIn::IceCreamTruck,
                 crate::ice_cream_truck_mesh::ICE_CREAM_TRUCK_M,

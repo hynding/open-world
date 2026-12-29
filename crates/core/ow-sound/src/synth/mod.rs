@@ -100,6 +100,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Organ => fair::organ(),
         Chimes => fair::chimes(),
         Hydraulics => machines::hydraulics(),
+        Sweeping => machines::sweeping(),
         WingClaps => life::wing_claps(),
 
         Tick => fair::tick(),

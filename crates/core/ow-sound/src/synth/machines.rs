@@ -253,6 +253,26 @@ pub(super) fn hydraulics() -> Tape {
     pump.with(&hiss, 0.35).with(&groan, 1.2)
 }
 
+pub(super) fn sweeping() -> Tape {
+    // The fan howls and draws the air in with a rush, and the bristles rasp round and round
+    // on the road.
+    let seconds = 3.0;
+    let fan = Tape::of(seconds, |t| {
+        [(330.0, 1.0), (660.0, 0.5), (990.0, 0.22)]
+            .iter()
+            .map(|(hz, loud)| (TAU * hz * t).sin() * loud)
+            .sum::<f32>()
+    });
+    let rush = Tape::noise(seconds + 0.3, 166)
+        .band(900.0, 0.6)
+        .seamless(0.3);
+    let bristles = Tape::noise(seconds + 0.3, 167)
+        .band(3_200.0, 0.8)
+        .seamless(0.3)
+        .shaped(|t| 0.6 + 0.4 * (TAU * 2.0 * t).sin());
+    rush.with(&bristles, 0.7).with(&fan, 0.12)
+}
+
 pub(super) fn airliner() -> Tape {
     // From far below the air behind the engines is heard, which rumbles and tears, and
     // hardly the engines themselves. It comes and goes with the air between.

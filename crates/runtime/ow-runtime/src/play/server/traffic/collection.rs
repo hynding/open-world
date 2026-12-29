@@ -135,18 +135,23 @@ impl TrafficCar {
 }
 
 impl Traffic {
-    /// Notes which tiles have their bins emptied at a moment, whose `local_hours` count the
+    /// Notes which tiles have their bins emptied and which are swept at a moment, whose `local_hours` count the
     /// hours of local time from 1 January 1970.
     pub(super) fn begin_rounds(&mut self, local_hours: f64) {
         let rounds = self.collection.trucks_out(local_hours);
+        self.collecting = self.tiles_on(rounds);
+        self.sweeping = self.tiles_on(self.collection.sweepers_out(local_hours));
+    }
+
+    /// The tiles there are that are on one of some rounds, one bit for each.
+    fn tiles_on(&self, rounds: u8) -> BTreeSet<TileId> {
+        if rounds == 0 {
+            return BTreeSet::new();
+        }
         let tiles = self.lanes.keys().copied();
-        self.collecting = if rounds == 0 {
-            BTreeSet::new()
-        } else {
-            tiles
-                .filter(|tile| rounds & (1 << round_of_tile(*tile)) != 0)
-                .collect()
-        };
+        tiles
+            .filter(|tile| rounds & (1 << round_of_tile(*tile)) != 0)
+            .collect()
     }
 
     /// How a garbage truck's bins are emptied.
@@ -154,9 +159,14 @@ impl Traffic {
         &self.collection
     }
 
-    /// The garbage and the ice cream trucks that are out, by their numbers, and where each is.
+    /// The garbage and the ice cream trucks and the sweepers that are out, by their numbers, and where each is.
     pub(super) fn trucks(&self) -> Vec<(u64, Ride, Geodetic)> {
-        let is_one = |ride| matches!(ride, Ride::GarbageTruck | Ride::IceCreamTruck);
+        let is_one = |ride| {
+            matches!(
+                ride,
+                Ride::GarbageTruck | Ride::IceCreamTruck | Ride::Sweeper
+            )
+        };
         let trucks = self.cars.iter().filter(|car| is_one(car.ride));
         trucks.map(|car| (car.id, car.ride, car.place)).collect()
     }

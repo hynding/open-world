@@ -17,6 +17,7 @@ use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::{Fall, Falling, Ragdoll};
 use crate::play::server::town::Limp;
 use crate::seats::{aboard, seat};
+use crate::sweeper_mesh::SWEEPER_M;
 use ow_agents::{Composure, ConflictRules};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
@@ -74,6 +75,8 @@ pub(super) enum Ride {
     Car,
     Bus,
     GarbageTruck,
+    /// A street sweeper.
+    Sweeper,
     IceCreamTruck,
     Motorcycle,
     Bicycle,
@@ -134,7 +137,7 @@ impl Ride {
         match self {
             Self::Car | Self::PoliceCar => 1.0,
             Self::Bus | Self::FireEngine | Self::GarbageTruck => super::BUS_WEIGHS,
-            Self::IceCreamTruck => super::emergency::AMBULANCE_WEIGHS,
+            Self::IceCreamTruck | Self::Sweeper => super::emergency::AMBULANCE_WEIGHS,
             Self::Motorcycle => MOTORCYCLE_WEIGHS,
             Self::Bicycle => BICYCLE_WEIGHS,
             Self::Ambulance => super::emergency::AMBULANCE_WEIGHS,
@@ -147,6 +150,7 @@ impl Ride {
             Self::Car => "a car",
             Self::Bus => "a bus",
             Self::GarbageTruck => "a garbage truck",
+            Self::Sweeper => "a street sweeper",
             Self::IceCreamTruck => "an ice cream truck",
             Self::Motorcycle => "a motorcycle",
             Self::Bicycle => "a bicycle",
@@ -161,6 +165,7 @@ impl Ride {
         match self {
             Self::Bus => super::BUS_PAINT,
             Self::GarbageTruck => super::collection::TRUCK_PAINT,
+            Self::Sweeper => super::sweeping::SWEEPER_PAINT,
             Self::IceCreamTruck => super::ice_cream::TRUCK_PAINT,
             Self::Ambulance => super::emergency::AMBULANCE_PAINT,
             Self::PoliceCar => super::emergency::POLICE_PAINT,
@@ -182,6 +187,8 @@ impl Ride {
     pub(super) fn keeps_m(self, lane: &Lane) -> f64 {
         if self == Self::GarbageTruck {
             super::collection::keeps_m(lane, GARBAGE_TRUCK_M.x)
+        } else if self == Self::Sweeper {
+            super::collection::keeps_m(lane, SWEEPER_M.x)
         } else if self == Self::IceCreamTruck {
             // By the kerb, where whoever buys need not stand in the road.
             super::collection::keeps_m(lane, ICE_CREAM_TRUCK_M.x)

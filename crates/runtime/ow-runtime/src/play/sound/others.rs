@@ -451,6 +451,7 @@ fn vehicle(
         | StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching
         | StandIn::GarbageTruckTipping
+        | StandIn::Sweeper
             if runs || works =>
         {
             let recipe = Recipe::Diesel;
@@ -462,6 +463,9 @@ fn vehicle(
             );
             if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
                 hold("tyres", tyres.louder(3.0));
+            }
+            if kind == StandIn::Sweeper {
+                hold("brushes", Sounding::here(Recipe::Sweeping));
             }
             if works {
                 hold("arm", Sounding::here(Recipe::Hydraulics));

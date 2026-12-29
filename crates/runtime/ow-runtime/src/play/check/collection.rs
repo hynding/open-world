@@ -2,7 +2,8 @@
 //!
 //! On the day a street has its bins emptied they are said to be out, and a truck comes along
 //! it, stands before each house with its arm at the bin there, tips the bin and goes on.
-//! Drivers behind it go round it. On another day it does not come.
+//! Drivers behind it go round it. On another day it does not come, and on the day the street is
+//! swept a sweeper does.
 
 use super::strike::resource;
 use super::{Coast, STREET_NORTH_M, STREET_REACH_M, STREET_WIDTH_M, Session, expect};
@@ -24,6 +25,13 @@ const BINS_OUT_M: f64 = STREET_WIDTH_M as f64 * 0.5 + 1.65;
 const GAPS_M: (f64, f64) = (14.55, 6.5);
 /// How far off the bin the arm may be, across the street and along it, in metres.
 const OFF_M: (f64, f64) = (0.35, 1.1);
+/// How long a sweeper may take to come, in seconds.
+const SWEEPER_WITHIN_S: f64 = 90.0;
+/// How long a sweeper is watched, in seconds, how far it has to go in that time, in metres,
+/// and the fastest it may be, in metres per second.
+const SWEEPS_FOR_S: f64 = 20.0;
+const SWEPT_FROM_M: f64 = 20.0;
+const SWEEPER_MOST_M_S: f64 = 4.0;
 
 /// What the check of a garbage truck measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,6 +43,8 @@ pub struct CollectionReport {
     pub off_m: (f64, f64),
     /// How many times a driver went round something that stood in the street.
     pub rounded: u32,
+    /// How far a street sweeper went on a day the street was swept, in metres.
+    pub swept_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -66,7 +76,7 @@ fn tipped_from(session: &Session, start: ow_geo::Geodetic) -> Option<(f64, f64)>
 pub fn check_collection(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<CollectionReport, String> {
-    let begin = |days: f64| {
+    let begin = |days: f64, swept_days: f64| {
         let mut coast = Coast::new()?;
         coast.homes = true;
         let start = coast.place(0.0, 0.0);
@@ -77,6 +87,7 @@ pub fn check_collection(
                 ("traffic.bicycle_share", 0.0),
                 ("breakdown.every_s", 0.0),
                 ("collection.days_a_week", days),
+                ("collection.swept_days_a_week", swept_days),
                 ("time.fixed_hour", 10.0),
             ] {
                 let _ = config.rules.set(rule, value);
@@ -88,7 +99,7 @@ pub fn check_collection(
         session.run("the roads filling", 2.0)?;
         Ok::<_, String>((session, start))
     };
-    let (mut session, start) = begin(7.0)?;
+    let (mut session, start) = begin(7.0, 0.0)?;
     let rounds = session.status().bins_out;
     expect(rounds == 0b11111, || format!("not all are out: {rounds:b}"))?;
     let mut off_m = (0.0_f64, 0.0_f64);
@@ -116,14 +127,31 @@ pub fn check_collection(
     let watch = resource::<TrafficWatch>(&session);
     let mut frames = session.frames;
 
-    let (session, _) = begin(0.0)?;
+    let (session, _) = begin(0.0, 0.0)?;
     let other = resource::<TrafficWatch>(&session);
     frames += session.frames;
     expect(
-        other.garbage_trucks == 0 && session.status().bins_out == 0,
+        other.garbage_trucks + other.sweepers == 0 && session.status().bins_out == 0,
         || format!("it came on another day: {other:?}"),
     )?;
+
+    let (mut session, _) = begin(0.0, 7.0)?;
+    let mut waited_s = 0.0;
+    while resource::<TrafficWatch>(&session).swept_m == 0.0 {
+        expect(waited_s < SWEEPER_WITHIN_S, || "no sweeper came".to_owned())?;
+        session.run("waiting for a sweeper", 0.5)?;
+        waited_s += 0.5;
+    }
+    session.run("a sweeper on its round", SWEEPS_FOR_S)?;
+    let sweeps = resource::<TrafficWatch>(&session);
+    let swept_m = sweeps.swept_m;
+    let most_m = (SWEEPS_FOR_S + 0.5) * SWEEPER_MOST_M_S;
+    expect((SWEPT_FROM_M..most_m).contains(&swept_m), || {
+        format!("it swept {swept_m:.1} m: {sweeps:?}")
+    })?;
+    frames += session.frames;
     Ok(CollectionReport {
+        swept_m,
         houses: watch.houses_emptied,
         off_m,
         rounded: watch.rounded,

@@ -29,6 +29,7 @@ fn solid_of(kind: StandIn, size: Vec3, ground_drop: f32) -> Option<(Vec3, Vec3)>
         | StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching
         | StandIn::GarbageTruckTipping
+        | StandIn::Sweeper
         | StandIn::IceCreamTruck
         | StandIn::IceCreamTruckSelling
         | StandIn::FoodTruck

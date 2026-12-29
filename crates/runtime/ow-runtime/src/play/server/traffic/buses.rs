@@ -182,7 +182,7 @@ impl TrafficCar {
 
 /// Leaves a bus only the roads it keeps to, if any are among those that lead
 /// on: those with stops first, else main roads for a bus and
-/// streets for a garbage or an ice cream truck, and of those straight on before a turn.
+/// streets for a garbage or an ice cream truck or a sweeper, and of those straight on before a turn.
 pub(super) fn keep_to_route<'a>(
     ride: Ride,
     onward: &mut Vec<(TileId, Vec<usize>, Way)>,
@@ -191,12 +191,18 @@ pub(super) fn keep_to_route<'a>(
     let worth = |(tile, numbers, way): &(TileId, Vec<usize>, Way)| {
         let last = numbers.last().and_then(|number| lane(*tile, *number));
         let road = last.map_or(0, |lane| match lane.class {
-            _ if matches!(ride, Ride::GarbageTruck | Ride::IceCreamTruck) => match lane.class {
-                _ if !lane.bins_m.is_empty() => 3,
-                RoadClass::Street => 2,
-                RoadClass::Minor => 1,
-                RoadClass::Major | RoadClass::Motorway => 0,
-            },
+            _ if matches!(
+                ride,
+                Ride::GarbageTruck | Ride::IceCreamTruck | Ride::Sweeper
+            ) =>
+            {
+                match lane.class {
+                    _ if !lane.bins_m.is_empty() => 3,
+                    RoadClass::Street => 2,
+                    RoadClass::Minor => 1,
+                    RoadClass::Major | RoadClass::Motorway => 0,
+                }
+            }
             _ if !lane.bus_stops.is_empty() => 3,
             RoadClass::Major => 2,
             RoadClass::Minor => 1,

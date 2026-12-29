@@ -180,6 +180,8 @@ pub enum Recipe {
     Chimes,
     /// The pump and the arm of a garbage truck at work.
     Hydraulics,
+    /// The fan and the brushes of a street sweeper at work.
+    Sweeping,
     /// A flock of pigeons that claps up from the ground.
     WingClaps,
 
@@ -216,7 +218,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 85] = [
+        const PLAIN: [Recipe; 86] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -297,6 +299,7 @@ impl Recipe {
             Organ,
             Chimes,
             Hydraulics,
+            Sweeping,
             WingClaps,
             Tick,
             Open,
@@ -355,6 +358,7 @@ impl Recipe {
                 | Organ
                 | Chimes
                 | Hydraulics
+                | Sweeping
         )
     }
 
@@ -453,6 +457,7 @@ impl Recipe {
             Organ => 84.0,
             Chimes => 88.0,
             Hydraulics => 80.0,
+            Sweeping => 84.0,
             WingClaps => 70.0,
 
             Tick | Open => 56.0,
@@ -653,6 +658,7 @@ impl Recipe {
             Coaster => like((1.5, 8.0), (150.0, 1_500.0), (0.0, 0.7)),
             BigWheel => like((2.0, 10.0), (90.0, 700.0), (0.0, 0.3)),
             Organ => like((12.0, 60.0), (250.0, 1_500.0), (0.0, 0.1)),
+            Sweeping => like((1.5, 8.0), (400.0, 3_000.0), (0.0, 0.8)),
             Hydraulics => like((1.5, 8.0), (120.0, 1_600.0), (0.0, 0.7)),
             WingClaps => like((0.6, 3.0), (300.0, 4_000.0), (0.1, 1.0)),
             Chimes => like((10.0, 60.0), (700.0, 3_000.0), (0.0, 0.1)),

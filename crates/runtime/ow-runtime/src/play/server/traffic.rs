@@ -18,6 +18,7 @@ mod junctions;
 mod passing;
 mod riders;
 mod signals;
+mod sweeping;
 mod works;
 
 use super::PlayServer;
@@ -179,6 +180,10 @@ pub struct TrafficWatch {
     pub garbage_trucks: usize,
     /// See [`TrafficWatch::garbage_trucks`].
     pub houses_emptied: u32,
+    /// How many street sweepers are out, and how far they have swept, in metres.
+    pub sweepers: usize,
+    /// See [`TrafficWatch::sweepers`].
+    pub swept_m: f64,
     /// How many ice cream trucks are out.
     pub ice_cream_trucks: usize,
     /// How many times one has stood somewhere and gone on.
@@ -640,6 +645,8 @@ pub(super) struct Traffic {
     /// When garbage trucks come, and the tiles they come to now.
     collection: CollectionRules,
     collecting: BTreeSet<TileId>,
+    /// The tiles whose streets are swept now.
+    sweeping: BTreeSet<TileId>,
     /// When ice cream trucks come, whether they are out now, and where players on foot
     /// are, in Earth-centred metres, each with whether they stand still.
     ice_cream: IceCreamRules,
@@ -871,6 +878,7 @@ fn put_out(
                 Ride::Car => StandIn::Car,
                 Ride::Bus => StandIn::Bus,
                 Ride::GarbageTruck => StandIn::GarbageTruck,
+                Ride::Sweeper => StandIn::Sweeper,
                 Ride::IceCreamTruck => StandIn::IceCreamTruck,
                 Ride::Motorcycle | Ride::Bicycle => StandIn::Bike,
                 Ride::Ambulance => StandIn::Ambulance,
@@ -967,6 +975,7 @@ impl Traffic {
             rules,
             collection,
             collecting: BTreeSet::new(),
+            sweeping: BTreeSet::new(),
             ice_cream,
             sells_ice_cream: false,
             fills_since_roads: 0,
@@ -1199,6 +1208,7 @@ impl Traffic {
         }
         buses::add_stops(tile, &mut lanes, self.rules.stops_per_bus, tile_seed);
         collection::add_bins(tile, &mut lanes, tile_seed);
+        sweeping::add_rounds(&mut lanes, tile_seed);
         ice_cream::add_rounds(&mut lanes, tile_seed);
         self.lanes.insert(tile.id, lanes);
         self.lights.insert(tile.id, lights);
@@ -1271,6 +1281,7 @@ impl Traffic {
         let has_every_road = self.fills_since_roads > ICE_CREAM_AFTER_FILLS;
         let lanes = &mut self.lanes;
         let collecting = &self.collecting;
+        let sweeping = &self.sweeping;
         let sells_ice_cream = self.sells_ice_cream;
         self.cars.retain_mut(|car| {
             let away = nearest(car.place.to_ecef());
@@ -1281,6 +1292,7 @@ impl Traffic {
             let wanted = slot.as_ref().is_some_and(|(class, slot)| {
                 slot.as_ref().is_some_and(|slot| match slot.ride {
                     Ride::GarbageTruck => collecting.contains(&car.home.0),
+                    Ride::Sweeper => sweeping.contains(&car.home.0),
                     Ride::IceCreamTruck => sells_ice_cream,
                     _ => slot.off_below < share * class.busyness(),
                 })
@@ -1318,6 +1330,8 @@ impl Traffic {
         let bus = buses::shape(shapes.car.ground_drop);
         let garbage_truck = collection::shape(shapes.car.ground_drop);
         let mut trucks = collection::places(&self.cars);
+        let sweeper = sweeping::shape(shapes.car.ground_drop);
+        let mut sweepers = sweeping::places(&self.cars);
         let ice_cream_truck = ice_cream::shape(shapes.car.ground_drop);
         let next_truck = (has_every_road && sells_ice_cream)
             .then(|| ice_cream::next_out(&self.ice_cream, &self.cars, lanes, players))
@@ -1339,6 +1353,7 @@ impl Traffic {
                         Ride::Car => shapes.car,
                         Ride::Bus => bus,
                         Ride::GarbageTruck => garbage_truck,
+                        Ride::Sweeper => sweeper,
                         Ride::IceCreamTruck => ice_cream_truck,
                         Ride::Motorcycle => shapes.motorcycle,
                         Ride::Bicycle => shapes.bicycle,
@@ -1350,6 +1365,11 @@ impl Traffic {
                         Ride::GarbageTruck => {
                             collecting.contains(tile)
                                 && Self::has_room_for_truck(&self.collection, &trucks, slot.home)
+                        }
+                        Ride::Sweeper => {
+                            let apart_m = self.collection.sweepers_apart_m;
+                            let is_far = |at: &DVec3| at.distance(slot.home) > apart_m;
+                            sweeping.contains(tile) && sweepers.iter().all(is_far)
                         }
                         Ride::IceCreamTruck => next_truck == Some((*tile, number, place)),
                         _ => slot.off_below < wanted,
@@ -1393,6 +1413,11 @@ impl Traffic {
                     taken.push((home, (*tile, number)));
                     if ride == Ride::GarbageTruck {
                         trucks.push(home);
+                    }
+                    if ride == Ride::Sweeper {
+                        sweepers.push(home);
+                        let goes_m_s = self.collection.sweeper_m_s.max(0.5);
+                        car.driver.speed_m_s = car.driver.speed_m_s.min(goes_m_s);
                     }
                     if ride == Ride::IceCreamTruck {
                         let goes_m_s = self.ice_cream.goes_m_s.max(1.0);
@@ -2101,6 +2126,7 @@ impl Traffic {
                 .min(car.ride.fastest_m_s(&self.rules))
                 .min(self.round_m_s(car, lane))
                 .min(self.strolls_m_s(car, lane))
+                .min(self.sweeps_m_s(car, lane))
                 .min(self.past_works_m_s(car.place.to_ecef()));
             let usual = if car.is_flat {
                 usual.min(self.rules.flat_tyres_m_s.max(0.0))
@@ -2280,6 +2306,7 @@ impl Traffic {
         self.watch.at_the_side = self.at_the_side();
         self.show_sirens(world);
         self.show_lifts(world);
+        self.count_swept(dt);
         self.show_windows(world);
 
         // Cars at the end of their lanes carry on along another, or go.
@@ -2662,6 +2689,7 @@ impl Traffic {
             rounding: self.cars.iter().filter(|car| car.rounding).count(),
             buses: self.count_of(Ride::Bus),
             garbage_trucks: self.count_of(Ride::GarbageTruck),
+            sweepers: self.count_of(Ride::Sweeper),
             ice_cream_trucks: self.count_of(Ride::IceCreamTruck),
             motorcycles: self.count_of(Ride::Motorcycle),
             bicycles: self.count_of(Ride::Bicycle),
