@@ -13,7 +13,7 @@ out of. Starting again was the only way, and on a server not even that helped.
   still for five seconds and is put on the nearest open ground, with the car they are in.
 - **The wait and the short way are what keep it from being a trick**: it does not outrun anyone,
   and it leads nowhere worth going. It is refused where moving is not the player's to decide, as
-  on a rope or in custody.
+  while they ride something, are knocked down or have a rope on the car.
 - **The game says that it is there** when somebody pushes in vain to all sides, or lies in a car
   on its roof.
 - **A place that is no number, or far off the world, is put right without being asked.** One bad

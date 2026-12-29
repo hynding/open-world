@@ -129,20 +129,28 @@ pub fn check_rejoin(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Rejoin
         table.everyone_sees(1)
     })?;
 
-    // Bo walks off, is cut off, and the server is not there at first.
-    lock(&table.seats[BO_SITS].shared).input.forward = 1.0;
+    let place = |table: &Table, seat: usize| {
+        table.seats[seat]
+            .own(&table.frame)
+            .ok_or("a player does not know where they are")
+    };
+
+    // Bo walks off, away from Ada, is cut off, and the server is not there at first.
+    let (ada_at, began_at) = (place(&table, 0)?, place(&table, BO_SITS)?);
+    {
+        let mut shared = lock(&table.seats[BO_SITS].shared);
+        let (east, north) = (began_at.0 - ada_at.0, began_at.1 - ada_at.1);
+        shared.input.heading_rad = east.atan2(north) as f32;
+        shared.input.forward = 1.0;
+    }
     bo.run(&mut table, 3.0);
     lock(&table.seats[BO_SITS].shared).input.forward = 0.0;
     bo.run(&mut table, 1.0);
-    let place = |table: &Table| {
-        table.seats[BO_SITS]
-            .own(&table.frame)
-            .ok_or("Bo does not know where he is")
-    };
-    let was_at = place(&table)?;
-    expect(was_at.0.hypot(was_at.1) > 5.0, || {
-        format!("Bo did not walk off: {was_at:?}")
-    })?;
+    let was_at = place(&table, BO_SITS)?;
+    expect(
+        (was_at.0 - began_at.0).hypot(was_at.1 - began_at.1) > 4.0,
+        || format!("Bo did not walk off: {was_at:?}"),
+    )?;
     bo.down.store(DOWN_FOR, Ordering::Relaxed);
     let cut = bo.peer();
     table.hub.cut(cut);
@@ -153,7 +161,7 @@ pub fn check_rejoin(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Rejoin
     })?;
     let cut_off_for_s = bo.until(&mut table, "Bo coming back", 30.0, is_back)?;
     bo.run(&mut table, 1.0);
-    let after_cut = place(&table)?;
+    let after_cut = place(&table, BO_SITS)?;
 
     // The wire dies, and nobody is told.
     let cut = bo.peer();
@@ -167,7 +175,7 @@ pub fn check_rejoin(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Rejoin
     })?;
     let silent_for_s = bo.until(&mut table, "Bo coming back again", 20.0, is_back)?;
     bo.run(&mut table, 1.0);
-    let after_silence = place(&table)?;
+    let after_silence = place(&table, BO_SITS)?;
     let back_within_m = [after_cut, after_silence]
         .iter()
         .map(|at| (at.0 - was_at.0).hypot(at.1 - was_at.1))

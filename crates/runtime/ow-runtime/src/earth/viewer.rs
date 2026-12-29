@@ -913,7 +913,10 @@ impl EarthViewer {
 
     /// Notes whether the tiles can be had at all, for the player and the log.
     fn watch_the_source(&mut self, context: &mut ClientContext<'_>) {
-        let is_cut_off = self.terrain.as_ref().is_some_and(|layer| layer.is_cut_off())
+        let is_cut_off = self
+            .terrain
+            .as_ref()
+            .is_some_and(|layer| layer.is_cut_off())
             || self.built.as_ref().is_some_and(|layer| layer.is_cut_off());
         let was_s = self.cut_off_s;
         self.cut_off_s = if is_cut_off {
