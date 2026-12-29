@@ -5,6 +5,7 @@
 //! runs it says where the ground is and where the players taking part are.
 
 mod basketball;
+mod golf;
 mod laps;
 mod tennis;
 mod volleyball;
@@ -12,6 +13,7 @@ mod volleyball;
 pub use basketball::{
     Basketball, BasketballRules, HoopEvent, HoopHand, HoopPhase, SHOOTERS, Shooter,
 };
+pub use golf::{Club, Golf, GolfEvent, GolfPhase, GolfRules, Links, Turf, putt_power, score_name};
 pub use laps::{LapClock, LapNews, LapRules, Runner};
 pub use tennis::{
     RALLIERS, Rallier, Stroke, Tennis, TennisEvent, TennisFault, TennisPhase, TennisRules,

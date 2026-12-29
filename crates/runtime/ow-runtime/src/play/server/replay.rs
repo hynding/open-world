@@ -11,7 +11,7 @@
 use super::PlayServer;
 use crate::play::course::{MARK_EVERY_TICKS, Mark};
 use crate::play::replay::{
-    DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
+    Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
 };
 use crate::{PlayerInputs, ServerContext};
 use ow_port_net::PeerId;
@@ -23,9 +23,22 @@ pub(super) struct Playback {
     ticks: Vec<TickInputs>,
     digests: Vec<(u64, u64)>,
     marks: Vec<Mark>,
+    begins: Vec<Begin>,
     recorded_with: Maker,
     /// How many ticks have been played.
     at: usize,
+}
+
+impl Playback {
+    /// The challenges that players began themselves on the tick that is being played, as
+    /// scenario files, or that they left the one they were in.
+    pub(super) fn begins_now(&self) -> Vec<(PeerId, Option<String>)> {
+        let now = self
+            .begins
+            .iter()
+            .filter(|(tick, ..)| *tick == self.at as u64);
+        now.map(|(_, peer, text)| (*peer, text.clone())).collect()
+    }
 }
 
 impl PlayServer {
@@ -51,6 +64,7 @@ impl PlayServer {
             ticks: recording.ticks.clone(),
             digests: recording.digests.clone(),
             marks: recording.marks.clone(),
+            begins: recording.begins.clone(),
             recorded_with: recording.maker.clone(),
             at: 0,
         });

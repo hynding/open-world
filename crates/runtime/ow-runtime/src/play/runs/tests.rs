@@ -38,6 +38,7 @@ fn status(id: &str, clock_s: f32, step: u16, finish: Option<Finish>) -> PlayerSt
         follow: Some(NetId(9)),
         scenario_step: (step, 3),
         attempt: Some(AttemptStatus {
+            chosen: false,
             id: id.to_owned(),
             course: 7,
             clock_s,
@@ -177,26 +178,27 @@ fn an_attempt_that_failed_or_was_come_upon_is_not_kept() {
 #[test]
 fn the_list_offers_what_there_is_and_a_run_is_watched_from_it() {
     let mut walk = Walk::new(MemoryStorage::new());
-    assert!(!walk.runs.open(), "there is no challenge");
+    assert!(!walk.runs.open(false), "there is no challenge");
     walk.see(&status("walk", 0.0, 1, None), 0.0);
-    assert!(walk.runs.open());
+    assert!(walk.runs.open(false));
     assert_eq!(
         walk.runs.lines("Walk", Race::Best),
         [
             "Walk",
             "You have not finished this challenge yet",
             "1 Race against: your best run",
+            "2 Other challenges",
             "0 Back to the game"
         ]
     );
-    walk.press(&[Key::Digit2, Key::Digit1]);
+    walk.press(&[Key::Digit5, Key::Digit1]);
     assert_eq!(walk.settings.race, Race::Last);
     walk.press(&[Key::U]);
     assert!(!walk.runs.is_open());
 
     walk.walk(10.0);
     walk.walk(12.0);
-    walk.runs.open();
+    walk.runs.open(false);
     let lines = walk.runs.lines("Walk", Race::Last);
     assert_eq!(lines[1], "Your best: 10.0 seconds, gold");
     assert_eq!(lines[4], "3 Watch your last run: 12.0 seconds, gold");
@@ -220,7 +222,7 @@ fn the_list_offers_what_there_is_and_a_run_is_watched_from_it() {
 fn a_run_that_is_watched_stops_goes_back_and_ends() {
     let mut walk = Walk::new(MemoryStorage::new());
     walk.walk(10.0);
-    walk.runs.open();
+    walk.runs.open(false);
     walk.press(&[Key::Digit2]);
     let mut watch = walk.runs.watch.take().unwrap();
     let mut press = |keys: &[Key], seconds: f64| {

@@ -104,20 +104,42 @@ fn at_end(words: &mut std::str::SplitWhitespace<'_>) -> Result<(), String> {
     }
 }
 
+/// The end of a line that may say `on HEIGHT`: how high what something stands on is, in
+/// metres above the ellipsoid.
+fn deck(words: &mut std::str::SplitWhitespace<'_>) -> Result<Option<f64>, String> {
+    let deck_m = match words.next() {
+        None => return Ok(None),
+        Some("on") => number(words.next(), "the height of the deck in metres")?,
+        Some(word) => return Err(format!("{word:?} is one word too many")),
+    };
+    at_end(words)?;
+    Ok(Some(deck_m))
+}
+
+/// A deck as [`deck`] reads it.
+fn deck_words(deck_m: Option<f64>) -> String {
+    deck_m.map_or(String::new(), |deck_m| format!(" on {deck_m}"))
+}
+
 /// Reads the rest of a `start` line.
 fn start(rest: &str) -> Result<Start, String> {
     let mut words = rest.split_whitespace();
     let (latitude_deg, longitude_deg, heading_deg) = spot(&mut words)?;
-    let aloft_m = match words.next() {
-        None => None,
-        word => Some(positive(word, "the height above the ground in metres")?),
+    let mut ahead = words.clone();
+    let aloft_m = match ahead.next() {
+        None | Some("on") => None,
+        word => {
+            words = ahead;
+            Some(positive(word, "the height above the ground in metres")?)
+        }
     };
-    at_end(&mut words)?;
+    let deck_m = deck(&mut words)?;
     Ok(Start {
         latitude_deg,
         longitude_deg,
         heading_deg,
         aloft_m,
+        deck_m,
     })
 }
 
@@ -128,12 +150,13 @@ fn prop(rest: &str) -> Result<Prop, String> {
     let kind = PropKind::from_word(word)
         .ok_or_else(|| format!("{word:?} is not a vehicle a scenario can put out"))?;
     let (latitude_deg, longitude_deg, heading_deg) = spot(&mut words)?;
-    at_end(&mut words)?;
+    let deck_m = deck(&mut words)?;
     Ok(Prop {
         kind,
         latitude_deg,
         longitude_deg,
         heading_deg,
+        deck_m,
     })
 }
 
@@ -183,20 +206,25 @@ impl Scenario {
     /// Reads a scenario from text.
     ///
     /// Each line starts with a word: `scenario ID`, `title TEXT`,
-    /// `start LATITUDE LONGITUDE HEADING` in degrees, which may end with a
-    /// height above the ground in metres, `rule NAME VALUE`,
-    /// `limit SECONDS`, `medal gold|silver|bronze SECONDS`,
+    /// `author NAME`, `start LATITUDE LONGITUDE HEADING` in degrees, which may
+    /// end with a height above the ground in metres, `rule NAME VALUE`,
+    /// `limit SECONDS`, `medal gold|silver|bronze SECONDS`, `tried SECONDS` for
+    /// the best time of whoever made it,
     /// `place VEHICLE LATITUDE LONGITUDE HEADING` or
     /// `step GOAL | TEXT`. Goals are `travel M`, `sprint S`, `jump N`,
     /// `look DEGREES`, `swim M`, `enter`, `drive M`, `speed KM/H`, `exit`,
     /// `wait S`, `reach LATITUDE LONGITUDE M`, `stand LATITUDE LONGITUDE M`,
-    /// which is reached only on foot, and `script FUNCTION`. Blank
+    /// which is reached only on foot, and `script FUNCTION`. A `start` or a
+    /// `place` line may end with `on HEIGHT`: about how high the deck it
+    /// is on is, in metres above the ellipsoid. Blank
     /// lines and lines starting with `#` are ignored. Everything between a
     /// `script` line and an `end script` line is the scenario's script,
     /// kept as it is written.
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
         let mut id = None;
         let mut title = None;
+        let mut author = String::new();
+        let mut tried_s = None;
         let mut start_at = None;
         let mut timing = Timing::default();
         let mut props = Vec::new();
@@ -232,6 +260,12 @@ impl Scenario {
                     id = Some(rest.to_owned());
                 }
                 "title" => title = Some(rest.to_owned()),
+                "author" => rest.clone_into(&mut author),
+                "tried" => {
+                    let mut words = rest.split_whitespace();
+                    tried_s = Some(positive(words.next(), "the time in seconds").map_err(fail)?);
+                    at_end(&mut words).map_err(fail)?;
+                }
                 "start" => start_at = Some(start(rest).map_err(fail)?),
                 "place" => props.push(prop(rest).map_err(fail)?),
                 "medal" => medal(rest, &mut timing).map_err(fail)?,
@@ -314,6 +348,8 @@ impl Scenario {
         Ok(Self {
             title: title.unwrap_or_else(|| id.clone()),
             id,
+            author,
+            tried_s,
             start: start_at,
             rules,
             steps,
@@ -327,6 +363,9 @@ impl Scenario {
     /// same scenario.
     pub fn to_text(&self) -> String {
         let mut text = format!("scenario {}\ntitle {}\n", self.id, self.title);
+        if !self.author.is_empty() {
+            text.push_str(&format!("author {}\n", self.author));
+        }
         if let Some(start) = &self.start {
             text.push_str(&format!(
                 "start {} {} {}",
@@ -335,6 +374,7 @@ impl Scenario {
             if let Some(aloft_m) = start.aloft_m {
                 text.push_str(&format!(" {aloft_m}"));
             }
+            text.push_str(&deck_words(start.deck_m));
             text.push('\n');
         }
         if let Some(limit_s) = self.timing.limit_s {
@@ -345,13 +385,17 @@ impl Scenario {
                 text.push_str(&format!("medal {medal} {seconds}\n"));
             }
         }
+        if let Some(tried_s) = self.tried_s {
+            text.push_str(&format!("tried {tried_s}\n"));
+        }
         for prop in &self.props {
             text.push_str(&format!(
-                "place {} {} {} {}\n",
+                "place {} {} {} {}{}\n",
                 prop.kind.word(),
                 prop.latitude_deg,
                 prop.longitude_deg,
-                prop.heading_deg
+                prop.heading_deg,
+                deck_words(prop.deck_m)
             ));
         }
         for (name, value) in self.rules.iter() {
@@ -413,9 +457,10 @@ mod tests {
 
     #[test]
     fn a_scenario_written_out_reads_back_the_same() {
-        let text = "scenario try-me\ntitle Try me\nstart 34.01 -118.49 45 900\n\
+        let text = "scenario try-me\ntitle Try me\nauthor Ann Lee\ntried 28.4\n\
+                    start 34.01 -118.49 45 900 on -31.5\n\
                     limit 90\nmedal gold 30\nmedal bronze 60.5\n\
-                    place boat 34.002 -118.5 270\nplace car 34.003 -118.49 0\n\
+                    place boat 34.002 -118.5 270\nplace car 34.003 -118.49 0 on 4\n\
                     rule character.jump_height_m 0.6\nscript\nfn ok() { true }\nend script\n\
                     step travel 10 | Walk about.\nstep speed 36 | Go faster.\n\
                     step look 90 | Look.\nstep reach 34.02 -118.5 25 | Find the pier.\n\
@@ -427,6 +472,11 @@ mod tests {
         assert_eq!(again.script, scenario.script);
         assert_eq!(again.rules, scenario.rules);
         assert_eq!(again.start.unwrap().aloft_m, Some(900.0));
+        assert_eq!(again.start.unwrap().deck_m, Some(-31.5));
+        assert_eq!(
+            (again.author.as_str(), again.tried_s),
+            ("Ann Lee", Some(28.4))
+        );
         assert_eq!(again.timing, scenario.timing);
         assert_eq!(again.timing.medal_s(Medal::Bronze), Some(60.5));
         assert_eq!(again.props, scenario.props);
@@ -456,6 +506,9 @@ mod tests {
         assert_eq!(line("scenario a b"), 1);
         assert_eq!(line("scenario a\nstart 95 0 0"), 2);
         assert_eq!(line("scenario a\nstart 1 2 3 0"), 2);
+        assert_eq!(line("scenario a\nstart 1 2 3 on"), 2);
+        assert_eq!(line("scenario a\nstart 1 2 3 on 4 5"), 2);
+        assert_eq!(line("scenario a\nplace car 1 2 3 4"), 2);
         assert_eq!(line("scenario a\nplace whale 1 2 3"), 2);
         assert_eq!(line("scenario a\nplace boat 1 2"), 2);
         assert_eq!(line("scenario a\nmedal tin 20"), 2);

@@ -127,3 +127,10 @@ fn null_voice() {
         .into_result()
         .unwrap();
 }
+
+#[test]
+fn files_in_memory() {
+    conformance::check_files(&mut ow_null::MemoryFiles::default())
+        .into_result()
+        .unwrap();
+}

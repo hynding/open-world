@@ -44,6 +44,7 @@ mod buskers;
 mod carousel;
 mod challenge;
 mod charging;
+mod chosen;
 mod climb;
 mod collection;
 mod collide;
@@ -71,6 +72,7 @@ mod fire;
 mod fishing;
 mod garage;
 mod gas;
+mod golf;
 mod handover;
 mod haul;
 mod haulout;
@@ -176,6 +178,7 @@ pub use buskers::{BuskerReport, check_buskers};
 pub use carousel::{CarouselReport, check_carousel};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use charging::{ChargingReport, check_charging};
+pub use chosen::{ChosenReport, PassedOnReport, check_chosen, check_passed_on};
 pub use climb::{ClimbReport, check_climb};
 pub use collection::{CollectionReport, check_collection};
 pub use collide::{CollideReport, check_collide};
@@ -206,6 +209,7 @@ pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
+pub use golf::{GolfReport, check_golf};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
 pub use haulout::{HauloutReport, check_haulout};
@@ -1576,6 +1580,8 @@ fn pool_level_m(north_m: f64, far_m: f64) -> f64 {
 #[derive(Default)]
 struct Shared {
     input: PlayerInput,
+    /// What the server said about challenges, the newest last.
+    challenge_news: Vec<ow_session::ChallengeNews>,
     status: Option<PlayerStatus>,
     followed: Option<Geodetic>,
     /// The way the followed entity faces, in radians clockwise from north.
@@ -1644,6 +1650,8 @@ impl ClientModule for Scripted {
             shared.damage = context.damage.0.clone();
         }
         shared.noises.extend(context.noises);
+        let news = context.challenge_news.iter().cloned();
+        shared.challenge_news.extend(news);
         let followed = context
             .status
             .and_then(|status| status.follow)

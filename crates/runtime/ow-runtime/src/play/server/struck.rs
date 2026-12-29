@@ -111,22 +111,26 @@ impl Oncoming {
                 .any(|offset| offset.x.abs() < self.half_m.0 && offset.z.abs() < self.half_m.1)
     }
 
-    /// Which way out of its way is nearest for whoever has their feet at a place, and how
-    /// far that is in metres. `None` for whoever is not in it.
-    fn way_out(&self, feet: DVec3) -> Option<(Vec3, f32)> {
+    /// The ways out of its way for whoever has their feet at a place, and how far
+    /// each is in metres, the nearest first. Empty for whoever is not in it.
+    fn ways_out(&self, feet: DVec3) -> Vec<(Vec3, f32)> {
         let offset = self.rotation.inverse() * (feet - self.middle).as_vec3();
-        let aside_m = self.half_m.0 - offset.x.abs();
-        let along_m = self.half_m.1 - offset.z.abs();
-        if !(-FEET_WITHIN_M..NUDGES_UP_TO_M).contains(&offset.y) || aside_m <= 0.0 || along_m <= 0.0
-        {
-            return None;
+        let (wide_m, long_m) = self.half_m;
+        let is_in = offset.x.abs() < wide_m && offset.z.abs() < long_m;
+        if !(-FEET_WITHIN_M..NUDGES_UP_TO_M).contains(&offset.y) || !is_in {
+            return Vec::new();
         }
-        let (way, left_m) = if aside_m < along_m {
-            (Vec3::new(offset.x.signum(), 0.0, 0.0), aside_m)
-        } else {
-            (Vec3::new(0.0, 0.0, offset.z.signum()), along_m)
-        };
-        Some((self.rotation * way, left_m))
+        let mut ways = vec![
+            (Vec3::X, wide_m - offset.x),
+            (-Vec3::X, wide_m + offset.x),
+            (Vec3::Z, long_m - offset.z),
+            (-Vec3::Z, long_m + offset.z),
+        ];
+        ways.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (way, _) in &mut ways {
+            *way = self.rotation * *way;
+        }
+        ways
     }
 
     /// How someone at a place, who faces a compass direction in radians,
@@ -144,22 +148,39 @@ impl Oncoming {
 
 impl Around<'_> {
     /// Moves whoever has their feet at `feet` in the frame for `dt` seconds out of the way of
-    /// a car in traffic or a tram that has come up against them, unless something else is there.
-    pub(super) fn nudge(&self, feet: &mut DVec3, traffic: &[Oncoming], dt: f64) {
+    /// a car in traffic or a tram that has come up against them. They go the nearest way that
+    /// is free all the way out. `others` are the places of everyone else, in Earth-centred
+    /// metres.
+    pub(super) fn nudge(
+        &self,
+        feet: &mut DVec3,
+        traffic: &[Oncoming],
+        others: impl Iterator<Item = DVec3> + Clone,
+        dt: f64,
+    ) {
         let at = self.frame.to_world(*feet);
         let near = traffic.iter().filter(|car| {
             let reach_m = f64::from(car.half_m.0 + car.half_m.1);
             car.middle.distance(at) < reach_m
         });
-        for (way, left_m) in near.filter_map(|car| car.way_out(at)) {
-            let step_m = f64::from(left_m).min(NUDGES_M_S * dt);
-            let way = self.frame.direction_to_local(way.as_dvec3());
-            let motion = DVec3::new(way.x, 0.0, way.z) * step_m;
-            let is_free = self
-                .sweep_body(*feet, motion)
-                .is_none_or(|(_, body)| self.traffic.contains(&body));
-            if is_free {
-                *feet += motion;
+        for car in near {
+            let from = *feet;
+            let towards = |(way, left_m): (Vec3, f32)| {
+                let way = self.frame.direction_to_local(way.as_dvec3());
+                (DVec3::new(way.x, 0.0, way.z), f64::from(left_m))
+            };
+            let is_free = |(way, left_m): &(DVec3, f64)| {
+                let motion = *way * *left_m;
+                let out = self.frame.to_world(from + motion);
+                let mut others = others.clone();
+                !others.any(|at| at.distance(out) < self.rules.radius_m * 2.0)
+                    && self
+                        .sweep_body(from, motion)
+                        .is_none_or(|(_, body)| self.traffic.contains(&body))
+            };
+            let mut ways = car.ways_out(at).into_iter().map(towards);
+            if let Some((way, left_m)) = ways.find(is_free) {
+                *feet += way * left_m.min(NUDGES_M_S * dt);
             }
         }
     }
@@ -394,12 +415,14 @@ mod tests {
             velocity: Vec3::ZERO,
             half_m: (1.5, 6.0),
         };
-        let way = |x: f64, y: f64, z: f64| bus.way_out(DVec3::new(x, y, z));
-        let (aside, left_m) = way(11.2, 0.0, 1.0).unwrap();
-        assert!(aside.x > 0.99 && (left_m - 0.3).abs() < 1e-5);
-        let (ahead, left_m) = way(10.1, 0.0, -5.8).unwrap();
-        assert!(ahead.z < -0.99 && (left_m - 0.2).abs() < 1e-5);
+        let ways = |x: f64, y: f64, z: f64| bus.ways_out(DVec3::new(x, y, z));
+        let aside = ways(11.2, 0.0, 1.0);
+        assert!(aside[0].0.x > 0.99 && (aside[0].1 - 0.3).abs() < 1e-5);
+        // The other side is next, should somebody stand there.
+        assert!(aside[1].0.x < -0.99 && (aside[1].1 - 2.7).abs() < 1e-5);
+        let ahead = ways(10.1, 0.0, -5.8);
+        assert!(ahead[0].0.z < -0.99 && (ahead[0].1 - 0.2).abs() < 1e-5);
         // Beside it, and on its roof.
-        assert!(way(11.6, 0.0, 0.0).is_none() && way(10.0, 3.1, 0.0).is_none());
+        assert!(ways(11.6, 0.0, 0.0).is_empty() && ways(10.0, 3.1, 0.0).is_empty());
     }
 }

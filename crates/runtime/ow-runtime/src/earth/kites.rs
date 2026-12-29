@@ -26,7 +26,9 @@ const WANDERS_RAD_S: (f64, f64) = (0.43, 0.71);
 /// How thick the string is drawn, in metres.
 const STRING_THICK_M: f32 = 0.015;
 /// The least it is drawn, in shares of how far off it is: less than a pixel would leave gaps.
-const STRING_THIN: f64 = 0.0009;
+const STRING_THIN: f64 = 0.0013;
+/// In how many pieces it is drawn, each as thick as it has to be where it is.
+const PIECES: usize = 5;
 /// Half as wide as a kite is, and how far its top and its foot are from where its spars cross,
 /// in metres.
 const HALF_WIDE_M: f32 = 0.85;
@@ -138,8 +140,8 @@ struct Made {
 /// The kites round the eye.
 #[derive(Debug, Default)]
 pub(crate) struct KiteLayer {
-    /// The kite and the string of each flier, by their numbers.
-    flown: BTreeMap<u64, [InstanceHandle; 2]>,
+    /// The kite and the pieces of the string of each flier, by their numbers.
+    flown: BTreeMap<u64, [InstanceHandle; 1 + PIECES]>,
     made: Option<Made>,
 }
 
@@ -188,33 +190,45 @@ impl KiteLayer {
             let toward = along.normalize_or(up);
             let faces = DQuat::look_to(toward * -1.0, up).as_quat();
             let at_kite = Transform::from_translation(kite).with_rotation(faces);
-            // Seen from near the hand it is thin there.
-            let away_m = eye.distance(hand).min(eye.distance(kite));
-            let thick = (away_m * STRING_THIN / f64::from(STRING_THICK_M)).max(1.0) as f32;
-            let at_string = Transform {
-                scale: Vec3::new(thick, thick, along.length() as f32),
-                ..Transform::from_translation(hand)
-                    .with_rotation(DQuat::look_to(toward, up).as_quat())
+            let lies = DQuat::look_to(toward, up).as_quat();
+            let step = along / PIECES as f64;
+            let at_piece = |piece: usize| {
+                let from = hand + step * piece as f64;
+                let away_m = eye.distance(from).max(eye.distance(from + step));
+                let thick = (away_m * STRING_THIN / f64::from(STRING_THICK_M)).max(1.0) as f32;
+                Transform {
+                    scale: Vec3::new(thick, thick, step.length() as f32),
+                    ..Transform::from_translation(from).with_rotation(lies)
+                }
             };
-            if let Some([kite, string]) = self.flown.get(&seed) {
+            if let Some([kite, string @ ..]) = self.flown.get(&seed) {
                 let _ = render.set_instance_transform(*kite, at_kite);
-                let _ = render.set_instance_transform(*string, at_string);
+                for (piece, instance) in string.iter().enumerate() {
+                    let _ = render.set_instance_transform(*instance, at_piece(piece));
+                }
                 continue;
             }
             let mesh = made.kites[(seed >> 16) as usize % COLOURS.len()];
             let mut sail = InstanceDesc::new(mesh, made.cloth, at_kite);
             // Its two sides would lie in each other's shade.
             sail.casts_shadows = false;
-            let kite = render.spawn_instance(sail);
-            let mut thin = InstanceDesc::new(made.string, made.cloth, at_string);
-            thin.casts_shadows = false;
-            match (kite, render.spawn_instance(thin)) {
-                (Ok(kite), Ok(string)) => {
-                    self.flown.insert(seed, [kite, string]);
+            let mut parts = vec![sail];
+            for piece in 0..PIECES {
+                let mut thin = InstanceDesc::new(made.string, made.cloth, at_piece(piece));
+                thin.casts_shadows = false;
+                parts.push(thin);
+            }
+            let shown: Vec<InstanceHandle> = parts
+                .into_iter()
+                .filter_map(|part| render.spawn_instance(part).ok())
+                .collect();
+            match <[InstanceHandle; 1 + PIECES]>::try_from(shown) {
+                Ok(flown) => {
+                    self.flown.insert(seed, flown);
                 }
                 // One that cannot be drawn whole is left out.
-                (kite, string) => {
-                    for instance in [kite, string].into_iter().flatten() {
+                Err(shown) => {
+                    for instance in shown {
                         let _ = render.despawn_instance(instance);
                     }
                 }
@@ -282,7 +296,7 @@ mod tests {
         layer.update(&mut ports, flier().hand, &[flier()], (4.0, 2.0), 1.0);
         layer.update(&mut ports, flier().hand, &[flier()], (4.0, 2.0), 1.1);
         assert_eq!(layer.count(), 1);
-        assert_eq!(ports.render.stats().instances, 2);
+        assert_eq!(ports.render.stats().instances, 1 + PIECES);
         layer.update(&mut ports, flier().hand, &[flier()], (0.0, 0.0), 1.2);
         assert_eq!(layer.count(), 0);
         assert_eq!(ports.render.stats().instances, 0);

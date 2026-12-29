@@ -195,15 +195,16 @@ pub struct PlayControls {
     strike_presses: u32,
     /// How far the dial of a radio has been turned and not yet taken.
     dial: i32,
-    /// The name being typed into the search, while one is.
+    /// What is being typed, while something is.
     typing: Option<String>,
-    /// Whether what is being typed is to be said to the session, not
-    /// searched for.
-    saying: bool,
+    /// What it is for.
+    spells: Spelling,
     /// A name that has been typed and not yet taken.
     asked: Option<String>,
     /// Something typed to say and not yet taken.
     said: Option<String>,
+    /// A name typed for something of the player's own and not yet taken.
+    named: Option<String>,
     /// The save key was pressed and that has not yet been taken.
     save_asked: bool,
     /// What sticks and drags ask for in the frame to come.
@@ -249,9 +250,10 @@ impl PlayControls {
             strike_presses: 0,
             dial: 0,
             typing: None,
-            saying: false,
+            spells: Spelling::Finding,
             asked: None,
             said: None,
+            named: None,
             save_asked: false,
             steering: Steering::default(),
             sequence: 0,
@@ -260,23 +262,26 @@ impl PlayControls {
 
     /// The name being typed into the search, while one is.
     pub fn typing(&self) -> Option<&str> {
-        self.typing.as_deref().filter(|_| !self.saying)
+        self.typed_for(Spelling::Finding)
     }
 
     /// What is being typed to say to the session, while something is.
     pub fn saying(&self) -> Option<&str> {
-        self.typing.as_deref().filter(|_| self.saying)
+        self.typed_for(Spelling::Saying)
+    }
+
+    /// The name being typed for something of the player's own, while one is.
+    pub fn naming(&self) -> Option<&str> {
+        self.typed_for(Spelling::Naming)
+    }
+
+    fn typed_for(&self, spelling: Spelling) -> Option<&str> {
+        self.typing.as_deref().filter(|_| self.spells == spelling)
     }
 
     /// What the keys are spelling out, while they are.
     pub fn spelling(&self) -> Option<Spelling> {
-        self.typing.as_ref().map(|_| {
-            if self.saying {
-                Spelling::Saying
-            } else {
-                Spelling::Finding
-            }
-        })
+        self.typing.as_ref().map(|_| self.spells)
     }
 
     /// Has the keys spell something out from now on.
@@ -287,7 +292,7 @@ impl PlayControls {
             ..Held::default()
         };
         self.typing = Some(String::new());
-        self.saying = spelling == Spelling::Saying;
+        self.spells = spelling;
     }
 
     /// Whether the keys are spelling something out.
@@ -303,6 +308,11 @@ impl PlayControls {
     /// What the player has finished typing to say, once.
     pub fn take_said(&mut self) -> Option<String> {
         self.said.take()
+    }
+
+    /// The name the player has finished typing for something of their own, once.
+    pub fn take_name(&mut self) -> Option<String> {
+        self.named.take()
     }
 
     /// The name the player has finished typing, once. An empty name means
@@ -334,32 +344,40 @@ impl PlayControls {
             return;
         };
         match key {
-            Key::Enter if self.saying => {
-                self.said = self.typing.take().filter(|text| !text.trim().is_empty());
-                self.saying = false;
-            }
-            Key::Enter => self.asked = self.typing.take(),
-            Key::Escape => {
-                self.typing = None;
-                self.saying = false;
-            }
-            // The same words, for the other thing words are for.
-            Key::Tab => {
-                self.saying = !self.saying;
-                if !self.saying {
-                    *text = text.chars().take(MAX_SEARCH_CHARS).collect();
+            Key::Enter => {
+                let text = self.typing.take();
+                match self.spells {
+                    Spelling::Finding => self.asked = text,
+                    Spelling::Saying => self.said = text.filter(|text| !text.trim().is_empty()),
+                    Spelling::Naming => self.named = text,
                 }
             }
+            Key::Escape => {
+                self.typing = None;
+                // Whoever leaves a name as it was goes on where it is asked for.
+                if self.spells == Spelling::Naming {
+                    self.named = Some(String::new());
+                }
+            }
+            // The same words, for the other thing words are for.
+            Key::Tab => match self.spells {
+                Spelling::Finding => self.spells = Spelling::Saying,
+                Spelling::Saying => {
+                    self.spells = Spelling::Finding;
+                    *text = text.chars().take(MAX_SEARCH_CHARS).collect();
+                }
+                Spelling::Naming => {}
+            },
             Key::Backspace => {
                 text.pop();
             }
             other => {
                 if let Some(letter) = typed(other)
                     && text.chars().count()
-                        < if self.saying {
-                            ow_session::MAX_CHAT_CHARS
-                        } else {
-                            MAX_SEARCH_CHARS
+                        < match self.spells {
+                            Spelling::Finding => MAX_SEARCH_CHARS,
+                            Spelling::Saying => ow_session::MAX_CHAT_CHARS,
+                            Spelling::Naming => ow_scenario::MAX_TITLE_CHARS,
                         }
                 {
                     text.push(letter);

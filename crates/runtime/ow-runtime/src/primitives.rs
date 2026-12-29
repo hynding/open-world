@@ -182,6 +182,36 @@ pub fn spade_mesh() -> MeshData {
     mesh
 }
 
+/// The grip of a golf club, as linear red, green, blue and alpha.
+const CLUB_GRIP: [f32; 4] = [0.015, 0.015, 0.018, 1.0];
+
+/// A golf club one unit wide, thick and long, with its head towards -Z and its face to the
+/// left.
+pub fn club_mesh() -> MeshData {
+    let mut mesh = MeshData::default();
+    let shaft = [0.6, 0.6, 0.62, 1.0];
+    for (center, size, color) in [
+        (
+            Vec3::new(-0.35, 0.0, -0.475),
+            Vec3::new(1.0, 2.6, 0.05),
+            [1.0; 4],
+        ),
+        (
+            Vec3::new(0.0, 0.0, -0.09),
+            Vec3::new(0.13, 0.9, 0.72),
+            shaft,
+        ),
+        (
+            Vec3::new(0.0, 0.0, 0.385),
+            Vec3::new(0.26, 1.8, 0.23),
+            CLUB_GRIP,
+        ),
+    ] {
+        push_box(&mut mesh, center, size, color);
+    }
+    mesh
+}
+
 /// The wrapped handle of a racket and its strings, as linear red, green, blue and alpha.
 const RACKET_GRIP: [f32; 4] = [0.02, 0.02, 0.025, 1.0];
 const RACKET_STRINGS: [f32; 4] = [0.8, 0.8, 0.72, 1.0];

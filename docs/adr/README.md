@@ -278,6 +278,8 @@ core crate, and any exception to the engineering standards.
 | [0321](0321-players-go-windsurfing.md) | A windsurfing board goes by its sail as a dinghy does, and skims once there is wind |
 | [0322](0322-sanderlings-run-after-the-waves.md) | Sanderlings run up and down the beach before the waves, drawn by each client alone |
 | [0323](0323-beaches-are-sand-to-the-water.md) | What is part sea and part sand in the picture of a beach is drawn as sand |
+| [0324](0324-room-beside-a-vehicle.md) | Drivers look beside them, and people are pushed out the way that is free |
+| [0325](0325-golf.md) | Golf is played on the map's courses, from the tee to the flag |
 | [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
 | [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |
 | [0420](0420-houses-have-an-upstairs.md) | Open houses have a room on every storey, stairs, real windows and enough lamps |
@@ -289,6 +291,9 @@ core crate, and any exception to the engineering standards.
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
 | [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |
+| [0450](0450-challenges-laid-out-in-the-game.md) | A player lays a challenge out by going where it leads, and shares it once they have finished it |
+| [0451](0451-a-players-own-challenge-on-the-server.md) | A player begins a challenge alone on the server, which takes only timed courses and keeps a board of shared ones |
+| [0452](0452-files-to-and-from-players.md) | Files that players pass on go through a port of their own |
 | [0490](0490-people-go-into-shops.md) | Some who pass a shop go in by its door and come out with what they bought |
 | [0491](0491-people-leave-their-houses-and-come-home.md) | People come out of houses near a player and go home to them, by the hour |
 | [0492](0492-people-stop-to-talk-and-walk-in-pairs.md) | People who know each other stop to talk, and some walk in pairs |
