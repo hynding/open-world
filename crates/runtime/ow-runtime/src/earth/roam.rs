@@ -8,13 +8,13 @@ use crate::earth::{AtlasLayer, BuiltLayer, CameraPose, FlyCamera, Pins, ShopSign
 use crate::{ClientContext, DoorStands, Entry, Spelling};
 use ow_built::{Road, RoadKind, RoadPoint};
 use ow_geo::{GeoRect, Geodetic, MEAN_RADIUS_M};
-use ow_math::wrap_angle;
+use ow_math::{DVec3, wrap_angle};
 use ow_port_platform::Viewport;
 use ow_port_platform::{InputEvent, Key};
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_sky::WorldTime;
 use ow_viewer::{MapStyle, ground_at, orbited};
-use ow_weather::{Climate, Site, WeatherKind, WeatherModel, WeatherRules, civil_date};
+use ow_weather::{Climate, WeatherKind, WeatherModel, WeatherRules, civil_date};
 use std::f64::consts::PI;
 
 /// The weathers that can be gone through, one after another. None is the weather of the
@@ -196,14 +196,13 @@ pub struct Roam {
     seen: (String, f64),
 }
 
-/// The weather of a moment, of a kind that is held or of the day.
-fn weather_at(time: WorldTime, kind: Option<WeatherKind>) -> ow_weather::Weather {
+/// The weather of a moment, of a kind that is held or of the day, for an eye in Earth-centred
+/// metres.
+fn weather_at(time: WorldTime, kind: Option<WeatherKind>, eye: DVec3) -> ow_weather::Weather {
     let mut model = WeatherModel::new(Climate::santa_monica(), 0, WeatherRules::default());
     model.hold(kind);
-    let site = Site {
-        coast_m: 0.0,
-        height_m: 0.0,
-    };
+    let place = Geodetic::from_ecef(eye);
+    let site = model.site(place.latitude_rad, place.longitude_rad, place.height_m);
     model.at(time, site)
 }
 
@@ -287,7 +286,7 @@ impl Roam {
         // The moment stays as it was in the world, and the weather is again the one chosen
         // out here, so that a mist down there does not hide the ground from above.
         let kind = self.held_weather();
-        sky.set_weather(kind.map(|_| weather_at(sky.time(), kind)));
+        sky.set_weather(kind.map(|_| weather_at(sky.time(), kind, at.to_ecef())));
         let to = look_at(at, LEAVES_TO_M, from.heading_rad, sight);
         self.explore.fly(from, to, sight.ground_m);
         self.say("You look at the world from outside. Enter steps in again");
@@ -375,7 +374,9 @@ impl Roam {
                 Key::C => {
                     self.weather = (self.weather + 1) % WEATHERS.len();
                     let kind = self.held_weather();
-                    sky.set_weather(kind.map(|_| weather_at(sky.time(), kind)));
+                    if kind.is_none() {
+                        sky.set_weather(None);
+                    }
                     let words = kind.map_or("as it comes", WeatherKind::words);
                     self.say(&format!("Weather: {words}"));
                 }
@@ -401,6 +402,10 @@ impl Roam {
                 .left
                 .retain(|event| !matches!(event, InputEvent::Scroll { .. }));
         }
+        // The weather is that of where the eye has come to: over low cloud it is clear.
+        if let Some(kind) = self.held_weather() {
+            sky.set_weather(Some(weather_at(sky.time(), Some(kind), camera.eye())));
+        }
         if self.seen.1 > LOOK_EVERY_S {
             self.seen = (Self::about(camera, atlas, sight), 0.0);
         }
@@ -418,7 +423,7 @@ impl Roam {
         sky.set_time(time);
         let kind = self.held_weather();
         if kind.is_some() {
-            sky.set_weather(Some(weather_at(time, kind)));
+            sky.set_weather(Some(weather_at(time, kind, camera.eye())));
         }
         self.say(&moment_words(time, camera.pose().position.longitude_deg()));
     }
@@ -607,8 +612,9 @@ mod tests {
     #[test]
     fn rain_is_wet_and_the_weather_of_the_day_follows_the_climate() {
         let time = WorldTime::from_utc(2024, 9, 4, 20, 30, 0.0);
-        assert!(weather_at(time, Some(WeatherKind::Rain)).rain_mm_h > 0.5);
-        assert_eq!(weather_at(time, None).rain_mm_h, 0.0);
+        let pier = Geodetic::from_degrees(34.0086, -118.4986, 5.0).to_ecef();
+        assert!(weather_at(time, Some(WeatherKind::Rain), pier).rain_mm_h > 0.5);
+        assert_eq!(weather_at(time, None, pier).rain_mm_h, 0.0);
     }
 
     #[test]

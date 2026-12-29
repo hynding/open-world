@@ -5,6 +5,9 @@
 /// Metres in a radian of latitude.
 const METRES_PER_RAD: f64 = 6_371_000.0;
 
+/// How far from its shore an outline still says something, in metres.
+const KNOWN_WITHIN_M: f64 = 400_000.0;
+
 /// An outline of the land, and the place weather is told for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Coast {
@@ -61,7 +64,8 @@ impl Coast {
     }
 
     /// How far a place is from the shore, in metres: more than 0 inland and
-    /// less over the sea. The place is given by its latitude and longitude,
+    /// less over the sea, and 0 so far off that the outline says nothing of it.
+    /// The place is given by its latitude and longitude,
     /// in radians.
     pub fn inland_m(&self, latitude_rad: f64, longitude_rad: f64) -> f64 {
         let shrinks = latitude_rad.cos();
@@ -89,7 +93,13 @@ impl Coast {
                 is_inland = !is_inland;
             }
         }
-        if is_inland { nearest } else { -nearest }
+        if nearest > KNOWN_WITHIN_M {
+            0.0
+        } else if is_inland {
+            nearest
+        } else {
+            -nearest
+        }
     }
 
     /// How far a place is from the middle toward a compass bearing, in
@@ -118,6 +128,8 @@ mod tests {
         assert!((-9_000.0..-5_000.0).contains(&inland_m(33.96, -118.55)));
         assert!(inland_m(33.39, -118.42) < -25_000.0);
         assert!(inland_m(34.20, -118.50) > 15_000.0);
+        // Nothing is known of London.
+        assert_eq!(inland_m(51.5, -0.1), 0.0);
     }
 
     #[test]
