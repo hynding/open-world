@@ -34,7 +34,7 @@ come off, lie where they fell, and are missed.
 
 ## Consequences
 
-- Play messages go to version 69, saves to version 10 and messages between servers to
+- Play messages go to version 73, saves to version 10 and messages between servers to
   version 13. Saves of version 9 load with their vehicles whole.
 - `Dents` holds the parts beside the four sides, and a stand-in for each kind of part is a
   figure like any other.

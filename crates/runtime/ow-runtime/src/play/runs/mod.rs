@@ -86,7 +86,18 @@ impl Race {
 enum Chosen {
     Race,
     Watch(Race),
-    Close,
+    Ask(RunsAsk),
+}
+
+/// What is asked for in the list of runs that is about the challenge itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunsAsk {
+    /// To begin it again from its start.
+    Again,
+    /// To leave it.
+    Leave,
+    /// To see the player's other challenges.
+    Others,
 }
 
 /// Something to say to the player of their attempt.
@@ -117,6 +128,10 @@ pub(crate) struct Runs {
     is_open: bool,
     /// What there is to say in the list.
     hint: String,
+    /// What was asked for in it, until that is taken.
+    asked: Option<RunsAsk>,
+    /// Whether the player began the challenge themselves, and whether it can begin again.
+    chosen: (bool, bool),
     pub(crate) watch: Option<Watch>,
     /// What there is to tell the log.
     news: Vec<String>,
@@ -353,9 +368,12 @@ impl Runs {
         self.said.take()
     }
 
-    /// Opens the list of runs. Returns false where there is no challenge.
-    pub(crate) fn open(&mut self) -> bool {
+    /// Opens the list of runs. `can_begin_again` is whether the challenge is one the player
+    /// began and can begin again. Returns false where there is no challenge.
+    pub(crate) fn open(&mut self, can_begin_again: bool) -> bool {
         self.hint.clear();
+        let is_chosen = self.was.as_ref().is_some_and(|was| was.chosen);
+        self.chosen = (is_chosen, is_chosen && can_begin_again);
         self.is_open = self.has_challenge();
         self.is_open
     }
@@ -363,6 +381,32 @@ impl Runs {
     /// Whether the list of runs is open.
     pub(crate) fn is_open(&self) -> bool {
         self.is_open
+    }
+
+    /// What was asked for in the list that is not about runs, once.
+    pub(crate) fn take_asked(&mut self) -> Option<RunsAsk> {
+        self.asked.take()
+    }
+
+    /// What there is to choose, each with what it does.
+    fn offers(&self, race: Race) -> Vec<(String, Chosen)> {
+        let mut offers = vec![(format!("Race against: {}", race.words()), Chosen::Race)];
+        if let Some(best) = &self.best {
+            let words = format!("Watch your best run: {}", in_words(best));
+            offers.push((words, Chosen::Watch(Race::Best)));
+        }
+        if let Some(last) = &self.last {
+            let words = format!("Watch your last run: {}", in_words(last));
+            offers.push((words, Chosen::Watch(Race::Last)));
+        }
+        let asks = [
+            (self.chosen.1, "Begin again", RunsAsk::Again),
+            (self.chosen.0, "Leave this challenge", RunsAsk::Leave),
+            (true, "Other challenges", RunsAsk::Others),
+        ];
+        let asks = asks.into_iter().filter(|(is_there, ..)| *is_there);
+        offers.extend(asks.map(|(_, words, ask)| (words.to_owned(), Chosen::Ask(ask))));
+        offers
     }
 
     /// The open list: the challenge, what there is to say, and the choices, each after its number.
@@ -373,38 +417,31 @@ impl Runs {
             None => "You have not finished this challenge yet".to_owned(),
         };
         let mut lines = vec![title.to_owned(), hint];
-        let mut offer = |words: String| lines.push(format!("{} {words}", lines.len() - 1));
-        offer(format!("Race against: {}", race.words()));
-        if let Some(best) = &self.best {
-            offer(format!("Watch your best run: {}", in_words(best)));
-        }
-        if let Some(last) = &self.last {
-            offer(format!("Watch your last run: {}", in_words(last)));
-        }
+        let offers = self.offers(race).into_iter().enumerate();
+        lines.extend(offers.map(|(place, (words, _))| format!("{} {words}", place + 1)));
         lines.push("0 Back to the game".to_owned());
         lines
     }
 
-    fn chosen(&self, key: Key) -> Option<Chosen> {
-        let number = match key {
-            Key::Escape | Key::U => 0,
-            other => crate::play::digit(other)?,
-        };
-        let has_best = self.best.is_some();
-        match number {
-            0 => Some(Chosen::Close),
-            1 => Some(Chosen::Race),
-            2 if has_best => Some(Chosen::Watch(Race::Best)),
-            3 if has_best && self.last.is_some() => Some(Chosen::Watch(Race::Last)),
-            2 if self.last.is_some() => Some(Chosen::Watch(Race::Last)),
-            _ => None,
-        }
-    }
-
     /// Takes a key pressed while the list is open.
     pub(crate) fn press(&mut self, key: Key, settings: &mut Settings) {
-        match self.chosen(key) {
-            Some(Chosen::Close) => self.is_open = false,
+        let number = match key {
+            Key::Escape | Key::U => 0,
+            other => match crate::play::digit(other) {
+                Some(number) => usize::from(number),
+                None => return,
+            },
+        };
+        let Some(place) = number.checked_sub(1) else {
+            self.is_open = false;
+            return;
+        };
+        let chosen = self.offers(settings.race).into_iter().nth(place);
+        match chosen.map(|(_, chosen)| chosen) {
+            Some(Chosen::Ask(ask)) => {
+                self.asked = Some(ask);
+                self.is_open = false;
+            }
             Some(Chosen::Race) => settings.race = settings.race.next(),
             Some(Chosen::Watch(_)) if self.is_under_way() => {
                 "Finish this attempt first".clone_into(&mut self.hint);

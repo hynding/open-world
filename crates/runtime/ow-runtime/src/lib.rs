@@ -15,6 +15,7 @@ mod body;
 mod breaker_mesh;
 mod car_mesh;
 mod carried;
+mod challenges;
 mod cleaners_mesh;
 mod client;
 mod cone_mesh;
@@ -76,6 +77,7 @@ mod works_mesh;
 mod yard_sale_mesh;
 
 pub use airliners::{AirRoute, AirSort};
+pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;
@@ -88,7 +90,9 @@ pub use lobby::{
 pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;
-pub use primitives::{cuboid_mesh, figure_mesh, plane_mesh, racket_mesh, spade_mesh, sphere_mesh};
+pub use primitives::{
+    club_mesh, cuboid_mesh, figure_mesh, plane_mesh, racket_mesh, spade_mesh, sphere_mesh,
+};
 pub use saves::{
     AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveKeeper, SaveNews, newest_save,
 };

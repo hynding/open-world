@@ -2,17 +2,17 @@
 //! show where to go, and what is told and undone as attempts end.
 
 use super::craft::{Craft, frame_under};
-use super::{CAR_COLOR, PlayConfig, PlayServer, Player};
+use super::{CAR_COLOR, DECK_WAIT_TICKS, PlayConfig, PlayServer, Player, deck_under};
 use crate::play::Digest;
 use crate::{ServerContext, spawn_replicated};
-use ow_character::Character;
 use ow_entity::Entity;
 use ow_flight::Flyer;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
-use ow_scenario::{Prop, PropKind, ScenarioEvent};
+use ow_scenario::{Prop, PropKind, Scenario, ScenarioEvent};
 use ow_session::{Appearance, AttemptStatus, Finish, NetId, PrimitiveShape};
 use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Paddleboard, Windsurfer};
 
@@ -28,6 +28,10 @@ const BOAT_NEEDS_M: f64 = 0.8;
 /// How far from its place a vehicle may be found and still be left there
 /// as the scenario begins again, in metres.
 const IN_PLACE_M: f64 = 1.0;
+/// How much room a player's own vehicle needs to any other, in metres, and how many places
+/// beside its own are tried for it.
+const VEHICLE_ROOM_M: f64 = 3.5;
+const VEHICLE_PLACES: u32 = 9;
 
 /// The vehicle that was made for a prop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +49,25 @@ struct Placed {
     /// to stand.
     dealt_with: bool,
     made: Option<Made>,
+    /// The player it was put out for, where that is one of theirs and not the session's.
+    owner: Option<PeerId>,
+    /// Whether it is done with, and goes as soon as nobody is in it.
+    going: bool,
+    /// How many ticks it has waited for the deck it is to stand on.
+    waited: u32,
+}
+
+impl Placed {
+    fn new(prop: Prop, owner: Option<PeerId>) -> Self {
+        Self {
+            prop,
+            dealt_with: false,
+            made: None,
+            owner,
+            going: false,
+            waited: 0,
+        }
+    }
 }
 
 /// A marker at a place a player is asked to go to.
@@ -64,8 +87,14 @@ pub(super) struct Stage {
 /// A digest of what a session's times depend on: its scenario, and the rules it is
 /// played by.
 pub(super) fn course_of(config: &PlayConfig) -> u32 {
+    course_by(&config.scenario, config)
+}
+
+/// A digest of what the times of a scenario depend on by the rules of a session. What it is
+/// called and what its times are worth is no part of that.
+pub(super) fn course_by(scenario: &Scenario, config: &PlayConfig) -> u32 {
     let mut digest = Digest::new();
-    digest.text(&config.scenario.to_text());
+    digest.text(&scenario.course().to_text());
     digest.text(&config.rules.to_text());
     digest.u64(u64::from(config.arcade));
     let whole = digest.value();
@@ -75,17 +104,16 @@ pub(super) fn course_of(config: &PlayConfig) -> u32 {
 impl Stage {
     pub(super) fn new(props: &[Prop]) -> Self {
         Self {
-            props: props
-                .iter()
-                .map(|prop| Placed {
-                    prop: *prop,
-                    dealt_with: false,
-                    made: None,
-                })
-                .collect(),
+            props: props.iter().map(|prop| Placed::new(*prop, None)).collect(),
             markers: Vec::new(),
             ticks: 0,
         }
+    }
+
+    /// Has vehicles put out for one player.
+    pub(super) fn add_props(&mut self, owner: PeerId, props: &[Prop]) {
+        let props = props.iter().map(|prop| Placed::new(*prop, Some(owner)));
+        self.props.extend(props);
     }
 
     /// Where vehicles are still to be put out, so that the ground there
@@ -95,6 +123,26 @@ impl Stage {
             .iter()
             .filter(|placed| !placed.dealt_with)
             .map(|placed| place_of(&placed.prop))
+    }
+}
+
+/// How long a player is told that there is no room for their vehicle, in seconds.
+const TOLD_FOR_S: f64 = 8.0;
+
+/// Whether a vehicle is put out on the water, and on no deck.
+fn floats(kind: PropKind) -> bool {
+    match kind {
+        PropKind::Boat
+        | PropKind::Dinghy
+        | PropKind::JetSki
+        | PropKind::Paddleboard
+        | PropKind::Windsurfer
+        | PropKind::Seaplane => true,
+        PropKind::Car
+        | PropKind::Motorcycle
+        | PropKind::Bicycle
+        | PropKind::Aeroplane
+        | PropKind::Helicopter => false,
     }
 }
 
@@ -177,11 +225,106 @@ impl PlayServer {
         !self.config.scenario.props.is_empty() && self.config.load.is_none()
     }
 
+    /// The deck a prop is to stand on, if it says it stands on one and one is there: its
+    /// height in metres above the ellipsoid.
+    fn deck_for(&self, prop: &Prop, ground_m: f64, physics: &dyn PhysicsPort) -> Option<f64> {
+        let deck_m = prop.deck_m.filter(|_| !floats(prop.kind))?;
+        deck_under(physics, place_of(prop), deck_m, ground_m)
+    }
+
+    /// Where a player's own vehicle can stand: in its place, or beside it where another
+    /// vehicle is there already, such as the same one of somebody who tries the same.
+    fn clear_of_vehicles(&self, prop: Prop) -> Prop {
+        let frame = LocalFrame::at(place_of(&prop));
+        let near = |place: Geodetic| {
+            let at = frame.to_local(place.to_ecef());
+            DVec3::new(at.x, 0.0, at.z)
+        };
+        let cars = self.cars.iter().filter(|unit| !unit.gone);
+        let others: Vec<DVec3> = cars
+            .map(|unit| near(unit.place))
+            .chain(self.crafts.iter().map(|unit| near(unit.place)))
+            .collect();
+        let ahead = ow_character::heading_vector(prop.heading_deg.to_radians());
+        let right = DVec3::new(-ahead.z, 0.0, ahead.x);
+        let beside = (0..VEHICLE_PLACES).map(|number| {
+            let out_m = f64::from(number.div_ceil(2)) * VEHICLE_ROOM_M;
+            right * if number % 2 == 0 { -out_m } else { out_m }
+        });
+        let is_clear = |at: &DVec3| {
+            others
+                .iter()
+                .all(|other| other.distance(*at) >= VEHICLE_ROOM_M * 0.9)
+        };
+        match beside.into_iter().find(is_clear) {
+            Some(shift) if shift != DVec3::ZERO => {
+                let place = Geodetic::from_ecef(frame.to_world(shift));
+                Prop {
+                    latitude_deg: place.latitude_rad.to_degrees(),
+                    longitude_deg: place.longitude_rad.to_degrees(),
+                    ..prop
+                }
+            }
+            _ => prop,
+        }
+    }
+
+    /// Is done with the vehicles that were put out for a player: each goes as soon as nobody
+    /// is in it.
+    pub(super) fn leave_props(&mut self, owner: PeerId) {
+        for placed in &mut self.stage.props {
+            placed.going |= placed.owner == Some(owner);
+        }
+    }
+
+    /// Takes away the vehicles that are done with.
+    fn clear_props(&mut self, context: &mut ServerContext<'_>) {
+        let mut index = 0;
+        while let Some(placed) = self.stage.props.get(index) {
+            let is_kept = !placed.going
+                || match placed.made {
+                    Some(Made::Craft(id)) => {
+                        let place = self.crafts.iter().position(|unit| unit.net_id == id);
+                        match place.and_then(|place| Some((place, self.crafts.get(place)?))) {
+                            Some((_, unit)) if unit.rider.is_some() => true,
+                            Some((place, _)) => {
+                                self.send_off_craft(place, context);
+                                false
+                            }
+                            None => false,
+                        }
+                    }
+                    Some(Made::Car(id)) => {
+                        let place = self
+                            .cars
+                            .iter()
+                            .position(|unit| unit.net_id == id && !unit.gone);
+                        match place.and_then(|place| Some((place, self.cars.get(place)?))) {
+                            Some((_, unit)) if unit.driver.is_some() => true,
+                            Some((place, _)) => {
+                                self.send_off_car(place, context);
+                                false
+                            }
+                            None => false,
+                        }
+                    }
+                    None => false,
+                };
+            if is_kept {
+                index += 1;
+            } else {
+                self.stage.props.remove(index);
+            }
+        }
+    }
+
     /// Puts out the scenario's vehicles, each once its ground is here.
     fn put_out_props(&mut self, sea_m: f64, context: &mut ServerContext<'_>) {
         for index in 0..self.stage.props.len() {
-            let prop = match self.stage.props.get(index) {
-                Some(placed) if !placed.dealt_with => placed.prop,
+            let (prop, owner, waited) = match self.stage.props.get(index) {
+                Some(placed) if !placed.dealt_with && !placed.going => {
+                    (placed.prop, placed.owner, placed.waited)
+                }
                 _ => continue,
             };
             let at = place_of(&prop);
@@ -192,9 +335,32 @@ impl PlayServer {
             else {
                 continue;
             };
+            let prop = if owner.is_some() {
+                self.clear_of_vehicles(prop)
+            } else {
+                prop
+            };
+            let at = place_of(&prop);
+            let deck_m = self.deck_for(&prop, ground_m, context.ports.physics.as_ref());
+            // A deck comes with the town around it, and the physics may show it a little later.
+            let is_high = prop
+                .deck_m
+                .is_some_and(|deck_m| !floats(prop.kind) && deck_m > ground_m + IN_PLACE_M);
+            if is_high && deck_m.is_none() {
+                let has_town = self
+                    .ground
+                    .has_town_around(at.latitude_rad, at.longitude_rad);
+                if !has_town || waited < DECK_WAIT_TICKS {
+                    if let Some(placed) = self.stage.props.get_mut(index) {
+                        placed.waited += u32::from(has_town);
+                    }
+                    continue;
+                }
+            }
+            let ground_m = deck_m.unwrap_or(ground_m);
             let heading = prop.heading_deg.to_radians();
             let made = if prop.kind == PropKind::Car {
-                self.put_car(at, None, heading, 1.0, CAR_COLOR, context)
+                self.put_car(at, deck_m, heading, 1.0, CAR_COLOR, context)
                     .and_then(|car| self.cars.get(car))
                     .map(|unit| Made::Car(unit.net_id))
             } else {
@@ -214,8 +380,14 @@ impl PlayServer {
                         prop.longitude_deg
                     ),
                 );
+                if let Some(player) = owner.and_then(|owner| self.players.get_mut(&owner)) {
+                    let words = format!("There is no room for the {} here", prop.kind.word());
+                    let until = context.clock.simulated_seconds() + TOLD_FOR_S;
+                    player.said = Some((words, until));
+                }
             }
             if let Some(placed) = self.stage.props.get_mut(index) {
+                placed.prop = prop;
                 placed.dealt_with = true;
                 placed.made = made;
             }
@@ -223,12 +395,18 @@ impl PlayServer {
     }
 
     /// Puts the scenario's vehicles that nobody is in back where they
-    /// began.
-    fn put_back_props(&mut self, sea_m: f64, context: &mut ServerContext<'_>) {
+    /// began: the session's own, or those put out for one player.
+    fn put_back_props(
+        &mut self,
+        owner: Option<PeerId>,
+        sea_m: f64,
+        context: &mut ServerContext<'_>,
+    ) {
         let placed: Vec<(Prop, Made)> = self
             .stage
             .props
             .iter()
+            .filter(|placed| placed.owner == owner && !placed.going)
             .filter_map(|placed| Some((placed.prop, placed.made?)))
             .collect();
         for (prop, made) in placed {
@@ -239,6 +417,9 @@ impl PlayServer {
             else {
                 continue;
             };
+            let ground_m = self
+                .deck_for(&prop, ground_m, context.ports.physics.as_ref())
+                .unwrap_or(ground_m);
             let away = |place: Geodetic| {
                 Geodetic::new(at.latitude_rad, at.longitude_rad, place.height_m)
                     .to_ecef()
@@ -363,7 +544,11 @@ impl PlayServer {
         let runner = &player.runner;
         runner.scenario().timing.is_timed().then(|| AttemptStatus {
             id: runner.scenario().id.clone(),
-            course: self.course,
+            course: player
+                .chosen
+                .as_ref()
+                .map_or(self.course, |chosen| chosen.course),
+            chosen: player.chosen.is_some(),
             clock_s: runner.clock_s() as f32,
             finish: runner.outcome().map(|outcome| Finish {
                 seconds: outcome.seconds as f32,
@@ -376,28 +561,28 @@ impl PlayServer {
     /// forgotten, and in a scenario that begins in the sky whoever is not in
     /// a vehicle is back up there, as they could not get there themselves.
     fn begin_again(&mut self, peer: PeerId) {
-        let start = self.config.start;
-        let in_the_sky = self.config.aloft_m.is_some_and(|aloft_m| aloft_m > 0.0);
+        let (mut start, mut heading_rad) = (self.config.start, self.config.heading_rad);
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
         player.kept.clear();
+        let own_start = player.runner.scenario().start;
+        if let (Some(_), Some(own)) = (&player.chosen, own_start) {
+            start = Geodetic::from_degrees(own.latitude_deg, own.longitude_deg, 0.0);
+            heading_rad = own.heading_deg.to_radians();
+        }
+        let in_the_sky = player.aloft_m.is_some_and(|aloft_m| aloft_m > 0.0);
         if in_the_sky && !player.is_carried() && player.driving.is_none() && player.riding.is_none()
         {
-            let mut fresh =
-                Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
-            fresh.health = player.character.health;
-            player.character = fresh;
-            player.place = start;
-            player.air = None;
             // Put up there as they were at first, once the ground is here.
-            player.world_known = false;
+            self.put_at(peer, start, heading_rad);
         }
     }
 
     /// One tick of the scenario's own things.
     pub(super) fn step_stage(&mut self, context: &mut ServerContext<'_>) {
         let sea_m = self.config.ocean.level_m();
+        self.clear_props(context);
         self.put_out_props(sea_m, context);
 
         let mut news: Vec<(PeerId, ScenarioEvent)> = Vec::new();
@@ -405,7 +590,11 @@ impl PlayServer {
             news.extend(player.news.drain(..).map(|event| (*peer, event)));
         }
         for (peer, event) in news {
-            let title = &self.config.scenario.title;
+            let Some(player) = self.players.get(&peer) else {
+                continue;
+            };
+            let owner = player.chosen.is_some().then_some(peer);
+            let title = &player.runner.scenario().title;
             let line = match &event {
                 ScenarioEvent::StepDone(_) => continue,
                 ScenarioEvent::Finished(None) => format!("a player finished \"{title}\""),
@@ -420,10 +609,16 @@ impl PlayServer {
                 ScenarioEvent::Again => format!("\"{title}\" can be tried again"),
             };
             context.ports.telemetry.log(Severity::Info, "play", &line);
+            if let ScenarioEvent::Finished(Some(outcome)) = event {
+                self.challenge_finished(peer, outcome, context);
+            }
             if matches!(event, ScenarioEvent::Failed(_) | ScenarioEvent::Again) {
                 self.begin_again(peer);
-                self.put_back_props(sea_m, context);
-                self.tell_script_again(peer, context);
+                self.put_back_props(owner, sea_m, context);
+                // The script is the session's scenario's.
+                if owner.is_none() {
+                    self.tell_script_again(peer, context);
+                }
             }
             self.stage.ticks = 0;
         }

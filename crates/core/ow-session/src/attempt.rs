@@ -23,6 +23,9 @@ pub struct AttemptStatus {
     /// A digest of the scenario and of the rules it is played by. Times can
     /// be set against each other only where it is the same.
     pub course: u32,
+    /// Whether the player began it themselves, and so can leave it for what
+    /// the session is about.
+    pub chosen: bool,
     /// How long the attempt has taken, in seconds. Zero until its first step
     /// is done.
     pub clock_s: f32,
@@ -34,6 +37,7 @@ impl AttemptStatus {
     pub(crate) fn write(&self, w: &mut ByteWriter) {
         w.string(&self.id);
         w.u32(self.course);
+        w.bool(self.chosen);
         w.f32(self.clock_s);
         w.u8(u8::from(self.finish.is_some()));
         if let Some(finish) = self.finish {
@@ -54,6 +58,7 @@ impl AttemptStatus {
         Ok(Self {
             id: id.to_owned(),
             course: r.u32()?,
+            chosen: r.bool()?,
             clock_s: seconds(r.f32()?),
             finish: if r.u8()? == 0 {
                 None
