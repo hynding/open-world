@@ -8,6 +8,7 @@
 //! client are the same code with different adapters.
 
 mod airliners;
+mod apart;
 mod bike_mesh;
 mod bin_mesh;
 mod body;

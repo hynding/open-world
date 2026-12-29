@@ -23,6 +23,7 @@ mod ground;
 mod horse;
 mod jet_ski;
 mod paddleboard;
+mod parts;
 mod sail;
 mod sub;
 mod tune;
@@ -38,6 +39,10 @@ pub use ground::{Footing, GroundRules};
 pub use horse::{HorseRules, Leap, Pace};
 pub use jet_ski::{JetSki, JetSkiRules};
 pub use paddleboard::{Paddleboard, PaddleboardRules};
+pub use parts::{
+    Build, Fixings, Handling, Held, MOST_PARTS, PartKind, PartRules, Parts, bike_part, boat_part,
+    car_part, helicopter_part, plane_part,
+};
 pub use sail::{Dinghy, DinghyControls, DinghyRules, boom_rad};
 pub use sub::{Sub, SubControls, SubRules};
 pub use tune::{FLAT, TUNED_PARTS, TuneRules, TuneStages, has_flat_tyres, with_tyres_flat};

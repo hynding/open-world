@@ -121,6 +121,7 @@ fn is_polished(kind: StandIn) -> bool {
     matches!(
         kind,
         StandIn::Car
+            | StandIn::CarPart
             | StandIn::Bus
             | StandIn::GarbageTruck
             | StandIn::GarbageTruckReaching
@@ -446,7 +447,7 @@ impl Presenter {
             size,
             color,
             ground_drop,
-            ..
+            dents,
         } = &drawn.appearance
         else {
             return None;
@@ -463,6 +464,12 @@ impl Presenter {
                 Some((Shape::Leg(*leg, color.map(f32::to_bits)), *at))
             }
             _ if part > 0 => None,
+            // Its rotor has come off.
+            StandIn::Helicopter | StandIn::HelicopterRunning
+                if dents.parts().is_off(ow_vehicles::helicopter_part::ROTOR) =>
+            {
+                None
+            }
             StandIn::Helicopter => Some((rotor, turned(hub(*size, *ground_drop), 0.0))),
             StandIn::HelicopterRunning => {
                 let turned_rad = (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);

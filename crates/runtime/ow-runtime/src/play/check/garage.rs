@@ -145,6 +145,8 @@ fn seated_in(
             height_m: None,
             heading_rad: 0.0,
             fuel: kept.1,
+            health: 1.0,
+            parts: ow_vehicles::Parts::WHOLE,
         }],
         ..SaveGame::default()
     };
@@ -481,6 +483,7 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
         car.fit = CarFit {
             fuel: 1.0,
             stages: parts,
+            parts: ow_vehicles::Parts::WHOLE,
         };
     }
     let mut session = Session::start(physics(), paved()?, |config| {
@@ -524,6 +527,7 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
             fit: CarFit {
                 fuel: HALF_FULL,
                 stages: [0, 1, 0],
+                parts: ow_vehicles::Parts::WHOLE,
             },
         }),
         ..game

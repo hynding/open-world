@@ -64,8 +64,8 @@ pub use cladding::{CladdingPicture, cladding_picture};
 pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins};
 pub use display::{Goods, add_displays};
 pub use docks::{
-    BerthedBoat, OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid, has_docks,
-    is_a_boat, open_boat,
+    BerthedBoat, BoatPiece, OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid,
+    has_docks, is_a_boat, open_boat, open_boat_in_pieces,
 };
 pub use entrance::{HouseDoor, Lift, add_entrances, door_steps, house_doors, lifts};
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};

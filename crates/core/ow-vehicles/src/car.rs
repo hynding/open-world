@@ -1,6 +1,7 @@
 //! A four-wheeled car.
 
-use crate::Footing;
+use crate::parts::Build;
+use crate::{Footing, Held, Parts};
 use ow_math::{Quat, Vec3};
 use ow_rules::rule_struct;
 
@@ -34,6 +35,20 @@ const SHIFT_UP_SHARE: f32 = 0.92;
 const SHIFT_DOWN_SHARE: f32 = 0.42;
 /// How much grip is left sideways when the handbrake locks a wheel.
 const LOCKED_SIDE_GRIP: f32 = 0.45;
+/// How far down a hub reaches where its wheel is gone, as a share of the wheel's radius.
+const HUB_REACHES: f32 = 0.45;
+/// What a bare hub scrapes over the road with, and what it holds sideways, both as a share
+/// of the weight on it.
+const HUB_SCRAPES: f32 = 0.42;
+const HUB_HOLDS: f32 = 0.3;
+/// The share of its usual push that a driven wheel still gives while the one on the other
+/// side is gone: most of it goes where there is nothing to turn.
+const DRIVES_ALONE: f32 = 0.55;
+/// What a wheel that hangs loose keeps of its grip, what it drags, as a share of the weight
+/// on it, and how far it points outwards, in radians.
+const LOOSE_GRIP: f32 = 0.6;
+const LOOSE_DRAGS: f32 = 0.05;
+const LOOSE_TOE_RAD: f32 = 0.09;
 
 rule_struct! {
     /// One car. The defaults are a compact front-wheel-drive saloon.
@@ -199,6 +214,8 @@ pub struct Car {
     pub speed_m_s: f32,
     /// What the ground under the car does for it.
     pub footing: Footing,
+    /// Which of its parts hang loose or are gone.
+    pub parts: Parts,
 }
 
 impl Car {
@@ -216,6 +233,7 @@ impl Car {
             wheel_angle_rad: [0.0; WHEELS],
             speed_m_s: 0.0,
             footing: Footing::default(),
+            parts: Parts::WHOLE,
         }
     }
 
@@ -284,6 +302,9 @@ impl Car {
 
     /// Advances the car's moving parts by `dt_seconds` and returns the
     /// forces to apply to its body for that time.
+    ///
+    /// Where a wheel is gone the car goes down on its hub, which scrapes, holds little and
+    /// neither drives nor brakes.
     pub fn step(
         &mut self,
         dt_seconds: f32,
@@ -359,9 +380,19 @@ impl Car {
         let corner_mass = rules.mass_kg as f32 / WHEELS as f32;
 
         let mounts = self.mounts();
-        let reach = self.reach_m();
+        let wheels = self.parts.wheels();
+        let whole_reach = self.reach_m();
         for (i, mount) in mounts.iter().enumerate() {
             let front = i < 2;
+            let held = wheels[i];
+            let is_gone = held == Held::Off;
+            // The free length of the spring stays; what is under it is shorter.
+            let radius = if is_gone {
+                radius * HUB_REACHES
+            } else {
+                radius
+            };
+            let reach = whole_reach - (rules.wheel_radius_m as f32).max(0.05) + radius;
             let Some(contact) = contacts[i].filter(|c| c.distance_m < reach) else {
                 self.grounded[i] = false;
                 self.compression_m[i] = 0.0;
@@ -391,8 +422,15 @@ impl Car {
             let offset = view.rotation.rotate(*mount) - up * contact.distance_m;
             let patch_velocity = view.linear_velocity + view.angular_velocity.cross(offset);
 
-            let heading = if front {
-                Quat::from_axis_angle(up, -self.steer_rad).rotate(forward)
+            let outward = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let toe_rad = if held == Held::Loose {
+                LOOSE_TOE_RAD * outward
+            } else {
+                0.0
+            };
+            let points_rad = toe_rad + if front { self.steer_rad } else { 0.0 };
+            let heading = if points_rad != 0.0 && !is_gone {
+                Quat::from_axis_angle(up, -points_rad).rotate(forward)
             } else {
                 forward
             };
@@ -401,11 +439,18 @@ impl Car {
             let across = normal.cross(along).normalize_or(right) * -1.0;
             let v_along = patch_velocity.dot(along);
             let v_across = patch_velocity.dot(across);
-            self.wheel_angle_rad[i] =
-                (self.wheel_angle_rad[i] + v_along / radius * dt_seconds) % std::f32::consts::TAU;
+            if !is_gone {
+                self.wheel_angle_rad[i] = (self.wheel_angle_rad[i] + v_along / radius * dt_seconds)
+                    % std::f32::consts::TAU;
+            }
 
-            let locked = controls.handbrake && !front;
-            let grip = rules.tyre_grip as f32 * self.footing.grip.clamp(0.0, 1.0) * load;
+            let locked = controls.handbrake && !front && !is_gone;
+            let holds = match held {
+                Held::Fast => rules.tyre_grip as f32,
+                Held::Loose => rules.tyre_grip as f32 * LOOSE_GRIP,
+                Held::Off => HUB_SCRAPES.hypot(HUB_HOLDS),
+            };
+            let grip = holds * self.footing.grip.clamp(0.0, 1.0) * load;
             // The force that would stop this corner of the car dead in one step.
             let stop_per_m_s = corner_mass / dt_seconds;
 
@@ -415,9 +460,18 @@ impl Car {
             let pull_along = corner_mass * view.gravity.dot(along);
             let pull_across = corner_mass * view.gravity.dot(across);
 
-            let mut f_along = if front { drive_per_wheel_n } else { 0.0 };
-            let mut brakes = rules.brake_force_n as f32 / WHEELS as f32 * brake
-                + (rules.rolling_resistance as f32 + self.footing.drags.max(0.0)) * load;
+            let mut f_along = match (front && !is_gone, wheels.get(i ^ 1)) {
+                (true, Some(Held::Off)) => drive_per_wheel_n * DRIVES_ALONE,
+                (true, _) => drive_per_wheel_n,
+                (false, _) => 0.0,
+            };
+            let (bites, scrapes) = match held {
+                Held::Fast => (1.0, 0.0),
+                Held::Loose => (1.0, LOOSE_DRAGS),
+                Held::Off => (0.0, HUB_SCRAPES),
+            };
+            let mut brakes = rules.brake_force_n as f32 / WHEELS as f32 * brake * bites
+                + (rules.rolling_resistance as f32 + self.footing.drags.max(0.0) + scrapes) * load;
             if locked {
                 brakes = brakes.max(grip);
             }
@@ -446,11 +500,12 @@ impl Car {
         }
 
         // Air.
+        let drags_more = self.parts.handling(Build::Car).drag as f32;
         let speed = view.linear_velocity.length();
         if speed > 0.01 {
             forces.push(CarForce {
                 force: view.linear_velocity
-                    * (-0.5 * AIR_DENSITY_KG_M3 * rules.drag_area_m2 as f32 * speed),
+                    * (-0.5 * AIR_DENSITY_KG_M3 * rules.drag_area_m2 as f32 * drags_more * speed),
                 offset_m: Vec3::ZERO,
             });
         }
@@ -751,6 +806,50 @@ mod tests {
             car.step(0.0, &full_throttle(), &view, &[None; WHEELS])
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_car_without_a_wheel_limps_and_pulls_to_that_side() {
+        use crate::car_part::WHEELS as FIRST;
+        let after = |held: &[(usize, Held)], controls: CarControls| {
+            let mut rig = Rig::new(CarRules::realistic());
+            for (wheel, held) in held {
+                rig.car.parts = rig.car.parts.with(FIRST + wheel, *held);
+            }
+            rig.run(8.0, controls);
+            rig
+        };
+        let whole = after(&[], full_throttle());
+        let limps = after(&[(0, Held::Off)], full_throttle());
+        assert!(whole.position.x.abs() < 0.2, "{}", whole.position.x);
+        assert!(
+            (2.0..whole.forward_speed() * 0.7).contains(&limps.forward_speed()),
+            "{} against {}",
+            limps.forward_speed(),
+            whole.forward_speed()
+        );
+        // Left is towards -X, and the car leans down on its hub there.
+        assert!(limps.position.x < -1.0, "{}", limps.position.x);
+        let right = limps.rotation.rotate(Vec3::X);
+        assert!(right.y > 0.02 && right.y < 0.3, "{right:?}");
+        // With neither front wheel nothing drives it.
+        let stuck = after(&[(0, Held::Off), (1, Held::Off)], full_throttle());
+        assert!(
+            stuck.forward_speed().abs() < 0.3,
+            "{}",
+            stuck.forward_speed()
+        );
+        assert!(stuck.position.y > 0.1 && stuck.position.y < whole.position.y);
+    }
+
+    #[test]
+    fn a_loose_wheel_slows_a_car_but_it_still_goes() {
+        let mut rig = Rig::new(CarRules::realistic());
+        rig.car.parts = Parts::WHOLE.with(crate::car_part::WHEELS + 1, Held::Loose);
+        rig.run(8.0, full_throttle());
+        let mut whole = Rig::new(CarRules::realistic());
+        whole.run(8.0, full_throttle());
+        assert!(rig.forward_speed() > 8.0 && rig.forward_speed() < whole.forward_speed() - 0.5);
     }
 
     #[test]

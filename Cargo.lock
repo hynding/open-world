@@ -341,6 +341,7 @@ dependencies = [
  "ow-rules",
  "ow-sound",
  "ow-terrain",
+ "ow-vehicles",
  "ow-weather",
  "ow-wire",
 ]

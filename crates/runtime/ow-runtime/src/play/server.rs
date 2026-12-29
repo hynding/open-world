@@ -82,6 +82,7 @@ mod charging;
 mod horses;
 mod open_ground;
 mod pads;
+mod parts;
 mod scooters;
 mod skateboard;
 mod slide;
@@ -582,6 +583,8 @@ struct CarUnit {
     /// How much of its strength blows on its front, back, left and right have taken,
     /// each 0 or more.
     blows: [f64; 4],
+    /// What holds its parts, and which of them hang loose or are gone.
+    fixings: ow_vehicles::Fixings,
     /// What colour it is.
     look: CarLook,
     /// Whether it is electric.
@@ -2038,6 +2041,11 @@ impl PlayServer {
             heading_rad,
             health,
             blows: [0.0; 4],
+            fixings: ow_vehicles::Fixings::new(
+                ow_vehicles::Build::Car,
+                net_id.0,
+                ow_vehicles::Parts::WHOLE,
+            ),
             look: CarLook::as_made([color[0], color[1], color[2]]),
             electric,
             ground: ow_terrain::Ground::default(),

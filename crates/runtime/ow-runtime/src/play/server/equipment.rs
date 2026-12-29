@@ -22,7 +22,7 @@ use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, Throws};
 use ow_sound::NoiseKind;
-use ow_vehicles::{has_flat_tyres, with_tyres_flat};
+use ow_vehicles::{Held, has_flat_tyres, with_tyres_flat};
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
 
@@ -1177,6 +1177,12 @@ impl PlayServer {
             .cars
             .iter_mut()
             .filter(|unit| !unit.gone && !unit.is_sound())
+            // It has no new parts in it, for what is only missing some.
+            .filter(|unit| {
+                unit.health < 1.0
+                    || has_flat_tyres(unit.stages)
+                    || unit.fixings.parts().that_are(Held::Loose).next().is_some()
+            })
             .map(|unit| (unit.place.to_ecef().distance(here), unit))
             .filter(|(far, _)| *far <= CAR_REACH_M)
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -1191,6 +1197,7 @@ impl PlayServer {
             return format!("{name}: you have none.");
         }
         unit.health = (unit.health + share.max(0.0)).min(1.0);
+        unit.fixings.fasten_loose();
         unit.stages = with_tyres_flat(unit.stages, false);
         unit.car.rules = tune.tuned(&made, unit.stages);
         self.equipment.watch.mended += 1;

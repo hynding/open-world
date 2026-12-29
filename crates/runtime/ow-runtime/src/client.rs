@@ -208,6 +208,15 @@ impl ClientContext<'_> {
             self.car_lead.stands_on(status.ground, &status.weather);
             self.car_lead
                 .fitted_with(status.stages, status.engine_rpm <= 0.0);
+            let own = status.follow.and_then(|own| {
+                self.snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == own)
+            });
+            if let Some(Appearance::Figure { dents, .. }) = own.map(|own| &own.appearance) {
+                self.car_lead.worn(dents.parts());
+            }
             self.car_lead.sent(input, self.elapsed_seconds, power);
         }
         let dry = self.status.filter(|status| status.fuel == 0.0);
@@ -679,12 +688,19 @@ impl Client {
                 Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
                 _ => self.craft_lead.wheels_of(0.0),
             };
+            let worn = match &entity.appearance {
+                Appearance::Figure { kind, dents, .. } => {
+                    kind.build().map(|build| (build, dents.parts()))
+                }
+                _ => None,
+            };
             self.craft_lead.heard(&CraftNews {
                 status,
                 at_s: status.tick as f64 / self.view.tick_hz().max(1.0),
                 place_m,
                 rotation,
                 wheels,
+                worn,
                 drawn_m: entity.transform.translation,
             });
         }

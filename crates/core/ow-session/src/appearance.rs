@@ -1,7 +1,9 @@
 //! How a replicated entity should look, described without any renderer types.
 
 use crate::NetId;
+use crate::fit::{read_parts, write_parts};
 use ow_math::Vec3;
+use ow_vehicles::{Build, Held, Parts};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// A simple solid the client can build without loading a model.
@@ -291,11 +293,25 @@ pub enum StandIn {
     YardSale,
     /// A coin telescope on its post, which looks towards -Z.
     Telescope,
+    /// A part that has come off a car, and lies by itself. The size, the colour and the
+    /// ground drop are the car's; [`Dents::part`] says which part it is, and the origin is in
+    /// the middle of that.
+    CarPart,
+    /// A part that has come off a motorcycle, given as one of a car is.
+    BikePart,
+    /// A part that has come off an open boat, given as one of a car is.
+    BoatPart,
+    /// A part that has come off an aeroplane, given as one of a car is.
+    PlanePart,
+    /// A part that has come off an aeroplane on floats, given as one of a car is.
+    SeaplanePart,
+    /// A part that has come off a helicopter, given as one of a car is.
+    HelicopterPart,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 96] = [
+    pub const ALL: [Self; 102] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -392,7 +408,53 @@ impl StandIn {
         Self::IceCreamTruckSelling,
         Self::YardSale,
         Self::Telescope,
+        Self::CarPart,
+        Self::BikePart,
+        Self::BoatPart,
+        Self::PlanePart,
+        Self::SeaplanePart,
+        Self::HelicopterPart,
     ];
+
+    /// What this figure is put together from, if parts can come off it.
+    pub fn build(self) -> Option<Build> {
+        Some(match self {
+            Self::Car | Self::PoliceCar | Self::PoliceCarHurrying | Self::PoliceCarThere => {
+                Build::Car
+            }
+            Self::Bike => Build::Motorcycle,
+            Self::Boat => Build::Boat,
+            Self::Plane => Build::Aeroplane,
+            Self::Seaplane => Build::Seaplane,
+            Self::Helicopter | Self::HelicopterRunning => Build::Helicopter,
+            _ => return None,
+        })
+    }
+
+    /// The figure of a part that has come off such a vehicle.
+    pub fn part_of(build: Build) -> Self {
+        match build {
+            Build::Car => Self::CarPart,
+            Build::Motorcycle => Self::BikePart,
+            Build::Boat => Self::BoatPart,
+            Build::Aeroplane => Self::PlanePart,
+            Build::Seaplane => Self::SeaplanePart,
+            Build::Helicopter => Self::HelicopterPart,
+        }
+    }
+
+    /// What this figure came off, if it is a part that lies by itself.
+    pub fn came_off(self) -> Option<Build> {
+        Some(match self {
+            Self::CarPart => Build::Car,
+            Self::BikePart => Build::Motorcycle,
+            Self::BoatPart => Build::Boat,
+            Self::PlanePart => Build::Aeroplane,
+            Self::SeaplanePart => Build::Seaplane,
+            Self::HelicopterPart => Build::Helicopter,
+            _ => return None,
+        })
+    }
 }
 
 /// Where on a person something that goes with them is drawn. The client
@@ -423,13 +485,20 @@ impl CarriedAt {
     ];
 }
 
-/// How knocked in the four sides of a car are, each 0 for whole to 3 for crushed.
+/// How knocked in the four sides of a car are, each 0 for whole to 3 for crushed, and which
+/// parts of a vehicle hang loose or are gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Dents(u8);
+pub struct Dents {
+    sides: u8,
+    parts: Parts,
+}
 
 impl Dents {
     /// Nothing is dented.
-    pub const NONE: Self = Self(0);
+    pub const NONE: Self = Self {
+        sides: 0,
+        parts: Parts::WHOLE,
+    };
     /// The worst a side can be.
     pub const WORST: u8 = 3;
     /// The shares of a car's strength, 0 to 1, that have gone when the side that took
@@ -453,12 +522,35 @@ impl Dents {
             let level = Self::FROM.iter().filter(|from| gone * took >= **from);
             dents |= (level.count() as u8) << (side * 2);
         }
-        Self(dents)
+        Self {
+            sides: dents,
+            parts: Parts::WHOLE,
+        }
+    }
+
+    /// The same on a vehicle whose parts are like this.
+    pub fn with_parts(self, parts: Parts) -> Self {
+        Self { parts, ..self }
+    }
+
+    /// Which parts hang loose or are gone.
+    pub fn parts(self) -> Parts {
+        self.parts
+    }
+
+    /// The same dents on one part that lies by itself.
+    pub fn of_part(self, number: usize) -> Self {
+        self.with_parts(Parts::WHOLE.with(number, Held::Off))
+    }
+
+    /// Which part it is that lies by itself.
+    pub fn part(self) -> Option<usize> {
+        self.parts.that_are(Held::Off).next()
     }
 
     /// How dented the front, the back, the left and the right are, 0 to 3.
     pub fn sides(self) -> [u8; 4] {
-        [0, 2, 4, 6].map(|by| (self.0 >> by) & 3)
+        [0, 2, 4, 6].map(|by| (self.sides >> by) & 3)
     }
 }
 
@@ -568,7 +660,8 @@ impl Appearance {
                     w.f32(v);
                 }
                 w.f32(*ground_drop);
-                w.u8(dents.0);
+                w.u8(dents.sides);
+                write_parts(w, dents.parts);
             }
             Self::Carried {
                 by,
@@ -614,7 +707,11 @@ impl Appearance {
                     size,
                     color,
                     ground_drop: r.f32()?,
-                    dents: Dents(r.u8()?),
+                    dents: Dents {
+                        sides: r.u8()?,
+                        // What cannot be is drawn whole.
+                        parts: read_parts(r)?.unwrap_or_default(),
+                    },
                 })
             }
             4 => {
@@ -647,6 +744,12 @@ mod tests {
         assert_eq!(Dents::of(1.0, [0.0; 4]).sides(), [3, 0, 0, 0]);
         let dents = Dents::of(0.8, [0.1, 0.0, 0.5, 0.25]);
         assert_eq!(dents.sides(), [1, 0, 3, 2]);
+        let parts = Parts::WHOLE
+            .with(0, Held::Off)
+            .with(4, Held::Loose)
+            .with(11, Held::Off);
+        let dents = dents.with_parts(parts);
+        assert_eq!((dents.part(), dents.of_part(4).part()), (Some(0), Some(4)));
         let car = Appearance::Figure {
             kind: StandIn::Car,
             size: Vec3::new(1.8, 1.45, 4.4),
@@ -658,6 +761,19 @@ mod tests {
         car.write(&mut w);
         let bytes = w.into_bytes();
         assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(car));
+    }
+
+    #[test]
+    fn every_vehicle_that_comes_apart_has_a_figure_for_its_parts() {
+        let mut seen = 0;
+        for kind in StandIn::ALL {
+            if let Some(build) = kind.build() {
+                assert_eq!(StandIn::part_of(build).came_off(), Some(build));
+                assert_eq!(kind.came_off(), None);
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 10);
     }
 
     #[test]

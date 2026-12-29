@@ -7,6 +7,7 @@
 
 use super::PlayServer;
 use super::damage::{PaneKey, struck};
+use super::parts::Shed;
 use super::struck::Oncoming;
 use crate::{ServerContext, spawn_replicated};
 use ow_destruction::{BlastRules, blast_kpa};
@@ -184,6 +185,7 @@ impl PlayServer {
         let kpa_at = |at: DVec3| Some(blast_kpa(energy_j, at.distance(middle)));
         let mut pushed = 0;
         let mut going = Vec::new();
+        let mut shed: Vec<Shed> = Vec::new();
         for (index, unit) in self.cars.iter_mut().enumerate() {
             let Ok(state) = physics.body_state(unit.body) else {
                 continue;
@@ -203,6 +205,14 @@ impl PlayServer {
             unit.health = (unit.health - share).max(0.0);
             let from = state.transform.rotation.inverse() * (middle - at).as_vec3();
             struck(&mut unit.blows, from, share);
+            let parts = unit.fixings.struck(from, share, &self.gear.parts);
+            if !parts.is_empty() {
+                shed.push(Shed {
+                    entity: unit.entity,
+                    parts,
+                    velocity,
+                });
+            }
             pushed += 1;
         }
         let light = self.damage.loose().map(|body| (body, 0.0));
@@ -231,6 +241,7 @@ impl PlayServer {
                 pushed += 1;
             }
         }
+        self.throw_parts(shed, context);
         for (index, velocity) in going {
             self.car_put_down_going(index, velocity);
         }
