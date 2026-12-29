@@ -23,6 +23,7 @@ use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
 use ow_math::{DVec3, Vec3};
 use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 use std::collections::BTreeMap;
 
@@ -887,6 +888,16 @@ impl PlayServer {
 
     /// Notes for checks and tools what there is of music on the streets.
     pub(super) fn note_music(&self, context: &mut ServerContext<'_>) {
+        let before = context.world.resource::<StreetWatch>();
+        if before.is_some_and(|before| before.mail_brought == 0)
+            && self.town.street_watch.mail_brought > 0
+        {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "a mail carrier left the mail at a house",
+            );
+        }
         context.world.insert_resource(self.town.street_watch);
     }
 }
