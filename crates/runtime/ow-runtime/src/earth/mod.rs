@@ -36,6 +36,7 @@ mod heavens;
 mod hoses;
 mod kelp;
 mod kerb_bins;
+mod kites;
 mod labels;
 mod lamps;
 mod landmarks;

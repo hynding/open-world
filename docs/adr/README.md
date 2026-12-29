@@ -258,3 +258,4 @@ core crate, and any exception to the engineering standards.
 | [0301](0301-clear-view.md) | The camera comes in front of tents, tall vehicles and stop signs |
 | [0302](0302-airships-along-the-coast.md) | Airships drift along the coast on ways the application gives, by the shared time |
 | [0303](0303-shooting-stars.md) | Shooting stars come with the real showers of the year, and are the same for everybody |
+| [0304](0304-kites-on-the-beach.md) | Some groups on the beach fly a kite in the wind or have built a sand castle |

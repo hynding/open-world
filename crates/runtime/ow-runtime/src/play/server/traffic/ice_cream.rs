@@ -41,6 +41,9 @@ const WAITING_FROM: usize = 1 << 16;
 pub(super) const AT_WINDOW_M: f64 = 2.5;
 /// Whoever goes slower than this stands still, in metres per second.
 const STILL_BELOW_M_S: f32 = 0.5;
+/// Whoever is this near a truck need not stand still for it to stop, in metres from its middle:
+/// they are on their way to it.
+const COMES_UP_M: f64 = 13.0;
 /// How far off its side whoever buys stands, in metres.
 const BUYS_ASIDE_M: f64 = 0.7;
 /// Mixed into the number of a tile for its trucks.
@@ -154,7 +157,10 @@ impl Traffic {
         let waits = self
             .waiting
             .iter()
-            .filter(|(at, is_still)| *is_still && at.distance(here) < near_m)
+            .filter(|(at, is_still)| {
+                let away_m = at.distance(here);
+                away_m < if *is_still { near_m } else { COMES_UP_M }
+            })
             .filter_map(|(at, _)| {
                 let (gone_m, beside_m) = lane.beside(*at)?;
                 let is_beside = beside_m > lane.side_m - lane.half_wide_m + LEFT_OF_ROAD_M

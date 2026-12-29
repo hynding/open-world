@@ -9,6 +9,7 @@ use crate::ClientPorts;
 use crate::body::{Fineness, Looks, Pose, body_mesh};
 use crate::earth::built::BuiltLayer;
 use crate::earth::kelp::{Drawn, GroundM, erase, square_rng};
+use crate::earth::kites::Flier;
 use crate::earth::lawn::Covers;
 use crate::primitives::push_box;
 use ow_built::GeoPoint;
@@ -82,6 +83,27 @@ const PANELS: usize = 8;
 const TALL_M: (f64, f64) = (1.58, 1.86);
 /// How high the middle of somebody who lies on the sand is, in metres.
 const LIES_UP_M: f32 = 0.14;
+
+/// One group in so many has somebody who flies a kite, and one in so many others has built a
+/// sand castle.
+const KITE_ONE_IN: u64 = 5;
+const CASTLE_ONE_IN: u64 = 4;
+/// Where the one with the kite stands in the group and where the string is held, in metres.
+const FLIER_AT: Vec3 = Vec3::new(0.3, 0.0, -2.3);
+const HAND_AT: Vec3 = Vec3::new(0.3, 1.45, -1.95);
+/// Where the castle is, and the colour of wet sand, linear.
+const CASTLE_AT: Vec3 = Vec3::new(-1.3, 0.0, -2.1);
+const WET_SAND: [f32; 4] = [0.3, 0.225, 0.14, 1.0];
+
+/// Whether a group has a kite, by its number.
+fn has_kite(seed: u64) -> bool {
+    (seed >> 40).is_multiple_of(KITE_ONE_IN)
+}
+
+/// Whether a group has a castle, by its number.
+fn has_castle(seed: u64) -> bool {
+    (seed >> 32).is_multiple_of(CASTLE_ONE_IN)
+}
 
 /// What the day is like, for those who may go to the beach.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -313,6 +335,53 @@ fn push_chair(mesh: &mut MeshData, at: Vec3, color: [f32; 4]) {
     }
 }
 
+/// Adds a round tower of sand, narrower at its top, with a pointed heap on it.
+fn push_tower(mesh: &mut MeshData, foot: Vec3, (wide, high): (f32, f32)) {
+    const SIDES: usize = 6;
+    let rings = [
+        (1.0, 0.0),
+        (0.78, 0.72),
+        (0.9, 0.74),
+        (0.86, 0.84),
+        (0.0, 1.0),
+    ];
+    let at = |(out, up): (f32, f32), side: usize| {
+        let (sin, cos) = (side as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+        foot + Vec3::new(sin * wide * out, high * up, cos * wide * out)
+    };
+    for pair in rings.windows(2) {
+        let [low, top] = pair else { continue };
+        for side in 0..SIDES {
+            let corners = [
+                at(*low, side),
+                at(*low, side + 1),
+                at(*top, side + 1),
+                at(*top, side),
+            ];
+            push_cloth(mesh, corners, WET_SAND);
+        }
+    }
+}
+
+/// Adds a castle of sand: walls round a keep with a tower at each corner, and the bucket it was
+/// made with.
+fn push_castle(mesh: &mut MeshData, at: Vec3, bucket: [f32; 4]) {
+    push_tower(mesh, at, (0.17, 0.46));
+    for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        push_tower(mesh, at + Vec3::new(x * 0.32, 0.0, z * 0.32), (0.1, 0.3));
+        // The wall to the next one round.
+        let middle = Vec3::new((x - z) * 0.16, 0.08, (x + z) * 0.16);
+        let size = if x == z {
+            Vec3::new(0.09, 0.16, 0.55)
+        } else {
+            Vec3::new(0.55, 0.16, 0.09)
+        };
+        push_box(mesh, at + middle, size, WET_SAND);
+    }
+    let stands = at + Vec3::new(0.62, 0.1, 0.1);
+    push_box(mesh, stands, Vec3::new(0.16, 0.2, 0.16), bucket);
+}
+
 /// Adds somebody `tall_m` high in a pose, moved by `place` from where they would stand.
 fn push_person(
     mesh: &mut MeshData,
@@ -385,6 +454,22 @@ fn group_mesh(pitch: &Pitch, with_people: bool) -> MeshData {
             WHITE,
         );
     }
+    // Too small to be seen from where the people are not.
+    if has_castle(pitch.seed) && with_people {
+        push_castle(&mut mesh, CASTLE_AT, towel);
+    }
+    if has_kite(pitch.seed) && with_people {
+        // With their back to the water, for by day the wind comes from there.
+        let turned = Quat::from_rotation_y(std::f32::consts::PI);
+        let place = |own: Vec3| own + FLIER_AT;
+        push_person(
+            &mut mesh,
+            person(&mut rng),
+            &Pose::filming(),
+            &place,
+            turned,
+        );
+    }
     // Boxes have places on a picture, and nothing else here has any.
     mesh.uvs.clear();
     // All of it follows the sand.
@@ -410,6 +495,22 @@ impl Bathers {
             .values()
             .filter(|square| square.drawn.is_some())
             .count()
+    }
+
+    /// Those who are there now with a kite.
+    pub(crate) fn fliers(&self) -> Vec<Flier> {
+        let there = self.squares.values().filter(|square| {
+            let shown = square.drawn.as_ref();
+            shown.is_some_and(|(_, with_people)| *with_people)
+        });
+        there
+            .filter_map(|square| square.pitch)
+            .filter(|pitch| has_kite(pitch.seed))
+            .map(|pitch| Flier {
+                seed: pitch.seed,
+                hand: stands_at(&pitch).transform_point(HAND_AT),
+            })
+            .collect()
     }
 
     /// Shows those round `eye`, in Earth-centred metres, on such a day. `ground_m` knows only
@@ -559,6 +660,13 @@ fn erase_square(render: &mut dyn RenderPort, square: &mut Square) {
     erase(render, &mut drawn);
 }
 
+/// How a group is placed in the world.
+fn stands_at(pitch: &Pitch) -> Transform {
+    let frame = LocalFrame::at(pitch.at);
+    let turned = frame.orientation() * DQuat::from_rotation_y(-pitch.faces_rad);
+    Transform::from_translation(frame.origin).with_rotation(turned.as_quat())
+}
+
 fn draw(
     render: &mut dyn RenderPort,
     pitch: &Pitch,
@@ -566,9 +674,7 @@ fn draw(
     material: MaterialHandle,
 ) -> Option<Drawn> {
     let mesh = render.create_mesh(group_mesh(pitch, people)).ok()?;
-    let frame = LocalFrame::at(pitch.at);
-    let turned = frame.orientation() * DQuat::from_rotation_y(-pitch.faces_rad);
-    let at = Transform::from_translation(frame.origin).with_rotation(turned.as_quat());
+    let at = stands_at(pitch);
     match render.spawn_instance(InstanceDesc::new(mesh, material, at)) {
         Ok(instance) => Some((mesh, instance)),
         Err(_) => {

@@ -25,6 +25,7 @@ use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
 use crate::earth::kerb_bins::{self, BinLayer, Comer};
+use crate::earth::kites::KiteLayer;
 use crate::earth::labels::put_before;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
@@ -316,6 +317,7 @@ pub struct EarthViewer {
     kelp: KelpLayer,
     seabed: SeabedLife,
     bathers: Bathers,
+    kites: KiteLayer,
     sparks: SparkLayer,
     rainbow: Rainbow,
     airliners: AirlinerLayer,
@@ -676,6 +678,7 @@ impl EarthViewer {
             airliners: AirlinerLayer::default(),
             voyages: VoyageLayer::default(),
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
+            kites: KiteLayer::default(),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
             stands_on: StandsOn::default(),
@@ -2573,9 +2576,16 @@ impl ClientModule for EarthViewer {
                     is_fine.then(|| ground_m(latitude, longitude)).flatten()
                 };
                 self.bathers.update(context.ports, eye, day, built, &fine_m);
+                self.kites.update(
+                    context.ports,
+                    &self.bathers.fliers(),
+                    self.wind_m_s(),
+                    sea.seconds,
+                );
             }
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("beach.groups", self.bathers.count() as f64);
+            telemetry.gauge("beach.kites", self.kites.count() as f64);
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
