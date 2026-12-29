@@ -1913,7 +1913,8 @@ impl Traffic {
             let mut others_seen: Vec<Seen> = Vec::new();
             let half_m = car.half_m;
             let mut beside_it = Beside::default();
-            let looks_m = car.driver.speed_m_s * LOOKS_BEFORE_IT_MOVES_S;
+            let own_m_s = car.driver.speed_m_s;
+            let looks_m = own_m_s * LOOKS_BEFORE_IT_MOVES_S;
             let mut note = |at: DVec3| {
                 let (along, aside) = from_car(at);
                 if along > -half_length && along < ROUND_AHEAD_M {
@@ -1926,11 +1927,13 @@ impl Traffic {
                 }
                 note(placed.at);
                 let turned = (placed.heading_rad - own_heading).sin_cos();
+                // Behind one that drives on it moves back in, rather than past it on that side.
+                let away_m_s = (placed.speed_m_s * turned.1).clamp(0.0, own_m_s.max(0.0));
                 beside_it.note(
                     from_car(placed.at),
                     half_m,
                     turned_by(placed.half_m, turned),
-                    looks_m,
+                    looks_m - away_m_s * LOOKS_BEFORE_IT_MOVES_S,
                 );
                 // A car going the same way moves off at its own speed;
                 // one that faces this one, or is going nowhere, stands.
