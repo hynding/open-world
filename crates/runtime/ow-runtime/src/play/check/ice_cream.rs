@@ -2,8 +2,9 @@
 //!
 //! On a warm afternoon one comes slowly along a street of houses, stops with its window by
 //! whoever stands at the kerb, sells them an ice cream and goes on. People from the
-//! street buy one too. In the morning there is none.
+//! street buy one too, and whoever eats one holds it. In the morning there is none.
 
+use super::equipment::from_bag;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, STREET_NORTH_M, STREET_WIDTH_M, Session, expect};
@@ -150,6 +151,13 @@ pub fn check_ice_cream(
     let paid = money - session.status().money_cents;
     expect(watch.ice_creams == 1 && paid == 400, || {
         format!("sold {} for {paid} cents", watch.ice_creams)
+    })?;
+    // The player eats theirs, and holds it meanwhile.
+    let before = cones(&session);
+    from_bag(&mut session, "Ice cream", false)?;
+    let after = cones(&session);
+    expect(after > before, || {
+        format!("the player holds none: {before} ice creams and then {after}")
     })?;
     let mut left_s = 0.0;
     let mut in_line = 0;

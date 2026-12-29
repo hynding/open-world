@@ -177,8 +177,12 @@ const CAR_REACH_M: f64 = 3.5;
 const SUNK_M: f64 = 0.7;
 /// The fastest a car may be moving for its driver to get out, in metres per second.
 const EXIT_SPEED_M_S: f32 = 2.5;
-/// Where the driver stands after getting out, to the left of the balance point, in metres.
+/// Where the driver stands after getting out, to the side of the balance point, in metres.
 const EXIT_SIDE_M: f32 = 1.9;
+/// How far over the balance point the middle of whoever gets out has to have room, in metres,
+/// and half the height of the room they need there, without the round ends.
+const EXIT_ABOVE_M: f32 = 0.6;
+const EXIT_HALF_M: f32 = 0.2;
 /// How many players stand abreast in each row behind the start.
 const JOINING_ROW: usize = 4;
 /// The gap between players abreast at the start, in metres.
@@ -665,7 +669,12 @@ struct Around<'a> {
     escalators: (&'a [ow_built::Escalator], f64),
     /// How what they stand on has moved, in metres per second in the frame.
     carried_m_s: DVec3,
+    /// The bodies of the cars in traffic and of trams, which come up to people of themselves.
+    traffic: &'a [BodyId],
 }
+
+/// What is nearer than this to where a look begins has that in it, in metres.
+const INSIDE_M: f64 = 1e-3;
 
 impl Around<'_> {
     /// How far above a height over the frame's middle the underside of a
@@ -844,7 +853,13 @@ impl Surroundings for Around<'_> {
             let from = self.frame.to_world(DVec3::new(east_m, below_m, south_m));
             let down = (self.frame.up * -1.0).as_vec3();
             if let Some(hit) = self.physics.raycast(from, down, drop, self.ignore) {
-                let height_m = below_m - hit.distance_m;
+                // Whoever a car in traffic has come over is not to rise through it.
+                let is_inside = hit.distance_m < INSIDE_M && self.traffic.contains(&hit.body);
+                let height_m = if is_inside {
+                    below_m - self.rules.step_height_m
+                } else {
+                    below_m - hit.distance_m
+                };
                 if height_m > best.height_m {
                     best = Ground {
                         height_m,
@@ -2638,12 +2653,26 @@ impl PlayServer {
             if state.linear_velocity.length() > EXIT_SPEED_M_S {
                 return;
             }
-            let beside = state.transform.translation
-                + state
-                    .transform
-                    .rotation
-                    .rotate(Vec3::new(-EXIT_SIDE_M, 0.0, 0.0))
-                    .as_dvec3();
+            let left = state.transform.rotation.rotate(-Vec3::X);
+            let has_room = |out: Vec3| {
+                let radius_m = self.character_rules.radius_m;
+                let standing = Shape::Capsule {
+                    half_height_m: EXIT_HALF_M,
+                    radius_m: radius_m as f32,
+                };
+                let mut from = state.transform;
+                from.translation += (from.rotation.rotate(Vec3::Y) * EXIT_ABOVE_M).as_dvec3();
+                let reach_m = f64::from(EXIT_SIDE_M);
+                let hit = physics.cast_shape(&standing, from, out, reach_m, Some(unit.body));
+                hit.is_none_or(|hit| player.body == Some(hit.body))
+            };
+            // On the driver's side, or on the other when something is close by there.
+            let out = if !has_room(left) && has_room(-left) {
+                -left
+            } else {
+                left
+            };
+            let beside = state.transform.translation + (out * EXIT_SIDE_M).as_dvec3();
             let mut place = Geodetic::from_ecef(beside);
             place.height_m = self
                 .ground
@@ -2863,6 +2892,8 @@ impl PlayServer {
         let tick = context.clock.tick().0;
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        let traffic: Vec<BodyId> = self.traffic.bodies().chain(self.trams.bodies()).collect();
+        let nudging = self.nudging();
         let conflict = self.town.conflict;
         let strike = self.town.strike;
         let people_in_the_way = self.town.people_standing();
@@ -2964,6 +2995,7 @@ impl PlayServer {
                     ladders: self.ladders.all(),
                     escalators: (self.ladders.escalators(), escalators_m_s),
                     carried_m_s: frame.direction_to_local(carried) + off_m_s,
+                    traffic: &traffic,
                 };
                 // Nobody moves until everything solid around them is there.
                 let mut ready = self
@@ -3109,6 +3141,7 @@ impl PlayServer {
                         player.sprinting = false;
                     } else {
                         let report = player.character.step(dt, &intent, &rules, &around);
+                        around.nudge(&mut player.character.position, &nudging, dt);
                         // A hard landing on the ground that is survived
                         // knocks the player down.
                         if let Some(landed_m_s) = report.landed_m_s
