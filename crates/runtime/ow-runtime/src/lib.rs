@@ -47,6 +47,7 @@ mod ports;
 mod presentation;
 mod primitives;
 mod race_arch_mesh;
+mod rejoin;
 mod sail_mesh;
 mod saves;
 mod sea;
@@ -95,6 +96,7 @@ pub use presentation::Presenter;
 pub use primitives::{
     club_mesh, cuboid_mesh, figure_mesh, plane_mesh, racket_mesh, spade_mesh, sphere_mesh,
 };
+pub use rejoin::Rejoin;
 pub use saves::{
     AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveKeeper, SaveNews, SavedGames,
     Unreadable, saved_games,

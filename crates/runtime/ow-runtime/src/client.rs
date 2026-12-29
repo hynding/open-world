@@ -28,6 +28,10 @@ use std::collections::BTreeMap;
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
 
+/// The most one frame counts towards how long nothing has been heard, in seconds:
+/// a window that was hidden for an hour has not listened for an hour.
+const FRAME_COUNTS_S: f64 = 0.25;
+
 /// What a client knows of the session it is in, beyond the world.
 #[derive(Debug, Clone, Default)]
 pub struct SessionNews {
@@ -37,6 +41,9 @@ pub struct SessionNews {
     pub refusal: Option<Refusal>,
     /// Why the connection ended, once it has.
     pub ended: Option<String>,
+    /// Whether the connection was lost and the host is making another, so that
+    /// the player waits rather than starts again.
+    pub coming_back: bool,
     /// Who is in the session.
     pub roster: Roster,
     /// The last things said, oldest first.
@@ -59,6 +66,21 @@ pub struct SessionNews {
     pub escalators: ow_assembly::EscalatorRules,
     /// The challenges that players share on the server.
     pub challenges: Vec<ow_session::SharedChallenge>,
+}
+
+impl SessionNews {
+    /// What the player is to know of a session that has ended or is being
+    /// entered again, or nothing while all is well.
+    pub fn standing(&self) -> String {
+        match (&self.refusal, &self.ended) {
+            (Some(refusal), _) => refusal.words.clone(),
+            (None, _) if self.coming_back => {
+                "The connection to the server was lost. Trying to join again...".to_owned()
+            }
+            (None, Some(why)) => format!("The connection to the server ended: {why}."),
+            (None, None) => String::new(),
+        }
+    }
 }
 
 /// What a client module can reach during a frame.
@@ -445,6 +467,10 @@ pub struct Client {
     identity: Option<(String, u64)>,
     /// Whether the server this client is connected to was moved to.
     handed: bool,
+    /// Whether a new connection to the same server has yet to come about.
+    rejoining: bool,
+    /// How long nothing has come from the server, in seconds.
+    unheard_s: f64,
     status: Option<PlayerStatus>,
     damage: DamageBook,
     damage_news: u64,
@@ -490,6 +516,8 @@ impl Client {
             challenge_news: Vec::new(),
             identity: None,
             handed: false,
+            rejoining: false,
+            unheard_s: 0.0,
             status: None,
             damage: DamageBook::new(),
             damage_news: 0,
@@ -577,6 +605,45 @@ impl Client {
     /// is forgotten, and the hello says the client was sent.
     pub fn move_to_server(&mut self, net: Box<dyn ow_port_net::NetPort>) {
         self.ports.net = net;
+        self.forget_server();
+        self.handed = true;
+    }
+
+    /// Goes back to the server this client was on, over a new connection to it.
+    /// What was there stays on the screen until the server answers. What was
+    /// said is kept.
+    pub(crate) fn rejoin(&mut self, net: Box<dyn ow_port_net::NetPort>) {
+        self.ports.net = net;
+        self.rejoining = true;
+        self.unheard_s = 0.0;
+    }
+
+    /// Whether a connection made by [`Client::rejoin`] has yet to come about.
+    pub(crate) fn is_rejoining(&self) -> bool {
+        self.rejoining
+    }
+
+    /// Counts the connection as lost, though nothing has said that it is.
+    pub(crate) fn lose(&mut self, why: &str) {
+        self.ports.net = ClientPorts::null().net;
+        self.rejoining = false;
+        self.session.ended = Some(why.to_owned());
+    }
+
+    /// Says whether the host is making the lost connection again.
+    pub(crate) fn set_coming_back(&mut self, coming_back: bool) {
+        self.session.coming_back = coming_back;
+    }
+
+    /// How long nothing at all has come from the server, in seconds.
+    pub(crate) fn unheard_s(&self) -> f64 {
+        self.unheard_s
+    }
+
+    /// Forgets everything the server this client was on has said.
+    fn forget_server(&mut self) {
+        self.rejoining = false;
+        self.unheard_s = 0.0;
         self.snapshot = Snapshot::default();
         self.view = ClientView::new();
         self.lead = OwnLead::new();
@@ -587,10 +654,10 @@ impl Client {
         self.session.welcome = None;
         self.session.refusal = None;
         self.session.ended = None;
+        self.session.coming_back = false;
         self.session.move_to = None;
         self.session.roster = Roster::default();
         self.session.challenges.clear();
-        self.handed = true;
     }
 
     fn say_hello(&mut self) {
@@ -641,14 +708,21 @@ impl Client {
 
     fn receive(&mut self) {
         for event in self.ports.net.poll() {
+            self.unheard_s = 0.0;
             let bytes = match event {
                 NetEvent::Message { bytes, .. } => bytes,
                 NetEvent::Connected(_) => {
+                    if self.rejoining {
+                        let coming_back = self.session.coming_back;
+                        self.forget_server();
+                        self.session.coming_back = coming_back;
+                    }
                     self.session.ended = None;
                     self.say_hello();
                     continue;
                 }
                 NetEvent::Disconnected(_, why) => {
+                    self.rejoining = false;
                     self.session.ended = Some(why);
                     continue;
                 }
@@ -708,6 +782,8 @@ impl Client {
                         }
                         self.session.refusal = None;
                         self.session.welcome = Some(welcome);
+                        // Whoever comes back here is not sent by another server.
+                        self.handed = false;
                     })
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Refusal) => Refusal::decode(&bytes)
@@ -992,6 +1068,7 @@ impl Client {
     pub fn frame(&mut self, real_seconds: f64) {
         let elapsed_seconds = real_seconds * self.pace();
         let span = self.ports.telemetry.begin_span("client.receive");
+        self.unheard_s += real_seconds.clamp(0.0, FRAME_COUNTS_S);
         self.receive();
         // A world that waits is drawn as it was, with nothing on its way.
         let world_seconds = if self.is_waiting() {

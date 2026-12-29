@@ -516,8 +516,8 @@ struct Play {
     /// more seconds the last of them stay up.
     talk: (u64, f64),
     /// What of the session the log has been told: whether the welcome,
-    /// how many members, and whether the ending.
-    session_told: (bool, usize, bool),
+    /// how many members, and what of its end.
+    session_told: (bool, usize, Option<String>),
     /// Who the log was last told can be seen on neighbouring servers:
     /// each name with its server.
     across_told: Vec<(String, String)>,
@@ -551,7 +551,7 @@ impl Play {
             notice: (String::new(), 0),
             notices_seen: 0,
             talk: (0, 0.0),
-            session_told: (false, 0, false),
+            session_told: (false, 0, None),
             across_told: Vec::new(),
             photo: None,
             money_cents: None,
@@ -931,11 +931,7 @@ impl EarthViewer {
             } else {
                 Vec::new()
             };
-            let mut notice = match (&session.refusal, &session.ended) {
-                (Some(refusal), _) => refusal.words.clone(),
-                (None, Some(why)) => format!("The connection to the server ended: {why}."),
-                (None, None) => String::new(),
-            };
+            let mut notice = session.standing();
             if !session.board.is_empty() {
                 // The servers there are to join, under why there is a choice.
                 if !notice.is_empty() {
@@ -1256,16 +1252,17 @@ impl EarthViewer {
                 news.push(format!("session: {from} said: {}", chat.text));
             }
         }
-        if !play.session_told.2 {
-            let ending = match (&session.refusal, &session.ended) {
-                (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
-                (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
-                (None, None) => None,
-            };
-            if let Some(ending) = ending {
-                play.session_told.2 = true;
-                news.push(ending);
+        let ending = match (&session.refusal, &session.ended) {
+            (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
+            (None, _) if session.coming_back => {
+                Some("session: the connection was lost; trying to join again".to_owned())
             }
+            (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
+            (None, None) => None,
+        };
+        if ending != play.session_told.2 {
+            news.extend(ending.clone());
+            play.session_told.2 = ending;
         }
         for line in &news {
             context

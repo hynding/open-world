@@ -207,11 +207,7 @@ impl Narrator {
     /// Reads what the host, the server and the other players say.
     fn read_news(&mut self, told: &Told<'_>) {
         let session = told.session;
-        let ended = match (&session.refusal, &session.ended) {
-            (Some(refusal), _) => refusal.words.clone(),
-            (None, Some(why)) => format!("The connection to the server ended: {why}."),
-            (None, None) => String::new(),
-        };
+        let ended = session.standing();
         if ended != self.ended {
             self.ended.clone_from(&ended);
             self.wait_for(ended);
