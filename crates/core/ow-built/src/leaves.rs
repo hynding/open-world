@@ -34,10 +34,15 @@ const SPRAY_REACH_PX: f64 = 61.0;
 /// How long the picture of a bough is, how many twigs it has and how long the longest is, how
 /// long and wide a needle is, and how far it is from one to the next, in pixels.
 const BOUGH_PX: f64 = 112.0;
-const TWIGS: usize = 15;
+const TWIGS: usize = 19;
 const TWIG_PX: f64 = 64.0;
-const NEEDLE_PX: (f64, f64) = (12.0, 4.0);
-const NEEDLE_EVERY_PX: f64 = 3.6;
+const NEEDLE_PX: (f64, f64) = (13.0, 2.6);
+const NEEDLE_EVERY_PX: f64 = 2.8;
+/// How much a gap between needles counts as whole, of 255, and how near a needle such a gap is,
+/// in pixels. It is less than what is drawn, so that it stays a gap from near; from afar, where
+/// many needles and gaps fall on one point of the screen, it keeps the bough from vanishing.
+const NEEDLE_GAP_ALPHA: u8 = 88;
+const NEEDLE_GAP_PX: u32 = 3;
 /// How far apart the leaflets of a frond are along it, how much of that each
 /// takes, and how far they reach to each side, in pixels.
 const LEAFLET_EVERY_PX: u32 = 12;
@@ -244,14 +249,25 @@ pub fn leaf_picture() -> LeafPicture {
             }
         }
     }
-    let pixels = kept
-        .into_iter()
-        .flat_map(|kept| match kept {
+    let between_needles = |x: u32, y: u32| {
+        let is_bough = x > HALF_PX + QUARTER_PX && y > SIDE_PX - QUARTER_PX;
+        let rows = y.saturating_sub(NEEDLE_GAP_PX)..=(y + NEEDLE_GAP_PX).min(SIDE_PX - 1);
+        let near = x.saturating_sub(NEEDLE_GAP_PX)..=(x + NEEDLE_GAP_PX).min(SIDE_PX - 1);
+        is_bough
+            && rows
+                .flat_map(|y| near.clone().map(move |x| index(x, y)))
+                .any(|at| kept.get(at).is_some_and(Option::is_some))
+    };
+    let mut pixels = Vec::with_capacity(kept.len() * 4);
+    for (y, x) in (0..SIDE_PX).flat_map(|y| (0..SIDE_PX).map(move |x| (y, x))) {
+        // A gap has a colour as well, for it is mixed into its edge.
+        let gap = KEEPS.0 as u8;
+        pixels.extend(match kept.get(index(x, y)).copied().flatten() {
             Some(keeps) => [keeps, keeps, keeps, 255],
-            // A gap has a colour as well, for it is mixed into its edge.
-            None => [KEEPS.0 as u8, KEEPS.0 as u8, KEEPS.0 as u8, 0],
-        })
-        .collect();
+            None if between_needles(x, y) => [gap, gap, gap, NEEDLE_GAP_ALPHA],
+            None => [gap, gap, gap, 0],
+        });
+    }
     LeafPicture {
         side_px: SIDE_PX,
         pixels,
