@@ -6,7 +6,7 @@
 
 use super::{CarShape, Lane, Ride, Slot, Traffic, TrafficCar};
 use crate::garbage_truck_mesh::{ARM_BEHIND_FRONT_M, GARBAGE_TRUCK_M, KEEPS_OFF_EDGE_M};
-use ow_built::{BINS_APART_M, BuiltTile, kerb_bins};
+use ow_built::{BINS_APART_M, KerbBins};
 use ow_entity::World;
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, SeededRng};
@@ -64,11 +64,11 @@ pub(super) fn keeps_m(lane: &Lane, wide_m: f32) -> f64 {
 
 /// Puts the bins of a tile's houses on the lanes beside them, and places for trucks to
 /// appear at on those lanes.
-pub(super) fn add_bins(tile: &BuiltTile, lanes: &mut [Lane], seed: u64) {
+pub(super) fn add_bins(bins: &[KerbBins], lanes: &mut [Lane], seed: u64) {
     if lanes.iter().all(|lane| lane.class != RoadClass::Street) {
         return;
     }
-    for bins in kerb_bins(tile) {
+    for bins in bins {
         let at = Geodetic::from_degrees(bins.point.latitude_deg, bins.point.longitude_deg, 0.0)
             .to_ecef();
         let nearest = lanes

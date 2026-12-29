@@ -21,6 +21,20 @@ pub type Job = Box<dyn FnOnce() -> TaskOutput + Send>;
 /// it, and there is no call after that.
 pub type SteppedJob = Box<dyn FnMut() -> Option<TaskOutput> + Send>;
 
+/// What an errand does: bytes in, bytes out.
+pub type ErrandRun = Box<dyn FnOnce(&[u8]) -> Vec<u8> + Send>;
+
+/// Work that needs nothing but bytes and gives nothing but bytes, so that it
+/// can be done where nothing else of the program is.
+pub struct Errand {
+    /// What another copy of the program knows it by.
+    pub name: &'static str,
+    /// Everything it goes by.
+    pub input: Vec<u8>,
+    /// Does it here.
+    pub run: ErrandRun,
+}
+
 /// What a task adapter can do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCapabilities {
@@ -53,6 +67,20 @@ pub trait TaskPort: Send {
                     }
                 }
             }),
+        )
+    }
+    /// Whether errands are run apart from the program, where they hold up
+    /// nothing. Then it is worth turning what a job makes into bytes and back.
+    fn runs_errands_apart(&self) -> bool {
+        false
+    }
+    /// Submits an errand, of which a `Vec<u8>` comes. An adapter that runs
+    /// none apart runs it as a job like the rest, which is what it gets by
+    /// leaving this out.
+    fn spawn_errand(&mut self, priority: f32, errand: Errand) -> TaskId {
+        self.spawn(
+            priority,
+            Box::new(move || Box::new((errand.run)(&errand.input))),
         )
     }
     /// Collects the results of jobs that have finished since the last call,

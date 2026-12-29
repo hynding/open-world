@@ -9,8 +9,10 @@
 use crate::ClientPorts;
 use crate::earth::built::{LEAF_CLEAR_M, LEAF_CUTOFF};
 use crate::earth::small::{Home, bees_at_plant, home_at_plant};
+use crate::earth::tiles::TileInbox;
+use crate::errands::{self, Pictures};
 use crate::wild::{Bars, LandSurvey, around};
-use ow_built::{Building, PavedArea, Road, leaf_picture};
+use ow_built::{Building, PavedArea, Road};
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_ecology::{
     CELL_LEVEL, Detail, EcologyRules, Growth, Plant, PlantForm, Season, YearModel, plants_mesh,
@@ -19,7 +21,7 @@ use ow_geo::{GeoRect, Geodetic, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
-    TextureData, TextureFormat,
+    TextureFormat,
 };
 use ow_sky::WorldTime;
 use ow_terrain::TerrainTile;
@@ -112,6 +114,8 @@ struct Drawn {
 pub struct FloraLayer {
     drawn: BTreeMap<TileId, Drawn>,
     material: Option<MaterialHandle>,
+    /// The picture of leaves, before the material has it.
+    leaves: Pictures,
     /// How far plants reach against the high tier.
     reach: f64,
     density: f64,
@@ -171,6 +175,7 @@ impl FloraLayer {
         Self {
             drawn: BTreeMap::new(),
             material: None,
+            leaves: Pictures::of(errands::LEAVES),
             reach: 1.0,
             density: 1.0,
             season: None,
@@ -347,10 +352,20 @@ impl FloraLayer {
     }
 
     /// Runs one frame for an eye at `eye`, in Earth-centred metres.
-    pub(crate) fn update(&mut self, ports: &mut ClientPorts, eye: DVec3, land: &dyn Land) {
+    pub(crate) fn update(
+        &mut self,
+        ports: &mut ClientPorts,
+        inbox: &mut TileInbox,
+        eye: DVec3,
+        land: &dyn Land,
+    ) {
         let Some((season, look)) = self.season else {
             return;
         };
+        if !self.leaves.are_here(ports, inbox) {
+            self.waiting = 1;
+            return;
+        }
         let eye = Geodetic::from_ecef(eye);
         let above = land
             .height_m(eye.latitude_rad, eye.longitude_rad)
@@ -420,7 +435,7 @@ impl FloraLayer {
             spent += cost;
             let made = make(
                 render,
-                &mut self.material,
+                (&mut self.material, &mut self.leaves),
                 survey,
                 (*id, *detail),
                 (&season, look),
@@ -477,7 +492,7 @@ fn release(render: &mut dyn RenderPort, drawn: &Drawn) {
 /// Makes the plants of a cell or a quarter of one.
 fn make(
     render: &mut dyn RenderPort,
-    material: &mut Option<MaterialHandle>,
+    (material, leaves): (&mut Option<MaterialHandle>, &mut Pictures),
     survey: &LandSurvey,
     (id, detail): (TileId, Detail),
     (season, look): (&Season, u64),
@@ -523,17 +538,11 @@ fn make(
             continue;
         }
         if material.is_none() {
-            let picture = leaf_picture();
-            let leaves = render.create_texture(TextureData {
-                width: picture.side_px,
-                height: picture.side_px,
-                format: TextureFormat::Rgba8Srgb,
-                pixels: picture.pixels,
-                repeat: true,
-            });
+            let picture = leaves.take([TextureFormat::Rgba8Srgb]);
+            let leaves = picture.and_then(|[picture]| render.create_texture(picture).ok());
             *material = render
                 .create_material(MaterialDesc {
-                    base_color_texture: leaves.ok(),
+                    base_color_texture: leaves,
                     alpha_cutoff: LEAF_CUTOFF,
                     roughness: ROUGHNESS,
                     sway_m: SWAY_M,
@@ -627,7 +636,7 @@ mod tests {
         let eye = Geodetic::from_degrees(34.06, -118.53, 280.0).to_ecef();
         let mut settle = |flora: &mut FloraLayer| {
             for _ in 0..500 {
-                flora.update(&mut ports, eye, &Hills);
+                flora.update(&mut ports, &mut TileInbox::new(), eye, &Hills);
                 if flora.waiting == 0 {
                     break;
                 }

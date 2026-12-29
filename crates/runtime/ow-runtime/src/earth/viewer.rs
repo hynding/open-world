@@ -1741,7 +1741,8 @@ impl EarthViewer {
         // Each does so much and no more at a time: where frames are slow, several times.
         for turn in 0..self.pace {
             if turn == 0 || !self.flora.is_settled_on(&land) {
-                self.flora.update(context.ports, eye, &land);
+                self.flora
+                    .update(context.ports, &mut self.inbox, eye, &land);
             }
         }
         if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
@@ -2295,6 +2296,10 @@ impl ClientModule for EarthViewer {
         } else if self.play.is_some() {
             // Until the server has put the player in the world the camera
             // waits where it started.
+            if let Some(play) = &mut self.play {
+                // Before the first sound is made, so that none is made here.
+                play.sound.make_beside(context.ports, &mut self.inbox);
+            }
             self.advance_play(context);
         } else if self.map_on {
             self.advance_map(context, ground);

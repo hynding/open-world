@@ -14,12 +14,12 @@ mod by_hand;
 mod by_shot;
 pub(super) use by_shot::PaneKey;
 
+use super::PlayServer;
 use super::bench::{Bench, by_bench};
-use super::{PlayServer, road_marks};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
-    BarrierKind, BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, Panel, RAIL_DEEP_M,
-    TABLE_SEAT_OUT_M, Tree, TreeKind, fittings, panels, street_lights, timber_poles, trunk_of,
+    BarrierKind, BuiltTile, Fitting, FittingKind, GeoPoint, POST_RADIUS_M, Panel, RAIL_DEEP_M,
+    StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, panels, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -289,9 +289,9 @@ impl Top {
 /// high that is, its radius, bare height and whole height, and what it is.
 pub(in crate::play) type Post = (ObjectKey, (GeoPoint, f32), (f64, f64, f64), Top);
 
-/// The street lights of a tile and the other things along its streets.
-pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
-    let lights = street_lights(tile).into_iter().map(|light| {
+/// Those of a tile's street lights and of the other things along its streets.
+pub(in crate::play) fn posts_of(lights: &[StreetLight], things: &[Fitting]) -> Vec<Post> {
+    let lights = lights.iter().map(|light| {
         let height_m = f64::from(light.height_m);
         (
             ObjectKey::new(ObjectKind::Prop, light.number),
@@ -300,7 +300,7 @@ pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
             Top::Lamp(light.lamp_from_foot()),
         )
     });
-    let others = fittings(tile, &road_marks(tile)).into_iter().map(|thing| {
+    let others = things.iter().map(|thing| {
         let (long, wide, high) = thing.kind.size_m();
         let radius_m = (long.max(wide) * 0.5).clamp(FITTING_RADIUS_M.0, FITTING_RADIUS_M.1);
         (
@@ -310,6 +310,11 @@ pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
             Top::Fitting(thing.kind, thing.heading_rad),
         )
     });
+    lights.chain(others).collect()
+}
+
+/// Those of a tile's fences and railings and of the poles that hold its wires.
+pub(in crate::play) fn posts_beside(tile: &BuiltTile) -> Vec<Post> {
     let sides = panels(tile).into_iter().map(panel_post);
     let poles = timber_poles(tile).map(|(number, pole)| {
         let height_m = f64::from(pole.height_m);
@@ -320,7 +325,7 @@ pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
             Top::Wires,
         )
     });
-    lights.chain(others).chain(sides).chain(poles).collect()
+    sides.chain(poles).collect()
 }
 
 /// A panel as something that stands on its middle.

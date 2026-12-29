@@ -16,6 +16,8 @@ mod scene;
 
 pub use scene::{Around, Block, Creek, FixedSound, Ride, Shut, SoundScene, Underfoot};
 
+use crate::ClientPorts;
+use crate::earth::TileInbox;
 use mixer::{Mixer, Sounding};
 use ow_port_audio::{AudioBus, AudioPort, Space};
 use ow_session::PlayerActivity;
@@ -96,6 +98,12 @@ impl WorldSound {
             is_set_up: false,
             space: None,
         }
+    }
+
+    /// Has the sounds that will be wanted made beside the frame, where jobs are
+    /// run there. It is to be called once a frame.
+    pub fn make_beside(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
+        self.mixer.make_beside(ports, inbox);
     }
 
     /// Makes one of the sounds that will be wanted ready, among them those of

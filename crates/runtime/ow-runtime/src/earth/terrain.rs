@@ -4,6 +4,7 @@ use crate::ClientPorts;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
+use crate::errands;
 use crate::play::sound::Creek;
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use crate::steps::Step;
@@ -13,7 +14,7 @@ use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData,
-    MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureHandle,
+    MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
@@ -22,6 +23,7 @@ use ow_terrain::{
     build_basin_mesh, build_mesh, build_stream_mesh, build_water_mesh, fountains_of,
     skirt_height_m,
 };
+use ow_wire::{ByteReader, ByteWriter, WireError};
 use ow_world::{QualitySettings, View};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -525,53 +527,162 @@ pub(crate) fn picture_of(
 }
 
 /// Reads a terrain tile and says how to make everything of it that takes any
-/// time: the ground first, and then the picture on it.
+/// time: the ground first, and the picture on it last. Where an errand has been
+/// sent for those two, it says how to make the rest.
 fn make(
     codec: Arc<dyn CodecPort>,
     id: TileId,
     bytes: &[u8],
     growth: Growth,
+    errand_sent: bool,
 ) -> Result<Step<Result<MadeTile, String>>, String> {
+    let tile = read(id, bytes)?;
+    let file_bytes = bytes.len() as u64;
+    // What an errand brings is left out here.
+    let nothing = Placeable {
+        mesh: MeshData::default(),
+        center: DVec3::ZERO,
+    };
+    let (ground, water) = if errand_sent {
+        (nothing, None)
+    } else {
+        surfaces_of(&tile)
+    };
+    let made = MadeTile {
+        ground,
+        water,
+        basins: None,
+        streams: Vec::new(),
+        fountains: Vec::new(),
+        picture: None,
+        grass: growth.grass,
+        tile,
+        file_bytes,
+    };
+    Ok(Step::more(move || {
+        let mut made = made;
+        made.basins = basins_of(&made.tile);
+        made.streams = streams_of(&made.tile);
+        made.fountains = fountains_of(&made.tile);
+        Step::more(move || {
+            if !errand_sent && !made.tile.imagery().is_empty() {
+                made.picture = Some(picture_of(codec.as_ref(), &made.tile, growth));
+            }
+            Step::Done(Ok(made))
+        })
+    }))
+}
+
+/// Reads the tile that `id` is the address of.
+fn read(id: TileId, bytes: &[u8]) -> Result<TerrainTile, String> {
     let tile = TerrainTile::decode(bytes).map_err(|error| error.to_string())?;
     if tile.id() != id {
         return Err("the tile's own address does not match its file".to_owned());
     }
+    Ok(tile)
+}
+
+/// The ground of a tile and the sea over it, ready for the renderer.
+fn surfaces_of(tile: &TerrainTile) -> (Placeable, Option<Placeable>) {
     let sunk = tile.with_open_sea_sunk(
         SEA_LEVEL_M as f32,
         FLAT_SEA_WITHIN_M,
-        flat_sea_depth_m(&tile) as f32,
+        flat_sea_depth_m(tile) as f32,
     );
-    let drawn = sunk.as_ref().unwrap_or(&tile);
-    let mesh = build_mesh(drawn, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
-    let water = water_of(drawn);
-    let basins = basins_of(&tile);
-    let streams = streams_of(&tile);
-    let fountains = fountains_of(&tile);
-    let file_bytes = bytes.len() as u64;
-    Ok(Step::more(move || {
-        let picture =
-            (!tile.imagery().is_empty()).then(|| picture_of(codec.as_ref(), &tile, growth));
-        Step::Done(Ok(MadeTile {
-            ground: Placeable {
-                center: mesh.center,
-                mesh: MeshData {
-                    positions: mesh.positions,
-                    normals: mesh.normals,
-                    uvs: mesh.uvs,
-                    colors: Vec::new(),
-                    indices: mesh.indices,
-                },
+    let drawn = sunk.as_ref().unwrap_or(tile);
+    let skirt_m = skirt_height_m(tile.id().level, tile.samples());
+    let mesh = build_mesh(drawn, skirt_m, TRUE_SCALE);
+    let ground = Placeable {
+        center: mesh.center,
+        mesh: MeshData {
+            positions: mesh.positions,
+            normals: mesh.normals,
+            uvs: mesh.uvs,
+            colors: Vec::new(),
+            indices: mesh.indices,
+        },
+    };
+    (ground, water_of(drawn))
+}
+
+/// What [`ground_errand`] goes by.
+fn ground_input(id: TileId, bytes: &[u8], growth: Growth) -> Vec<u8> {
+    let mut writer = ByteWriter::new();
+    errands::put_tile_id(&mut writer, id);
+    for share in [growth.topsoil, growth.subsoil, growth.grass, growth.scrub] {
+        writer.f64(share);
+    }
+    writer.bytes(bytes);
+    writer.into_bytes()
+}
+
+/// Makes the surfaces of a tile and the picture on its ground, as the errand
+/// that a tile's maker leaves them to.
+pub(crate) fn ground_errand(input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u8>> {
+    let mut reader = ByteReader::new(input);
+    let id = errands::tile_id(&mut reader)?;
+    let growth = Growth {
+        topsoil: reader.f64().ok()?,
+        subsoil: reader.f64().ok()?,
+        grass: reader.f64().ok()?,
+        scrub: reader.f64().ok()?,
+    };
+    let tile = read(id, reader.own_bytes().ok()?).ok()?;
+    let (ground, water) = surfaces_of(&tile);
+    let mut writer = ByteWriter::new();
+    errands::put_mesh(&mut writer, ground.center, &ground.mesh);
+    writer.bool(water.is_some());
+    if let Some(water) = water {
+        errands::put_mesh(&mut writer, water.center, &water.mesh);
+    }
+    let picture = (!tile.imagery().is_empty()).then(|| picture_of(codec, &tile, growth));
+    writer.u8(match &picture {
+        None => 0,
+        Some(Err(_)) => 1,
+        Some(Ok(_)) => 2,
+    });
+    match picture {
+        None => {}
+        Some(Err(why)) => writer.string(&why),
+        Some(Ok(picture)) => {
+            writer.u32(picture.width);
+            writer.u32(picture.height);
+            writer.bool(picture.format == TextureFormat::Rgba8Srgb);
+            writer.bool(picture.repeat);
+            writer.bytes(&picture.pixels);
+        }
+    }
+    Some(writer.into_bytes())
+}
+
+/// Adds what [`ground_errand`] brought to a tile.
+fn add_ground(made: &mut MadeTile, brought: &[u8]) -> Result<(), WireError> {
+    let mut reader = ByteReader::new(brought);
+    let surface = |reader: &mut ByteReader<'_>| {
+        errands::mesh(reader).map(|(center, mesh)| Placeable { mesh, center })
+    };
+    made.ground = surface(&mut reader)?;
+    made.water = if reader.bool()? {
+        Some(surface(&mut reader)?)
+    } else {
+        None
+    };
+    made.picture = match reader.u8()? {
+        0 => None,
+        1 => Some(Err(reader.string()?.to_owned())),
+        _ => Some(Ok(TextureData {
+            width: reader.u32()?,
+            height: reader.u32()?,
+            format: if reader.bool()? {
+                TextureFormat::Rgba8Srgb
+            } else {
+                TextureFormat::Rgba8Linear
             },
-            water,
-            basins,
-            streams,
-            fountains,
-            picture,
-            grass: growth.grass,
-            tile,
-            file_bytes,
-        }))
-    }))
+            repeat: reader.bool()?,
+            pixels: reader.own_bytes()?.to_vec(),
+        })),
+    };
+    Ok(())
 }
 
 /// How far under the sea's surface the ground of a tile is drawn where its
@@ -915,11 +1026,23 @@ impl TileContent for TerrainContent {
     const BYTES_IN_FRAME: usize = usize::MAX;
     type Drawn = DrawnTile;
 
-    fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<MadeTile> {
+    fn maker(&self, ports: &ClientPorts, id: TileId, errand_sent: bool) -> Maker<MadeTile> {
         let (codec, growth) = (Arc::clone(&ports.codec), self.growth);
         Box::new(move |bytes| {
-            make(codec, id, bytes, growth).unwrap_or_else(|why| Step::Done(Err(why)))
+            make(codec, id, bytes, growth, errand_sent).unwrap_or_else(|why| Step::Done(Err(why)))
         })
+    }
+
+    fn errand(&self, id: TileId, bytes: &[u8]) -> (&'static str, Vec<u8>) {
+        (errands::GROUND, ground_input(id, bytes, self.growth))
+    }
+
+    fn join(made: &mut MadeTile, brought: &[u8]) -> Result<(), String> {
+        add_ground(made, brought).map_err(|error| format!("its ground did not come: {error}"))
+    }
+
+    fn is_ready(&mut self, _ports: &mut ClientPorts, _inbox: &mut TileInbox) -> bool {
+        true
     }
 
     fn place(
@@ -1482,6 +1605,50 @@ mod tests {
         color_strand(&mut picture, &tile);
         let middle = (PIXELS * PIXELS / 2 * 4) as usize;
         [0, 1, 2, 3].map(|channel| picture.pixels[middle + channel])
+    }
+
+    #[test]
+    fn a_tile_is_the_same_when_another_draws_its_ground() {
+        let id = TileId::containing(PATCH_LEVEL, 0.594, -2.068);
+        let heights = |sea: bool| {
+            let height = move |at| {
+                if sea && at % 19 < 9 {
+                    -9.0
+                } else {
+                    at as f32 * 0.1
+                }
+            };
+            (0..19 * 19).map(height).collect()
+        };
+        let growth = Growth {
+            topsoil: 0.5,
+            subsoil: 0.6,
+            grass: 0.7,
+            scrub: 0.8,
+        };
+        // On land, by the sea, and with a picture that cannot be read.
+        for (sea, picture) in [(false, vec![]), (true, vec![]), (false, vec![1, 2, 3])] {
+            let bytes = TerrainTile::new(id, 17, heights(sea), picture)
+                .unwrap()
+                .encode();
+            let made = |errand_sent| {
+                let codec = Arc::new(ow_null::NullCodec);
+                let made = make(codec, id, &bytes, growth, errand_sent).unwrap();
+                made.finish().unwrap()
+            };
+            let (whole, mut apart) = (made(false), made(true));
+            let input = ground_input(id, &bytes, growth);
+            let brought = ground_errand(&input, &ow_null::NullCodec).unwrap();
+            TerrainContent::join(&mut apart, &brought).unwrap();
+            let surface = |it: &Placeable| (it.center, it.mesh.clone());
+            assert_eq!(surface(&apart.ground), surface(&whole.ground));
+            assert_eq!(
+                apart.water.as_ref().map(surface),
+                whole.water.as_ref().map(surface)
+            );
+            assert_eq!(apart.picture, whole.picture);
+            assert!(TerrainContent::join(&mut apart, &brought[..50]).is_err());
+        }
     }
 
     #[test]

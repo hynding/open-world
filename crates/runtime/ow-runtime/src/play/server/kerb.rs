@@ -196,9 +196,9 @@ impl PlayServer {
             .ground
             .built_worked()
             .find(|(tile, _)| !self.kerb.kept.contains_key(&tile.id))
+            && let Some(room) = worked.parking.clone()
         {
             let seed = tile_seed(tile.id) ^ PARKED_SALT;
-            let room = Arc::clone(&worked.parking);
             // Nor may a car stand in the way of what is over the edge in
             // the next tile.
             let next: Vec<TileId> = self

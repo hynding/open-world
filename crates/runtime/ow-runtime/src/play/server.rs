@@ -76,7 +76,7 @@ mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
-pub(in crate::play) use damage::{Post, posts_of};
+pub(in crate::play) use damage::{Post, posts_beside, posts_of};
 mod atop;
 mod charging;
 mod horses;
