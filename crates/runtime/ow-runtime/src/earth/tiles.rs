@@ -7,6 +7,7 @@
 //! how one kind of tile becomes something drawn.
 
 use crate::ClientPorts;
+use crate::again::Again;
 use crate::errands;
 use crate::steps::{self, Rest, Step};
 use ow_geo::TileId;
@@ -20,6 +21,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 /// The most problems of one kind written to the log, so a broken tileset
 /// cannot flood it.
 const MAX_LOGGED_PROBLEMS: u32 = 8;
+/// How often an index that cannot be read is asked for before the layer is
+/// given up. The waits between come to half a minute.
+const INDEX_TRIES: u32 = 6;
 
 /// The tile answers and finished jobs that arrived this frame, shared by
 /// every layer.
@@ -34,6 +38,8 @@ pub struct TileInbox {
     /// Finished jobs, each with whether every layer has had its chance to
     /// take it.
     jobs: Vec<(TaskId, TaskOutput, bool)>,
+    /// How long after the last frame this one is, in seconds.
+    elapsed_s: f64,
 }
 
 /// How many bytes an index takes in a mesh of so many vertices, as a renderer
@@ -53,8 +59,9 @@ impl TileInbox {
     }
 
     /// Drops what no layer claimed last frame and collects what has arrived
-    /// since.
-    pub fn collect(&mut self, ports: &mut ClientPorts) {
+    /// in the `elapsed_s` seconds since.
+    pub fn collect(&mut self, ports: &mut ClientPorts, elapsed_s: f64) {
+        self.elapsed_s = elapsed_s;
         self.tiles = ports.geodata.poll();
         self.indexes = ports.geodata.poll_indexes();
         // A job nobody took is one whose tile is no longer wanted. One that
@@ -237,7 +244,14 @@ pub(crate) struct TileLayer<C: TileContent> {
     pace: usize,
     content: C,
     index_request: Option<TileRequestId>,
+    /// How asking for the index has gone, when it did not come.
+    index_again: Again,
     index_failed: bool,
+    /// The tiles that did not come or could not be made, each to be asked for
+    /// again.
+    failed: BTreeMap<TileId, Again>,
+    /// The source could not be reached when it was last asked for a tile.
+    source_fails: bool,
     streamer: Option<TileStreamer>,
     in_flight: HashMap<TileRequestId, TileId>,
     request_of: HashMap<TileId, (TileRequestId, f32)>,
@@ -280,7 +294,10 @@ impl<C: TileContent> TileLayer<C> {
             pace: 1,
             content,
             index_request: None,
+            index_again: Again::default(),
             index_failed: false,
+            failed: BTreeMap::new(),
+            source_fails: false,
             streamer: None,
             in_flight: HashMap::new(),
             request_of: HashMap::new(),
@@ -348,6 +365,12 @@ impl<C: TileContent> TileLayer<C> {
         self.index_failed
     }
 
+    /// Whether the source of the tiles could not be reached when it was last
+    /// asked for something, so that parts of the layer are missing for now.
+    pub(crate) fn is_cut_off(&self) -> bool {
+        self.source_fails
+    }
+
     /// The built tiles, with whether each is shown.
     pub(crate) fn held(&self) -> impl Iterator<Item = (TileId, &C::Drawn, bool)> {
         self.held
@@ -396,12 +419,19 @@ impl<C: TileContent> TileLayer<C> {
             return;
         }
         let Some(request) = self.index_request else {
+            if self.index_again.failures() > 0 && !self.index_again.is_due(inbox.elapsed_s) {
+                return;
+            }
             self.index_request = Some(ports.geodata.request_index(&self.layer, &self.state));
             return;
         };
         let Some(response) = inbox.take_index(request) else {
             return;
         };
+        // That there is none is an answer. Anything else may be a connection
+        // that dropped, or half of a file, and is tried again.
+        let is_answer = matches!(response.result, Err(GeodataError::NoSuchTile));
+        self.source_fails = matches!(response.result, Err(GeodataError::SourceFailed(_)));
         let parsed = response
             .result
             .map_err(|error| error.to_string())
@@ -412,7 +442,18 @@ impl<C: TileContent> TileLayer<C> {
                 self.streamer = Some(TileStreamer::new(index, self.settings));
                 self.settings_to_streamer();
             }
+            Err(why) if !is_answer && self.index_again.failures() + 1 < INDEX_TRIES => {
+                self.index_again.failed();
+                self.index_request = None;
+                let message = format!(
+                    "the index of {}/{} did not come and is asked for again: {why}",
+                    self.layer, self.state
+                );
+                self.problems
+                    .log(ports.telemetry.as_mut(), Severity::Warning, &message);
+            }
             Err(why) => {
+                self.index_again = Again::default();
                 if let Some(fallback) = self.fallback_state.take() {
                     let message = format!(
                         "no {} for state {}; using state {fallback}",
@@ -447,6 +488,27 @@ impl<C: TileContent> TileLayer<C> {
         }
     }
 
+    /// Notes that a tile did not come or could not be made. Its parent stands
+    /// in for it until it is asked for again.
+    fn miss(&mut self, id: TileId) {
+        if let Some(streamer) = &mut self.streamer {
+            streamer.tile_failed(id);
+        }
+        self.failed.entry(id).or_default().failed();
+    }
+
+    /// Lets the tiles that failed long enough ago be asked for again.
+    fn try_again(&mut self, elapsed_s: f64) {
+        let Some(streamer) = &mut self.streamer else {
+            return;
+        };
+        for (id, again) in &mut self.failed {
+            if again.is_due(elapsed_s) {
+                streamer.retry(*id);
+            }
+        }
+    }
+
     /// Takes the finished requests that are this layer's.
     fn receive(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
         let mut index = 0;
@@ -465,12 +527,14 @@ impl<C: TileContent> TileLayer<C> {
                 .remove(&id)
                 .map_or(0.0, |(_, priority)| priority);
             match response.result {
-                Ok(bytes) => self.arrived.push_back((id, priority, bytes)),
+                Ok(bytes) => {
+                    self.source_fails = false;
+                    self.arrived.push_back((id, priority, bytes));
+                }
                 Err(GeodataError::Cancelled) => {}
                 Err(error) => {
-                    if let Some(streamer) = &mut self.streamer {
-                        streamer.tile_failed(id);
-                    }
+                    self.source_fails = matches!(error, GeodataError::SourceFailed(_));
+                    self.miss(id);
                     let message =
                         format!("tile {}/{}/{} not loaded: {error}", id.level, id.x, id.y);
                     self.problems
@@ -560,6 +624,7 @@ impl<C: TileContent> TileLayer<C> {
                 made.and_then(|made| self.content.place(ports, id, made, &mut self.problems));
             match placed {
                 Ok(built) => {
+                    self.failed.remove(&id);
                     let held = Held {
                         drawn: built.drawn,
                         shown: false,
@@ -572,9 +637,7 @@ impl<C: TileContent> TileLayer<C> {
                     }
                 }
                 Err(why) => {
-                    if let Some(streamer) = &mut self.streamer {
-                        streamer.tile_failed(id);
-                    }
+                    self.miss(id);
                     let message = format!("tile {}/{}/{} not drawn: {why}", id.level, id.x, id.y);
                     self.problems
                         .log(ports.telemetry.as_mut(), Severity::Warning, &message);
@@ -595,6 +658,7 @@ impl<C: TileContent> TileLayer<C> {
         if self.streamer.is_none() {
             self.load_index(ports, inbox);
         }
+        self.try_again(inbox.elapsed_s);
         self.receive(ports, inbox);
         self.make_arrived(ports);
         self.take_made(ports, inbox);
@@ -657,5 +721,163 @@ impl<C: TileContent> TileLayer<C> {
             bytes: ready_bytes,
             coarsened_percent,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_geo::{Geodetic, LocalFrame};
+    use ow_null::NullGeodata;
+    use ow_world::QualityTier;
+    use std::sync::atomic::Ordering;
+
+    const FRAME_S: f64 = 0.1;
+    const AT: (f64, f64) = (34.0086, -118.4986);
+
+    /// Tiles that are made of nothing, unless their bytes say they are damaged.
+    struct Plain;
+
+    impl TileContent for Plain {
+        type Made = ();
+        type Drawn = ();
+        const BYTES_IN_FRAME: usize = usize::MAX;
+
+        fn maker(&self, _: &ClientPorts, _: TileId, _: bool) -> Maker<()> {
+            Box::new(|bytes| {
+                Step::Done(if bytes == b"damaged" {
+                    Err("damaged".to_owned())
+                } else {
+                    Ok(())
+                })
+            })
+        }
+        fn errand(&self, _: TileId, _: &[u8]) -> (&'static str, Vec<u8>) {
+            ("none", Vec::new())
+        }
+        fn join(_: &mut (), _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn is_ready(&mut self, _: &mut ClientPorts, _: &mut TileInbox) -> bool {
+            true
+        }
+        fn place(
+            &mut self,
+            _: &mut ClientPorts,
+            _: TileId,
+            (): (),
+            _: &mut ProblemLog,
+        ) -> Result<Built<()>, String> {
+            Ok(Built {
+                drawn: (),
+                bytes: 1,
+                low_m: 0.0,
+                high_m: 100.0,
+            })
+        }
+        fn set_visible(&mut self, _: &mut dyn RenderPort, (): &(), _: bool) {}
+        fn release(&mut self, _: &mut dyn RenderPort, (): &()) {}
+    }
+
+    /// A tileset of the whole globe down to the eighth level.
+    fn source() -> NullGeodata {
+        let mut geodata = NullGeodata::new();
+        let mut index = TilesetIndex::new("plain", "base", 65, "test");
+        for level in 0..=8 {
+            let at = TileId::containing(level, AT.0.to_radians(), AT.1.to_radians());
+            let (x, y) = (at.x & !1, at.y & !1);
+            let last = |from: u32| if level == 0 { from } else { from + 1 };
+            index.add_range(level, x, y, x + 1, last(y));
+            for (x, y) in [(x, y), (x + 1, y), (x, last(y)), (x + 1, last(y))] {
+                geodata.insert_tile(address(TileId { level, x, y }), b"whole".to_vec());
+            }
+        }
+        geodata.insert_index("plain", "base", index.to_text().into_bytes());
+        geodata
+    }
+
+    fn address(id: TileId) -> TileAddress {
+        TileAddress {
+            layer: "plain".to_owned(),
+            state: "base".to_owned(),
+            level: id.level,
+            x: id.x,
+            y: id.y,
+        }
+    }
+
+    fn layer() -> TileLayer<Plain> {
+        let settings = QualityTier::High.settings(false);
+        TileLayer::new("plain", "base", None, Need::Required, settings, Plain)
+    }
+
+    /// The layer seen from above for so many seconds.
+    fn pass(layer: &mut TileLayer<Plain>, ports: &mut ClientPorts, seconds: f64) {
+        let frame = LocalFrame::at(Geodetic::from_degrees(AT.0, AT.1, 20_000.0));
+        let view = View {
+            position: frame.origin,
+            forward: frame.up * -1.0,
+            up: frame.north,
+            fov_y_rad: 1.0,
+            aspect_ratio: 1.8,
+            viewport_height_px: 720.0,
+        };
+        let mut inbox = TileInbox::new();
+        for _ in 0..(seconds / FRAME_S).round() as u32 {
+            inbox.collect(ports, FRAME_S);
+            layer.update(ports, &mut inbox, &view, 1.0);
+        }
+    }
+
+    #[test]
+    fn a_layer_fills_in_once_its_source_is_back() {
+        let geodata = source();
+        let cut_off = geodata.cut_off_switch();
+        let mut ports = ClientPorts::null();
+        ports.geodata = Box::new(geodata);
+        let mut layer = layer();
+        cut_off.store(true, Ordering::Relaxed);
+        pass(&mut layer, &mut ports, 2.0);
+        assert!(layer.is_cut_off() && !layer.has_failed());
+        assert!(!layer.is_settled(), "there is more to come");
+        cut_off.store(false, Ordering::Relaxed);
+        while layer.index().is_none() {
+            pass(&mut layer, &mut ports, FRAME_S);
+        }
+        cut_off.store(true, Ordering::Relaxed);
+        pass(&mut layer, &mut ports, 3.0);
+        assert!(layer.is_cut_off() && layer.stats().shown == 0);
+        cut_off.store(false, Ordering::Relaxed);
+        pass(&mut layer, &mut ports, 30.0);
+        assert!(!layer.is_cut_off() && layer.is_settled());
+        assert_eq!(layer.stats().finest_level_shown, 8);
+        assert!(layer.failed.is_empty());
+    }
+
+    #[test]
+    fn a_layer_whose_index_never_comes_is_given_up() {
+        let geodata = source();
+        geodata.cut_off_switch().store(true, Ordering::Relaxed);
+        let mut ports = ClientPorts::null();
+        ports.geodata = Box::new(geodata);
+        let mut layer = layer();
+        pass(&mut layer, &mut ports, 60.0);
+        assert!(layer.has_failed() && layer.is_settled());
+    }
+
+    #[test]
+    fn a_damaged_tile_is_left_out_and_asked_for_again_now_and_then() {
+        let mut geodata = source();
+        let broken = TileId::containing(8, AT.0.to_radians(), AT.1.to_radians());
+        geodata.insert_tile(address(broken), b"damaged".to_vec());
+        let mut ports = ClientPorts::null();
+        ports.geodata = Box::new(geodata);
+        let mut layer = layer();
+        pass(&mut layer, &mut ports, 60.0);
+        assert!(!layer.is_cut_off(), "the source is there");
+        assert!(layer.get(broken).is_none());
+        assert_eq!(layer.stats().finest_level_shown, 7);
+        let failures = layer.failed.get(&broken).map(Again::failures);
+        assert!((5..9).contains(&failures.unwrap()), "{failures:?}");
     }
 }

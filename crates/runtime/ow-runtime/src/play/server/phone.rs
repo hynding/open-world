@@ -1,5 +1,6 @@
 //! The phone in a player's pocket: the weather to come, the tide and the sky, the
-//! last messages, a cab to somewhere else, and the car you left.
+//! last messages, a cab to somewhere else, the car you left, and a way out for
+//! whoever is stuck.
 //!
 //! A ride in a cab is not driven: the player waits for it, pays, and gets out where
 //! they wanted to go.
@@ -181,6 +182,7 @@ impl PlayServer {
                         "3 Call a cab",
                         "4 Messages",
                         "5 Have my car brought",
+                        "6 I am stuck",
                     ]
                     .map(str::to_owned),
                 );
@@ -288,6 +290,15 @@ impl PlayServer {
             (Page::Home, 4) => {
                 let seconds = context.clock.simulated_seconds();
                 let Err(why) = self.send_for_car(peer, seconds) else {
+                    return;
+                };
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.panel = Panel::Phone { page, said: why };
+                }
+                return;
+            }
+            (Page::Home, 5) => {
+                let Err(why) = self.ask_to_be_freed(peer, context.clock.simulated_seconds()) else {
                     return;
                 };
                 if let Some(player) = self.players.get_mut(&peer) {

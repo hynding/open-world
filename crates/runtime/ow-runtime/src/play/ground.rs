@@ -9,6 +9,7 @@
 
 use super::road_marks;
 use super::server::{Post, posts_beside, posts_of};
+use crate::again::Again;
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Fitting, FittingKind, GeoPoint, HouseDoor, KerbBins, Lift, ParkingRoom, ShopWindow,
@@ -18,7 +19,7 @@ use ow_built::{
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
-use ow_port_geodata::{GeodataPort, TileAddress, TileRequestId};
+use ow_port_geodata::{GeodataError, GeodataPort, TileAddress, TileRequestId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
 use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
@@ -35,6 +36,12 @@ const BASE_STATE: &str = "base";
 const KEEP_TICKS: u64 = 600;
 /// How many problems one layer may write to the log.
 const MAX_LOGGED: u32 = 6;
+/// How often an index that cannot be read is asked for before the world does
+/// without the layer. The waits between come to half a minute.
+const INDEX_TRIES: u32 = 6;
+/// How soon a tile that did not come is asked for again among those that wait,
+/// larger first.
+const AGAIN_PRIORITY: f32 = 1.0e8;
 /// How far above someone the deck of a bridge may be for them to be on it,
 /// in metres.
 const STEP_ONTO_DECK_M: f64 = 1.5;
@@ -258,8 +265,9 @@ pub enum MakeTiles {
 
 enum Slot<T: Collidable> {
     Requested,
-    /// The source has no such tile or it could not be read.
-    Missing,
+    /// The source has no such tile or it could not be read. It is asked for
+    /// again after a while, and the world does without it meanwhile.
+    Missing(Again),
     Ready {
         tile: T,
         worked: T::Worked,
@@ -271,6 +279,8 @@ struct Layer<T: Collidable> {
     name: &'static str,
     state: String,
     index_request: Option<TileRequestId>,
+    /// How asking for the index has gone, when it did not come.
+    index_again: Again,
     index: Option<TilesetIndex>,
     /// True when the layer has no index at all, so there is nothing to wait for.
     absent: bool,
@@ -291,6 +301,7 @@ impl<T: Collidable> Layer<T> {
             name,
             state: state.to_owned(),
             index_request: None,
+            index_again: Again::default(),
             index: None,
             absent: false,
             tiles: BTreeMap::new(),
@@ -331,11 +342,15 @@ impl<T: Collidable> Layer<T> {
         geodata: &mut dyn GeodataPort,
         arrived: &[ow_port_geodata::IndexResponse],
         telemetry: &mut dyn TelemetryPort,
+        step_s: f64,
     ) {
         if self.index.is_some() || self.absent {
             return;
         }
         let Some(request) = self.index_request else {
+            if self.index_again.failures() > 0 && !self.index_again.is_due(step_s) {
+                return;
+            }
             self.index_request = Some(geodata.request_index(self.name, &self.state));
             return;
         };
@@ -343,6 +358,8 @@ impl<T: Collidable> Layer<T> {
             if response.id != request {
                 continue;
             }
+            // That there is none is an answer. Anything else is tried again.
+            let is_answer = matches!(response.result, Err(GeodataError::NoSuchTile));
             let parsed = response
                 .result
                 .clone()
@@ -351,8 +368,13 @@ impl<T: Collidable> Layer<T> {
                 .and_then(|text| TilesetIndex::parse(&text).map_err(|error| error.to_string()));
             match parsed {
                 Ok(index) => self.index = Some(index),
+                Err(_) if !is_answer && self.index_again.failures() + 1 < INDEX_TRIES => {
+                    self.index_again.failed();
+                    self.index_request = None;
+                }
                 Err(_) if self.state != BASE_STATE => {
                     // This state has no such layer; the base world stands in.
+                    self.index_again = Again::default();
                     self.state = BASE_STATE.to_owned();
                     self.index_request = None;
                 }
@@ -392,19 +414,36 @@ impl<T: Collidable> Layer<T> {
                 } else {
                     1.0e8
                 };
-                let request = geodata.request(
-                    TileAddress {
-                        layer: self.name.to_owned(),
-                        state: self.state.clone(),
-                        level: id.level,
-                        x: id.x,
-                        y: id.y,
-                    },
-                    priority,
-                );
-                self.pending.insert(request, id);
+                self.request(id, priority, geodata);
                 self.tiles.insert(id, (Slot::Requested, tick));
             }
+        }
+    }
+
+    fn request(&mut self, id: TileId, priority: f32, geodata: &mut dyn GeodataPort) {
+        let address = TileAddress {
+            layer: self.name.to_owned(),
+            state: self.state.clone(),
+            level: id.level,
+            x: id.x,
+            y: id.y,
+        };
+        self.pending.insert(geodata.request(address, priority), id);
+    }
+
+    /// Asks once more for the tiles that did not come, when each has waited its
+    /// time.
+    fn try_again(&mut self, step_s: f64, geodata: &mut dyn GeodataPort) {
+        let due: Vec<TileId> = self
+            .tiles
+            .iter_mut()
+            .filter_map(|(id, (slot, _))| match slot {
+                Slot::Missing(again) => again.is_due(step_s).then_some(*id),
+                _ => None,
+            })
+            .collect();
+        for id in due {
+            self.request(id, AGAIN_PRIORITY, geodata);
         }
     }
 
@@ -487,7 +526,12 @@ impl<T: Collidable> Layer<T> {
             &format!("tile {}/{}/{} not usable: {why}", id.level, id.x, id.y),
         );
         if let Some(held) = self.tiles.get_mut(&id) {
-            held.0 = Slot::Missing;
+            let mut again = match held.0 {
+                Slot::Missing(again) => again,
+                _ => Again::default(),
+            };
+            again.failed();
+            held.0 = Slot::Missing(again);
         }
     }
 
@@ -532,7 +576,7 @@ impl<T: Collidable> Layer<T> {
                 )) => {
                     let _ = physics.remove_body(body);
                 }
-                Some((Slot::Requested, _)) => {
+                Some((Slot::Requested | Slot::Missing(_), _)) => {
                     let requests: Vec<TileRequestId> = self
                         .pending
                         .iter()
@@ -563,7 +607,7 @@ impl<T: Collidable> Layer<T> {
         };
         match self.tiles.get(&id) {
             Some((Slot::Ready { tile, .. }, _)) => Ok(tile),
-            Some((Slot::Missing, _)) => Err(false),
+            Some((Slot::Missing(_), _)) => Err(false),
             Some((Slot::Requested, _)) | None => Err(true),
         }
     }
@@ -826,24 +870,27 @@ impl GroundTiles {
     }
 
     /// Streams the tiles around each of `places` and drops the ones no
-    /// longer near anybody. Call once a tick. Gives back the jobs that have
+    /// longer near anybody. Call once a tick of `step_s` seconds. Gives back the jobs that have
     /// finished and are not the ground's.
     pub fn update(
         &mut self,
         places: &[Geodetic],
         how: MakeTiles,
+        step_s: f64,
         mut ports: GroundPorts<'_>,
     ) -> Vec<(TaskId, TaskOutput)> {
         self.tick += 1;
         let indexes = ports.geodata.poll_indexes();
         self.terrain
-            .load_index(ports.geodata, &indexes, ports.telemetry);
+            .load_index(ports.geodata, &indexes, ports.telemetry, step_s);
         self.built
-            .load_index(ports.geodata, &indexes, ports.telemetry);
+            .load_index(ports.geodata, &indexes, ports.telemetry, step_s);
         for place in places {
             self.terrain.need(*place, self.tick, ports.geodata);
             self.built.need(*place, self.tick, ports.geodata);
         }
+        self.terrain.try_again(step_s, ports.geodata);
+        self.built.try_again(step_s, ports.geodata);
         let mut arrived = ports.geodata.poll();
         self.terrain.receive(&mut arrived, ports.telemetry);
         self.built.receive(&mut arrived, ports.telemetry);
@@ -1046,6 +1093,8 @@ mod tests {
     use ow_null::{InlineTasks, NullPhysics, NullTelemetry};
     use ow_port_task::{Job, TaskCapabilities};
 
+    const STEP_S: f64 = 1.0 / 60.0;
+
     /// Jobs that are done only when they are next asked for, last first.
     #[derive(Default)]
     struct LaterTasks {
@@ -1095,7 +1144,7 @@ mod tests {
                 task,
                 telemetry: &mut telemetry,
             };
-            let left = ground.update(&[coast.place(0.0, 0.0)], how, ports);
+            let left = ground.update(&[coast.place(0.0, 0.0)], how, STEP_S, ports);
             assert!(left.is_empty(), "every job was the ground's");
             held.push(ground.built_tiles().count());
         }
@@ -1153,7 +1202,7 @@ mod tests {
                 task,
                 telemetry: &mut telemetry,
             };
-            ground.update(places, MakeTiles::AsTheyCome, ports)
+            ground.update(places, MakeTiles::AsTheyCome, STEP_S, ports)
         };
         while task.pending() == 0 {
             update(&mut ground, &[coast.place(0.0, 0.0)], &mut task);
@@ -1166,5 +1215,87 @@ mod tests {
         let left = update(&mut ground, &[], &mut task);
         assert!(!left.is_empty(), "their jobs are nobody's now");
         assert_eq!(ground.built_tiles().count(), 0);
+    }
+
+    /// The made-up coast updated for so many seconds.
+    fn pass(
+        ground: &mut GroundTiles,
+        geodata: &mut ow_null::NullGeodata,
+        place: Geodetic,
+        seconds: f64,
+    ) {
+        for _ in 0..(seconds / STEP_S) as u32 {
+            let ports = GroundPorts {
+                geodata: &mut *geodata,
+                physics: &mut NullPhysics::new(),
+                task: &mut InlineTasks::new(),
+                telemetry: &mut NullTelemetry::new(),
+            };
+            ground.update(&[place], MakeTiles::AtOnce, STEP_S, ports);
+        }
+    }
+
+    #[test]
+    fn ground_that_did_not_come_comes_once_the_source_is_back() {
+        let coast = Coast::with_town().unwrap();
+        let mut geodata = coast.geodata();
+        let cut_off = geodata.cut_off_switch();
+        let place = coast.place(0.0, 0.0);
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        let is_ready =
+            |ground: &GroundTiles| ground.is_ready_at(place.latitude_rad, place.longitude_rad);
+        let cut = |is_cut| cut_off.store(is_cut, std::sync::atomic::Ordering::Relaxed);
+        cut(true);
+        pass(&mut ground, &mut geodata, place, 5.0);
+        assert!(!is_ready(&ground), "there is no index");
+        cut(false);
+        pass(&mut ground, &mut geodata, place, 5.0);
+        assert!(is_ready(&ground));
+        // Away long enough for the tiles to be dropped, and back while the
+        // source is out of reach.
+        let away = Geodetic::new(place.latitude_rad + 0.1, place.longitude_rad, 0.0);
+        pass(&mut ground, &mut geodata, away, 11.0);
+        assert!(!is_ready(&ground));
+        cut(true);
+        pass(&mut ground, &mut geodata, place, 5.0);
+        assert!(!is_ready(&ground), "the tiles do not come");
+        cut(false);
+        pass(&mut ground, &mut geodata, place, 5.0);
+        assert!(is_ready(&ground));
+        assert!(ground.built_tiles().count() > 0);
+    }
+
+    #[test]
+    fn a_damaged_tile_is_done_without_until_a_whole_one_comes() {
+        let coast = Coast::with_town().unwrap();
+        let whole = coast.geodata();
+        let mut geodata = coast.geodata();
+        let place = coast.place(0.0, 0.0);
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        pass(&mut ground, &mut geodata, place, 1.0);
+        let id = ground
+            .built
+            .finest(place.latitude_rad, place.longitude_rad)
+            .unwrap();
+        let address = TileAddress {
+            layer: "built".to_owned(),
+            state: BASE_STATE.to_owned(),
+            level: id.level,
+            x: id.x,
+            y: id.y,
+        };
+        geodata.insert_tile(address, b"half a file".to_vec());
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        pass(&mut ground, &mut geodata, place, 1.0);
+        let has_town = |ground: &GroundTiles| ground.built_tiles().any(|tile| tile.id == id);
+        assert!(!has_town(&ground));
+        // Nobody has to wait for it, nor while it is asked for again.
+        assert!(ground.is_ready_at(place.latitude_rad, place.longitude_rad));
+        let mut geodata = whole;
+        for _ in 0..200 {
+            pass(&mut ground, &mut geodata, place, STEP_S * 1.5);
+            assert!(ground.is_ready_at(place.latitude_rad, place.longitude_rad));
+        }
+        assert!(has_town(&ground));
     }
 }

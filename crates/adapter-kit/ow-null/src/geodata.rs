@@ -5,6 +5,8 @@ use ow_port_geodata::{
     TileResponse,
 };
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A geodata adapter that serves only the tiles it was given. With no tiles
 /// it is an empty world. Requests finish at the next `poll`, highest priority
@@ -16,6 +18,7 @@ pub struct NullGeodata {
     indexes: BTreeMap<(String, String), Vec<u8>>,
     waiting: Vec<(TileRequestId, TileAddress, f32)>,
     waiting_indexes: Vec<(TileRequestId, String, String)>,
+    cut_off: Arc<AtomicBool>,
 }
 
 impl NullGeodata {
@@ -33,6 +36,20 @@ impl NullGeodata {
     /// Adds a tile to the source.
     pub fn insert_tile(&mut self, address: TileAddress, bytes: Vec<u8>) {
         self.tiles.insert(address, bytes);
+    }
+
+    /// A switch that outlives handing the source over: while it is on, every
+    /// request fails as if the connection to the source were gone.
+    pub fn cut_off_switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cut_off)
+    }
+
+    /// What is held, unless the source is cut off.
+    fn answer(&self, held: Option<&Vec<u8>>) -> Result<Vec<u8>, GeodataError> {
+        if self.cut_off.load(Ordering::Relaxed) {
+            return Err(GeodataError::SourceFailed("cut off".to_owned()));
+        }
+        held.cloned().ok_or(GeodataError::NoSuchTile)
     }
 }
 
@@ -65,11 +82,8 @@ impl GeodataPort for NullGeodata {
         std::mem::take(&mut self.waiting_indexes)
             .into_iter()
             .map(|(id, layer, state)| {
-                let result = self
-                    .indexes
-                    .get(&(layer.clone(), state.clone()))
-                    .cloned()
-                    .ok_or(GeodataError::NoSuchTile);
+                let held = self.indexes.get(&(layer.clone(), state.clone()));
+                let result = self.answer(held);
                 IndexResponse {
                     id,
                     layer,
@@ -103,11 +117,7 @@ impl GeodataPort for NullGeodata {
         waiting
             .into_iter()
             .map(|(id, address, _)| {
-                let result = self
-                    .tiles
-                    .get(&address)
-                    .cloned()
-                    .ok_or(GeodataError::NoSuchTile);
+                let result = self.answer(self.tiles.get(&address));
                 TileResponse {
                     id,
                     address,

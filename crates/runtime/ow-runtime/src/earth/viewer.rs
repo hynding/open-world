@@ -2494,7 +2494,7 @@ impl ClientModule for EarthViewer {
         self.sky.set_shadows(shadows_to_m);
         let view = self.camera.view(context.viewport);
         self.step_season(context);
-        self.inbox.collect(context.ports);
+        self.inbox.collect(context.ports, context.elapsed_seconds);
         self.pace = pace_after(self.pace, context.elapsed_seconds);
         if let Some(terrain) = &mut self.terrain {
             terrain.set_pace(self.pace);
