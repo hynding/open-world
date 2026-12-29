@@ -9,6 +9,7 @@ use crate::horse_mesh::{LegPart, horse_legs, horse_stride_m};
 use crate::primitives::figure_mesh_of;
 use crate::sail_mesh::{mast_foot, rig_mesh};
 use crate::seats::sits_on;
+use crate::wind_board_mesh::{board_mast_foot, board_rig_mesh, board_rig_turned};
 use crate::{cuboid_mesh, plane_mesh, racket_mesh, spade_mesh, sphere_mesh};
 use ow_built::Escalator;
 use ow_geo::{Geodetic, LocalFrame};
@@ -89,6 +90,9 @@ enum Shape {
     Rotor(u32),
     /// The mast and the sail of a dinghy, by the bits of its length.
     Rig(u32),
+    /// The mast and the sail of a windsurfing board, by the bits of its colour, and whether
+    /// the wind goes to the left.
+    BoardRig([u32; 4], bool),
     /// A part of the leg of a horse, by the bits of the colour of its coat.
     Leg(LegPart, [u32; 4]),
 }
@@ -155,6 +159,8 @@ fn is_polished(kind: StandIn) -> bool {
             | StandIn::Boat
             | StandIn::JetSki
             | StandIn::Paddleboard
+            | StandIn::WindBoard
+            | StandIn::WindBoardSailed
             | StandIn::Bike
             | StandIn::Submersible
     )
@@ -323,6 +329,9 @@ impl Presenter {
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
             (Shape::Leg(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
+            (Shape::BoardRig(color, is_left), _) => {
+                board_rig_mesh(color.map(f32::from_bits), is_left)
+            }
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
             (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
             (Shape::Solid(PrimitiveShape::Spade), _) => spade_mesh(),
@@ -501,18 +510,29 @@ impl Presenter {
                 let turned_rad = (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);
                 Some((rotor, turned(hub(*size, *ground_drop), turned_rad)))
             }
-            StandIn::Dinghy => {
-                let here = LocalFrame::at(Geodetic::from_ecef(placed.translation));
-                let bow = placed.rotation.rotate(-Vec3::Z).as_dvec3();
-                let bow = here.direction_to_local(bow);
-                let off_bow_rad = self.wind_from_rad - bow.x.atan2(-bow.z);
+            StandIn::Dinghy => Some((
+                Shape::Rig(size.z.to_bits()),
+                turned(mast_foot(*size, *ground_drop), self.boom_of(placed)),
+            )),
+            StandIn::WindBoardSailed => {
+                let out_rad = self.boom_of(placed) as f32;
+                let on =
+                    Transform::from_translation(board_mast_foot(*size, *ground_drop).as_dvec3());
                 Some((
-                    Shape::Rig(size.z.to_bits()),
-                    turned(mast_foot(*size, *ground_drop), boom_rad(off_bow_rad)),
+                    Shape::BoardRig(color.map(f32::to_bits), out_rad < 0.0),
+                    on.with_rotation(board_rig_turned(out_rad)),
                 ))
             }
             _ => None,
         }
+    }
+
+    /// How far the boom of something with a sail is out to starboard, in radians.
+    fn boom_of(&self, placed: &Transform) -> f64 {
+        let here = LocalFrame::at(Geodetic::from_ecef(placed.translation));
+        let bow = placed.rotation.rotate(-Vec3::Z).as_dvec3();
+        let bow = here.direction_to_local(bow);
+        boom_rad(self.wind_from_rad - bow.x.atan2(-bow.z))
     }
 
     /// Draws the parts of a figure that move by themselves, where they are by now.
@@ -577,6 +597,7 @@ impl Presenter {
                     | StandIn::Sitting
                     | StandIn::Riding
                     | StandIn::Paddling
+                    | StandIn::Windsurfing
                     | StandIn::Strumming
                     | StandIn::Dancing
                     | StandIn::Filming
@@ -837,6 +858,7 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
         | StandIn::Sitting
         | StandIn::Riding
         | StandIn::Paddling
+        | StandIn::Windsurfing
         | StandIn::Strumming
         | StandIn::Dancing
         | StandIn::Filming

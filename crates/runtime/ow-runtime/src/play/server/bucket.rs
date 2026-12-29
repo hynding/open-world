@@ -258,6 +258,7 @@ impl PlayServer {
                 rules: &self.character_rules,
                 people: &[],
                 ladders: &[],
+                stems: &[],
                 escalators: (&[], 0.0),
                 carried_m_s: DVec3::ZERO,
                 traffic: &[],

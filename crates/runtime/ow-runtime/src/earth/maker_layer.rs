@@ -59,6 +59,7 @@ fn vehicle_of(activity: PlayerActivity, followed: &Appearance) -> Option<PropKin
         (PlayerActivity::Sailing, _) => Some(PropKind::Dinghy),
         (PlayerActivity::JetSkiing, _) => Some(PropKind::JetSki),
         (PlayerActivity::Paddling, _) => Some(PropKind::Paddleboard),
+        (PlayerActivity::Windsurfing, _) => Some(PropKind::Windsurfer),
         (PlayerActivity::Riding, StandIn::Bike) if size.z >= MOTORCYCLE_FROM_M => {
             Some(PropKind::Motorcycle)
         }

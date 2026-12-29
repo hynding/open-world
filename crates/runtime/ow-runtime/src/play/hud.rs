@@ -937,7 +937,8 @@ impl Hud {
             PlayerActivity::Paddling => {
                 format!("Paddling  {:.1} km/h", status.speed_m_s.abs() * 3.6)
             }
-            PlayerActivity::Sailing => sailing(status),
+            PlayerActivity::Sailing => sailing("Sailing", status),
+            PlayerActivity::Windsurfing => sailing("Windsurfing", status),
             PlayerActivity::OnLift => format!("{:+.1} m/s", status.speed_m_s),
             PlayerActivity::Boating
             | PlayerActivity::JetSkiing
@@ -1010,10 +1011,10 @@ impl Hud {
     }
 }
 
-/// How fast a dinghy goes and what wind it has to go by.
-fn sailing(status: &PlayerStatus) -> String {
+/// How fast somebody goes with a sail, `how` they do it, and what wind they have to go by.
+fn sailing(how: &str, status: &PlayerStatus) -> String {
     format!(
-        "Sailing  {:.0} km/h   wind {:.0} km/h from the {}",
+        "{how}  {:.0} km/h   wind {:.0} km/h from the {}",
         status.speed_m_s.abs() * 3.6,
         status.weather.wind_speed_m_s() * 3.6,
         status.weather.wind_from()

@@ -6,7 +6,7 @@ use ow_port_dialogue::{DialoguePort, DialogueRequest};
 use ow_port_nav::{AgentSize, NavMeshHandle, NavPort};
 use ow_port_platform::{FileError, FilePort, PlatformPort, Rumble};
 use ow_port_script::{ScriptError, ScriptHandle, ScriptHost, ScriptPort, ScriptValue};
-use ow_port_task::{TaskOutput, TaskPort};
+use ow_port_task::{Errand, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
 
 /// Checks a [`FilePort`], which has no files of its own in it yet.
@@ -151,6 +151,24 @@ pub fn check_task(port: &mut dyn TaskPort) -> Report {
         ensure(port.poll().is_empty(), || {
             "results were delivered twice".to_owned()
         })
+    });
+
+    report.check("an errand gives the bytes it makes of its own", || {
+        let id = port.spawn_errand(
+            0.0,
+            Errand {
+                name: "turn round",
+                input: vec![1, 2, 3],
+                run: Box::new(|input| input.iter().rev().copied().collect()),
+            },
+        );
+        let results = poll_until(|| port.poll(), 1);
+        let (done, output) = results.into_iter().next().ok_or("nothing came of it")?;
+        ensure_eq(done, id, "the errand that finished")?;
+        let bytes = output
+            .downcast::<Vec<u8>>()
+            .map_err(|_| "what came of it is not bytes".to_owned())?;
+        ensure_eq(*bytes, vec![3, 2, 1], "what came of it")
     });
 
     report.check("stepped jobs go through every step and return once", || {

@@ -5,7 +5,7 @@ use crate::basin::{BasinPart, Site};
 use crate::cut::{half, reach};
 use crate::{TerrainTile, TerrainTileError};
 use ow_math::polygon::signed_area_m2;
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, hypot};
 use ow_wire::{ByteReader, ByteWriter};
 
 /// Points are stored in steps of this share of a tile's side: a centimetre in the finest.
@@ -149,7 +149,7 @@ impl Reach {
     fn along_and_aside_m(&self, at: At) -> [f64; 2] {
         let [(a, _), (b, _)] = self.ends;
         let way = (b.0 - a.0, b.1 - a.1);
-        let length = way.0.hypot(way.1).max(1e-9);
+        let length = hypot(way.0, way.1).max(1e-9);
         let from = (at.0 - a.0, at.1 - a.1);
         [
             self.along_m[0] + (from.0 * way.0 + from.1 * way.1) / length,
@@ -175,7 +175,7 @@ impl Stream {
             .map(|pair| match pair {
                 [a, b] => {
                     let (east, north) = (b.0 - a.0, b.1 - a.1);
-                    let length = east.hypot(north).max(1e-9);
+                    let length = hypot(east, north).max(1e-9);
                     ((east / length, north / length), length)
                 }
                 _ => ((1.0, 0.0), 0.0),
@@ -239,7 +239,7 @@ impl Stream {
                 let length2 = (way.0 * way.0 + way.1 * way.1).max(1e-12);
                 let along = ((from.0 - a.0) * way.0 + (from.1 - a.1) * way.1) / length2;
                 let along = along.clamp(0.0, 1.0);
-                let away_m = (a.0 + way.0 * along - from.0).hypot(a.1 + way.1 * along - from.1);
+                let away_m = hypot(a.0 + way.0 * along - from.0, a.1 + way.1 * along - from.1);
                 let between = |axis: usize| {
                     let end = |point: &[f64; 2]| point.get(axis).copied().unwrap_or(0.0);
                     end(one) + (end(two) - end(one)) * along

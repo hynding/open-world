@@ -433,6 +433,34 @@ mod tests {
     use ow_destruction::{Condition, ObjectKey, ObjectKind};
     use ow_geo::TileId;
 
+    /// A save made before windows of houses broke: half the health, a house whose front door
+    /// stands open five steps up with a wall section and a shop window gone, and a lamp out.
+    const BEFORE_WINDOWS: [&str; 4] = [
+        "4f57535609000000000000000000000000000000000000000000000000000000",
+        "00000000000000000000000000000000000000003fa41300010fbb57afb00102",
+        "00070000803f000000000088808080b00502020000803f000000000001000000",
+        "000000000000",
+    ];
+
+    #[test]
+    fn a_save_from_before_windows_broke_still_loads() {
+        let text = BEFORE_WINDOWS.concat();
+        let bytes: Vec<u8> = (0..text.len() / 2)
+            .map(|at| u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).unwrap())
+            .collect();
+        let save = SaveGame::decode(&bytes).unwrap();
+        assert_eq!((save.health, save.money_cents), (0.5, 1_234));
+        let tile = TileId::new(15, 11_195, 22_575).unwrap();
+        let house = save
+            .damage
+            .condition(tile, ObjectKey::new(ObjectKind::Building, 7));
+        assert_eq!(house.door_steps(), Some(5));
+        assert_eq!(house.less_deep_m(), Some(0));
+        assert!(house.wall_is_lost(3) && house.wall_is_lost(ow_destruction::SHOP_GLASS + 1));
+        assert_eq!(save.damage.len(), 2);
+        assert_eq!(save.encode(), bytes);
+    }
+
     fn sample() -> SaveGame {
         let mut damage = DamageBook::new();
         let mut felled = Condition::AS_BUILT;

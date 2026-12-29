@@ -43,14 +43,14 @@ pub(crate) type Act<W> = fn(&mut W);
 /// Goes through `acts` on `work`, a step each, and ends with `finish`.
 pub(crate) fn go_through<W: Send + 'static, T: 'static>(
     mut work: W,
-    acts: &'static [Act<W>],
+    mut acts: impl Iterator<Item = Act<W>> + Send + 'static,
     finish: fn(W) -> T,
 ) -> Step<T> {
-    match acts.split_first() {
+    match acts.next() {
         None => Step::Done(finish(work)),
-        Some((act, later)) => Step::more(move || {
+        Some(act) => Step::more(move || {
             act(&mut work);
-            go_through(work, later, finish)
+            go_through(work, acts, finish)
         }),
     }
 }
@@ -141,7 +141,7 @@ mod tests {
         spawn(
             task,
             0.0,
-            Box::new(|| go_through(vec![0], &ACTS, |done| done)),
+            Box::new(|| go_through(vec![0], ACTS.into_iter(), |done| done)),
         );
         for asked in 1.. {
             if let Some((_, output)) = task.poll().pop() {

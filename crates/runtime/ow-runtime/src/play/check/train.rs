@@ -80,9 +80,11 @@ fn coaster(coast: &Coast) -> Result<PlacedLandmark, String> {
                 spacing_m: 2.5,
                 seats: vec![Vec3::Y * FLOOR_M],
                 door: Vec3::new(DOOR_M, -STATION_M, 0.0),
+                way: Vec::new(),
             })],
             rooms: Vec::new(),
             flags: Vec::new(),
+            made_of: None,
         }),
         cleared: vec![Cleared::at(foot, HOUSE_MOST_M2)],
     })

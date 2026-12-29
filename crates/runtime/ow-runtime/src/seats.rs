@@ -3,6 +3,7 @@
 
 use crate::bike_mesh::{SCOOTER_BELOW_M, SCOOTER_DECK_UP_M, SKATEBOARD_BELOW_M};
 use crate::horse_mesh::{HORSE_SEAT_AHEAD_SHARE, HORSE_SEAT_UP_SHARE};
+use crate::wind_board_mesh::sailor_on_board;
 use ow_math::{Quat, Transform, Vec3};
 use ow_session::StandIn;
 use std::f32::consts::FRAC_PI_2;
@@ -55,7 +56,8 @@ pub(crate) fn aircraft_body(kind: StandIn, size: Vec3, ground_drop: f32) -> (Vec
 
 /// Where the feet of whoever sits on seat `number` of a figure of `size` are,
 /// from its origin, and how they are turned. Seat 0 is whoever steers.
-/// `heel_rad` is how far it leans to starboard. Nothing where people are out
+/// `heel_rad` is how far it leans to starboard, and for a windsurfing board how far its boom is
+/// out on that side. Nothing where people are out
 /// of sight inside, and past the last seat.
 pub(crate) fn seat(
     kind: StandIn,
@@ -78,6 +80,14 @@ pub(crate) fn seat(
         StandIn::Paddleboard if number == 0 => {
             let back_m = PADDLES_BACK_SHARE * size.z;
             (Vec3::new(0.0, size.y + HIPS_UP_M, back_m), 0.0)
+        }
+        StandIn::WindBoardSailed if number == 0 => {
+            let (feet, turned) = sailor_on_board(size, heel_rad);
+            return Some(Transform {
+                translation: (feet - Vec3::new(0.0, ground_drop, 0.0)).as_dvec3(),
+                rotation: turned,
+                scale: Vec3::ONE,
+            });
         }
         // On a scooter or a skateboard the feet are on the deck, and nobody else has room.
         StandIn::Bike if size.x < SCOOTER_BELOW_M && number > 0 => return None,

@@ -11,7 +11,7 @@ use crate::mesh::{BuiltMesh, Site, linear};
 use crate::paint::Footing;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, RoadKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, hypot};
 
 /// How long the side of a square of graves is, in metres.
 pub const BURIAL_SQUARE_M: f64 = 36.0;
@@ -112,8 +112,8 @@ impl Burials {
                 .iter()
                 .zip(next)
                 .map(|(a, b)| (b.0 - a.0, b.1 - a.1))
-                .max_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)))?;
-            let long_m = longest.0.hypot(longest.1).max(1e-6);
+                .max_by(|a, b| hypot(a.0, a.1).total_cmp(&hypot(b.0, b.1)))?;
+            let long_m = hypot(longest.0, longest.1).max(1e-6);
             Some(Ground {
                 outline: Footing::new(corners),
                 from,
@@ -154,7 +154,7 @@ impl Burials {
                 for row in square(across_m) - reach..=square(across_m) + reach {
                     let middle = |square: i32| (f64::from(square) + 0.5) * BURIAL_SQUARE_M;
                     let middle = (middle(column), middle(row));
-                    let away_m = (middle.0 - along_m).hypot(middle.1 - across_m);
+                    let away_m = hypot(middle.0 - along_m, middle.1 - across_m);
                     if away_m < within_m && ground.is_touched(middle) {
                         near.push(((number, column, row), away_m));
                     }

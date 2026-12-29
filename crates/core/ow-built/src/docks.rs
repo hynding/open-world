@@ -13,7 +13,7 @@ use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Vec3, hypot};
 
 /// How thick a floating dock is, in metres.
 const DOCK_THICK_M: f64 = 0.55;
@@ -39,6 +39,7 @@ const OPEN_BELOW_M: f64 = 10.0;
 /// The number of the boat on the first of a tile's areas, more than any other thing in a tile
 /// has.
 pub(crate) const FIRST_BOAT: u32 = 1 << 23;
+pub(crate) const PAST_BOATS: u32 = 1 << 24;
 /// How far an open boat's bow is from the end of its berth, in metres.
 const OFF_THE_END_M: f64 = 0.3;
 /// How wide what is left of the deck at each side of an open boat is, in metres, and how far
@@ -152,7 +153,7 @@ pub struct BerthedBoat {
 
 /// Whether a number among what stands in a tile is that of a boat on its berth.
 pub fn is_a_boat(number: u32) -> bool {
-    number >= FIRST_BOAT
+    (FIRST_BOAT..PAST_BOATS).contains(&number)
 }
 
 /// The open motorboats on the berths of a tile, whether or not they have been taken.
@@ -282,7 +283,7 @@ fn dock(laid: &Laid<'_>, sea_m: f64, is_seen: bool, kit_at: &mut KitAt<'_>) {
             };
             kit.face([at(a, 0.0), at(b, 0.0), at(b, low), at(a, low)], FLOAT);
             let (a, b) = (left.0.0, right.0.0);
-            let is_narrow = (b.0 - a.0).hypot(b.1 - a.1) < NARROW_M;
+            let is_narrow = hypot(b.0 - a.0, b.1 - a.1) < NARROW_M;
             // A narrow one begins on the deck of the one it leads off.
             if !is_seen || !left.1 || !right.1 || (is_narrow && !is_last) {
                 continue;
@@ -881,7 +882,7 @@ impl Berth {
             (bow.0 - stern.0, bow.1 - stern.1),
             (over.0 - bow.0, over.1 - bow.1),
         );
-        let (long_m, wide_m) = (ahead.0.hypot(ahead.1), aside.0.hypot(aside.1));
+        let (long_m, wide_m) = (hypot(ahead.0, ahead.1), hypot(aside.0, aside.1));
         if long_m < 1.0 || wide_m < 0.5 {
             return None;
         }

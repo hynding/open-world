@@ -11,6 +11,7 @@ use crate::mesh::{
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::shopfront::AWNING_M;
 use crate::tile::{Building, BuiltTile, Road, RoadKind, RoadPoint, Roof};
+use ow_math::hypot;
 use ow_math::polygon::{holds_origin, signed_area_m2};
 
 /// How far a trim stands out from the wall and how high it is, in metres.
@@ -70,7 +71,7 @@ const RAILS: [[u8; 3]; 2] = [[226, 222, 212], METAL];
 /// counter-clockwise, and the wall's length in metres.
 fn outward(from: Plan, to: Plan) -> Option<(Plan, f64)> {
     let way = (to.0 - from.0, to.1 - from.1);
-    let length_m = way.0.hypot(way.1);
+    let length_m = hypot(way.0, way.1);
     (length_m > 1e-3).then(|| ((way.1 / length_m, -way.0 / length_m), length_m))
 }
 
@@ -79,7 +80,7 @@ fn from_origin_m(a: Plan, b: Plan) -> f64 {
     let way = (b.0 - a.0, b.1 - a.1);
     let share = -(a.0 * way.0 + a.1 * way.1) / (way.0 * way.0 + way.1 * way.1).max(1e-9);
     let share = share.clamp(0.0, 1.0);
-    (a.0 + way.0 * share).hypot(a.1 + way.1 * share)
+    hypot(a.0 + way.0 * share, a.1 + way.1 * share)
 }
 
 /// An outline that runs counter-clockwise, `out_m` metres further out.
@@ -347,7 +348,7 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
         .filter_map(|other| {
             let first = other.footprint.first()?;
             let (east, north, _) = site.local(*first, f64::from(building.base_m));
-            (east.hypot(north) < NEIGHBOUR_M).then(|| {
+            (hypot(east, north) < NEIGHBOUR_M).then(|| {
                 let top_m = f64::from(other.base_m + other.height_m - building.base_m);
                 (local_corners(other, site), top_m)
             })

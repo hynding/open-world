@@ -1,13 +1,14 @@
 //! What something thrown or fired breaks: the lamps of street lights and the
-//! windows of shops.
+//! windows of buildings.
 
 use super::{Damage, StandingKey, Top};
 use crate::ServerContext;
-use crate::play::ground::Open;
+use crate::play::ground::{Open, Opened};
 use crate::play::server::PlayServer;
-use ow_built::ShopWindow;
+use ow_built::{ShopWindow, WindowPane, window_panes};
 use ow_destruction::{
-    LAMP_GLASS, Material, ObjectKey, ObjectKind, SHOP_GLASS, damage_from, impact_energy_j,
+    Condition, LAMP_GLASS, Material, ObjectKey, ObjectKind, SHOP_GLASS, damage_from,
+    impact_energy_j,
 };
 use ow_geo::{LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -33,32 +34,58 @@ const SHARD_COLOR: [f32; 4] = [0.6, 0.66, 0.66, 1.0];
 /// How much glass must break for a shop window to go, in kilograms: what a
 /// ball goes through, for the rest comes down after it.
 const PANE_KG: f64 = 0.3;
+/// The same for a window of a house or an office, whose panes are thinner.
+const HOUSE_PANE_KG: f64 = 0.15;
 const PANE_SHARDS: usize = 6;
 /// The sections of a building's record that are shop windows.
 const GLASS_BITS: u64 = 0b11 << SHOP_GLASS;
 /// Windows farther than this from a shot's way are not asked about, in metres.
 const WINDOW_WITHIN_M: f64 = 4.0;
-/// A shop window as whoever records damage knows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How many windows of houses and offices are kept broken at most in all, for whoever joins is
+/// told of each. Past that they hold.
+const MOST_PANES: usize = 600;
+
+/// Which window of a building one is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::play::server) enum Glass {
+    /// That of a shop, by its section of the building's record.
+    Shop(u32),
+    /// Any other, by its number among the building's.
+    Pane(u32),
+}
+
+/// A window as whoever records damage knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::play::server) struct PaneKey {
     pub(in crate::play::server) tile: TileId,
     pub(in crate::play::server) building: u32,
-    pub(in crate::play::server) section: u32,
+    pub(in crate::play::server) glass: Glass,
 }
 
 /// How far along a way, as a share of it, something goes in through the glass
-/// of a window, if it does.
-fn goes_through((from, to): (DVec3, DVec3), window: &ShopWindow) -> Option<f64> {
+/// of a window, if it does; or, where `both_ways`, out through it.
+fn goes_through((from, to): (DVec3, DVec3), window: &ShopWindow, both_ways: bool) -> Option<f64> {
     let inward = window.up.cross(window.right);
     let way = to - from;
     let across = way.dot(inward);
-    if across <= 0.0 {
+    if across == 0.0 || (across < 0.0 && !both_ways) {
         return None;
     }
     let share = (window.middle - from).dot(inward) / across;
     let at = from + way * share.clamp(0.0, 1.0) - window.middle;
     let within = |half: DVec3| at.dot(half).abs() <= half.length_squared();
     ((0.0..=1.0).contains(&share) && within(window.right) && within(window.up)).then_some(share)
+}
+
+/// A window of a house or an office as if it were a shop's.
+fn like_a_shops(building: u32, pane: &WindowPane) -> ShopWindow {
+    ShopWindow {
+        building,
+        section: 0,
+        middle: pane.middle,
+        right: pane.right,
+        up: pane.up,
+    }
 }
 
 /// How far along the way from `from` to `to`, as a share of it, `at` is
@@ -167,7 +194,7 @@ impl PlayServer {
         }
     }
 
-    /// The first whole shop window that something on its way from `from` to
+    /// The first whole window that something on its way from `from` to
     /// `to` in `frame` goes through, and how far along that is, as a share of
     /// the way.
     pub(in crate::play::server) fn window_met(
@@ -177,30 +204,79 @@ impl PlayServer {
     ) -> Option<(f64, PaneKey)> {
         let (from, to) = (frame.to_world(from), frame.to_world(to));
         let near_m = from.distance(to) + WINDOW_WITHIN_M;
-        self.ground
+        let shops = self
+            .ground
             .built_worked()
             .flat_map(|(tile, worked)| worked.windows.iter().map(|window| (tile.id, window)))
             .filter(|(_, window)| window.middle.distance(from) < near_m)
             .filter_map(|(tile, window)| {
-                let share = goes_through((from, to), window)?;
+                let share = goes_through((from, to), window, false)?;
                 let pane = PaneKey {
                     tile,
                     building: window.building,
-                    section: window.section,
+                    glass: Glass::Shop(window.section),
                 };
-                self.is_whole(pane).then_some((share, pane))
-            })
+                Some((share, pane))
+            });
+        let others = self
+            .panes_near(from, from.distance(to))
+            .into_iter()
+            .filter_map(|(pane, window)| {
+                // Whoever is in a house with its door open can throw things out.
+                let is_open = self.ground.stands_open(pane.tile, pane.building);
+                Some((goes_through((from, to), &window, is_open)?, pane))
+            });
+        shops
+            .chain(others)
+            .filter(|(_, pane)| self.is_whole(*pane))
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    /// Whether a shop window has its glass.
-    fn is_whole(&self, pane: PaneKey) -> bool {
-        let key = ObjectKey::new(ObjectKind::Building, pane.building);
-        let condition = self.damage.book.condition(pane.tile, key);
-        !condition.wall_is_lost(pane.section)
+    /// The windows of the houses and offices whose walls may be within a distance of a place,
+    /// in Earth-centred metres.
+    pub(in crate::play::server) fn panes_near(
+        &self,
+        at: DVec3,
+        within_m: f64,
+    ) -> Vec<(PaneKey, ShopWindow)> {
+        let mut found = Vec::new();
+        for (tile, worked) in self.ground.built_worked() {
+            for (building, reach) in (0_u32..).zip(&worked.reaches) {
+                let is_near = reach
+                    .is_some_and(|(middle, reach_m)| middle.distance(at) <= reach_m + within_m);
+                if !is_near {
+                    continue;
+                }
+                for pane in window_panes(tile, building) {
+                    let half_m = pane.right.length().hypot(pane.up.length());
+                    if pane.middle.distance(at) <= half_m + within_m {
+                        let key = PaneKey {
+                            tile: tile.id,
+                            building,
+                            glass: Glass::Pane(pane.number),
+                        };
+                        found.push((key, like_a_shops(building, &pane)));
+                    }
+                }
+            }
+        }
+        found
     }
 
-    /// Breaks a shop window at `at`, in Earth-centred metres, heard as an
+    /// Whether a window has its glass.
+    fn is_whole(&self, pane: PaneKey) -> bool {
+        match pane.glass {
+            Glass::Shop(section) => {
+                let key = ObjectKey::new(ObjectKind::Building, pane.building);
+                let condition = self.damage.book.condition(pane.tile, key);
+                !condition.wall_is_lost(section)
+            }
+            Glass::Pane(number) => ObjectKey::window(pane.building, number)
+                .is_some_and(|key| self.damage.book.condition(pane.tile, key).is_as_built()),
+        }
+    }
+
+    /// Breaks a window at `at`, in Earth-centred metres, heard as an
     /// impact of `energy_j` joules, with glass coming down when `shards` are to
     /// be seen. Returns whether it was whole. Whoever calls this then has the
     /// walls let things through.
@@ -215,21 +291,37 @@ impl PlayServer {
         if !self.is_whole(pane) {
             return false;
         }
-        let key = ObjectKey::new(ObjectKind::Building, pane.building);
-        let mut condition = self.damage.book.condition(pane.tile, key);
-        condition.lose_wall(pane.section);
-        self.damage.book.set(pane.tile, key, condition);
+        let number = match pane.glass {
+            Glass::Shop(section) => {
+                let key = ObjectKey::new(ObjectKind::Building, pane.building);
+                let mut condition = self.damage.book.condition(pane.tile, key);
+                condition.lose_wall(section);
+                self.damage.book.set(pane.tile, key, condition);
+                section
+            }
+            Glass::Pane(number) => {
+                let Some(key) = ObjectKey::window(pane.building, number) else {
+                    return false;
+                };
+                if self.damage.panes_broken >= MOST_PANES {
+                    return false;
+                }
+                self.damage.panes_broken += 1;
+                self.damage.book.set(pane.tile, key, Condition::IN_PIECES);
+                number
+            }
+        };
         self.damage.windows_broken += 1;
         if shards {
             self.noise
                 .make(NoiseKind::Broke(Material::Glass), at, energy_j);
-            let seed = u64::from(pane.building) ^ u64::from(pane.section) << 32;
+            let seed = u64::from(pane.building) ^ u64::from(number) << 32;
             self.shatter(at, (PANE_SHARDS, 0.7), seed, context);
         }
         true
     }
 
-    /// A shop window is hit at `at`, in Earth-centred metres, by something so
+    /// A window is hit at `at`, in Earth-centred metres, by something so
     /// heavy, in kilograms, and so fast, in metres per second, that `by` threw
     /// or fired. Returns whether it broke. The police hear of it if it did.
     pub(in crate::play::server) fn window_is_hit(
@@ -242,17 +334,26 @@ impl PlayServer {
     ) -> bool {
         let energy_j = impact_energy_j(mass_kg, speed_m_s);
         let rules = &self.damage.rules;
-        if damage_from(energy_j, speed_m_s, Material::Glass, PANE_KG, rules) < 1.0 {
+        let glass_kg = match pane.glass {
+            Glass::Shop(_) => PANE_KG,
+            Glass::Pane(_) => HOUSE_PANE_KG,
+        };
+        if damage_from(energy_j, speed_m_s, Material::Glass, glass_kg, rules) < 1.0 {
             self.noise.make(NoiseKind::Ball, at, 0.0);
             return false;
         }
-        self.break_window(pane, at, energy_j, true, context);
+        if !self.break_window(pane, at, energy_j, true, context) {
+            return false;
+        }
         self.let_through_broken_windows();
         let _ = self.offend(by, self.town.law.push_heat, context);
         context.ports.telemetry.log(
             Severity::Info,
             "play",
-            "something thrown broke a shop window",
+            match pane.glass {
+                Glass::Shop(_) => "something thrown broke a shop window",
+                Glass::Pane(_) => "something thrown broke a window",
+            },
         );
         true
     }
@@ -260,10 +361,20 @@ impl PlayServer {
     /// How many shops have walls with holes where their windows were.
     pub(super) fn shops_let_through(&self) -> usize {
         let stand = self.ground.standing_open();
-        stand.filter(|(_, record)| record & GLASS_BITS != 0).count()
+        stand
+            .filter(|opened| opened.record & GLASS_BITS != 0)
+            .count()
     }
 
-    /// Has the walls of shops let things through where their windows are
+    /// How many windows of houses and offices have holes in the walls where they were.
+    pub(super) fn panes_let_through(&self) -> usize {
+        self.ground
+            .standing_open()
+            .map(|opened| opened.panes.len())
+            .sum()
+    }
+
+    /// Has the walls of buildings let things through where their windows are
     /// broken, as the damage book has them.
     pub(in crate::play::server) fn let_through_broken_windows(&mut self) {
         let mut broken: BTreeMap<TileId, Open> = BTreeMap::new();
@@ -271,14 +382,25 @@ impl PlayServer {
             let Some(damage) = self.damage.book.tile(tile.id) else {
                 continue;
             };
-            let open: Open = damage
-                .iter()
-                .filter(|(key, _)| key.kind == ObjectKind::Building)
-                .map(|(key, condition)| (key.index, condition.lost_walls & GLASS_BITS))
-                .filter(|(_, glass)| *glass != 0)
-                .collect();
+            let mut open: BTreeMap<u32, Opened> = BTreeMap::new();
+            for (key, condition) in damage.iter() {
+                let (building, glass, pane) = match key.as_window() {
+                    Some((building, number)) => (building, 0, Some(number)),
+                    None if key.kind == ObjectKind::Building => {
+                        (key.index, condition.lost_walls & GLASS_BITS, None)
+                    }
+                    None => continue,
+                };
+                if glass == 0 && pane.is_none() {
+                    continue;
+                }
+                let opened = open.entry(building).or_default();
+                opened.building = building;
+                opened.record |= glass;
+                opened.panes.extend(pane);
+            }
             if !open.is_empty() {
-                broken.insert(tile.id, open);
+                broken.insert(tile.id, open.into_values().collect());
             }
         }
         self.ground.let_through(broken);
@@ -323,9 +445,10 @@ mod tests {
             up: DVec3::new(0.0, 0.9, 0.0),
         };
         let way = |x: f64, z: f64| (DVec3::new(x, 0.0, z), DVec3::new(x, 0.0, -z));
-        assert_eq!(goes_through(way(0.5, 1.0), &window), Some(0.5));
-        assert_eq!(goes_through(way(1.5, 1.0), &window), None);
-        assert_eq!(goes_through(way(0.5, -1.0), &window), None);
+        assert_eq!(goes_through(way(0.5, 1.0), &window, false), Some(0.5));
+        assert_eq!(goes_through(way(1.5, 1.0), &window, false), None);
+        assert_eq!(goes_through(way(0.5, -1.0), &window, false), None);
+        assert_eq!(goes_through(way(0.5, -1.0), &window, true), Some(0.5));
     }
 
     #[test]

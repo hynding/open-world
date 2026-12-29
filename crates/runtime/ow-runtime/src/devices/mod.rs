@@ -19,7 +19,7 @@ use ow_built::Escalator;
 use ow_math::DVec3;
 use ow_port_platform::{GamepadButton, InputEvent, Key, PointerButton, TouchPhase, Viewport};
 use ow_port_ui::PlacedWidget;
-use ow_session::{NetId, PlayerActivity, PlayerStatus};
+use ow_session::{NetId, PlayerActivity, PlayerStatus, ReplicatedEntity};
 use pad::Pad;
 use rig::Levers;
 pub(crate) use rig::{Learner, Learns};
@@ -117,6 +117,8 @@ pub(crate) struct Aside {
     pub(crate) carrying: Vec<(Escalator, DVec3)>,
     /// How much higher than it is each thing is drawn that stands on a street, in metres.
     pub(crate) raised_m: BTreeMap<NetId, f32>,
+    /// The figures of the client's own that are drawn beside the server's.
+    pub(crate) figures: Vec<ReplicatedEntity>,
 }
 
 impl Aside {
@@ -233,7 +235,8 @@ impl Way {
             | PlayerActivity::Boating
             | PlayerActivity::Sailing
             | PlayerActivity::JetSkiing
-            | PlayerActivity::Paddling => Self::Wheels,
+            | PlayerActivity::Paddling
+            | PlayerActivity::Windsurfing => Self::Wheels,
             PlayerActivity::Flying => Self::Plane,
             PlayerActivity::Helicopter | PlayerActivity::Submerged => Self::Hover,
             PlayerActivity::OnBus

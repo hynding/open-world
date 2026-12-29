@@ -5,6 +5,7 @@
 //! on, and the people who saw it run. How hard it is, and whether it
 //! happens at all, is in the `conflict` rules.
 
+use ow_math::hypot;
 use ow_rules::rule_struct;
 
 rule_struct! {
@@ -322,7 +323,7 @@ impl Thrown {
         }
         self.at.2 = ground_up_m;
         self.velocity.2 = 0.0;
-        let speed = self.velocity.0.hypot(self.velocity.1);
+        let speed = hypot(self.velocity.0, self.velocity.1);
         let slower = speed - rules.slide_m_s2.max(0.0) * dt;
         if slower <= 0.0 || speed <= 0.0 {
             self.velocity = (0.0, 0.0, 0.0);

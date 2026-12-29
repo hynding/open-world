@@ -12,6 +12,13 @@ impl ByteWriter {
         Self::default()
     }
 
+    /// Starts an empty buffer with room for so many bytes.
+    pub fn with_room(room: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(room),
+        }
+    }
+
     /// Finishes writing and returns the bytes.
     pub fn into_bytes(self) -> Vec<u8> {
         self.bytes
