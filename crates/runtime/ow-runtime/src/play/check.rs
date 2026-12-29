@@ -380,6 +380,8 @@ const BRIDGE_ENDS_M: f64 = 230.0;
 const MOTORWAY_REACH_M: f64 = 260.0;
 /// How tall the young trees are, in metres.
 const SAPLING_HEIGHT_M: f32 = 5.0;
+/// How tall the palm is that somebody climbs, in metres.
+const PALM_M: f32 = 12.0;
 /// How many trees the grove has along each side.
 const GROVE_SIDE: u32 = 7;
 /// How far apart the grove's trees stand, in metres.
@@ -558,6 +560,8 @@ pub(super) struct Coast {
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
+    /// A tall palm: how far east and north of the start it stands, in metres.
+    palm_m: Option<(f64, f64)>,
     /// The height of the top of that deck, in metres above the ellipsoid.
     deck_top_m: f64,
     /// A stair of a raised station, tall enough to move, that begins this many metres
@@ -652,6 +656,7 @@ impl Coast {
             tower_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
+            palm_m: None,
             deck_top_m: DECK_M,
             stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
@@ -1248,6 +1253,16 @@ impl Coast {
             let mut things = BuiltTile::empty(id);
             if id == house_tile {
                 things.buildings.push(self.house());
+            }
+            if let Some((east_m, north_m)) = self.palm_m {
+                let at = self.place(east_m, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.trees.push(Tree {
+                        height_m: PALM_M,
+                        kind: TreeKind::Palm,
+                        ..self.grove_tree(east_m, north_m)
+                    });
+                }
             }
             if let Some(north_m) = self.deck_north_m {
                 let at = self.place(0.0, north_m);

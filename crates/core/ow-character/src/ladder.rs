@@ -1,4 +1,4 @@
-//! Going up and down ladders.
+//! Going up and down ladders, and the trunks of trees.
 //!
 //! A ladder is taken by walking or swimming at it, and from its top by walking out
 //! over it. Forward goes up, back goes down, and the jump control lets go.
@@ -17,6 +17,9 @@ pub struct Ladder {
     pub way: DVec3,
     /// How far down from its top it goes, in metres.
     pub tall_m: f64,
+    /// Whether it is the trunk of a tree. One is only taken with the jump control held, from
+    /// below, and leads up to nothing.
+    pub is_trunk: bool,
 }
 
 /// How far from the edge someone on a ladder hangs, in metres.
@@ -66,9 +69,14 @@ impl Ladder {
 }
 
 impl Character {
-    /// Takes hold of a ladder they go at, if there is one. Returns true when they
-    /// did.
-    pub(crate) fn takes_ladder(&mut self, wish: DVec3, world: &dyn Surroundings) -> bool {
+    /// Takes hold of a ladder they go at, if there is one, or of a trunk when they `jump` at
+    /// it. Returns true when they did.
+    pub(crate) fn takes_ladder(
+        &mut self,
+        wish: DVec3,
+        jump: bool,
+        world: &dyn Surroundings,
+    ) -> bool {
         let Some(wish) = flat(wish).try_normalize() else {
             return false;
         };
@@ -78,7 +86,10 @@ impl Character {
             Mode::Swimming => !self.head_under,
             Mode::Climbing => false,
         };
-        let Some(ladder) = world.ladder(self.position).filter(|_| may) else {
+        let Some(ladder) = world
+            .ladder(self.position)
+            .filter(|ladder| may && ladder.is_trunk == jump)
+        else {
             return false;
         };
         let (before, aside) = ladder.seen_from(self.position);
@@ -94,10 +105,13 @@ impl Character {
                 self.climb = None;
                 self.mode = Mode::Climbing;
                 self.on_ladder = true;
+                // Held on, it does not let go again.
+                self.jump_held = jump;
             }
             return is_there;
         }
-        let is_there = self.mode == Mode::OnFoot
+        let is_there = !ladder.is_trunk
+            && self.mode == Mode::OnFoot
             && (-BEHIND_M..HANGS_OUT_M).contains(&before)
             && under.abs() < AT_TOP_M;
         if is_there {
@@ -157,7 +171,10 @@ impl Character {
                             (ground.height_m - ladder.top.y).abs() < rules.step_height_m
                         })
             };
-            if let Some(in_m) = STANDS_IN_M.iter().find(has_room) {
+            let stands_in = STANDS_IN_M
+                .iter()
+                .find(|in_m| !ladder.is_trunk && has_room(in_m));
+            if let Some(in_m) = stands_in {
                 let go = ladder.way * (in_m + HANGS_OUT_M)
                     + DVec3::new(0.0, ladder.top.y - self.position.y, 0.0);
                 self.climb = Some(Climb::at_the_top(go, ladder.way, STEPS_OFF_S));
@@ -243,6 +260,7 @@ mod tests {
                 top: DVec3::new(0.0, DECK_M, 0.0),
                 way: DVec3::new(0.0, 0.0, -1.0),
                 tall_m: 6.0,
+                is_trunk: false,
             })
         }
     }
@@ -311,6 +329,75 @@ mod tests {
         who.mode = Mode::Falling;
         goes(&mut who, 0.0, false, 3.0);
         assert_eq!(who.mode, Mode::Swimming, "{who:?}");
+    }
+
+    /// A palm on flat ground, with its trunk at 0.
+    struct Palm;
+
+    impl Surroundings for Palm {
+        fn ground(&self, _: f64, _: f64, _: f64) -> Option<Ground> {
+            Some(Ground {
+                height_m: 0.0,
+                normal: Vec3::Y,
+            })
+        }
+
+        fn water_m(&self, _: f64, _: f64) -> Option<f64> {
+            None
+        }
+
+        fn sweep(&self, _: DVec3, _: DVec3) -> Option<Blocked> {
+            None
+        }
+
+        fn ladder(&self, at: DVec3) -> Option<Ladder> {
+            Some(Ladder {
+                top: DVec3::new(0.0, 9.0, 0.0),
+                way: flat(at * -1.0).try_normalize()?,
+                tall_m: 9.0,
+                is_trunk: true,
+            })
+        }
+    }
+
+    #[test]
+    fn a_trunk_is_climbed_by_who_jumps_at_it_and_nobody_else() {
+        let rules = CharacterRules::realistic();
+        let goes = |who: &mut Character, forward: f32, jump: bool, seconds: f64| {
+            let intent = Intent {
+                forward,
+                jump,
+                ..Intent::default()
+            };
+            for _ in 0..(seconds / DT) as u32 {
+                who.step(DT, &intent, &rules, &Palm);
+            }
+        };
+        let before = Character::new(DVec3::new(0.0, 0.0, 0.8), 0.0, &rules);
+        let mut walker = before.clone();
+        goes(&mut walker, 1.0, false, 0.2);
+        assert_eq!(walker.mode, Mode::OnFoot);
+
+        let mut climber = before;
+        goes(&mut climber, 1.0, true, 0.5);
+        assert_eq!(climber.mode, Mode::Climbing, "{climber:?}");
+        goes(&mut climber, 1.0, false, 30.0);
+        assert_eq!(climber.mode, Mode::Climbing, "{climber:?}");
+        assert!((7.0..9.0).contains(&climber.position.y), "{climber:?}");
+        for _ in 0..300 {
+            if climber.mode == Mode::Climbing {
+                goes(&mut climber, -1.0, false, 0.1);
+            }
+        }
+        assert_eq!(climber.mode, Mode::OnFoot, "{climber:?}");
+        assert!(climber.position.y.abs() < 0.05, "{climber:?}");
+
+        goes(&mut climber, 1.0, true, 1.5);
+        goes(&mut climber, 0.0, false, 0.1);
+        let height = climber.position.y;
+        assert!(height > 0.5, "{climber:?}");
+        goes(&mut climber, 0.0, true, 0.1);
+        assert_eq!(climber.mode, Mode::Falling, "{climber:?}");
     }
 
     #[test]

@@ -274,3 +274,4 @@ core crate, and any exception to the engineering standards.
 | [0317](0317-players-hold-their-ice-cream.md) | A player holds the ice cream they eat |
 | [0318](0318-out-on-the-side-with-room.md) | Drivers get out on the right where something stands on the left |
 | [0319](0319-paragliders.md) | Paragliders soar along ways through the air that the map names |
+| [0320](0320-trees-are-climbed.md) | Jumping at the trunk of a tree takes hold of it, and it is climbed as a ladder is |

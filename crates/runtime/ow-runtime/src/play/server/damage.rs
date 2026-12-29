@@ -15,6 +15,7 @@ mod by_shot;
 pub(super) use by_shot::PaneKey;
 
 use super::bench::{Bench, by_bench};
+use super::ladders::Stem;
 use super::{PlayServer, road_marks};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
@@ -645,6 +646,18 @@ impl Damage {
         }
         self.against.retain(|(_, against)| *against != key);
         Some(trunk)
+    }
+
+    /// The trunks of the trees that stand near the players.
+    pub(super) fn stems(&self) -> impl Iterator<Item = Stem> + '_ {
+        self.trunks
+            .values()
+            .filter(|trunk| matches!(trunk.top, Top::Crown(..)))
+            .map(|trunk| Stem {
+                foot: trunk.foot_ecef,
+                radius_m: trunk.radius_m,
+                bare_m: trunk.bare_m,
+            })
     }
 
     /// The benches that stand near the players.

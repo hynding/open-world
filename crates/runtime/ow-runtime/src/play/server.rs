@@ -662,6 +662,8 @@ struct Around<'a> {
     people: &'a [DVec3],
     /// The ladders that are about.
     ladders: &'a [ow_built::Ladder],
+    /// The trunks of trees that are about.
+    stems: &'a [ladders::Stem],
     /// The escalators that are about, and how fast they go along the slope, in metres
     /// per second.
     escalators: (&'a [ow_built::Escalator], f64),
@@ -914,6 +916,7 @@ impl Surroundings for Around<'_> {
 
     fn ladder(&self, at: DVec3) -> Option<ow_character::Ladder> {
         ladders::nearest(self.ladders, &self.frame, at)
+            .or_else(|| ladders::nearest_stem(self.stems, &self.frame, at))
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
@@ -2892,6 +2895,7 @@ impl PlayServer {
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         let traffic: Vec<BodyId> = self.traffic.bodies().chain(self.trams.bodies()).collect();
         let nudging = self.nudging();
+        let stems: Vec<ladders::Stem> = self.damage.stems().collect();
         let conflict = self.town.conflict;
         let strike = self.town.strike;
         let people_in_the_way = self.town.people_standing();
@@ -2991,6 +2995,7 @@ impl PlayServer {
                     rules: &rules,
                     people: &people_in_the_way,
                     ladders: self.ladders.all(),
+                    stems: &stems,
                     escalators: (self.ladders.escalators(), escalators_m_s),
                     carried_m_s: frame.direction_to_local(carried) + off_m_s,
                     traffic: &traffic,
