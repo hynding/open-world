@@ -64,7 +64,7 @@ mod voyages;
 mod wild;
 mod works_mesh;
 
-pub use airliners::AirRoute;
+pub use airliners::{AirRoute, AirSort};
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use devices::{Device, Devices, Spelling, Steering};
 pub use fairground::PlacedWheel;

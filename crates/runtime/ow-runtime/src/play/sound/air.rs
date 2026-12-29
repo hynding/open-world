@@ -2,6 +2,7 @@
 
 use super::mixer::{Mixer, Sounding};
 use super::scene::{Shut, SoundScene};
+use crate::airliners::AirSort;
 use crate::fireworks::Display;
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, SeededRng};
@@ -262,14 +263,20 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
     }
 }
 
-/// Airliners high over.
+/// How fast the engines of an airship turn, of those of a light aeroplane.
+const SHIP_PITCH: f32 = 0.62;
+/// Airliners high over, and airships lower down.
 fn airliners(scene: &SoundScene<'_>, mixer: &mut Mixer) {
-    for (id, from) in scene.airliners {
+    for (id, sort, from) in scene.airliners {
+        let sound = match sort {
+            AirSort::Airliner => Sounding::at(Recipe::Airliner, *from),
+            AirSort::Airship => Sounding::at(Recipe::Propeller, *from).pitched(SHIP_PITCH),
+        };
         mixer.hold(
             ("airliner", *id),
             Sounding {
                 bus: AudioBus::Ambience,
-                ..Sounding::at(Recipe::Airliner, *from)
+                ..sound
             },
         );
     }

@@ -4,7 +4,7 @@
 //! Nothing of them is sent. A client draws those it can see, and the server makes those near
 //! players solid.
 
-use crate::airliners::{AirRoute, Flight, earlier, flights};
+use crate::airliners::{AirRoute, AirSort, Flight, earlier, flights};
 use crate::sea::sea_map;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, SeededRng, Transform};
@@ -117,6 +117,7 @@ pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, wind_m_s: f6
     for (number, route) in routes.iter().enumerate() {
         let points = route.points.iter();
         let way = AirRoute {
+            sort: AirSort::default(),
             points: points
                 .map(|(at, _)| Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0))
                 .collect(),

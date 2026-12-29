@@ -1,4 +1,5 @@
 use super::*;
+use crate::airliners::AirSort;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_null::NullAudio;
@@ -17,7 +18,7 @@ struct Listener {
     noises: Vec<Noise>,
     rides: Vec<Ride>,
     fixed: Vec<FixedSound>,
-    airliners: Vec<(u64, DVec3)>,
+    airliners: Vec<(u64, AirSort, DVec3)>,
     sun_rad: f64,
     hour: f64,
     seconds: f64,
@@ -336,7 +337,7 @@ fn an_airliner_is_heard_as_it_passes_over() {
     listener.run(1.0);
     assert!(!listener.goes_on(Recipe::Airliner));
     let up = here().normalize_or(DVec3::Y);
-    listener.airliners = vec![(7, here() + up * 2_500.0)];
+    listener.airliners = vec![(7, AirSort::Airliner, here() + up * 2_500.0)];
     listener.run(2.0);
     assert!(listener.goes_on(Recipe::Airliner));
     listener.airliners.clear();

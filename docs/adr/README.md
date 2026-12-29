@@ -256,3 +256,4 @@ core crate, and any exception to the engineering standards.
 | [0299](0299-squirrels.md) | Squirrels keep to a tree, hide behind its trunk, and are drawn by each client alone |
 | [0300](0300-ice-cream-trucks.md) | Ice cream trucks go round slowly and stop for whoever waits at the kerb |
 | [0301](0301-clear-view.md) | The camera comes in front of tents, tall vehicles and stop signs |
+| [0302](0302-airships-along-the-coast.md) | Airships drift along the coast on ways the application gives, by the shared time |

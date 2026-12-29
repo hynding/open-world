@@ -1,4 +1,4 @@
-//! Airliners that pass over: where each is, worked out from the time all players share, and
+//! Airliners and airships that pass over: where each is, worked out from the time all players share, and
 //! what one looks like.
 
 use ow_geo::Geodetic;
@@ -6,9 +6,21 @@ use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_render::MeshData;
 use std::f32::consts::TAU;
 
-/// A way through the air that airliners take one after another.
+/// What flies on a way through the air.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AirSort {
+    /// An airliner with two engines.
+    #[default]
+    Airliner,
+    /// An airship, filled with a gas lighter than air, with a cabin below it.
+    Airship,
+}
+
+/// A way through the air that airliners or airships take one after another.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AirRoute {
+    /// What flies on it.
+    pub sort: AirSort,
     /// The places it goes by, in order, each with its height.
     pub points: Vec<Geodetic>,
     /// How fast they go, in metres per second.
@@ -32,11 +44,12 @@ const LOOK_S: f64 = 0.5;
 /// Mixed into the time to deal flights out.
 const SALT: u64 = 0x666c_6967_6874;
 
-/// An airliner in the air.
+/// An airliner or an airship in the air.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Flight {
     /// Always the same for one flight.
     pub(crate) id: u64,
+    pub(crate) sort: AirSort,
     /// Where it is, in Earth-centred metres, and where it was a moment ago.
     pub(crate) at: DVec3,
     /// The way it goes, 1 long.
@@ -105,6 +118,7 @@ pub(crate) fn flights(route: &AirRoute, number: u64, seconds: f64, hour: f64) ->
             let was = along(&places, (gone_s - LOOK_S) * speed_m_s)?;
             Some(Flight {
                 id,
+                sort: route.sort,
                 at,
                 ahead: (at - was).normalize_or(DVec3::X),
                 gone_s,
@@ -277,12 +291,135 @@ pub(crate) fn airliner_mesh(tail: [f32; 4]) -> MeshData {
     mesh
 }
 
+/// How long an airship is, and how thick from its middle, in metres, and of how many sides it
+/// is drawn.
+const SHIP_LONG_M: f32 = 60.0;
+const SHIP_M: f32 = 7.4;
+const SHIP_SIDES: usize = 20;
+/// The hull of an airship from nose to tail: how far back, as a share of its length, and how
+/// thick, as a share of its thickest.
+const SHIP: [(f32, f32); 12] = [
+    (0.0, 0.0),
+    (0.012, 0.24),
+    (0.05, 0.5),
+    (0.12, 0.76),
+    (0.22, 0.94),
+    (0.34, 1.0),
+    (0.48, 0.98),
+    (0.62, 0.87),
+    (0.76, 0.66),
+    (0.88, 0.4),
+    (0.97, 0.14),
+    (1.0, 0.0),
+];
+/// How far back the middle of its hull is that it is placed by, as a share of its length.
+const SHIP_MIDDLE: f32 = 0.42;
+const SILVER: [f32; 4] = [0.66, 0.68, 0.71, 1.0];
+/// The colours of the band along an airship's side and of its fins, which are made up.
+const SHIP_BANDS: [[f32; 4]; 2] = [[0.02, 0.16, 0.42, 1.0], [0.85, 0.42, 0.03, 1.0]];
+const CABIN_GLASS: [f32; 4] = [0.05, 0.07, 0.1, 1.0];
+
+/// An airship whose nose points to -Z, round the middle of its hull, in metres: the hull with a
+/// band along each side, four fins, a cabin under it and an engine to each side.
+pub(crate) fn airship_mesh() -> MeshData {
+    let mut mesh = MeshData::default();
+    let [blue, orange] = SHIP_BANDS;
+    let rings = SHIP.map(|(back, thick)| ((back - SHIP_MIDDLE) * SHIP_LONG_M, thick * SHIP_M));
+    let around = |side: usize| (side as f32 / SHIP_SIDES as f32 * TAU).sin_cos();
+    for (number, pair) in rings.windows(2).enumerate() {
+        let [front, behind] = pair else { continue };
+        // How the hull leans at each end of this part of it, so that it is round and not of
+        // flat rings.
+        let lean = |ring: usize| {
+            let before = rings.get(ring.saturating_sub(1)).unwrap_or(front);
+            let after = rings.get(ring + 1).unwrap_or(behind);
+            Vec3::new(0.0, after.0 - before.0, before.1 - after.1).normalize_or(Vec3::Y)
+        };
+        let leans = [lean(number), lean(number + 1)];
+        for side in 0..SHIP_SIDES {
+            // Sides 5 and 15 of 20 are level with the middle.
+            let color = match side % (SHIP_SIDES / 2) {
+                4 | 5 if (2..9).contains(&number) => blue,
+                3 if (2..9).contains(&number) => orange,
+                _ => SILVER,
+            };
+            let first = mesh.positions.len() as u32;
+            for (ring, lean, side) in [
+                (front, leans[0], side + 1),
+                (front, leans[0], side),
+                (behind, leans[1], side),
+                (behind, leans[1], side + 1),
+            ] {
+                let (sin, cos) = around(side);
+                mesh.positions.push([sin * ring.1, cos * ring.1, ring.0]);
+                mesh.normals.push([sin * lean.y, cos * lean.y, lean.z]);
+                mesh.colors.push(color);
+            }
+            mesh.indices
+                .extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+        }
+    }
+    // The fins stand crosswise, as an X.
+    for (across, up) in [(1.0_f32, 1.0_f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        let out = Vec3::new(across, up, 0.0).normalize_or(Vec3::Y);
+        let face = Vec3::new(up, -across, 0.0).normalize_or(Vec3::X);
+        let at = |far: f32, back: f32| out * far + Vec3::new(0.0, 0.0, back);
+        push_fin(
+            &mut mesh,
+            (at(4.0, 18.0), at(1.5, 32.0)),
+            (at(8.6, 25.5), at(8.6, 32.5)),
+            (face, 0.5),
+            blue,
+        );
+    }
+    let cabin = [
+        (-13.0, 0.0, 0.0),
+        (-12.6, 0.8, 0.0),
+        (-11.0, 1.25, 0.0),
+        (-4.0, 1.25, 0.0),
+        (-1.5, 0.7, 0.3),
+        (-1.0, 0.0, 0.4),
+    ];
+    push_tube(&mut mesh, Vec3::new(0.0, -7.7, 0.0), &cabin, |up| {
+        if (-0.35..0.75).contains(&up) {
+            CABIN_GLASS
+        } else {
+            WHITE
+        }
+    });
+    for side in [-1.0, 1.0] {
+        let at = Vec3::new(side * 7.9, -2.6, -2.0);
+        let engine = [
+            (-1.7, 0.0, 0.0),
+            (-1.5, 0.55, 0.0),
+            (0.6, 0.6, 0.0),
+            (1.6, 0.0, 0.0),
+        ];
+        push_tube(&mut mesh, at, &engine, |_| ENGINE);
+        push_fin(
+            &mut mesh,
+            (
+                Vec3::new(side * 6.6, -2.2, -3.0),
+                Vec3::new(side * 6.6, -2.2, -1.2),
+            ),
+            (
+                Vec3::new(side * 7.9, -2.6, -2.8),
+                Vec3::new(side * 7.9, -2.6, -1.4),
+            ),
+            (Vec3::Y, 0.3),
+            ENGINE,
+        );
+    }
+    mesh
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn route() -> AirRoute {
         AirRoute {
+            sort: AirSort::Airliner,
             points: vec![
                 Geodetic::from_degrees(34.05, -119.0, 4_000.0),
                 Geodetic::from_degrees(34.02, -118.6, 2_600.0),
@@ -324,6 +461,26 @@ mod tests {
             .map(|step| flights(&route, 1, f64::from(step) * 500.0, 12.0).len())
             .sum();
         assert!(by_night * 2 < by_day, "{by_night} and {by_day}");
+    }
+
+    #[test]
+    fn an_airship_is_long_and_round_and_its_faces_look_outwards() {
+        let mesh = airship_mesh();
+        let reach = |axis: usize| {
+            let along = mesh.positions.iter().map(|at| at[axis]);
+            along.fold((f32::MAX, f32::MIN), |(least, most), at| {
+                (least.min(at), most.max(at))
+            })
+        };
+        let (nose, tail) = reach(2);
+        assert!((tail - nose - SHIP_LONG_M).abs() < 0.5, "{nose} to {tail}");
+        assert!(reach(1).0 < -8.5, "the cabin hangs below the hull");
+        for corners in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = corners.map(|index| Vec3::from_array(mesh.positions[index as usize]));
+            let normal = Vec3::from_array(mesh.normals[corners[0] as usize]);
+            assert!((b - a).cross(c - a).dot(normal) > -1e-3);
+        }
+        assert!(mesh.positions.len() < 1_500, "{}", mesh.positions.len());
     }
 
     #[test]

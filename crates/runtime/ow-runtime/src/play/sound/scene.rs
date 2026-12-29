@@ -1,5 +1,6 @@
 //! What the ear needs to know of the world to hear it.
 
+use crate::airliners::AirSort;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform};
 use ow_port_audio::Space;
@@ -226,9 +227,9 @@ pub struct SoundScene<'a> {
     pub fixed: &'a [FixedSound],
     /// Where fireworks are let off from.
     pub fireworks_from: Option<Geodetic>,
-    /// The airliners that are heard: the number of each, and where the sound that arrives
-    /// now was made, in Earth-centred metres.
-    pub airliners: &'a [(u64, DVec3)],
+    /// The airliners that are heard: the number of each, what it is, and where the sound
+    /// that arrives now was made, in Earth-centred metres.
+    pub airliners: &'a [(u64, AirSort, DVec3)],
     /// How high the sun is, in radians.
     pub sun_rad: f64,
     /// The hour of the day by the sun, 0 to 24.

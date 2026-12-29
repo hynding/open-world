@@ -1,9 +1,11 @@
-//! The airliners over the city as they are seen: each with its lights by night, and those
+//! The airliners and airships over the city as they are seen: each with its lights by night, and those
 //! high up with their trails.
 
 use super::flames::across;
 use crate::ClientPorts;
-use crate::airliners::{AirRoute, Flight, HALF_SPAN_M, TAILS, airliner_mesh, earlier, flights};
+use crate::airliners::{
+    AirRoute, AirSort, Flight, HALF_SPAN_M, TAILS, airliner_mesh, airship_mesh, earlier, flights,
+};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_render::{
@@ -13,9 +15,10 @@ use std::collections::BTreeMap;
 
 /// How far off they are drawn, in metres.
 const SEEN_WITHIN_M: f64 = 45_000.0;
-/// How far off they are heard, in metres, and how fast sound comes down, in metres per
+/// How far off airliners are heard and how far airships, in metres, and how fast sound comes down, in metres per
 /// second.
 const HEARD_WITHIN_M: f64 = 9_000.0;
+const SHIP_HEARD_WITHIN_M: f64 = 1_200.0;
 const SOUND_M_S: f64 = ow_sound::SPEED_OF_SOUND_M_S;
 /// They have their lights on with the sun lower than this, in radians.
 const LIT_BELOW_RAD: f64 = 0.03;
@@ -62,6 +65,15 @@ const LIGHTS: [(Vec3, [f32; 3], Lit); 6] = [
     (Vec3::new(0.0, -2.2, 0.0), [3.5, 0.08, 0.05], Lit::Blinks),
 ];
 
+/// The lights of an airship, in the same way.
+const SHIP_LIGHTS: [(Vec3, [f32; 3], Lit); 5] = [
+    (Vec3::new(-8.5, -2.6, -2.0), [2.4, 0.08, 0.05], Lit::Always),
+    (Vec3::new(8.5, -2.6, -2.0), [0.06, 2.2, 0.4], Lit::Always),
+    (Vec3::new(0.0, 0.0, 35.2), [1.6, 1.6, 1.5], Lit::Always),
+    (Vec3::new(0.0, 7.8, -4.0), [3.5, 0.08, 0.05], Lit::Blinks),
+    (Vec3::new(0.0, -9.3, -6.0), [5.0, 5.0, 5.5], Lit::Flashes),
+];
+
 /// When a light is lit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lit {
@@ -74,6 +86,7 @@ enum Lit {
 #[derive(Debug, Clone, Copy)]
 struct Made {
     meshes: [MeshHandle; TAILS.len()],
+    ship: MeshHandle,
     hull: MaterialHandle,
     light: MaterialHandle,
 }
@@ -85,8 +98,9 @@ pub(super) struct AirlinerLayer {
     /// The lights and the trails, in one piece made anew for each frame.
     glows: Option<(MeshHandle, InstanceHandle)>,
     made: Option<Made>,
-    /// Those that are heard: their numbers, and where the sound that arrives now was made.
-    heard: Vec<(u64, DVec3)>,
+    /// Those that are heard: their numbers, what they are, and where the sound that arrives
+    /// now was made.
+    heard: Vec<(u64, AirSort, DVec3)>,
 }
 
 fn is_lit(lit: Lit, id: u64, seconds: f64) -> bool {
@@ -146,9 +160,9 @@ fn push_trail(mesh: &mut MeshData, places: &[Vec3], eye: Vec3, light: [f32; 3]) 
 }
 
 impl AirlinerLayer {
-    /// Those that are heard: their numbers, and where the sound that arrives now was made,
+    /// Those that are heard: their numbers, what they are, and where the sound that arrives now was made,
     /// which is behind where they are seen.
-    pub(super) fn heard(&self) -> &[(u64, DVec3)] {
+    pub(super) fn heard(&self) -> &[(u64, AirSort, DVec3)] {
         &self.heard
     }
 
@@ -194,7 +208,11 @@ impl AirlinerLayer {
             .filter_map(|(route, flight)| {
                 let away_m = flight.at.distance(eye);
                 let from = earlier(route, flight, away_m / SOUND_M_S)?;
-                (away_m < HEARD_WITHIN_M).then_some((flight.id, from))
+                let within_m = match flight.sort {
+                    AirSort::Airliner => HEARD_WITHIN_M,
+                    AirSort::Airship => SHIP_HEARD_WITHIN_M,
+                };
+                (away_m < within_m).then_some((flight.id, flight.sort, from))
             })
             .collect();
         if near.is_empty() {
@@ -215,7 +233,11 @@ impl AirlinerLayer {
                 }
                 None => {
                     let airline = (flight.id >> 8) as usize % TAILS.len();
-                    let mut desc = InstanceDesc::new(made.meshes[airline], made.hull, place);
+                    let mesh = match flight.sort {
+                        AirSort::Airliner => made.meshes[airline],
+                        AirSort::Airship => made.ship,
+                    };
+                    let mut desc = InstanceDesc::new(mesh, made.hull, place);
                     desc.casts_shadows = false;
                     // One that cannot be drawn is left out.
                     if let Ok(instance) = render.spawn_instance(desc) {
@@ -236,10 +258,14 @@ impl AirlinerLayer {
                 push_trail(&mut glows, &places, Vec3::ZERO, light);
             }
             if sun_rad < LIT_BELOW_RAD {
-                for (at, color, lit) in LIGHTS {
-                    if is_lit(lit, flight.id, seconds) {
-                        let at = frame.to_local(place.transform_point(at)).as_vec3();
-                        push_light(&mut glows, at, Vec3::ZERO, color);
+                let lights: &[(Vec3, [f32; 3], Lit)] = match flight.sort {
+                    AirSort::Airliner => &LIGHTS,
+                    AirSort::Airship => &SHIP_LIGHTS,
+                };
+                for (at, color, lit) in lights {
+                    if is_lit(*lit, flight.id, seconds) {
+                        let at = frame.to_local(place.transform_point(*at)).as_vec3();
+                        push_light(&mut glows, at, Vec3::ZERO, *color);
                     }
                 }
             }
@@ -267,6 +293,7 @@ impl AirlinerLayer {
             for (mesh, tail) in meshes.iter_mut().zip(TAILS) {
                 *mesh = render.create_mesh(airliner_mesh(tail)).ok()?;
             }
+            let ship = render.create_mesh(airship_mesh()).ok()?;
             let hull = render
                 .create_material(MaterialDesc {
                     base_color: [1.0; 4],
@@ -285,6 +312,7 @@ impl AirlinerLayer {
                 .ok()?;
             self.made = Some(Made {
                 meshes,
+                ship,
                 hull,
                 light,
             });
@@ -300,6 +328,7 @@ mod tests {
     #[test]
     fn those_over_the_city_are_drawn_and_go_again() {
         let route = AirRoute {
+            sort: AirSort::Airliner,
             points: vec![
                 Geodetic::from_degrees(34.05, -118.8, 10_000.0),
                 Geodetic::from_degrees(34.02, -118.2, 10_000.0),
