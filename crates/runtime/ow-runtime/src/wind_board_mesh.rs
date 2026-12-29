@@ -67,7 +67,7 @@ const TALL_M: f32 = 1.74;
 const SPAR: Color = [0.03, 0.03, 0.035, 1.0];
 const LINE: Color = [0.5, 0.5, 0.48, 1.0];
 /// The colours of sails and kites, two for each.
-const CLOTHS: [[Color; 2]; 5] = [
+pub(crate) const CLOTHS: [[Color; 2]; 5] = [
     [[0.75, 0.05, 0.03, 1.0], [0.85, 0.83, 0.78, 1.0]],
     [[0.02, 0.3, 0.6, 1.0], [0.85, 0.6, 0.03, 1.0]],
     [[0.05, 0.45, 0.2, 1.0], [0.85, 0.83, 0.78, 1.0]],
@@ -93,7 +93,7 @@ impl Trim {
 }
 
 /// Adds a face seen from both sides.
-fn push_cloth(mesh: &mut MeshData, corners: [Vec3; 4], color: Color) {
+pub(crate) fn push_cloth(mesh: &mut MeshData, corners: [Vec3; 4], color: Color) {
     let [a, b, c, d] = corners;
     push_face(mesh, corners, color);
     push_face(mesh, [d, c, b, a], color);
@@ -101,7 +101,7 @@ fn push_cloth(mesh: &mut MeshData, corners: [Vec3; 4], color: Color) {
 
 /// Adds somebody who holds on to something in front of them, who stands at `feet`, looks
 /// `toward` a level way and leans back from there.
-fn push_rider(
+pub(crate) fn push_rider(
     mesh: &mut MeshData,
     (feet, toward, leans_rad): (Vec3, Vec3, f32),
     who: ([f32; 4], Looks),

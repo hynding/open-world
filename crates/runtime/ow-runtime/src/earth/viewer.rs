@@ -1947,11 +1947,13 @@ impl EarthViewer {
         } else {
             &[]
         };
+        let weather = self.sky.weather();
+        let gusts_m_s = weather.map_or(SEA_BREEZE_GUSTS_M_S, |weather| weather.gust_m_s);
         self.airliners.update(
             context.ports,
             routes,
             eye,
-            (seconds, world_hours.rem_euclid(24.0)),
+            (seconds, world_hours.rem_euclid(24.0), gusts_m_s),
             (sun_rad, trails),
         );
         context

@@ -35,6 +35,7 @@ mod mail_truck_mesh;
 mod narrator;
 mod night_mesh;
 mod origin;
+mod paraglider_mesh;
 mod paving;
 mod pieces;
 mod plane_mesh;
