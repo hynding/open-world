@@ -162,15 +162,22 @@ impl ServerBoard {
                         format!("{}, another version of the game", about.name)
                     }
                     Some((about, took_s)) => format!(
-                        "{}, {} of {} players, {:.0} ms",
+                        "{}, {} of {} players, {:.0} ms{}",
                         about.name,
                         about.players,
                         about.max_players,
-                        took_s * 1000.0
+                        took_s * 1000.0,
+                        if about.by_invitation {
+                            ", by invitation"
+                        } else {
+                            ""
+                        }
                     ),
                 },
             };
-            lines.push(format!("{} {}: {says}", index + 1, server.address));
+            // An invitation is not for everybody who sees the screen.
+            let address = server.address.split('?').next().unwrap_or_default();
+            lines.push(format!("{} {address}: {says}", index + 1));
         }
         lines
     }

@@ -303,6 +303,20 @@ pub struct Handover {
     /// What they are riding, which is where they are. Nobody both
     /// drives and rides.
     pub ride: Option<HandedRide>,
+    /// The group they are in, so that friends who cross one after the other are
+    /// together again.
+    pub group: Option<HandedGroup>,
+}
+
+/// A player's place in a group, as one server hands it to another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedGroup {
+    /// The number the servers of the map know the group by.
+    pub number: u128,
+    /// The player's own invitation.
+    pub invitation: String,
+    /// Whether they hide where they are.
+    pub hides: bool,
 }
 
 impl Handover {
@@ -330,6 +344,13 @@ impl Handover {
         write_regard(&mut w, &self.regard);
         write_homes(&mut w, &self.homes);
         write_company(&mut w, &self.company);
+        w.bool(self.group.is_some());
+        if let Some(group) = &self.group {
+            w.u64((group.number >> 64) as u64);
+            w.u64(group.number as u64);
+            w.string(&group.invitation);
+            w.bool(group.hides);
+        }
         match &self.car {
             None => w.u8(0),
             Some(car) => {
@@ -397,6 +418,16 @@ impl Handover {
         let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let group = if r.bool()? {
+            let number = u128::from(r.u64()?) << 64 | u128::from(r.u64()?);
+            Some(HandedGroup {
+                number,
+                invitation: r.string()?.to_owned(),
+                hides: r.bool()?,
+            })
+        } else {
+            None
+        };
         let car = match r.u8()? {
             0 => None,
             1 => {
@@ -475,6 +506,7 @@ impl Handover {
                 company,
                 car,
                 ride,
+                group,
             },
         ))
     }
@@ -643,6 +675,11 @@ mod tests {
             }],
             car: None,
             ride: None,
+            group: Some(HandedGroup {
+                number: 5 << 64 | 9,
+                invitation: "abcdefghjkmnpqrs".to_owned(),
+                hides: true,
+            }),
         }
     }
 

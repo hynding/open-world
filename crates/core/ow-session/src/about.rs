@@ -30,6 +30,8 @@ pub struct About {
     pub players: u32,
     /// How many it holds.
     pub max_players: u32,
+    /// Whether only invited players may come in.
+    pub by_invitation: bool,
 }
 
 impl About {
@@ -40,6 +42,7 @@ impl About {
         w.string(&self.name);
         w.varint(u64::from(self.players));
         w.varint(u64::from(self.max_players));
+        w.bool(self.by_invitation);
         w.into_bytes()
     }
 
@@ -57,6 +60,7 @@ impl About {
             name,
             players: count(&mut r)?,
             max_players: count(&mut r)?,
+            by_invitation: r.bool()?,
         })
     }
 }
@@ -90,6 +94,7 @@ mod tests {
             name: "The bay".to_owned(),
             players: 3,
             max_players: 32,
+            by_invitation: true,
         };
         let bytes = about.encode();
         assert_eq!(message_kind(&bytes), Some(MessageKind::About));

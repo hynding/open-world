@@ -14,6 +14,7 @@ mod company;
 mod craft;
 mod errand;
 mod fit;
+mod group;
 mod handover;
 mod home;
 mod lobby;
@@ -39,9 +40,13 @@ pub use company::KeptCompanion;
 pub use craft::{KeptCraft, MAX_KEPT_CRAFTS};
 pub use errand::KeptErrand;
 pub use fit::CarFit;
+pub use group::{
+    GROUP_ASK_MAGIC, GROUP_MAGIC, GroupAsk, GroupMark, GroupMember, GroupNews, GroupPlace,
+    INVITATION_LETTERS, MAX_GROUP, clean_invitation, invitation_of,
+};
 pub use handover::{
-    ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedRide, Handover, HandoverError,
-    MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
+    ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,
+    HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
 };
 pub use home::KeptHome;
 pub use lobby::{

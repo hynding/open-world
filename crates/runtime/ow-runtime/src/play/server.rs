@@ -1908,6 +1908,13 @@ impl PlayServer {
                 stands: stands::Stands::default(),
             },
         );
+        let friend = context
+            .world
+            .resource_mut::<crate::Groups>()
+            .and_then(|groups| groups.take_beside(peer));
+        if let Some(friend) = friend.filter(|_| !back) {
+            self.start_beside(peer, friend);
+        }
         // Someone who left at the wheel is back at it, if nobody has
         // taken the car since.
         if let Some(index) = wheel {
@@ -3403,6 +3410,9 @@ impl PlayServer {
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             for (peer, player) in &self.players {
                 eyes.set(*peer, player.place.to_ecef(), Some(player.net_id));
+                let doing = self.activity(player);
+                let is_there = doing != PlayerActivity::Waiting;
+                eyes.set_doing(*peer, is_there.then_some(doing));
             }
         }
         // Across a network, a player is told how they are as often as

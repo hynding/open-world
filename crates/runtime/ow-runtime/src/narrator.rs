@@ -401,6 +401,7 @@ mod tests {
         shown.session.chat = vec![ow_session::Chat {
             from: "Ada".to_owned(),
             text: "Hello".to_owned(),
+            to_group: false,
         }];
         shown.session.chat_count += 1;
         let read = shown.second(false);

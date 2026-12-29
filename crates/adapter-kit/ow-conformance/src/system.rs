@@ -95,6 +95,17 @@ pub fn check_platform(port: &mut dyn PlatformPort) -> Report {
         Ok(())
     });
 
+    report.check("a text is copied, or it is said why not", || {
+        for text in ["", "https://localhost/?invitation=abc#sha256=0", "añil"] {
+            if let Err(why) = port.copy_text(text) {
+                ensure(!why.is_empty(), || {
+                    "a text was not copied, with no reason".to_owned()
+                })?;
+            }
+        }
+        Ok(())
+    });
+
     report.check("any rumble is taken, with or without a gamepad", || {
         for (strong, seconds) in [
             (0.5, 0.1),

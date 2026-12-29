@@ -977,6 +977,7 @@ pub fn check_handover(
         company: Vec::new(),
         car: None,
         ride: None,
+        group: None,
     };
     let mut link = pair.servers[1].hub.join();
     let _ = link.broadcast(Delivery::ReliableOrdered, forged.encode(KEY + 1));

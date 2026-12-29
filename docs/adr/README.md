@@ -303,6 +303,9 @@ core crate, and any exception to the engineering standards.
 | [0472](0472-an-atlas-of-the-world.md) | The names and borders of the whole world are one file |
 | [0473](0473-three-kinds-of-map.md) | The ground is drawn as a satellite picture, a street map or a terrain map |
 | [0474](0474-stepping-into-the-world.md) | Whoever looks at the world can step into it and out again |
+| [0500](0500-invitations.md) | Friends come in by an invitation of the player's own, and a session can be for the invited only |
+| [0501](0501-groups-know-where-each-other-is.md) | A group knows where its members are, shares marks and its own talk, and nobody else is told |
+| [0502](0502-a-cab-to-a-friend.md) | A cab takes a player to a friend, and those who come by invitation start beside theirs |
 | [0520](0520-lost-tiles-are-asked-for-again.md) | Tiles that could not be had are asked for again |
 | [0521](0521-a-way-out-for-the-stuck.md) | Whoever is stuck has themselves put on open ground |
 | [0522](0522-a-save-that-does-not-read-is-kept.md) | A saved game that does not read is kept and told of |
