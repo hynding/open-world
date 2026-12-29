@@ -289,3 +289,8 @@ core crate, and any exception to the engineering standards.
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
 | [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |
+| [0490](0490-people-go-into-shops.md) | Some who pass a shop go in by its door and come out with what they bought |
+| [0491](0491-people-leave-their-houses-and-come-home.md) | People come out of houses near a player and go home to them, by the hour |
+| [0492](0492-people-stop-to-talk-and-walk-in-pairs.md) | People who know each other stop to talk, and some walk in pairs |
+| [0493](0493-people-speak-of-their-day.md) | People say what they are out for and what they saw or were told |
+| [0494](0494-word-gets-round-of-who-did-harm.md) | Who sees a player do harm is wary of them and tells others, and the timid hide in shops |

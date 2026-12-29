@@ -148,8 +148,8 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, RunWatch, Seek,
-    StreetWatch, StrikeWatch,
+    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, HouseWatch, LawWatch, RiderWatch,
+    RunWatch, Seek, StreetWatch, StrikeWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -1171,6 +1171,7 @@ impl PlayServer {
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
+        let mut daily_rules = ow_agents::DailyRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
@@ -1245,6 +1246,7 @@ impl PlayServer {
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
+            .and_then(|()| daily_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
@@ -1343,7 +1345,7 @@ impl PlayServer {
             town: Town::new(
                 economy,
                 (work_rules, hire_rules, regard_rules),
-                (street_rules, run_rules),
+                (street_rules, run_rules, daily_rules),
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.

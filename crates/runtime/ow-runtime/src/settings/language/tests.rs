@@ -44,6 +44,14 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
             "40 km/h   marcha 3   2100 rpm",
         ),
         (
+            "Ana: You again. Stay back.",
+            "Ana: Tú otra vez. No te acerques.",
+        ),
+        (
+            "Busy. I'm on my way to class.",
+            "Con mucho que hacer. Voy a clase.",
+        ),
+        (
             "Hello! How's it going? The Coral Cafe. It's 40 metres north of here.",
             "¡Hola! ¿Qué tal? The Coral Cafe. Está a 40 metros al norte de aquí.",
         ),

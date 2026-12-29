@@ -867,6 +867,22 @@ impl Pose {
         pose
     }
 
+    /// The same with the left hand moving as somebody's does who tells something, `turns_rad`
+    /// through a gesture.
+    pub(crate) fn telling(mut self, turns_rad: f32) -> Self {
+        let opens = 0.5 - 0.5 * turns_rad.cos();
+        // Twice as quick and half as far, so that no two gestures look alike.
+        let beats = (turns_rad * 2.3).sin();
+        let side = &mut self.sides[0];
+        side.shoulder_rad = 0.3 + 0.2 * opens;
+        side.out_rad = 0.15 + 0.25 * opens;
+        side.elbow_rad = 1.45 + 0.25 * beats;
+        side.in_rad = 0.25 - 0.3 * opens;
+        self.leans_rad += 0.04 * opens;
+        self.twists_rad = 0.05 * beats;
+        self
+    }
+
     /// The same with the right arm hanging still, for what is in its hand.
     pub(crate) fn carrying(mut self) -> Self {
         let still = Self::standing().sides[1];
