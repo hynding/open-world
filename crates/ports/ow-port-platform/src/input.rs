@@ -367,6 +367,24 @@ pub enum InputEvent {
         /// The new value.
         value: f32,
     },
+    /// An axis of any game device moved, by the device's own count: of a steering wheel, a
+    /// pedal, a flight stick, or a gamepad, whose axes come as [`Self::GamepadAxis`] as well,
+    /// after this. Nothing is said here of what the axis is for.
+    DeviceAxis {
+        /// Which device, counted as gamepads are.
+        gamepad: u8,
+        /// A number that is the same for every device of one make and model.
+        make: u32,
+        /// Which axis of it: the same one for every device of its make.
+        axis: u32,
+        /// The new value, -1 to 1. Some axes rest at an end.
+        value: f32,
+    },
+    /// A gamepad or another game device was unplugged.
+    DeviceGone {
+        /// Which one, counted from 0.
+        gamepad: u8,
+    },
     /// The window gained or lost focus. Held keys should be released on loss.
     Focus {
         /// True when focus was gained.

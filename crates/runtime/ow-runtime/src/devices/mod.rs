@@ -8,6 +8,7 @@
 
 mod board;
 mod pad;
+mod rig;
 mod rumble;
 mod touch;
 mod words;
@@ -16,10 +17,13 @@ use crate::Settings;
 use board::Board;
 use ow_built::Escalator;
 use ow_math::DVec3;
-use ow_port_platform::{InputEvent, Key, PointerButton, TouchPhase, Viewport};
+use ow_port_platform::{GamepadButton, InputEvent, Key, PointerButton, TouchPhase, Viewport};
 use ow_port_ui::PlacedWidget;
 use ow_session::{NetId, PlayerActivity, PlayerStatus};
 use pad::Pad;
+use rig::Levers;
+pub(crate) use rig::{Learner, Learns};
+pub use rig::{Lever, Part, Rig, Rigs};
 pub(crate) use rumble::Rumbler;
 use std::collections::BTreeMap;
 use touch::Touches;
@@ -227,6 +231,8 @@ impl Way {
 pub struct Devices {
     using: Device,
     pad: Pad,
+    /// Where the axes of steering wheels and flight sticks are.
+    levers: Levers,
     touches: Touches,
     board: Board,
     /// The keys that are down on behalf of a gamepad or a touch screen.
@@ -283,6 +289,24 @@ impl Devices {
                 .is_some_and(|activity| Way::of(activity) == Way::OnFoot);
         for event in input {
             match *event {
+                InputEvent::DeviceAxis {
+                    gamepad,
+                    make,
+                    axis,
+                    value,
+                } => {
+                    self.levers.moved((gamepad, make, axis), value);
+                    out.push(*event);
+                }
+                InputEvent::DeviceGone { gamepad } => self.levers.gone(gamepad),
+                // The pedals of a wheel are no triggers, nor are they sticks.
+                InputEvent::GamepadButton {
+                    gamepad,
+                    button: GamepadButton::LeftTrigger | GamepadButton::RightTrigger,
+                    ..
+                }
+                | InputEvent::GamepadAxis { gamepad, .. }
+                    if self.levers.is_rigged(gamepad, &settings.rigs) => {}
                 InputEvent::GamepadButton {
                     gamepad,
                     button,
@@ -324,6 +348,7 @@ impl Devices {
                         }
                         InputEvent::Focus { focused: false } => {
                             self.pad.let_go();
+                            self.levers.let_go();
                             self.touches.let_go();
                             self.held.clear();
                             self.going.clear();
@@ -360,6 +385,11 @@ impl Devices {
         } else {
             self.pad.read(moment, seconds)
         };
+        if let Some(activity) = moment.activity.filter(|_| moment.panel.is_empty()) {
+            let at = (Way::of(activity), seconds);
+            self.levers
+                .steer(&settings.rigs, at, &mut wanted, &mut steering);
+        }
         let (touched, dragged, pinch) = self.touches.read(moment);
         wanted.extend(touched);
         if let Some(scale) = pinch {
@@ -537,7 +567,7 @@ impl Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_port_platform::{GamepadAxis, GamepadButton};
+    use ow_port_platform::GamepadAxis;
 
     fn status(activity: PlayerActivity, prompt: &str, panel: &[&str]) -> PlayerStatus {
         PlayerStatus {
@@ -1075,6 +1105,35 @@ mod tests {
         assert_eq!(tap(&walking, Key::N), [key(Key::C, true)]);
         assert_eq!(tap(&driving, Key::N).first(), Some(&key(Key::C, false)));
         assert_eq!(tap(&walking, Key::ShiftRight), [key(Key::ShiftLeft, true)]);
+    }
+
+    #[test]
+    fn a_wheel_drives_and_its_pedals_are_no_sticks() {
+        let mut settings = Settings::default();
+        settings.rigs.wheel = Rig::read("right 7 0 0 1 faster 7 2 1 -1");
+        let driving = status(PlayerActivity::Driving, "", &[]);
+        let aside = Aside::default();
+        let moment = Moment::of(Some(&driving), Viewport::default(), &aside);
+        let lever = |axis: u32, value: f32| InputEvent::DeviceAxis {
+            gamepad: 0,
+            make: 7,
+            axis,
+            value,
+        };
+        let input = [
+            lever(0, 0.25),
+            axis(GamepadAxis::LeftStickX, 0.25),
+            lever(2, 0.0),
+            axis(GamepadAxis::RightStickX, 1.0),
+        ];
+        let mut devices = Devices::default();
+        let (_, steering) = devices.read(&input, &moment, 0.02, &settings, false);
+        assert_eq!((steering.right, steering.forward), (0.25, 0.5));
+        assert_eq!(steering.turn_rad, 0.0);
+        // Unplugged, it lets the car roll.
+        let gone = [InputEvent::DeviceGone { gamepad: 0 }];
+        let (_, steering) = devices.read(&gone, &moment, 0.02, &settings, false);
+        assert_eq!(steering, Steering::default());
     }
 
     #[test]

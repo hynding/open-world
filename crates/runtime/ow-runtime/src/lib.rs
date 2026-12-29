@@ -66,7 +66,7 @@ mod works_mesh;
 
 pub use airliners::{AirRoute, AirSort};
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
-pub use devices::{Device, Devices, Spelling, Steering};
+pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use fairground::PlacedWheel;
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use lobby::{

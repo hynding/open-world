@@ -2054,6 +2054,7 @@ impl EarthViewer {
             play.controls.spell(spelling);
         }
         if let Some(menu) = &mut self.menu {
+            menu.feel(context.input, context.elapsed_seconds, context.settings);
             for event in context.input {
                 let InputEvent::Key { key, pressed: true } = event else {
                     continue;

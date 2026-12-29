@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 /// than all of it, so a held key does not stall the wing.
 const KEY_PITCH: f64 = 0.6;
 /// How fast a held key opens or closes the throttle, per second.
-const THROTTLE_PER_S: f64 = 0.6;
+pub(crate) const THROTTLE_PER_S: f64 = 0.6;
 /// The share of its speed a jetpack loses to its pilot's feet on the
 /// ground, per second.
 const FEET_DRAG_PER_S: f64 = 6.0;

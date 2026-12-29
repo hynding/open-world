@@ -5,7 +5,8 @@ use super::{
     VOLUME_PERCENT, after, percent,
 };
 use crate::Spelling;
-use ow_port_platform::Key;
+use crate::devices::{Learner, Learns, Rig, Rigs};
+use ow_port_platform::{InputEvent, Key};
 
 /// How many keys are on a page of them.
 const KEYS_A_PAGE: usize = 5;
@@ -25,6 +26,8 @@ enum Page {
     Keys(usize),
     /// What the player was told, from a line on, the last first.
     Told(usize),
+    /// Steering wheels and flight sticks, and showing one to the game.
+    Rigs,
     /// Waiting for the key for an action, by its place in [`ACTIONS`].
     Key(usize),
 }
@@ -41,9 +44,11 @@ pub enum Pressed {
 }
 
 /// The settings, open.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Menu {
     page: Page,
+    /// A wheel or a stick that is being shown to the game.
+    learner: Option<Learner>,
     /// What the player was told, a line to a sentence, the last first.
     told: Vec<String>,
     /// What there is to say about the last choice.
@@ -66,6 +71,7 @@ impl Menu {
     pub fn new() -> Self {
         Self {
             page: Page::Main,
+            learner: None,
             told: Vec::new(),
             said: String::new(),
         }
@@ -168,6 +174,7 @@ impl Menu {
                         }
                     ),
                     "Help with driving, climbing and aiming".to_owned(),
+                    "Steering wheel or flight stick".to_owned(),
                 ],
             ),
             Page::Help => (
@@ -182,6 +189,32 @@ impl Menu {
                     format!("Throws go to who is close by: {}", on(settings.aim_help)),
                 ],
             ),
+            Page::Rigs => {
+                if let Some(learner) = &self.learner {
+                    return vec![
+                        "Settings: wheel and stick".to_owned(),
+                        learner.asks().to_owned(),
+                        "1 It has none".to_owned(),
+                        "0 Leave it as it is".to_owned(),
+                    ];
+                }
+                let known = |rig: &Rig| {
+                    if rig.is_empty() {
+                        "not set up"
+                    } else {
+                        "set up"
+                    }
+                };
+                (
+                    "Settings: wheel and stick",
+                    "Plug it in, then choose it",
+                    vec![
+                        format!("Steering wheel and pedals: {}", known(&settings.rigs.wheel)),
+                        format!("Flight stick and throttle: {}", known(&settings.rigs.stick)),
+                        "Forget both".to_owned(),
+                    ],
+                )
+            }
             Page::Keys(from) => (
                 "Settings: keys",
                 "Choose what to put on another key",
@@ -241,6 +274,31 @@ impl Menu {
         lines
     }
 
+    /// Takes what was done with a wheel or a stick that is being shown to the game,
+    /// `elapsed_s` seconds after the last.
+    pub(crate) fn feel(&mut self, input: &[InputEvent], elapsed_s: f64, settings: &mut Settings) {
+        let learned = self.learner.as_mut().and_then(|learner| {
+            let rig = learner.take(input, elapsed_s)?;
+            Some((learner.learns, rig))
+        });
+        if let Some((learns, rig)) = learned {
+            self.learned(learns, rig, settings);
+        }
+    }
+
+    fn learned(&mut self, learns: Learns, rig: Rig, settings: &mut Settings) {
+        self.learner = None;
+        self.said = if rig.is_empty() {
+            "Nothing was set up".to_owned()
+        } else {
+            "It is set up".to_owned()
+        };
+        match learns {
+            Learns::Wheel => settings.rigs.wheel = rig,
+            Learns::Stick => settings.rigs.stick = rig,
+        }
+    }
+
     /// Takes a key that was pressed. While [`Menu::takes_any_key`] it is the
     /// key itself, and otherwise what it means.
     pub fn press(&mut self, key: Key, settings: &mut Settings) -> Pressed {
@@ -257,6 +315,19 @@ impl Menu {
                 None => return Pressed::Open,
             },
         };
+        if let Some(learner) = &mut self.learner {
+            match number {
+                0 => self.learner = None,
+                1 => {
+                    let learns = learner.learns;
+                    if let Some(rig) = learner.skip() {
+                        self.learned(learns, rig, settings);
+                    }
+                }
+                _ => {}
+            }
+            return Pressed::Open;
+        }
         if number == 0 {
             if self.page == Page::Main {
                 return Pressed::Closed;
@@ -335,6 +406,10 @@ impl Menu {
             (Page::Controls, 5) => settings.holds_toggle = !settings.holds_toggle,
             (Page::Controls, 6) => settings.sides_turn = !settings.sides_turn,
             (Page::Controls, 8) => self.page = Page::Help,
+            (Page::Controls, 9) => self.page = Page::Rigs,
+            (Page::Rigs, 1) => self.learner = Some(Learner::new(Learns::Wheel)),
+            (Page::Rigs, 2) => self.learner = Some(Learner::new(Learns::Stick)),
+            (Page::Rigs, 3) => settings.rigs = Rigs::default(),
             (Page::Help, 1) => settings.drive_help = !settings.drive_help,
             (Page::Help, 2) => settings.climbs = !settings.climbs,
             (Page::Help, 3) => settings.aim_help = !settings.aim_help,
@@ -379,6 +454,32 @@ mod tests {
         assert_eq!(pressed, Pressed::Spell(Spelling::Finding));
         let pressed = press(&mut menu, &mut settings, &[Key::Digit9]);
         assert_eq!(pressed, Pressed::Spell(Spelling::Saying));
+    }
+
+    #[test]
+    fn a_wheel_is_shown_to_the_game_and_forgotten() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        let keys = [Key::Digit3, Key::Digit9, Key::Digit1];
+        press(&mut menu, &mut settings, &keys);
+        assert!(menu.lines(&settings)[1].starts_with("Turn the wheel"));
+        let turned = |value: f32| InputEvent::DeviceAxis {
+            gamepad: 0,
+            make: 7,
+            axis: 0,
+            value,
+        };
+        menu.feel(&[turned(0.0), turned(1.0)], 0.1, &mut settings);
+        for _ in 0..10 {
+            menu.feel(&[], 0.1, &mut settings);
+        }
+        assert!(menu.lines(&settings)[1].starts_with("Press the pedal"));
+        // It has no pedals.
+        press(&mut menu, &mut settings, &[Key::Digit1, Key::Digit1]);
+        let lines = menu.lines(&settings);
+        assert_eq!(lines[1], "It is set up");
+        assert_eq!(lines[2], "1 Steering wheel and pedals: set up");
+        press(&mut menu, &mut settings, &[Key::Digit3]);
+        assert_eq!(settings.rigs, Rigs::default());
     }
 
     #[test]

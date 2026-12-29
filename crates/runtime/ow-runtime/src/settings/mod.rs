@@ -15,6 +15,7 @@ pub use language::Language;
 pub use menu::{Menu, Pressed};
 pub use units::Units;
 
+use crate::devices::{Rig, Rigs};
 use crate::play::sound::Hearing;
 use ow_port_platform::Viewport;
 use ow_port_storage::StoragePort;
@@ -93,6 +94,8 @@ pub struct Settings {
     pub narration_percent: u32,
     /// The player's own keys.
     pub keys: KeyMap,
+    /// The steering wheel and the flight stick the game was shown.
+    pub rigs: Rigs,
 }
 
 impl Default for Settings {
@@ -116,6 +119,7 @@ impl Default for Settings {
             rumble: true,
             narration_percent: 0,
             keys: KeyMap::default(),
+            rigs: Rigs::default(),
         }
     }
 }
@@ -208,6 +212,8 @@ impl Settings {
         }
         let _ = writeln!(text, "language {}", self.language.tag());
         self.keys.write(&mut text);
+        self.rigs.wheel.write("wheel", &mut text);
+        self.rigs.stick.write("stick", &mut text);
         text
     }
 
@@ -227,6 +233,11 @@ impl Settings {
             if name == "key" {
                 self.keys.read(value);
                 continue;
+            }
+            match name {
+                "wheel" => self.rigs.wheel = Rig::read(value),
+                "stick" => self.rigs.stick = Rig::read(value),
+                _ => {}
             }
             if name == "language" {
                 self.language = Language::of_tag(value.trim()).unwrap_or(self.language);
@@ -362,6 +373,7 @@ mod tests {
         settings.hearing.captions = true;
         settings.hearing.volumes.music = 0.2;
         settings.keys.bind(Key::E, Key::J);
+        settings.rigs.wheel = Rig::read("right 7 0 0 1 faster 7 2 1 -0.98");
         settings
     }
 
