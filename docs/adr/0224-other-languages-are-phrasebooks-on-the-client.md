@@ -28,4 +28,4 @@ the finished line.
   to be changed in the books too, or it is shown in English; nothing fails.
 - Phrases are written so that a name in a gap needs no gender or article.
 - The radio's talk, place and shop names, and the logs stay in English. Languages written
-  from right to left are not laid out.
+  from right to left were not laid out; since 0463 they are.

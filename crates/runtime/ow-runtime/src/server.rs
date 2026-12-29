@@ -222,6 +222,11 @@ impl Server {
         &mut self.ports
     }
 
+    /// Ends the server and gives its adapters back.
+    pub fn into_ports(self) -> ServerPorts {
+        self.ports
+    }
+
     /// Runs one fixed tick: every module, then physics, then what has
     /// changed near each connected client, to that client. Returns the tick that was run.
     pub fn tick(&mut self) -> Tick {

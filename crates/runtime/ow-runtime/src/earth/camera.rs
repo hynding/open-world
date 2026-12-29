@@ -5,6 +5,7 @@ use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, horizon_distance_m};
 use ow_math::{DVec3, Transform, wrap_angle};
 use ow_port_platform::{InputEvent, Key, PointerButton, Viewport};
 use ow_port_render::{CameraDesc, Projection};
+pub use ow_viewer::CameraPose;
 use ow_world::View;
 use std::collections::HashSet;
 use std::f64::consts::FRAC_PI_2;
@@ -44,34 +45,6 @@ const MAX_NEAR_M: f64 = 100_000.0;
 const TALLEST_GROUND_M: f64 = 9_000.0;
 /// Extra far-plane distance as a fraction, so nothing is cut at the limit.
 const FAR_MARGIN: f64 = 1.1;
-
-/// Where a camera is and which way it looks.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CameraPose {
-    /// The position; the height is above the ellipsoid, in metres.
-    pub position: Geodetic,
-    /// The compass direction looked along, in radians clockwise from north.
-    pub heading_rad: f64,
-    /// The angle above the horizon, in radians. Negative looks down.
-    pub pitch_rad: f64,
-}
-
-impl CameraPose {
-    /// A pose from degrees and metres.
-    pub fn from_degrees(
-        latitude_deg: f64,
-        longitude_deg: f64,
-        height_m: f64,
-        heading_deg: f64,
-        pitch_deg: f64,
-    ) -> Self {
-        Self {
-            position: Geodetic::from_degrees(latitude_deg, longitude_deg, height_m),
-            heading_rad: heading_deg.to_radians(),
-            pitch_rad: pitch_deg.to_radians(),
-        }
-    }
-}
 
 /// A camera flown with the keyboard and pointer.
 ///

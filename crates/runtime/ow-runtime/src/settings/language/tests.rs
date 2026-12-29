@@ -47,6 +47,22 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
             "Hello! How's it going? The Coral Cafe. It's 40 metres north of here.",
             "¡Hola! ¿Qué tal? The Coral Cafe. Está a 40 metros al norte de aquí.",
         ),
+        (
+            "Par 4, stroke 2. The flag: 131 m, 12° to your left. Five iron, 80% power. Press Q to swing",
+            "Par 4, golpe 2. La bandera: 131 m, 12° a tu izquierda. Hierro 5, 80% de fuerza. Pulsa Q para hacer el swing",
+        ),
+        (
+            "In the hole in 4: a birdie. After 2 holes: 1 under par.",
+            "En el hoyo en 4: un birdie. Tras 2 hoyos: 1 bajo el par.",
+        ),
+        (
+            "On the fairway, 131 m from the flag.",
+            "En la calle, a 131 m de la bandera.",
+        ),
+        (
+            "[##--]. Press Q to hit the ball",
+            "[##--]. Pulsa Q para golpear la bola",
+        ),
     ] {
         assert_eq!(spanish(text), said);
     }
@@ -76,19 +92,97 @@ fn phrases(book: &str) -> impl Iterator<Item = (&str, &str)> {
 
 #[test]
 fn every_phrase_is_there_once_and_can_be_reached() {
-    let mut seen = HashSet::new();
-    for (phrase, said) in phrases(SPANISH) {
-        assert!(seen.insert(phrase), "twice: {phrase}");
-        let gaps = phrase.matches(GAP).count();
-        assert_eq!(gaps, said.matches(GAP).count(), "gaps of {phrase}");
-        let parts: Vec<String> = (1..=gaps).map(|gap| (gap * 11).to_string()).collect();
-        assert_eq!(
-            spanish(&fitted(phrase, &parts)),
-            fitted(said, &parts),
-            "{phrase}"
-        );
+    for (language, book) in [(Language::Spanish, SPANISH), (Language::Arabic, ARABIC)] {
+        let mut seen = HashSet::new();
+        for (phrase, said) in phrases(book) {
+            assert!(seen.insert(phrase), "twice: {phrase}");
+            let gaps = phrase.matches(GAP).count();
+            assert_eq!(gaps, said.matches(GAP).count(), "gaps of {phrase}");
+            let parts: Vec<String> = (1..=gaps).map(|gap| (gap * 11).to_string()).collect();
+            assert_eq!(
+                language.line(&fitted(phrase, &parts)),
+                fitted(said, &parts),
+                "{phrase}"
+            );
+        }
+        assert!(seen.len() > 700, "{} phrases", seen.len());
     }
-    assert!(seen.len() > 700, "{} phrases", seen.len());
+}
+
+#[test]
+fn every_book_has_what_the_others_have() {
+    let phrases_of = |book| {
+        phrases(book)
+            .map(|(phrase, _)| phrase)
+            .collect::<HashSet<_>>()
+    };
+    let (spanish, arabic) = (phrases_of(SPANISH), phrases_of(ARABIC));
+    let missing: Vec<_> = spanish.symmetric_difference(&arabic).collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn every_line_of_the_settings_is_in_every_book() {
+    use crate::settings::{Menu, Settings};
+    use ow_port_platform::Key;
+    let digits = [
+        Key::Digit1,
+        Key::Digit2,
+        Key::Digit3,
+        Key::Digit4,
+        Key::Digit5,
+        Key::Digit6,
+        Key::Digit7,
+    ];
+    let mut ways: Vec<Vec<Key>> = vec![Vec::new()];
+    ways.extend(digits[..4].iter().map(|digit| vec![*digit]));
+    for page in [Key::Digit4, Key::Digit8, Key::Digit9] {
+        ways.push(vec![Key::Digit3, page]);
+    }
+    for more in 0..3 {
+        let mut way = vec![Key::Digit3, Key::Digit4, Key::Digit1];
+        way.extend([Key::Digit6].repeat(more));
+        ways.push(way.clone());
+        way.push(Key::Digit1);
+        ways.push(way);
+    }
+    for more in 0..5 {
+        let mut way = vec![Key::Digit4];
+        way.extend([Key::Digit6].repeat(more));
+        ways.push(way);
+    }
+    // Named the same by everyone.
+    let same = |line: &str| line.contains("English") || line.contains("Shift");
+    for language in [Language::Spanish, Language::Arabic] {
+        for way in &ways {
+            let (mut menu, mut settings) = (Menu::new(), Settings::default());
+            for key in way {
+                menu.press(*key, &mut settings);
+            }
+            for line in menu.lines(&settings) {
+                assert!(
+                    language.line(&line) != line || same(&line),
+                    "{language:?}: {line}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn arabic_keeps_numbers_and_names_and_is_laid_out_from_the_right() {
+    let arabic = |text: &str| Language::Arabic.line(text);
+    assert_eq!(arabic("1 Text size: 120%"), "1 حجم النص: 120%");
+    assert_eq!(arabic("12:00  clear, 23 C"), "12:00  صاف، 23°م");
+    assert_eq!(arabic("Press E to talk to Ana"), "اضغط E للتحدث مع Ana");
+    assert_eq!(
+        arabic("Tap Use to talk to Ana"),
+        "المس استخدم للتحدث مع Ana"
+    );
+    assert_eq!(arabic("The Lucky Kitchen"), "The Lucky Kitchen");
+    for language in Language::ALL {
+        assert_eq!(language.is_from_the_right(), language == Language::Arabic);
+    }
 }
 
 #[test]

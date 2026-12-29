@@ -9,6 +9,7 @@
 
 mod aim;
 mod airliners;
+mod atlas;
 mod bathers;
 mod beacons;
 mod bolts;
@@ -24,6 +25,8 @@ mod drive_help;
 mod drives;
 mod dust;
 mod escalators;
+mod explore;
+mod finder;
 mod fireball;
 mod flags;
 mod flames;
@@ -52,6 +55,7 @@ mod puddles;
 mod rain;
 mod rainbow;
 mod rim;
+mod roam;
 mod run_layer;
 mod scope;
 mod seabed;
@@ -79,6 +83,7 @@ mod wisps;
 /// and fall back to this one for the rest.
 pub const BASE_STATE: &str = "base";
 
+pub use atlas::AtlasLayer;
 pub(crate) use built::town_errand;
 pub use built::{BUILT_LAYER, BuiltLayer};
 pub use camera::{CameraPose, FlyCamera};
