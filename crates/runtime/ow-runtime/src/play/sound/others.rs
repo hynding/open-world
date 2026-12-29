@@ -460,6 +460,17 @@ fn vehicle(
                 hold("tyres", tyres.louder(3.0));
             }
         }
+        StandIn::IceCreamTruck | StandIn::IceCreamTruckSelling => {
+            if kind == StandIn::IceCreamTruck {
+                hold("tune", Sounding::here(Recipe::Chimes));
+            }
+            for (sounding, _) in engine(turns_at(speed * 1.6), from) {
+                hold("engine", sounding);
+            }
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
+                hold("tyres", tyres);
+            }
+        }
         StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere
             if runs || kind != StandIn::PoliceCar =>
         {

@@ -72,6 +72,7 @@ pub(super) enum Ride {
     Car,
     Bus,
     GarbageTruck,
+    IceCreamTruck,
     Motorcycle,
     Bicycle,
     Ambulance,
@@ -114,15 +115,15 @@ impl Ride {
 
     /// Whether it stands at stops of its own along the lanes, as a bus does.
     pub(super) fn has_stops(self) -> bool {
-        matches!(self, Self::Bus | Self::GarbageTruck)
+        matches!(self, Self::Bus | Self::GarbageTruck | Self::IceCreamTruck)
     }
 
     /// How far short of a stop it counts as at it once it stands, in metres.
     pub(super) fn at_stop_m(self) -> f64 {
-        if self == Self::GarbageTruck {
-            AT_BINS_M
-        } else {
-            super::buses::AT_STOP_M
+        match self {
+            Self::GarbageTruck => AT_BINS_M,
+            Self::IceCreamTruck => super::ice_cream::AT_WINDOW_M,
+            _ => super::buses::AT_STOP_M,
         }
     }
 
@@ -131,6 +132,7 @@ impl Ride {
         match self {
             Self::Car | Self::PoliceCar => 1.0,
             Self::Bus | Self::FireEngine | Self::GarbageTruck => super::BUS_WEIGHS,
+            Self::IceCreamTruck => super::emergency::AMBULANCE_WEIGHS,
             Self::Motorcycle => MOTORCYCLE_WEIGHS,
             Self::Bicycle => BICYCLE_WEIGHS,
             Self::Ambulance => super::emergency::AMBULANCE_WEIGHS,
@@ -143,6 +145,7 @@ impl Ride {
             Self::Car => "a car",
             Self::Bus => "a bus",
             Self::GarbageTruck => "a garbage truck",
+            Self::IceCreamTruck => "an ice cream truck",
             Self::Motorcycle => "a motorcycle",
             Self::Bicycle => "a bicycle",
             Self::Ambulance => "an ambulance",
@@ -156,6 +159,7 @@ impl Ride {
         match self {
             Self::Bus => super::BUS_PAINT,
             Self::GarbageTruck => super::collection::TRUCK_PAINT,
+            Self::IceCreamTruck => super::ice_cream::TRUCK_PAINT,
             Self::Ambulance => super::emergency::AMBULANCE_PAINT,
             Self::PoliceCar => super::emergency::POLICE_PAINT,
             Self::FireEngine => super::emergency::FIRE_ENGINE_PAINT,

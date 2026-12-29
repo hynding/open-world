@@ -149,6 +149,12 @@ impl TrafficCar {
             })
     }
 
+    /// Whether the last place it stood at was the one with a number on the lane it is on.
+    pub(super) fn has_been_at(&self, number: usize) -> bool {
+        self.bus
+            .is_some_and(|bus| bus.left == Some(((self.tile, self.lane), number)))
+    }
+
     /// Stands a bus at a stop once it has come to it, for `stands_s` seconds.
     /// Returns whether it sets off again now.
     pub(super) fn stand_at(&mut self, stop: usize, gap_m: f64, dt: f64, stands_s: f64) -> bool {
@@ -175,8 +181,8 @@ impl TrafficCar {
 }
 
 /// Leaves a bus only the roads it keeps to, if any are among those that lead
-/// on: those with stops first, else main roads for a bus and streets for a garbage truck, and of those straight on
-/// before a turn.
+/// on: those with stops first, else main roads for a bus and
+/// streets for a garbage or an ice cream truck, and of those straight on before a turn.
 pub(super) fn keep_to_route<'a>(
     ride: Ride,
     onward: &mut Vec<(TileId, Vec<usize>, Way)>,
@@ -185,7 +191,7 @@ pub(super) fn keep_to_route<'a>(
     let worth = |(tile, numbers, way): &(TileId, Vec<usize>, Way)| {
         let last = numbers.last().and_then(|number| lane(*tile, *number));
         let road = last.map_or(0, |lane| match lane.class {
-            _ if ride == Ride::GarbageTruck => match lane.class {
+            _ if matches!(ride, Ride::GarbageTruck | Ride::IceCreamTruck) => match lane.class {
                 _ if !lane.bins_m.is_empty() => 3,
                 RoadClass::Street => 2,
                 RoadClass::Minor => 1,
@@ -581,7 +587,7 @@ impl Traffic {
 
 /// The place some metres ahead of another and to the right of it, facing
 /// `heading_rad`.
-fn beside(at: Geodetic, heading_rad: f64, ahead_m: f64, right_m: f64) -> Geodetic {
+pub(super) fn beside(at: Geodetic, heading_rad: f64, ahead_m: f64, right_m: f64) -> Geodetic {
     let (sin, cos) = heading_rad.sin_cos();
     let offset = DVec3::new(
         sin * ahead_m + cos * right_m,

@@ -425,6 +425,8 @@ impl PlayServer {
                             | StandIn::GarbageTruck
                             | StandIn::GarbageTruckReaching
                             | StandIn::GarbageTruckTipping
+                            | StandIn::IceCreamTruck
+                            | StandIn::IceCreamTruckSelling
                             | StandIn::Ambulance
                             | StandIn::AmbulanceHurrying
                             | StandIn::AmbulanceThere

@@ -1136,6 +1136,7 @@ impl PlayServer {
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
+        let mut ice_cream_rules = ow_traffic::IceCreamRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
@@ -1209,6 +1210,7 @@ impl PlayServer {
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
+            .and_then(|()| ice_cream_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
@@ -1311,7 +1313,12 @@ impl PlayServer {
                     ..strike_rules
                 },
             ),
-            traffic: traffic::Traffic::new(traffic_rules, emergency_rules, collection_rules),
+            traffic: traffic::Traffic::new(
+                traffic_rules,
+                emergency_rules,
+                collection_rules,
+                ice_cream_rules,
+            ),
             brigade: brigade::Brigade::new(brigade_rules),
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             buckets: bucket::Buckets::new(bucket_rules),
@@ -2537,6 +2544,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
             return;
         }
+        if !in_a_car && self.use_ice_cream(peer, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.use_drink(peer, context) {
             return;
         }
@@ -2768,6 +2778,7 @@ impl PlayServer {
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
                 .or_else(|| self.fishing_prompt(physics, peer))
+                .or_else(|| self.ice_cream_prompt(player))
                 .or_else(|| self.drink_prompt(player))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.company_prompt(peer, player))

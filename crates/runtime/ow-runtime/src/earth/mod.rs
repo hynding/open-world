@@ -14,6 +14,7 @@ mod beacons;
 mod built;
 mod burials;
 mod camera;
+mod clear_view;
 mod climb_help;
 mod clouds;
 mod deep;

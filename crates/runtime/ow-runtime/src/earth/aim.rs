@@ -143,6 +143,8 @@ fn kind_of(kind: StandIn) -> Option<bool> {
         | StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching
         | StandIn::GarbageTruckTipping
+        | StandIn::IceCreamTruck
+        | StandIn::IceCreamTruckSelling
         | StandIn::Ambulance
         | StandIn::PoliceCar
         | StandIn::FireEngine

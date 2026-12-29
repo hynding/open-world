@@ -341,6 +341,12 @@ price 5.00
 effect eat 0.15 10
 sold-by grocery food
 
+item ice-cream
+name Ice cream cone
+mass 0.15
+price 4.00
+effect eat 0.05 25
+
 item first-aid-kit
 name First aid kit
 mass 0.8

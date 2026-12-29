@@ -153,10 +153,11 @@ impl Traffic {
         &self.collection
     }
 
-    /// The trucks that are out, by their numbers, and where each is.
-    pub(super) fn trucks(&self) -> Vec<(u64, Geodetic)> {
-        let trucks = self.cars.iter().filter(|c| c.ride == Ride::GarbageTruck);
-        trucks.map(|car| (car.id, car.place)).collect()
+    /// The garbage and the ice cream trucks that are out, by their numbers, and where each is.
+    pub(super) fn trucks(&self) -> Vec<(u64, Ride, Geodetic)> {
+        let is_one = |ride| matches!(ride, Ride::GarbageTruck | Ride::IceCreamTruck);
+        let trucks = self.cars.iter().filter(|car| is_one(car.ride));
+        trucks.map(|car| (car.id, car.ride, car.place)).collect()
     }
 
     /// Whether a truck may come out at a place, given where those that are out are.
@@ -186,6 +187,7 @@ impl Traffic {
                 car.stop_ahead(lane, &lane.bins_m)
             }
             Ride::GarbageTruck => None,
+            Ride::IceCreamTruck => self.customer_ahead(car, lane),
             _ => car.stop_ahead(lane, &lane.bus_stops),
         }
     }

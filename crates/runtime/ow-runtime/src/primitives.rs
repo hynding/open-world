@@ -12,6 +12,7 @@ use crate::fire_engine_mesh::push_fire_engine;
 use crate::garbage_truck_mesh::{Arm, push_garbage_truck};
 use crate::helicopter_mesh::push_helicopter;
 use crate::horse_mesh::push_horse;
+use crate::ice_cream_truck_mesh::push_ice_cream_truck;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::night_mesh::{push_bobcat, push_mountain_lion, push_raccoon};
 use crate::plane_mesh::push_plane;
@@ -963,6 +964,10 @@ pub(crate) fn figure_mesh_of(
         StandIn::GarbageTruckTipping => {
             push_garbage_truck(&mut mesh, size, floor, color, Arm::Over);
         }
+        StandIn::IceCreamTruck | StandIn::IceCreamTruckSelling => {
+            let is_open = kind == StandIn::IceCreamTruckSelling;
+            push_ice_cream_truck(&mut mesh, size, floor, color, is_open);
+        }
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere => {
             push_ambulance(&mut mesh, size, floor, color)
         }
@@ -1423,6 +1428,12 @@ mod figure_tests {
             (
                 StandIn::GarbageTruck,
                 crate::garbage_truck_mesh::GARBAGE_TRUCK_M,
+                0.52,
+                1.0,
+            ),
+            (
+                StandIn::IceCreamTruck,
+                crate::ice_cream_truck_mesh::ICE_CREAM_TRUCK_M,
                 0.52,
                 1.0,
             ),

@@ -98,6 +98,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Coaster => fair::coaster(),
         BigWheel => fair::big_wheel(),
         Organ => fair::organ(),
+        Chimes => fair::chimes(),
 
         Tick => fair::tick(),
         Open => fair::open(),

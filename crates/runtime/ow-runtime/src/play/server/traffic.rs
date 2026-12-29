@@ -13,6 +13,7 @@ mod breakdowns;
 mod buses;
 mod collection;
 mod emergency;
+mod ice_cream;
 mod junctions;
 mod passing;
 mod riders;
@@ -49,8 +50,8 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use ow_traffic::{
-    Ahead, CollectionRules, Driver, EmergencyRules, RoadClass, TrafficRules, height_on, length_of,
-    place_on, share_on_road, weather_speed_factor,
+    Ahead, CollectionRules, Driver, EmergencyRules, IceCreamRules, RoadClass, TrafficRules,
+    height_on, length_of, place_on, share_on_road, weather_speed_factor,
 };
 use ow_weather::Weather;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
@@ -174,6 +175,12 @@ pub struct TrafficWatch {
     pub garbage_trucks: usize,
     /// See [`TrafficWatch::garbage_trucks`].
     pub houses_emptied: u32,
+    /// How many ice cream trucks are out.
+    pub ice_cream_trucks: usize,
+    /// How many times one has stood somewhere and gone on.
+    pub ice_cream_stops: u32,
+    /// How many ice creams were bought.
+    pub ice_creams: u32,
     /// How many times a player has got on a bus, and off one.
     pub got_on_bus: u32,
     /// See [`TrafficWatch::got_on_bus`].
@@ -366,6 +373,9 @@ struct Lane {
     bus_stops: Vec<f64>,
     /// Where the front of a garbage truck stands for the bins beside it, in the same way.
     bins_m: Vec<f64>,
+    /// Where the front of an ice cream truck comes to when it stops there of itself, in
+    /// metres from the start of the lane.
+    ice_cream_m: Vec<f64>,
 }
 
 impl Lane {
@@ -626,6 +636,11 @@ pub(super) struct Traffic {
     /// When garbage trucks come, and the tiles they come to now.
     collection: CollectionRules,
     collecting: BTreeSet<TileId>,
+    /// When ice cream trucks come, whether they are out now, and where players on foot
+    /// are, in Earth-centred metres, each with whether they stand still.
+    ice_cream: IceCreamRules,
+    sells_ice_cream: bool,
+    waiting: Vec<(DVec3, bool)>,
     since_filled: u64,
     /// The player's cars and the cars in traffic that are touching: the
     /// number of the one and the id of the other.
@@ -847,6 +862,7 @@ fn put_out(
                 Ride::Car => StandIn::Car,
                 Ride::Bus => StandIn::Bus,
                 Ride::GarbageTruck => StandIn::GarbageTruck,
+                Ride::IceCreamTruck => StandIn::IceCreamTruck,
                 Ride::Motorcycle | Ride::Bicycle => StandIn::Bike,
                 Ride::Ambulance => StandIn::Ambulance,
                 Ride::PoliceCar => StandIn::PoliceCar,
@@ -936,11 +952,15 @@ impl Traffic {
         rules: TrafficRules,
         emergency: EmergencyRules,
         collection: CollectionRules,
+        ice_cream: IceCreamRules,
     ) -> Self {
         Self {
             rules,
             collection,
             collecting: BTreeSet::new(),
+            ice_cream,
+            sells_ice_cream: false,
+            waiting: Vec::new(),
             emergency,
             lanes: BTreeMap::new(),
             cars: Vec::new(),
@@ -1162,11 +1182,13 @@ impl Traffic {
                     slots,
                     bus_stops: Vec::new(),
                     bins_m: Vec::new(),
+                    ice_cream_m: Vec::new(),
                 });
             }
         }
         buses::add_stops(tile, &mut lanes, self.rules.stops_per_bus, tile_seed);
         collection::add_bins(tile, &mut lanes, tile_seed);
+        ice_cream::add_rounds(&mut lanes, tile_seed);
         self.lanes.insert(tile.id, lanes);
         self.lights.insert(tile.id, lights);
     }
@@ -1235,6 +1257,7 @@ impl Traffic {
         };
         let lanes = &mut self.lanes;
         let collecting = &self.collecting;
+        let sells_ice_cream = self.sells_ice_cream;
         self.cars.retain_mut(|car| {
             let away = nearest(car.place.to_ecef());
             let slot = lanes
@@ -1244,6 +1267,7 @@ impl Traffic {
             let wanted = slot.as_ref().is_some_and(|(class, slot)| {
                 slot.as_ref().is_some_and(|slot| match slot.ride {
                     Ride::GarbageTruck => collecting.contains(&car.home.0),
+                    Ride::IceCreamTruck => sells_ice_cream,
                     _ => slot.off_below < share * class.busyness(),
                 })
             });
@@ -1280,6 +1304,8 @@ impl Traffic {
         let bus = buses::shape(shapes.car.ground_drop);
         let garbage_truck = collection::shape(shapes.car.ground_drop);
         let mut trucks = collection::places(&self.cars);
+        let ice_cream_truck = ice_cream::shape(shapes.car.ground_drop);
+        let mut ice_cream_trucks = ice_cream::places(&self.cars);
         let room = f64::from(shapes.car.size.z) * 2.0;
         for (tile, list) in lanes.iter_mut() {
             for (number, lane) in list.iter_mut().enumerate() {
@@ -1297,6 +1323,7 @@ impl Traffic {
                         Ride::Car => shapes.car,
                         Ride::Bus => bus,
                         Ride::GarbageTruck => garbage_truck,
+                        Ride::IceCreamTruck => ice_cream_truck,
                         Ride::Motorcycle => shapes.motorcycle,
                         Ride::Bicycle => shapes.bicycle,
                         // None waits at a place on a lane.
@@ -1307,6 +1334,14 @@ impl Traffic {
                         Ride::GarbageTruck => {
                             collecting.contains(tile)
                                 && Self::has_room_for_truck(&self.collection, &trucks, slot.home)
+                        }
+                        Ride::IceCreamTruck => {
+                            sells_ice_cream
+                                && ice_cream::has_room(
+                                    &self.ice_cream,
+                                    &ice_cream_trucks,
+                                    slot.home,
+                                )
                         }
                         _ => slot.off_below < wanted,
                     };
@@ -1329,7 +1364,7 @@ impl Traffic {
                     else {
                         continue;
                     };
-                    let car = put_out(
+                    let mut car = put_out(
                         PutOut {
                             id,
                             home: (*tile, number, place),
@@ -1349,6 +1384,11 @@ impl Traffic {
                     taken.push((home, (*tile, number)));
                     if ride == Ride::GarbageTruck {
                         trucks.push(home);
+                    }
+                    if ride == Ride::IceCreamTruck {
+                        ice_cream_trucks.push(home);
+                        let goes_m_s = self.ice_cream.goes_m_s.max(1.0);
+                        car.driver.speed_m_s = car.driver.speed_m_s.min(goes_m_s);
                     }
                     self.cars.push(car);
                 }
@@ -2048,6 +2088,7 @@ impl Traffic {
             let usual = usual
                 .min(car.ride.fastest_m_s(&self.rules))
                 .min(self.round_m_s(car, lane))
+                .min(self.strolls_m_s(car, lane))
                 .min(self.past_works_m_s(car.place.to_ecef()));
             let usual = if car.is_flat {
                 usual.min(self.rules.flat_tyres_m_s.max(0.0))
@@ -2107,11 +2148,10 @@ impl Traffic {
             } else {
                 None
             };
-            let is_bus = car.ride == Ride::Bus;
-            let stands_s = if is_bus {
-                self.rules.bus_stands_s
-            } else {
-                self.collection.stands_s
+            let stands_s = match car.ride {
+                Ride::Bus => self.rules.bus_stands_s,
+                Ride::IceCreamTruck => self.ice_cream.stand_s(self.has_customer(car)),
+                _ => self.collection.stands_s,
             };
             let Some(car) = self.cars.get_mut(index) else {
                 continue;
@@ -2124,10 +2164,10 @@ impl Traffic {
             if let Some((stop, gap_m)) = bus_stop
                 && car.stand_at(stop, gap_m, dt, stands_s.max(0.0))
             {
-                if is_bus {
-                    self.watch.bus_stops += 1;
-                } else {
-                    self.watch.houses_emptied += 1;
+                match car.ride {
+                    Ride::Bus => self.watch.bus_stops += 1,
+                    Ride::IceCreamTruck => self.watch.ice_cream_stops += 1,
+                    _ => self.watch.houses_emptied += 1,
                 }
             }
             match told {
@@ -2228,6 +2268,7 @@ impl Traffic {
         self.watch.at_the_side = self.at_the_side();
         self.show_sirens(world);
         self.show_lifts(world);
+        self.show_windows(world);
 
         // Cars at the end of their lanes carry on along another, or go.
         self.watch.towed += towed.len() as u32;
@@ -2409,6 +2450,10 @@ impl PlayServer {
         self.step_fallen_riders(dt, context);
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
+        let (air_c, rain_mm_h) = (self.weather.temperature_c, self.weather.rain_mm_h);
+        let are_out = self.traffic.ice_cream().are_out(hour, air_c, rain_mm_h);
+        let waiting = self.who_waits();
+        self.traffic.see_who_waits(are_out, waiting);
         let shapes = self.traffic_shapes();
         let physics = &mut *context.ports.physics;
         let settled = self.traffic.settle(&self.ground, context.world, physics);
@@ -2428,11 +2473,12 @@ impl PlayServer {
                 context.world,
                 physics,
             );
-            for (id, at) in self.traffic.trucks() {
-                if trucks.iter().all(|(other, _)| *other != id) {
+            for (id, ride, at) in self.traffic.trucks() {
+                if trucks.iter().all(|(other, ..)| *other != id) {
                     let (latitude, longitude) = (at.latitude_rad, at.longitude_rad);
                     let line = format!(
-                        "a garbage truck is on its round at {:.6}, {:.6}",
+                        "{} is on its round at {:.6}, {:.6}",
+                        ride.name(),
                         latitude.to_degrees(),
                         longitude.to_degrees()
                     );
@@ -2604,6 +2650,7 @@ impl Traffic {
             rounding: self.cars.iter().filter(|car| car.rounding).count(),
             buses: self.count_of(Ride::Bus),
             garbage_trucks: self.count_of(Ride::GarbageTruck),
+            ice_cream_trucks: self.count_of(Ride::IceCreamTruck),
             motorcycles: self.count_of(Ride::Motorcycle),
             bicycles: self.count_of(Ride::Bicycle),
             riders_off: self.cars.iter().filter(|car| car.is_riderless()).count(),

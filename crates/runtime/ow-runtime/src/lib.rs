@@ -25,6 +25,7 @@ mod fireworks;
 mod garbage_truck_mesh;
 mod helicopter_mesh;
 mod horse_mesh;
+mod ice_cream_truck_mesh;
 mod jet_ski_mesh;
 mod landmarks;
 mod lobby;

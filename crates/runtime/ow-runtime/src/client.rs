@@ -1069,6 +1069,8 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                         | StandIn::GarbageTruck
                         | StandIn::GarbageTruckReaching
                         | StandIn::GarbageTruckTipping
+                        | StandIn::IceCreamTruck
+                        | StandIn::IceCreamTruckSelling
                         | StandIn::FoodTruck
                         | StandIn::Ambulance
                         | StandIn::AmbulanceHurrying

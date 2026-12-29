@@ -178,6 +178,61 @@ pub(super) fn organ() -> Tape {
     out
 }
 
+/// One tooth of a music box, as a small loudspeaker gives it.
+fn tooth(from_middle_c: i32, dies_s: f32) -> Tape {
+    let hz = key(from_middle_c);
+    Tape::ring(
+        dies_s * 4.0,
+        &[
+            (hz, dies_s, 1.0),
+            (hz * 2.0, dies_s * 0.6, 0.35),
+            (hz * 5.4, dies_s * 0.2, 0.16),
+        ],
+    )
+}
+
+pub(super) fn chimes() -> Tape {
+    // A march made up for the ice cream truck: sixteen bars of two beats that go round, each
+    // its bass, its chord, and its tune as keys and half beats.
+    const HALF_S: f32 = 0.21;
+    type Bar = (i32, [i32; 2], &'static [(i32, u8)]);
+    const C: [i32; 2] = [16, 19];
+    const F: [i32; 2] = [17, 21];
+    const G7: [i32; 2] = [17, 19];
+    const BARS: [Bar; 16] = [
+        (0, C, &[(24, 1), (28, 1), (31, 2)]),
+        (7, C, &[(28, 1), (31, 1), (36, 2)]),
+        (5, F, &[(33, 1), (36, 1), (33, 1), (29, 1)]),
+        (0, C, &[(31, 3), (28, 1)]),
+        (7, G7, &[(29, 1), (26, 1), (29, 2)]),
+        (0, C, &[(28, 1), (24, 1), (28, 2)]),
+        (2, G7, &[(26, 1), (28, 1), (29, 1), (33, 1)]),
+        (7, G7, &[(31, 4)]),
+        (0, C, &[(24, 1), (28, 1), (31, 2)]),
+        (7, C, &[(28, 1), (31, 1), (36, 2)]),
+        (5, F, &[(38, 1), (36, 1), (33, 1), (36, 1)]),
+        (0, C, &[(31, 3), (28, 1)]),
+        (5, F, &[(29, 1), (33, 1), (36, 1), (33, 1)]),
+        (0, C, &[(31, 1), (28, 1), (24, 2)]),
+        (7, G7, &[(26, 1), (29, 1), (28, 1), (26, 1)]),
+        (0, C, &[(24, 4)]),
+    ];
+    let mut out = Tape::blank(BARS.len() as f32 * 4.0 * HALF_S);
+    for (bar, (bass, chord, tune)) in BARS.into_iter().enumerate() {
+        let start = bar as f32 * 4.0 * HALF_S;
+        out = out.round(&tooth(bass, 0.3), start, 0.5);
+        for note in chord {
+            out = out.round(&tooth(note, 0.16), start + 2.0 * HALF_S, 0.22);
+        }
+        let mut at = start;
+        for (note, halves) in tune {
+            out = out.round(&tooth(*note, 0.34), at, 0.8);
+            at += f32::from(*halves) * HALF_S;
+        }
+    }
+    out
+}
+
 pub(super) fn whistle() -> Tape {
     // The pea goes round inside it and chops the note.
     Tape::tone(

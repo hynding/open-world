@@ -6,6 +6,7 @@ use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::burials::BurialLayer;
+use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
 use crate::earth::docks::DockLayer;
@@ -555,6 +556,8 @@ impl Play {
                     | StandIn::GarbageTruck
                     | StandIn::GarbageTruckReaching
                     | StandIn::GarbageTruckTipping
+                    | StandIn::IceCreamTruck
+                    | StandIn::IceCreamTruckSelling
                     | StandIn::Ambulance
                     | StandIn::AmbulanceHurrying
                     | StandIn::AmbulanceThere
@@ -1301,9 +1304,25 @@ impl EarthViewer {
             play.drive_help.rest();
         }
         let built = self.built.as_ref();
+        // Signs go by too quickly for the camera to come in before each of them.
+        let signs: Vec<Geodetic> = built
+            .filter(|_| status.speed_m_s.abs() < clear_view::SIGNS_UP_TO_M_S)
+            .into_iter()
+            .flat_map(|built| built.stop_signs_near(place, clear_view::LOOKS_M))
+            .map(|(foot, _)| foot)
+            .collect();
+        let things = &context.snapshot.entities;
+        let wall_m = |from, to| built.and_then(|built| built.wall_between(from, to));
+        let first_m = |from, to| {
+            let thing = clear_view::met_m(things, &signs, followed.id, from, to);
+            wall_m(from, to)
+                .into_iter()
+                .chain(thing)
+                .min_by(f64::total_cmp)
+        };
         let room = CameraRoom {
             ground_m: &ground_m,
-            wall_m: &|from, to| built.and_then(|built| built.wall_between(from, to)),
+            wall_m: &first_m,
             elapsed_s: context.elapsed_seconds,
             looks_past: status.throws.is_some() || !status.panel.is_empty(),
         };
@@ -1322,7 +1341,7 @@ impl EarthViewer {
                 let ground_m = ground_m(at.latitude_rad, at.longitude_rad)?;
                 Some(top_m.map_or(ground_m, |top_m| top_m.max(ground_m)))
             },
-            wall_m: room.wall_m,
+            wall_m: &wall_m,
             wind_m_s,
         };
         play.aim.look(

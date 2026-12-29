@@ -268,11 +268,15 @@ pub enum StandIn {
     GarbageTruckReaching,
     /// One with the bin tipped out over its top.
     GarbageTruckTipping,
+    /// An ice cream truck on its way, with its tune on. It faces -Z.
+    IceCreamTruck,
+    /// One that stands with the window on its right side open.
+    IceCreamTruckSelling,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 88] = [
+    pub const ALL: [Self; 90] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -361,6 +365,8 @@ impl StandIn {
         Self::GarbageTruck,
         Self::GarbageTruckReaching,
         Self::GarbageTruckTipping,
+        Self::IceCreamTruck,
+        Self::IceCreamTruckSelling,
     ];
 }
 
