@@ -35,6 +35,8 @@ rule_struct! {
     pub struct GolfRules under "golf" {
         /// 1 lets players tee off on the map's golf courses.
         enabled: 1.0,
+        /// The share of the holes near players that others play too.
+        in_use_share: 0.45,
         /// How far beside a tee somebody may still tee off, in metres.
         join_m: 1.5,
         /// How near their ball a golfer must be to play it, in metres.
@@ -354,6 +356,16 @@ impl Golf {
             }
             _ => None,
         }
+    }
+
+    /// Strikes a ball that lies with a power, 0 to 1, `toward` the east and the north.
+    pub fn play(&mut self, power: f64, toward: (f64, f64)) -> Option<GolfEvent> {
+        if self.phase != GolfPhase::Lies {
+            return None;
+        }
+        let club = self.club();
+        self.strike(club, power.clamp(LEAST_POWER, 1.0), toward);
+        Some(GolfEvent::Struck(club))
     }
 
     /// Lets go of a swing without striking.
