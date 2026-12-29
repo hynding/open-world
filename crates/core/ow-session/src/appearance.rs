@@ -319,11 +319,15 @@ pub enum StandIn {
     SeaplanePart,
     /// A part that has come off a helicopter, given as one of a car is.
     HelicopterPart,
+    /// A striped skunk with its tail up, measured as a deer is.
+    Skunk,
+    /// An opossum, measured as a deer is, with its tail in its length.
+    Opossum,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 105] = [
+    pub const ALL: [Self; 107] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -429,6 +433,8 @@ impl StandIn {
         Self::PlanePart,
         Self::SeaplanePart,
         Self::HelicopterPart,
+        Self::Skunk,
+        Self::Opossum,
     ];
 
     /// What this figure is put together from, if parts can come off it.

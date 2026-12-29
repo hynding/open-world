@@ -82,6 +82,8 @@ const PELICAN_FROM_M: f32 = 1.8;
 const CROW_UP_TO_M: f32 = 1.1;
 /// A gull is lighter in colour than this and a hawk darker, 0 to 1.
 const GULL_FROM: f32 = 0.6;
+/// An owl is darker than this and a gull lighter, 0 to 1.
+const OWL_UP_TO: f32 = 0.4;
 
 /// A sound and how much of the whole it is.
 type Share = (Sounding, f32);
@@ -611,6 +613,8 @@ fn calls_of(
     let by_day = scene.sun_rad > 0.0;
     match kind {
         // Pelicans hardly ever make a sound once they are grown.
+        // What flies over the hills at night is an owl.
+        StandIn::Bird if !by_day && color[1] < OWL_UP_TO => calls(Recipe::Hoot, 22.0, 0.5),
         StandIn::Bird if size.x > PELICAN_FROM_M || !by_day => None,
         StandIn::Bird if size.x < CROW_UP_TO_M => calls(Recipe::Crow, 11.0, 0.25),
         StandIn::Bird if color[1] > GULL_FROM => calls(Recipe::Gull, 8.0, 0.5),

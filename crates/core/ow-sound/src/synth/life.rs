@@ -244,6 +244,23 @@ pub(super) fn howl() -> Tape {
     out
 }
 
+pub(super) fn hoot() -> Tape {
+    // When each begins and how long it is, in seconds.
+    let mut out = Tape::blank(3.4);
+    for (at, long, loud) in [
+        (0.0, 0.42, 0.8),
+        (0.62, 0.16, 0.7),
+        (0.85, 0.2, 0.8),
+        (1.6, 0.5, 1.0),
+        (2.45, 0.5, 0.95),
+    ] {
+        let one = Tape::tone(long, |t| 318.0 - 22.0 * t / long, &[1.0, 0.09, 0.03])
+            .shaped(|t| (t / 0.06).min(1.0) * ((long - t) / 0.1).clamp(0.0, 1.0));
+        out = out.with_at(&one, at, loud);
+    }
+    out
+}
+
 pub(super) fn snort() -> Tape {
     Tape::noise(0.5, 561)
         .band(1_700.0, 0.6)

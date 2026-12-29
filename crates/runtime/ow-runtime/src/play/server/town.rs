@@ -98,6 +98,8 @@ pub(super) use trucks::CLEAR_OF_CARS_M;
 use trucks::FoodTruck;
 use yard_sales::YardSale;
 
+/// How long a player is told that a shop does not serve them, in seconds.
+const REFUSED_FOR_S: f64 = 4.0;
 /// How near a player must be to a shopkeeper to be served, in metres.
 const KEEPER_REACH_M: f64 = 3.0;
 /// How near a player must be to someone on the street to talk, in metres.
@@ -2001,6 +2003,14 @@ impl PlayServer {
             let unit = &self.town.shops[index];
             if !unit.shop.is_open(hour, &self.town.economy) {
                 // The prompt says it is closed; the press goes no further.
+                return true;
+            }
+            if self.smells(peer) {
+                let words = format!("{}: Not in here! You smell of skunk.", unit.shop.name);
+                let until_s = context.clock.simulated_seconds() + REFUSED_FOR_S;
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.said = Some((words, until_s));
+                }
                 return true;
             }
             let thanked = self.hand_over_parcel(peer, index, context);

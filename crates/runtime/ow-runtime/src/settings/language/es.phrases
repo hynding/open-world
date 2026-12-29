@@ -1624,3 +1624,15 @@ Press {} to pick up the bag of {} = Pulsa {} para recoger el bolso de {}
 Bring {} the bag: {} {} = Llévale el bolso a {}: {} al {}
 The thief has got away with the bag of {} = El ladrón se ha escapado con el bolso de {}
 {} has given the bag up = {} ya no espera el bolso
+
+## Skunks and owls
+skunk = mofeta
+opossum = zarigüeya
+owl = búho
+owl hooting = ulular de búho
+A skunk sprayed you! = ¡Te ha rociado una mofeta!
+You smell of it now = Ahora hueles a ella
+You smell of skunk = Hueles a mofeta
+A swim would wash it off = Un baño en el mar te lo quitaría
+The smell of skunk is gone = Ya no hueles a mofeta
+Not in here! = ¡Aquí dentro no!

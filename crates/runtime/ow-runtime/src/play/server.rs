@@ -88,6 +88,7 @@ mod pads;
 mod parts;
 mod scooters;
 mod skateboard;
+mod skunks;
 mod slide;
 mod snakes;
 mod trains;
@@ -151,6 +152,7 @@ pub use rescue::{GetIntoTrouble, RescueWatch};
 pub use rides::WheelWatch;
 pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
+pub use skunks::SkunkWatch;
 pub use slide::{SlideWatch, Slip};
 pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
@@ -1031,6 +1033,7 @@ pub struct PlayServer {
     telescopes: telescopes::Telescopes,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
+    skunks: skunks::Skunks,
     rescues: rescue::Rescues,
     pets: pet::Pets,
     fishing: fishing::Fishing,
@@ -1237,6 +1240,7 @@ impl PlayServer {
         let mut emergency_rules = ow_traffic::EmergencyRules::default();
         let mut haulout_rules = ow_wildlife::HauloutRules::default();
         let mut snake_rules = ow_wildlife::SnakeRules::default();
+        let mut skunk_rules = ow_wildlife::SkunkRules::default();
         let mut rescue_rules = ow_ocean::RescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
@@ -1323,6 +1327,7 @@ impl PlayServer {
             .and_then(|()| buried_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
+            .and_then(|()| skunk_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
@@ -1425,6 +1430,7 @@ impl PlayServer {
             telescopes: telescopes::Telescopes::default(),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
+            skunks: skunks::Skunks::new(skunk_rules),
             rescues: rescue::Rescues::new(rescue_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
@@ -1556,6 +1562,7 @@ impl PlayServer {
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
+            self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
@@ -3001,6 +3008,7 @@ impl PlayServer {
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.hand_prompt(player))
                 .or_else(|| self.theft_prompt(peer, player))
+                .or_else(|| self.smell_prompt(peer))
                 .or_else(|| Self::errand_prompt(player))
                 .unwrap_or_default()
         }
@@ -3892,6 +3900,7 @@ impl ServerModule for PlayServer {
             self.step_haulouts(dt, context);
             self.step_voyages(context.clock.simulated_seconds(), context);
             self.step_snakes(dt, context);
+            self.step_skunks(dt, context);
             self.step_rescues(dt, context);
             self.step_phones(dt, context);
             self.step_cabs(dt, context);

@@ -1623,3 +1623,15 @@ Press {} to pick up the bag of {} = اضغط {} لتلتقط حقيبة {}
 Bring {} the bag: {} {} = أعد الحقيبة إلى {}: {} {}
 The thief has got away with the bag of {} = هرب اللص بحقيبة {}
 {} has given the bag up = لم يعد {} ينتظر الحقيبة
+
+## Skunks and owls
+skunk = ظربان
+opossum = أبوسوم
+owl = بومة
+owl hooting = نعيب بومة
+A skunk sprayed you! = رشّك ظربان!
+You smell of it now = رائحته عالقة بك الآن
+You smell of skunk = تفوح منك رائحة الظربان
+A swim would wash it off = السباحة تزيل الرائحة
+The smell of skunk is gone = زالت رائحة الظربان
+Not in here! = ليس هنا!

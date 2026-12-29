@@ -26,6 +26,7 @@ mod insects;
 mod percher;
 mod pigeon;
 mod sanderling;
+mod skunk;
 mod snake;
 mod species;
 mod squirrel;
@@ -47,6 +48,7 @@ pub use sanderling::{
     SANDERLINGS_ROAM_M, sanderling, sanderling_shy_m, sanderlings_along_m, sanderlings_are_out,
     sanderlings_fly_s, sanderlings_in_flock,
 };
+pub use skunk::SkunkRules;
 pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use species::{Habitat, Species, WildlifeRules};
 pub use squirrel::{Squirrel, squirrel, squirrel_hides_s, squirrel_shy_m, squirrels_are_out};

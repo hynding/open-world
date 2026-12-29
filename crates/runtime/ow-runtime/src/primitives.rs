@@ -16,7 +16,7 @@ use crate::helicopter_mesh::{hub, push_helicopter, rotor_mesh};
 use crate::horse_mesh::push_horse;
 use crate::ice_cream_truck_mesh::push_ice_cream_truck;
 use crate::jet_ski_mesh::push_jet_ski;
-use crate::night_mesh::{push_bobcat, push_mountain_lion, push_raccoon};
+use crate::night_mesh::{push_bobcat, push_mountain_lion, push_opossum, push_raccoon, push_skunk};
 use crate::plane_mesh::push_plane;
 use crate::play::lamps::shown_by;
 use crate::race_arch_mesh::push_race_arch;
@@ -1370,6 +1370,8 @@ pub(crate) fn figure_mesh_of(
         StandIn::Raccoon => push_raccoon(&mut mesh, size, floor, color),
         StandIn::Bobcat => push_bobcat(&mut mesh, size, floor, color),
         StandIn::MountainLion => push_mountain_lion(&mut mesh, size, floor, color),
+        StandIn::Skunk => push_skunk(&mut mesh, size, floor, color),
+        StandIn::Opossum => push_opossum(&mut mesh, size, floor, color),
         StandIn::Rabbit => {
             // A round back, a head held low, long ears laid back and a white
             // scut.
@@ -1609,6 +1611,8 @@ mod figure_tests {
             (StandIn::Raccoon, Vec3::new(0.24, 0.34, 0.85), 0.0, 1.0),
             (StandIn::Bobcat, Vec3::new(0.24, 0.6, 0.85), 0.0, 1.0),
             (StandIn::MountainLion, Vec3::new(0.36, 0.95, 2.1), 0.0, 1.0),
+            (StandIn::Skunk, Vec3::new(0.2, 0.34, 0.68), 0.0, 1.0),
+            (StandIn::Opossum, Vec3::new(0.2, 0.27, 0.78), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),

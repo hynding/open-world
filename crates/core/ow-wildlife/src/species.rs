@@ -16,6 +16,13 @@ rule_struct! {
         /// How near a fast vehicle must come to frighten an animal, in
         /// metres.
         shuns_vehicles_m: 18.0,
+        /// The share, 0 to 1, of the places in town a raccoon might be that a skunk has.
+        skunk_share: 0.28,
+        /// The share, 0 to 1, of those places that an opossum has.
+        opossum_share: 0.3,
+        /// The share, 0 to 1, of the places on the hills a hawk might be that an owl has
+        /// instead, to hunt over by night.
+        owl_share: 0.45,
     }
 }
 
@@ -66,6 +73,13 @@ pub enum Species {
     /// A mountain lion: hardly ever there, on its own on the hills in the dark, and gone
     /// before anyone is near.
     MountainLion,
+    /// A striped skunk: on its own in the gardens of the town at night, where a raccoon
+    /// might be instead, in no hurry to get out of anyone's way.
+    Skunk,
+    /// A Virginia opossum: on its own in town at night.
+    Opossum,
+    /// A great horned owl: low and silent over the hills at night, but for its hooting.
+    Owl,
 }
 
 /// How a species leaps out of the water.
@@ -92,7 +106,7 @@ const COMES_DAYS: f64 = 14.0;
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 14] = [
+    pub const ALL: [Species; 17] = [
         Species::Gull,
         Species::Pelican,
         Species::Crow,
@@ -107,6 +121,9 @@ impl Species {
         Species::Raccoon,
         Species::Bobcat,
         Species::MountainLion,
+        Species::Skunk,
+        Species::Opossum,
+        Species::Owl,
     ];
 
     /// The species' name.
@@ -126,6 +143,9 @@ impl Species {
             Species::Raccoon => "raccoon",
             Species::Bobcat => "bobcat",
             Species::MountainLion => "mountain lion",
+            Species::Skunk => "skunk",
+            Species::Opossum => "opossum",
+            Species::Owl => "owl",
         }
     }
 
@@ -138,13 +158,14 @@ impl Species {
             | Species::GrayWhale
             | Species::SeaLion
             | Species::WhiteShark => Habitat::Sea,
-            Species::Crow | Species::Raccoon => Habitat::Town,
+            Species::Crow | Species::Raccoon | Species::Skunk | Species::Opossum => Habitat::Town,
             Species::Hawk
             | Species::Deer
             | Species::Coyote
             | Species::Rabbit
             | Species::Bobcat
-            | Species::MountainLion => Habitat::Hills,
+            | Species::MountainLion
+            | Species::Owl => Habitat::Hills,
         }
     }
 
@@ -167,6 +188,8 @@ impl Species {
                 | Species::Raccoon
                 | Species::Bobcat
                 | Species::MountainLion
+                | Species::Skunk
+                | Species::Opossum
         )
     }
 
@@ -184,6 +207,9 @@ impl Species {
             Species::Raccoon => 5.0,
             Species::Bobcat => 12.0,
             Species::MountainLion => 16.0,
+            // It has no need to hurry.
+            Species::Skunk => 2.6,
+            Species::Opossum => 3.2,
             other => other.cruise_m_s() * 1.3,
         }
     }
@@ -200,6 +226,9 @@ impl Species {
             Species::Raccoon => 5.0,
             Species::Bobcat => 26.0,
             Species::MountainLion => 45.0,
+            // It lets people come nearer than is good for them.
+            Species::Skunk => 1.6,
+            Species::Opossum => 3.5,
             _ => 0.0,
         }
     }
@@ -221,6 +250,9 @@ impl Species {
             Species::Raccoon => 7.0,
             Species::Bobcat => 9.0,
             Species::MountainLion => 50.0,
+            Species::Skunk => 3.0,
+            Species::Opossum => 3.5,
+            Species::Owl => 1.4,
         }
     }
 
@@ -241,6 +273,7 @@ impl Species {
             Species::Raccoon => (1, 4),
             Species::Bobcat => (1, 1),
             Species::MountainLion => (1, 1),
+            Species::Skunk | Species::Opossum | Species::Owl => (1, 1),
         }
     }
 
@@ -261,6 +294,9 @@ impl Species {
             Species::Raccoon => 0.6,
             Species::Bobcat => 1.3,
             Species::MountainLion => 1.4,
+            Species::Skunk => 0.5,
+            Species::Opossum => 0.45,
+            Species::Owl => 6.0,
         }
     }
 
@@ -281,7 +317,10 @@ impl Species {
             | Species::Rabbit
             | Species::Raccoon
             | Species::Bobcat
-            | Species::MountainLion => (0.0, 0.1),
+            | Species::MountainLion
+            | Species::Skunk
+            | Species::Opossum => (0.0, 0.1),
+            Species::Owl => (5.0, 16.0),
         }
     }
 
@@ -303,6 +342,9 @@ impl Species {
             Species::Raccoon => (0.24, 0.34, 0.85),
             Species::Bobcat => (0.24, 0.6, 0.85),
             Species::MountainLion => (0.36, 0.95, 2.1),
+            Species::Skunk => (0.2, 0.34, 0.68),
+            Species::Opossum => (0.2, 0.27, 0.78),
+            Species::Owl => (1.2, 0.26, 0.52),
         }
     }
 
@@ -323,6 +365,9 @@ impl Species {
             Species::Raccoon => [0.16, 0.15, 0.14, 1.0],
             Species::Bobcat => [0.4, 0.27, 0.16, 1.0],
             Species::MountainLion => [0.42, 0.29, 0.17, 1.0],
+            Species::Skunk => [0.02, 0.02, 0.022, 1.0],
+            Species::Opossum => [0.4, 0.39, 0.37, 1.0],
+            Species::Owl => [0.2, 0.15, 0.1, 1.0],
         }
     }
 
@@ -344,6 +389,9 @@ impl Species {
             Species::Raccoon => 18.0,
             Species::Bobcat => 90.0,
             Species::MountainLion => 160.0,
+            Species::Skunk => 20.0,
+            Species::Opossum => 14.0,
+            Species::Owl => 110.0,
         }
     }
 
@@ -379,6 +427,8 @@ impl Species {
             Species::Rabbit => (0.3 + 0.7 * (bump(7.0, 2.0) + bump(18.0, 2.2))).min(1.0),
             // Asleep up a tree or under a house all day.
             Species::Raccoon => 0.5 * (1.0 - day),
+            Species::Skunk | Species::Opossum => 0.55 * (1.0 - day),
+            Species::Owl => 0.8 * (1.0 - day),
             Species::Bobcat => (0.15 + 0.6 * (bump(6.0, 2.0) + bump(19.5, 2.5))).min(1.0),
             // It keeps out of sight as long as it is light.
             Species::MountainLion => 0.05 + 0.75 * (1.0 - day),
@@ -463,19 +513,26 @@ impl Species {
         match self {
             Species::Pelican | Species::Dolphin => 3,
             Species::SeaLion => 2,
-            // Only where a coyote might have been.
-            Species::Bobcat | Species::MountainLion => 0,
+            // Only where a coyote, a raccoon or a hawk might have been.
+            Species::Bobcat
+            | Species::MountainLion
+            | Species::Skunk
+            | Species::Opossum
+            | Species::Owl => 0,
             _ => 1,
         }
     }
 
-    /// The species that is there in a coyote's place in some of the places it could
-    /// live, for a number drawn evenly from 0 to 1 for the place. There are few bobcats
-    /// and hardly any mountain lions.
-    pub fn gives_way_to(self, drawn: f64) -> Option<Species> {
+    /// The species that is there instead in some of the places one could live, for a
+    /// number drawn evenly from 0 to 1 for the place. There are few bobcats and hardly
+    /// any mountain lions, and `rules` say how many skunks, opossums and owls.
+    pub fn gives_way_to(self, drawn: f64, rules: &WildlifeRules) -> Option<Species> {
         match self {
             Species::Coyote if drawn < 0.3 => Some(Species::Bobcat),
             Species::Coyote if drawn > 0.95 => Some(Species::MountainLion),
+            Species::Raccoon if drawn < rules.skunk_share => Some(Species::Skunk),
+            Species::Raccoon if drawn >= 1.0 - rules.opossum_share => Some(Species::Opossum),
+            Species::Hawk if drawn < rules.owl_share => Some(Species::Owl),
             _ => None,
         }
     }
@@ -483,7 +540,10 @@ impl Species {
     /// True for a small animal that keeps to a patch of its own, so that
     /// there may be some wherever larger ones live too.
     pub fn is_underfoot(self) -> bool {
-        matches!(self, Species::Rabbit | Species::Raccoon)
+        matches!(
+            self,
+            Species::Rabbit | Species::Raccoon | Species::Skunk | Species::Opossum
+        )
     }
 
     /// The species that live in a habitat.
@@ -523,20 +583,36 @@ mod tests {
         assert!(Species::Raccoon.presence(1.0, 0.0, 2.0) > 0.4);
         // A bobcat is never picked by itself, only in a coyote's place.
         assert_eq!(Species::Bobcat.commonness(), 0);
-        let there = |drawn: f64| Species::Coyote.gives_way_to(drawn);
+        let rules = WildlifeRules::default();
+        let there = |drawn: f64| Species::Coyote.gives_way_to(drawn, &rules);
         assert_eq!(there(0.1), Some(Species::Bobcat));
         assert_eq!(
             (there(0.5), there(0.99)),
             (None, Some(Species::MountainLion))
         );
-        assert_eq!(Species::Deer.gives_way_to(0.1), None);
+        assert_eq!(Species::Deer.gives_way_to(0.1, &rules), None);
         for species in Species::ALL {
             for drawn in [0.0, 0.99] {
-                if let Some(other) = species.gives_way_to(drawn) {
+                if let Some(other) = species.gives_way_to(drawn, &rules) {
                     assert_eq!(species.habitat(), other.habitat());
                 }
             }
         }
+    }
+
+    #[test]
+    fn some_places_have_a_skunk_an_opossum_or_an_owl_by_night() {
+        let rules = WildlifeRules::default();
+        let there = |species: Species, drawn: f64| species.gives_way_to(drawn, &rules);
+        assert_eq!(there(Species::Raccoon, 0.1), Some(Species::Skunk));
+        assert_eq!(there(Species::Raccoon, 0.5), None);
+        assert_eq!(there(Species::Raccoon, 0.9), Some(Species::Opossum));
+        assert_eq!(there(Species::Hawk, 0.1), Some(Species::Owl));
+        for species in [Species::Skunk, Species::Opossum, Species::Owl] {
+            assert_eq!(species.presence(13.0, 0.0, 2.0), 0.0, "{species:?}");
+            assert!(species.presence(0.5, 0.0, 2.0) > 0.4, "{species:?}");
+        }
+        assert!(Species::Owl.flies() && !Species::Skunk.flies());
     }
 
     #[test]
