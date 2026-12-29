@@ -988,6 +988,23 @@ fn place_of(frame: &LocalFrame, position: DVec3) -> Geodetic {
     Geodetic::new(moved.latitude_rad, moved.longitude_rad, position.y)
 }
 
+/// Below this speed an aeroplane that nobody flies stands, in metres per second.
+const STANDS_BELOW_M_S: f64 = 0.5;
+/// How far an aeroplane without its nose wheel stands on its nose, in radians.
+const ON_ITS_NOSE_RAD: f64 = 0.17;
+/// How far one without the wheel under a wing leans that way, in radians.
+const ON_ITS_WING_RAD: f64 = 0.14;
+
+/// How far an aeroplane that stands on what is left of its wheels is pitched and banked, in
+/// radians.
+fn stands_on(parts: Parts) -> (f64, f64) {
+    let gone = |part: usize| f64::from(u8::from(parts.is_off(part)));
+    (
+        -ON_ITS_NOSE_RAD * gone(plane_part::NOSE_GEAR),
+        ON_ITS_WING_RAD * (gone(plane_part::RIGHT_GEAR) - gone(plane_part::LEFT_GEAR)),
+    )
+}
+
 /// The rotation of something heading, pitched and banked as given, in the
 /// world. Its own axes are X right, Y up and -Z forward.
 pub(crate) fn attitude(
@@ -2259,9 +2276,23 @@ impl PlayServer {
                             }
                         }
                     }
+                    let is_left = unit.rider.is_none()
+                        && *on_ground
+                        && !*floats
+                        && flyer.velocity.length() < STANDS_BELOW_M_S;
+                    let (dips, leans) = if is_left {
+                        stands_on(unit.wear.parts())
+                    } else {
+                        (0.0, 0.0)
+                    };
                     (
                         flyer.position,
-                        attitude(&frame, flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad),
+                        attitude(
+                            &frame,
+                            flyer.heading_rad,
+                            flyer.pitch_rad + dips,
+                            flyer.bank_rad + leans,
+                        ),
                     )
                 }
                 Craft::Helicopter {

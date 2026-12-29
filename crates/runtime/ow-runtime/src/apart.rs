@@ -61,10 +61,39 @@ impl Marks {
             }
         }
         if self.parts.that_are(Held::Off).next().is_some() {
+            let sinks = match build {
+                Build::Motorcycle => self.onto_its_fork(mesh),
+                _ => None,
+            };
             self.keep(mesh, &|part| {
                 part.is_none_or(|part| !self.parts.is_off(part))
             });
+            if let Some((about, turned)) = sinks {
+                for at in &mut mesh.positions {
+                    *at = (about + turned.rotate(Vec3::from_array(*at) - about)).to_array();
+                }
+                for normal in &mut mesh.normals {
+                    *normal = turned.rotate(Vec3::from_array(*normal)).to_array();
+                }
+            }
         }
+    }
+
+    /// Where a motorcycle without one of its wheels tips about, and how far, until what held
+    /// that wheel is on the ground.
+    fn onto_its_fork(&self, mesh: &MeshData) -> Option<(Vec3, Quat)> {
+        use bike_part::{FRONT_WHEEL, REAR_WHEEL};
+        let (gone, stands, down) = match [FRONT_WHEEL, REAR_WHEEL].map(|it| self.parts.is_off(it)) {
+            [true, false] => (FRONT_WHEEL, REAR_WHEEL, -1.0),
+            [false, true] => (REAR_WHEEL, FRONT_WHEEL, 1.0),
+            _ => return None,
+        };
+        let (low, high) = self.bounds(mesh, gone)?;
+        let (from, to) = self.bounds(mesh, stands)?;
+        let hub_m = (high.y - low.y) * 0.5;
+        let apart_m = ((from.z + to.z) - (low.z + high.z)).abs() * 0.5;
+        let foot = Vec3::new(0.0, from.y, (from.z + to.z) * 0.5);
+        Some((foot, Quat::from_rotation_x(down * hub_m.atan2(apart_m))))
     }
 
     /// Leaves one part and nothing else, about its own middle. Gives where that was.

@@ -1032,6 +1032,7 @@ mod tests {
         let (frame, place_m) = off_the_pier(-5.0);
         let mut lead = CraftLead::new();
         lead.heard(&CraftNews {
+            worn: None,
             status: &submerged(0, 5.0),
             at_s: 1.0,
             place_m,
@@ -1063,6 +1064,7 @@ mod tests {
         };
         let mut lead = CraftLead::new();
         lead.heard(&CraftNews {
+            worn: None,
             status: &status,
             at_s: 1.0,
             place_m,
