@@ -390,7 +390,11 @@ impl PlayServer {
         context.ports.telemetry.log(
             Severity::Info,
             "play",
-            &format!("someone {far_m:.0} m away wants a ride"),
+            &format!(
+                "someone at {:.6}, {:.6}, {far_m:.0} m from a player, wants a ride",
+                person.place.latitude_rad.to_degrees(),
+                person.place.longitude_rad.to_degrees()
+            ),
         );
         Some(Fare {
             id,
