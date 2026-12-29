@@ -140,6 +140,7 @@ mod surge;
 mod swim_lead;
 #[cfg(test)]
 mod telescopes;
+mod theft;
 mod thicket;
 mod tide;
 mod together;
@@ -281,6 +282,7 @@ pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
 pub use swim_lead::{SwimLeadReport, check_swim_lead};
+pub use theft::{TheftReport, check_theft};
 pub use thicket::{ThicketReport, check_thicket};
 pub use tide::{TideReport, check_tide};
 pub use together::{TogetherReport, check_together};

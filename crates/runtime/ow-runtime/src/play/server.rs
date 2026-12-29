@@ -161,7 +161,7 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HouseWatch, LawWatch,
-    RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch,
+    RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch, TheftWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -1202,6 +1202,7 @@ impl PlayServer {
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
         let mut fare_rules = ow_economy::FareRules::default();
+        let mut theft_rules = ow_agents::TheftRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
@@ -1285,6 +1286,7 @@ impl PlayServer {
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
             .and_then(|()| fare_rules.apply(&rules))
+            .and_then(|()| theft_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
@@ -1392,7 +1394,7 @@ impl PlayServer {
                 mods::catalogue_with(&config_at_start.mods),
                 economy,
                 (work_rules, hire_rules, fare_rules, regard_rules),
-                (street_rules, run_rules, daily_rules),
+                (street_rules, run_rules, daily_rules, theft_rules),
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.
@@ -1525,6 +1527,7 @@ impl PlayServer {
             self.town.work.rule_set(),
             self.town.hire.rule_set(),
             self.town.fares.rule_set(),
+            self.theft_rules(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
@@ -2994,6 +2997,7 @@ impl PlayServer {
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.hand_prompt(player))
+                .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| Self::errand_prompt(player))
                 .unwrap_or_default()
         }

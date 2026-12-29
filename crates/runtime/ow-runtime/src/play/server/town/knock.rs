@@ -195,7 +195,35 @@ impl Person {
     }
 }
 
+impl Person {
+    /// Has them face away from a place along their road.
+    pub(super) fn runs_away_from(&mut self, at: Geodetic) {
+        // Whichever way along the road leads away.
+        let Some((_, facing)) = self.walker.place(&self.line) else {
+            return;
+        };
+        // Someone in the middle of the road runs on across it.
+        if self.crossing.is_some_and(|crossing| crossing.walking) {
+            return;
+        }
+        self.crossing = None;
+        let trouble = self.frame.to_local(at.to_ecef());
+        let (east, north) = self.local();
+        let away = (east - trouble.x, north + trouble.z);
+        if away.0 * facing.sin() + away.1 * facing.cos() < 0.0 {
+            self.walker.turn_back();
+        }
+    }
+}
+
 impl Town {
+    /// Has somebody run away from a place.
+    pub(super) fn runs_from(&mut self, id: u64, at: Geodetic) {
+        for person in self.people.iter_mut().filter(|person| person.id == id) {
+            person.runs_away_from(at);
+        }
+    }
+
     /// Notes that a driver was fined so many cents.
     pub(in crate::play::server) fn fined(&mut self, cents: i64) {
         self.fines_cents += cents;
@@ -261,21 +289,7 @@ impl Town {
                 continue;
             }
             ran += usize::from(started);
-            // Whichever way along the road leads away.
-            let Some((_, facing)) = person.walker.place(&person.line) else {
-                continue;
-            };
-            // Someone in the middle of the road runs on across it.
-            if person.crossing.is_some_and(|crossing| crossing.walking) {
-                continue;
-            }
-            person.crossing = None;
-            let trouble = person.frame.to_local(at.to_ecef());
-            let (east, north) = person.local();
-            let away = (east - trouble.x, north + trouble.z);
-            if away.0 * facing.sin() + away.1 * facing.cos() < 0.0 {
-                person.walker.turn_back();
-            }
+            person.runs_away_from(at);
         }
         ran
     }

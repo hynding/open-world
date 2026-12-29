@@ -236,6 +236,7 @@ impl Town {
             .map(|visit| (visit.shop, visit.place))
             .collect();
         let reach_m = rules.shopper_within_m.max(rules.hides_within_m);
+        let thief = self.thief_on_the_run();
         for person in &mut self.people {
             let here = person.place;
             if person
@@ -245,6 +246,7 @@ impl Town {
                 person.been_to = None;
             }
             let hides = person.composure.is_fleeing()
+                && Some(person.id) != thief
                 && person.hired.is_none()
                 && person.crossing.is_none()
                 && matches!(person.music, None | Some(Music::Leaves))

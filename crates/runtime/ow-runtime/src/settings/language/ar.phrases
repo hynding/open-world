@@ -1613,3 +1613,13 @@ a house key = مفتاح بيت
 a pair of sunglasses = نظارة شمسية
 a wristwatch = ساعة يد
 a gold ring = خاتم ذهب
+
+## Thieves
+Stop, thief! = أوقفوا اللص!
+My bag! = حقيبتي!
+Stop the thief: {} {} = أوقف اللص: {} {}
+The bag of {} lies there: {} {} = حقيبة {} ملقاة هناك: {} {}
+Press {} to pick up the bag of {} = اضغط {} لتلتقط حقيبة {}
+Bring {} the bag: {} {} = أعد الحقيبة إلى {}: {} {}
+The thief has got away with the bag of {} = هرب اللص بحقيبة {}
+{} has given the bag up = لم يعد {} ينتظر الحقيبة

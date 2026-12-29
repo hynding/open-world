@@ -31,6 +31,7 @@ mod race;
 mod riders;
 mod shelves;
 mod sitters;
+mod thieves;
 mod treats;
 mod trucks;
 mod visits;
@@ -55,6 +56,7 @@ pub(super) use property::{AtHome, House, Houses};
 pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
+pub use thieves::TheftWatch;
 pub(super) use work::Errand;
 
 use super::open_ground::from_side_m;
@@ -70,6 +72,7 @@ use concert::Concert;
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use market::Market;
 use onward::Onward;
+use ow_agents::TheftRules;
 use ow_agents::{
     Composure, ConflictRules, Crossing, DailyRules, Deed, Identity, LawRules, RegardRules,
     RunRules, Stance, StreetRules, Thrown, Topic, Walker, going_round, identity, say,
@@ -449,6 +452,7 @@ pub(super) struct Town {
     /// What people ask to come along.
     pub(super) hire: HireRules,
     pub(super) fares: FareRules,
+    thieves: thieves::Thieves,
     /// How people remember what was done to them.
     regard: RegardRules,
     /// How music is played on the streets.
@@ -662,7 +666,7 @@ impl Town {
         catalogue: Catalogue,
         economy: EconomyRules,
         (work, hire, fares, regard): (WorkRules, HireRules, FareRules, RegardRules),
-        (street, running, daily): (StreetRules, RunRules, DailyRules),
+        (street, running, daily, theft): (StreetRules, RunRules, DailyRules, TheftRules),
         conflict: ConflictRules,
         law: LawRules,
         strike: StrikeRules,
@@ -673,6 +677,7 @@ impl Town {
             work,
             hire,
             fares,
+            thieves: thieves::Thieves::new(theft),
             regard,
             street,
             street_watch: StreetWatch::default(),
@@ -1832,6 +1837,7 @@ impl PlayServer {
         self.step_law(dt, context);
         self.step_company(dt, context);
         self.step_fares(dt, context);
+        self.step_thieves(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
         in_the_way.extend(self.car_spots());
@@ -2014,7 +2020,7 @@ impl PlayServer {
             }
             return true;
         }
-        if self.help_up(peer, context) {
+        if self.pick_up_bag(peer) || self.help_up(peer, context) {
             return true;
         }
         if let Some(person) = self.town.person_near(place, TALK_REACH_M) {
@@ -2338,7 +2344,7 @@ impl PlayServer {
                 )
             });
         }
-        if let Some(prompt) = self.help_prompt(player) {
+        if let Some(prompt) = self.bag_prompt(player).or_else(|| self.help_prompt(player)) {
             return Some(prompt);
         }
         self.town
@@ -2412,6 +2418,11 @@ impl PlayServer {
         self.players
             .get(&peer)
             .map(|player| player.inventory.money_cents)
+    }
+
+    /// The rules of thieves.
+    pub(super) fn theft_rules(&self) -> ow_rules::RuleSet {
+        self.town.thieves.rules.rule_set()
     }
 
     /// How many of an item a player carries.
