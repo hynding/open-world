@@ -147,6 +147,11 @@ impl Receivers {
         }
     }
 
+    /// Ends them all.
+    pub(super) fn end(&mut self, audio: &mut dyn AudioPort) {
+        self.play(audio, &[], 0.0);
+    }
+
     /// The stations that are played now.
     #[cfg(test)]
     pub(super) fn stations(&self) -> Vec<(Set, Station)> {

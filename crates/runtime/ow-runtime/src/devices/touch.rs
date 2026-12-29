@@ -2,6 +2,7 @@
 //! and everywhere else to look around with.
 
 use super::{Moment, Steering, Way};
+use crate::DoorStands;
 use crate::play::{panel_line_at_px, text_width_px};
 use ow_port_platform::{Key, TouchPhase, Viewport};
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
@@ -170,7 +171,16 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             .collect()
     };
     let Some(activity) = moment.activity else {
-        return top(&[("Map", Key::M), ("Names", Key::L)]);
+        let mut labels = vec![
+            ("Map", Key::M),
+            ("Names", Key::L),
+            ("Find", Key::T),
+            ("Style", Key::B),
+        ];
+        if moment.door == DoorStands::Outside {
+            labels.push(("Go in", Key::Enter));
+        }
+        return top(&labels);
     };
     if !moment.panel.is_empty() {
         return top(&[("Close", Key::Digit0)]);
@@ -214,6 +224,9 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         labels.push(("Make", Key::U));
     } else if moment.races {
         labels.push(("Runs", Key::U));
+    }
+    if moment.door == DoorStands::Inside {
+        labels.push(("Go out", Key::Z));
     }
     let mut buttons = top(&labels);
     let mut place = |slot: usize, label: &str, key: Key| {
@@ -307,18 +320,24 @@ impl Touches {
     }
 
     /// Takes in what a finger did, at a place in logical pixels from the
-    /// top left.
+    /// top left. For the left hand everything is on the other side.
     pub(super) fn touch(
         &mut self,
         id: u64,
         phase: TouchPhase,
         at: (f32, f32),
         moment: &Moment<'_>,
+        left_handed: bool,
     ) {
         match phase {
             TouchPhase::Started => {
                 self.fingers.retain(|finger| finger.id != id);
-                let role = self.role_at(at, moment);
+                let on = if left_handed {
+                    (size(moment.viewport).0 - at.0, at.1)
+                } else {
+                    at
+                };
+                let role = self.role_at(on, moment);
                 self.fingers.push(Finger {
                     id,
                     from: at,
@@ -518,9 +537,13 @@ impl Touches {
     }
 
     /// The buttons, and the stick while a thumb is on it.
-    pub(super) fn widgets(&mut self, moment: &Moment<'_>) -> Vec<PlacedWidget> {
+    pub(super) fn widgets(&mut self, moment: &Moment<'_>, left_handed: bool) -> Vec<PlacedWidget> {
         let mut widgets = Vec::new();
-        for button in buttons(moment) {
+        let (width, _) = size(moment.viewport);
+        for mut button in buttons(moment) {
+            if left_handed {
+                button.at.0 = width - button.at.0;
+            }
             let held = self
                 .fingers
                 .iter()

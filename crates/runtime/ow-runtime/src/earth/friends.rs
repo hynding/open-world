@@ -59,6 +59,8 @@ enum Deed {
     Own,
     /// Goes back to the first list.
     Back,
+    /// Marks the place looked at for the group.
+    Mark,
     /// Gives the player their invitation to pass on.
     Copy,
     /// Shows the way to a friend.
@@ -99,6 +101,10 @@ pub(super) struct FriendLayer {
     was: Option<GroupNews>,
     /// The friend the player wants shown the way to.
     way_to: Option<String>,
+    /// Whether the list was asked for without its key.
+    asked_for: bool,
+    /// Whether the player chose to mark the place they look at.
+    marks: bool,
 }
 
 /// Where a place told to a group is.
@@ -133,7 +139,7 @@ fn names(names: &[&str]) -> String {
 }
 
 /// What changed in a group that the player should be told, the weightiest last. `key` is
-/// how to open the list, as in "Press Y".
+/// how to open the list, as in "Press Y to see your friends".
 fn news(
     was: Option<&GroupNews>,
     is: &GroupNews,
@@ -347,6 +353,16 @@ impl FriendLayer {
         self.page.is_some()
     }
 
+    /// Opens the list in the next step, for whoever has no key for it.
+    pub(super) fn ask_for(&mut self) {
+        self.asked_for = true;
+    }
+
+    /// Whether the player chose in the list to mark the place they look at, once.
+    pub(super) fn take_mark(&mut self) -> bool {
+        std::mem::take(&mut self.marks)
+    }
+
     /// The friend the player asked to be shown the way to, once.
     pub(super) fn take_way(&mut self) -> Option<String> {
         self.way_to.take()
@@ -370,7 +386,10 @@ impl FriendLayer {
         if is_open && self.was.as_ref() != Some(group) {
             let key = match context.device {
                 Device::Keyboard => {
-                    format!(" Press {}", context.settings.keys.key_for(Key::Y).words())
+                    format!(
+                        " Press {} to see your friends",
+                        context.settings.keys.key_for(Key::Y).words()
+                    )
                 }
                 Device::Touch => " Tap Friends".to_owned(),
                 Device::Gamepad => String::new(),
@@ -391,6 +410,7 @@ impl FriendLayer {
                 _ => None,
             })
             .collect();
+        let asked_for = std::mem::take(&mut self.asked_for) || presses.contains(&Key::Y);
         if self.is_up() {
             self.has_keys = true;
             for key in presses {
@@ -399,9 +419,7 @@ impl FriendLayer {
                     break;
                 }
             }
-        } else if !busy
-            && context.status.is_none_or(|status| status.panel.is_empty())
-            && presses.contains(&Key::Y)
+        } else if !busy && context.status.is_none_or(|status| status.panel.is_empty()) && asked_for
         {
             if is_open {
                 self.has_keys = true;
@@ -481,6 +499,10 @@ impl FriendLayer {
             Some(Deed::Asking) => self.turn_to(Page::Asking),
             Some(Deed::Own) => self.turn_to(Page::Own),
             Some(Deed::Back) => self.turn_to(Page::Main),
+            Some(Deed::Mark) => {
+                self.marks = true;
+                self.page = None;
+            }
             Some(Deed::Copy) => self.hint = copy(context),
             Some(Deed::Way(name)) => {
                 log(context, &format!("the way to {name} is asked for"));
@@ -583,6 +605,7 @@ impl FriendLayer {
                         "Your invitation is a new one, the old one is void".to_owned(),
                     ),
                 ));
+                offers.push(("Mark the place you look at".to_owned(), Deed::Mark));
                 if !group.members.is_empty() {
                     offers.push((
                         "Leave the group".to_owned(),
@@ -776,7 +799,9 @@ mod tests {
     fn what_changes_in_a_group_is_told_once() {
         let here = Some(Geodetic::from_degrees(34.0, -118.5, 0.0));
         let alone = group(&[]);
-        let told = |was: Option<&GroupNews>, is: &GroupNews| news(was, is, "Me", here, " Press Y");
+        let told = |was: Option<&GroupNews>, is: &GroupNews| {
+            news(was, is, "Me", here, " Press Y to see your friends")
+        };
         assert!(told(None, &alone).is_empty());
         let mut both = group(&["Ann"]);
         assert_eq!(told(Some(&alone), &both), ["You are in a group with Ann"]);
@@ -803,7 +828,7 @@ mod tests {
         asked.asked_by.push("Bo".to_owned());
         assert_eq!(
             told(Some(&alone), &asked),
-            ["Bo asks you into their group. Press Y"]
+            ["Bo asks you into their group. Press Y to see your friends"]
         );
     }
 

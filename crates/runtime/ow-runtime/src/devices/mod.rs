@@ -13,7 +13,7 @@ mod rumble;
 mod touch;
 mod words;
 
-use crate::Settings;
+use crate::{DoorStands, Settings};
 use board::Board;
 use ow_built::Escalator;
 use ow_math::DVec3;
@@ -27,6 +27,10 @@ pub use rig::{Lever, Part, Rig, Rigs};
 pub(crate) use rumble::Rumbler;
 use std::collections::BTreeMap;
 use touch::Touches;
+
+/// How fast a stick held right over to a side turns someone on foot who steers with that
+/// alone, in radians per second.
+const SIDES_TURN_RAD_S: f64 = 2.0;
 
 /// What the player last used to play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -90,6 +94,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) making: bool,
     /// Whether there are friends to play with, or can be.
     pub(crate) friends: bool,
+    /// Whether somebody can step into the world or out of it.
+    pub(crate) door: DoorStands,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
     /// How much larger than usual lists are drawn.
@@ -107,6 +113,8 @@ pub(crate) struct Aside {
     pub(crate) making: bool,
     /// Whether there are friends to play with, or can be.
     pub(crate) friends: bool,
+    /// Whether somebody can step into the world or out of it.
+    pub(crate) door: DoorStands,
     /// Who is not to be drawn.
     pub(crate) unseen: Vec<NetId>,
     /// A list of the client's own, empty when none is open.
@@ -114,6 +122,8 @@ pub(crate) struct Aside {
     /// Keys are to come as they are, whatever they mean to the player: they
     /// spell something, or one is being chosen.
     pub(crate) raw_keys: bool,
+    /// So are the buttons of a gamepad: one is being chosen.
+    pub(crate) raw_buttons: bool,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
     /// The escalators drawn, and how each carries whoever stands on it, in metres per
@@ -153,6 +163,7 @@ impl<'a> Moment<'a> {
                 races: false,
                 making: false,
                 friends: false,
+                door: DoorStands::Shut,
                 spelling: aside.spelling,
                 text_scale: 1.0,
             };
@@ -167,6 +178,7 @@ impl<'a> Moment<'a> {
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
             friends: aside.friends,
+            door: aside.door,
             spelling: aside.spelling,
             text_scale: 1.0,
         }
@@ -271,6 +283,8 @@ pub struct Devices {
     held: Vec<(Key, Key)>,
     /// What goes on until its key is pressed again.
     going: Vec<Key>,
+    /// Whether the buttons of a touch screen are under the left thumb.
+    left_handed: bool,
 }
 
 impl Devices {
@@ -300,8 +314,10 @@ impl Devices {
         moment: &Moment<'_>,
         elapsed_seconds: f64,
         settings: &Settings,
-        raw_keys: bool,
+        (raw_keys, raw_buttons): (bool, bool),
     ) -> (Vec<InputEvent>, Steering) {
+        self.pad.hold_as(settings);
+        self.left_handed = settings.left_handed;
         let turn = f64::from(settings.look_percent) / 100.0;
         let tilt = if settings.inverted { -turn } else { turn };
         let mut out = Vec::with_capacity(input.len());
@@ -341,14 +357,19 @@ impl Devices {
                     button,
                     pressed,
                 } => {
+                    if pressed {
+                        self.using = Device::Gamepad;
+                    }
+                    if raw_buttons && pressed {
+                        out.push(*event);
+                        continue;
+                    }
                     self.pad.button(gamepad, button, pressed);
+                    let button = settings.buttons.meant(button);
                     if let (Some(spelling), Device::Gamepad, true) =
                         (moment.spelling, using, pressed)
                     {
                         spelt.extend(self.board.press(button, spelling));
-                    }
-                    if pressed {
-                        self.using = Device::Gamepad;
                     }
                 }
                 InputEvent::GamepadAxis {
@@ -367,7 +388,8 @@ impl Devices {
                     {
                         spelt.extend(self.board.touch((x, y), screen, spelling));
                     }
-                    self.touches.touch(id, phase, (x, y), moment);
+                    self.touches
+                        .touch(id, phase, (x, y), moment, settings.left_handed);
                 }
                 other => {
                     match other {
@@ -406,7 +428,7 @@ impl Devices {
             self.pad.rest();
             self.touches.rest();
             if self.using == Device::Gamepad {
-                self.board.lean(self.pad.left(), seconds, spelling);
+                self.board.lean(self.pad.moves(), seconds, spelling);
             }
         }
         let (mut wanted, mut steering) = if moment.spelling.is_some() {
@@ -429,6 +451,11 @@ impl Devices {
         steering.turn_rad += dragged.turn_rad;
         steering.tilt_rad += dragged.tilt_rad;
         steering.pulled = dragged.pulled;
+        if settings.sides_turn && on_foot {
+            // As the keys do, a stick held to a side turns whoever has only the one.
+            steering.turn_rad += f64::from(steering.right) * SIDES_TURN_RAD_S * seconds;
+            steering.right = 0.0;
+        }
         steering.turn_rad *= turn;
         steering.tilt_rad *= tilt;
         self.press(wanted, &mut out);
@@ -555,7 +582,7 @@ impl Devices {
                 let on = settings.keys.key_for(key);
                 (on != key).then(|| on.words().to_owned())
             }
-            Device::Gamepad => pad::name_of(key, &moment).map(str::to_owned),
+            Device::Gamepad => pad::name_of(key, &moment, settings),
             Device::Touch => touch::name_of(key, &moment),
         };
         let verb = (self.using == Device::Touch).then_some("Tap");
@@ -586,7 +613,7 @@ impl Devices {
         } else if let Some(spelling) = moment.spelling {
             self.board.widgets(touch::size(moment.viewport), spelling)
         } else if self.using == Device::Touch {
-            self.touches.widgets(moment)
+            self.touches.widgets(moment, self.left_handed)
         } else {
             Vec::new()
         }
@@ -638,7 +665,7 @@ mod tests {
     ) -> (Vec<InputEvent>, Steering) {
         let aside = Aside::default();
         let moment = Moment::of(Some(status), Viewport::default(), &aside);
-        devices.read(input, &moment, 0.1, &Settings::default(), false)
+        devices.read(input, &moment, 0.1, &Settings::default(), (false, false))
     }
 
     #[test]
@@ -675,7 +702,7 @@ mod tests {
         };
         let frame = |devices: &mut Devices, input: &[InputEvent]| {
             let moment = Moment::of(Some(&walking), Viewport::default(), &spelling);
-            devices.read(input, &moment, 0.02, &Settings::default(), true)
+            devices.read(input, &moment, 0.02, &Settings::default(), (true, false))
         };
         let mut devices = Devices::default();
         let _ = read(&mut devices, &walking, &[]);
@@ -703,6 +730,72 @@ mod tests {
         assert_eq!(steering, Steering::default());
         let moment = Moment::of(Some(&walking), Viewport::default(), &spelling);
         assert!(devices.widgets(&moment).len() > 80);
+    }
+
+    #[test]
+    fn a_gamepad_does_what_its_owner_put_on_it() {
+        let mut devices = Devices::default();
+        let mut settings = Settings {
+            sticks_swapped: true,
+            stick_rest_percent: 50,
+            ..Settings::default()
+        };
+        settings
+            .buttons
+            .bind(GamepadButton::RightTrigger, GamepadButton::South);
+        let aside = Aside::default();
+        let frame = |devices: &mut Devices,
+                     settings: &Settings,
+                     status: &PlayerStatus,
+                     input: &[InputEvent]| {
+            let moment = Moment::of(Some(status), Viewport::default(), &aside);
+            devices.read(input, &moment, 0.1, settings, (false, false))
+        };
+        let driving = status(PlayerActivity::Driving, "Press W and S, or E", &[]);
+        let (_, steering) = frame(
+            &mut devices,
+            &settings,
+            &driving,
+            &[
+                button(GamepadButton::South, true),
+                axis(GamepadAxis::RightStickX, 1.0),
+                axis(GamepadAxis::LeftStickX, 0.4),
+            ],
+        );
+        assert_eq!((steering.forward, steering.right), (1.0, 1.0));
+        assert_eq!(steering.turn_rad, 0.0);
+        let pedals = pad::name_of(
+            Key::W,
+            &Moment::of(Some(&driving), Viewport::default(), &aside),
+            &settings,
+        );
+        assert_eq!(pedals.as_deref(), Some("A and LT"));
+        // Buttons put back while one is held leave nothing held.
+        settings.buttons.reset();
+        let input = [button(GamepadButton::South, false)];
+        let (_, steering) = frame(&mut devices, &settings, &driving, &input);
+        assert_eq!(steering.forward, 0.0);
+        // One stick is enough on foot for whoever turns with it.
+        settings.sides_turn = true;
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let (_, steering) = frame(&mut devices, &settings, &walking, &[]);
+        assert_eq!(steering.right, 0.0);
+        assert!((steering.turn_rad - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_button_being_chosen_comes_as_it_is() {
+        let mut devices = Devices::default();
+        let status = status(PlayerActivity::OnFoot, "", &[]);
+        let aside = Aside::default();
+        let moment = Moment::of(Some(&status), Viewport::default(), &aside);
+        let pressed = [button(GamepadButton::West, true)];
+        let settings = Settings::default();
+        let (out, _) = devices.read(&pressed, &moment, 0.1, &settings, (false, true));
+        assert_eq!(out, pressed);
+        let let_go = [button(GamepadButton::West, false)];
+        let (out, _) = devices.read(&let_go, &moment, 0.1, &settings, (false, false));
+        assert_eq!(out, []);
     }
 
     #[test]
@@ -978,23 +1071,29 @@ mod tests {
             &moment,
             0.1,
             &Settings::default(),
-            false,
+            (false, false),
         );
-        let (_, one) = devices.read(&[to(1, 672.0)], &moment, 0.1, &Settings::default(), false);
+        let (_, one) = devices.read(
+            &[to(1, 672.0)],
+            &moment,
+            0.1,
+            &Settings::default(),
+            (false, false),
+        );
         assert!((one.pulled.0 - 0.1).abs() < 1e-5 && one.turn_rad == 0.0);
         devices.read(
             &[start(2, 772.0)],
             &moment,
             0.1,
             &Settings::default(),
-            false,
+            (false, false),
         );
         let (events, two) = devices.read(
             &[to(1, 622.0), to(2, 822.0)],
             &moment,
             0.1,
             &Settings::default(),
-            false,
+            (false, false),
         );
         assert_eq!(events, vec![InputEvent::Pinch { scale: 2.0 }]);
         assert_eq!(two.pulled, (0.0, 0.0));
@@ -1043,7 +1142,13 @@ mod tests {
             axis: GamepadAxis::RightTrigger,
             value: 1.0,
         };
-        let (keys, steering) = devices.read(&[pulled], &moment, 0.02, &Settings::default(), false);
+        let (keys, steering) = devices.read(
+            &[pulled],
+            &moment,
+            0.02,
+            &Settings::default(),
+            (false, false),
+        );
         assert!(keys.contains(&InputEvent::Key {
             key: Key::R,
             pressed: true
@@ -1066,7 +1171,7 @@ mod tests {
             .collect();
         let aside = Aside::default();
         let moment = Moment::of(None, Viewport::default(), &aside);
-        let (out, _) = devices.read(&input, &moment, 0.02, settings, raw);
+        let (out, _) = devices.read(&input, &moment, 0.02, settings, (raw, false));
         out.into_iter()
             .filter_map(|event| match event {
                 InputEvent::Key { key, pressed } => Some((key, pressed)),
@@ -1125,7 +1230,9 @@ mod tests {
         let mut tap = |status: &PlayerStatus, tapped: Key| {
             let moment = Moment::of(Some(status), Viewport::default(), &aside);
             let input = [key(tapped, true), key(tapped, false)];
-            devices.read(&input, &moment, 0.02, &settings, false).0
+            devices
+                .read(&input, &moment, 0.02, &settings, (false, false))
+                .0
         };
         let turned = [key(Key::ArrowLeft, true), key(Key::ArrowLeft, false)];
         assert_eq!(tap(&walking, Key::J), turned);
@@ -1157,12 +1264,12 @@ mod tests {
             axis(GamepadAxis::RightStickX, 1.0),
         ];
         let mut devices = Devices::default();
-        let (_, steering) = devices.read(&input, &moment, 0.02, &settings, false);
+        let (_, steering) = devices.read(&input, &moment, 0.02, &settings, (false, false));
         assert_eq!((steering.right, steering.forward), (0.25, 0.5));
         assert_eq!(steering.turn_rad, 0.0);
         // Unplugged, it lets the car roll.
         let gone = [InputEvent::DeviceGone { gamepad: 0 }];
-        let (_, steering) = devices.read(&gone, &moment, 0.02, &settings, false);
+        let (_, steering) = devices.read(&gone, &moment, 0.02, &settings, (false, false));
         assert_eq!(steering, Steering::default());
     }
 
@@ -1176,7 +1283,7 @@ mod tests {
         let aside = Aside::default();
         let moment = Moment::of(None, Viewport::default(), &aside);
         let moved = InputEvent::PointerMoved { dx: 10.0, dy: 4.0 };
-        let (out, _) = Devices::default().read(&[moved], &moment, 0.02, &settings, false);
+        let (out, _) = Devices::default().read(&[moved], &moment, 0.02, &settings, (false, false));
         assert_eq!(out, [InputEvent::PointerMoved { dx: 5.0, dy: -2.0 }]);
     }
 
@@ -1212,5 +1319,33 @@ mod tests {
             assert!(has(&shown, wanted), "{shown:?}");
         }
         assert!(!has(&shown, "Brake"), "{shown:?}");
+    }
+
+    #[test]
+    fn a_screen_offers_the_way_into_the_world_and_out_of_it() {
+        let labels = |status: Option<&PlayerStatus>, door: DoorStands| -> Vec<String> {
+            let aside = Aside {
+                door,
+                ..Aside::default()
+            };
+            let moment = Moment::of(status, Viewport::default(), &aside);
+            let widgets = Devices::new(true).widgets(&moment).into_iter();
+            widgets
+                .filter_map(|placed| match placed.widget {
+                    ow_port_ui::Widget::Text { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        let has = |labels: &[String], wanted: &str| labels.iter().any(|label| label == wanted);
+        let outside = labels(None, DoorStands::Outside);
+        assert!(
+            has(&outside, "Go in") && has(&outside, "Find"),
+            "{outside:?}"
+        );
+        assert!(!has(&labels(None, DoorStands::Shut), "Go in"));
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        assert!(has(&labels(Some(&walking), DoorStands::Inside), "Go out"));
+        assert!(!has(&labels(Some(&walking), DoorStands::Shut), "Go out"));
     }
 }

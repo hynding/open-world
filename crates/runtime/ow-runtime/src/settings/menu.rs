@@ -1,12 +1,12 @@
 //! The settings as lists to choose from, like every other list in the game.
 
 use super::{
-    ACTIONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, Settings, TEXT_PERCENT, Units, VIEW_DEG,
-    VOLUME_PERCENT, after, percent,
+    ACTIONS, BUTTONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, PACE_PERCENT, STICK_REST_PERCENT,
+    Settings, TEXT_PERCENT, Units, VIEW_DEG, VOLUME_PERCENT, after, button_name, percent,
 };
 use crate::Spelling;
 use crate::devices::{Learner, Learns, Rig, Rigs};
-use ow_port_platform::{InputEvent, Key};
+use ow_port_platform::{GamepadButton, InputEvent, Key};
 
 /// How many keys are on a page of them.
 const KEYS_A_PAGE: usize = 5;
@@ -30,6 +30,12 @@ enum Page {
     Rigs,
     /// Waiting for the key for an action, by its place in [`ACTIONS`].
     Key(usize),
+    /// How a gamepad and a touch screen are held.
+    Held,
+    /// The buttons of a gamepad, from a number on.
+    Buttons(usize),
+    /// Waiting for the button for an action, by its place in [`BUTTONS`].
+    Button(usize),
 }
 
 /// What a key did in the settings.
@@ -41,6 +47,8 @@ pub enum Pressed {
     Closed,
     /// They were closed for the player's challenges, or for their runs of the one they are in.
     Challenges,
+    /// They were closed for the player's friends.
+    Friends,
     /// They were closed to spell something out.
     Spell(Spelling),
 }
@@ -96,6 +104,11 @@ impl Menu {
         matches!(self.page, Page::Key(_))
     }
 
+    /// Whether the next button of a gamepad is one the player is choosing, whatever it does.
+    pub fn takes_any_button(&self) -> bool {
+        matches!(self.page, Page::Button(_))
+    }
+
     /// The open list: a heading, what there is to say, and the choices, each
     /// after its number.
     pub fn lines(&self, settings: &Settings) -> Vec<String> {
@@ -138,6 +151,8 @@ impl Menu {
                     ),
                     // Said in the language itself, for whoever reads no other.
                     format!("Language: {}", settings.language.name()),
+                    format!("Colours easy to tell apart: {}", on(settings.easy_colors)),
+                    format!("No flashing lights: {}", on(settings.calm_lights)),
                 ],
             ),
             Page::Sound => (
@@ -160,7 +175,7 @@ impl Menu {
                     format!("Looking around: {}%", settings.look_percent),
                     format!("Up looks down: {}", on(settings.inverted)),
                     format!("Press once to run: {}", on(settings.run_toggles)),
-                    format!("Gamepad shakes: {}", on(settings.rumble)),
+                    "Gamepad and touch screen".to_owned(),
                     format!(
                         "Press once to crouch, guard and speak: {}",
                         on(settings.holds_toggle)
@@ -191,8 +206,51 @@ impl Menu {
                     format!("Throws go to who is close by: {}", on(settings.aim_help)),
                     format!("Race against: {}", settings.race.words()),
                     "Challenges".to_owned(),
+                    format!("Speed of a world of your own: {}%", settings.pace_percent),
+                    "Friends".to_owned(),
                 ],
             ),
+            Page::Held => (
+                "Settings: gamepad and touch screen",
+                "Choose a line again for its next value",
+                vec![
+                    "What the buttons do".to_owned(),
+                    format!("Gamepad shakes: {}", on(settings.rumble)),
+                    format!(
+                        "Sticks at rest within: {}% of the way",
+                        settings.stick_rest_percent
+                    ),
+                    format!("Right stick moves you: {}", on(settings.sticks_swapped)),
+                    format!("Touch buttons at the left: {}", on(settings.left_handed)),
+                ],
+            ),
+            Page::Buttons(from) => (
+                "Settings: buttons",
+                "Choose what to put on another button",
+                BUTTONS
+                    .iter()
+                    .skip(from)
+                    .take(KEYS_A_PAGE)
+                    .map(|(words, _, _, usual)| {
+                        format!(
+                            "{words}: {}",
+                            button_name(settings.buttons.button_for(*usual))
+                        )
+                    })
+                    .chain([
+                        "More buttons".to_owned(),
+                        "Put every button back".to_owned(),
+                    ])
+                    .collect(),
+            ),
+            Page::Button(action) => {
+                let words = BUTTONS.get(action).map_or("", |(words, ..)| *words);
+                return vec![
+                    "Settings: buttons".to_owned(),
+                    format!("{words}: press the button for it, or Start for none"),
+                    "0 Leave it as it is".to_owned(),
+                ];
+            }
             Page::Rigs => {
                 if let Some(learner) = &self.learner {
                     return vec![
@@ -281,6 +339,17 @@ impl Menu {
     /// Takes what was done with a wheel or a stick that is being shown to the game,
     /// `elapsed_s` seconds after the last.
     pub(crate) fn feel(&mut self, input: &[InputEvent], elapsed_s: f64, settings: &mut Settings) {
+        let pressed = input.iter().find_map(|event| match event {
+            InputEvent::GamepadButton {
+                button,
+                pressed: true,
+                ..
+            } => Some(*button),
+            _ => None,
+        });
+        if let (Page::Button(action), Some(button)) = (self.page, pressed) {
+            self.take_button(action, button, settings);
+        }
         let learned = self.learner.as_mut().and_then(|learner| {
             let rig = learner.take(input, elapsed_s)?;
             Some((learner.learns, rig))
@@ -319,6 +388,12 @@ impl Menu {
                 None => return Pressed::Open,
             },
         };
+        if let Page::Button(action) = self.page {
+            if number == 0 {
+                self.page = Page::Buttons(action / KEYS_A_PAGE * KEYS_A_PAGE);
+            }
+            return Pressed::Open;
+        }
         if let Some(learner) = &mut self.learner {
             match number {
                 0 => self.learner = None,
@@ -343,6 +418,7 @@ impl Menu {
             (Page::Main, 8) => return Pressed::Spell(Spelling::Finding),
             (Page::Main, 9) => return Pressed::Spell(Spelling::Saying),
             (Page::Help, 5) => return Pressed::Challenges,
+            (Page::Help, 7) => return Pressed::Friends,
             _ => self.choose(number, settings),
         }
         Pressed::Open
@@ -361,6 +437,17 @@ impl Menu {
         } else {
             format!("{} keeps its meaning", key.words())
         };
+    }
+
+    fn take_button(&mut self, action: usize, button: GamepadButton, settings: &mut Settings) {
+        self.page = Page::Buttons(action / KEYS_A_PAGE * KEYS_A_PAGE);
+        let Some((words, _, _, usual)) = BUTTONS.get(action) else {
+            return;
+        };
+        self.said.clear();
+        if settings.buttons.bind(*usual, button) {
+            self.said = format!("{words}: on {} now", button_name(button));
+        }
     }
 
     fn choose(&mut self, number: usize, settings: &mut Settings) {
@@ -395,6 +482,8 @@ impl Menu {
                 };
             }
             (Page::Screen, 6) => settings.language = settings.language.next(),
+            (Page::Screen, 7) => settings.easy_colors = !settings.easy_colors,
+            (Page::Screen, 8) => settings.calm_lights = !settings.calm_lights,
             (Page::Sound, 1) => louder(&mut volumes.effects),
             (Page::Sound, 2) => louder(&mut volumes.ambience),
             (Page::Sound, 3) => louder(&mut volumes.music),
@@ -407,7 +496,7 @@ impl Menu {
             }
             (Page::Controls, 2) => settings.inverted = !settings.inverted,
             (Page::Controls, 3) => settings.run_toggles = !settings.run_toggles,
-            (Page::Controls, 4) => settings.rumble = !settings.rumble,
+            (Page::Controls, 4) => self.page = Page::Held,
             (Page::Controls, 5) => settings.holds_toggle = !settings.holds_toggle,
             (Page::Controls, 6) => settings.sides_turn = !settings.sides_turn,
             (Page::Controls, 8) => self.page = Page::Help,
@@ -419,11 +508,32 @@ impl Menu {
             (Page::Help, 2) => settings.climbs = !settings.climbs,
             (Page::Help, 3) => settings.aim_help = !settings.aim_help,
             (Page::Help, 4) => settings.race = settings.race.next(),
+            (Page::Help, 6) => settings.pace_percent = after(&PACE_PERCENT, settings.pace_percent),
+            (Page::Held, 1) => self.page = Page::Buttons(0),
+            (Page::Held, 2) => settings.rumble = !settings.rumble,
+            (Page::Held, 3) => {
+                settings.stick_rest_percent =
+                    after(&STICK_REST_PERCENT, settings.stick_rest_percent);
+            }
+            (Page::Held, 4) => settings.sticks_swapped = !settings.sticks_swapped,
+            (Page::Held, 5) => settings.left_handed = !settings.left_handed,
             (Page::Controls, 7) => settings.set_hands(match settings.hands() {
                 Hands::Both => Hands::Left,
                 Hands::Left => Hands::Right,
                 Hands::Right | Hands::Own => Hands::Both,
             }),
+            (Page::Buttons(from), number) => {
+                let shown = BUTTONS.len().saturating_sub(from).min(KEYS_A_PAGE);
+                if number <= shown {
+                    self.page = Page::Button(from + number - 1);
+                } else if number == shown + 1 {
+                    let next = from + KEYS_A_PAGE;
+                    self.page = Page::Buttons(if next < BUTTONS.len() { next } else { 0 });
+                } else if number == shown + 2 {
+                    settings.buttons.reset();
+                    "Every button is back where it was".clone_into(&mut self.said);
+                }
+            }
             (Page::Keys(from), number) => {
                 let shown = ACTIONS.len().saturating_sub(from).min(KEYS_A_PAGE);
                 if number <= shown {
@@ -576,6 +686,32 @@ mod tests {
     }
 
     #[test]
+    fn a_button_is_chosen_by_pressing_it_and_start_leaves_it() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        let keys = [Key::Digit3, Key::Digit4, Key::Digit1, Key::Digit3];
+        press(&mut menu, &mut settings, &keys);
+        assert!(menu.takes_any_button());
+        let down = |button| InputEvent::GamepadButton {
+            gamepad: 0,
+            button,
+            pressed: true,
+        };
+        menu.feel(&[down(GamepadButton::RightTrigger)], 0.1, &mut settings);
+        assert!(!menu.takes_any_button());
+        let lines = menu.lines(&settings);
+        assert_eq!(lines[1], "Use: on RT now");
+        assert_eq!(lines[4], "3 Use: RT");
+        press(&mut menu, &mut settings, &[Key::Digit3]);
+        menu.feel(&[down(GamepadButton::Start)], 0.1, &mut settings);
+        assert!(!menu.takes_any_button());
+        let now = settings.buttons.button_for(GamepadButton::West);
+        assert_eq!(now, GamepadButton::RightTrigger);
+        press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit0]);
+        press(&mut menu, &mut settings, &[Key::Digit7]);
+        assert!(settings.buttons.is_usual());
+    }
+
+    #[test]
     fn whom_to_race_is_chosen_and_the_runs_are_opened_without_a_keyboard() {
         let (mut menu, mut settings) = (Menu::new(), Settings::default());
         let keys = [Key::Digit3, Key::Digit8, Key::Digit4];
@@ -584,5 +720,14 @@ mod tests {
         assert_eq!(menu.lines(&settings)[5], "4 Race against: your last run");
         let pressed = press(&mut menu, &mut settings, &[Key::Digit5]);
         assert_eq!(pressed, Pressed::Challenges);
+    }
+
+    #[test]
+    fn friends_are_found_without_a_keyboard() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit8]);
+        assert_eq!(menu.lines(&settings)[8], "7 Friends");
+        let pressed = press(&mut menu, &mut settings, &[Key::Digit7]);
+        assert_eq!(pressed, Pressed::Friends);
     }
 }

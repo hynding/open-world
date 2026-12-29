@@ -6,6 +6,7 @@ use ow_geo::{Geodetic, great_circle_distance_m};
 use ow_math::DVec3;
 use ow_port_platform::{InputEvent, PointerButton, Viewport};
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
+use ow_viewer::ground_at;
 use ow_world::View;
 
 /// The most pins there can be.
@@ -21,10 +22,6 @@ const PIN_TEXT_PX: f32 = 15.0;
 const LETTER_WIDTH: f32 = 0.55;
 /// The colour of pins: a red no place name has.
 const PIN_COLOR: [f32; 4] = [1.0, 0.45, 0.4, 1.0];
-/// How often the place under the pointer is worked out again with the height of
-/// the ground found there. The ground is far flatter than it is far away, so few are
-/// needed.
-const GROUND_LOOKS: u32 = 4;
 /// Distances under this are given in metres, and in kilometres from there on.
 const KILOMETRES_FROM_M: f64 = 1_000.0;
 
@@ -98,6 +95,16 @@ pub fn place_at(
     viewport: Viewport,
     ground_m: &dyn Fn(f64, f64) -> Option<f64>,
 ) -> Option<Geodetic> {
+    ground_at(
+        view.position,
+        way_through(screen_px, view, viewport)?,
+        ground_m,
+    )
+}
+
+/// The unit vector from the eye through a point of the screen, in logical pixels from
+/// the top left, in Earth-centred axes.
+pub(super) fn way_through(screen_px: [f32; 2], view: &View, viewport: Viewport) -> Option<DVec3> {
     let scale = f64::from(viewport.scale_factor.max(0.1));
     let share = |at: f32, whole_px: u32| {
         let whole = f64::from(whole_px) / scale;
@@ -109,35 +116,8 @@ pub fn place_at(
     let right = forward.cross(view.up).try_normalize()?;
     let up = right.cross(forward);
     let half_height = (view.fov_y_rad / 2.0).tan();
-    let way = (forward + right * (x * half_height * view.aspect_ratio) + up * (y * half_height))
-        .try_normalize()?;
-    let mut height_m = 0.0;
-    let mut place = None;
-    for _ in 0..GROUND_LOOKS {
-        let at = Geodetic::from_ecef(meet(view.position, way, height_m)?);
-        height_m = ground_m(at.latitude_rad, at.longitude_rad).unwrap_or(0.0);
-        place = Some(Geodetic::new(at.latitude_rad, at.longitude_rad, height_m));
-    }
-    place
-}
-
-/// Where a line from `from` along the unit vector `way` first comes down to
-/// `height_m` above the ellipsoid.
-fn meet(from: DVec3, way: DVec3, height_m: f64) -> Option<DVec3> {
-    // The Earth pulled out along its axis until it is a ball.
-    let equator = Geodetic::new(0.0, 0.0, height_m).to_ecef().length();
-    let pole = Geodetic::new(std::f64::consts::FRAC_PI_2, 0.0, height_m)
-        .to_ecef()
-        .length();
-    let round = |v: DVec3| DVec3::new(v.x / equator, v.y / equator, v.z / pole);
-    let (o, d) = (round(from), round(way));
-    let (a, b, c) = (d.dot(d), o.dot(d), o.dot(o) - 1.0);
-    let under = b * b - a * c;
-    if under < 0.0 {
-        return None;
-    }
-    let t = (-b - under.sqrt()) / a;
-    (t > 0.0).then(|| from + way * t)
+    (forward + right * (x * half_height * view.aspect_ratio) + up * (y * half_height))
+        .try_normalize()
 }
 
 impl Pins {

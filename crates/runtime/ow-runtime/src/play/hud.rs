@@ -25,17 +25,54 @@ const MARGIN_PX: f32 = 14.0;
 /// The height of ordinary interface text, in logical pixels.
 const TEXT_PX: f32 = 18.0;
 
-const LAND: [u8; 4] = [46, 54, 48, 215];
-const WATER: [u8; 4] = [38, 66, 98, 215];
-const ROAD: [u8; 4] = [150, 150, 146, 255];
-const MAIN_ROAD: [u8; 4] = [222, 206, 150, 255];
-const PATH: [u8; 4] = [110, 120, 104, 255];
+/// The colours of the small map, as red, green, blue and alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Palette {
+    land: [u8; 4],
+    water: [u8; 4],
+    road: [u8; 4],
+    main_road: [u8; 4],
+    path: [u8; 4],
+    /// The way to a place the player asked for.
+    way: [u8; 4],
+    /// Other things of note.
+    mark: [u8; 4],
+    /// The tick where north is.
+    north: [u8; 4],
+}
+
+impl Palette {
+    /// Those of the land as it is.
+    const USUAL: Self = Self {
+        land: [46, 54, 48, 215],
+        water: [38, 66, 98, 215],
+        road: [150, 150, 146, 255],
+        main_road: [222, 206, 150, 255],
+        path: [110, 120, 104, 255],
+        way: [40, 210, 255, 255],
+        mark: [214, 40, 34, 255],
+        north: [240, 70, 60, 255],
+    };
+    /// Those that nobody confuses, whichever colours they see: the land and its roads go
+    /// from black to white, and only what is looked for has a colour.
+    const EASY: Self = Self {
+        land: [10, 12, 14, 235],
+        water: [0, 78, 180, 235],
+        road: [158, 158, 158, 255],
+        main_road: [255, 255, 255, 255],
+        path: [88, 88, 88, 255],
+        way: [255, 214, 0, 255],
+        mark: [230, 70, 0, 255],
+        north: [255, 214, 0, 255],
+    };
+}
+
 const RIM: [u8; 4] = [235, 235, 235, 255];
 const PLAYER: [u8; 4] = [255, 255, 255, 255];
-/// The colour of the way to a place the player asked for.
-const WAY: [u8; 4] = [40, 210, 255, 255];
 /// How wide a character of the HUD's text is, as a share of its size.
-const GLYPH_WIDTH_SHARE: f32 = 0.58;
+const GLYPH_WIDTH_SHARE: f32 = 0.6;
+/// The same for an Arabic letter among others.
+const ARABIC_WIDTH_SHARE: f32 = 0.5;
 /// How much room there is right of the middle for what the player is told, before the
 /// time and the weather, in logical pixels.
 const TOLD_ROOM_PX: f32 = 250.0;
@@ -78,9 +115,43 @@ const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
 /// taken, in logical pixels.
 const HIGH_MAP_TOP_PX: f32 = 96.0;
 
+/// How long a bar is drawn, in logical pixels.
+const BAR_WIDE_PX: f32 = 140.0;
+/// How far down the screen the lines of the task begin at most, in logical pixels.
+const TASK_ENDS_PX: f32 = 60.0;
+
+/// How tall a bar is with the words over it, in logical pixels.
+fn size_of_bar_px(scale: f32) -> f32 {
+    TEXT_PX * 1.6 * scale
+}
+
+/// How wide a character is drawn, as a share of the size of its text. Arabic letters join
+/// and are narrower than the others, and the marks over them take no room.
+fn width_share(c: char) -> f32 {
+    match c {
+        '\u{64b}'..='\u{65f}' | '\u{670}' | '\u{200e}' | '\u{200f}' => 0.0,
+        '\u{600}'..='\u{6ff}' => ARABIC_WIDTH_SHARE,
+        _ => GLYPH_WIDTH_SHARE,
+    }
+}
+
 /// About how wide a line of text is drawn, in logical pixels.
 pub(crate) fn text_width_px(text: &str, size_px: f32) -> f32 {
-    text.chars().count() as f32 * size_px * GLYPH_WIDTH_SHARE
+    text.chars().map(width_share).sum::<f32>() * size_px
+}
+
+/// The start of a line that has more to it, with dots in place of the rest:
+/// as many whole words as there is room for, in logical pixels.
+fn cut_to(line: &str, room_px: f32, size_px: f32) -> String {
+    const DOTS: &str = "...";
+    let mut kept = line;
+    while text_width_px(kept, size_px) + text_width_px(DOTS, size_px) > room_px {
+        match kept.rsplit_once(' ') {
+            Some((start, _)) => kept = start,
+            None => break,
+        }
+    }
+    format!("{kept}{DOTS}")
 }
 
 /// Which line of an open list on a touch screen is at a distance from the top
@@ -126,6 +197,7 @@ const MARKED: [u8; 4] = [255, 214, 40, 255];
 
 /// A small round map, drawn with the player's heading at the top.
 pub struct Minimap {
+    palette: Palette,
     side: u32,
     range_m: f64,
     pixels: Vec<u8>,
@@ -146,6 +218,7 @@ impl Minimap {
         let side = side_px.clamp(16, Widget::MAX_IMAGE_SIDE_PX);
         let pixels = vec![0; (side * side * 4) as usize];
         Self {
+            palette: Palette::USUAL,
             side,
             range_m: range_m.max(10.0),
             image: pixels.clone().into(),
@@ -235,6 +308,7 @@ impl Minimap {
         way: &[Geodetic],
         is_water: impl Fn(f64, f64) -> bool,
     ) {
+        let palette = self.palette;
         let side = self.side as i32;
         let half = self.side as f64 * 0.5;
         let scale = half / self.range_m;
@@ -266,9 +340,9 @@ impl Minimap {
                 let latitude = center.latitude_rad + north / EARTH_RADIUS_M;
                 let longitude = center.longitude_rad + east / metres_per_lon;
                 let color = if is_water(latitude, longitude) {
-                    WATER
+                    palette.water
                 } else {
-                    LAND
+                    palette.land
                 };
                 for y in cell_y * CELL..(cell_y + 1) * CELL {
                     for x in cell_x * CELL..(cell_x + 1) * CELL {
@@ -300,10 +374,10 @@ impl Minimap {
         near.sort_by_key(|road| rank(road.kind));
         for road in near {
             let (color, least) = match rank(road.kind) {
-                0 => (PATH, 1.0),
-                4 => (MAIN_ROAD, 3.0),
-                3 => (ROAD, 2.2),
-                _ => (ROAD, 1.5),
+                0 => (palette.path, 1.0),
+                4 => (palette.main_road, 3.0),
+                3 => (palette.road, 2.2),
+                _ => (palette.road, 1.5),
             };
             let width = (f64::from(road.width_m) * scale).max(least) as f32;
             for pair in road.points.windows(2) {
@@ -323,7 +397,7 @@ impl Minimap {
         for pair in way.windows(2) {
             let a = pixel(pair[0].latitude_rad, pair[0].longitude_rad);
             let b = pixel(pair[1].latitude_rad, pair[1].longitude_rad);
-            self.line(a, b, 2.6, WAY);
+            self.line(a, b, 2.6, palette.way);
         }
         if let Some(end) = way.last() {
             let (x, y) = pixel(end.latitude_rad, end.longitude_rad);
@@ -332,7 +406,7 @@ impl Minimap {
                 self.put(
                     (x + angle.cos() * 5.0) as i32,
                     (y + angle.sin() * 5.0) as i32,
-                    WAY,
+                    palette.way,
                 );
             }
         }
@@ -346,7 +420,7 @@ impl Minimap {
                     self.put(
                         x as i32 + dx,
                         y as i32 + dy,
-                        if edge { PLAYER } else { [214, 40, 34, 255] },
+                        if edge { PLAYER } else { palette.mark },
                     );
                 }
             }
@@ -375,7 +449,7 @@ impl Minimap {
             (c + north.0 * (rim - 9.0), c + north.1 * (rim - 9.0)),
             (c + north.0 * rim, c + north.1 * rim),
             3.5,
-            [240, 70, 60, 255],
+            palette.north,
         );
 
         for sign in signs {
@@ -511,11 +585,139 @@ impl Hud {
             let revision = self.map.revision.wrapping_add(1);
             self.map = Minimap {
                 revision,
+                palette: self.map.palette,
                 ..Minimap::new(side, MAP_RANGE_M)
             };
             // To be drawn at once.
             self.frames = 0;
         }
+    }
+
+    /// Draws the small map in colours that nobody confuses, or in the usual ones.
+    pub fn set_easy_colors(&mut self, easy: bool) {
+        let palette = if easy { Palette::EASY } else { Palette::USUAL };
+        if self.map.palette != palette {
+            self.map.palette = palette;
+            // To be drawn at once.
+            self.frames = 0;
+        }
+    }
+
+    /// Turns what is on the screen round, left to right, as it is laid out for whoever
+    /// reads from the right or has a touch screen's buttons at the left. `enlarged` is as
+    /// in [`ow_port_ui::UiFrame::enlarged`].
+    pub fn mirror(widgets: &mut [PlacedWidget], enlarged: f32) {
+        for placed in widgets {
+            let from_middle = matches!(
+                placed.anchor,
+                Anchor::TopCenter | Anchor::Center | Anchor::BottomCenter
+            );
+            placed.anchor = match placed.anchor {
+                Anchor::TopLeft => Anchor::TopRight,
+                Anchor::TopRight => Anchor::TopLeft,
+                Anchor::BottomLeft => Anchor::BottomRight,
+                Anchor::BottomRight => Anchor::BottomLeft,
+                middle => middle,
+            };
+            // From the sides it is the near edge that is told, and from the middle the left.
+            let wide_px = match &placed.widget {
+                _ if !from_middle => 0.0,
+                Widget::Text { text, size_px, .. } => text_width_px(text, *size_px),
+                Widget::Progress { .. } => BAR_WIDE_PX * (1.0 + enlarged),
+                Widget::Image { width_px, .. } => *width_px as f32,
+                Widget::Button { .. } => 0.0,
+            };
+            placed.offset_px[0] = -placed.offset_px[0] - wide_px;
+        }
+    }
+
+    /// Breaks the lines of the task, at the top left of a window `wide_px` logical pixels
+    /// wide, between their words where they would reach the money and the time of day. What
+    /// is under them moves down, but for an open list: that stays, and the task is cut to
+    /// what there is room for over it. `scale` is how much larger than usual it is drawn.
+    pub fn fit_task(
+        &self,
+        widgets: &mut Vec<PlacedWidget>,
+        wide_px: f32,
+        scale: f32,
+        list_open: bool,
+    ) {
+        let list_px = scale
+            * if self.crowded {
+                HIGH_PANEL_TOP_PX
+            } else {
+                PANEL_TOP_PX
+            };
+        let corner_px = widgets
+            .iter()
+            .filter(|placed| {
+                placed.anchor == Anchor::TopRight && placed.offset_px[1] < TOP_LINES_PX * scale
+            })
+            .filter_map(|placed| match &placed.widget {
+                Widget::Text { text, size_px, .. } => {
+                    Some(text_width_px(text, *size_px) - placed.offset_px[0])
+                }
+                _ => None,
+            })
+            .fold(0.0, f32::max);
+        let mut down_px = 0.0;
+        let mut fitted = Vec::with_capacity(widgets.len());
+        for mut placed in std::mem::take(widgets) {
+            let [x, y] = placed.offset_px;
+            if placed.anchor != Anchor::TopLeft || (list_open && y >= list_px) {
+                fitted.push(placed);
+                continue;
+            }
+            placed.offset_px[1] += down_px;
+            let task = match &placed.widget {
+                Widget::Text {
+                    text,
+                    size_px,
+                    color,
+                } if y < TASK_ENDS_PX * scale => Some((text.clone(), *size_px, *color)),
+                _ => None,
+            };
+            let Some((text, size_px, color)) = task else {
+                // The bar of a task that left no room for it.
+                if !(list_open && placed.offset_px[1] + size_of_bar_px(scale) > list_px) {
+                    fitted.push(placed);
+                }
+                continue;
+            };
+            let room_px = (wide_px - corner_px - BESIDE_MAP_PX - x).max(LEAST_ROOM_PX);
+            let line_px = size_px * LINE_SHARE;
+            let mut lines = if text_width_px(&text, size_px) <= room_px {
+                vec![text]
+            } else {
+                broken_to(&text, room_px, size_px)
+            };
+            let top_px = placed.offset_px[1];
+            if list_open {
+                let most = ((list_px - top_px) / line_px).max(1.0) as usize;
+                if lines.len() > most {
+                    lines.truncate(most);
+                    if let Some(last) = lines.last_mut() {
+                        *last = cut_to(last, room_px, size_px);
+                    }
+                }
+            }
+            down_px += line_px * lines.len().saturating_sub(1) as f32;
+            fitted.extend(
+                lines
+                    .into_iter()
+                    .enumerate()
+                    .map(|(below, text)| PlacedWidget {
+                        anchor: Anchor::TopLeft,
+                        offset_px: [x, top_px + line_px * below as f32],
+                        widget: Widget::Text {
+                            text,
+                            size_px,
+                            color,
+                        },
+                    }),
+            );
+        }
+        *widgets = fitted;
     }
 
     /// Lifts what is anchored to the bottom of a window clear of credits that reach
@@ -603,6 +805,7 @@ impl Hud {
     }
 
     /// Moves what the player is told, at the top of a window `wide_px` logical pixels wide,
+    /// left until it is clear of what is at the right, such as the time and the weather, and
     /// down until it lies over no text that begins at the left, such as a long task.
     pub fn clear_task(widgets: &mut [PlacedWidget], wide_px: f32) {
         let text_of = |placed: &PlacedWidget, anchor: Anchor| match &placed.widget {
@@ -620,10 +823,26 @@ impl Hud {
             })
             .collect();
         left.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        let right: Vec<[f32; 3]> = widgets
+            .iter()
+            .filter_map(|placed| {
+                let (width_px, line_px) = text_of(placed, Anchor::TopRight)?;
+                let [x, y] = placed.offset_px;
+                Some([wide_px + x - width_px, y, y + line_px])
+            })
+            .collect();
         for placed in widgets {
-            let Some((_, line_px)) = text_of(placed, Anchor::TopCenter) else {
+            let Some((width_px, line_px)) = text_of(placed, Anchor::TopCenter) else {
                 continue;
             };
+            let y = placed.offset_px[1];
+            let room_to_px = right
+                .iter()
+                .filter(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px)
+                .map(|[left_px, ..]| left_px - BESIDE_MAP_PX - width_px)
+                .fold(f32::INFINITY, f32::min)
+                .max(MARGIN_PX);
+            placed.offset_px[0] = placed.offset_px[0].min(room_to_px - wide_px * 0.5);
             let from_px = wide_px * 0.5 + placed.offset_px[0];
             for [right_px, top_px, bottom_px] in &left {
                 let y = &mut placed.offset_px[1];
@@ -712,7 +931,7 @@ impl Hud {
     /// Something the player is told, at the top from the middle on, a line down so that
     /// it clears the money. What is too long for that starts further left.
     pub fn told(words: String) -> PlacedWidget {
-        let width = words.chars().count() as f32 * TEXT_PX * GLYPH_WIDTH_SHARE;
+        let width = text_width_px(&words, TEXT_PX);
         PlacedWidget {
             anchor: Anchor::TopCenter,
             offset_px: [(TOLD_ROOM_PX - width).min(0.0), MARGIN_PX + TEXT_PX + 12.0],
@@ -864,7 +1083,7 @@ impl Hud {
         let lines = prompt_lines(&status.prompt);
         let size = TEXT_PX + 4.0;
         for (above, line) in lines.iter().rev().enumerate() {
-            let width = line.chars().count() as f32 * size * GLYPH_WIDTH_SHARE;
+            let width = text_width_px(line, size);
             widgets.push(text(
                 Anchor::BottomCenter,
                 [-width * 0.5, -110.0 - above as f32 * (size + 6.0)],
@@ -904,7 +1123,7 @@ impl Hud {
             _ => "",
         };
         if !warmth.is_empty() {
-            let width = warmth.chars().count() as f32 * TEXT_PX * GLYPH_WIDTH_SHARE;
+            let width = text_width_px(warmth, TEXT_PX);
             widgets.push(text(
                 Anchor::BottomCenter,
                 [-width * 0.5, -106.0],
@@ -918,7 +1137,7 @@ impl Hud {
         let sore = sore_words(&status.injuries);
         if !sore.is_empty() {
             let size = TEXT_PX;
-            let width = sore.chars().count() as f32 * size * GLYPH_WIDTH_SHARE;
+            let width = text_width_px(&sore, size);
             widgets.push(text(
                 Anchor::BottomCenter,
                 [-width * 0.5, -86.0],
@@ -1170,7 +1389,7 @@ mod tests {
         for (a, b) in ends {
             for width in [1.0_f32, 2.2, 7.5] {
                 let mut map = Minimap::new(64, 200.0);
-                map.line(a, b, width, ROAD);
+                map.line(a, b, width, Palette::USUAL.road);
                 let mut plain = Minimap::new(64, 200.0);
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                 for y in 0..64 {
@@ -1180,7 +1399,7 @@ mod tests {
                             ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
                         let (ex, ey) = (px - dx * along, py - dy * along);
                         if ex * ex + ey * ey <= width * width * 0.25 {
-                            plain.put(x, y, ROAD);
+                            plain.put(x, y, Palette::USUAL.road);
                         }
                     }
                 }
@@ -1209,7 +1428,7 @@ mod tests {
         assert_eq!(map.pixel(80 + 36, 80), MARKED);
         // What is off to its corner is a part of a disc and not of a mark.
         assert_eq!(map.pixel(80 + 3, 9 + 3), FRIEND);
-        assert_eq!(map.pixel(80 + 36 + 3, 80 + 3), LAND);
+        assert_eq!(map.pixel(80 + 36 + 3, 80 + 3), Palette::USUAL.land);
     }
 
     #[test]
@@ -1230,9 +1449,9 @@ mod tests {
             south_is_sea,
         );
         // Facing north: the road runs up from the middle, the sea is below.
-        assert_eq!(map.pixel(80, 30), MAIN_ROAD);
-        assert_eq!(map.pixel(40, 30), LAND);
-        assert_eq!(map.pixel(60, 130), WATER);
+        assert_eq!(map.pixel(80, 30), Palette::USUAL.main_road);
+        assert_eq!(map.pixel(40, 30), Palette::USUAL.land);
+        assert_eq!(map.pixel(60, 130), Palette::USUAL.water);
         assert_eq!(map.pixel(80 + 37, 80), [214, 40, 34, 255]);
         // Outside the round face nothing is drawn.
         assert_eq!(map.pixel(2, 2), [0; 4]);
@@ -1252,8 +1471,12 @@ mod tests {
             &[center, east],
             south_is_sea,
         );
-        assert_eq!(map.pixel(100, 80), WAY);
-        assert_eq!(map.pixel(125, 80), WAY, "the ring at the end");
+        assert_eq!(map.pixel(100, 80), Palette::USUAL.way);
+        assert_eq!(
+            map.pixel(125, 80),
+            Palette::USUAL.way,
+            "the ring at the end"
+        );
 
         // Facing east: the road now runs off to the left, the sea is right.
         map.draw(
@@ -1264,8 +1487,8 @@ mod tests {
             &[],
             south_is_sea,
         );
-        assert_eq!(map.pixel(30, 80), MAIN_ROAD);
-        assert_eq!(map.pixel(130, 60), WATER);
+        assert_eq!(map.pixel(30, 80), Palette::USUAL.main_road);
+        assert_eq!(map.pixel(130, 60), Palette::USUAL.water);
         assert_eq!(map.pixel(80, 80 - 37), [214, 40, 34, 255]);
         let Widget::Image {
             revision,
@@ -1464,6 +1687,177 @@ mod tests {
     }
 
     #[test]
+    fn a_long_task_leaves_the_clock_alone_and_an_open_list_where_it_is() {
+        let mut hud = Hud::new();
+        hud.set_crowded(true);
+        let list: Vec<String> = ["Shop", "Hats", "1 Red hat"].map(str::to_owned).into();
+        for panel in [Vec::new(), list] {
+            let status = PlayerStatus {
+                activity: PlayerActivity::OnFoot,
+                scenario_title: "Pier triathlon".to_owned(),
+                scenario_text: "Swim round the end of the pier and come back to the beach by \
+                    the steps. (240 m south-west)  0:52 of 6:30"
+                    .to_owned(),
+                scenario_step: (2, 5),
+                panel: panel.clone(),
+                ..PlayerStatus::default()
+            };
+            let list_open = !panel.is_empty();
+            let mut widgets = hud.widgets(&status, None, "");
+            widgets.push(Hud::sky_line(&status, 0.0));
+            let before = widgets.clone();
+            hud.fit_task(&mut widgets, 640.0, 1.0, list_open);
+            let clock_from_px = 640.0 - MARGIN_PX - text_width_px("00:00  clear, 20 C", 16.0);
+            let mut bottom_px = 0.0_f32;
+            for placed in &widgets {
+                if let (Anchor::TopLeft, Widget::Text { text, size_px, .. }) =
+                    (placed.anchor, &placed.widget)
+                    && placed.offset_px[1] < HIGH_PANEL_TOP_PX
+                {
+                    let right_px = placed.offset_px[0] + text_width_px(text, *size_px);
+                    assert!(right_px < clock_from_px, "{text}");
+                    bottom_px = bottom_px.max(placed.offset_px[1] + size_px);
+                }
+            }
+            if list_open {
+                assert!(bottom_px <= HIGH_PANEL_TOP_PX, "{bottom_px}");
+                let hat = |widgets: &[PlacedWidget]| {
+                    let is_it = |placed: &&PlacedWidget| matches!(&placed.widget, Widget::Text { text, .. } if text == "1 Red hat");
+                    widgets.iter().find(is_it).cloned()
+                };
+                assert!(hat(&widgets).is_some());
+                assert_eq!(hat(&widgets), hat(&before));
+            } else {
+                // The map went down by as much as the task grew.
+                let map = |placed: &&PlacedWidget| matches!(placed.widget, Widget::Image { .. });
+                let map_px = widgets.iter().find(map).unwrap().offset_px[1];
+                assert!(map_px > HIGH_MAP_TOP_PX && map_px > bottom_px);
+            }
+        }
+    }
+
+    #[test]
+    fn turned_round_twice_everything_is_where_it_was() {
+        let hud = Hud::new();
+        let status = PlayerStatus {
+            activity: PlayerActivity::OnFoot,
+            prompt: "Press E to drive".to_owned(),
+            ..PlayerStatus::default()
+        };
+        let mut widgets = hud.widgets(&status, None, "Pier: 400 m");
+        let usual = widgets.clone();
+        Hud::mirror(&mut widgets, 0.0);
+        let at = |widgets: &[PlacedWidget], anchor: Anchor| {
+            widgets
+                .iter()
+                .filter(|placed| placed.anchor == anchor)
+                .count()
+        };
+        assert_eq!(at(&usual, Anchor::TopRight), at(&widgets, Anchor::TopLeft));
+        assert_eq!(
+            at(&usual, Anchor::BottomRight),
+            at(&widgets, Anchor::BottomLeft)
+        );
+        // The bars stay beside each other and change places.
+        let bars: Vec<f32> = widgets
+            .iter()
+            .filter(|placed| matches!(placed.widget, Widget::Progress { .. }))
+            .map(|placed| placed.offset_px[0])
+            .collect();
+        assert_eq!(bars, [20.0, -160.0]);
+        Hud::mirror(&mut widgets, 0.0);
+        for (placed, was) in widgets.iter().zip(&usual) {
+            assert_eq!(placed.anchor, was.anchor);
+            assert!((placed.offset_px[0] - was.offset_px[0]).abs() < 1e-3);
+        }
+    }
+
+    /// How a colour looks to someone who lacks one of the three kinds of cone, from linear
+    /// red, green and blue: G. M. Machado, M. M. Oliveira, L. A. F. Fernandes, "A
+    /// Physiologically-based Model for Simulation of Color Vision Deficiency", 2009.
+    const SEEN_WITHOUT: [[[f32; 3]; 3]; 4] = [
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [
+            [0.152_286, 1.052_583, -0.204_868],
+            [0.114_503, 0.786_281, 0.099_216],
+            [-0.003_882, -0.048_116, 1.051_998],
+        ],
+        [
+            [0.367_322, 0.860_646, -0.227_968],
+            [0.280_085, 0.672_501, 0.047_413],
+            [-0.011_820, 0.042_940, 0.968_881],
+        ],
+        [
+            [1.255_528, -0.076_749, -0.178_779],
+            [-0.078_411, 0.930_809, 0.147_602],
+            [0.004_733, 0.691_367, 0.303_900],
+        ],
+    ];
+
+    /// The closest that two of these colours look to each other, whoever looks: a distance
+    /// in the CIELAB space, where 2 can just be seen side by side.
+    fn closest(colors: &[[u8; 4]]) -> f32 {
+        let linear = |byte: u8| {
+            let share = f32::from(byte) / 255.0;
+            if share <= 0.040_45 {
+                share / 12.92
+            } else {
+                ((share + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let lab = |[r, g, b]: [f32; 3]| {
+            let f = |t: f32| {
+                if t > 0.008_856 {
+                    t.cbrt()
+                } else {
+                    7.787 * t + 16.0 / 116.0
+                }
+            };
+            let x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.950_47);
+            let y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+            let z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.088_83);
+            [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+        };
+        let mut least = f32::MAX;
+        for rows in SEEN_WITHOUT {
+            let seen: Vec<[f32; 3]> = colors
+                .iter()
+                .map(|[r, g, b, _]| {
+                    let color = [linear(*r), linear(*g), linear(*b)];
+                    lab(rows.map(|row| {
+                        let sum: f32 = row.iter().zip(color).map(|(a, b)| a * b).sum();
+                        sum.clamp(0.0, 1.0)
+                    }))
+                })
+                .collect();
+            for (at, a) in seen.iter().enumerate() {
+                for b in seen.iter().skip(at + 1) {
+                    let far: f32 = a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum();
+                    least = least.min(far.sqrt());
+                }
+            }
+        }
+        least
+    }
+
+    #[test]
+    fn the_easy_colours_of_the_map_are_told_apart_by_everyone() {
+        let all = |palette: Palette| {
+            [
+                palette.land,
+                palette.water,
+                palette.road,
+                palette.main_road,
+                palette.path,
+                palette.way,
+                palette.mark,
+            ]
+        };
+        assert!(closest(&all(Palette::EASY)) > 24.0);
+        assert!(closest(&all(Palette::USUAL)) < 16.0);
+    }
+
+    #[test]
     fn what_is_told_goes_under_a_task_that_reaches_as_far() {
         let told_at_px = |task: &str| {
             let status = PlayerStatus {
@@ -1483,5 +1877,30 @@ mod tests {
         assert_eq!(usual, Hud::told(String::new()).offset_px[1]);
         let under = told_at_px("On to the turn. (76 m north-west)  0:12 of 2:40, and on");
         assert!((20.0..60.0).contains(&(under - usual)), "{under}");
+    }
+
+    #[test]
+    fn what_is_told_ends_before_the_time_and_the_weather() {
+        let status = PlayerStatus::default();
+        let told_ends_px = |wide_px: f32| {
+            let mut widgets = vec![
+                Hud::sky_line(&status, 0.0),
+                Hud::told("Game saved by itself".to_owned()),
+            ];
+            let Widget::Text { text, size_px, .. } = &mut widgets[0].widget else {
+                panic!("the time is text");
+            };
+            *text = "12:36  partly cloudy, 22 C".to_owned();
+            let weather_px = wide_px - MARGIN_PX - text_width_px(text, *size_px);
+            Hud::clear_task(&mut widgets, wide_px);
+            let from_px = wide_px * 0.5 + widgets[1].offset_px[0];
+            let told_px = text_width_px("Game saved by itself", TEXT_PX);
+            (from_px, from_px + told_px, weather_px)
+        };
+        for wide_px in [640.0, 740.0, 1280.0] {
+            let (from_px, to_px, weather_px) = told_ends_px(wide_px);
+            assert!(from_px >= MARGIN_PX && to_px < weather_px, "{wide_px}");
+        }
+        assert_eq!(told_ends_px(1280.0).0, 640.0);
     }
 }

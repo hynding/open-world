@@ -78,7 +78,10 @@ mod yard_sale_mesh;
 
 pub use airliners::{AirRoute, AirSort};
 pub use challenges::{ChallengeAsks, SharedChallenges};
-pub use client::{Client, ClientContext, ClientModule, INVITATION_GAP, SessionNews};
+pub use client::{
+    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP,
+    SessionNews,
+};
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;
 pub use fairground::PlacedWheel;
@@ -99,7 +102,9 @@ pub use saves::{
 };
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
-pub use settings::{ACTIONS, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings};
-pub use simulation::Simulation;
+pub use settings::{
+    ACTIONS, ButtonMap, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings,
+};
+pub use simulation::{Simulation, WorldMaker};
 pub use voice_relay::VoiceRules;
 pub use voyages::{SeaRoute, SeaSort};
