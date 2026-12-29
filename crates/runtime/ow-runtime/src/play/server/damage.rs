@@ -804,6 +804,22 @@ impl Damage {
         (down, self.poles_down > poles_down)
     }
 
+    /// Has a building of a tile, with its windows, be as it was built.
+    pub(super) fn rebuild(&mut self, tile: TileId, building: u32) {
+        let of_it = |key: &ObjectKey| match key.as_window() {
+            Some((of, _)) => of == building,
+            None => key.kind == ObjectKind::Building && key.index == building,
+        };
+        let damage = self.book.tile(tile);
+        let keys = damage.map(|damage| damage.iter().map(|(key, _)| key).filter(of_it));
+        let keys: Vec<ObjectKey> = keys.map_or_else(Vec::new, Iterator::collect);
+        for key in keys {
+            let is_pane = key.kind == ObjectKind::Window;
+            self.panes_broken -= usize::from(is_pane).min(self.panes_broken);
+            self.book.set(tile, key, Condition::AS_BUILT);
+        }
+    }
+
     /// How many loose pieces are lying about or still falling.
     pub(super) fn piece_count(&self) -> usize {
         self.pieces.len()

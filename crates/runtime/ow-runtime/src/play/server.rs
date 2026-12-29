@@ -33,6 +33,7 @@ mod brigade;
 mod bucket;
 mod cabs;
 mod challenges;
+mod collapse;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -109,10 +110,11 @@ mod wildlife;
 mod window_cleaners;
 
 pub use bench::BenchWatch;
-pub use blast::BlastWatch;
+pub use blast::{BlastWatch, GoOff};
 pub use brigade::BrigadeWatch;
 pub use bucket::BucketWatch;
 pub use charging::ChargingWatch;
+pub use collapse::CollapseWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
@@ -1018,6 +1020,7 @@ pub struct PlayServer {
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
     blasts: blast::Blasts,
+    collapses: collapse::Collapses,
     holes: dig::Holes,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
@@ -1217,6 +1220,7 @@ impl PlayServer {
         let mut bucket_rules = ow_flight::BucketRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
+        let mut structure_rules = ow_destruction::StructureRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
         let mut main_rules = ow_destruction::MainRules::default();
@@ -1311,6 +1315,7 @@ impl PlayServer {
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
+            .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
@@ -1408,6 +1413,7 @@ impl PlayServer {
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
             blasts: blast::Blasts::new(blast_rules),
+            collapses: collapse::Collapses::new(structure_rules),
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
@@ -1540,6 +1546,7 @@ impl PlayServer {
             self.buckets.rules.rule_set(),
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
+            self.collapses.rules().rule_set(),
             self.holes.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
@@ -3891,7 +3898,10 @@ impl ServerModule for PlayServer {
             self.step_pets(dt, context);
             self.step_fishing(dt, context);
         });
-        context.timed("play.damage", |context| self.step_damage(dt, context));
+        context.timed("play.damage", |context| {
+            self.step_damage(dt, context);
+            self.step_collapses(context);
+        });
         for player in self.players.values_mut() {
             if let Some(Air::Jetpack(pack)) = &player.air {
                 player.tank_kg = pack.fuel_kg.max(0.0);
