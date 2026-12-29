@@ -5,9 +5,9 @@
 //! against it by the same measure: whether they are inside the vehicle's
 //! outline, or will be before the next tick.
 
-use super::PlayServer;
 use super::craft::Craft;
 use super::ragdoll::{Fall, Falling, Ragdoll};
+use super::{Around, PlayServer};
 use crate::ServerContext;
 use ow_agents::ConflictRules;
 use ow_bodies::Region;
@@ -50,6 +50,15 @@ const DINGHY_SIZE_M: (f32, f32) = (1.6, 4.2);
 /// The same for a jet ski.
 const JET_SKI_SIZE_M: (f32, f32) = (1.2, 3.3);
 const PADDLEBOARD_SIZE_M: (f32, f32) = (0.8, 3.4);
+
+/// How far a car in traffic has come into somebody before it pushes them aside, in metres.
+const NUDGES_FROM_M: f32 = 0.02;
+/// The highest over its middle that the feet of whoever it pushes are, in metres: whoever is
+/// higher stands on it.
+const NUDGES_UP_TO_M: f32 = 0.5;
+/// How fast it does, in metres per second: faster than cars come up to people whom they do
+/// not knock down.
+const NUDGES_M_S: f64 = 4.0;
 
 /// A moving vehicle as whoever is in its way meets it.
 pub(super) struct Oncoming {
@@ -101,6 +110,24 @@ impl Oncoming {
                 .any(|offset| offset.x.abs() < self.half_m.0 && offset.z.abs() < self.half_m.1)
     }
 
+    /// Which way out of its way is nearest for whoever has their feet at a place, and how
+    /// far that is in metres. `None` for whoever is not in it.
+    fn way_out(&self, feet: DVec3) -> Option<(Vec3, f32)> {
+        let offset = self.rotation.inverse() * (feet - self.middle).as_vec3();
+        let aside_m = self.half_m.0 - offset.x.abs();
+        let along_m = self.half_m.1 - offset.z.abs();
+        if !(-FEET_WITHIN_M..NUDGES_UP_TO_M).contains(&offset.y) || aside_m <= 0.0 || along_m <= 0.0
+        {
+            return None;
+        }
+        let (way, left_m) = if aside_m < along_m {
+            (Vec3::new(offset.x.signum(), 0.0, 0.0), aside_m)
+        } else {
+            (Vec3::new(0.0, 0.0, offset.z.signum()), along_m)
+        };
+        Some((self.rotation * way, left_m))
+    }
+
     /// How someone at a place, who faces a compass direction in radians,
     /// is sent flying by it.
     pub(super) fn throws(&self, at: Geodetic, facing_rad: f64, rules: &ConflictRules) -> Fall {
@@ -114,7 +141,37 @@ impl Oncoming {
     }
 }
 
+impl Around<'_> {
+    /// Moves whoever has their feet at `feet` in the frame for `dt` seconds out of the way of
+    /// a car in traffic or a tram that has come up against them, unless something else is there.
+    pub(super) fn nudge(&self, feet: &mut DVec3, traffic: &[Oncoming], dt: f64) {
+        let at = self.frame.to_world(*feet);
+        let near = traffic.iter().filter(|car| {
+            let reach_m = f64::from(car.half_m.0 + car.half_m.1);
+            car.middle.distance(at) < reach_m
+        });
+        for (way, left_m) in near.filter_map(|car| car.way_out(at)) {
+            let step_m = f64::from(left_m).min(NUDGES_M_S * dt);
+            let way = self.frame.direction_to_local(way.as_dvec3());
+            let motion = DVec3::new(way.x, 0.0, way.z) * step_m;
+            let is_free = self
+                .sweep_body(*feet, motion)
+                .is_none_or(|(_, body)| self.traffic.contains(&body));
+            if is_free {
+                *feet += motion;
+            }
+        }
+    }
+}
+
 impl PlayServer {
+    /// The cars in traffic and the trams as they come up against people without striking them.
+    pub(super) fn nudging(&self) -> Vec<Oncoming> {
+        let reach_m = self.character_rules.radius_m as f32 - NUDGES_FROM_M;
+        let trams = self.trams.oncoming(reach_m);
+        self.traffic.oncoming(reach_m).chain(trams).collect()
+    }
+
     /// Everything that moves fast enough to knock someone down.
     pub(super) fn oncoming(&self, physics: &dyn PhysicsPort) -> Vec<Oncoming> {
         let least_m_s = self.town.conflict.knock_least_m_s;
@@ -317,5 +374,30 @@ impl PlayServer {
         {
             let _ = physics.remove_body(body);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bus_pushes_whoever_it_has_come_over_out_the_nearest_way() {
+        let bus = Oncoming {
+            by: None,
+            name: "a bus",
+            in_traffic: true,
+            middle: DVec3::new(10.0, 0.6, 0.0),
+            rotation: Quat::IDENTITY,
+            velocity: Vec3::ZERO,
+            half_m: (1.5, 6.0),
+        };
+        let way = |x: f64, y: f64, z: f64| bus.way_out(DVec3::new(x, y, z));
+        let (aside, left_m) = way(11.2, 0.0, 1.0).unwrap();
+        assert!(aside.x > 0.99 && (left_m - 0.3).abs() < 1e-5);
+        let (ahead, left_m) = way(10.1, 0.0, -5.8).unwrap();
+        assert!(ahead.z < -0.99 && (left_m - 0.2).abs() < 1e-5);
+        // Beside it, and on its roof.
+        assert!(way(11.6, 0.0, 0.0).is_none() && way(10.0, 3.1, 0.0).is_none());
     }
 }

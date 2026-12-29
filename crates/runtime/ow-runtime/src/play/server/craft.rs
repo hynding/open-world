@@ -1837,6 +1837,7 @@ impl PlayServer {
             ladders: &[],
             escalators: (&[], 0.0),
             carried_m_s: DVec3::ZERO,
+            traffic: &[],
         };
         let hand = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0);
         let pitch = f64::from(input.pitch_rad);
@@ -1904,6 +1905,7 @@ impl PlayServer {
                 ladders: &[],
                 escalators: (&[], 0.0),
                 carried_m_s: DVec3::ZERO,
+                traffic: &[],
             };
             let input = unit.rider.and_then(|peer| inputs.of(peer)).copied();
             let dry = unit.is_dry(&self.garage.fuel);
@@ -2615,6 +2617,7 @@ impl PlayServer {
                 ladders: &[],
                 escalators: (&[], 0.0),
                 carried_m_s: DVec3::ZERO,
+                traffic: &[],
             };
             let here = DVec3::new(0.0, player.place.height_m, 0.0);
             let density = air_density_kg_m3(here.y);

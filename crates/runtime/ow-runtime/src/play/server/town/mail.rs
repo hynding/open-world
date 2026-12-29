@@ -30,9 +30,11 @@ const HAT_M: Vec3 = Vec3::new(0.34, 0.12, 0.4);
 /// The mail of a tile.
 pub(super) struct TileMail {
     /// Its stops, one road after another, without the roads that have few.
-    stops: Vec<MailStop>,
+    pub(super) stops: Vec<MailStop>,
     /// Whether a player has been near where the mail had come to at the last look.
     seen: bool,
+    /// Whether it is known where the mail trucks stop in it.
+    pub(super) has_trucks: bool,
 }
 
 /// Somebody on their way along a road with the mail.
@@ -140,7 +142,14 @@ impl Town {
             .find(|tile| !self.mail.contains_key(&tile.id) && self.settled.contains(&tile.id));
         if let Some(tile) = new {
             let stops = stops_of(tile);
-            self.mail.insert(tile.id, TileMail { stops, seen: false });
+            self.mail.insert(
+                tile.id,
+                TileMail {
+                    stops,
+                    seen: false,
+                    has_trucks: false,
+                },
+            );
         }
         let mut due: Vec<(u64, Vec<MailStop>, Geodetic)> = Vec::new();
         for (tile, mail) in &mut self.mail {
@@ -213,7 +222,7 @@ impl Town {
 }
 
 /// The number of whoever brings the mail along a road of a tile.
-fn carrier_of(tile: TileId, road: u32) -> u64 {
+pub(super) fn carrier_of(tile: TileId, road: u32) -> u64 {
     let place = (u64::from(tile.x) << 32) ^ u64::from(tile.y);
     SeededRng::new(place ^ CARRIER_SALT)
         .fork(u64::from(road))

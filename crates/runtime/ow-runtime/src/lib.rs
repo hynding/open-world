@@ -32,6 +32,7 @@ mod ice_cream_truck_mesh;
 mod jet_ski_mesh;
 mod landmarks;
 mod lobby;
+mod mail_truck_mesh;
 mod narrator;
 mod night_mesh;
 mod origin;
