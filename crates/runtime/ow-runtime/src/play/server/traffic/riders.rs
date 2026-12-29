@@ -10,6 +10,8 @@ use super::{
     CarShape, InTheWay, Lane, Track, Traffic, TrafficCar, car_paint, car_transform, stood_on,
 };
 use crate::ServerContext;
+use crate::garbage_truck_mesh::GARBAGE_TRUCK_M;
+use crate::ice_cream_truck_mesh::ICE_CREAM_TRUCK_M;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::{Fall, Falling, Ragdoll};
@@ -179,7 +181,10 @@ impl Ride {
     /// How far right of the middle of a lane it keeps, in metres.
     pub(super) fn keeps_m(self, lane: &Lane) -> f64 {
         if self == Self::GarbageTruck {
-            super::collection::keeps_m(lane)
+            super::collection::keeps_m(lane, GARBAGE_TRUCK_M.x)
+        } else if self == Self::IceCreamTruck {
+            // By the kerb, where whoever buys need not stand in the road.
+            super::collection::keeps_m(lane, ICE_CREAM_TRUCK_M.x)
         } else if self == Self::Bicycle && lane.index + 1 == lane.of {
             (lane.half_wide_m - FROM_EDGE_M).max(0.0)
         } else {

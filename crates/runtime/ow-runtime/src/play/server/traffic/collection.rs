@@ -51,10 +51,11 @@ pub(super) fn shape(ground_drop: f32) -> CarShape {
     }
 }
 
-/// How far right of the middle of a lane a garbage truck keeps, in metres.
-pub(super) fn keeps_m(lane: &Lane) -> f64 {
+/// How far right of the middle of a lane a truck `wide_m` metres wide keeps that stops at the
+/// kerb along it, in metres.
+pub(super) fn keeps_m(lane: &Lane, wide_m: f32) -> f64 {
     if lane.class == RoadClass::Street && lane.index + 1 == lane.of {
-        let half_m = f64::from(GARBAGE_TRUCK_M.x) * 0.5;
+        let half_m = f64::from(wide_m) * 0.5;
         (lane.half_wide_m - half_m - KEEPS_OFF_EDGE_M).max(0.0)
     } else {
         0.0

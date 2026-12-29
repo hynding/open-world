@@ -20,6 +20,8 @@ truck stood there by itself.
 - A truck comes out only about two seconds after the last roads have arrived, and at the place
   nearest to a player from which it is on its way to them. Before, it was the first place found,
   often streets away, and another one when the map came in another order.
+- A truck keeps by the kerb, and goes on past somebody who stands beside it there: drivers
+  otherwise stop short of whoever is near their way, which left its window metres from them.
 - The numbers are in the `street` rules, all beginning with `ice_cream`.
 
 ## Consequences

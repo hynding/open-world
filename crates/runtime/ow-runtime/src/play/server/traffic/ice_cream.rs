@@ -47,6 +47,9 @@ const STILL_BELOW_M_S: f32 = 0.5;
 const COMES_UP_M: f64 = 13.0;
 /// How far off its side whoever buys stands, in metres.
 const BUYS_ASIDE_M: f64 = 0.7;
+/// How far off its side somebody who waits by the kerb is out of its way, in metres. It goes
+/// slowly, and up to them.
+const PAST_THEM_M: f64 = 0.25;
 /// Mixed into the number of a tile for its trucks.
 const TRUCK_SALT: u64 = 0x6963_6563;
 
@@ -140,6 +143,12 @@ fn window_m() -> f64 {
 }
 
 impl TrafficCar {
+    /// Whether it is an ice cream truck that goes on past somebody who stands `right_m` metres
+    /// to the right of its middle, rather than stop short of them.
+    pub(super) fn goes_past(&self, right_m: f64) -> bool {
+        self.ride == Ride::IceCreamTruck && right_m > self.half_m.0 + PAST_THEM_M
+    }
+
     /// Where whoever buys from an ice cream truck stands, if it sells now.
     fn sells_at(&self) -> Option<Geodetic> {
         let sells = self.ride == Ride::IceCreamTruck && self.at_stop() && self.wreck_s.is_none();

@@ -1910,6 +1910,10 @@ impl Traffic {
                         });
                     }
                 }
+                let is_someone = heading.is_none() && !*driven && *track == Track::None;
+                if is_someone && turn.is_none() && car.goes_past(from_car(*at).1) {
+                    continue;
+                }
                 // What someone is driving is given the room it always
                 // was: it moves as it likes.
                 let reach = if *driven {
