@@ -19,6 +19,9 @@ const SEEN_WITHIN_M: f64 = 1_200.0;
 /// How often each side has its turn, in times a second, and how often it
 /// flashes in that.
 const TURNS_HZ: f64 = 1.6;
+/// How long each side glows before the other does, for whoever sees no flashing lights, in
+/// seconds.
+const CALM_TURN_S: f64 = 2.0;
 const FLASHES: f64 = 3.0;
 /// The share of a flash in which it is lit.
 const LIT_SHARE: f64 = 0.6;
@@ -48,8 +51,12 @@ pub(super) struct BeaconLayer {
     materials: [Option<MaterialHandle>; 2],
 }
 
-/// Which half of a bar is lit at a time in seconds, if either is.
-fn lit_at(seconds: f64) -> Option<usize> {
+/// Which half of a bar is lit at a time in seconds, if either is. Calm, one half always
+/// is, and they change places slowly.
+fn lit_at(seconds: f64, calm: bool) -> Option<usize> {
+    if calm {
+        return Some(usize::from((seconds / CALM_TURN_S).rem_euclid(2.0) >= 1.0));
+    }
     let turns = seconds * TURNS_HZ;
     let half = (turns * 2.0).rem_euclid(2.0);
     let flash = (half.fract() * FLASHES).fract();
@@ -68,13 +75,14 @@ impl Beacon {
 }
 
 impl BeaconLayer {
-    /// Lights those of `snapshot` near `eye` as they are at `seconds`.
+    /// Lights those of `snapshot` near `eye` as they are at `seconds`, without flashing if
+    /// they are to be `calm`.
     pub(super) fn update(
         &mut self,
         ports: &mut ClientPorts,
         snapshot: &Snapshot,
         eye: DVec3,
-        seconds: f64,
+        (seconds, calm): (f64, bool),
     ) {
         let render = ports.render.as_mut();
         let mut seen = BTreeSet::new();
@@ -99,7 +107,7 @@ impl BeaconLayer {
             }
             seen.insert(entity.id);
             // No two of them flash together.
-            let now = lit_at(seconds + entity.id.0 as f64 * 0.37);
+            let now = lit_at(seconds + entity.id.0 as f64 * 0.37, calm);
             // A light that cannot be drawn is left out: the ambulance is there.
             let bar = match kind {
                 StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {
@@ -199,11 +207,18 @@ mod tests {
     #[test]
     fn each_half_of_the_bar_has_its_turn_and_it_goes_dark_with_the_siren() {
         let sides: Vec<_> = (0..200)
-            .map(|step| lit_at(f64::from(step) * 0.01))
+            .map(|step| lit_at(f64::from(step) * 0.01, false))
             .collect();
         for expected in [None, Some(0), Some(1)] {
             assert!(sides.contains(&expected), "{expected:?}");
         }
+        // Calm, it is never dark, and changes once in two seconds.
+        let calm: Vec<_> = (0..1000)
+            .map(|step| lit_at(f64::from(step) * 0.01, true))
+            .collect();
+        assert!(!calm.contains(&None));
+        let changes = calm.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert_eq!(changes, 4);
         let mut ports = ClientPorts::null();
         let mut layer = BeaconLayer::default();
         let ambulance = |kind: StandIn| Snapshot {
@@ -221,7 +236,7 @@ mod tests {
             }],
         };
         let mut drawn = |kind: StandIn, seconds: f64| {
-            layer.update(&mut ports, &ambulance(kind), DVec3::ZERO, seconds);
+            layer.update(&mut ports, &ambulance(kind), DVec3::ZERO, (seconds, false));
             let stats = ports.render.stats();
             (stats.instances, stats.lights)
         };

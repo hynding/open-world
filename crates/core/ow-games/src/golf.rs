@@ -172,8 +172,8 @@ impl Club {
         match self {
             Self::Driver => "driver",
             Self::Wood => "wood",
-            Self::FiveIron => "5 iron",
-            Self::EightIron => "8 iron",
+            Self::FiveIron => "five iron",
+            Self::EightIron => "eight iron",
             Self::Wedge => "wedge",
             Self::SandWedge => "sand wedge",
             Self::Putter => "putter",

@@ -348,7 +348,7 @@ impl PlayServer {
                 let marks: String = (0..POWER_MARKS)
                     .map(|mark| if mark < on { '#' } else { '-' })
                     .collect();
-                format!("Q strikes  [{marks}]")
+                format!("[{marks}]. Press Q to hit the ball")
             }
             GolfPhase::Moves => "The ball is on its way".to_owned(),
             GolfPhase::Lies | GolfPhase::Over => {
@@ -358,13 +358,13 @@ impl PlayServer {
                 let away_m = to_ball.0.hypot(to_ball.1);
                 if away_m > self.golf.rules.reach_m {
                     format!(
-                        "Your ball: {}, {}. E gives up the hole",
+                        "Your ball: {}, {}. Press E to give up the hole",
                         metres(away_m),
                         aside(to_ball, heading)
                     )
                 } else {
                     format!(
-                        "Par {}, stroke {}. The flag: {}, {}. {}, {:.0}% power. Q swings",
+                        "Par {}, stroke {}. The flag: {}, {}. {}, {:.0}% power. Press Q to swing",
                         golf.par(),
                         golf.strokes() + 1,
                         metres(golf.left_m()),

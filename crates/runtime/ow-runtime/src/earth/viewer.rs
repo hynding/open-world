@@ -172,7 +172,7 @@ const NOTICE_FRAMES: u32 = 300;
 /// What somebody who has just stepped into the world is told.
 const STEPPED_IN: &str = "You are in the world. Z leads out again";
 /// The colour of the line drawn along the way to a place.
-const GUIDE_COLOR: [f32; 4] = [0.1, 0.75, 1.0, 1.0];
+const GUIDE_COLORS: [[f32; 4]; 2] = [[0.1, 0.75, 1.0, 1.0], [1.0, 0.68, 0.0, 1.0]];
 /// How far the line along the way is pulled toward the camera, as a
 /// fraction of its depth, so the road under it does not show through.
 const GUIDE_DEPTH_BIAS_FRACTION: f32 = 0.006;
@@ -504,7 +504,7 @@ struct Play {
     guide_age: u32,
     /// The line drawn along the way.
     guide_drawn: Option<(MeshHandle, InstanceHandle)>,
-    guide_material: Option<MaterialHandle>,
+    guide_materials: [Option<MaterialHandle>; 2],
     /// Something to say about the search when there is no way to show,
     /// and for how many more frames.
     notice: (String, u32),
@@ -547,7 +547,7 @@ impl Play {
             aim: Aim::default(),
             guide_age: 0,
             guide_drawn: None,
-            guide_material: None,
+            guide_materials: [None; 2],
             notice: (String::new(), 0),
             notices_seen: 0,
             talk: (0, 0.0),
@@ -572,17 +572,19 @@ impl Play {
         render: &mut dyn RenderPort,
         from_m: f64,
         ground_m: super::guide::GroundUnder<'_>,
+        easy_colors: bool,
     ) {
         self.erase_guide(render);
         let guide = self.guide.as_ref();
         let Some((origin, mesh)) = guide.and_then(|guide| guide.ribbon(from_m, ground_m)) else {
             return;
         };
-        let material = match self.guide_material {
+        let which = usize::from(easy_colors);
+        let material = match self.guide_materials[which] {
             Some(material) => material,
             None => {
                 let Ok(material) = render.create_material(MaterialDesc {
-                    base_color: GUIDE_COLOR,
+                    base_color: GUIDE_COLORS[which],
                     unlit: true,
                     double_sided: true,
                     depth_bias_fraction: GUIDE_DEPTH_BIAS_FRACTION,
@@ -590,7 +592,7 @@ impl Play {
                 }) else {
                     return;
                 };
-                self.guide_material = Some(material);
+                self.guide_materials[which] = Some(material);
                 material
             }
         };
@@ -1274,7 +1276,7 @@ impl EarthViewer {
         if context.session.chat_count != play.talk.0 {
             play.talk = (context.session.chat_count, TALK_SHOWN_S);
         } else {
-            play.talk.1 = (play.talk.1 - context.elapsed_seconds).max(0.0);
+            play.talk.1 = (play.talk.1 - context.real_seconds).max(0.0);
         }
         let Some(status) = context.status else {
             return false;
@@ -1585,7 +1587,12 @@ impl EarthViewer {
                 let under = |latitude_rad: f64, longitude_rad: f64, near_m: f64| {
                     terrain?.ground_under_m(latitude_rad, longitude_rad, near_m)
                 };
-                play.draw_guide(context.ports.render.as_mut(), place.height_m, &under);
+                play.draw_guide(
+                    context.ports.render.as_mut(),
+                    place.height_m,
+                    &under,
+                    context.settings.easy_colors,
+                );
             }
         }
         if play.controls.take_save() {
@@ -2185,7 +2192,7 @@ impl EarthViewer {
             _ => {}
         }
         if let Some(menu) = &mut self.menu {
-            menu.feel(context.input, context.elapsed_seconds, context.settings);
+            menu.feel(context.input, context.real_seconds, context.settings);
             for event in context.input {
                 let InputEvent::Key { key, pressed: true } = event else {
                     continue;
@@ -2222,6 +2229,9 @@ impl EarthViewer {
         }
         if let Some(menu) = &self.menu {
             context.show_list(&menu.lines(context.settings));
+            if menu.takes_any_button() {
+                context.take_buttons_as_they_are();
+            }
             if menu.takes_any_key() {
                 context.take_keys_as_they_are();
             }
@@ -2639,7 +2649,7 @@ impl ClientModule for EarthViewer {
         }
 
         let error_scale = if self.config.adaptive_detail {
-            self.governor.frame(context.elapsed_seconds)
+            self.governor.frame(context.real_seconds)
         } else {
             1.0
         };
@@ -2751,6 +2761,7 @@ impl ClientModule for EarthViewer {
         let span = context.ports.telemetry.begin_span("client.interface");
         if let Some(play) = &mut self.play {
             play.hud.fit(context.settings.text_scale(context.viewport));
+            play.hud.set_easy_colors(context.settings.easy_colors);
             play.hud.set_crowded(Hud::is_crowded(
                 !context.on_screen.is_empty(),
                 context.viewport,
@@ -2826,8 +2837,24 @@ impl ClientModule for EarthViewer {
             let logical = context.viewport.scale_factor.max(0.1);
             let room_px = [context.viewport.width_px, context.viewport.height_px];
             let [wide_px, high_px] = room_px.map(|side| side as f32 / logical);
+            if let Some(play) = &self.play {
+                let list_open = set_aside
+                    .as_ref()
+                    .or(context.status)
+                    .is_some_and(|status| !status.panel.is_empty());
+                play.hud.fit_task(&mut own, wide_px, text_scale, list_open);
+            }
             Hud::break_lines(&mut own, (wide_px, high_px));
             Hud::clear_task(&mut own, wide_px);
+            // On a touch screen it goes by the hand, for the buttons are in the way.
+            let turned_round = if context.on_screen.is_empty() {
+                context.settings.language.is_from_the_right()
+            } else {
+                context.settings.left_handed
+            };
+            if turned_round {
+                Hud::mirror(&mut own, text_scale - 1.0);
+            }
             widgets.append(&mut own);
             let mut interface = UiFrame {
                 widgets,
@@ -2944,7 +2971,8 @@ impl ClientModule for EarthViewer {
         if let Some(from) = self.config.fireworks_from {
             let is_on = context
                 .status
-                .is_some_and(|status| status.has_fireworks && self.under_sea_m.is_none());
+                .is_some_and(|status| status.has_fireworks && self.under_sea_m.is_none())
+                && !context.settings.calm_lights;
             let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
             self.sparks.update(context.ports, from, is_on, eye, seconds);
             context
@@ -2952,8 +2980,13 @@ impl ClientModule for EarthViewer {
                 .telemetry
                 .gauge("sky.fireworks", self.sparks.count() as f64);
         }
-        self.beacons
-            .update(context.ports, context.snapshot, eye, self.viewed_seconds);
+        let calm = context.settings.calm_lights;
+        self.beacons.update(
+            context.ports,
+            context.snapshot,
+            eye,
+            (self.viewed_seconds, calm),
+        );
         self.spouts
             .update(context.ports, context.snapshot, eye, elapsed);
         let mut fires = self
@@ -3000,7 +3033,7 @@ impl ClientModule for EarthViewer {
             context.ports,
             &fires,
             eye,
-            self.viewed_seconds,
+            (self.viewed_seconds, calm),
             weather,
             by_light_rad,
         );

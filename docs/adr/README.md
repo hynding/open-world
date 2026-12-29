@@ -282,6 +282,10 @@ core crate, and any exception to the engineering standards.
 | [0325](0325-golf.md) | Golf is played on the map's courses, from the tee to the flag |
 | [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
 | [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |
+| [0460](0460-gamepad-buttons-and-sticks.md) | A player chooses what each gamepad button and stick does, and a touch screen can be left-handed |
+| [0461](0461-a-world-of-ones-own-goes-slower.md) | A world of a player's own can go at half to all of the usual speed; what times a person uses real seconds |
+| [0462](0462-easy-colours-and-calm-lights.md) | Colours that nobody confuses, and lights that do not flash |
+| [0463](0463-languages-read-from-the-right.md) | In a language read from the right the screen is a mirror of the usual; Arabic is the first |
 | [0420](0420-houses-have-an-upstairs.md) | Open houses have a room on every storey, stairs, real windows and enough lamps |
 | [0421](0421-windows-of-houses-and-offices-break.md) | Shots and blasts break the windows of houses and offices |
 | [0422](0422-houses-on-steep-ground-open.md) | Houses on steep ground open, with more steps and less deep rooms |

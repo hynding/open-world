@@ -99,7 +99,9 @@ pub use saves::{
 };
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
-pub use settings::{ACTIONS, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings};
+pub use settings::{
+    ACTIONS, ButtonMap, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings,
+};
 pub use simulation::{Simulation, WorldMaker};
 pub use voice_relay::VoiceRules;
 pub use voyages::{SeaRoute, SeaSort};
