@@ -289,12 +289,12 @@ const MOTORCYCLE: [PartKind; 6] = [
 ];
 
 const BOAT: [PartKind; 7] = [
-    // It tips up on its bracket when the hull stops.
+    // It tips up on its bracket when the hull stops, so what lies ahead seldom takes it off.
     part(
         "outboard motor",
         90.0,
         (0.2, 0.5),
-        [0.8, 1.0, 0.5, 0.5, 0.8],
+        [0.3, 1.0, 0.5, 0.5, 0.8],
         2_400.0,
     ),
     part(
