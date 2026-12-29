@@ -31,6 +31,7 @@ mod blast;
 mod breach;
 mod brigade;
 mod bucket;
+mod cabs;
 mod challenges;
 mod course;
 pub(crate) mod craft;
@@ -1018,6 +1019,8 @@ pub struct PlayServer {
     equipment: equipment::Equipment,
     garage: garage::Garage,
     cab_rules: ow_economy::CabRules,
+    /// How many cabs have come along the roads.
+    cabs_sent: u64,
     signal_rules: ow_assembly::SignalRules,
     /// The masts the phones talk to.
     masts: ow_assembly::Masts,
@@ -1408,6 +1411,7 @@ impl PlayServer {
             equipment: equipment::Equipment::new(shot_rules),
             garage,
             cab_rules,
+            cabs_sent: 0,
             signal_rules,
             masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
@@ -2865,7 +2869,7 @@ impl PlayServer {
         if let Some(prompt) = self.race_prompt(player, seconds) {
             return prompt;
         }
-        if let Some(prompt) = self.bus_prompt(player) {
+        if let Some(prompt) = self.bus_prompt(player, peer) {
             return prompt;
         }
         if let Some(prompt) = self.craft_prompt(player) {
@@ -3715,6 +3719,7 @@ impl ServerModule for PlayServer {
                     && !self.hit_ball(peer)
                     && !self.play_ball(peer)
                     && !self.swing_club(peer)
+                    && !self.skip_ride(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
                 {
                     self.push_pressed(peer, input.seen_tick, context);
@@ -3806,6 +3811,7 @@ impl ServerModule for PlayServer {
             self.step_snakes(dt, context);
             self.step_rescues(dt, context);
             self.step_phones(dt, context);
+            self.step_cabs(dt, context);
             self.step_fetches(dt, context);
             self.step_breakdowns(dt, context);
             self.step_traffic(dt, context);

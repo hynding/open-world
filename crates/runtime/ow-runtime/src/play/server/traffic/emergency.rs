@@ -53,7 +53,7 @@ pub(super) const PULLS_OVER_M_S: f64 = 3.0;
 const PAST_BY_M: f64 = 6.0;
 
 /// A lane: its tile and its number there.
-type LaneKey = (TileId, usize);
+pub(super) type LaneKey = (TileId, usize);
 
 /// Who is sent out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +61,8 @@ pub(in crate::play::server) enum Service {
     Ambulance,
     Police,
     Fire,
+    /// A cab: it drives as everybody else does, without a siren.
+    Cab,
 }
 
 impl Service {
@@ -69,6 +71,7 @@ impl Service {
             Self::Ambulance => Ride::Ambulance,
             Self::Police => Ride::PoliceCar,
             Self::Fire => Ride::FireEngine,
+            Self::Cab => Ride::Cab,
         }
     }
 
@@ -76,7 +79,7 @@ impl Service {
     fn size_m(self, car: Vec3) -> Vec3 {
         match self {
             Self::Ambulance => AMBULANCE_SIZE_M,
-            Self::Police => car,
+            Self::Police | Self::Cab => car,
             Self::Fire => FIRE_ENGINE_SIZE_M,
         }
     }
@@ -126,7 +129,8 @@ pub(super) struct Siren {
 impl TrafficCar {
     /// Whether its siren is on.
     pub(super) fn hurries(&self) -> bool {
-        self.wreck_s.is_none()
+        self.ride != Ride::Cab
+            && self.wreck_s.is_none()
             && self
                 .errand
                 .as_ref()
@@ -161,6 +165,11 @@ impl TrafficCar {
         let is_here = tile == self.tile
             && (number == self.lane || goal.is_some_and(|goal| goal.is_beside(lane)));
         is_here.then(|| gone_m - lane.gone_m(self.driver.along_m) - self.half_m.1)
+    }
+
+    /// How far it is from the start of a lane to where it is wanted, in metres.
+    pub(super) fn errand_way_m(&self, lane: LaneKey) -> Option<f64> {
+        self.errand.as_ref()?.ways.get(&lane).copied()
     }
 
     /// The lane it is wanted on.
@@ -240,7 +249,7 @@ fn cell(at: DVec3) -> [i64; 3] {
 impl Traffic {
     /// How far it is from the start of each lane to a place `gone_m` metres
     /// along the lane `goal`, in metres, for lanes that lead there.
-    fn ways_to(&self, goal: LaneKey, gone_m: f64) -> BTreeMap<LaneKey, f64> {
+    pub(super) fn ways_to(&self, goal: LaneKey, gone_m: f64) -> BTreeMap<LaneKey, f64> {
         let all = || {
             self.lanes.iter().flat_map(|(tile, list)| {
                 let lanes = list.iter().enumerate();
@@ -336,19 +345,38 @@ impl Traffic {
     /// Sends the responder of a number on to somewhere else, if a road leads
     /// there from where it is. Returns whether it does.
     pub(in crate::play::server) fn redirect(&mut self, id: u64, to: Geodetic) -> bool {
+        self.redirect_near(id, to, BESIDE_ROAD_M)
+    }
+
+    /// The same for a place at most `beside_m` metres from the road.
+    pub(in crate::play::server) fn redirect_near(
+        &mut self,
+        id: u64,
+        to: Geodetic,
+        beside_m: f64,
+    ) -> bool {
         let Some(from) = self.cars.iter().find(|car| car.id == id).map(|car| {
             let here = (car.tile, car.lane);
             car.turn.as_ref().and(car.next).unwrap_or(here)
         }) else {
             return false;
         };
-        let Some((goal, gone_m, ways)) = self
-            .lane_beside((to.to_ecef(), BESIDE_ROAD_M), |_, ways| {
-                ways.contains_key(&from)
-            })
+        let Some((goal, gone_m, ways)) =
+            self.lane_beside((to.to_ecef(), beside_m), |_, ways| ways.contains_key(&from))
         else {
             return false;
         };
+        self.set_goal(id, (goal, gone_m), &ways);
+        true
+    }
+
+    /// Has the car of a number go to a place on a lane, so many metres along it, by `ways`.
+    pub(super) fn set_goal(
+        &mut self,
+        id: u64,
+        goal: (LaneKey, f64),
+        ways: &BTreeMap<LaneKey, f64>,
+    ) {
         for car in self.cars.iter_mut().filter(|car| car.id == id) {
             let stood_s = car.errand.as_ref().map_or(0.0, |errand| errand.stood_s);
             // What it chose at the next junction may not be the way any more.
@@ -357,12 +385,11 @@ impl Traffic {
             }
             car.errand = Some(Errand {
                 ways: ways.clone(),
-                goal: (goal, gone_m),
+                goal,
                 stage: Stage::Coming,
                 stood_s,
             });
         }
-        true
     }
 
     /// Whether an ambulance can come to somebody at a place.
@@ -467,7 +494,7 @@ impl Traffic {
     pub(in crate::play::server) fn at_errands(&self) -> impl Iterator<Item = (u64, Geodetic)> {
         self.cars
             .iter()
-            .filter(|car| car.is_at_errand() && car.wreck_s.is_none())
+            .filter(|car| car.ride != Ride::Cab && car.is_at_errand() && car.wreck_s.is_none())
             .map(|car| (car.id, car.place))
     }
 

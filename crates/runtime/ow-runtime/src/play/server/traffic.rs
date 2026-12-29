@@ -11,6 +11,7 @@
 
 mod breakdowns;
 mod buses;
+mod cabs;
 mod collection;
 mod emergency;
 mod ice_cream;
@@ -195,6 +196,12 @@ pub struct TrafficWatch {
     pub got_on_bus: u32,
     /// See [`TrafficWatch::got_on_bus`].
     pub got_off_bus: u32,
+    /// How many times a player has got into a cab, and out of one.
+    pub got_in_cab: u32,
+    /// See [`TrafficWatch::got_in_cab`].
+    pub got_out_of_cab: u32,
+    /// Where the door is of a cab that stands for somebody to get in or out.
+    pub cab_door: Option<Geodetic>,
     /// How many times a driver has moved over into the lane beside theirs
     /// to get past something slow.
     pub moved_over: u32,
@@ -311,6 +318,9 @@ const PERSON_REACH_M: f64 = 0.4;
 const SIDE_FROM_M: f64 = 0.2;
 /// How near its side something may be for a car not to move that way, in metres.
 const BESIDE_M: f64 = 0.2;
+/// For how long ahead at its speed a car does not move in line with what it would then run
+/// into, in seconds.
+const LOOKS_BEFORE_IT_MOVES_S: f64 = 2.0;
 /// How far apart the two points are that a car's slope is measured
 /// between, in metres.
 const SLOPE_SPAN_M: f64 = 3.0;
@@ -790,11 +800,20 @@ impl Beside {
     /// Takes note of something `along_m` metres ahead of the middle of a car
     /// and `aside_m` to its right. `half_m` is half the width and half the
     /// length of the car, `its_half_m` how far the thing reaches across the
-    /// car's way and along it, in metres.
-    fn note(&mut self, (along_m, aside_m): (f64, f64), half_m: (f64, f64), its_half_m: (f64, f64)) {
-        if along_m.abs() < half_m.1 + its_half_m.1
-            && aside_m.abs() < half_m.0 + its_half_m.0 + BESIDE_M
-        {
+    /// car's way and along it, in metres. What is up to `ahead_m` metres farther on counts
+    /// too, if the car goes just past it as it is.
+    fn note(
+        &mut self,
+        (along_m, aside_m): (f64, f64),
+        half_m: (f64, f64),
+        its_half_m: (f64, f64),
+        ahead_m: f64,
+    ) {
+        let touches_m = (half_m.0 + its_half_m.0, half_m.1 + its_half_m.1);
+        let is_beside = along_m.abs() < touches_m.1;
+        let goes_past =
+            along_m > 0.0 && along_m < touches_m.1 + ahead_m && aside_m.abs() >= touches_m.0;
+        if (is_beside || goes_past) && aside_m.abs() < touches_m.0 + BESIDE_M {
             self.left |= aside_m < 0.0;
             self.right |= aside_m >= 0.0;
         }
@@ -947,7 +966,7 @@ fn put_out(
         transform,
         Appearance::Figure {
             kind: match ride {
-                Ride::Car => StandIn::Car,
+                Ride::Car | Ride::Cab => StandIn::Car,
                 Ride::Bus => StandIn::Bus,
                 Ride::GarbageTruck => StandIn::GarbageTruck,
                 Ride::Sweeper => StandIn::Sweeper,
@@ -957,7 +976,7 @@ fn put_out(
                 Ride::PoliceCar => StandIn::PoliceCar,
                 Ride::FireEngine => StandIn::FireEngine,
             },
-            size: if ride == Ride::Car {
+            size: if matches!(ride, Ride::Car | Ride::Cab) {
                 drawn_size(shape.size, ride.paint(id))
             } else {
                 shape.size
@@ -1431,7 +1450,9 @@ impl Traffic {
                         Ride::Motorcycle => shapes.motorcycle,
                         Ride::Bicycle => shapes.bicycle,
                         // None waits at a place on a lane.
-                        Ride::Ambulance | Ride::PoliceCar | Ride::FireEngine => continue,
+                        Ride::Ambulance | Ride::PoliceCar | Ride::FireEngine | Ride::Cab => {
+                            continue;
+                        }
                     };
                     let room = room.max(f64::from(shape.size.z) * 1.5);
                     let is_wanted = match slot.ride {
@@ -1887,6 +1908,7 @@ impl Traffic {
             let mut others_seen: Vec<Seen> = Vec::new();
             let half_m = car.half_m;
             let mut beside_it = Beside::default();
+            let looks_m = car.driver.speed_m_s * LOOKS_BEFORE_IT_MOVES_S;
             let mut note = |at: DVec3| {
                 let (along, aside) = from_car(at);
                 if along > -half_length && along < ROUND_AHEAD_M {
@@ -1903,6 +1925,7 @@ impl Traffic {
                     from_car(placed.at),
                     half_m,
                     turned_by(placed.half_m, turned),
+                    looks_m,
                 );
                 // A car going the same way moves off at its own speed;
                 // one that faces this one, or is going nowhere, stands.
@@ -2021,7 +2044,7 @@ impl Traffic {
                     Some(heading) => turned_by(of_a_car_m, (heading - own_heading).sin_cos()),
                     None => (PERSON_REACH_M, PERSON_REACH_M),
                 };
-                beside_it.note(from_car(*at), half_m, its_half_m);
+                beside_it.note(from_car(*at), half_m, its_half_m, looks_m);
                 if is_someone && turn.is_none() && car.goes_past(from_car(*at).1) {
                     continue;
                 }
@@ -2061,6 +2084,8 @@ impl Traffic {
                 }
                 note(*at);
                 if !*moving {
+                    // Somebody who has just got in does not make a car any narrower.
+                    let reach = heading.map_or(reach, |_| kept_clear_of_m(reach, car.half_m.0));
                     to_round(*at, reach, of_a_car_m.1);
                 }
             }
@@ -3017,7 +3042,7 @@ mod tests {
         let person_m = (PERSON_REACH_M, PERSON_REACH_M);
         let beside = |along_m: f64, aside_m: f64| {
             let mut beside = Beside::default();
-            beside.note((along_m, aside_m), bus_m, person_m);
+            beside.note((along_m, aside_m), bus_m, person_m, 0.0);
             beside
         };
         assert_eq!(beside(-4.0, 1.8).lets_go_m(0.1), 0.0);
@@ -3027,6 +3052,13 @@ mod tests {
         for (along_m, aside_m) in [(7.0, 1.0), (-7.0, 1.0), (0.0, 2.5)] {
             assert_eq!(beside(along_m, aside_m), Beside::default());
         }
+        // Nor in line with somebody it is about to go past, but out from behind one it may.
+        let ahead = |aside_m: f64| {
+            let mut beside = Beside::default();
+            beside.note((9.0, aside_m), bus_m, person_m, 8.0);
+            beside.lets_go_m(0.1)
+        };
+        assert_eq!([ahead(1.8), ahead(1.6), ahead(2.5)], [0.0, 0.1, 0.1]);
         assert!(is_at_its_side((4.0, 1.6), bus_m) && !is_at_its_side((4.0, 1.2), bus_m));
         assert!(!is_at_its_side((6.3, 1.6), bus_m));
         // A car across the road reaches further.

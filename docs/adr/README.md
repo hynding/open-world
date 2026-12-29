@@ -281,6 +281,8 @@ core crate, and any exception to the engineering standards.
 | [0324](0324-room-beside-a-vehicle.md) | Drivers look beside them, and people are pushed out the way that is free |
 | [0325](0325-golf.md) | Golf is played on the map's courses, from the tee to the flag |
 | [0326](0326-birds-rest-on-posts-by-the-water.md) | Gulls rest on street lights near the sea, and cormorants, pelicans and herons on the piles of docks |
+| [0327](0327-cabs-come-and-drive.md) | A called cab comes along the roads and drives the player there |
+| [0328](0328-drivers-go-round-a-car-someone-has-got-into.md) | Drivers keep going round a car that somebody has just got into |
 | [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
 | [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |
 | [0460](0460-gamepad-buttons-and-sticks.md) | A player chooses what each gamepad button and stick does, and a touch screen can be left-handed |
