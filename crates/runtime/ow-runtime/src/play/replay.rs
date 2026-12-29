@@ -25,12 +25,14 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a recording.
 pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
 /// The version of the recording format this build writes and reads.
-pub const REPLAY_FORMAT_VERSION: u32 = 4;
+pub const REPLAY_FORMAT_VERSION: u32 = 5;
 /// The oldest version of the format this build still reads: one without
 /// marks or a maker.
 const OLDEST_FORMAT_VERSION: u32 = 2;
 /// The first version that says what players started with.
 const CARRIES_SINCE_VERSION: u32 = 4;
+/// The first version that says which challenges players began themselves.
+const BEGINS_SINCE_VERSION: u32 = 5;
 /// How often a digest of the world is taken, in ticks.
 pub const DIGEST_EVERY_TICKS: u64 = 60;
 /// A replay has kept to the course when a player was astray at no more than
@@ -93,6 +95,10 @@ impl Digest {
 /// The controls of the players present on one tick, by player.
 pub type TickInputs = Vec<(PeerId, Option<PlayerInput>)>;
 
+/// A challenge that a player began themselves: how many ticks had been run, who it was, and
+/// the challenge as a scenario file. No file says that they left the one they were in.
+pub type Begin = (u64, PeerId, Option<String>);
+
 /// What a recording was made with. Two sessions made with the same come to
 /// the same world bit for bit; where any part differs they need not.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -143,6 +149,8 @@ pub struct Recording {
     pub maker: Maker,
     /// The course the session took, in the order of its ticks.
     pub marks: Vec<Mark>,
+    /// The challenges that players began themselves, in the order of their ticks.
+    pub begins: Vec<Begin>,
 }
 
 impl Recording {
@@ -171,6 +179,7 @@ impl Recording {
                 physics: String::new(),
             },
             marks: Vec::new(),
+            begins: Vec::new(),
         }
     }
 
@@ -266,6 +275,13 @@ impl Recording {
             w.string(item);
             w.varint(u64::from(*count));
         }
+        w.varint(self.begins.len() as u64);
+        for (tick, peer, text) in &self.begins {
+            w.varint(*tick);
+            w.varint(peer.0);
+            w.bool(text.is_some());
+            w.string(text.as_deref().unwrap_or_default());
+        }
         w.into_bytes()
     }
 
@@ -341,6 +357,15 @@ impl Recording {
                 carries.push((item, count.min(u64::from(u32::MAX)) as u32));
             }
         }
+        let mut begins = Vec::new();
+        if version >= u64::from(BEGINS_SINCE_VERSION) {
+            for _ in 0..r.count(4)? {
+                let (tick, peer) = (r.varint()?, PeerId(r.varint()?));
+                let began = r.bool()?;
+                let text = r.string()?.to_owned();
+                begins.push((tick, peer, began.then_some(text)));
+            }
+        }
         Ok(Self {
             tick_rate_hz,
             start_deg,
@@ -358,6 +383,7 @@ impl Recording {
             digests,
             maker,
             marks,
+            begins,
         })
     }
 }
@@ -439,6 +465,10 @@ mod tests {
             build: "0.1.0 abc on x86_64".to_owned(),
             physics: "null".to_owned(),
         };
+        recording.begins = vec![
+            (1, PeerId(3), Some("scenario a\n".to_owned())),
+            (2, PeerId(3), None),
+        ];
         recording.marks = vec![Mark::default(), crate::play::course::sample_mark()];
         recording
     }
@@ -462,10 +492,11 @@ mod tests {
         old.maker = Maker::default();
         old.marks = Vec::new();
         old.carries = Vec::new();
+        old.begins = Vec::new();
         let mut bytes = old.encode();
         // Two empty strings and a count of none are what version 3 added,
-        // and one more count of none is what version 4 did.
-        bytes.truncate(bytes.len() - 4);
+        // and one more count of none is what versions 4 and 5 each did.
+        bytes.truncate(bytes.len() - 5);
         bytes[4] = 2;
         assert_eq!(Recording::decode(&bytes).unwrap(), old);
     }

@@ -291,3 +291,6 @@ core crate, and any exception to the engineering standards.
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
 | [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |
+| [0450](0450-challenges-laid-out-in-the-game.md) | A player lays a challenge out by going where it leads, and shares it once they have finished it |
+| [0451](0451-a-players-own-challenge-on-the-server.md) | A player begins a challenge alone on the server, which takes only timed courses and keeps a board of shared ones |
+| [0452](0452-files-to-and-from-players.md) | Files that players pass on go through a port of their own |

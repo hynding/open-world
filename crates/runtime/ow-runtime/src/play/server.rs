@@ -31,6 +31,7 @@ mod blast;
 mod breach;
 mod brigade;
 mod bucket;
+mod challenges;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -486,6 +487,13 @@ struct Player {
     /// Speed over the ground, in metres per second.
     speed_m_s: f32,
     runner: Runner,
+    /// The challenge they began themselves, if the runner's is one.
+    chosen: Option<challenges::Chosen>,
+    /// How far above the ground they are put when they are put somewhere, in metres, where
+    /// what they follow begins in the sky.
+    aloft_m: Option<f64>,
+    /// The second of play from which they may ask about challenges again.
+    asks_from_s: f64,
     use_presses: u32,
     /// Whether anything has come from them: how often they had pressed each key by then is
     /// what is counted on from, as they may have come from another server.
@@ -1077,6 +1085,8 @@ pub struct PlayServer {
     script: script::ScenarioScript,
     /// What the scenario has put into the world.
     stage: stage::Stage,
+    /// What is kept about the challenges players begin themselves.
+    challenges: challenges::Challenges,
     /// What tells this scenario by these rules from any other.
     course: u32,
     playback: Option<replay::Playback>,
@@ -1442,6 +1452,7 @@ impl PlayServer {
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
             stage: stage::Stage::new(&config_at_start.scenario.props),
+            challenges: challenges::Challenges::default(),
             course: stage::course_of(&config_at_start),
             playback: None,
             config_at_start,
@@ -1857,6 +1868,9 @@ impl PlayServer {
                 climb_m_s: 0.0,
                 speed_m_s: 0.0,
                 runner: Runner::new(self.config.scenario.clone()),
+                chosen: None,
+                aloft_m: self.config.aloft_m,
+                asks_from_s: 0.0,
                 use_presses: 0,
                 is_heard: false,
                 footsteps: 0,
@@ -1926,6 +1940,7 @@ impl PlayServer {
         if let Some(ragdoll) = player.ragdoll.take() {
             ragdoll.end(context.ports.physics.as_mut(), context.world);
         }
+        self.leave_props(peer);
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             eyes.forget(peer);
@@ -3082,7 +3097,7 @@ impl PlayServer {
                         };
                         // Out at sea that is the water, and not the ground under it.
                         player.place.height_m = top.max(sea_level - rules.swim_depth_m);
-                        if let Some(aloft) = self.config.aloft_m.filter(|aloft| *aloft > 0.0) {
+                        if let Some(aloft) = player.aloft_m.filter(|aloft| *aloft > 0.0) {
                             player.place.height_m = top + aloft;
                             player.character.mode = Mode::Falling;
                             player.character.velocity.y = -(FREEFALL_START_M_S);
@@ -3552,6 +3567,7 @@ impl ServerModule for PlayServer {
                 self.join(*peer, context);
             }
         }
+        self.step_challenges(context);
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());
         self.step_grunion(context);
