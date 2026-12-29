@@ -28,6 +28,8 @@ const LEFT_BEYOND_M: f64 = 1_200.0;
 const HOLE_WITHIN_M: f64 = 700.0;
 /// How long what is said of a stroke is shown, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
+/// How far before them somebody who tees off puts the ball down, in metres.
+const PUT_DOWN_M: f64 = 0.8;
 /// How large the ball is drawn, in metres across: more than it is, so that it can be found.
 const BALL_M: f32 = 0.09;
 const BALL_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
@@ -63,9 +65,9 @@ pub struct GolfWatch {
 }
 
 /// A tee and the hole it leads to, at the height of the ellipsoid.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Hole {
-    tee: Geodetic,
+    tee: GolfGround,
     pin: Geodetic,
 }
 
@@ -78,16 +80,16 @@ struct Card {
 
 /// Somebody who plays a hole.
 struct Round {
-    hole: Hole,
+    pin: Geodetic,
     golf: Golf,
-    /// The plane of the hole, with its zero at the tee.
+    /// The plane of the hole, with its zero where the player teed off.
     frame: LocalFrame,
     ball: Entity,
     club: Entity,
     pressed: bool,
     /// Which way they look, in radians from north.
     looks_rad: f64,
-    /// What the course has round here, in metres east and north of the tee, what is on top of
+    /// What the course has round here, in metres east and north of that, what is on top of
     /// the rest first.
     turfs: Vec<(Turf, Vec<(f64, f64)>)>,
 }
@@ -123,14 +125,17 @@ impl Courses {
     }
 
     /// The hole whose tee is within reach of a place on the ground.
-    fn hole_at(&self, place: Geodetic) -> Option<Hole> {
+    fn hole_at(&self, place: Geodetic) -> Option<&Hole> {
         if self.rules.enabled < 0.5 {
             return None;
         }
-        let here = flat(place).to_ecef();
+        let here = GeoPoint::new(
+            place.longitude_rad.to_degrees(),
+            place.latitude_rad.to_degrees(),
+        );
         let near = self.holes.iter().filter_map(|hole| {
-            let away_m = hole.tee.to_ecef().distance(here);
-            (away_m <= self.rules.join_m).then_some((away_m, *hole))
+            let away_m = hole.tee.away_m(here);
+            (away_m <= self.rules.join_m).then_some((away_m, hole))
         });
         near.min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, hole)| hole)
@@ -189,7 +194,7 @@ impl Round {
 
     /// The way from the ball to the flag, in metres east and north.
     fn to_pin(&self) -> (f64, f64) {
-        let (ball, pin) = (self.golf.ball(), plan(&self.frame, self.hole.pin));
+        let (ball, pin) = (self.golf.ball(), plan(&self.frame, self.pin));
         (pin.0 - ball[0], pin.1 - ball[1])
     }
 
@@ -344,7 +349,7 @@ impl PlayServer {
             return None;
         }
         let hole = self.golf.hole_at(player.place)?;
-        let long_m = hole.tee.to_ecef().distance(hole.pin.to_ecef());
+        let long_m = flat(player.place).to_ecef().distance(hole.pin.to_ecef());
         Some(format!("Press E to tee off: {long_m:.0} m to the flag"))
     }
 
@@ -367,10 +372,14 @@ impl PlayServer {
         if player.character.mode != Mode::OnFoot || !player.character.is_alive() {
             return false;
         }
-        let Some(hole) = self.golf.hole_at(player.place) else {
+        let Some(pin) = self.golf.hole_at(player.place).map(|hole| hole.pin) else {
             return false;
         };
-        let frame = LocalFrame::at(hole.tee);
+        // The ball is put down before them on the way to the flag.
+        let frame = LocalFrame::at(flat(player.place));
+        let (east, north) = plan(&frame, pin);
+        let share = PUT_DOWN_M / east.hypot(north).max(PUT_DOWN_M);
+        let tee = (east * share, north * share);
         let turfs = self.golf.turfs(&frame);
         let lay = Lay {
             ground: &self.ground,
@@ -381,8 +390,7 @@ impl PlayServer {
             sea_m: self.config.ocean.level_m(),
             wind_m_s: (0.0, 0.0),
         };
-        let pin = plan(&frame, hole.pin);
-        let Some(golf) = Golf::new(self.golf.rules, (0.0, 0.0), pin, &lay) else {
+        let Some(golf) = Golf::new(self.golf.rules, tee, (east, north), &lay) else {
             return false;
         };
         let stands = Self::person_transform(player.place, 0.0);
@@ -401,7 +409,7 @@ impl PlayServer {
         };
         let world = &mut *context.world;
         let round = Round {
-            hole,
+            pin,
             frame,
             ball: spawn_replicated(world, stands, ball).0,
             club: spawn_replicated(world, stands, club).0,
@@ -462,7 +470,7 @@ impl PlayServer {
         rounds.retain(|peer, round| {
             let plays = self.players.get(peer).is_some_and(|player| {
                 player.character.is_alive()
-                    && player.place.to_ecef().distance(round.hole.pin.to_ecef()) < LEFT_BEYOND_M
+                    && player.place.to_ecef().distance(round.pin.to_ecef()) < LEFT_BEYOND_M
             });
             let stays = plays && round.golf.phase() != GolfPhase::Over;
             if !stays {
@@ -528,7 +536,7 @@ impl PlayServer {
                 transform.translation = ball_at;
             }
             if watch.playing == 0 {
-                let mut pin = round.hole.pin;
+                let mut pin = round.pin;
                 pin.height_m = terrain_at(&self.ground, pin).map_or(0.0, |(height_m, _)| height_m);
                 watch.ball = Some(ball_at);
                 watch.pin = Some(pin.to_ecef());
@@ -575,8 +583,8 @@ impl PlayServer {
         self.golf.holes = tees
             .filter_map(|tee| {
                 Some(Hole {
-                    tee: place_of(tee.middle),
                     pin: place_of(golf_pin(tee, grounds.clone())?),
+                    tee: tee.clone(),
                 })
             })
             .collect();

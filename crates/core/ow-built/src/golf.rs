@@ -40,6 +40,29 @@ pub struct GolfGround {
     pub middle: GeoPoint,
 }
 
+impl GolfGround {
+    /// How far a place is from it, in metres: nothing on it.
+    pub fn away_m(&self, at: GeoPoint) -> f64 {
+        let frame = LocalFrame::at(geodetic(at));
+        let outline: Vec<Plan> = self
+            .outline
+            .iter()
+            .map(|corner| plan(&frame, *corner))
+            .collect();
+        away_m((0.0, 0.0), &outline)
+    }
+}
+
+fn geodetic(at: GeoPoint) -> Geodetic {
+    Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, 0.0)
+}
+
+/// A place in metres east and north in a frame.
+fn plan(frame: &LocalFrame, at: GeoPoint) -> Plan {
+    let at = frame.to_local(geodetic(at).to_ecef());
+    (at.x, -at.z)
+}
+
 /// The parts of golf courses that a tile has. A green without room for its flag is left out.
 pub fn golf_grounds(tile: &BuiltTile) -> Vec<GolfGround> {
     let mut found = Vec::new();
@@ -95,12 +118,8 @@ pub fn golf_pin<'a>(
     tee: &GolfGround,
     grounds: impl Iterator<Item = &'a GolfGround> + Clone,
 ) -> Option<GeoPoint> {
-    let geodetic = |at: GeoPoint| Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, 0.0);
     let frame = LocalFrame::at(geodetic(tee.middle));
-    let plan = |at: GeoPoint| {
-        let at = frame.to_local(geodetic(at).to_ecef());
-        (at.x, -at.z)
-    };
+    let plan = |at: GeoPoint| plan(&frame, at);
     let outline = |ground: &GolfGround| -> Vec<Plan> {
         ground.outline.iter().map(|corner| plan(*corner)).collect()
     };
@@ -189,5 +208,7 @@ mod tests {
         let all = grounds.iter().chain([&short, &green]);
         assert_eq!(golf_pin(&short, all), Some(green.middle));
         assert_eq!(golf_pin(&tee, [&tee].into_iter()), None);
+        assert_eq!(tee.away_m(tee.middle), 0.0);
+        assert!((short.away_m(green.middle) - 118.2).abs() < 0.5);
     }
 }

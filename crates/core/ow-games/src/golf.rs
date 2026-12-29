@@ -35,8 +35,8 @@ rule_struct! {
     pub struct GolfRules under "golf" {
         /// 1 lets players tee off on the map's golf courses.
         enabled: 1.0,
-        /// How near a tee somebody must be to tee off, in metres.
-        join_m: 9.0,
+        /// How far beside a tee somebody may still tee off, in metres.
+        join_m: 1.5,
         /// How near their ball a golfer must be to play it, in metres.
         reach_m: 2.2,
         /// How long the power of a swing takes to rise, and then again to fall, in seconds.
