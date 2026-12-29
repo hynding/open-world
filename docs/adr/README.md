@@ -269,3 +269,8 @@ core crate, and any exception to the engineering standards.
 | [0312](0312-coin-telescopes.md) | For a dollar a player looks through a telescope on the pier or the bluff |
 | [0313](0313-street-sweepers.md) | Once a week a sweeper goes along the kerb of every street with houses |
 | [0314](0314-window-cleaners.md) | On working days somebody cleans the windows of a quarter of the tall buildings |
+| [0315](0315-people-hold-their-ice-cream.md) | People hold the ice cream they bought at a truck, and bend the arm that holds it |
+| [0316](0316-mail-trucks.md) | The mail comes in a truck that stands at the kerb while its carrier walks the street |
+| [0317](0317-players-hold-their-ice-cream.md) | A player holds the ice cream they eat |
+| [0318](0318-out-on-the-side-with-room.md) | Drivers get out on the right where something stands on the left |
+| [0319](0319-paragliders.md) | Paragliders soar along ways through the air that the map names |
