@@ -146,6 +146,7 @@ mod tests {
                 ground_drop: 0.0,
                 dents: Dents::NONE,
             },
+            guise: None,
         }
     }
 

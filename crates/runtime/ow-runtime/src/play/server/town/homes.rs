@@ -64,6 +64,23 @@ impl Home {
         self.gate
     }
 
+    /// The house of somebody who stands at its door.
+    pub(super) fn at_door(door: Geodetic, gate: Geodetic) -> Self {
+        Self {
+            door,
+            gate,
+            stage: Way::Back,
+        }
+    }
+
+    /// The same for somebody who goes back in.
+    pub(super) fn on_the_way_in(&self) -> Self {
+        Self {
+            stage: Way::Back,
+            ..*self
+        }
+    }
+
     /// The same for somebody who is in the street before it.
     pub(super) fn in_the_street(&self) -> Self {
         Self {

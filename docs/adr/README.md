@@ -389,5 +389,13 @@ core crate, and any exception to the engineering standards.
 | [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |
 | [0680](0680-the-client-hears-what-it-sees.md) | Sounds of the newest features follow from what is shown, and the server says only four new kinds of noise |
 | [0681](0681-voices-without-words.md) | People who talk have voices without words, each their own |
+| [0690](0690-how-a-person-looks-is-one-number.md) | How a person looks is one number that follows from who they are |
+| [0691](0691-bodies-faces-and-clothes-of-parts.md) | Bodies, faces, hair and clothes are put together from parts |
+| [0692](0692-people-stand-look-and-walk-in-their-own-way.md) | People stand, look about, greet and walk in their own way |
+| [0693](0693-players-choose-how-they-look.md) | Players choose how they look, and keep it with their settings |
+| [0700](0700-orders-go-to-peoples-doors.md) | Orders go to people's doors |
+| [0701](0701-players-serve-customers.md) | A player serves at a counter by choosing what was asked for |
+| [0702](0702-offers-and-regulars.md) | A shop has an offer of the day and a price for regulars |
+| [0703](0703-a-shop-can-be-owned.md) | A shop can be bought, and earns while it is open |
 | [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
 | [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |

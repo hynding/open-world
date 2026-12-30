@@ -61,6 +61,7 @@ mod landmarks;
 mod lasting;
 pub(crate) mod laws;
 mod lifts;
+mod looks;
 mod medics;
 mod mending;
 mod mods;
@@ -121,6 +122,7 @@ mod water_mains;
 pub(crate) mod weather;
 mod wildlife;
 mod window_cleaners;
+mod wishes;
 
 pub use adrift::AdriftWatch;
 pub use bench::BenchWatch;
@@ -150,6 +152,9 @@ pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
+pub(crate) use looks::{is_own_color, own_color};
+/// The colours of the tops of uniforms that are not dark: of fire crews and lifeguards.
+pub(crate) const UNIFORM_COLORS: [[f32; 4]; 2] = [brigade::CREW_COLOR, rescue::GUARD_COLOR];
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
 pub use mods::{
@@ -184,8 +189,8 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HallWatch, HouseWatch,
-    LawWatch, MissionState, MissionWatch, RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch,
-    TheftWatch,
+    LawWatch, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch, Seek, StreetWatch,
+    StrikeWatch, TheftWatch, TillWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -198,6 +203,7 @@ use weather::DEFAULT_START;
 pub use weather::TimeRules;
 pub use wildlife::WildlifeWatch;
 pub use window_cleaners::WindowCleanerWatch;
+pub use wishes::WishWatch;
 
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
@@ -525,6 +531,8 @@ struct Player {
     shift: Option<town::Shift>,
     /// The errand they are on.
     errand: Option<town::Errand>,
+    /// The orders they take round and the shops they own.
+    work: town::Work,
     /// Their missions.
     jobs: town::Jobs,
     /// What people think of them.
@@ -534,6 +542,8 @@ struct Player {
     /// Whoever they had along where they came from, until they are put out
     /// beside them here.
     brings: Vec<ow_session::KeptCompanion>,
+    /// How they asked to look.
+    guise: Option<ow_session::Guise>,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
@@ -761,6 +771,8 @@ struct Parked {
     inventory: Inventory,
     /// The errand they were on.
     errand: Option<town::Errand>,
+    /// The orders they took round and the shops they own.
+    work: town::Work,
     /// What people think of them.
     regard: ow_agents::Regard,
     /// The houses they own.
@@ -1129,6 +1141,8 @@ pub struct PlayServer {
     character_rules: CharacterRules,
     car_rules: CarRules,
     laws: laws::Laws,
+    /// How players asked to look who have not been given it yet.
+    guises: BTreeMap<PeerId, Option<ow_session::Guise>>,
     players: BTreeMap<PeerId, Player>,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
@@ -1167,6 +1181,7 @@ pub struct PlayServer {
     collapses: collapse::Collapses,
     holes: dig::Holes,
     castles: sandcastle::Castles,
+    wishes: wishes::Wishes,
     carpentry: carpentry::Carpentry,
     detectors: detector::Detectors,
     medics: medics::Medics,
@@ -1401,6 +1416,9 @@ impl PlayServer {
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
         let mut fare_rules = ow_economy::FareRules::default();
+        let mut round_rules = ow_economy::RoundRules::default();
+        let mut till_rules = ow_economy::TillRules::default();
+        let mut trade_rules = ow_economy::TradeRules::default();
         let mut mission_rules = ow_scenario::MissionRules::default();
         let mut theft_rules = ow_agents::TheftRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
@@ -1502,6 +1520,9 @@ impl PlayServer {
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
             .and_then(|()| fare_rules.apply(&rules))
+            .and_then(|()| round_rules.apply(&rules))
+            .and_then(|()| till_rules.apply(&rules))
+            .and_then(|()| trade_rules.apply(&rules))
             .and_then(|()| mission_rules.apply(&rules))
             .and_then(|()| theft_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
@@ -1630,14 +1651,17 @@ impl PlayServer {
                 mods::catalogue_with(&config_at_start.mods),
                 economy,
                 (work_rules, hire_rules, fare_rules, regard_rules),
+                (round_rules, till_rules, trade_rules),
                 (street_rules, run_rules, daily_rules, theft_rules),
-                conflict_rules,
-                law_rules,
-                // With conflict off nobody strikes anyone either.
-                ow_bodies::StrikeRules {
-                    enabled: strike_rules.enabled * conflict_rules.enabled,
-                    ..strike_rules
-                },
+                (
+                    conflict_rules,
+                    law_rules,
+                    // With conflict off nobody strikes anyone either.
+                    ow_bodies::StrikeRules {
+                        enabled: strike_rules.enabled * conflict_rules.enabled,
+                        ..strike_rules
+                    },
+                ),
             )
             .with_halls(hall_rules),
             traffic: traffic::Traffic::new(
@@ -1657,12 +1681,14 @@ impl PlayServer {
             host: None,
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             castles: sandcastle::Castles::new(castle_rules),
+            wishes: wishes::Wishes::default(),
             carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
+            guises: BTreeMap::new(),
             chess: chess::Tables::new(chess_rules),
             rings: rings::Rows::new(rings_rules),
             window_cleaners: window_cleaners::WindowCleaners::default(),
@@ -2055,6 +2081,7 @@ impl PlayServer {
             Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
         let mut inventory = self.starting_inventory();
         let mut errand = None;
+        let mut work = town::Work::default();
         let mut heat = 0.0;
         let mut missions = ow_session::KeptMissions::default();
         let mut regard = ow_agents::Regard::default();
@@ -2102,6 +2129,7 @@ impl PlayServer {
             );
             inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
             missions = save.missions.clone();
+            work = town::Work::taken_up(save.work.clone(), seconds);
             errand = save
                 .errand
                 .clone()
@@ -2136,6 +2164,7 @@ impl PlayServer {
             heat = parked.heat;
             inventory = parked.inventory;
             errand = parked.errand;
+            work = parked.work;
             missions = parked.missions;
             regard = parked.regard;
             homes = parked.homes;
@@ -2195,10 +2224,12 @@ impl PlayServer {
                 keeps_hold: false,
                 lifts: None,
                 errand,
+                work,
                 jobs: town::Jobs::kept(&missions.done),
                 regard,
                 homes,
                 brings,
+                guise: None,
                 painted: None,
                 attention: lasting::attention_of(heat, &self.town.law),
                 inventory,
@@ -2332,6 +2363,7 @@ impl PlayServer {
                     last_here_s,
                     inventory: player.inventory.clone(),
                     errand: player.errand.clone(),
+                    work: player.work.clone(),
                     missions,
                     regard: player.regard.clone(),
                     homes: player.homes.clone(),
@@ -3101,6 +3133,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_bench(peer) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.toss_coin(peer, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.let_go_along(peer, context) {
             return;
         }
@@ -3274,12 +3309,12 @@ impl PlayServer {
                     "The tank is empty. Press E to get out".to_owned()
                 }
                 true if flat => "The tyres are flat. Press E to get out".to_owned(),
-                true => match self.fare_prompt(player) {
+                true => match self.way_to_go(player) {
                     Some(fare) => format!("{fare}. Press E to get out"),
                     None => "Press E to get out".to_owned(),
                 },
                 false if flat => "The tyres are flat".to_owned(),
-                false => self.fare_prompt(player).unwrap_or_default(),
+                false => self.way_to_go(player).unwrap_or_default(),
             };
         }
         // With full hands E sets the load down, whatever else is near.
@@ -3342,7 +3377,13 @@ impl PlayServer {
             return prompt;
         }
         if let Some(prompt) = self.craft_prompt(player) {
-            return prompt;
+            // Whoever rides with orders is told the way when there is nothing else to say.
+            let rides = player.riding.is_some();
+            return match Self::round_prompt(player).filter(|_| rides) {
+                Some(way) if prompt.is_empty() => way,
+                Some(way) if prompt.starts_with("Press E to ") => format!("{way}. {prompt}"),
+                _ => prompt,
+            };
         }
         if let Some(prompt) = self.surf_prompt(peer) {
             return prompt;
@@ -3391,12 +3432,14 @@ impl PlayServer {
                 .or_else(|| self.ice_cream_call(player))
                 .or_else(|| self.drink_prompt(player))
                 .or_else(|| self.bench_prompt(player))
+                .or_else(|| self.wish_prompt(player))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.hand_prompt(player))
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
+                .or_else(|| Self::round_prompt(player))
                 .or_else(|| Self::errand_prompt(player))
                 .unwrap_or_default()
         }
@@ -4098,6 +4141,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.step_laws(context);
+        self.step_looks(context);
         self.step_challenges(context);
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());
@@ -4325,6 +4369,7 @@ impl ServerModule for PlayServer {
             self.step_slides(dt, context);
             self.step_holes(context);
             self.step_castles(context);
+            self.step_wishes(context);
             self.step_carpentry(context);
             self.step_detectors(context);
             self.step_surge(context);

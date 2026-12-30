@@ -24,7 +24,7 @@ use ow_port_geodata::{GeodataError, GeodataPort, TileAddress, TileRequestId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
 use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
-use ow_terrain::{Footing, TerrainTile, build_basin_mesh, build_mesh};
+use ow_terrain::{Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
 use ow_world::TilesetIndex;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -1001,6 +1001,12 @@ impl GroundTiles {
     pub fn basin_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<Footing> {
         let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
         tile.basin_at(u, v)
+    }
+
+    /// The fountain whose water has an edge within `within_m` metres of a place beside it.
+    pub fn fountain_beside(&self, at: Geodetic, within_m: f64) -> Option<Fountain> {
+        let (tile, u, v) = self.in_tile(at.latitude_rad, at.longitude_rad)?;
+        tile.fountain_beside(u, v, within_m)
     }
 
     /// The height of what there is to stand on at a place, in metres above

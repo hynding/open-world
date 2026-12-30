@@ -2140,8 +2140,14 @@ impl BuiltLayer {
     }
 
     fn share(settings: QualitySettings) -> QualitySettings {
+        Self::with_lent(settings, 0)
+    }
+
+    /// The layer's own settings, with so many bytes of memory that the terrain does without.
+    fn with_lent(settings: QualitySettings, lent_bytes: u64) -> QualitySettings {
         QualitySettings {
-            tile_memory_bytes: ((settings.tile_memory_bytes as f64 * MEMORY_SHARE) as u64)
+            tile_memory_bytes: ((settings.tile_memory_bytes as f64 * MEMORY_SHARE) as u64
+                + lent_bytes)
                 .saturating_sub(NEAR_BYTES),
             ..settings
         }
@@ -2157,6 +2163,12 @@ impl BuiltLayer {
     /// Has `pace` times as many tiles taken in with a frame as the settings say.
     pub(crate) fn set_pace(&mut self, pace: usize) {
         self.tiles.set_pace(pace);
+    }
+
+    /// Gives the layer so many bytes of memory more than its share, which the terrain does
+    /// without. `settings` are those of the tier.
+    pub(crate) fn lend(&mut self, settings: QualitySettings, bytes: u64) {
+        self.tiles.set_settings(Self::with_lent(settings, bytes));
     }
 
     /// Changes the quality settings.

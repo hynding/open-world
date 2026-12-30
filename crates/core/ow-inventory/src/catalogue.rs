@@ -397,6 +397,13 @@ price 0
 effect none
 look carton 0.34 0.24 0.26 0.5 0.36 0.2
 
+item order
+name Bag with an order
+mass 1.5
+price 0
+effect none
+look fruit-bag 0.24 0.3 0.18 0.62 0.46 0.28
+
 item rope
 name Coil of rope
 mass 2.5
@@ -1190,7 +1197,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 56);
+        assert_eq!(catalogue.len(), 57);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1289,7 +1296,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 57);
+        assert_eq!(catalogue.len(), 58);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

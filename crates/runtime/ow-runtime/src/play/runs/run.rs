@@ -170,6 +170,7 @@ impl Run {
                     ground_drop: look.ground_drop,
                     dents: Dents::NONE,
                 },
+                guise: None,
             });
         }
         entities.sort_by_key(|entity| entity.id);

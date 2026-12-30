@@ -203,6 +203,7 @@ mod tests {
                 id: NetId(4),
                 transform: Transform::from_translation(DVec3::new(10.0, 0.0, 0.0)),
                 appearance,
+                guise: None,
             }],
         };
         let figure = holder(Appearance::Figure {

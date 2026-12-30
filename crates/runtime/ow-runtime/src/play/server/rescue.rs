@@ -22,7 +22,7 @@ use ow_sky::sun_elevation_rad;
 use std::f64::consts::TAU;
 
 /// The red of a lifeguard, and what the swimmer wears.
-const GUARD_COLOR: [f32; 4] = [0.72, 0.05, 0.04, 1.0];
+pub(super) const GUARD_COLOR: [f32; 4] = [0.72, 0.05, 0.04, 1.0];
 const SWIMMER_COLOR: [f32; 4] = [0.08, 0.3, 0.55, 1.0];
 /// How deep the water is where a swimmer gets into trouble, in metres.
 const TROUBLE_DEPTH_M: (f64, f64) = (1.9, 7.0);

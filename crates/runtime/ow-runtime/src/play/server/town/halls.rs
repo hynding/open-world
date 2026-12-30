@@ -8,7 +8,8 @@ use super::super::bench::{Bench, BenchWay};
 use super::super::damage::StandingKey;
 use super::tables::Dining;
 use super::{
-    KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, identity, on_the_street,
+    KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, guises, identity,
+    on_the_street,
 };
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
@@ -188,6 +189,7 @@ impl Seated {
             }
             let transform = PlayServer::person_transform(seat.foot, seat.heading_rad);
             let (entity, _) = spawn_replicated(world, transform, figure);
+            guises::put_on(world, entity, guises::guise_of(&identity(id)));
             self.entities.push(entity);
             self.taken.push(index);
         }
@@ -314,15 +316,17 @@ impl Open {
     fn fill(&mut self, rules: &HallRules, players: &[StandingKey], world: &mut World, size: Vec3) {
         self.works = true;
         if let Some((place, heading_rad, _)) = self.desk {
+            let guise = guises::guise_of(&self.who);
             let figure = Appearance::Figure {
                 kind: StandIn::Person,
-                size,
+                size: guises::sized(size, &guise),
                 color: KEEPER_COLOR,
                 ground_drop: 0.0,
                 dents: ow_session::Dents::NONE,
             };
             let transform = PlayServer::person_transform(place, heading_rad);
             let (entity, _) = spawn_replicated(world, transform, figure);
+            guises::put_on(world, entity, guise);
             self.entities.push(entity);
         }
         self.seated
