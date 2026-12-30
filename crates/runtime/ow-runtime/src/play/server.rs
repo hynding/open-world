@@ -227,6 +227,8 @@ const EXIT_SIDE_M: f32 = 1.9;
 /// and half the height of the room they need there, without the round ends.
 const EXIT_ABOVE_M: f32 = 0.6;
 const EXIT_HALF_M: f32 = 0.2;
+/// How far they stay from the car and from what is beside it, in metres.
+const EXIT_CLEAR_M: f64 = 0.03;
 /// How many players stand abreast in each row behind the start.
 const JOINING_ROW: usize = 4;
 /// The gap between players abreast at the start, in metres.
@@ -3201,25 +3203,39 @@ impl PlayServer {
                 return;
             }
             let left = state.transform.rotation.rotate(-Vec3::X);
-            let has_room = |out: Vec3| {
-                let radius_m = self.character_rules.radius_m;
+            // How far out there is room to stand one way, in metres, up to what is asked.
+            let radius_m = self.character_rules.radius_m;
+            let room_m = |out: Vec3, reach_m: f64| {
                 let standing = Shape::Capsule {
                     half_height_m: EXIT_HALF_M,
                     radius_m: radius_m as f32,
                 };
                 let mut from = state.transform;
                 from.translation += (from.rotation.rotate(Vec3::Y) * EXIT_ABOVE_M).as_dvec3();
-                let reach_m = f64::from(EXIT_SIDE_M);
                 let hit = physics.cast_shape(&standing, from, out, reach_m, Some(unit.body));
-                hit.is_none_or(|hit| player.body == Some(hit.body))
+                hit.filter(|hit| player.body != Some(hit.body))
+                    .map_or(reach_m, |hit| hit.distance_m)
             };
-            // On the driver's side, or on the other when something is close by there.
-            let out = if !has_room(left) && has_room(-left) {
-                -left
+            // On the driver's side, or on the other when something is close by there. Between
+            // two walls they squeeze out beside it, or climb out behind.
+            let side_m = f64::from(EXIT_SIDE_M);
+            let (on_left_m, on_right_m) = (room_m(left, side_m), room_m(-left, side_m));
+            let squeezes_m = unit.car.rules.width_m * 0.5 + radius_m + EXIT_CLEAR_M;
+            let back = state.transform.rotation.rotate(Vec3::Z);
+            let behind_m = unit.car.rules.length_m * 0.5 + radius_m + EXIT_CLEAR_M;
+            let (out, out_m) = if on_left_m >= side_m {
+                (left, side_m)
+            } else if on_right_m >= side_m {
+                (-left, side_m)
+            } else if on_left_m.max(on_right_m) >= squeezes_m {
+                let way = if on_left_m >= on_right_m { left } else { -left };
+                (way, on_left_m.max(on_right_m) - EXIT_CLEAR_M)
+            } else if room_m(back, behind_m) >= behind_m {
+                (back, behind_m)
             } else {
-                left
+                (left, side_m)
             };
-            let beside = state.transform.translation + (out * EXIT_SIDE_M).as_dvec3();
+            let beside = state.transform.translation + out.as_dvec3() * out_m;
             let mut place = Geodetic::from_ecef(beside);
             place.height_m = self
                 .ground
