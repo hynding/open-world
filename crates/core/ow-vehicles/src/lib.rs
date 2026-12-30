@@ -22,11 +22,13 @@ mod fuel;
 mod ground;
 mod horse;
 mod jet_ski;
+mod kind;
 mod paddleboard;
 mod parts;
 mod sail;
 mod sub;
 mod tune;
+mod tyre;
 mod windsurfer;
 
 pub use bike::{
@@ -39,6 +41,7 @@ pub use fuel::FuelRules;
 pub use ground::{Footing, GroundRules};
 pub use horse::{HorseRules, Leap, Pace};
 pub use jet_ski::{JetSki, JetSkiRules};
+pub use kind::{BOX_TRUCK_PAINTS, CarKind, SPORTS_PAINTS, VAN_PAINTS};
 pub use paddleboard::{Paddleboard, PaddleboardRules};
 pub use parts::{
     Build, Fixings, Handling, Held, MOST_PARTS, PartKind, PartRules, Parts, bike_part, boat_part,

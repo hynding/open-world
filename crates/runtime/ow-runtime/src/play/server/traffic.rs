@@ -57,9 +57,10 @@ use ow_traffic::{
     Ahead, CollectionRules, Driver, EmergencyRules, IceCreamRules, RoadClass, TrafficRules,
     height_on, length_of, place_on, share_on_road, weather_speed_factor,
 };
-use ow_vehicles::{Build, Held, Parts};
+use ow_vehicles::{BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, VAN_PAINTS};
 use ow_weather::Weather;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
+pub(super) use riders::shape_of;
 use riders::{Ride, Rider, Shapes};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use works::Works;
@@ -338,6 +339,12 @@ const COLORS: [[f32; 4]; 8] = [
     [0.62, 0.55, 0.4, 1.0],
 ];
 
+/// Of so many cars, how many are sports cars, delivery vans and box trucks.
+const KIND_LOTS: u64 = 60;
+const SPORTS_LOTS: u64 = 4;
+const VAN_LOTS: u64 = 5;
+const BOX_TRUCK_LOTS: u64 = 2;
+
 /// How much more red and more blue there is in the paint of some cars.
 const TINTS: [[f32; 2]; 5] = [
     [1.0, 1.0],
@@ -505,6 +512,8 @@ enum Track {
 
 /// Something in the road that is not a car in traffic.
 struct InTheWay {
+    /// Half its width and half its length, in metres, if it is not a saloon.
+    half_m: Option<(f64, f64)>,
     place: Geodetic,
     /// Whether it is track that a tram is on or soon will be.
     track: Track,
@@ -576,6 +585,8 @@ struct LinedUp {
 /// One car in traffic.
 struct TrafficCar {
     id: u64,
+    /// What kind of car it is, if it is one.
+    kind: CarKind,
     /// The lane the car is on: a tile and the lane's number in it.
     tile: TileId,
     lane: usize,
@@ -701,7 +712,28 @@ pub(super) struct CarShape {
 }
 
 /// The paint of the car made from a number.
+///
+/// The paint says what kind of car it is. Sports cars, vans and trucks have paints of their own.
 pub(super) fn car_paint(id: u64) -> [f32; 4] {
+    let mixes = (COLORS.len() * TINTS.len()) as u64;
+    let lot = id / mixes % KIND_LOTS;
+    let paints: &[[f32; 3]] = if lot < SPORTS_LOTS {
+        &SPORTS_PAINTS
+    } else if lot < SPORTS_LOTS + VAN_LOTS {
+        &VAN_PAINTS
+    } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS {
+        &BOX_TRUCK_PAINTS
+    } else {
+        return plain_paint(id);
+    };
+    let pick = (id % paints.len() as u64) as usize;
+    paints
+        .get(pick)
+        .map_or_else(|| plain_paint(id), |[r, g, b]| [*r, *g, *b, 1.0])
+}
+
+/// The paint of an ordinary car, or of a motorcycle or a bicycle, made from a number.
+pub(super) fn plain_paint(id: u64) -> [f32; 4] {
     let [r, g, b, a] = COLORS[(id % COLORS.len() as u64) as usize];
     // No two makers mix the same grey.
     let [warm, cool] = TINTS[(id / COLORS.len() as u64 % TINTS.len() as u64) as usize];
@@ -982,7 +1014,7 @@ fn put_out(
                 Ride::PoliceCar => StandIn::PoliceCar,
                 Ride::FireEngine => StandIn::FireEngine,
             },
-            size: if matches!(ride, Ride::Car | Ride::Cab) {
+            size: if ride == Ride::Cab {
                 drawn_size(shape.size, ride.paint(id))
             } else {
                 shape.size
@@ -996,6 +1028,7 @@ fn put_out(
     let mut rng = SeededRng::new(id);
     TrafficCar {
         id,
+        kind: ride.car_kind(id),
         tile: home.0,
         lane: home.1,
         home,
@@ -1450,7 +1483,7 @@ impl Traffic {
                     };
                     let away = nearest(slot.home);
                     let shape = match slot.ride {
-                        Ride::Car => shapes.car,
+                        Ride::Car => shapes.of_car(slot.id),
                         Ride::Bus => bus,
                         Ride::GarbageTruck => garbage_truck,
                         Ride::Sweeper => sweeper,
@@ -2024,6 +2057,7 @@ impl Traffic {
             let mut parked_ahead = false;
             for (at, thing) in &others {
                 let InTheWay {
+                    half_m: its_own_m,
                     track,
                     parked,
                     driven,
@@ -2032,6 +2066,7 @@ impl Traffic {
                     heading_rad: heading,
                     ..
                 } = thing;
+                let its_size_m = its_own_m.unwrap_or(of_a_car_m);
                 if passes {
                     let (along_m, aside) = from_car(*at);
                     let along = heading.map_or(1.0, |heading| (heading - own_heading).cos());
@@ -2044,15 +2079,15 @@ impl Traffic {
                         may_pass(Slow {
                             along_m,
                             in_lane_m: aside + aside_now,
-                            reach_m: of_a_car_m.0,
+                            reach_m: its_size_m.0,
                             speed_m_s: *speed_m_s,
-                            lengths_m: half_length + of_a_car_m.1,
+                            lengths_m: half_length + its_size_m.1,
                         });
                     }
                 }
                 let is_someone = heading.is_none() && !*driven && *track == Track::None;
                 let its_half_m = match heading {
-                    Some(heading) => turned_by(of_a_car_m, (heading - own_heading).sin_cos()),
+                    Some(heading) => turned_by(its_size_m, (heading - own_heading).sin_cos()),
                     None => (PERSON_REACH_M, PERSON_REACH_M),
                 };
                 beside_it.note(from_car(*at), half_m, its_half_m, looks_m);
@@ -2068,7 +2103,7 @@ impl Traffic {
                 let reach = if *driven {
                     NARROW_REACH_M
                 } else {
-                    let reach = reach(*heading, of_a_car_m);
+                    let reach = reach(*heading, its_size_m);
                     // A car left standing is run into by whoever comes near.
                     match heading {
                         Some(_) => kept_clear_of_m(reach, car.half_m.0),
@@ -2097,7 +2132,7 @@ impl Traffic {
                 if !*moving {
                     // Somebody who has just got in does not make a car any narrower.
                     let reach = heading.map_or(reach, |_| kept_clear_of_m(reach, car.half_m.0));
-                    to_round(*at, reach, of_a_car_m.1);
+                    to_round(*at, reach, its_size_m.1);
                 }
             }
             // The junction at the end of the lane, and the corner there.
@@ -2668,6 +2703,7 @@ impl PlayServer {
             .values()
             .filter(|player| player.bus.is_none())
             .map(|player| InTheWay {
+                half_m: None,
                 place: player.place,
                 track: Track::None,
                 parked: false,
@@ -2682,6 +2718,7 @@ impl PlayServer {
                 .iter()
                 .filter(|unit| !unit.gone)
                 .map(|unit| InTheWay {
+                    half_m: Some((unit.made.width_m * 0.5, unit.made.length_m * 0.5)),
                     place: unit.place,
                     track: Track::None,
                     parked: unit.driver.is_none(),
@@ -2693,6 +2730,7 @@ impl PlayServer {
                 }),
         );
         in_the_way.extend(self.crafts.iter().map(|unit| InTheWay {
+            half_m: None,
             place: unit.place,
             track: Track::None,
             parked: unit.rider.is_none(),
@@ -2703,6 +2741,7 @@ impl PlayServer {
         }));
         // Drivers stop for the dog and go round it, as for anyone.
         in_the_way.extend(self.pets.at_large().into_iter().map(|place| InTheWay {
+            half_m: None,
             place,
             track: Track::None,
             parked: false,
@@ -2720,6 +2759,7 @@ impl PlayServer {
                 .chain(self.gas.leaks().map(|(_, place)| place))
                 .chain(self.blasts.craters())
                 .map(|place| InTheWay {
+                    half_m: None,
                     place,
                     track: Track::None,
                     parked: true,
@@ -2736,6 +2776,7 @@ impl PlayServer {
                 .people_crossing()
                 .into_iter()
                 .map(|place| InTheWay {
+                    half_m: None,
                     place,
                     track: Track::None,
                     parked: false,
@@ -2748,6 +2789,7 @@ impl PlayServer {
         // Where trams are and are about to be, which is how the crossings
         // before one close.
         in_the_way.extend(self.trams.closed().map(|(place, taken)| InTheWay {
+            half_m: None,
             place,
             track: if taken { Track::Taken } else { Track::Closed },
             parked: false,
@@ -2762,6 +2804,7 @@ impl PlayServer {
             let ahead = LocalFrame::at(place)
                 .direction_to_local(held.transform.rotation.rotate(-Vec3::Z).as_dvec3());
             InTheWay {
+                half_m: None,
                 place,
                 track: Track::None,
                 parked: false,
@@ -2884,8 +2927,6 @@ impl PlayServer {
     /// same rule, stops, and is a wreck if little of it is left.
     fn step_collisions(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.traffic.rules;
-        let half_wide = self.car_rules.width_m * 0.5;
-        let half_long = self.car_rules.length_m * 0.5;
         let mut touching: BTreeSet<(usize, u64)> = BTreeSet::new();
         let mut collisions: Vec<Collision> = Vec::new();
         let mut shed: Vec<Shed> = Vec::new();
@@ -2896,6 +2937,7 @@ impl PlayServer {
             let Ok(state) = context.ports.physics.body_state(unit.body) else {
                 continue;
             };
+            let (half_wide, half_long) = (unit.made.width_m * 0.5, unit.made.length_m * 0.5);
             let to_car = state.transform.rotation.inverse();
             let velocity = state.linear_velocity.as_dvec3();
             for car in &mut self.traffic.cars {
@@ -2929,7 +2971,7 @@ impl PlayServer {
                     continue;
                 }
                 // The two stick, so the lighter one loses more of its speed.
-                let share_of_mass = car.ride.weighs();
+                let share_of_mass = car.ride.weighs() * car.kind.weighs() / unit.kind.weighs();
                 let lost = closing * share_of_mass / (1.0 + share_of_mass);
                 let its_loss = closing - lost;
                 let _ = context.ports.physics.set_body_velocity(
@@ -2990,7 +3032,7 @@ impl PlayServer {
                 self.noise.make(
                     NoiseKind::Broke(ow_destruction::Material::Steel),
                     (middle + state.transform.translation) * 0.5,
-                    ow_destruction::impact_energy_j(self.car_rules.mass_kg, closing),
+                    ow_destruction::impact_energy_j(unit.made.mass_kg, closing),
                 );
                 collisions.push(Collision {
                     driver: unit.driver,

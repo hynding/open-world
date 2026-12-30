@@ -132,6 +132,7 @@ impl Works {
     pub(super) fn in_the_way(&self) -> impl Iterator<Item = InTheWay> {
         let places = self.sites.iter().flat_map(|site| &site.keep_out);
         places.map(|place| InTheWay {
+            half_m: None,
             place: *place,
             track: Track::None,
             parked: true,

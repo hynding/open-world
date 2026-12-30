@@ -211,7 +211,8 @@ impl PlayServer {
         self.car_rules = here.car;
         self.gear = here.gear;
         for unit in &mut self.cars {
-            unit.car.rules = self.garage.tune.tuned(&self.car_rules, unit.stages);
+            unit.made = unit.kind.rules(&self.car_rules);
+            unit.car.rules = self.garage.tune.tuned(&unit.made, unit.stages);
         }
         self.damage.rules.strength_scale = destruction.strength_scale;
         self.weather_model.set_wind_scale(weather.wind_scale);

@@ -25,7 +25,7 @@ use ow_session::{
     Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
-use ow_vehicles::CarRules;
+use ow_vehicles::{CarKind, CarRules};
 use std::collections::BTreeMap;
 
 /// How many lines of talk a client keeps.
@@ -436,15 +436,15 @@ impl ClientContext<'_> {
                 ow_destruction::power_left(health, self.breaking) as f32
             };
             self.car_lead.stands_on(status.ground, &status.weather);
-            self.car_lead
-                .fitted_with(status.stages, status.engine_rpm <= 0.0);
             let own = status.follow.and_then(|own| {
                 self.snapshot
                     .entities
                     .iter()
                     .find(|entity| entity.id == own)
             });
-            if let Some(Appearance::Figure { dents, .. }) = own.map(|own| &own.appearance) {
+            if let Some(Appearance::Figure { dents, size, .. }) = own.map(|own| &own.appearance) {
+                self.car_lead
+                    .fitted_with(status.stages, CarKind::of_size(*size));
                 self.car_lead.worn(dents.parts());
             }
             self.car_lead.sent(input, self.elapsed_seconds, power);

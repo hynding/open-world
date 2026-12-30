@@ -16,7 +16,8 @@ use ow_rules::{RuleError, RuleSet};
 use ow_session::PlayerInput;
 use ow_terrain::Ground;
 use ow_vehicles::{
-    Car, CarControls, CarRules, CarView, GroundRules, TuneRules, TuneStages, WHEELS, WheelContact,
+    Car, CarControls, CarKind, CarRules, CarView, GroundRules, TuneRules, TuneStages, WHEELS,
+    WheelContact,
 };
 use ow_weather::Weather;
 use std::collections::VecDeque;
@@ -114,8 +115,9 @@ struct Heard {
 /// The lead of a client's own car.
 pub(crate) struct CarLead {
     car: Car,
-    /// The rules a car goes by as it was made.
+    /// The rules a saloon goes by as it was made, and what kind of car this is.
     made: CarRules,
+    kind: CarKind,
     /// What better parts do.
     tune: TuneRules,
     /// What the ground does.
@@ -147,6 +149,7 @@ impl CarLead {
         Self {
             car,
             made: rules,
+            kind: CarKind::Saloon,
             tune: TuneRules::default(),
             ground: GroundRules::default(),
             nature: NatureRules::default(),
@@ -190,13 +193,12 @@ impl CarLead {
         }
     }
 
-    /// Goes on in a car with parts made better to these stages, that is
-    /// `electric` or not.
-    pub(crate) fn fitted_with(&mut self, stages: TuneStages, electric: bool) {
-        self.car.electric = electric;
-        if stages != self.stages {
-            self.stages = stages;
-            self.car.rules = self.tune.tuned(&self.made, stages);
+    /// Goes on in a car of a kind, with parts made better to these stages.
+    pub(crate) fn fitted_with(&mut self, stages: TuneStages, kind: CarKind) {
+        self.car.electric = kind.is_electric();
+        if stages != self.stages || kind != self.kind {
+            (self.stages, self.kind) = (stages, kind);
+            self.car.rules = self.tune.tuned(&kind.rules(&self.made), stages);
         }
     }
 

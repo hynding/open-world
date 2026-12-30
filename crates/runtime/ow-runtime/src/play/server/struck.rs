@@ -199,13 +199,6 @@ impl PlayServer {
         let least_m_s = self.town.conflict.knock_least_m_s;
         let half =
             |width: f32, length: f32, reach: f32| (width * 0.5 + reach, length * 0.5 + reach);
-        let car_half = |reach| {
-            half(
-                self.car_rules.width_m as f32,
-                self.car_rules.length_m as f32,
-                reach,
-            )
-        };
         let cars = self
             .cars
             .iter()
@@ -219,7 +212,11 @@ impl PlayServer {
                     middle: state.transform.translation,
                     rotation: state.transform.rotation,
                     velocity: state.linear_velocity,
-                    half_m: car_half(BODY_REACH_M),
+                    half_m: half(
+                        unit.made.width_m as f32,
+                        unit.made.length_m as f32,
+                        BODY_REACH_M,
+                    ),
                 })
             });
         let crafts = self.crafts.iter().filter_map(|unit| {
