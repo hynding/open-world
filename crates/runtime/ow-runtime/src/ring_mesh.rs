@@ -8,7 +8,7 @@ use ow_port_render::MeshData;
 use std::f32::consts::TAU;
 
 /// How high over the feet of whoever hangs by one hand that hand is, in metres.
-pub(crate) const HAND_UP_M: f64 = 2.06;
+pub(crate) const HAND_UP_M: f64 = 2.0;
 /// How high over the ground the feet of whoever has just taken hold of a ring are, in metres.
 const FEET_UP_M: f64 = 0.12;
 /// How high over the ground the chains hang from, in metres.

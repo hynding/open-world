@@ -28,8 +28,9 @@ struct Patches {
 }
 
 /// The patches of drives and paths, of car parks, of runways, which are looked for from the
-/// air, and of sports grounds. They are 76 m and 153 m across.
-const PATCHES: [Patches; 4] = [
+/// air, of sports grounds, and of the paving before shops and offices. They are 76 m and 153 m
+/// across.
+const PATCHES: [Patches; 5] = [
     Patches {
         level: 18,
         reach_m: 130.0,
@@ -54,13 +55,20 @@ const PATCHES: [Patches; 4] = [
         ground_from: 14,
         piece_m: 2.0,
     },
+    Patches {
+        level: 18,
+        reach_m: 260.0,
+        ground_from: 15,
+        piece_m: 2.0,
+    },
 ];
 /// What is laid with each of them.
-const KINDS: [WayKind; 4] = [
+const KINDS: [WayKind; 5] = [
     WayKind::ToADoor,
     WayKind::CarPark,
     WayKind::Airfield,
     WayKind::Ground,
+    WayKind::Frontage,
 ];
 /// How many times farther than it is drawn from a patch is kept.
 const KEEPS: f64 = 1.2;
@@ -79,6 +87,8 @@ type PatchId = (usize, TileId);
 /// What lies on the land of a built tile.
 struct Known {
     ways: Vec<PavedWay>,
+    /// How many tiles next to it were there, for what depends on their roads.
+    beside: usize,
     /// The patches that have some of it, and how many ways.
     patches: BTreeMap<PatchId, usize>,
 }
@@ -259,8 +269,20 @@ impl DriveLayer {
             }
         }
         self.known.retain(|id, _| shown.contains(id));
+        let beside = |id: &PatchId| {
+            if KINDS[id.0] == WayKind::Frontage {
+                built.count_beside(id.1)
+            } else {
+                0
+            }
+        };
         for id in &shown {
-            if self.known.contains_key(id) {
+            let beside = beside(id);
+            if self
+                .known
+                .get(id)
+                .is_some_and(|known| known.beside == beside)
+            {
                 continue;
             }
             let ways = built.ways_in(id.1, KINDS[id.0]);
@@ -269,13 +291,24 @@ impl DriveLayer {
                 *patches.entry(patch_of(way)).or_insert(0) += 1;
             }
             let is_bare = ways.is_empty();
-            self.known.insert(*id, Known { ways, patches });
+            self.known.insert(
+                *id,
+                Known {
+                    ways,
+                    beside,
+                    patches,
+                },
+            );
             // One a frame that has any, for a tile may have hundreds of houses.
             if !is_bare {
                 break;
             }
         }
-        self.waiting = shown.len() - self.known.len();
+        let is_known = |id: &&PatchId| {
+            let known = self.known.get(*id);
+            known.is_some_and(|known| known.beside == beside(id))
+        };
+        self.waiting = shown.len() - shown.iter().filter(is_known).count();
 
         let mut around: BTreeMap<PatchId, usize> = self.patches.keys().map(|id| (*id, 0)).collect();
         for (id, count) in self.known.values().flat_map(|known| &known.patches) {

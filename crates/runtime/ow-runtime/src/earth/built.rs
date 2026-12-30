@@ -20,10 +20,10 @@ use ow_built::{
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
     add_street_signs, barriers_mesh_as, begin_sites, dock_piles, door_of, door_steps, escalators,
-    fittings, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line, kerb_bins_before,
-    lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings, street_lights,
-    street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of,
-    trunk_tapers,
+    fittings, frontages, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line,
+    kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings,
+    street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as,
+    trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -2341,6 +2341,23 @@ impl BuiltLayer {
             .collect()
     }
 
+    /// The tiles held next to one, of its own level.
+    fn beside(&self, tile: TileId) -> impl Iterator<Item = (TileId, &DrawnBuilt)> {
+        // A little wider, so that the tiles at its corners touch it as well.
+        let around = tile.bounds().expanded(1e-7);
+        self.tiles
+            .held()
+            .filter(move |(id, ..)| {
+                *id != tile && id.level == tile.level && id.bounds().intersects(&around)
+            })
+            .map(|(id, drawn, _)| (id, drawn))
+    }
+
+    /// How many tiles are held next to one, of its own level.
+    pub(crate) fn count_beside(&self, tile: TileId) -> usize {
+        self.beside(tile).count()
+    }
+
     /// What is laid along the ground of a tile that is held: the drives and paths of its
     /// houses, or its car parks, or its runways.
     pub(crate) fn ways_in(&self, tile: TileId, kind: WayKind) -> Vec<PavedWay> {
@@ -2348,7 +2365,8 @@ impl BuiltLayer {
         let Some((id, drawn, _)) = held else {
             return Vec::new();
         };
-        if kind != WayKind::ToADoor && drawn.areas.is_empty() {
+        let is_by_a_house = matches!(kind, WayKind::ToADoor | WayKind::Frontage);
+        if !is_by_a_house && drawn.areas.is_empty() {
             return Vec::new();
         }
         let (buildings, places) = (&drawn.buildings, &drawn.places);
@@ -2362,6 +2380,10 @@ impl BuiltLayer {
         );
         if kind == WayKind::ToADoor {
             return paved_ways(&tile);
+        }
+        if kind == WayKind::Frontage {
+            let beside = self.beside(id).flat_map(|(_, drawn)| drawn.roads.iter());
+            return frontages(&tile, beside);
         }
         tile.trees = drawn.trees.to_vec();
         paved_areas(&tile, kind)

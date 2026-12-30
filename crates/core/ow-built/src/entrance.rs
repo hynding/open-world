@@ -17,7 +17,7 @@ use crate::own_walls::add_own_walls;
 use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::room::DEEP_M;
-use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
+use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Road, RoadKind, Roof};
 use crate::trim::{add_balconies, add_trims};
 use ow_geo::Geodetic;
 use ow_math::polygon::{holds_origin, signed_area_m2};
@@ -143,7 +143,13 @@ impl Streets {
             metres_per_degree: (east, METRES_PER_DEGREE),
             stretches: Vec::new(),
         };
-        for road in &tile.roads {
+        streets.add(&tile.roads);
+        Some(streets)
+    }
+
+    /// Adds the streets among more roads, such as those of the tile beside this one.
+    pub(crate) fn add<'r>(&mut self, roads: impl IntoIterator<Item = &'r Road>) {
+        for road in roads {
             let is_alley = match road.kind {
                 RoadKind::Service => true,
                 RoadKind::Major | RoadKind::Minor | RoadKind::Residential => false,
@@ -153,16 +159,15 @@ impl Streets {
             for pair in road.points.windows(2) {
                 let [a, b] = pair else { continue };
                 let stretch = Stretch {
-                    from: streets.plan(a.point),
-                    to: streets.plan(b.point),
+                    from: self.plan(a.point),
+                    to: self.plan(b.point),
                     heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
                     is_alley,
                     edge_m,
                 };
-                streets.stretches.push(stretch);
+                self.stretches.push(stretch);
             }
         }
-        Some(streets)
     }
 
     pub(crate) fn plan(&self, point: GeoPoint) -> Plan {

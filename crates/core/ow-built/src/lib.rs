@@ -56,7 +56,7 @@ mod trim;
 mod works;
 mod worn;
 
-pub use approach::{PavedWay, WayKind, add_porches, front_paths, paved_ways};
+pub use approach::{PavedWay, WayKind, add_porches, front_paths, frontages, paved_ways};
 pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
