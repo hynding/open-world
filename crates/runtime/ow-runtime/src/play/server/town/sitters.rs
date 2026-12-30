@@ -6,6 +6,7 @@
 
 use super::super::bench::{Bench, seat_at};
 use super::super::damage::StandingKey;
+use super::visits::is_clear_way;
 use super::{Person, Town, apart};
 use crate::play::GroundTiles;
 use ow_agents::Composure;
@@ -17,6 +18,10 @@ use ow_session::{Appearance, StandIn};
 const SITTERS_ONE_IN: u64 = 3;
 /// How near their way a bench is for them to go to it, in metres.
 const BENCH_WITHIN_M: f64 = 4.0;
+/// The same for a table before a cafe, which stands at the wall while they walk in the middle
+/// of a wide street, and how far above or below it they may be.
+const TABLE_WITHIN_M: f64 = 14.0;
+const TABLE_LEVEL_M: f64 = 1.0;
 /// How far from the bench they sat on they are before they sit again, in
 /// metres.
 const RESTED_WITHIN_M: f64 = 40.0;
@@ -144,13 +149,21 @@ impl Town {
                     .filter(|bench| takes_a_seat || bench.is_a_table)
                     .filter(|bench| {
                         let (away_m, up_m) = apart(here, bench.foot);
+                        if bench.is_a_table {
+                            return away_m <= TABLE_WITHIN_M && up_m.abs() <= TABLE_LEVEL_M;
+                        }
                         away_m <= BENCH_WITHIN_M && up_m.abs() <= BENCH_WITHIN_M
                     })
                     .flat_map(|bench| [(bench, 0), (bench, 1)])
                     .find(|(bench, end)| !seats.contains(&(bench.key, *end)));
                 if let Some((bench, end)) = seat {
-                    seats.push((bench.key, end));
+                    // Whoever cannot get there looks no more until they are farther on.
                     person.rested_at = Some(bench.foot);
+                    let before = seat_at(bench, end).before;
+                    if bench.is_a_table && !is_clear_way(&self.stretches, ground, here, before) {
+                        continue;
+                    }
+                    seats.push((bench.key, end));
                     person.rest = Some(Rest {
                         bench: *bench,
                         end,
