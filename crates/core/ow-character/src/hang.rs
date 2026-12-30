@@ -2,8 +2,9 @@
 //!
 //! Someone who keeps low and goes over an edge lets themselves down from it
 //! instead of falling, and whoever jumps at one with the same control held stays
-//! at it. From there they go along it hand over hand, climb up, or let go. Like
-//! a climb it is found from what a walk asks of the world, so that nothing on
+//! at it. From there they go along it hand over hand and round its corners, leap
+//! to another edge beside, behind or over them, climb up, or let go. Like a climb
+//! it is found from what a walk asks of the world, so that nothing on
 //! the map is marked.
 
 use crate::CharacterRules;
@@ -21,6 +22,9 @@ const UNDER_EDGE_M: f64 = 0.35;
 const LOOKED_FOR_M: [f64; 3] = [0.05, 0.14, 0.26];
 /// How much an edge may go up or down from one look to the next, in metres.
 const EDGE_CHANGES_M: f64 = 0.3;
+/// What is found this near to where the look down for a top begins goes on up from
+/// there, in metres.
+const INSIDE_M: f64 = 1e-3;
 /// How far away an edge is still held, in metres.
 const HELD_WITHIN_M: f64 = 0.4;
 /// How far beyond an edge someone looks back at it to let themselves down, and
@@ -43,12 +47,55 @@ const STANDS_IN_M: f64 = 0.42;
 const LETS_GO_M_S: f64 = 0.4;
 /// The push sideways or at the wall that counts as one, 0 to 1.
 const PUSHES_FROM: f64 = 0.3;
+/// How far a stick may move and still be held the same way.
+const SAME_STICK: f32 = 0.4;
+/// How far beside them an edge has to be missing for whoever hangs there to leap,
+/// and how much farther off each next look for another one is, in metres.
+const GAP_FROM_M: f64 = 0.9;
+const LEAP_LOOKS_M: f64 = 0.2;
+/// How much higher or lower than theirs an edge beside or behind them is looked for,
+/// in metres, the likeliest first.
+const LEAP_RISES_M: [f64; 4] = [0.0, 0.5, -0.5, -1.0];
+/// How much more than its own height over them an edge above is looked for each time,
+/// in metres.
+const UP_LOOKS_M: f64 = 0.25;
+/// How far toward the wall beside or above them another edge is reached, in metres.
+const LEAP_INWARD_M: f64 = 0.8;
+/// How squarely somebody faces the edge beside them that they leap to, as the cosine of
+/// the angle between.
+const LEAPS_SQUARELY: f64 = 0.95;
+/// How fast somebody leaps, in metres per second, and the shortest that takes, in
+/// seconds.
+const LEAPS_M_S: f64 = 4.0;
+const LEAPS_FOR_S: f64 = 0.35;
+/// How high over the straight way a leap goes, as a share of how far it is.
+const LEAP_ARC: f64 = 0.1;
 
 /// What someone hangs from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Hang {
     /// The level unit direction to the wall.
     way: DVec3,
+    /// How the stick was held when they began to go along it, ahead and to the right,
+    /// and whether that was to their right (1) or left (-1). As long as it is held
+    /// like that they go on, also round a corner, where the view may not have followed.
+    goes: Option<((f32, f32), f64)>,
+}
+
+impl Hang {
+    fn at(way: DVec3) -> Self {
+        Self { way, goes: None }
+    }
+
+    /// The level unit direction to the right of whoever faces the wall.
+    fn right(&self) -> DVec3 {
+        right_of(self.way)
+    }
+}
+
+/// The level unit direction to the right of whoever looks along `way`.
+pub(crate) fn right_of(way: DVec3) -> DVec3 {
+    DVec3::new(-way.z, 0.0, way.x)
 }
 
 /// An edge near someone.
@@ -81,7 +128,11 @@ fn edge_near(
         .iter()
         .filter_map(|in_m| {
             let on = at + to_wall * (gap_m + rules.radius_m + in_m);
-            let top = world.ground(on.x, on.z, top_m + EDGE_CHANGES_M)?;
+            let below_m = top_m + EDGE_CHANGES_M;
+            // What goes on up from there is a wall, and has no top here.
+            let top = world
+                .ground(on.x, on.z, below_m)
+                .filter(|top| top.height_m < below_m - INSIDE_M)?;
             let is_level = f64::from(top.normal.y) >= rules.max_slope_rad.cos();
             (is_level && (top.height_m - top_m).abs() < EDGE_CHANGES_M).then_some(top.height_m)
         })
@@ -93,10 +144,29 @@ fn edge_near(
     })
 }
 
+/// Where the feet are of whoever hangs from an edge seen from `from`, if there is room.
+fn hangs_at(
+    from: DVec3,
+    edge: &Edge,
+    rules: &CharacterRules,
+    world: &dyn Surroundings,
+) -> Option<DVec3> {
+    let at = from + edge.way * (edge.gap_m - GAP_M);
+    let to = DVec3::new(at.x, edge.top_m - rules.hang_m, at.z);
+    let ground = world.ground(to.x, to.z, to.y + rules.step_height_m)?;
+    let is_clear = ground.height_m < to.y - CLEAR_M;
+    (is_clear && world.sweep(to, edge.way * -CLEAR_M).is_none()).then_some(to)
+}
+
 impl Character {
     /// Whether they hang from an edge by their hands.
     pub fn is_hanging(&self) -> bool {
         self.mode == Mode::Climbing && self.hang.is_some() && self.climb.is_none()
+    }
+
+    /// Whether they are in the air on the way from one edge to another.
+    pub fn is_leaping(&self) -> bool {
+        self.mode == Mode::Climbing && self.climb.is_some_and(|climb| climb.is_leap())
     }
 
     /// Lets someone low, who has just gone over an edge `top_m` high along
@@ -155,19 +225,20 @@ impl Character {
         rules: &CharacterRules,
         world: &dyn Surroundings,
     ) -> bool {
-        let at = from + edge.way * (edge.gap_m - GAP_M);
-        let to = DVec3::new(at.x, edge.top_m - rules.hang_m, at.z);
-        let is_clear = world
-            .ground(to.x, to.z, to.y + rules.step_height_m)
-            .is_some_and(|ground| ground.height_m < to.y - CLEAR_M);
-        if !is_clear || world.sweep(to, edge.way * -CLEAR_M).is_some() {
+        let Some(to) = hangs_at(from, edge, rules, world) else {
             return false;
-        }
-        self.climb = Some(Climb::at_the_top(to - self.position, edge.way, lasts_s));
-        self.hang = Some(Hang { way: edge.way });
+        };
+        let climb = Climb::at_the_top(to - self.position, edge.way, lasts_s);
+        self.goes_to_hang(climb, edge.way);
+        true
+    }
+
+    /// Hangs from an edge along `way` as soon as `climb` has brought them there.
+    fn goes_to_hang(&mut self, climb: Climb, way: DVec3) {
+        self.climb = Some(climb);
+        self.hang = Some(Hang::at(way));
         self.mode = Mode::Climbing;
         self.jump_held = true;
-        true
     }
 
     /// Goes on hanging for one step. `was_held` is whether the jump control was
@@ -194,31 +265,56 @@ impl Character {
             return;
         };
 
+        let stick = (intent.forward, intent.right);
+        let is_same = |held: (f32, f32)| {
+            wish.length() >= PUSHES_FROM && (stick.0 - held.0).hypot(stick.1 - held.1) < SAME_STICK
+        };
+        let goes = hang.goes.filter(|(held, _)| is_same(*held)).or_else(|| {
+            let along = wish.dot(hang.right());
+            (along.abs() >= PUSHES_FROM).then_some((stick, along.signum()))
+        });
+        let hang = Hang { goes, ..hang };
+
+        // Off to another edge, if they jump toward one.
+        let jumps = intent.jump && !was_held;
         let pushes = wish.dot(hang.way);
-        let wants_up = (intent.jump && !was_held) || (pushes > SQUARELY && !intent.dive);
-        if wants_up && let Some(climb) = self.up_from(&edge, rules, world) {
-            let effort_s = climb.rise_m() * rules.climb_stamina_s_per_m;
-            self.stamina_s = (self.stamina_s - effort_s).max(0.0);
-            self.hang = None;
-            self.climb = Some(climb);
+        let is_away = pushes < -SQUARELY && goes.is_none();
+        let to_side = goes.map(|(_, side)| side);
+        if jumps && self.leaps(&hang, (to_side, is_away), rules, world) {
             return;
         }
+        let wants_up = (jumps && !is_away) || (pushes > SQUARELY && goes.is_none() && !intent.dive);
+        if wants_up {
+            if let Some(climb) = self.up_from(&edge, rules, world) {
+                let effort_s = climb.rise_m() * rules.climb_stamina_s_per_m;
+                self.stamina_s = (self.stamina_s - effort_s).max(0.0);
+                self.hang = None;
+                self.climb = Some(climb);
+                return;
+            }
+            if jumps && self.leaps_up(&hang, rules, world) {
+                return;
+            }
+        }
 
-        // Along it, hand over hand, as far as it goes.
-        let right = DVec3::new(-hang.way.z, 0.0, hang.way.x);
-        let along = wish.dot(right);
-        let motion = right * (along * rules.shimmy_speed_m_s.max(0.0) * dt);
-        let next = if along.abs() < PUSHES_FROM || world.sweep(self.position, motion).is_some() {
-            None
-        } else {
-            look(self.position + motion).map(|edge| (self.position + motion, edge))
-        };
+        // Along it, hand over hand, as far as it goes, and round its corners.
+        let speed_m_s = rules.shimmy_speed_m_s.max(0.0) * wish.length();
+        let motion = goes.map(|(_, side)| hang.right() * (side * speed_m_s * dt));
+        let next = motion.and_then(|motion| match world.sweep(self.position, motion) {
+            None => look(self.position + motion).map(|edge| (self.position + motion, edge)),
+            Some(_) => self
+                .edge_of_the_next_wall(motion, top_m, rules, world)
+                .map(|edge| (self.position, edge)),
+        });
         let (at, edge) = next.unwrap_or((self.position, edge));
         let before = self.position;
         let level = at + edge.way * (edge.gap_m - GAP_M);
         self.position = DVec3::new(level.x, edge.top_m - rules.hang_m, level.z);
         self.velocity = (self.position - before) / dt;
-        self.hang = Some(Hang { way: edge.way });
+        self.hang = Some(Hang {
+            way: edge.way,
+            ..hang
+        });
         self.turn_toward(edge.way, dt);
 
         // The ground or the water may come up to meet them.
@@ -237,6 +333,110 @@ impl Character {
             self.velocity = DVec3::ZERO;
             self.mode = if floats { Mode::Swimming } else { Mode::OnFoot };
         }
+    }
+
+    /// The edge of the wall that ends the one they go along by `motion`, in the corner
+    /// between the two.
+    fn edge_of_the_next_wall(
+        &self,
+        motion: DVec3,
+        top_m: f64,
+        rules: &CharacterRules,
+        world: &dyn Surroundings,
+    ) -> Option<Edge> {
+        let way = motion.try_normalize()?;
+        edge_near((self.position, top_m), way, HELD_WITHIN_M, rules, world)
+    }
+
+    /// Leaps to an edge beside them, on the side where theirs ends (1 for the right,
+    /// -1 for the left), or to one behind them. Returns false when there is none.
+    fn leaps(
+        &mut self,
+        hang: &Hang,
+        (to_side, is_away): (Option<f64>, bool),
+        rules: &CharacterRules,
+        world: &dyn Surroundings,
+    ) -> bool {
+        if rules.leap_m < GAP_FROM_M {
+            return false;
+        }
+        let top_m = self.position.y + rules.hang_m;
+        if is_away {
+            let back = hang.way * -1.0;
+            return LEAP_RISES_M.iter().any(|rise_m| {
+                let reach_m = (rules.leap_back_m - rules.radius_m * 2.0).max(0.0);
+                let seen = (self.position, top_m + rise_m);
+                edge_near(seen, back, reach_m, rules, world)
+                    .is_some_and(|edge| self.leaps_to(self.position, &edge, rules, world))
+            });
+        }
+        let Some(side) = to_side else {
+            return false;
+        };
+        let beside = |far_m: f64| self.position + hang.right() * (side * far_m);
+        let goes_on = edge_near(
+            (beside(GAP_FROM_M), top_m),
+            hang.way,
+            HELD_WITHIN_M,
+            rules,
+            world,
+        );
+        if goes_on.is_some() {
+            return false;
+        }
+        let looks = ((rules.leap_m - GAP_FROM_M) / LEAP_LOOKS_M).max(0.0) as u32;
+        let found = (0..=looks).find_map(|look| {
+            let at = beside(GAP_FROM_M + f64::from(look) * LEAP_LOOKS_M);
+            LEAP_RISES_M.iter().find_map(|rise_m| {
+                let seen = (at, top_m + rise_m);
+                let edge = edge_near(seen, hang.way, LEAP_INWARD_M, rules, world)?;
+                // Not at the very corner of another building.
+                let is_square = edge.way.dot(hang.way) > LEAPS_SQUARELY;
+                (is_square && hangs_at(at, &edge, rules, world).is_some()).then_some((at, edge))
+            })
+        });
+        found.is_some_and(|(at, edge)| self.leaps_to(at, &edge, rules, world))
+    }
+
+    /// Leaps to an edge over them. Returns false when there is none in reach.
+    fn leaps_up(&mut self, hang: &Hang, rules: &CharacterRules, world: &dyn Surroundings) -> bool {
+        let top_m = self.position.y + rules.hang_m;
+        let looks = (rules.leap_up_m / UP_LOOKS_M).max(0.0) as u32;
+        // The first is the one they hang from.
+        (2..=looks).any(|look| {
+            let seen = (self.position, top_m + f64::from(look) * UP_LOOKS_M);
+            edge_near(seen, hang.way, LEAP_INWARD_M, rules, world)
+                .filter(|edge| edge.top_m > top_m + EDGE_CHANGES_M)
+                .is_some_and(|edge| self.leaps_to(self.position, &edge, rules, world))
+        })
+    }
+
+    /// Leaps to hang at an edge seen from `from`, if nothing is in the way.
+    fn leaps_to(
+        &mut self,
+        from: DVec3,
+        edge: &Edge,
+        rules: &CharacterRules,
+        world: &dyn Surroundings,
+    ) -> bool {
+        let effort_s = rules.leap_stamina_s.max(0.0);
+        let Some(to) = hangs_at(from, edge, rules, world).filter(|_| self.stamina_s > effort_s)
+        else {
+            return false;
+        };
+        let go = to - self.position;
+        let highest = self.position + DVec3::new(0.0, go.y.max(0.0), 0.0);
+        if world.sweep(highest, flat(go)).is_some() {
+            return false;
+        }
+        let far_m = go.length();
+        let lasts_s = (far_m / LEAPS_M_S).max(LEAPS_FOR_S);
+        self.stamina_s -= effort_s;
+        self.goes_to_hang(
+            Climb::leap(go, far_m * LEAP_ARC, edge.way, lasts_s),
+            edge.way,
+        );
+        true
     }
 
     /// The climb from hanging at an edge up onto it, if there is room there.
@@ -271,6 +471,7 @@ impl Character {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::{Block, Blocks};
     use crate::motor::{Blocked, Gait, Ground};
     use ow_math::Vec3;
 
@@ -402,6 +603,147 @@ mod tests {
         let mut who = hangs(&WALL);
         steps(&mut who, 120.0, Intent::default(), &WALL);
         assert_eq!(who.position.y, 0.0);
+    }
+
+    /// Someone who hangs in the middle of the north side of the block that begins at 0
+    /// and goes 4 m east and west and 6 m south, `ROOF_M` high, among other blocks.
+    fn hangs_among(others: &[Block]) -> (Character, Blocks) {
+        let mut blocks = vec![Block::on_the_ground((-4.0, 4.0), (0.0, 6.0), ROOF_M)];
+        blocks.extend_from_slice(others);
+        let world = Blocks(blocks);
+        let rules = CharacterRules::realistic();
+        let mut who = Character::new(DVec3::new(0.0, ROOF_M, 1.0), 0.0, &rules);
+        let low = Intent {
+            forward: 1.0,
+            dive: true,
+            ..Intent::default()
+        };
+        goes(&mut who, 2.5, low, &world);
+        assert!(who.is_hanging(), "{who:?}");
+        goes(&mut who, 0.1, Intent::default(), &world);
+        (who, world)
+    }
+
+    fn goes(who: &mut Character, seconds: f64, intent: Intent, world: &Blocks) -> Vec<Gait> {
+        let rules = CharacterRules::realistic();
+        (0..(seconds / DT).round() as usize)
+            .map(|_| who.step(DT, &intent, &rules, world).gait)
+            .collect()
+    }
+
+    /// The controls of somebody whose view looks south: `right` is west.
+    fn looks_south(forward: f32, right: f32, jump: bool) -> Intent {
+        Intent {
+            forward,
+            right,
+            heading_rad: std::f32::consts::PI,
+            jump,
+            ..Intent::default()
+        }
+    }
+
+    #[test]
+    fn hand_over_hand_goes_round_the_corners_of_a_building() {
+        let (mut who, world) = hangs_among(&[]);
+        // To the west, and round the corner on to the west side with the same key.
+        let gaits = goes(&mut who, 8.0, looks_south(0.0, 1.0, false), &world);
+        assert!(gaits.iter().all(|gait| *gait == Gait::Hang), "{who:?}");
+        assert!((who.position.x + 4.33).abs() < 0.05, "{who:?}");
+        assert!(who.position.z > 0.5, "{who:?}");
+        // They face it, to the east.
+        assert!((who.facing_rad - std::f64::consts::FRAC_PI_2).abs() < 0.05);
+        // The other way they go back, and with the stick let go they stay.
+        let at = who.position;
+        goes(&mut who, 0.5, Intent::default(), &world);
+        assert!((who.position - at).length() < 1e-6);
+        // Now the view has followed, to the east: left is north.
+        let north = Intent {
+            right: -1.0,
+            heading_rad: std::f32::consts::FRAC_PI_2,
+            ..Intent::default()
+        };
+        goes(&mut who, 4.0, north, &world);
+        assert!(who.is_hanging() && who.position.z < -0.3, "{who:?}");
+    }
+
+    #[test]
+    fn in_a_corner_the_hands_go_on_along_the_other_wall() {
+        // A wing as high goes north from the west end.
+        let wing = Block::on_the_ground((-6.0, -2.0), (-8.0, 0.0), ROOF_M);
+        let (mut who, world) = hangs_among(&[wing]);
+        goes(&mut who, 5.0, looks_south(0.0, 1.0, false), &world);
+        assert!(who.is_hanging(), "{who:?}");
+        assert!((who.position.x + 1.67).abs() < 0.05, "{who:?}");
+        assert!(who.position.z < -1.0, "{who:?}");
+        // A higher one ends the way.
+        let wing = Block::on_the_ground((-6.0, -2.0), (-8.0, 0.0), ROOF_M + 3.0);
+        let (mut who, world) = hangs_among(&[wing]);
+        goes(&mut who, 5.0, looks_south(0.0, 1.0, false), &world);
+        assert!(who.is_hanging() && who.position.z > -0.4, "{who:?}");
+    }
+
+    #[test]
+    fn a_leap_to_the_side_crosses_a_gap_and_no_wide_one() {
+        for (gap_m, higher_m, makes_it) in [(1.2, 0.0, true), (1.0, 0.5, true), (3.0, 0.0, false)] {
+            let near = -4.0 - gap_m;
+            let other = Block::on_the_ground((near - 4.0, near), (0.0, 6.0), ROOF_M + higher_m);
+            let (mut who, world) = hangs_among(&[other]);
+            goes(&mut who, 5.0, looks_south(0.0, 1.0, false), &world);
+            assert!(who.is_hanging() && who.position.x > -4.4, "{who:?}");
+            let breath = who.stamina_s;
+            let gaits = goes(&mut who, 0.2, looks_south(0.0, 1.0, true), &world);
+            assert_eq!(gaits.contains(&Gait::Leap), makes_it, "{gap_m}: {who:?}");
+            if makes_it {
+                goes(&mut who, 1.0, Intent::default(), &world);
+                assert!(who.is_hanging() && who.position.x < near, "{who:?}");
+                let top_m = who.position.y + CharacterRules::realistic().hang_m;
+                assert!((top_m - ROOF_M - higher_m).abs() < 1e-6);
+                assert!(who.stamina_s < breath - 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_leap_back_crosses_an_alley_and_ends_facing_the_other_wall() {
+        let other = Block::on_the_ground((-4.0, 4.0), (-9.0, -2.5), ROOF_M - 0.6);
+        let (mut who, world) = hangs_among(&[other]);
+        goes(&mut who, 0.1, looks_south(-1.0, 0.0, true), &world);
+        assert!(who.is_leaping(), "{who:?}");
+        goes(&mut who, 1.5, Intent::default(), &world);
+        assert!(who.is_hanging(), "{who:?}");
+        assert!((who.position.z + 2.17).abs() < 0.02, "{who:?}");
+        assert!(who.facing_rad.abs() < 0.05, "{who:?}");
+        // With nothing behind them they stay where they are.
+        let (mut who, world) = hangs_among(&[]);
+        goes(&mut who, 1.0, looks_south(-1.0, 0.0, true), &world);
+        assert!(who.is_hanging() && who.position.z > -0.4, "{who:?}");
+    }
+
+    #[test]
+    fn a_leap_up_reaches_a_ledge_over_one_too_narrow_to_stand_on() {
+        // East of the roof a ledge a hand deep runs along a wall, under the eaves of a
+        // roof 0.8 m higher.
+        let world = Blocks(vec![
+            Block::on_the_ground((-4.0, 0.0), (0.0, 6.0), ROOF_M),
+            Block::on_the_ground((0.0, 4.0), (0.0, 0.1), ROOF_M),
+            Block::on_the_ground((0.0, 4.0), (0.1, 6.0), ROOF_M + 0.8),
+            Block::on_the_ground((0.0, 4.0), (0.0, 6.0), ROOF_M + 0.8).from(ROOF_M + 0.6),
+        ]);
+        let rules = CharacterRules::realistic();
+        let mut who = Character::new(DVec3::new(-1.0, ROOF_M, 1.0), 0.0, &rules);
+        let low = Intent {
+            forward: 1.0,
+            dive: true,
+            ..Intent::default()
+        };
+        goes(&mut who, 2.5, low, &world);
+        goes(&mut who, 3.0, looks_south(0.0, -1.0, false), &world);
+        assert!(who.is_hanging() && who.position.x > 0.8, "{who:?}");
+        goes(&mut who, 0.1, Intent::default(), &world);
+        goes(&mut who, 0.1, looks_south(0.0, 0.0, true), &world);
+        goes(&mut who, 1.0, Intent::default(), &world);
+        assert!(who.is_hanging(), "{who:?}");
+        assert!((who.position.y + rules.hang_m - ROOF_M - 0.8).abs() < 0.01);
     }
 
     #[test]
