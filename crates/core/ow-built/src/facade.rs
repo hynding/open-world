@@ -150,6 +150,10 @@ const CELLS_DOWN: u32 = BARE_ROW + 1;
 /// and how many cells of it each front has.
 const BARE_ROW: u32 = WALL_CELLS + Covering::ALL.len() as u32 * CELLS_HIGH;
 const BARE_CELLS: u32 = ALL_CELLS / Front::ALL.len() as u32;
+/// How much at the edge of a front without windows is left out, in pixels: a board or a brick.
+/// Seen from some way off, what is beside it in the picture runs into that: the tiles of roofs
+/// were a dashed line across plain walls.
+const BARE_EDGE_PX: u32 = 8;
 /// How far the ground may reach up a storey before its windows are left out, in metres: a
 /// little less than its sills are high.
 const TO_SILL_M: f64 = 0.6;
@@ -1274,12 +1278,15 @@ impl WallWindows {
     fn add_shut(&self, pieces: &mut Vec<Laid>, (left, top): Plan, (right, foot): Plan) {
         let from = f64::from(self.front.number() * BARE_CELLS);
         let (first_bay, storey) = ((left + SEAM_CELLS).floor(), (top + SEAM_CELLS).floor());
-        // A hair stays clear of what is over and under it in the picture.
-        let edge = 0.5 / f64::from(CELL_PX);
+        let edge = f64::from(BARE_EDGE_PX) / f64::from(CELL_PX);
+        let within = |cells: f64, of: f64| {
+            let share = (cells / of).clamp(0.0, 1.0);
+            edge + share * (of - 2.0 * edge)
+        };
         let uv = |x: f64, y: f64| {
             cell_uv(
-                from + (x - first_bay).clamp(edge, f64::from(BARE_CELLS) - edge),
-                f64::from(BARE_ROW) + (y - storey).clamp(edge, 1.0 - edge),
+                from + within(x - first_bay, f64::from(BARE_CELLS)),
+                f64::from(BARE_ROW) + within(y - storey, 1.0),
             )
         };
         pieces.push(self.laid((left, top), (right, foot), &uv));
@@ -1489,11 +1496,13 @@ mod tests {
             let wall = WallWindows::on(front, 5.0, (0.0, 3.2), 0.37, 1).unwrap();
             let pieces = wall.shut().pieces((0.0, 5.0, 0.0, 3.2));
             assert!(!pieces.is_empty());
+            // Well clear of the roofs' tiles, which are over it in the picture.
+            let clear = f64::from(BARE_EDGE_PX) / f64::from(CELL_PX * CELLS_DOWN);
             assert!(
                 pieces
                     .iter()
                     .flat_map(|(_, uvs)| uvs)
-                    .all(|uv| uv[1] > bare)
+                    .all(|uv| f64::from(uv[1] - bare) > clear - 1e-6)
             );
         }
     }
