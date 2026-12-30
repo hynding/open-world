@@ -24,6 +24,8 @@ use ow_session::PlayerStatus;
 const PLACE: (&str, f64) = ("Lookout Point", 400.0);
 /// What the dialogue adapter says.
 const BETTER: &str = "Between you and me, it is mostly feet.";
+/// What is offered beside somebody who can be spoken to.
+const TALK: &str = "Press E to talk to ";
 /// How many lines the list has under what was said.
 const CHOICES: usize = 9;
 
@@ -164,20 +166,31 @@ pub fn check_asking(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Asking
 /// Walks up to somebody who sits in the hall and asks what brings them there.
 fn talk_to_a_sitter(session: &mut Session) -> Result<(), String> {
     let stands = session.run("looking for somebody", 0.2)?;
+    let desk = (stands.east_m, stands.north_m);
     let halls: HallWatch = resource(session);
-    let away = |at: &(f64, f64)| (at.0 - stands.east_m).hypot(at.1 - stands.north_m);
-    let sits = halls
+    let away = |at: &(f64, f64)| (at.0 - desk.0).hypot(at.1 - desk.1);
+    let mut sitters: Vec<(f64, f64)> = halls
         .taken
         .iter()
         .map(|place| spot(session, *place))
-        .min_by(|a, b| away(a).total_cmp(&away(b)))
-        .ok_or("nobody sits there")?;
-    walk_to(session, "walking up to somebody seated", sits, 0.8, 20.0)?;
-    session.run("standing by them", 0.3)?;
-    let prompt = session.status().prompt;
-    expect(prompt.starts_with("Press E to talk to "), || {
-        format!("whoever sits there should be spoken to, not {prompt:?}")
-    })?;
+        .collect();
+    sitters.sort_by(|a, b| away(a).total_cmp(&away(b)));
+    // Straight ahead a table may stand in the way, or a free seat may be nearer: then the next.
+    let mut offered = Vec::new();
+    for sits in sitters {
+        let is_there = walk_to(session, "walking up to somebody seated", sits, 0.7, 8.0).is_ok();
+        session.set(|input| input.forward = 0.0);
+        session.run("standing by them", 0.3)?;
+        offered.push((is_there, session.status().prompt));
+        if offered.last().is_some_and(|(_, it)| it.starts_with(TALK)) {
+            break;
+        }
+        walk_to(session, "walking back", desk, 0.4, 20.0)?;
+    }
+    expect(
+        offered.last().is_some_and(|(_, it)| it.starts_with(TALK)),
+        || format!("whoever sits there should be spoken to, not {offered:?}"),
+    )?;
     session.set(|input| input.use_presses += 1);
     session.run("speaking to them", 0.3)?;
     let why = asked(session, "What brings you here?")?;

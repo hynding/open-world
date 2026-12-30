@@ -149,11 +149,16 @@ impl PlayServer {
     /// Whether a player stands right at a free seat, so that they mean to sit down rather than to
     /// speak to whoever works near by.
     pub(super) fn is_at_a_seat(&self, player: &Player) -> bool {
+        self.seat_away_m(player).is_some()
+    }
+
+    /// How far off the free seat is that a player stands right at, in metres, if there is one.
+    pub(super) fn seat_away_m(&self, player: &Player) -> Option<f64> {
         const RIGHT_AT_M: f64 = 0.8;
-        self.bench_near(player).is_some_and(|(bench, end)| {
-            let seat = seat_at(&bench, end).place.to_ecef();
-            seat.distance(player.place.to_ecef()) <= RIGHT_AT_M
-        })
+        let (bench, end) = self.bench_near(player)?;
+        let seat = seat_at(&bench, end).place.to_ecef();
+        let away_m = seat.distance(player.place.to_ecef());
+        (away_m <= RIGHT_AT_M).then_some(away_m)
     }
 
     /// The bench a player may sit down on, and which end of it is free.

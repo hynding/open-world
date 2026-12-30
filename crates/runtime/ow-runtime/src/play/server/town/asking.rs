@@ -757,12 +757,20 @@ impl PlayServer {
         Some((Whom::Seat(hall, seat), super::identity(id)))
     }
 
+    /// The same for a player on their feet, unless a free seat is nearer: they may sit down.
+    fn sitter_before(&self, player: &Player) -> Option<(Whom, Identity)> {
+        let (whom, who) = self.sitter_by(player)?;
+        let sits = self.town.whereabouts_of(whom)?.to_ecef();
+        let away_m = sits.distance(player.place.to_ecef());
+        let is_nearest = self
+            .seat_away_m(player)
+            .is_none_or(|seat_m| away_m < seat_m);
+        is_nearest.then_some((whom, who))
+    }
+
     /// What the use control would do beside somebody who sits in a hall or at a table.
     pub(super) fn sitter_prompt(&self, player: &Player) -> Option<String> {
-        if self.is_at_a_seat(player) {
-            return None;
-        }
-        let (_, who) = self.sitter_by(player)?;
+        let (_, who) = self.sitter_before(player)?;
         Some(format!("Press E to talk to {}", given(&who)))
     }
 
@@ -793,13 +801,8 @@ impl PlayServer {
     /// The use control beside somebody who sits in a hall or at a table. Returns whether the
     /// press was used up.
     pub(super) fn use_sitter(&mut self, peer: PeerId) -> bool {
-        let found = self.players.get(&peer).and_then(|player| {
-            if self.is_at_a_seat(player) {
-                return None;
-            }
-            self.sitter_by(player)
-        });
-        let Some((whom, who)) = found else {
+        let player = self.players.get(&peer);
+        let Some((whom, who)) = player.and_then(|player| self.sitter_before(player)) else {
             return false;
         };
         self.begin_asking(peer, whom, Some(say(&who, &Topic::Greeting)));
