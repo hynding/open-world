@@ -2,6 +2,7 @@
 //! wheels in their arches, lamps, and what else a car has on its outside.
 
 use crate::apart::Marks;
+use crate::bike_mesh::tube;
 use crate::golf_cart_mesh::push_golf_cart;
 use crate::primitives::{push_box, push_wheel, shade};
 use crate::tow_truck_mesh::push_tow_truck;
@@ -51,6 +52,8 @@ const POST_M: f32 = 0.055;
 const ARCH: f32 = 1.17;
 /// The gap between two doors, in metres.
 const GAP_M: f32 = 0.015;
+/// How thick the end of the exhaust is, as a radius in metres.
+const EXHAUST_M: f32 = 0.028;
 
 /// Whether a car that was made in `color` is electric.
 pub(crate) fn is_electric([r, g, b, _]: [f32; 4]) -> bool {
@@ -667,7 +670,7 @@ pub(crate) fn push_car(
         push_panel(mesh, plate, (0.3, 0.13), PLATE);
         marks.mark(bumper, from, mesh);
     }
-    add_trim(mesh, body, (size, floor, low), &top_at, &at_z);
+    add_trim(mesh, body, (size, floor, low, foot_at(1.0)), &top_at, &at_z);
     if body == CarKind::Pickup {
         // A dark cover lies over the bed, clear of the body's rounded back.
         let (from, to) = (0.60, 0.975);
@@ -683,11 +686,11 @@ pub(crate) fn push_car(
 
 /// Adds the small parts of a car's outside: the blinkers and the reversing lamps, the line
 /// under the lid of its boot, sills between the wheels, wipers and an exhaust. `low` is where
-/// its body begins.
+/// its body begins, and `ends_at` where it does at its tail.
 fn add_trim(
     mesh: &mut MeshData,
     body: CarKind,
-    (size, floor, low): (Vec3, f32, f32),
+    (size, floor, low, ends_at): (Vec3, f32, f32, f32),
     top_at: &dyn Fn(f32) -> f32,
     at_z: &dyn Fn(f32) -> f32,
 ) {
@@ -737,12 +740,9 @@ fn add_trim(
         push_face(mesh, [to, from, from + thick, to + thick], DARK);
     }
     if body != CarKind::Electric {
-        push_box(
-            mesh,
-            Vec3::new(half * 0.55, low + 0.01, tail - 0.03),
-            Vec3::new(0.07, 0.05, 0.12),
-            RIM,
-        );
+        // Close under the end of the body, which curves up there, and into it farther in.
+        let at = |z: f32| Vec3::new(half * 0.55, ends_at - 0.012, z);
+        tube(mesh, at(tail - 0.4), at(tail + 0.02), EXHAUST_M, RIM);
     }
 }
 
