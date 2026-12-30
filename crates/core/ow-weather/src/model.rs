@@ -13,7 +13,7 @@ use ow_rules::rule_struct;
 use ow_sky::WorldTime;
 
 use crate::calendar::{civil_date, days_in_month};
-use crate::{Climate, LowCloud, Month, Weather, WeatherKind};
+use crate::{Climate, LandWind, LowCloud, Month, Weather, WeatherKind};
 
 /// The number of seconds in an hour.
 const SECONDS_PER_HOUR: f64 = 3_600.0;
@@ -118,6 +118,9 @@ rule_struct! {
         /// How much the weather differs from place to place: 1 as the
         /// real coast has it, 0 the same everywhere.
         place_scale: 1.0,
+        /// How much hills, bluffs and buildings bend the wind near them: 1 as the
+        /// real ones do, 0 not at all.
+        land_wind: 1.0,
         /// The chance that a stroke of lightning near the players puts the
         /// power out for a while.
         strike_cuts_power: 0.08,
@@ -756,6 +759,7 @@ impl WeatherModel {
             lightning_per_min: conditions.lightning_per_min,
             sea_c: month.sea_c,
             low_cloud,
+            land: LandWind::NONE,
         }
     }
 

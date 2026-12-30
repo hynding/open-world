@@ -80,7 +80,7 @@ pub(crate) fn between(laid: &Laid, from_m: f64, to_m: f64) -> Vec<LaidPoint> {
 }
 
 /// A place `out_m` metres to the left of a point of a road.
-fn beside(point: &LaidPoint, out_m: f64) -> Plan {
+pub(crate) fn beside(point: &LaidPoint, out_m: f64) -> Plan {
     (
         point.at.0 + point.left.0 * out_m,
         point.at.1 + point.left.1 * out_m,

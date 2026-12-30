@@ -41,6 +41,9 @@ const KEEPS: f64 = 1.15;
 /// a frame: one near cell, or a few far ones.
 const COST: [u32; 3] = [1, 4, 12];
 const COST_PER_FRAME: u32 = 12;
+/// How many cells' land is looked over in a frame. That takes a few milliseconds each,
+/// however plainly the plants on it are drawn.
+const SURVEYS_PER_FRAME: u32 = 2;
 /// How many cells a frame are looked at for ground that has changed under
 /// them.
 const CHECKED_PER_FRAME: usize = 4;
@@ -411,6 +414,7 @@ impl FloraLayer {
         self.waiting = 0;
         // Several quarters come from one survey.
         let mut survey: Option<(TileId, Option<LandSurvey>)> = None;
+        let mut surveys = 0;
         for (id, detail, _) in &wanted {
             let is_made = self
                 .drawn
@@ -428,6 +432,10 @@ impl FloraLayer {
                 continue;
             };
             if survey.as_ref().is_none_or(|(of, _)| *of != cell) {
+                if surveys >= SURVEYS_PER_FRAME {
+                    continue;
+                }
+                surveys += 1;
                 let mut bars = Bars::default();
                 land.built_in(&around(cell), &mut |buildings, roads| {
                     bars.add(cell, buildings, roads);

@@ -13,7 +13,7 @@ use crate::mesh::{
 };
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, Road, RoadKind, Roof};
 use crate::verge::{add_pits, add_verge, verge_beside_m};
-use crate::worn::{gutters, worn};
+use crate::worn::{gutters, seed_of, worn};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_point, triangulate};
 use ow_math::{DVec3, hypot, length_2d};
@@ -1204,7 +1204,7 @@ fn worn_on(road: &Road, half_m: f64, laid: &Laid) -> Vec<Vec<(Strip, (f64, f64))
     let (Some((_, begins_m)), Some(first)) = (pavement(road.kind), road.points.first()) else {
         return Vec::new();
     };
-    let seed = (f64::from(variation(first.point)) * 4e9) as u64;
+    let seed = seed_of(variation(first.point));
     let lanes = (road.lanes_each_way(), road.goes_one_way());
     worn(
         (road.kind, seed),

@@ -175,6 +175,7 @@ fn is_polished(kind: StandIn) -> bool {
             | StandIn::Boat
             | StandIn::JetSki
             | StandIn::Paddleboard
+            | StandIn::Kayak
             | StandIn::WindBoard
             | StandIn::WindBoardSailed
             | StandIn::Bike
@@ -698,6 +699,11 @@ impl Presenter {
                     | StandIn::Sliding
                     | StandIn::Rolling
                     | StandIn::Hanging
+                    | StandIn::InCover
+                    | StandIn::LookingLeft
+                    | StandIn::LookingRight
+                    | StandIn::LookingOver
+                    | StandIn::Leaping
                     | StandIn::OnLadder
                     | StandIn::OnRings
                     | StandIn::Struggling

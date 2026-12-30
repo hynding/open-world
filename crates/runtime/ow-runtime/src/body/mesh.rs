@@ -111,6 +111,8 @@ pub(crate) enum Part {
     SmallPhone,
     Umbrella,
     Paddle,
+    /// The paddle of a kayak, with a blade at each end.
+    TwoBlades,
     /// What somebody wears or carries on some day.
     Worn(Costume),
 }
@@ -141,6 +143,7 @@ impl Part {
             | Self::SmallPhone
             | Self::Glasses(_)
             | Self::Paddle
+            | Self::TwoBlades
             | Self::Under(_)
             | Self::Eyes(_)
             | Self::Mouth
@@ -211,6 +214,7 @@ impl Part {
             has(looks.has_phone(), Self::Phone, Joint::Chest),
             has(looks.reads(), Self::SmallPhone, Joint::Elbow(0)),
             has(looks.has_paddle(), Self::Paddle, Joint::Paddle),
+            has(looks.has_two_blades(), Self::TwoBlades, Joint::Paddle),
             looks
                 .costume()
                 .map(|costume| (Self::Worn(costume), Joint::Chest)),
@@ -452,6 +456,7 @@ impl Part {
             Self::Phone => push_phone(&mut mesh),
             Self::Umbrella => push_umbrella(&mut mesh),
             Self::Paddle => push_paddle(&mut mesh),
+            Self::TwoBlades => push_two_blades(&mut mesh),
             Self::Worn(costume) => costume.mesh(&mut mesh),
             Self::Shin => push_form(
                 &mut mesh,
@@ -580,6 +585,32 @@ const BLADE_BENT_RAD: f32 = 0.17;
 const SHAFT_M: f32 = 0.03;
 const SHAFT: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const BLADE: [f32; 4] = [0.85, 0.6, 0.06, 1.0];
+
+/// How far apart the hands on the paddle of a kayak are, how far its shaft goes on past each,
+/// and how long, wide and thick a blade is, in metres.
+const HANDS_APART_M: f32 = 0.66;
+const PAST_HAND_M: f32 = 0.4;
+const KAYAK_BLADE_M: Vec3 = Vec3::new(0.17, 0.46, 0.014);
+
+/// The paddle of a kayak, with the right hand at the origin and the left one straight above.
+fn push_two_blades(mesh: &mut MeshData) {
+    let mut own = MeshData::default();
+    let middle = Vec3::Y * (HANDS_APART_M * 0.5);
+    let half_m = HANDS_APART_M * 0.5 + PAST_HAND_M;
+    push_box(
+        &mut own,
+        middle,
+        Vec3::new(SHAFT_M, half_m * 2.0, SHAFT_M),
+        SHAFT,
+    );
+    let half = KAYAK_BLADE_M * 0.5;
+    for side in [-1.0, 1.0] {
+        let at = middle + Vec3::Y * (side * (half_m + half.y * 0.85));
+        push_disc(&mut own, at, half, BLADE, BLADE);
+    }
+    own.uvs.resize(own.positions.len(), [0.0, 0.0]);
+    add(mesh, &own, (Vec3::ZERO, Quat::IDENTITY), Vec3::ONE, WHITE);
+}
 
 /// A paddle for someone who stands, with the lower hand at the origin and the blade down.
 fn push_paddle(mesh: &mut MeshData) {

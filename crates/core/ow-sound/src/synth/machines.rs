@@ -537,3 +537,59 @@ pub(super) fn backing() -> Tape {
     Tape::tone(1.0, |_| 1_250.0, &[1.0, 0.12, 0.3, 0.05, 0.1])
         .shaped(|t| ((t - 0.02) / 0.006).clamp(0.0, 1.0) * ((0.5 - t) / 0.008).clamp(0.0, 1.0))
 }
+
+pub(super) fn garage_motor() -> Tape {
+    // A small motor under the ceiling, a chain that ticks over its wheel, and rollers in
+    // their tracks; the door bumps as it sets off and as it stops.
+    let seconds = 3.2;
+    let hum = Tape::tone(
+        seconds,
+        |t| 116.0 + 6.0 * (t * 3.0).min(1.0),
+        &[0.7, 1.0, 0.5, 0.6, 0.2, 0.3],
+    );
+    let rollers = Tape::noise(seconds, 281)
+        .band(700.0, 0.8)
+        .shaped(|t| 0.6 + 0.4 * (TAU * 5.0 * t).sin());
+    let link = Tape::ring(0.04, &[(1_300.0, 0.006, 1.0), (2_700.0, 0.004, 0.7)]);
+    let mut out = hum.with(&rollers, 1.0);
+    for at in 0..36 {
+        out = out.with_at(&link, 0.1 + 0.08 * at as f32, 0.5);
+    }
+    let ends = |t: f32| (t / 0.06).min(1.0) * ((seconds - t) / 0.12).clamp(0.0, 1.0);
+    let bump = Tape::ring(
+        0.3,
+        &[(92.0, 0.05, 1.0), (210.0, 0.03, 0.8), (480.0, 0.015, 0.4)],
+    );
+    out.shaped(ends)
+        .with_at(&bump, 0.0, 0.8)
+        .with_at(&bump, seconds - 0.32, 1.0)
+}
+
+pub(super) fn alarm_bell() -> Tape {
+    // A hammer on a steel gong a dozen times a second, for as long as there is power.
+    let (seconds, blows) = (2.0, 24);
+    let gong = Tape::ring(
+        0.9,
+        &[
+            (1_480.0, 0.25, 0.7),
+            (2_310.0, 0.2, 1.0),
+            (3_620.0, 0.12, 0.6),
+            (5_150.0, 0.06, 0.3),
+        ],
+    );
+    let mut out = Tape::blank(seconds);
+    for at in 0..blows {
+        out = out.round(&gong, seconds * at as f32 / blows as f32, 0.5);
+    }
+    out
+}
+
+pub(super) fn fire_horn() -> Tape {
+    // Half a second on and half off three times, and a second more of quiet: what everywhere
+    // in the country means that all must leave.
+    Tape::tone(4.0, |_| 3_050.0, &[1.0, 0.3, 0.12]).shaped(|t| {
+        let within = t % 1.0;
+        let on = if t < 3.0 { 1.0 } else { 0.0 };
+        on * ((within - 0.02) / 0.006).clamp(0.0, 1.0) * ((0.5 - within) / 0.008).clamp(0.0, 1.0)
+    })
+}

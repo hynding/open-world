@@ -316,6 +316,7 @@ impl FlyCamera {
                 far_m: far as f32,
             },
             exposure_ev100,
+            focus: None,
         }
     }
 }

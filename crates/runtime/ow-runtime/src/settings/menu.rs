@@ -73,6 +73,8 @@ pub enum Pressed {
     Challenges,
     /// They were closed for the player's friends.
     Friends,
+    /// They were closed for the player's pictures and films.
+    Studio,
     /// They were closed to spell something out.
     Spell(Spelling),
     /// They were closed to do what a key does.
@@ -315,6 +317,9 @@ impl Menu {
                 if at.door == DoorStands::Inside {
                     ways.push(page("Saved games", Page::Saves));
                     ways.push(press("Step out of the world", Key::Z));
+                }
+                if at.plays {
+                    ways.push(out("Pictures and films", Pressed::Studio));
                 }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
@@ -1188,19 +1193,20 @@ mod tests {
                 "3 Save the game",
                 "4 Saved games",
                 "5 Step out of the world",
-                "6 Leave the game",
+                "6 Pictures and films",
+                "7 Leave the game",
                 "0 Back"
             ]
         );
-        let left = press(&mut menu, &mut settings, &[Key::Digit6]);
+        let left = press(&mut menu, &mut settings, &[Key::Digit7]);
         assert_eq!(left, Pressed::Leave);
         let closed = press(&mut menu, &mut settings, &[Key::Escape, Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
         // Whoever plays in a page closes the page.
         let mut menu = open(DoorStands::Shut, true);
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let nothing = press(&mut menu, &mut settings, &[Key::Digit4, Key::Digit5]);
-        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 6));
+        let nothing = press(&mut menu, &mut settings, &[Key::Digit5, Key::Digit6]);
+        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 7));
         // Opened by themselves the settings close at once.
         let closed = press(&mut Menu::new(), &mut settings, &[Key::Escape]);
         assert_eq!(closed, Pressed::Closed);

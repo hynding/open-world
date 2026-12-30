@@ -56,6 +56,13 @@ pub(super) const PULLS_OVER_M_S: f64 = 3.0;
 /// How far behind a siren somebody still waits for it, in metres.
 const PAST_BY_M: f64 = 6.0;
 
+/// How far from the middle of a road the station beside it is at most, in metres, and how
+/// far along the roads one is from where it is wanted at least.
+const BESIDE_STATION_M: f64 = 45.0;
+const LEAST_FROM_STATION_M: f64 = 60.0;
+/// More than any station is away, in metres.
+const TOO_FAR_M: f64 = 1.0e6;
+
 /// A lane: its tile and its number there.
 pub(super) type LaneKey = (TileId, usize);
 
@@ -70,7 +77,7 @@ pub(in crate::play::server) enum Service {
 }
 
 impl Service {
-    fn ride(self) -> Ride {
+    pub(super) fn ride(self) -> Ride {
         match self {
             Self::Ambulance => Ride::Ambulance,
             Self::Police => Ride::PoliceCar,
@@ -99,6 +106,17 @@ pub(super) struct Errand {
     stage: Stage,
     /// How long it has stood still on its way, in seconds.
     stood_s: f64,
+}
+
+/// The errand of one that stands where it is wanted: on a lane, with its front so many metres
+/// along it.
+pub(super) fn standing_at(lane: LaneKey, gone_m: f64) -> Errand {
+    Errand {
+        ways: BTreeMap::from([(lane, gone_m)]),
+        goal: (lane, gone_m),
+        stage: Stage::There,
+        stood_s: 0.0,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,6 +260,15 @@ impl Lane {
         let (_, heading) = self.place(along_m, 0.0)?;
         let (sin, cos) = heading.sin_cos();
         Some(self.frame.direction_to_world(DVec3::new(sin, 0.0, -cos)))
+    }
+}
+
+/// Where along a lane's road whoever has gone so many metres along the lane is.
+fn along_m_of(lane: &Lane, gone_m: f64) -> f64 {
+    if lane.forward {
+        gone_m
+    } else {
+        lane.length_m - gone_m
     }
 }
 
@@ -468,6 +495,64 @@ impl Traffic {
         self.lane_from_afar((to.to_ecef(), beside_m)).is_some()
     }
 
+    /// Gives ambulances and fire engines their stations.
+    pub(in crate::play::server) fn set_stations(
+        &mut self,
+        stations: impl Iterator<Item = (String, Geodetic)>,
+    ) {
+        self.stations = stations.map(|(name, at)| (name, at.to_ecef())).collect();
+    }
+
+    /// The station of ambulances and fire engines that is nearest to a place: what it is
+    /// called and where it is, Earth-centred.
+    pub(in crate::play::server) fn station_for(&self, to: Geodetic) -> Option<(&str, DVec3)> {
+        let to = to.to_ecef();
+        self.stations
+            .iter()
+            .min_by(|a, b| a.1.distance(to).total_cmp(&b.1.distance(to)))
+            .map(|(name, at)| (name.as_str(), *at))
+    }
+
+    /// Where on a lane one sets out whose station is at a place, and how good that is, less
+    /// for better: at the station itself, or else as near to it as can be. `way_m` is how far
+    /// it is from the start of the lane, in metres, and `along_m` where it would set out
+    /// without a station.
+    fn start_by_station(
+        &self,
+        lane: &Lane,
+        station: DVec3,
+        way_m: f64,
+        along_m: f64,
+    ) -> Option<(f64, f64)> {
+        let rules = &self.emergency;
+        if let Some((gone_m, right_m)) = lane.beside(station)
+            && right_m.abs() < BESIDE_STATION_M
+            && (FROM_LANE_ENDS_M..lane.length_m - lane.end_back_m - FROM_LANE_ENDS_M)
+                .contains(&gone_m)
+            && (LEAST_FROM_STATION_M..=rules.from_station_m).contains(&(way_m - gone_m))
+        {
+            return Some((
+                along_m_of(lane, gone_m),
+                way_m - gone_m - rules.from_station_m,
+            ));
+        }
+        if way_m < rules.comes_from_m {
+            return None;
+        }
+        let (place, _) = lane.place(along_m, lane.height_m(along_m))?;
+        let is_near_enough = way_m <= rules.comes_from_m + rules.from_station_m * 0.5;
+        // Behind every one of the first kind, and before those too far off.
+        let far_m = station.distance(place.to_ecef());
+        Some((
+            along_m,
+            if is_near_enough {
+                far_m
+            } else {
+                TOO_FAR_M + way_m
+            },
+        ))
+    }
+
     /// Sends an ambulance or a police car to someone at `to`, from out of sight of `players`.
     /// Returns its number, or nothing when no road leads there from far enough
     /// away.
@@ -483,10 +568,17 @@ impl Traffic {
         let (goal, gone_m, ways) = self.lane_from_afar((to, beside_m))?;
         let rules = self.emergency;
         let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
-        // The nearest lane that is far enough, and where on it.
+        let station = matches!(service, Service::Ambulance | Service::Fire)
+            .then(|| self.station_for(Geodetic::from_ecef(to)))
+            .flatten()
+            .map(|(_, at)| at);
+        // The nearest lane that is far enough, and where on it; or that of a station.
         let (key, along_m, place, heading_rad) = ways
             .iter()
-            .filter(|(key, from_m)| **key != goal && **from_m >= rules.comes_from_m)
+            .filter(|(key, from_m)| {
+                let least_m = station.map_or(rules.comes_from_m, |_| LEAST_FROM_STATION_M);
+                **key != goal && **from_m >= least_m
+            })
             .filter_map(|(key, from_m)| {
                 let lane = self.lanes.get(&key.0)?.get(key.1)?;
                 if lane.length_m < SHORTEST_LANE_M || lane.class == RoadClass::Motorway {
@@ -495,10 +587,10 @@ impl Traffic {
                 let in_m = (from_m - rules.comes_from_m)
                     .min(lane.length_m - lane.end_back_m - FROM_LANE_ENDS_M)
                     .max(FROM_LANE_ENDS_M);
-                let along_m = if lane.forward {
-                    in_m
-                } else {
-                    lane.length_m - in_m
+                let along_m = along_m_of(lane, in_m);
+                let (along_m, ill) = match station {
+                    Some(station) => self.start_by_station(lane, station, *from_m, along_m)?,
+                    None => (along_m, from_m - in_m),
                 };
                 let (place, heading) = lane.place(along_m, lane.height_m(along_m))?;
                 let at = place.to_ecef();
@@ -506,7 +598,7 @@ impl Traffic {
                     .iter()
                     .all(|eye| eye.distance(at) > rules.out_of_sight_m)
                     && taken.iter().all(|car| car.distance(at) > ROOM_M);
-                is_free.then_some((from_m - in_m, *key, along_m, place, heading))
+                is_free.then_some((ill, *key, along_m, place, heading))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, key, along_m, place, heading)| (key, along_m, place, heading))?;

@@ -5,6 +5,7 @@
 //! still a scooter, and what is as narrow as a foot is long a skateboard.
 
 use crate::apart::Marks;
+use crate::dirt_bike_mesh::push_dirt_bike;
 use crate::primitives::{push_box, shade};
 use crate::seats::SADDLE_UP_SHARE;
 use ow_math::{Quat, Vec3};
@@ -14,18 +15,20 @@ use std::f32::consts::TAU;
 
 /// Two wheels at least this wide, in metres, are a motorcycle.
 pub(crate) const MOTORCYCLE_FROM_M: f32 = 0.7;
+/// A motorcycle at least this high, in metres, is a dirt bike.
+pub(crate) const DIRT_BIKE_FROM_M: f32 = 1.5;
 /// Two wheels narrower than this, in metres, are a scooter to stand on.
 pub(crate) const SCOOTER_BELOW_M: f32 = 0.55;
 
 /// Two wheels narrower than this, in metres, are a skateboard.
 pub(crate) const SKATEBOARD_BELOW_M: f32 = 0.3;
 
-const TYRE: [f32; 4] = [0.025, 0.025, 0.028, 1.0];
-const METAL: [f32; 4] = [0.45, 0.46, 0.48, 1.0];
-const DARK: [f32; 4] = [0.05, 0.05, 0.055, 1.0];
-const LEATHER: [f32; 4] = [0.03, 0.026, 0.024, 1.0];
+pub(crate) const TYRE: [f32; 4] = [0.025, 0.025, 0.028, 1.0];
+pub(crate) const METAL: [f32; 4] = [0.45, 0.46, 0.48, 1.0];
+pub(crate) const DARK: [f32; 4] = [0.05, 0.05, 0.055, 1.0];
+pub(crate) const LEATHER: [f32; 4] = [0.03, 0.026, 0.024, 1.0];
 const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
-const TAIL: [f32; 4] = [0.7, 0.05, 0.04, 1.0];
+pub(crate) const TAIL: [f32; 4] = [0.7, 0.05, 0.04, 1.0];
 
 /// How many corners a tyre and a tube have round them, and how many a tyre has
 /// across.
@@ -44,7 +47,7 @@ const SCOOTER_BARS_BACK_M: f32 = 0.13;
 const CRANK_M: Vec3 = Vec3::new(0.0, 0.29, -0.06);
 
 /// A tube from one place to another, closed at both ends.
-fn tube(mesh: &mut MeshData, from: Vec3, to: Vec3, radius: f32, color: [f32; 4]) {
+pub(crate) fn tube(mesh: &mut MeshData, from: Vec3, to: Vec3, radius: f32, color: [f32; 4]) {
     let along = (to - from).normalize_or(Vec3::Y);
     let across = if along.x.abs() < 0.9 {
         Vec3::X
@@ -94,7 +97,13 @@ fn tube(mesh: &mut MeshData, from: Vec3, to: Vec3, radius: f32, color: [f32; 4])
 }
 
 /// A tyre round an axle along X.
-fn tyre(mesh: &mut MeshData, middle: Vec3, radius: f32, thick: (f32, f32), color: [f32; 4]) {
+pub(crate) fn tyre(
+    mesh: &mut MeshData,
+    middle: Vec3,
+    radius: f32,
+    thick: (f32, f32),
+    color: [f32; 4],
+) {
     let (wide, deep) = (thick.0 * 0.5, thick.1 * 0.5);
     let base = mesh.positions.len() as u32;
     for step in 0..ROUND {
@@ -129,7 +138,9 @@ pub(crate) fn push_bike(
     color: [f32; 4],
     marks: &mut Marks,
 ) {
-    if size.x >= MOTORCYCLE_FROM_M {
+    if size.x >= MOTORCYCLE_FROM_M && size.y >= DIRT_BIKE_FROM_M {
+        push_dirt_bike(mesh, size, floor, color, marks);
+    } else if size.x >= MOTORCYCLE_FROM_M {
         push_motorcycle(mesh, size, floor, color, marks);
     } else if size.x < SKATEBOARD_BELOW_M {
         push_skateboard(mesh, size, floor, color);

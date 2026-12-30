@@ -549,6 +549,29 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
         ensure_eq(port.stats(), before, "what is live after a picture")
     });
 
+    report.check(
+        "frames are copied for the core, or the adapter says not",
+        || {
+            let before = port.stats();
+            let asked = (port.copy_picture(640), port.copy_picture(1));
+            match asked {
+                (Ok(first), Ok(second)) if first == second => {
+                    return Err("two copies have the same request".to_owned());
+                }
+                (Ok(_), Ok(_))
+                | (Err(RenderError::Unsupported(_)), Err(RenderError::Unsupported(_))) => {}
+                other => return Err(format!("copy_picture gave {other:?}")),
+            }
+            // They may take a few frames; what does come is no larger than was asked for.
+            for picture in port.copied_pictures() {
+                if picture.width_px.max(picture.height_px) > 640 || picture.jpeg.is_empty() {
+                    return Err(format!("{:?} is empty or too large", picture.request));
+                }
+            }
+            ensure_eq(port.stats(), before, "what is live after a copy")
+        },
+    );
+
     report.check("many handles stay distinct", || {
         let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
         let material = must(

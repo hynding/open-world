@@ -1,0 +1,264 @@
+//! Yards where dirt bikes, kayaks and golf carts wait for whoever wants one.
+//!
+//! They stand side by side and are put out when a player comes near. Whoever likes takes one
+//! and leaves it where they like: once everybody has gone from it, it is back at its yard.
+
+use super::PlayServer;
+use super::craft::Craft;
+use super::open_ground::Room;
+use crate::ServerContext;
+use ow_character::heading_vector;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, Vec3};
+use ow_session::NetId;
+use ow_vehicles::{Bike, Flight, GOLF_CART_PAINTS, Paddleboard};
+
+/// How near a player comes before what waits in a yard is put out, in metres.
+const PUT_OUT_WITHIN_M: f64 = 250.0;
+/// How far everybody has gone before what was left goes back, in metres.
+const GOES_BACK_BEYOND_M: f64 = 350.0;
+/// How often the yards are looked at, in ticks.
+const LOOKED_AT_EVERY_TICKS: u64 = 30;
+/// The most that wait in one yard.
+const MOST: u32 = 8;
+/// How far golf carts stand from trees, walls and roads beside their row, in metres.
+const CART_CLEAR_M: f64 = 1.0;
+/// Nothing is put out this near to the middle of a car that stands there, in metres.
+const CAR_CLEAR_M: f64 = 3.8;
+/// The least water there is under a kayak that waits, in metres, and how far out from the
+/// place of its yard such water is looked for and in what steps, in metres.
+const KAYAK_NEEDS_M: f64 = 0.8;
+const LOOKS_OUT_M: f64 = 240.0;
+const LOOKS_EVERY_M: f64 = 8.0;
+
+/// What waits in a yard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum YardKind {
+    /// Dirt bikes, by a trail.
+    DirtBikes,
+    /// Kayaks, on the water.
+    Kayaks,
+    /// Golf carts, by a course.
+    GolfCarts,
+}
+
+impl YardKind {
+    /// How far apart they stand, from middle to middle, in metres.
+    fn apart_m(self) -> f64 {
+        match self {
+            Self::DirtBikes => 1.5,
+            Self::Kayaks => 2.2,
+            Self::GolfCarts => 2.4,
+        }
+    }
+}
+
+/// A place where vehicles wait, side by side.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Yard {
+    /// What it is called.
+    pub name: String,
+    /// What waits there.
+    pub kind: YardKind,
+    /// The middle of the row they stand in. Its height is not used: they stand on the
+    /// ground there. Golf carts stand on the nearest level ground with room for them. Kayaks lie on the first water ahead of it that is deep enough.
+    pub place: Geodetic,
+    /// The compass direction they face, in radians.
+    pub heading_rad: f64,
+    /// How many wait there.
+    pub count: u32,
+}
+
+/// What has been put out.
+#[derive(Default)]
+pub(super) struct Yards {
+    /// Which of the yards have theirs out.
+    out: Vec<bool>,
+    /// Everything that came from a yard and is in the world.
+    theirs: Vec<NetId>,
+}
+
+impl Yards {
+    /// Whether something came from a yard, and goes back there.
+    pub(super) fn owns(&self, vehicle: NetId) -> bool {
+        self.theirs.contains(&vehicle)
+    }
+}
+
+/// How many vehicles from yards are in the world, kept as a resource of the server's world
+/// for checks and tools to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct YardWatch {
+    /// How many are out.
+    pub out: usize,
+}
+
+impl PlayServer {
+    /// Puts vehicles out in the yards that players come near, and takes back those that have
+    /// been left behind.
+    pub(super) fn step_yards(&mut self, context: &mut ServerContext<'_>) {
+        if self.config.yards.is_empty()
+            || !context.clock.tick().0.is_multiple_of(LOOKED_AT_EVERY_TICKS)
+            || !self.world_spawned
+            || self.scenario_brings_its_own()
+        {
+            return;
+        }
+        self.take_yards_back(context);
+        self.fill_yards(context);
+        let out = self.yards.theirs.len();
+        context.world.insert_resource(YardWatch { out });
+    }
+
+    fn take_yards_back(&mut self, context: &mut ServerContext<'_>) {
+        let watchers = self.watchers();
+        let is_left = |at: DVec3| {
+            watchers
+                .iter()
+                .all(|watcher| watcher.distance(at) > GOES_BACK_BEYOND_M)
+        };
+        // From the last on, so that the numbers of those to come stay.
+        for index in (0..self.crafts.len()).rev() {
+            if self.crafts.get(index).is_some_and(|unit| {
+                self.yards.owns(unit.net_id)
+                    && unit.rider.is_none()
+                    && is_left(unit.place.to_ecef())
+            }) {
+                self.send_off_craft(index, context);
+            }
+        }
+        for index in 0..self.cars.len() {
+            if self.cars.get(index).is_some_and(|unit| {
+                !unit.gone
+                    && self.yards.owns(unit.net_id)
+                    && unit.driver.is_none()
+                    && !self.is_hitched_behind(unit)
+                    && is_left(unit.place.to_ecef())
+            }) {
+                self.send_off_car(index, context);
+            }
+        }
+        let (crafts, cars) = (&self.crafts, &self.cars);
+        self.yards.theirs.retain(|id| {
+            crafts.iter().any(|unit| unit.net_id == *id)
+                || cars.iter().any(|unit| !unit.gone && unit.net_id == *id)
+        });
+        for (yard, out) in self.config.yards.iter().zip(&mut self.yards.out) {
+            *out = *out && !is_left(yard.place.to_ecef());
+        }
+    }
+
+    fn fill_yards(&mut self, context: &mut ServerContext<'_>) {
+        let watchers = self.watchers();
+        self.yards.out.resize(self.config.yards.len(), false);
+        for index in 0..self.config.yards.len() {
+            let Some(yard) = self.config.yards.get(index) else {
+                continue;
+            };
+            let at = yard.place;
+            let middle = at.to_ecef();
+            let is_near = |watcher: &DVec3| watcher.distance(middle) < PUT_OUT_WITHIN_M;
+            let is_out = self.yards.out.get(index).copied().unwrap_or(true);
+            let is_wanted = match yard.kind {
+                YardKind::Kayaks => self.gear.kayak.present >= 0.5,
+                YardKind::DirtBikes | YardKind::GolfCarts => true,
+            };
+            if is_out
+                || !is_wanted
+                || !watchers.iter().any(is_near)
+                || !self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
+            {
+                continue;
+            }
+            let yard = yard.clone();
+            // A car that is put down in a tree or on a steep slope does not stay where it is.
+            let half_row_m = f64::from(yard.count.min(MOST)) * 0.5 * yard.kind.apart_m();
+            let room = match yard.kind {
+                YardKind::GolfCarts => self.room_near(at, half_row_m + CART_CLEAR_M),
+                YardKind::DirtBikes | YardKind::Kayaks => Room::At(at),
+            };
+            if room == Room::Unknown {
+                continue;
+            }
+            if let Some(out) = self.yards.out.get_mut(index) {
+                *out = true;
+            }
+            let at = match (yard.kind, room) {
+                (YardKind::Kayaks, _) => self.afloat_from(&yard),
+                (_, Room::At(at)) => Some(at),
+                (_, Room::Unknown | Room::Nowhere) => None,
+            };
+            let Some(at) = at else { continue };
+            let frame = LocalFrame::at(at);
+            let aside = heading_vector(yard.heading_rad + std::f64::consts::FRAC_PI_2);
+            let count = yard.count.min(MOST);
+            let cars: Vec<DVec3> = self.car_spots().map(|at| at.to_ecef()).collect();
+            for number in 0..count {
+                let along_m =
+                    (f64::from(number) - f64::from(count.max(1) - 1) * 0.5) * yard.kind.apart_m();
+                let spot = Geodetic::from_ecef(frame.to_world(aside * along_m));
+                let here = spot.to_ecef();
+                let is_taken = cars.iter().any(|car| car.distance(here) < CAR_CLEAR_M);
+                if is_taken {
+                    continue;
+                }
+                if let Some(id) = self.put_out(&yard, spot, number as usize, context) {
+                    self.yards.theirs.push(id);
+                }
+            }
+        }
+    }
+
+    /// The first place ahead of a yard where a kayak floats.
+    fn afloat_from(&self, yard: &Yard) -> Option<Geodetic> {
+        let frame = LocalFrame::at(yard.place);
+        let ahead = heading_vector(yard.heading_rad);
+        let deep_m = self.config.ocean.level_m() - KAYAK_NEEDS_M;
+        (0..=(LOOKS_OUT_M / LOOKS_EVERY_M) as u32)
+            .map(|step| {
+                let out_m = f64::from(step) * LOOKS_EVERY_M;
+                Geodetic::from_ecef(frame.to_world(ahead * out_m))
+            })
+            .find(|at| {
+                let ground = self.ground.height_m(at.latitude_rad, at.longitude_rad);
+                ground.is_some_and(|ground_m| ground_m < deep_m)
+            })
+    }
+
+    /// Puts number `number` of what waits in a yard at a place. Gives the name it is known by.
+    fn put_out(
+        &mut self,
+        yard: &Yard,
+        spot: Geodetic,
+        number: usize,
+        context: &mut ServerContext<'_>,
+    ) -> Option<NetId> {
+        let ground_m = (self.ground).height_m(spot.latitude_rad, spot.longitude_rad)?;
+        let craft = match yard.kind {
+            YardKind::DirtBikes => Craft::DirtBike {
+                bike: Bike::new(yard.heading_rad),
+                flight: Flight::default(),
+            },
+            YardKind::Kayaks => {
+                let sea_m = self.config.ocean.level_m();
+                Craft::Kayak(Paddleboard::new(DVec3::Y * sea_m, yard.heading_rad))
+            }
+            YardKind::GolfCarts => {
+                let [r, g, b] = *GOLF_CART_PAINTS.get(number % GOLF_CART_PAINTS.len())?;
+                let heading_rad = yard.heading_rad;
+                let paint = [r, g, b, 1.0];
+                let index = self.put_car(spot, None, heading_rad, 1.0, paint, context)?;
+                // Whatever the number stood for before has nothing to do with this.
+                self.car_put_down_going(index, Vec3::ZERO);
+                return self.cars.get(index).map(|unit| unit.net_id);
+            }
+        };
+        let height_m = match yard.kind {
+            YardKind::Kayaks => self.config.ocean.level_m() + craft.stands_m(&self.gear),
+            _ => ground_m,
+        };
+        let place = Geodetic { height_m, ..spot };
+        let index = self.add_craft(context, craft, place, yard.heading_rad);
+        self.crafts.get(index).map(|unit| unit.net_id)
+    }
+}

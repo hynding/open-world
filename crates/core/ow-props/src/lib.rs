@@ -14,5 +14,5 @@ mod prop;
 mod solid;
 
 pub use broken::{BROKEN_LOOKS, Broken};
-pub use prop::Prop;
+pub use prop::{BURGLAR_ALARM, FIRE_ALARM, Prop, is_fire_alarm};
 pub use solid::{Color, Rim, Solid, round, shade};

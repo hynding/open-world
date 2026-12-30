@@ -272,6 +272,7 @@ impl PlayServer {
             self.damage.walls.breached += 1;
             self.strain(key, context.clock.simulated_seconds());
             self.creak(key);
+            self.burglar_alarm(key, context);
         }
         is_new
     }

@@ -88,8 +88,8 @@ impl PlayServer {
         (from, to): (DVec3, DVec3),
         strike: Strike,
     ) -> Option<(f64, Target, f64)> {
-        let (height_m, radius_m) = (self.character_rules.height_m, self.character_rules.radius_m);
-        let meets = |place: ow_geo::Geodetic| {
+        let (tall_m, radius_m) = (self.character_rules.height_m, self.character_rules.radius_m);
+        let meets = |place: ow_geo::Geodetic, height_m: f64| {
             let feet = frame.to_local(place.to_ecef());
             if (feet - from).length() > LOOKS_WITHIN_M {
                 return None;
@@ -103,7 +103,7 @@ impl PlayServer {
             .enumerate()
             .filter(|(_, person)| person.composure.can_be_knocked())
             .filter_map(|(index, person)| {
-                let (share, up) = meets(person.place)?;
+                let (share, up) = meets(person.place, tall_m)?;
                 Some((share, Target::Person(index), up))
             });
         let hurts = self.town.strike.enabled >= 0.5 && self.town.strike.players >= 0.5;
@@ -117,7 +117,9 @@ impl PlayServer {
                     && Self::can_be_hit(player)
             })
             .filter_map(|(peer, player)| {
-                let (share, up) = meets(player.place)?;
+                // What goes over somebody who keeps low does not hit them.
+                let shows_m = player.character.shows_up_to_m(&self.character_rules);
+                let (share, up) = meets(player.place, shows_m)?;
                 Some((share, Target::Player(*peer), up))
             });
         people.chain(players).min_by(|a, b| a.0.total_cmp(&b.0))

@@ -36,8 +36,13 @@ const LESS_DEEP: u32 = SHOP_GLASS + 2;
 pub const MOST_LESS_DEEP: u32 = 7;
 /// The bit of a building's record that says there are eight more steps up to its front door.
 const EIGHT_MORE_STEPS: u32 = LESS_DEEP + MOST_LESS_DEEP.count_ones();
+/// The bit of a building's record that says its garage is a room to drive into, before three that
+/// say how much higher the floor of that is than its painted door.
+const GARAGE: u32 = EIGHT_MORE_STEPS + 1;
+/// The most those three can say.
+pub const MOST_GARAGE_UP: u32 = 7;
 /// How many bits a building's record has with all of that.
-const RECORD_BITS: u32 = EIGHT_MORE_STEPS + 1;
+const RECORD_BITS: u32 = GARAGE + 1 + MOST_GARAGE_UP.count_ones();
 /// How many bits of the number of a window say which of its building's windows it is. The rest
 /// say which building.
 const WINDOW_BITS: u32 = 13;
@@ -251,6 +256,22 @@ impl Condition {
         let door = 1 | u64::from(STEPS_IN_THREE) << 1;
         let depth = u64::from(MOST_LESS_DEEP) << LESS_DEEP;
         self.lost_walls &= !(door << FRONT_DOOR | depth | 1 << EIGHT_MORE_STEPS);
+    }
+
+    /// Has the garage of a building be a room to drive into, with its floor so many times 0.1 m
+    /// higher than its painted door, at most [`MOST_GARAGE_UP`], or not.
+    pub fn set_garage(&mut self, up: Option<u32>) {
+        self.lost_walls &= !((1 | u64::from(MOST_GARAGE_UP) << 1) << GARAGE);
+        if let Some(up) = up {
+            self.lost_walls |= (1 | u64::from(up.min(MOST_GARAGE_UP)) << 1) << GARAGE;
+        }
+    }
+
+    /// How much higher than its painted door the floor of a building's garage is, in the same
+    /// way, if that is a room.
+    pub fn garage_up(&self) -> Option<u32> {
+        (self.lost_walls >> GARAGE & 1 == 1)
+            .then_some((self.lost_walls >> (GARAGE + 1)) as u32 & MOST_GARAGE_UP)
     }
 
     /// How many metres less deep than others the rooms behind the front door

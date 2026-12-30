@@ -18,7 +18,7 @@ const ROUND_OVER_M: f64 = 0.012;
 const COVER_OVER_M: f64 = 0.018;
 /// A gutter beside a strip to park on lies this far below the road's surface, in metres:
 /// between that strip and the pavement.
-const GUTTER_DROP_M: f64 = 0.03;
+pub(crate) const GUTTER_DROP_M: f64 = 0.03;
 /// How far a drain's mouth is over the kerb it is cut in, in metres, how long it is along
 /// the kerb, and how far it reaches into the gutter.
 const MOUTH_OVER_M: f64 = 0.005;
@@ -44,7 +44,7 @@ pub(crate) const IRON_COLOR: [u8; 3] = [58, 53, 49];
 const FILLED_COLOR: [u8; 3] = [93, 93, 95];
 
 /// Whether a street of a kind has any of it.
-fn is_town_street(kind: RoadKind) -> bool {
+pub(crate) fn is_town_street(kind: RoadKind) -> bool {
     matches!(
         kind,
         RoadKind::Major | RoadKind::Minor | RoadKind::Residential
@@ -77,6 +77,23 @@ fn along(rng: &mut SeededRng, (least_m, most_m): (f64, f64), length_m: f64) -> V
     found
 }
 
+/// Where the drains of a street are, in metres along it.
+fn drains(rng: &SeededRng, length_m: f64) -> Vec<f64> {
+    along(&mut rng.fork(1), DRAINS_EVERY_M, length_m)
+}
+
+/// The number that says where things lie along a street, from what makes its first point
+/// differ from others.
+pub(crate) fn seed_of(first: f32) -> u64 {
+    (f64::from(first) * 4e9) as u64
+}
+
+/// Where the drains of a street `length_m` metres long are, in metres along it, by the
+/// [`variation`](crate::mesh::variation) of its first point.
+pub(crate) fn drains_along(first: f32, length_m: f64) -> Vec<f64> {
+    drains(&SeededRng::new(seed_of(first)), length_m)
+}
+
 /// The drains, covers and filled trenches of a road `length_m` metres long with `lanes` lanes
 /// each way, each strip with the stretch of the road it lies along. `kerb_m` is as for
 /// [`gutters`] and `kerb_wide_m` is how wide the kerb is.
@@ -91,8 +108,7 @@ pub(crate) fn worn(
     }
     let mut found = Vec::new();
     let rng = SeededRng::new(seed);
-    let mut drains = rng.fork(1);
-    for middle_m in along(&mut drains, DRAINS_EVERY_M, length_m) {
+    for middle_m in drains(&rng, length_m) {
         let mouth = Strip::slab(
             kerb_m - MOUTH_INTO_GUTTER_M,
             kerb_m + kerb_wide_m,

@@ -50,6 +50,7 @@ const DINGHY_SIZE_M: (f32, f32) = (1.6, 4.2);
 /// The same for a jet ski.
 const JET_SKI_SIZE_M: (f32, f32) = (1.2, 3.3);
 const PADDLEBOARD_SIZE_M: (f32, f32) = (0.8, 3.4);
+const KAYAK_SIZE_M: (f32, f32) = (0.62, 4.4);
 const WINDSURFER_SIZE_M: (f32, f32) = (0.65, 2.45);
 
 /// How far a car in traffic has come into somebody before it pushes them aside, in metres.
@@ -240,6 +241,8 @@ impl PlayServer {
             let heading_rad = velocity.x.atan2(-velocity.z);
             let (name, size) = match &unit.craft {
                 Craft::Bike(_) => ("a motorcycle", BIKE_SIZE_M),
+                Craft::DirtBike { .. } => ("a dirt bike", BIKE_SIZE_M),
+                Craft::Kayak(_) => ("a kayak", KAYAK_SIZE_M),
                 Craft::Cycle(_) | Craft::DockCycle(_) => ("a bicycle", BIKE_SIZE_M),
                 Craft::Scooter(_) => ("a scooter", SCOOTER_SIZE_M),
                 Craft::Skateboard(_) => ("a skateboard", SCOOTER_SIZE_M),

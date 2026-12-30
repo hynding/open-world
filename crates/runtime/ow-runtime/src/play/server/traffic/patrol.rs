@@ -81,7 +81,7 @@ impl Traffic {
 impl Lane {
     /// How far a car that drives along the lane is to the side of its middle and how far it
     /// has come, in metres, if it does.
-    fn is_driven_by(
+    pub(super) fn is_driven_by(
         &self,
         place: Geodetic,
         heading_rad: f64,

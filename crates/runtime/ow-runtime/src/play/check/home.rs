@@ -10,7 +10,7 @@ use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
-use crate::play::HouseWatch;
+use crate::play::{HouseWatch, PlayConfig};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{
@@ -70,6 +70,21 @@ fn at_the_door_by(
     let enabled = more
         .iter()
         .all(|(rule, value)| *rule != "property.enabled" || *value >= 0.5);
+    at_the_door_as(physics, coast, load, enabled, |config| {
+        for (rule, value) in more {
+            let _ = config.rules.set(rule, *value);
+        }
+    })
+}
+
+/// The same with whatever `adjust` has of the session, where houses can be bought or cannot.
+pub(super) fn at_the_door_as(
+    physics: Box<dyn PhysicsPort>,
+    coast: Coast,
+    load: Option<SaveGame>,
+    enabled: bool,
+    adjust: impl FnOnce(&mut PlayConfig),
+) -> Result<(Session, PlayerStatus), String> {
     // Away from the door, where the vehicles that come with a session are
     // put out.
     let start = coast.place(0.0, 0.0);
@@ -88,9 +103,7 @@ fn at_the_door_by(
         ] {
             let _ = config.rules.set(rule, value);
         }
-        for (rule, value) in more {
-            let _ = config.rules.set(rule, *value);
-        }
+        adjust(config);
     })?;
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
@@ -262,7 +275,7 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
     // Another day.
     let (mut session, offered) = at_the_door(physics(), Coast::with_town()?, Some(save), 1.0)?;
     expect(
-        offered.prompt == "Press E to rest, store things or sell the house",
+        offered.prompt == "Press E to rest, sleep, store things or sell the house",
         || format!("the house is no longer the player's: {offered:?}"),
     )?;
     let cars = session.simulation.server().map_or(0, |server| {
@@ -412,7 +425,7 @@ mod tests {
             let bed = choice_for(&home, "Sleep until 08:00").ok()?;
             let woken = choose(&mut session, bed).unwrap();
             assert!(woken.panel.is_empty(), "{woken:?}");
-            session.run("getting up", 1.0).unwrap();
+            session.run("sleeping and getting up", 5.0).unwrap();
             Some(session.status().world_seconds - home.world_seconds)
         };
         let slept_s = sleeps(8.0).unwrap();

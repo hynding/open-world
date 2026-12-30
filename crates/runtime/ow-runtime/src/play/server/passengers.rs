@@ -72,7 +72,13 @@ impl PlayServer {
                 place: unit.place,
                 speed_m_s: f64::from(unit.car.speed_m_s.abs()),
                 room: match unit.kind {
-                    CarKind::Sports | CarKind::Pickup | CarKind::Van | CarKind::BoxTruck => 1,
+                    CarKind::Sports
+                    | CarKind::Pickup
+                    | CarKind::Van
+                    | CarKind::BoxTruck
+                    | CarKind::TowTruck
+                    | CarKind::GolfCart => 1,
+                    CarKind::Trailer => 0,
                     CarKind::Saloon | CarKind::Hatchback | CarKind::Estate | CarKind::Electric => 3,
                 },
             });
@@ -87,7 +93,11 @@ impl PlayServer {
             speed_m_s: unit.craft.velocity().length(),
             room: match unit.craft {
                 Craft::Boat(_) | Craft::Helicopter { .. } => 3,
-                Craft::Bike(_) | Craft::JetSki(_) | Craft::Plane { .. } | Craft::Sub(_) => 1,
+                Craft::Bike(_)
+                | Craft::DirtBike { .. }
+                | Craft::JetSki(_)
+                | Craft::Plane { .. }
+                | Craft::Sub(_) => 1,
                 Craft::Cycle(_)
                 | Craft::DockCycle(_)
                 | Craft::Scooter(_)
@@ -95,6 +105,7 @@ impl PlayServer {
                 | Craft::Horse { .. }
                 | Craft::Dinghy(_)
                 | Craft::Paddleboard(_)
+                | Craft::Kayak(_)
                 | Craft::Windsurfer(_) => 0,
             },
         })
@@ -138,6 +149,7 @@ impl PlayServer {
     }
 
     /// The friend whose vehicle a player could get in: what it is, the seat, and who steers.
+    /// A car that nobody sits in comes first only where it is nearer.
     fn ride_near(&self, peer: PeerId, player: &Player) -> Option<(NetId, usize, PeerId)> {
         let may = player.is_on_own_feet()
             && on_foot(player)
@@ -148,6 +160,7 @@ impl PlayServer {
             return None;
         }
         let here = player.place.to_ecef();
+        let free_m = self.free_car_m(here);
         self.friends.of(peer).iter().find_map(|(friend, _)| {
             let id = self.driven_by(self.players.get(friend)?)?;
             let vehicle = self.vehicle(id)?;
@@ -168,7 +181,8 @@ impl PlayServer {
                 ),
             };
             let seat = self.free_seat(*friend, &vehicle, id)?;
-            (away_m <= within_m && vehicle.speed_m_s <= slow_m_s).then_some((id, seat, *friend))
+            (away_m <= within_m.min(free_m) && vehicle.speed_m_s <= slow_m_s)
+                .then_some((id, seat, *friend))
         })
     }
 

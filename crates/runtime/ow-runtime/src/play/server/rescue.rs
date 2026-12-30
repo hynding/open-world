@@ -43,8 +43,8 @@ const UP_THE_BEACH_M: f64 = 3.0;
 const CLEAR_M: f64 = 5.0;
 /// From how deep people swim, in metres, and the share of their height that is
 /// under the surface then.
-const SWIMS_FROM_M: f64 = 1.45;
-const SHARE_UNDER: f64 = 0.94;
+pub(super) const SWIMS_FROM_M: f64 = 1.45;
+pub(super) const SHARE_UNDER: f64 = 0.94;
 /// In how much water a player who has someone in tow has brought them in, in metres.
 const STANDS_IN_M: f64 = 1.0;
 /// How near a lifeguard takes hold of a swimmer, how far behind they are towed, and

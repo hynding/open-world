@@ -171,6 +171,8 @@ const PADDLE_STROKE: [Held; 3] = [
 /// the spot, in radians.
 pub(crate) const PADDLES_M: f32 = 2.15;
 pub(crate) const PADDLES_RAD: f32 = 0.9;
+/// How far a kayak goes with a stroke on the right and one on the left, in metres.
+pub(crate) const KAYAKS_M: f32 = 4.2;
 /// How far a swimmer goes with one stroke of each arm, in metres.
 pub(crate) const STROKES_M: f32 = 1.9;
 /// How many times each leg kicks meanwhile.
@@ -278,6 +280,33 @@ fn two_bones(ahead_m: f32, down_m: f32, (upper_m, lower_m): (f32, f32), folds: f
     (swung, PI - corner(upper_m, lower_m, far))
 }
 
+/// How the arm of somebody who leans ahead by `leans_rad` is held for its hand to be so far
+/// ahead of their hips, below them and aside, in metres: how far it is swung ahead at the
+/// shoulder and out, and how far the elbow bends.
+fn reaching(
+    leans_rad: f32,
+    (hands_ahead_m, hands_down_m, hands_out_m): (f32, f32, f32),
+) -> (f32, f32, f32) {
+    let (sin, cos) = leans_rad.sin_cos();
+    let ahead_m = hands_ahead_m - SHOULDERS_UP_M * sin;
+    let down_m = hands_down_m + SHOULDERS_UP_M * cos;
+    // The same as whoever leans has it, and aside.
+    let (ahead_m, down_m) = (ahead_m * cos + down_m * sin, down_m * cos - ahead_m * sin);
+    let aside_m = hands_out_m - SHOULDER_OUT_M;
+    let out_rad = aside_m.atan2(down_m);
+    let bones_m = (UPPER_ARM_M, FOREARM_M);
+    let (shoulder_rad, elbow_rad) = two_bones(ahead_m, down_m.hypot(aside_m), bones_m, -1.0);
+    (shoulder_rad, out_rad, elbow_rad)
+}
+
+/// How somebody in a kayak holds their paddle: how far ahead of their hips, over them and
+/// aside each hand is with the paddle level, how far one goes down and the other up for a
+/// blade to go in, and how far each goes ahead and back, in metres.
+const KAYAK_HANDS_M: (f32, f32, f32) = (0.42, 0.24, 0.31);
+const KAYAK_DIPS_M: f32 = 0.2;
+const KAYAK_PULLS_M: f32 = 0.13;
+const KAYAK_LEANS_RAD: f32 = 0.08;
+
 impl Pose {
     /// Where a joint of somebody `height_m` tall is, in metres from the middle between their
     /// feet.
@@ -301,17 +330,7 @@ impl Pose {
         } else {
             0.0
         };
-        let (sin, cos) = reach.leans_rad.sin_cos();
-        // From the shoulders to the bars.
-        let (hands_ahead_m, hands_down_m, hands_out_m) = reach.hands_m;
-        let ahead_m = hands_ahead_m - SHOULDERS_UP_M * sin;
-        let down_m = hands_down_m + SHOULDERS_UP_M * cos;
-        // The same as whoever leans has it, and aside.
-        let (ahead_m, down_m) = (ahead_m * cos + down_m * sin, down_m * cos - ahead_m * sin);
-        let aside_m = hands_out_m - SHOULDER_OUT_M;
-        let out_rad = aside_m.atan2(down_m);
-        let bones_m = (UPPER_ARM_M, FOREARM_M);
-        let (shoulder_rad, elbow_rad) = two_bones(ahead_m, down_m.hypot(aside_m), bones_m, -1.0);
+        let (shoulder_rad, out_rad, elbow_rad) = reaching(reach.leans_rad, reach.hands_m);
         let side = |turns_rad: f32| {
             // The upper pedal goes ahead.
             let (up, on) = (-turns_rad).sin_cos();
@@ -529,9 +548,15 @@ impl Pose {
             StandIn::Sliding => Self::sliding(),
             StandIn::Rolling => Self::rolling(PI),
             StandIn::Hanging => Self::hanging(0.0),
+            StandIn::InCover => Self::in_cover(0.0),
+            StandIn::LookingLeft => Self::looking_round(-1.0),
+            StandIn::LookingRight => Self::looking_round(1.0),
+            StandIn::LookingOver => Self::looking_over(),
+            StandIn::Leaping => Self::leaping(),
             StandIn::Hosing => Self::hosing(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Paddling => Self::paddling(0.0),
+            StandIn::Kayaking => Self::kayaking(0.0),
             StandIn::Windsurfing => Self::hanging_on(),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
@@ -683,6 +708,38 @@ impl Pose {
             ..Self::default()
         };
         pose(from).toward(&pose(to), share)
+    }
+
+    /// Someone who sits in a kayak, `turns_rad` through a stroke on the right and one on the
+    /// left: each blade goes in ahead of them and is pulled back past their hips.
+    pub(crate) fn kayaking(turns_rad: f32) -> Self {
+        let (dips, pulls) = turns_rad.sin_cos();
+        let (ahead_m, up_m, out_m) = KAYAK_HANDS_M;
+        let side = |of: f32| {
+            let hand_m = (
+                ahead_m + of * pulls * KAYAK_PULLS_M,
+                -(up_m - of * dips * KAYAK_DIPS_M),
+                out_m,
+            );
+            let (shoulder_rad, out_rad, elbow_rad) = reaching(KAYAK_LEANS_RAD, hand_m);
+            Side {
+                hip_rad: 1.62,
+                knee_rad: 0.5,
+                spread_rad: 0.12,
+                foot_rad: 0.3,
+                shoulder_rad,
+                out_rad,
+                elbow_rad,
+                in_rad: 0.0,
+            }
+        };
+        Self {
+            sides: [side(-1.0), side(1.0)],
+            leans_rad: KAYAK_LEANS_RAD,
+            twists_rad: 0.0,
+            hips_up_m: Some(SITS_UP_M),
+            ..Self::default()
+        }
     }
 
     /// Someone who holds on to something at the height of their shoulders and hangs back from
@@ -842,6 +899,87 @@ impl Pose {
         }
         self.leans_rad = 0.72;
         self
+    }
+
+    /// Someone who squats with their back to what they hide behind and their hands on it,
+    /// and has gone `turns_rad` through a step to the side.
+    pub(crate) fn in_cover(turns_rad: f32) -> Self {
+        let step = turns_rad.sin();
+        let side = |step: f32| Side {
+            hip_rad: 1.86 + 0.12 * step,
+            knee_rad: 2.36 + 0.1 * step,
+            spread_rad: 0.16 + 0.16 * step,
+            foot_rad: 0.0,
+            shoulder_rad: -0.25,
+            out_rad: 0.42,
+            elbow_rad: 0.5,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side(step), side(-step)],
+            // Shoulders to the wall, and the head turned along it.
+            leans_rad: 0.05,
+            face_rad: (0.9, 0.0),
+            ..Self::default()
+        }
+    }
+
+    /// Someone low before the end of something who leans out past it: to the right where
+    /// `side` is 1, to the left where it is -1.
+    pub(crate) fn looking_round(side: f32) -> Self {
+        let mut pose = Self::standing().crouching();
+        let (inner, outer) = if side > 0.0 { (0, 1) } else { (1, 0) };
+        // The leg on that side is put out, and the other hand stays at the wall.
+        pose.sides[outer].hip_rad = 1.0;
+        pose.sides[outer].knee_rad = 1.75;
+        pose.sides[outer].spread_rad = 0.5;
+        pose.sides[inner].shoulder_rad = 1.2;
+        pose.sides[inner].elbow_rad = 0.9;
+        pose.leans_rad = 0.62;
+        pose.banks_rad = 0.36 * side;
+        pose.face_rad = (0.0, 0.25);
+        pose
+    }
+
+    /// Someone with bent knees who looks over something low, with both hands on it.
+    pub(crate) fn looking_over() -> Self {
+        let side = |hip_rad: f32| Side {
+            hip_rad,
+            knee_rad: 1.0,
+            spread_rad: 0.08,
+            foot_rad: 0.0,
+            shoulder_rad: 0.75,
+            out_rad: 0.18,
+            elbow_rad: 1.15,
+            in_rad: 0.3,
+        };
+        Self {
+            sides: [side(0.75), side(0.6)],
+            leans_rad: 0.3,
+            face_rad: (0.0, 0.2),
+            ..Self::default()
+        }
+    }
+
+    /// Someone in the air on the way to an edge: hands up ahead, one knee drawn up and the
+    /// other leg behind.
+    pub(crate) fn leaping() -> Self {
+        let side = |hip_rad: f32, knee_rad: f32, out_rad: f32| Side {
+            hip_rad,
+            knee_rad,
+            spread_rad: 0.12,
+            foot_rad: -0.6,
+            shoulder_rad: 2.35,
+            out_rad,
+            elbow_rad: 0.25,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side(1.0, 1.5, 0.3), side(-0.25, 0.7, 0.2)],
+            leans_rad: 0.22,
+            hips_up_m: Some(HIPS_UP_M + 0.05),
+            ..Self::default()
+        }
     }
 
     /// Someone sliding on a hip: a leg stretched out ahead, the other folded under
@@ -1514,6 +1652,15 @@ mod tests {
         }
         let over = Frames::of(&Pose::rolling(PI));
         assert!(over.neck.0.y < over.hips.0.y);
+        // Whoever hides is as low, and whoever looks out is where they look from.
+        let hides = Frames::of(&Pose::in_cover(1.0));
+        assert!((0.95..1.25).contains(&(hides.neck.0.y + 0.25)), "{hides:?}");
+        for side in [-1.0, 1.0] {
+            let looks = Frames::of(&Pose::looking_round(side));
+            assert!(looks.neck.0.x * side > 0.2, "{looks:?}");
+            assert!((0.9..1.3).contains(&(looks.neck.0.y + 0.25)), "{looks:?}");
+        }
+        assert!((1.45..1.7).contains(&head_m(&Pose::looking_over())));
         // Hands are where the edge is that somebody hangs from.
         let hands = [0, 1].map(|side| Frames::of(&Pose::hanging(0.0)).hand_on(side));
         assert!(

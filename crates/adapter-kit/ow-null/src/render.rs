@@ -2,9 +2,10 @@
 
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
-    CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightHandle,
-    MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderCapabilities, RenderError,
-    RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle, sharpness_of, validate_look,
+    CameraDesc, CopiedPicture, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc,
+    LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, PictureRequest,
+    RenderCapabilities, RenderError, RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle,
+    sharpness_of, validate_look,
 };
 use std::collections::BTreeMap;
 
@@ -21,6 +22,7 @@ pub struct NullRender {
     camera: CameraDesc,
     environment: EnvironmentDesc,
     pictures: Vec<String>,
+    copied: Vec<CopiedPicture>,
     sea: SeaDesc,
     /// What was asked for, if anything was.
     sharpness: Option<f32>,
@@ -256,6 +258,23 @@ impl RenderPort for NullRender {
     fn take_picture(&mut self, name: &str) -> Result<String, RenderError> {
         self.pictures.push(name.to_owned());
         Ok("nowhere".to_owned())
+    }
+
+    fn copy_picture(&mut self, most_px: u32) -> Result<PictureRequest, RenderError> {
+        let request = PictureRequest(self.allocate());
+        // As wide as a window is; there is nothing to see in it.
+        let width_px = most_px.clamp(1, 1_280);
+        self.copied.push(CopiedPicture {
+            request,
+            width_px,
+            height_px: (width_px * 9 / 16).max(1),
+            jpeg: vec![0xff, 0xd8, 0xff, 0xd9],
+        });
+        Ok(request)
+    }
+
+    fn copied_pictures(&mut self) -> Vec<CopiedPicture> {
+        std::mem::take(&mut self.copied)
     }
 
     fn stats(&self) -> RenderStats {

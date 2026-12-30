@@ -124,6 +124,11 @@ const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
 /// How far down the screen the small map is where the bottom right corner is
 /// taken, in logical pixels.
 const HIGH_MAP_TOP_PX: f32 = 96.0;
+/// How far over it the speed is there: lower on such a screen it would lie over the bars and
+/// what the player is offered.
+const SPEED_OVER_MAP_PX: f32 = 26.0;
+/// How much farther down both go to clear the bar of a task, in logical pixels.
+const UNDER_BAR_PX: f32 = 24.0;
 
 /// How long a bar is drawn, in logical pixels.
 const BAR_WIDE_PX: f32 = 140.0;
@@ -529,6 +534,8 @@ pub struct Hud {
     /// Whether there is no room for everything at once, or the bottom right
     /// corner is taken by a touch screen's buttons.
     crowded: bool,
+    /// Whether another moment than the present is drawn.
+    past: bool,
     /// How much smaller than usual the interface is drawn, as a share taken off it.
     smaller: f32,
 }
@@ -652,7 +659,8 @@ impl Hud {
         }
     }
 
-    /// Breaks the lines of the task, at the top left of a window `wide_px` logical pixels
+    /// Moves what the player is told to the left where it would reach the money and the time of
+    /// day, and breaks the lines of the task, at the top left of a window `wide_px` logical pixels
     /// wide, between their words where they would reach the money and the time of day. What
     /// is under them moves down, but for an open list: that stays, and the task is cut to
     /// what there is room for over it. `scale` is how much larger than usual it is drawn.
@@ -681,6 +689,16 @@ impl Hud {
         let mut fitted = Vec::with_capacity(widgets.len());
         for mut placed in std::mem::take(widgets) {
             let [x, y] = placed.offset_px;
+            // What the player is told keeps clear of the time of day as well.
+            if placed.anchor == Anchor::TopCenter
+                && y < TOP_LINES_PX * scale
+                && let Widget::Text { text, size_px, .. } = &placed.widget
+            {
+                let ends_px = wide_px * 0.5 - corner_px - BESIDE_MAP_PX;
+                let most_px = (ends_px - text_width_px(text, *size_px))
+                    .max(MARGIN_PX * scale - wide_px * 0.5);
+                placed.offset_px[0] = x.min(most_px);
+            }
             if placed.anchor != Anchor::TopLeft || (list_open && y >= list_px) {
                 fitted.push(placed);
                 continue;
@@ -889,6 +907,12 @@ impl Hud {
     /// and the speed go to the left side.
     pub fn set_crowded(&mut self, crowded: bool) {
         self.crowded = crowded;
+    }
+
+    /// Says whether another moment than the present is drawn: how fast and how well the player
+    /// is now has nothing to do with it, and is left out.
+    pub(crate) fn set_past(&mut self, past: bool) {
+        self.past = past;
     }
 
     /// The map, to redraw when [`Hud::map_is_due`] says so.
@@ -1166,7 +1190,7 @@ impl Hud {
             ));
         }
 
-        if self.crowded && !status.panel.is_empty() {
+        if self.past || (self.crowded && !status.panel.is_empty()) {
             // The open list needs the room of all the rest.
             return widgets;
         }
@@ -1221,6 +1245,9 @@ impl Hud {
         }
 
         // Speed, above the map.
+        let has_bar = widgets.iter().any(|placed| {
+            placed.anchor == Anchor::TopLeft && matches!(placed.widget, Widget::Progress { .. })
+        });
         // The map keeps its size when the rest is drawn smaller, so there it counts for more.
         let side = self.map.side as f32 / (1.0 - self.smaller);
         let speed = match status.activity {
@@ -1272,7 +1299,7 @@ impl Hud {
                 (-status.above_m).max(0.0),
                 status.climb_m_s
             ),
-            PlayerActivity::Paddling => {
+            PlayerActivity::Paddling | PlayerActivity::Kayaking => {
                 format!("Paddling  {:.1} km/h", status.speed_m_s.abs() * 3.6)
             }
             PlayerActivity::Sailing => sailing("Sailing", status),
@@ -1284,6 +1311,7 @@ impl Hud {
             | PlayerActivity::OnBus
             | PlayerActivity::Passenger
             | PlayerActivity::OnTrain
+            | PlayerActivity::Rescued
             | PlayerActivity::OnCarousel => {
                 let mut line = format!("{:.0} km/h", status.speed_m_s.abs() * 3.6);
                 if status.fuel >= 0.0 {
@@ -1328,10 +1356,11 @@ impl Hud {
             _ => format!("{:.1} m/s", status.speed_m_s),
         };
         let (anchor, speed_px, map_px) = if self.crowded {
+            let top_px = HIGH_MAP_TOP_PX + if has_bar { UNDER_BAR_PX } else { 0.0 };
             (
                 Anchor::TopLeft,
-                [MARGIN_PX, HIGH_MAP_TOP_PX + side + 6.0],
-                [MARGIN_PX, HIGH_MAP_TOP_PX],
+                [MARGIN_PX, top_px - SPEED_OVER_MAP_PX],
+                [MARGIN_PX, top_px],
             )
         } else {
             (
@@ -1761,7 +1790,13 @@ mod tests {
             .iter()
             .find(|placed| matches!(&placed.widget, Widget::Text { text, .. } if text == "0.0 m/s"))
             .unwrap();
-        assert!(speed.offset_px[1] >= map[1], "{map:?} {speed:?}");
+        let map_top_px = HIGH_MAP_TOP_PX * scale;
+        let speed_px = speed.offset_px[1];
+        assert!(
+            speed_px + TEXT_PX * scale * LINE_SHARE <= map_top_px,
+            "{speed:?}"
+        );
+        assert!(speed_px >= TASK_ENDS_PX * scale, "{speed:?}");
         for placed in &widgets {
             let from_px = match placed.anchor {
                 Anchor::BottomCenter => wide_px / 2.0 + placed.offset_px[0],
@@ -1786,6 +1821,48 @@ mod tests {
         Hud::break_lines(&mut usual, (1280.0, 720.0));
         usual.sort_by_key(|placed| format!("{placed:?}"));
         assert_eq!(usual, as_it_was);
+    }
+
+    #[test]
+    fn on_a_phone_how_a_vehicle_goes_lies_over_nothing() {
+        let mut hud = Hud::new();
+        hud.set_crowded(true);
+        for steps in [0, 5] {
+            let status = PlayerStatus {
+                activity: PlayerActivity::Driving,
+                engine_rpm: 3_858.0,
+                gear: 2,
+                fuel: 1.0,
+                vehicle_damage: 0.4,
+                scenario_title: "Pier run".to_owned(),
+                scenario_text: "Drive to the pier".to_owned(),
+                scenario_step: (u16::from(steps > 0), steps),
+                ..PlayerStatus::default()
+            };
+            let mut widgets = hud.widgets(&status, None, "To the pier");
+            Hud::break_lines(&mut widgets, (640.0, 360.0));
+            let is_speed = |placed: &&PlacedWidget| matches!(&placed.widget, Widget::Text { text, .. } if text.contains("km/h"));
+            let from_px = widgets.iter().find(is_speed).unwrap().offset_px[1];
+            let to_px = from_px + TEXT_PX * LINE_SHARE;
+            for placed in widgets.iter().filter(|placed| !is_speed(placed)) {
+                let y = placed.offset_px[1];
+                let tall_px = match &placed.widget {
+                    Widget::Text { size_px, .. } => size_px * LINE_SHARE,
+                    Widget::Image { height_px, .. } => *height_px as f32,
+                    Widget::Progress { .. } => TEXT_PX,
+                    _ => 0.0,
+                };
+                let top_px = match placed.anchor {
+                    Anchor::TopLeft | Anchor::TopCenter => y,
+                    Anchor::BottomCenter => 360.0 + y - tall_px,
+                    _ => continue,
+                };
+                assert!(
+                    top_px + tall_px <= from_px + 0.5 || top_px >= to_px,
+                    "{placed:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1875,6 +1952,30 @@ mod tests {
                 assert!(map_px > HIGH_MAP_TOP_PX && map_px > bottom_px);
             }
         }
+    }
+
+    #[test]
+    fn what_a_player_is_told_keeps_clear_of_the_time_of_day() {
+        let clock = PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-200.0, 30.0],
+            widget: Widget::Text {
+                text: "12:39".to_owned(),
+                size_px: 16.0,
+                color: WHITE,
+            },
+        };
+        let left_px = |wide_px: f32| {
+            let words = "On foot. Walk: W A S D";
+            let mut widgets = vec![clock.clone(), Hud::told(words.to_owned())];
+            Hud::new().fit_task(&mut widgets, wide_px, 1.0, 0);
+            let from_px = wide_px * 0.5 + widgets[1].offset_px[0];
+            let ends_px = from_px + text_width_px(words, TEXT_PX);
+            assert!(ends_px < wide_px - 200.0 - text_width_px("12:39", 16.0));
+            from_px
+        };
+        assert!(left_px(560.0) >= MARGIN_PX);
+        assert_eq!(left_px(1_280.0), 640.0);
     }
 
     #[test]

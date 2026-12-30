@@ -1,7 +1,7 @@
 //! The weather of one moment at one place, and what it does to other
 //! things.
 
-use crate::{LowCloud, WeatherKind};
+use crate::{LandWind, LowCloud, WeatherKind};
 
 /// The height above the ground at which wind is stated, in metres.
 const WIND_REFERENCE_HEIGHT_M: f64 = 10.0;
@@ -67,6 +67,8 @@ pub struct Weather {
     /// The low cloud off the sea over the whole region. What it does at this
     /// place is in the other numbers already.
     pub low_cloud: LowCloud,
+    /// What the land here does to the wind. The numbers above are those over open land.
+    pub land: LandWind,
 }
 
 impl Default for Weather {
@@ -93,6 +95,7 @@ impl Weather {
             lightning_per_min: 0.0,
             sea_c: 17.0,
             low_cloud: LowCloud::NONE,
+            land: LandWind::NONE,
         }
     }
 
@@ -120,11 +123,18 @@ impl Weather {
 
     /// The velocity of the air at a height above the ground, as metres
     /// per second east and north. Wind is slower near the ground and
-    /// faster aloft.
+    /// faster aloft, and as the land here bends it.
     pub fn wind_at_height_m_s(&self, height_m: f64) -> (f64, f64) {
         let height = height_m.clamp(1.0, WIND_SHEAR_CEILING_M);
         let factor = (height / WIND_REFERENCE_HEIGHT_M).powf(WIND_SHEAR_EXPONENT);
+        let factor = factor * self.land.at_height(height_m).0;
         (self.wind_east_m_s * factor, self.wind_north_m_s * factor)
+    }
+
+    /// How fast the air rises at a height above the ground, in metres per second: up a slope
+    /// that the wind blows against. Less than 0 where it comes down.
+    pub fn updraft_m_s(&self, height_m: f64) -> f64 {
+        self.wind_speed_m_s() * self.land.at_height(height_m).1
     }
 
     /// The share of a dry road's grip that tyres and shoes keep, 0 to 1.

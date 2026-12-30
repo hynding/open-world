@@ -2,16 +2,23 @@
 //! or a bicycle, and where they stand on a scooter or a skateboard.
 
 use crate::bike_mesh::{SCOOTER_BELOW_M, SCOOTER_DECK_UP_M, SKATEBOARD_BELOW_M};
+use crate::golf_cart_mesh::{BENCH_ASIDE, BENCH_BACK, BENCH_UP};
 use crate::horse_mesh::{HORSE_SEAT_AHEAD_SHARE, HORSE_SEAT_UP_SHARE};
+use crate::kayak_mesh::{HOLLOW_UP, SEAT_BACK};
 use crate::wind_board_mesh::sailor_on_board;
 use ow_math::{Quat, Transform, Vec3};
 use ow_session::StandIn;
+use ow_vehicles::CarKind;
 use std::f32::consts::FRAC_PI_2;
 
 /// How high the hips of someone who sits are over their feet, in metres.
 const HIPS_UP_M: f32 = 0.46;
 /// How far from a seat someone still counts as sitting on it, in metres.
 const ON_IT_M: f32 = 0.35;
+/// How high the hips of someone on the bench of a golf cart are over it, in metres.
+const ON_BENCH_M: f32 = 0.08;
+/// How high the middle of a thigh is over what it lies on, in metres.
+const THIGH_THICK_M: f32 = 0.11;
 /// How far a dinghy heels before its helm is all the way out on the high
 /// side, in radians.
 const FULLY_OUT_AT_RAD: f32 = 0.08;
@@ -72,6 +79,12 @@ pub(crate) fn seat(
             let hips = size.y * DECK_UP_SHARE + HIPS_UP_M;
             (Vec3::new(aside * size.x, hips, back * size.z), 0.0)
         }
+        // Side by side on the bench of a golf cart, whoever drives on the left.
+        StandIn::Car if CarKind::of_size(size) == CarKind::GolfCart && number < 2 => {
+            let aside = if number == 0 { -1.0 } else { 1.0 } * BENCH_ASIDE * size.x;
+            let hips = size.y * BENCH_UP + ON_BENCH_M;
+            (Vec3::new(aside, hips, BENCH_BACK * size.z), 0.0)
+        }
         StandIn::JetSki => {
             let back = *SKI_BACK_SHARES.get(number)?;
             (Vec3::new(0.0, size.y, back * size.z), 0.0)
@@ -80,6 +93,11 @@ pub(crate) fn seat(
         StandIn::Paddleboard if number == 0 => {
             let back_m = PADDLES_BACK_SHARE * size.z;
             (Vec3::new(0.0, size.y + HIPS_UP_M, back_m), 0.0)
+        }
+        // In the hollow of a kayak, the legs out ahead.
+        StandIn::Kayak if number == 0 => {
+            let hips = size.y * HOLLOW_UP + THIGH_THICK_M;
+            (Vec3::new(0.0, hips, SEAT_BACK * size.z), 0.0)
         }
         StandIn::WindBoardSailed if number == 0 => {
             let (feet, turned) = sailor_on_board(size, heel_rad);

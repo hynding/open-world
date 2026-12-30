@@ -69,24 +69,28 @@ impl Behind {
             (along, self.aside_m),
             ((-along.0, -along.1), self.aside_m),
         ] {
-            // How far past this side of the box a place is.
-            let past =
-                |at: Plan| (at.0 - self.door.0) * out.0 + (at.1 - self.door.1) * out.1 - most;
-            let next = room.iter().cycle().skip(1);
-            let mut kept = Vec::with_capacity(room.len() + 2);
-            for (from, to) in room.iter().zip(next) {
-                let (a, b) = (past(*from), past(*to));
-                if a <= 0.0 {
-                    kept.push(*from);
-                }
-                if (a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0) {
-                    kept.push(between(*from, *to, a / (a - b)));
-                }
-            }
-            room = kept;
+            room = cut_off(&room, self.door, out, most);
         }
         room
     }
+}
+
+/// What is left of a room with these corners without all that is more than `most` metres from a
+/// place, counted along the way `out`.
+pub(crate) fn cut_off(room: &[Plan], place: Plan, out: Plan, most: f64) -> Vec<Plan> {
+    let past = |at: Plan| (at.0 - place.0) * out.0 + (at.1 - place.1) * out.1 - most;
+    let next = room.iter().cycle().skip(1);
+    let mut kept = Vec::with_capacity(room.len() + 2);
+    for (from, to) in room.iter().zip(next) {
+        let (a, b) = (past(*from), past(*to));
+        if a <= 0.0 {
+            kept.push(*from);
+        }
+        if (a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0) {
+            kept.push(between(*from, *to, a / (a - b)));
+        }
+    }
+    kept
 }
 
 fn between(from: Plan, to: Plan, share: f64) -> Plan {
