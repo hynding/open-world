@@ -149,7 +149,6 @@ pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
 pub use horses::{HorseWatch, Stable};
 pub use hurt::{HurtWatch, Refuge};
-pub use sleep::SleepWatch;
 pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
 pub use landmarks::LandmarkWatch;
@@ -157,6 +156,7 @@ pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
+pub use sleep::SleepWatch;
 /// The colours of the tops of uniforms that are not dark: of fire crews and lifeguards.
 pub(crate) const UNIFORM_COLORS: [[f32; 4]; 2] = [brigade::CREW_COLOR, rescue::GUARD_COLOR];
 pub use medics::{MedicsWatch, TakeIll};

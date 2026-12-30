@@ -58,7 +58,12 @@ fn the_night_goes_by_while_the_player_sleeps_at_home() {
     let after = session.status();
     let hours = hours_between(&before, &after);
     assert!((7.9..8.1).contains(&hours), "{hours} hours");
-    assert!(after.prompt.starts_with("You wake as good as new. It is 07:00"), "{after:?}");
+    assert!(
+        after
+            .prompt
+            .starts_with("You wake as good as new. It is 07:00"),
+        "{after:?}"
+    );
     assert!(after.health > 0.99);
     let watch: SleepWatch = resource(&session);
     assert_eq!((watch.asleep, watch.nights), (0, 1));
@@ -138,7 +143,12 @@ fn the_hours_go_by_once_everybody_is_asleep() {
     let before = status_of(&table, 0);
     for seat in 0..2 {
         // Whoever came first makes room at the desk by lying down.
-        let watch = table.server.world().resource::<HallWatch>().cloned().unwrap();
+        let watch = table
+            .server
+            .world()
+            .resource::<HallWatch>()
+            .cloned()
+            .unwrap();
         let (_, door, desk) = watch.near[0];
         for place in [door, desk.unwrap()] {
             let local = table.frame.to_local(place.to_ecef());
@@ -147,7 +157,10 @@ fn the_hours_go_by_once_everybody_is_asleep() {
         lock(&table.seats[seat].shared).input.use_presses += 1;
         table.run(1.0);
         let offer = status_of(&table, seat);
-        assert!(choice_for(&offer, "Take a room and sleep").is_ok(), "{offer:?}");
+        assert!(
+            choice_for(&offer, "Take a room and sleep").is_ok(),
+            "{offer:?}"
+        );
         {
             let mut shared = lock(&table.seats[seat].shared);
             shared.input.choice = 1;
@@ -158,7 +171,10 @@ fn the_hours_go_by_once_everybody_is_asleep() {
             // The other one is up.
             let waits = status_of(&table, 0);
             assert_eq!(waits.activity, PlayerActivity::Sleeping);
-            assert!(waits.prompt.contains("once everyone is asleep"), "{waits:?}");
+            assert!(
+                waits.prompt.contains("once everyone is asleep"),
+                "{waits:?}"
+            );
             assert!(hours_between(&before, &waits) < 0.1);
         }
     }
@@ -166,6 +182,9 @@ fn the_hours_go_by_once_everybody_is_asleep() {
     for seat in 0..2 {
         let after = status_of(&table, seat);
         assert_eq!(after.activity, PlayerActivity::OnFoot);
-        assert!((8.9..9.1).contains(&hours_between(&before, &after)), "{after:?}");
+        assert!(
+            (8.9..9.1).contains(&hours_between(&before, &after)),
+            "{after:?}"
+        );
     }
 }

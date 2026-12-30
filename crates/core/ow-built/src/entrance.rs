@@ -10,6 +10,7 @@ use crate::billboard::add_billboards;
 use crate::dressing::{add_dressing, has_strip};
 use crate::facade::is_house;
 use crate::fittings::FittingKind;
+use crate::garage::{GarageIn, garage_up_m};
 use crate::hall::{HallIn, add_hall_doors, hall_doorway};
 use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, EIGHT_STEPS_UP, Hole, LESS_DEEP, MOST_LESS_DEEP, OPEN_DOOR, Site,
@@ -412,7 +413,7 @@ fn add_on_walls(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32)
         let whole = lost & ((1 << OPEN_DOOR) - 1) == 0;
         let open = door_steps(lost);
         if !trades && whole && building.roof != Roof::Deck {
-            add_entrance(mesh, &streets, building, open);
+            add_entrance(mesh, &streets, building, (open, garage_up_m(lost)));
         }
     }
     add_hall_doors(mesh, tile, lost_walls);
@@ -522,7 +523,12 @@ pub(crate) fn corners_of(building: &Building, site: &Site) -> Vec<Plan> {
     corners
 }
 
-fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, open: Option<u32>) {
+fn add_entrance(
+    mesh: &mut BuiltMesh,
+    streets: &Streets,
+    building: &Building,
+    (open, garage_up): (Option<u32>, Option<f64>),
+) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -553,7 +559,16 @@ fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, op
                 middle_m: *middle_m,
                 size_m: *size_m,
             }
-            .add(mesh, kind, color, open.filter(|_| kind == Kind::Single));
+            .add(
+                mesh,
+                kind,
+                color,
+                match kind {
+                    Kind::Single => open.map(|steps| f64::from(steps) * DOOR_STEP_M),
+                    Kind::Garage => garage_up,
+                    Kind::Double => None,
+                },
+            );
         }
     };
     hang(&doors.alley, Kind::Garage, doors.garage_color);
@@ -620,6 +635,8 @@ pub(crate) struct Doorway {
     pub(crate) aside_m: f64,
     /// What people walk into here, if it is not a house.
     pub(crate) hall: Option<HallIn>,
+    /// Its garage, if that is to be a room.
+    pub(crate) garage: Option<GarageIn>,
 }
 
 /// The houses of a tile whose front doors stand open, and its halls.
@@ -694,9 +711,30 @@ impl<'a> OpenDoors<'a> {
             deep_m: home_deep_m(lost),
             aside_m: ASIDE_M,
             hall: None,
+            garage: garage_up_m(lost).and_then(|up_m| {
+                let (wall, middle_m, size_m) = doors.garage.as_ref().or(doors.alley.as_ref())?;
+                let hung = Hung {
+                    site: &site,
+                    building: house,
+                    wall,
+                    middle_m: *middle_m,
+                    size_m: *size_m,
+                };
+                GarageIn::of(&hung, &corners, hung.foot_m(Kind::Garage)?, up_m)
+            }),
         };
         take(&hung, &doorway, steps);
         Some((site, corners, doorway))
+    }
+
+    /// The colour of a house's garage door.
+    pub(crate) fn garage_color(&mut self, index: u32) -> Option<[f32; 4]> {
+        let tile = self.tile;
+        let house = tile.buildings.get(index as usize)?;
+        let streets = self.streets.get_or_insert_with(|| Streets::of(tile));
+        let site = Site::at(house.footprint.first().copied()?, f64::from(house.base_m));
+        let doors = doors_of(streets.as_ref()?, house, &corners_of(house, &site))?;
+        Some(linear(doors.garage_color, 1.0))
     }
 
     /// Adds the steps up to the front door of a house that stands open to the tile's mesh, for
@@ -977,11 +1015,11 @@ impl Hung<'_> {
         Some(ground + if kind == Kind::Single { STEP_M } else { 0.0 })
     }
 
-    fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3], open: Option<u32>) {
+    fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3], open: Option<f64>) {
         let Some(foot) = self.foot_m(kind) else {
             return;
         };
-        let foot = foot + f64::from(open.unwrap_or(0)) * DOOR_STEP_M;
+        let foot = foot + open.unwrap_or(0.0);
         let open = open.is_some();
         let half = self.size_m.0 / 2.0;
         let (start, end) = (self.middle_m - half, self.middle_m + half);
@@ -1006,7 +1044,8 @@ impl Hung<'_> {
             }
             let leaf = |along: f64, up: f64| self.at(along, up, -WALL_THICKNESS_M - DOOR_OUT_M);
             let hung = start - self.size_m.0;
-            if hung > 0.0 {
+            // The door of a garage goes up, and is hung by whoever runs the world.
+            if hung > 0.0 && kind == Kind::Single {
                 mesh.quad(
                     [
                         leaf(start, foot),

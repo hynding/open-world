@@ -1,6 +1,8 @@
 //! The names of the models.
 
-use crate::models::{balls, food, gear, home, rooms, sand, street, tools, trade, wear, workshop};
+use crate::models::{
+    balls, food, gear, home, house, rooms, sand, street, tools, trade, wear, workshop,
+};
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
 
@@ -229,6 +231,16 @@ props! {
     Mirror "mirror" (1.16, 2.08, 0.4) rooms::mirror;
     /// The desk by the door of a building, to be asked at.
     Reception "reception" (2.4, 1.2, 0.6) rooms::reception;
+    /// A garage door of four boards. It and the next one are doors that stand shut.
+    GarageDoor "garage-door" (2.7, 2.15, 0.08) house::garage_door;
+    /// A door between two rooms, with a handle on both sides.
+    InsideDoor "inside-door" (0.82, 2.0, 0.13) house::inside_door;
+    /// A small bathroom with walls of its own, open toward the hand's far side.
+    Bathroom "bathroom" (2.3, 2.2, 1.9) house::bathroom;
+    /// Water that falls from a tap.
+    RunningWater "running-water" (0.032, 0.2, 0.032) house::running_water;
+    /// The box of an alarm with its lamp, as it hangs on a wall.
+    AlarmBox "alarm-box" (0.26, 0.28, 0.12) house::alarm_box;
 }
 
 impl Prop {

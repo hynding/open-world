@@ -193,10 +193,7 @@ impl PlayServer {
             self.rest_up(peer);
             if let Some(player) = self.players.get_mut(&peer) {
                 player.asleep = None;
-                player.said = Some((
-                    format!("You wake as good as new. It is {now}."),
-                    until_s,
-                ));
+                player.said = Some((format!("You wake as good as new. It is {now}."), until_s));
             }
         }
         self.sleep_watch.asleep = self
