@@ -5,7 +5,7 @@ use ow_conformance as conformance;
 use ow_null::{
     InlineTasks, LoopbackNet, MemoryStorage, NullAnimation, NullAudio, NullCodec, NullDialogue,
     NullGeodata, NullModels, NullNav, NullPhysics, NullPlatform, NullRender, NullScript,
-    NullTelemetry, NullUi,
+    NullTelemetry, NullUi, ScriptedDialogue,
 };
 
 #[test]
@@ -93,6 +93,10 @@ fn null_system_adapters_conform() {
         .into_result()
         .unwrap();
     conformance::check_dialogue(&mut NullDialogue::new())
+        .into_result()
+        .unwrap();
+    let words = "A very long book, and one about boats. Then I would have a boat.";
+    conformance::check_dialogue(&mut ScriptedDialogue::new([words.to_owned()]))
         .into_result()
         .unwrap();
     conformance::check_script(&mut NullScript::new())

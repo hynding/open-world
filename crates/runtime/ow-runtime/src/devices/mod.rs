@@ -14,6 +14,7 @@ mod rumble;
 mod touch;
 mod words;
 
+use crate::play::OWN_WORDS;
 use crate::{DoorStands, Settings};
 use board::Board;
 use list::Marker;
@@ -205,6 +206,26 @@ impl<'a> Moment<'a> {
                 Some((line, digit_key(number)?))
             })
             .collect()
+    }
+
+    /// Has whoever chooses to say something in their own words get the line to type it in,
+    /// instead of telling the server the number of that choice.
+    fn open_own_words(&self, keys: &mut [InputEvent]) {
+        let Some(own) = self
+            .panel
+            .iter()
+            .find(|line| *line == OWN_WORDS)
+            .and_then(|line| digit_key(line.split(' ').next()?))
+        else {
+            return;
+        };
+        for event in keys {
+            if let InputEvent::Key { key, .. } = event
+                && *key == own
+            {
+                *key = Key::Enter;
+            }
+        }
     }
 
     /// The number a prompt offers outside a list, as in "Press 3 to".
@@ -495,6 +516,9 @@ impl Devices {
                 });
             }
         }
+        if !raw_keys && moment.spelling.is_none() {
+            moment.open_own_words(&mut out);
+        }
         (out, steering)
     }
 
@@ -733,6 +757,30 @@ mod tests {
             ],
         );
         assert!(dragged.is_empty(), "{dragged:?}");
+    }
+
+    #[test]
+    fn choosing_to_use_ones_own_words_opens_the_line_to_type_in() {
+        let mut devices = Devices::default();
+        let asking = status(
+            PlayerActivity::OnFoot,
+            "",
+            &[
+                "Ana Brook",
+                "Yes?",
+                "1 What do you do?",
+                OWN_WORDS,
+                "9 Back",
+            ],
+        );
+        let (keys, _) = read(&mut devices, &asking, &[key(Key::Digit8, true)]);
+        assert_eq!(keys, [key(Key::Enter, true)]);
+        let (keys, _) = read(&mut devices, &asking, &[key(Key::Digit1, true)]);
+        assert_eq!(keys, [key(Key::Digit1, true)]);
+        // In any other list the number is a number.
+        let phone = status(PlayerActivity::OnFoot, "", &["Phone", "", "8 Jobs"]);
+        let (keys, _) = read(&mut devices, &phone, &[key(Key::Digit8, true)]);
+        assert!(keys.contains(&key(Key::Digit8, true)), "{keys:?}");
     }
 
     #[test]

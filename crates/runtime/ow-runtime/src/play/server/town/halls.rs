@@ -34,6 +34,8 @@ const STAYS_TIMES: f64 = 1.4;
 /// so many, with this many to each building.
 const SEATS_FROM: u32 = 0x4000_0000;
 const SEATS_PER_HALL: u32 = 512;
+/// How near somebody who sits a player has to stand to talk to them, in metres.
+const SITTER_REACH_M: f64 = 1.9;
 /// Tells who works in a hall from who keeps a shop with the same number.
 const WORKS_SALT: u64 = 0x4A11_3E25;
 
@@ -89,6 +91,8 @@ pub struct HallWatch {
     pub near: Vec<(Hall, Geodetic, Option<Geodetic>)>,
     /// Where one stands to sit down on each of their seats that nobody from the town has taken.
     pub free: Vec<Geodetic>,
+    /// The same for the seats with somebody from the town on them.
+    pub taken: Vec<Geodetic>,
     /// How many people work in those.
     pub working: usize,
     /// How many people sit in them.
@@ -155,7 +159,8 @@ struct Open {
 #[derive(Default)]
 pub(super) struct Seated {
     pub(super) seats: Vec<Bench>,
-    taken: Vec<usize>,
+    /// Those that somebody from the town sits on, by their place in the list, and who does.
+    taken: Vec<(usize, u64)>,
     entities: Vec<Entity>,
 }
 
@@ -191,7 +196,7 @@ impl Seated {
             let (entity, _) = spawn_replicated(world, transform, figure);
             guises::put_on(world, entity, guises::guise_of(&identity(id)));
             self.entities.push(entity);
-            self.taken.push(index);
+            self.taken.push((index, id));
         }
     }
 
@@ -204,17 +209,23 @@ impl Seated {
 
     fn has(&self, key: StandingKey) -> bool {
         let mut taken = self.taken.iter();
-        taken.any(|seat| self.seats.get(*seat).is_some_and(|seat| seat.key == key))
+        taken.any(|(seat, _)| self.seats.get(*seat).is_some_and(|seat| seat.key == key))
     }
 
     /// Where one stands to sit down on each of the seats that are free.
     fn free(&self) -> impl Iterator<Item = Geodetic> + '_ {
         let seats = self.seats.iter().enumerate();
-        let free = seats.filter(|(index, _)| !self.taken.contains(index));
+        let free = seats.filter(|(index, _)| !self.taken.iter().any(|(taken, _)| taken == index));
         free.filter_map(|(_, seat)| match seat.way {
             BenchWay::Chair { beside } => Some(beside),
             BenchWay::Bench | BenchWay::Table => None,
         })
+    }
+
+    /// Where those are who sit on the others.
+    fn occupied(&self) -> impl Iterator<Item = Geodetic> + '_ {
+        let taken = self.taken.iter();
+        taken.filter_map(|(seat, _)| Some(self.seats.get(*seat)?.foot))
     }
 }
 
@@ -267,6 +278,62 @@ impl Halls {
     /// Whether somebody from the town sits there.
     pub(super) fn has_seat(&self, key: StandingKey) -> bool {
         self.rooms().any(|room| room.has(key))
+    }
+
+    /// The room of a hall, or of a place to eat.
+    fn room(&self, key: HallKey) -> Option<&Seated> {
+        let hall = self.open.get(&key).map(|open| &open.seated);
+        hall.or_else(|| self.dining.get(&key).map(|dining| &dining.seated))
+    }
+
+    /// Who from the town sits on a seat, by its place in the list of its room, and where.
+    pub(super) fn sitter(&self, key: HallKey, seat: usize) -> Option<(u64, Geodetic)> {
+        let room = self.room(key)?;
+        let (_, id) = room.taken.iter().find(|(taken, _)| *taken == seat)?;
+        Some((*id, room.seats.get(seat)?.foot))
+    }
+
+    /// The nearest seat to a place, within reach, with somebody from the town on it: its room,
+    /// its place in the list there and who sits on it.
+    pub(super) fn sitter_near(&self, place: Geodetic) -> Option<(HallKey, usize, u64)> {
+        let halls = self.open.iter().map(|(key, open)| (key, &open.seated));
+        let dining = self.dining.iter();
+        let rooms = halls.chain(dining.map(|(key, dining)| (key, &dining.seated)));
+        rooms
+            .flat_map(|(key, room)| room.taken.iter().map(move |taken| (key, room, taken)))
+            .filter_map(|(key, room, (seat, id))| {
+                let (away_m, up_m) = apart(place, room.seats.get(*seat)?.foot);
+                let is_in_reach = away_m <= SITTER_REACH_M && up_m.abs() <= REACH_HEIGHT_M;
+                is_in_reach.then_some((away_m, (*key, *seat, *id)))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, found)| found)
+    }
+
+    /// Who works at the desk of a hall, what it is called, which it is and where they stand.
+    pub(super) fn desk_of(&self, key: HallKey) -> Option<(&Identity, &str, Hall, Geodetic)> {
+        let open = self.open.get(&key).filter(|open| open.works)?;
+        let (stands, ..) = open.desk?;
+        Some((&open.who, &open.name, open.inside.hall, stands))
+    }
+
+    /// Which hall it is, if it is one and not a place to eat.
+    pub(super) fn kind_of(&self, key: HallKey) -> Option<Hall> {
+        self.open.get(&key).map(|open| open.inside.hall)
+    }
+
+    /// What whoever works in a hall says of it.
+    pub(super) fn about(&self, key: HallKey) -> String {
+        let Some(open) = self.open.get(&key) else {
+            return String::new();
+        };
+        let name = &open.name;
+        match hours(open.inside.hall) {
+            (from, until) if until - from >= 24.0 => format!("This is {name}. We never close."),
+            (from, until) => {
+                format!("This is {name}. We are open from {from:.0} to {until:.0}.")
+            }
+        }
     }
 
     fn rooms(&self) -> impl Iterator<Item = &Seated> {
@@ -435,6 +502,7 @@ impl PlayServer {
         let mut watch = HallWatch {
             near: Vec::new(),
             free: Vec::new(),
+            taken: Vec::new(),
             working: 0,
             sitting: 0,
             ..self.town.halls.watch.clone()
@@ -451,11 +519,13 @@ impl PlayServer {
             watch.near.push((open.inside.hall, door, before));
             watch.free.extend(open.seated.free());
             watch.working += usize::from(open.works && open.desk.is_some());
+            watch.taken.extend(open.seated.occupied());
             watch.sitting += open.seated.taken.len();
         }
         self.step_tables(hour, &places, &players, context);
         for dining in self.town.halls.dining.values() {
             watch.free.extend(dining.seated.free());
+            watch.taken.extend(dining.seated.occupied());
             watch.sitting += dining.seated.taken.len();
         }
         context.world.insert_resource(watch.clone());
@@ -540,6 +610,7 @@ impl PlayServer {
                 None => format!("1 {offer}"),
             });
             lines.push("2 Where is the nearest shop?".to_owned());
+            lines.push(format!("3 {}", super::asking::MORE));
         }
         lines.push("0 Leave".to_owned());
         lines
@@ -560,6 +631,10 @@ impl PlayServer {
         let desk = open.inside.door;
         let (kind, seed) = (open.inside.hall, open.inside.seed);
         let price_cents = open.price_cents(&self.town.halls.rules);
+        if (asks, line) == (None, 2) {
+            self.begin_asking(peer, super::asking::Whom::Desk(hall), None);
+            return;
+        }
         let mut next = None;
         let said = match (asks, line) {
             (Some(number), 0..=2) => {

@@ -9,14 +9,15 @@ use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
 use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, TOWER_HALF_M, expect};
-use crate::play::{BenchWatch, HallWatch};
+use crate::ServerPorts;
+use crate::play::{BenchWatch, HallWatch, PlayConfig};
 use ow_built::Hall;
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::OnFoot;
 
 /// How far north of the start the middle of the building is, in metres.
-const NORTH_M: f64 = 34.0;
+pub(super) const NORTH_M: f64 = 34.0;
 /// How well the player is when they come in, 0 to 1.
 const HURT: f32 = 0.4;
 
@@ -35,6 +36,17 @@ pub struct HallReport {
 
 /// Starts a session before a building and walks into it, up to its desk.
 fn at_the_desk(physics: Box<dyn PhysicsPort>, hall: Hall) -> Result<Session, String> {
+    let mut server_ports = ServerPorts::null();
+    server_ports.physics = physics;
+    at_the_desk_on(server_ports, hall, |_| {})
+}
+
+/// The same on a set of server adapters. `adjust` may change how the session starts.
+pub(super) fn at_the_desk_on(
+    server_ports: ServerPorts,
+    hall: Hall,
+    adjust: impl FnOnce(&mut PlayConfig),
+) -> Result<Session, String> {
     let mut coast = Coast::new()?;
     coast.hall_north_m = Some((NORTH_M, hall));
     let start = coast.place(0.0, 0.0);
@@ -45,7 +57,7 @@ fn at_the_desk(physics: Box<dyn PhysicsPort>, hall: Hall) -> Result<Session, Str
         money_cents: 25_000,
         ..ow_session::SaveGame::default()
     };
-    let mut session = Session::start(physics, coast, |config| {
+    let mut session = Session::start_on(server_ports, coast, |config| {
         config.load = Some(load);
         for (rule, value) in [
             ("traffic.density", 0.0),
@@ -56,6 +68,7 @@ fn at_the_desk(physics: Box<dyn PhysicsPort>, hall: Hall) -> Result<Session, Str
         ] {
             let _ = config.rules.set(rule, value);
         }
+        adjust(config);
     })?;
     session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the people coming in", 2.0)?;
@@ -76,13 +89,13 @@ fn at_the_desk(physics: Box<dyn PhysicsPort>, hall: Hall) -> Result<Session, Str
 }
 
 /// Where a place is, in metres east and north of the start.
-fn spot(session: &Session, place: Geodetic) -> (f64, f64) {
+pub(super) fn spot(session: &Session, place: Geodetic) -> (f64, f64) {
     let local = session.frame.to_local(place.to_ecef());
     (local.x, -local.z)
 }
 
 /// Asks at the desk. Returns what is offered there.
-fn ask(session: &mut Session, prompt: &str) -> Result<ow_session::PlayerStatus, String> {
+pub(super) fn ask(session: &mut Session, prompt: &str) -> Result<ow_session::PlayerStatus, String> {
     let offered = session.status().prompt;
     expect(offered == prompt, || {
         format!("at the desk {prompt:?} should be offered, not {offered:?}")
@@ -229,13 +242,13 @@ mod tests {
                 &format!("Press E to ask at the {}", hall.title()),
             )
             .unwrap();
-            assert_eq!(offer.panel.len(), 5, "{offer:?}");
+            assert_eq!(offer.panel.len(), 6, "{offer:?}");
             let done = choose(&mut session, 1).unwrap();
             assert_ne!(done.panel, offer.panel, "{hall:?}");
             if hall == Hall::School {
                 assert_eq!(done.panel.len(), 6, "{done:?}");
                 let answered = choose(&mut session, 2).unwrap();
-                assert_eq!(answered.panel.len(), 5, "{answered:?}");
+                assert_eq!(answered.panel.len(), 6, "{answered:?}");
             }
             let told = choose(&mut session, 0).unwrap();
             assert!(told.panel.is_empty(), "{told:?}");

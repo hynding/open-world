@@ -5,6 +5,7 @@
 //! over.
 
 use super::damage::StandingKey;
+use super::town::Panel;
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext};
 use ow_built::CHAIR_OUT_M;
@@ -187,7 +188,14 @@ impl PlayServer {
     /// What the use control would do with a bench.
     pub(super) fn bench_prompt(&self, player: &Player) -> Option<String> {
         if player.sits.is_some() {
-            return Some("Move to get up".to_owned());
+            let neighbour = self.neighbour(player);
+            return Some(match neighbour.filter(|_| player.panel == Panel::Closed) {
+                Some((_, who)) => {
+                    let name = super::town::given(&who);
+                    format!("Press E to talk to {name}. Move to get up")
+                }
+                None => "Move to get up".to_owned(),
+            });
         }
         self.bench_near(player)
             .map(|_| "Press E to sit down".to_owned())
@@ -199,7 +207,13 @@ impl PlayServer {
             return false;
         };
         if player.sits.is_some() {
-            self.gets_up(peer);
+            if player.panel != Panel::Closed {
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.panel = Panel::Closed;
+                }
+            } else if !self.speak_to_neighbour(peer) {
+                self.gets_up(peer);
+            }
             return true;
         }
         let Some((bench, end)) = self.bench_near(player) else {

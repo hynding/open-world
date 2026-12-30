@@ -427,3 +427,6 @@ core crate, and any exception to the engineering standards.
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
 | [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |
+| [0880](0880-asking-people-things.md) | Anybody can be asked the same things, at desks and on seats too, and says what is so |
+| [0881](0881-typed-words-change-only-what-is-said.md) | Words a player types to somebody change what is said and nothing else |
+| [0882](0882-other-words-from-a-dialogue-adapter.md) | A dialogue adapter may reword small talk, never facts |
