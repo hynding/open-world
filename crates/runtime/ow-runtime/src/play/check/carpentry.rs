@@ -180,7 +180,7 @@ pub fn check_carpentry(
     })?;
     frames += again.frames;
     drop(again);
-    let (leapt_m, through_m_s) = drive(physics(), save, &mut frames)?;
+    let (leapt_m, through_m_s) = drive(&physics, &save, &mut frames)?;
     Ok(CarpentryReport {
         climbed_m,
         leapt_m,
@@ -189,43 +189,82 @@ pub fn check_carpentry(
     })
 }
 
-/// Drives a car over a ramp and through a wall, and returns how high it leapt, in metres,
-/// and how fast it was before the wall and behind it, in metres per second.
+/// The panels that lie on one grid before a car, so far north of the start.
+fn before_the_car(coast: &Coast, north_m: f64, pieces: &[Piece]) -> KeptStructure {
+    let corner = coast.place(CAR_EAST_M - ow_carpentry::CELL_M * 0.5, north_m);
+    KeptStructure {
+        latitude_rad: corner.latitude_rad,
+        longitude_rad: corner.longitude_rad,
+        height_m: coast.height_m(corner).unwrap_or(0.0),
+        heading_rad: 0.0,
+        panels: pieces.iter().map(|piece| piece.to_bytes()).collect(),
+    }
+}
+
+/// Drives a car over a ramp and another through a wall, and returns how high the first
+/// leapt, in metres, and how fast the second was before the wall and behind it, in metres
+/// per second.
 fn drive(
-    physics: Box<dyn PhysicsPort>,
-    mut save: SaveGame,
+    physics: impl Fn() -> Box<dyn PhysicsPort>,
+    save: &SaveGame,
     frames: &mut u32,
 ) -> Result<(f64, (f64, f64)), String> {
-    let is_solid = physics.capabilities().collisions;
+    let is_solid = physics().capabilities().collisions;
     let coast = Coast::new()?;
-    let built = |north_m: f64, over_m: f64, pieces: &[Piece]| {
-        let corner = coast.place(CAR_EAST_M - ow_carpentry::CELL_M * 0.5, north_m);
-        let ground_m = coast.height_m(corner).unwrap_or(0.0);
-        KeptStructure {
-            latitude_rad: corner.latitude_rad,
-            longitude_rad: corner.longitude_rad,
-            height_m: ground_m + over_m,
-            heading_rad: 0.0,
-            panels: pieces.iter().map(|piece| piece.to_bytes()).collect(),
-        }
-    };
     let ramp = Piece::new(PieceKind::Ramp, (0, 0, 0), 0);
-    let wall = |right| Piece::new(PieceKind::Wall, (right, 0, 0), 0);
-    save.built = vec![
-        built(RAMP_NORTH_M, 0.0, &[ramp]),
-        built(
-            WALL_NORTH_M,
-            0.0,
-            &[wall(-2), wall(-1), wall(0), wall(1), wall(2)],
-        ),
-    ];
-    // From the start and beside a car that stands there.
-    save.latitude_rad = coast.start.latitude_rad;
-    save.longitude_rad = coast.start.longitude_rad;
-    save.height_m = None;
-    save.car = None;
-    save.other_cars.clear();
-    save.facing_rad = 0.0;
+    let mut session = at_the_wheel(
+        physics(),
+        save,
+        before_the_car(&coast, RAMP_NORTH_M, &[ramp]),
+    )?;
+    let mut leapt_m = 0.0_f64;
+    session.until("driving over the ramp", 40.0, |m| {
+        leapt_m = leapt_m.max(m.clearance_m);
+        m.north_m > RAMP_NORTH_M + 12.0
+    })?;
+    let watch: CarpentryWatch = resource(&session);
+    expect(watch.broken == 0 && watch.panels == 1, || {
+        format!("the car broke the ramp that it drove over: {watch:?}")
+    })?;
+    expect(!is_solid || leapt_m > 1.0, || {
+        format!("the ramp threw the car only {leapt_m:.2} m up")
+    })?;
+    *frames += session.frames;
+    drop(session);
+
+    let row = [-2, -1, 0, 1, 2].map(|right| Piece::new(PieceKind::Wall, (right, 0, 0), 0));
+    let wall_m = WALL_NORTH_M + ow_carpentry::CELL_M;
+    let mut session = at_the_wheel(physics(), save, before_the_car(&coast, WALL_NORTH_M, &row))?;
+    let before = session.until("driving up to the wall", 40.0, |m| m.north_m > wall_m - 6.0)?;
+    let behind = session.until("driving through the wall", 10.0, |m| {
+        m.north_m > wall_m + 6.0
+    })?;
+    let watch: CarpentryWatch = resource(&session);
+    expect((1..=3).contains(&watch.broken), || {
+        format!("the car did not break the wall: {watch:?}")
+    })?;
+    *frames += session.frames;
+    Ok((leapt_m, (before.speed_m_s, behind.speed_m_s)))
+}
+
+/// A session in which something is built already, and the player goes to a car and drives
+/// north at it, flat out.
+fn at_the_wheel(
+    physics: Box<dyn PhysicsPort>,
+    save: &SaveGame,
+    built: KeptStructure,
+) -> Result<Session, String> {
+    let start_at = Coast::new()?.start;
+    let save = SaveGame {
+        built: vec![built],
+        latitude_rad: start_at.latitude_rad,
+        longitude_rad: start_at.longitude_rad,
+        height_m: None,
+        facing_rad: 0.0,
+        car: None,
+        other_cars: Vec::new(),
+        ..save.clone()
+    };
     let mut session = start(physics, 1.0, Some(save))?;
     session.set(|input| {
         input.forward = 1.0;
@@ -242,28 +281,7 @@ fn drive(
         m.activity == PlayerActivity::Driving
     })?;
     session.set(|input| input.forward = 1.0);
-    let mut leapt_m = 0.0_f64;
-    session.until("driving over the ramp", 40.0, |m| {
-        leapt_m = leapt_m.max(m.clearance_m);
-        m.north_m > WALL_NORTH_M - 6.0
-    })?;
-    expect(!is_solid || leapt_m > 0.3, || {
-        format!("the ramp threw the car only {leapt_m:.2} m up")
-    })?;
-    let watch: CarpentryWatch = resource(&session);
-    expect(watch.broken == 0, || {
-        format!("the car broke the ramp that it drove over: {watch:?}")
-    })?;
-    let before = session.run("coming up to the wall", 0.05)?;
-    let behind = session.until("driving through the wall", 10.0, |m| {
-        m.north_m > WALL_NORTH_M + 8.0
-    })?;
-    let watch: CarpentryWatch = resource(&session);
-    expect((1..=3).contains(&watch.broken), || {
-        format!("the car did not break the wall: {watch:?}")
-    })?;
-    *frames += session.frames;
-    Ok((leapt_m, (before.speed_m_s, behind.speed_m_s)))
+    Ok(session)
 }
 
 #[cfg(test)]

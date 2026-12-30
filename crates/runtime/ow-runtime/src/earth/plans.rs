@@ -15,7 +15,7 @@ const LARGER_M: f32 = 0.03;
 /// would come down: linear red, green, blue, and how much of what is behind it it hides.
 const PUTS_UP: [f32; 4] = [0.1, 0.45, 1.0, 0.35];
 const REFUSED: [f32; 4] = [1.0, 0.08, 0.03, 0.3];
-const TAKES_DOWN: [f32; 4] = [1.0, 0.6, 0.05, 0.4];
+const TAKES_DOWN: [f32; 4] = [1.0, 0.6, 0.05, 0.28];
 
 /// The likeness of the planned panel.
 #[derive(Debug, Default)]
