@@ -178,7 +178,7 @@ use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
 pub use trams::TramWatch;
-pub use volley::{PlacedCourt, VolleyWatch};
+pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
 pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
 use weather::DEFAULT_START;

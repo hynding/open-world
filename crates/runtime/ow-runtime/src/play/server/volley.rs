@@ -70,6 +70,10 @@ struct News {
     watch: VolleyWatch,
 }
 
+/// How far round the middle of a court on the sand nobody else settles down and nothing wild
+/// grows, in metres.
+pub const COURT_KEPT_CLEAR_M: f64 = 14.0;
+
 /// A volleyball court and where it lies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedCourt {
@@ -201,6 +205,14 @@ impl Courts {
     /// How many courts of the map people play on.
     pub(super) fn mapped(&self) -> usize {
         self.courts.iter().filter(|court| court.is_mapped).count()
+    }
+
+    /// Where the sand is raked for the courts, each with how far round it in metres.
+    pub(super) fn raked(&self) -> Vec<(Geodetic, f64)> {
+        self.courts
+            .iter()
+            .map(|court| (court.placed.middle, COURT_KEPT_CLEAR_M))
+            .collect()
     }
 
     /// Whether people play on the court with this middle.

@@ -251,8 +251,8 @@ pub struct EarthViewerConfig {
     /// The landmarks of the world. When playing, the server must be given
     /// the same ones.
     pub landmarks: Vec<PlacedLandmark>,
-    /// Where nobody on the beach settles down, such as the courts there, each with how far
-    /// round it, in metres.
+    /// Where nobody on the beach settles down and nothing wild grows, such as the courts there,
+    /// each with how far round it, in metres.
     pub beach_kept_clear: Vec<(Geodetic, f64)>,
     /// Where fireworks are let off from on the nights that have them, such as a barge.
     pub fireworks_from: Option<Geodetic>,
@@ -770,7 +770,7 @@ impl EarthViewer {
             sea_seconds: 0.0,
             sea_level_m: 0.0,
             wet: 0.0,
-            flora: FloraLayer::new(),
+            flora: FloraLayer::new().keeping_clear(config.beach_kept_clear.clone()),
             drives: DriveLayer::default(),
             skirting: SkirtingLayer::default(),
             burials: BurialLayer::default(),

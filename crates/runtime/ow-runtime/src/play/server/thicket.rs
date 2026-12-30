@@ -205,6 +205,7 @@ impl PlayServer {
             .filter(|id| !self.thicket.cells.contains_key(id))
             .copied()
             .collect();
+        let raked = self.courts.raked();
         let mut made = 0;
         for id in missing {
             if made >= CELLS_PER_LOOK {
@@ -235,6 +236,7 @@ impl PlayServer {
             for tile in ground.terrain_tiles().filter(under) {
                 bars.add_waters(id, tile);
             }
+            bars.add_places(id, &raked);
             let height = |latitude: f64, longitude: f64| ground.undug_m(latitude, longitude);
             let Some(survey) = LandSurvey::of(id, &bars, &height) else {
                 continue;
