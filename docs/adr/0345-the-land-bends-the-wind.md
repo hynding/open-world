@@ -1,6 +1,6 @@
-# 0345: The land bends the wind
+# 0345. The land bends the wind
 
-Status: accepted
+Date: 2026-12-30. Status: accepted.
 
 ## Context
 
