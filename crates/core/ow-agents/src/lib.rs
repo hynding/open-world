@@ -30,7 +30,7 @@ pub use crossing::{Crossing, Oncoming};
 pub use daily::{DailyRules, Seen, ShopVisit, meal_appeal};
 pub use holidays::{BeachRules, FindRules, Holiday, HolidayRules};
 pub use identity::{Identity, Occupation, Traits, identity};
-pub use law::{Attention, LawRules, SearchEnd, Standing};
+pub use law::{Attention, LawRules, Offence, Search, SearchEnd, Standing, looks_at};
 pub use regard::{Deed, Regard, RegardRules, Stance};
 pub use routine::{Activity, Needs, activity_at, share_outdoors};
 pub use running::{RaceResult, RunRules};

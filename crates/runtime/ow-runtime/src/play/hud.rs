@@ -5,7 +5,7 @@ use ow_built::{Road, RoadKind};
 use ow_geo::{GeoRect, Geodetic};
 use ow_port_platform::Viewport;
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
-use ow_session::{PlayerActivity, PlayerStatus};
+use ow_session::{PlayerActivity, PlayerStatus, Police};
 use std::sync::Arc;
 
 /// Soreness below this, of 255, is not worth a word.
@@ -1099,6 +1099,20 @@ impl Hud {
             widgets.push(Self::told(finding));
         }
 
+        // How the police stand to the player, over that.
+        let police = police_words(status.police);
+        if !police.is_empty() {
+            let is_seen = matches!(status.police, Police::Sought { is_seen: true, .. });
+            let mut line = Self::told(police.to_owned());
+            line.offset_px[1] = MARGIN_PX;
+            if let Widget::Text { color, .. } = &mut line.widget
+                && !is_seen
+            {
+                *color = SOFT;
+            }
+            widgets.push(line);
+        }
+
         // Money, top right.
         if status.activity != PlayerActivity::Waiting {
             widgets.push(text(
@@ -1325,6 +1339,24 @@ fn sailing(how: &str, status: &PlayerStatus) -> String {
         status.weather.wind_speed_m_s() * 3.6,
         status.weather.wind_from()
     )
+}
+
+/// How the police stand to a player, in a few words; nothing while they have no quarrel.
+fn police_words(police: Police) -> &'static str {
+    match police {
+        Police::Calm => "",
+        Police::Warned => "The police have been called",
+        Police::Sought {
+            wanted: 0..=1,
+            is_seen: true,
+        } => "The police see you",
+        Police::Sought {
+            wanted: 0..=1,
+            is_seen: false,
+        } => "The police are looking for you",
+        Police::Sought { is_seen: true, .. } => "Several officers are after you and see you",
+        Police::Sought { is_seen: false, .. } => "Several officers are looking for you",
+    }
 }
 
 /// What to say of a body with these regions sore, each from 0 to 255 in the

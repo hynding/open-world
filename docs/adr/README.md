@@ -397,3 +397,7 @@ core crate, and any exception to the engineering standards.
 | [0701](0701-players-serve-customers.md) | A player serves at a counter by choosing what was asked for |
 | [0702](0702-offers-and-regulars.md) | A shop has an offer of the day and a price for regulars |
 | [0703](0703-a-shop-can-be-owned.md) | A shop can be bought, and earns while it is open |
+| [0710](0710-the-police-go-by-what-is-seen.md) | The police go by what somebody has seen, and look where they saw a player last |
+| [0711](0711-worse-harm-brings-more-police.md) | Worse harm brings more police and a helicopter, and a penalty is for what was done |
+| [0712](0712-the-badly-hurt-are-fetched.md) | The badly hurt, players too, are fetched by an ambulance and brought to a hospital |
+| [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |

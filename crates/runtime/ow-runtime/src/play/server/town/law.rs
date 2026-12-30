@@ -2,27 +2,32 @@
 //!
 //! A player on foot can push whoever stands just in front of them: that
 //! person sits down a step back and is up again in a moment. Pushes and
-//! knock-downs draw the law's attention. A little earns a warning; more
-//! sends an officer, who sets out on foot from a road some way off,
-//! runs to the player and hands out a penalty. A player who drives is
-//! followed by a police car with its siren on: whoever stops for it is
-//! stopped, and after whoever gets out the officer gets out as well. A player who stays far
-//! enough away for long enough is lost. Nobody is arrested or hurt.
-//! All of it is in the `conflict` and `law` rules.
+//! knock-downs draw the law's attention, and so does harm to things if somebody sees it. A
+//! little earns a warning; more sends an officer, who sets out on foot from a road some way
+//! off, runs to the player and hands out a penalty for what they did. A player who drives is
+//! followed by a police car with its siren on: whoever stops for it is stopped, and after
+//! whoever gets out the officer gets out as well. Worse harm brings more officers and in the
+//! end a helicopter (see [`super::lookout`]), and ends at the police station.
+//!
+//! Officers know where a player is while one of them sees them. Out of their sight, behind
+//! a building or far away, a player is looked for where they were seen last, and has got
+//! away after a while. Nobody is hurt or held for long. All of it is in the `conflict` and
+//! `law` rules.
 
 use super::knock::PUSHED_HIGH;
 use super::{Town, apart, offset};
 use crate::play::GroundTiles;
-use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::Fall;
 use crate::play::server::traffic::{BESIDE_ROAD_M, Responder, Service};
+use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
-use ow_agents::{Deed, SearchEnd, Standing, Thrown};
+use ow_agents::{Deed, LawRules, Offence, Search, SearchEnd, Standing, Thrown, looks_at};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 
@@ -34,6 +39,8 @@ const OFFICER_STAYS_S: f64 = 6.0;
 const TOLD_FOR_S: f64 = 8.0;
 /// How far from someone on foot an officer gets out of their car, in metres.
 const GETS_OUT_WITHIN_M: f64 = 45.0;
+/// A police car this near someone on foot stops wherever it is, in metres.
+const PULLS_UP_WITHIN_M: f64 = 25.0;
 /// A police car slower than this has stopped, for an officer to get out, in
 /// seconds of standing still.
 const STOOD_S: f64 = 0.4;
@@ -46,6 +53,34 @@ const PULLED_OVER_M_S: f64 = 1.5;
 const CAR_TAKES_OVER_M: f64 = 80.0;
 /// How near a police car tells a player who drives on to stop, in metres.
 const TOLD_WITHIN_M: f64 = 60.0;
+/// How much farther off each further officer on foot sets out, in metres.
+const FROM_FARTHER_M: f64 = 30.0;
+/// How often another officer is sent when more are wanted, in ticks.
+const SENDS_EVERY_TICKS: u64 = 180;
+/// How many officers are wanted when a helicopter comes too.
+const HELICOPTER_FROM: u8 = 3;
+/// How often an officer looks whether something hides the player, in ticks.
+const SEES_EVERY_TICKS: u64 = 10;
+/// How long a player who is told to pull over has to do so, in seconds, and how long after
+/// it was held against them it is again.
+const GIVEN_TO_STOP_S: f64 = 9.0;
+const FLEES_AGAIN_AFTER_S: f64 = 16.0;
+/// How long after they stopped a player an officer takes them to the station, in seconds.
+const TAKEN_IN_AFTER_S: f64 = 4.0;
+/// How near to where they look an officer has to come, in metres, on foot and in a car.
+const LOOKED_WITHIN_M: f64 = 2.5;
+/// How long they try to come to one such place, in seconds.
+const LOOKS_FOR_S: f64 = 9.0;
+/// How high the eyes of an officer on foot are, and what one in a car sees over, in metres.
+const EYES_M: f64 = 1.6;
+const EYES_IN_CAR_M: f64 = 2.2;
+/// How far ahead an officer who runs looks for a wall, and how high, in metres.
+const FEELS_M: f64 = 1.4;
+const FEELS_UP_M: f64 = 1.0;
+/// The turns they try to get round one, in radians, to the side they tried last first.
+const TURNS_RAD: [f64; 6] = [0.0, 0.5, 1.0, 1.5, 2.1, 2.7];
+/// Whoever has not come nearer for so long goes through what is in the way, in seconds.
+const HELD_UP_S: f64 = 12.0;
 /// The numbers police cars have, which no place on a lane is likely to have.
 const POLICE_CAR_IDS: u64 = 0x636f_7000_0000_0000;
 /// How far above and below them a player can push someone, in metres.
@@ -81,6 +116,16 @@ pub struct LawWatch {
     pub cars: Vec<Geodetic>,
     /// Where the officers are, in their cars or out of them.
     pub officers: Vec<Geodetic>,
+    /// How many times something against the law was done with nobody to see it.
+    pub unseen: u32,
+    /// How many times a player was taken to a police station.
+    pub taken_in: u32,
+    /// How many helicopters have set out.
+    pub helicopters_sent: u32,
+    /// Where the helicopters are.
+    pub helicopters: Vec<Geodetic>,
+    /// Whether an officer sees a player they look for.
+    pub is_seen: bool,
     /// How far the last officer to stop a player set out from them, in metres.
     pub last_set_out_m: f64,
     /// How long the last officer to stop a player took to arrive, in seconds.
@@ -106,6 +151,151 @@ pub(in crate::play::server) struct Officer {
     coming_s: f64,
     /// Once they have stopped the player: the seconds they stay.
     stays_s: Option<f64>,
+    /// Whether they take the player to the station then.
+    takes_in: bool,
+    /// Whether they see the player.
+    sees: bool,
+    looks: Looks,
+    /// How long they have told the player to pull over, in seconds; less than nothing for a
+    /// while after it was held against them.
+    told_s: f64,
+}
+
+/// How an officer who does not see the player looks for them.
+#[derive(Debug, Clone, Copy, Default)]
+struct Looks {
+    /// Whether they have come to where the player was seen last.
+    is_there: bool,
+    /// How many places they have looked at since, and how long they have tried to come to
+    /// the next, in seconds.
+    step: u32,
+    tries_s: f64,
+    /// Which side they go round walls by, 1 for the right and -1 for the left.
+    side: f64,
+    /// The nearest they have come to where they go, in metres, and how long ago, in seconds.
+    nearest_m: Option<f64>,
+    held_s: f64,
+}
+
+impl Looks {
+    /// Where to look next for whoever was seen last at `last`.
+    fn place(&mut self, last: Geodetic, own: Geodetic, rules: &LawRules, dt: f64) -> Geodetic {
+        if !self.is_there {
+            self.is_there = apart(own, last).0 <= LOOKED_WITHIN_M;
+            return last;
+        }
+        let (east, north) = looks_at(self.step, rules.search_within_m);
+        let place = offset(&LocalFrame::at(last), east, north, last.height_m);
+        self.tries_s += dt;
+        if self.tries_s > LOOKS_FOR_S || apart(own, place).0 <= LOOKED_WITHIN_M {
+            self.step += 1;
+            self.tries_s = 0.0;
+            (self.nearest_m, self.held_s) = (None, 0.0);
+        }
+        place
+    }
+}
+
+impl Town {
+    /// Whether one of the officers who are after a player sees them.
+    pub(super) fn is_seen_by_officers(&self, peer: PeerId) -> bool {
+        let mut after = self.officers.iter();
+        after.any(|it| it.peer == peer && it.stays_s.is_none() && it.sees)
+    }
+}
+
+impl Officer {
+    /// Where they are, in their car or out of it.
+    pub(super) fn stands_at(&self) -> Geodetic {
+        self.place
+    }
+
+    /// Where they look from.
+    fn eyes(&self) -> Geodetic {
+        let up_m = if self.entity.is_some() {
+            EYES_M
+        } else {
+            EYES_IN_CAR_M
+        };
+        let at = self.place;
+        Geodetic::new(at.latitude_rad, at.longitude_rad, at.height_m + up_m)
+    }
+
+    /// Runs towards `target` for `dt` seconds, over the ground and round what is built. One
+    /// whom nothing gets any nearer goes through it in the end.
+    fn runs(
+        &mut self,
+        target: Geodetic,
+        speed_m_s: f64,
+        dt: f64,
+        ground: &GroundTiles,
+        physics: &dyn PhysicsPort,
+        world: &mut World,
+    ) {
+        let frame = LocalFrame::at(self.place);
+        let to = frame.to_local(target.to_ecef());
+        let (east, north) = (to.x, -to.z);
+        let left_m = hypot(east, north);
+        if self
+            .looks
+            .nearest_m
+            .is_none_or(|least_m| left_m < least_m - 0.5)
+        {
+            self.looks.nearest_m = Some(left_m);
+            self.looks.held_s = 0.0;
+        } else {
+            self.looks.held_s += dt;
+            if self.looks.held_s > HELD_UP_S * 1.5 {
+                self.looks.nearest_m = None;
+            }
+        }
+        if left_m > 1e-6 {
+            let straight_rad = east.atan2(north);
+            let feet = DVec3::new(0.0, FEELS_UP_M, 0.0);
+            let is_free = |heading_rad: f64| {
+                let way = DVec3::new(heading_rad.sin(), 0.0, -heading_rad.cos());
+                let way = frame.direction_to_world(way).as_vec3();
+                let reach_m = FEELS_M.min(left_m);
+                let hit = physics.raycast(frame.to_world(feet), way, reach_m, None);
+                hit.is_none_or(|hit| !ground.is_town(hit.body))
+            };
+            let side = if self.looks.side == 0.0 {
+                1.0
+            } else {
+                self.looks.side
+            };
+            let turns = TURNS_RAD
+                .iter()
+                .map(|turn| turn * side)
+                .chain(TURNS_RAD.iter().map(|turn| -turn * side));
+            let turned = (self.looks.held_s < HELD_UP_S)
+                .then(|| turns.into_iter().find(|turn| is_free(straight_rad + turn)))
+                .flatten()
+                .unwrap_or(0.0);
+            if turned != 0.0 {
+                self.looks.side = turned.signum();
+            }
+            let heading_rad = straight_rad + turned;
+            let step_m = (speed_m_s.max(0.0) * dt).min(left_m);
+            let mut place = offset(
+                &frame,
+                heading_rad.sin() * step_m,
+                heading_rad.cos() * step_m,
+                self.place.height_m,
+            );
+            place.height_m = ground
+                .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
+                .unwrap_or(target.height_m);
+            self.place = place;
+            self.heading_rad = heading_rad;
+        }
+        if let Some(transform) = self
+            .entity
+            .and_then(|entity| world.get_mut::<Transform>(entity))
+        {
+            *transform = PlayServer::person_transform(self.place, self.heading_rad);
+        }
+    }
 }
 
 impl Town {
@@ -193,41 +383,6 @@ impl Town {
             }
         }
     }
-
-    /// Moves an officer towards `target` for `dt` seconds, over the ground.
-    fn officer_runs(
-        officer: &mut Officer,
-        target: Geodetic,
-        speed_m_s: f64,
-        dt: f64,
-        ground: &GroundTiles,
-        world: &mut World,
-    ) {
-        let frame = LocalFrame::at(officer.place);
-        let to = frame.to_local(target.to_ecef());
-        let (east, north) = (to.x, -to.z);
-        let left = hypot(east, north);
-        if left > 1e-6 {
-            let step = (speed_m_s.max(0.0) * dt).min(left);
-            let mut place = offset(
-                &frame,
-                east / left * step,
-                north / left * step,
-                officer.place.height_m,
-            );
-            place.height_m = ground
-                .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
-                .unwrap_or(target.height_m);
-            officer.place = place;
-            officer.heading_rad = east.atan2(north);
-        }
-        if let Some(transform) = officer
-            .entity
-            .and_then(|entity| world.get_mut::<Transform>(entity))
-        {
-            *transform = PlayServer::person_transform(officer.place, officer.heading_rad);
-        }
-    }
 }
 
 impl PlayServer {
@@ -260,7 +415,7 @@ impl PlayServer {
         self.town.law_watch.pushes += 1;
         let within_m = self.town.conflict.push_seen_within_m;
         let ran = self.town.frighten(at, within_m);
-        let follows = self.offend_by(peer, id, self.town.law.push_heat, context);
+        let follows = self.offend_by(peer, id, Offence::Push, context);
         if let Some(player) = self.players.get_mut(&peer) {
             player.said = Some((
                 format!("You pushed someone over.{follows}"),
@@ -283,13 +438,39 @@ impl PlayServer {
         &mut self,
         peer: PeerId,
         id: u64,
-        heat: f64,
+        offence: Offence,
         context: &mut ServerContext<'_>,
     ) -> &'static str {
         if self.town.is_thief(id) {
             return "";
         }
-        self.offend(peer, heat, context)
+        self.offend(peer, offence, context)
+    }
+
+    /// The same as [`Self::offend`] for harm to something whose owner is not about: nothing
+    /// comes of it when nobody is near enough to see it.
+    pub(in crate::play::server) fn offend_if_seen(
+        &mut self,
+        peer: PeerId,
+        offence: Offence,
+        context: &mut ServerContext<'_>,
+    ) -> &'static str {
+        if self.town.law.enabled < 0.5 {
+            return "";
+        }
+        let Some(place) = self.players.get(&peer).map(|player| player.place) else {
+            return "";
+        };
+        if self.has_witness(place, context.ports.physics.as_ref()) {
+            return self.offend(peer, offence, context);
+        }
+        self.town.law_watch.unseen += 1;
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            "a player did something against the law and nobody saw it",
+        );
+        " Nobody saw it."
     }
 
     /// Adds to the attention a player has drawn, warns them or sends an
@@ -298,14 +479,41 @@ impl PlayServer {
     pub(in crate::play::server) fn offend(
         &mut self,
         peer: PeerId,
-        heat: f64,
+        offence: Offence,
+        context: &mut ServerContext<'_>,
+    ) -> &'static str {
+        self.offend_times(peer, offence, 1.0, context)
+    }
+
+    /// The same for something so many times as bad.
+    pub(super) fn offend_times(
+        &mut self,
+        peer: PeerId,
+        offence: Offence,
+        times: f64,
         context: &mut ServerContext<'_>,
     ) -> &'static str {
         let rules = self.town.law;
-        let Some(player) = self.players.get_mut(&peer) else {
+        let raised = self
+            .players
+            .get_mut(&peer)
+            .and_then(|player| player.attention.commit(offence, times, &rules));
+        self.answers(peer, raised, context)
+    }
+
+    /// Does what the law does when what it makes of a player has changed.
+    fn answers(
+        &mut self,
+        peer: PeerId,
+        raised: Option<Standing>,
+        context: &mut ServerContext<'_>,
+    ) -> &'static str {
+        let Some(player) = self.players.get(&peer) else {
             return "";
         };
-        match player.attention.offend(heat, &rules) {
+        // Whoever saw it says where the player is.
+        let place = player.place;
+        match raised {
             None | Some(Standing::Unnoticed) => "",
             Some(Standing::Warned) => {
                 self.town.law_watch.warnings += 1;
@@ -316,47 +524,115 @@ impl PlayServer {
                 );
                 " Someone has called the police."
             }
-            Some(Standing::Sought) => {
-                let (place, facing_rad) = (player.place, player.character.facing_rad);
+            Some(Standing::Sought(1)) => {
                 self.town.law_watch.searches += 1;
-                if player.driving.is_some()
-                    && let Some((car, from)) = self.send_police_car(place, context)
-                {
-                    self.town.officers.push(Officer {
-                        peer,
-                        place: from,
-                        heading_rad: 0.0,
-                        entity: None,
-                        car: Some(car),
-                        beside_s: 0.0,
-                        set_out_m: apart(place, from).0,
-                        coming_s: 0.0,
-                        stays_s: None,
-                    });
-                    return " A police car is on its way.";
+                self.town.last_seen.insert(peer, place);
+                if self.send_officer(peer, false, context) {
+                    " A police car is on its way."
+                } else {
+                    " An officer is on the way."
                 }
-                let start =
-                    self.town
-                        .officer_start(place, facing_rad, rules.officer_from_m.max(0.0));
-                let set_out_m = apart(place, start).0;
-                let entity = self.officer_figure(start, context);
-                self.town.officers.push(Officer {
-                    peer,
-                    place: start,
-                    heading_rad: 0.0,
-                    entity: Some(entity),
-                    car: None,
-                    beside_s: 0.0,
-                    set_out_m,
-                    coming_s: 0.0,
-                    stays_s: None,
-                });
+            }
+            Some(Standing::Sought(wanted)) => {
+                let is_new = self.town.officers.iter().all(|it| it.peer != peer);
+                self.town.last_seen.insert(peer, place);
+                if is_new {
+                    self.town.law_watch.searches += 1;
+                    self.send_officer(peer, false, context);
+                }
                 context.ports.telemetry.log(
                     Severity::Info,
                     "play",
-                    &format!("an officer set out on foot {set_out_m:.0} m from a player"),
+                    &format!("the police want {wanted} officers after a player"),
                 );
-                " An officer is on the way."
+                " More police are on their way."
+            }
+        }
+    }
+
+    /// Sends one more officer after a player, by car if they drive or if `by_car` says
+    /// so. Returns whether it is by car.
+    fn send_officer(
+        &mut self,
+        peer: PeerId,
+        by_car: bool,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let rules = self.town.law;
+        let Some(player) = self.players.get(&peer) else {
+            return false;
+        };
+        let to = self
+            .town
+            .last_seen
+            .get(&peer)
+            .copied()
+            .unwrap_or(player.place);
+        let facing_rad = player.character.facing_rad;
+        let officer = |place: Geodetic| Officer {
+            peer,
+            place,
+            heading_rad: 0.0,
+            entity: None,
+            car: None,
+            beside_s: 0.0,
+            set_out_m: apart(to, place).0,
+            coming_s: 0.0,
+            stays_s: None,
+            takes_in: false,
+            sees: false,
+            looks: Looks::default(),
+            told_s: 0.0,
+        };
+        if (player.driving.is_some() || by_car)
+            && let Some((car, from)) = self.send_police_car(to, context)
+        {
+            self.town.officers.push(Officer {
+                car: Some(car),
+                ..officer(from)
+            });
+            return true;
+        }
+        let before = self.town.officers.iter().filter(|it| it.peer == peer);
+        let from_m = rules.officer_from_m.max(0.0) + before.count() as f64 * FROM_FARTHER_M;
+        let start = self.town.officer_start(to, facing_rad, from_m);
+        let mut officer = officer(start);
+        officer.entity = Some(self.officer_figure(start, context));
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "an officer set out on foot {:.0} m from a player",
+                officer.set_out_m
+            ),
+        );
+        self.town.officers.push(officer);
+        false
+    }
+
+    /// Sends as many officers as are wanted after each player, one at a time, and the
+    /// helicopter.
+    fn reinforce(&mut self, context: &mut ServerContext<'_>) {
+        if !context.clock.tick().0.is_multiple_of(SENDS_EVERY_TICKS) {
+            return;
+        }
+        let rules = self.town.law;
+        let wanted: Vec<(PeerId, u8)> = self
+            .players
+            .iter()
+            .filter_map(|(peer, player)| match player.attention.standing(&rules) {
+                Standing::Sought(wanted) => Some((*peer, wanted)),
+                _ => None,
+            })
+            .collect();
+        for (peer, wanted) in wanted {
+            let out = self.town.officers.iter().filter(|it| it.peer == peer);
+            if out.count() < usize::from(wanted) {
+                self.send_officer(peer, wanted > 1, context);
+            }
+            let has_eye = self.town.eyes.iter().any(|eye| eye.peer == peer);
+            if wanted >= HELICOPTER_FROM && rules.helicopter >= 0.5 && !has_eye {
+                self.send_helicopter(peer, context);
             }
         }
     }
@@ -412,13 +688,13 @@ impl PlayServer {
         Some((car, from))
     }
 
-    /// One tick of an officer in a police car on the way to a player at
-    /// `player`, who drives at `driving_m_s` or is on foot. Returns whether the
+    /// One tick of an officer in a police car on the way to `target`, where the player is or
+    /// is thought to be, who drives at `driving_m_s` or is on foot. Returns whether the
     /// player has pulled over for it.
     fn officer_drives(
         &mut self,
         officer: &mut Officer,
-        (player, driving_m_s): (Geodetic, Option<f64>),
+        (target, driving_m_s): (Geodetic, Option<f64>),
         dt: f64,
         context: &mut ServerContext<'_>,
     ) -> bool {
@@ -431,13 +707,11 @@ impl PlayServer {
         };
         officer.place = car.place;
         officer.heading_rad = car.heading_rad;
-        let away_m = apart(car.place, player).0;
+        let away_m = apart(car.place, target).0;
         let stands = car.is_there || car.stood_s > STOOD_S;
-        let gets_out = match driving_m_s {
-            None => stands && (away_m < GETS_OUT_WITHIN_M || car.is_there),
-            Some(_) => false,
-        };
-        if gets_out {
+        // After whoever is on foot, and to look round where they were.
+        let on_foot = driving_m_s.is_none() || !officer.sees && officer.looks.is_there;
+        if on_foot && stands && (away_m < GETS_OUT_WITHIN_M || car.is_there) {
             if let Some(number) = officer.car {
                 self.traffic.halt_responder(number);
             }
@@ -458,15 +732,23 @@ impl PlayServer {
             );
             return false;
         }
+        if car.is_there {
+            officer.looks.is_there = true;
+        }
         if context.clock.tick().0.is_multiple_of(TOLD_EVERY_TICKS)
             && let Some(number) = officer.car
             && !(car.is_there && away_m < GETS_OUT_WITHIN_M * 0.5)
         {
-            self.traffic.redirect(number, player);
+            let passes = driving_m_s.is_none() && officer.sees && away_m < PULLS_UP_WITHIN_M;
+            if passes && !car.is_there {
+                self.traffic.pull_up(number);
+            } else {
+                self.traffic.redirect(number, target);
+            }
         }
         let rules = self.town.law;
         let slow = driving_m_s.is_some_and(|speed| speed < PULLED_OVER_M_S);
-        officer.beside_s = if slow && away_m < rules.pulls_over_within_m {
+        officer.beside_s = if slow && officer.sees && away_m < rules.pulls_over_within_m {
             officer.beside_s + dt
         } else {
             0.0
@@ -474,24 +756,34 @@ impl PlayServer {
         officer.beside_s >= rules.pulls_over_s
     }
 
-    /// Tells a player who drives on in front of a police car to pull over.
+    /// Tells a player who drives on in front of a police car to pull over. Whoever goes on
+    /// all the same makes it worse.
     fn tell_to_stop(
         &mut self,
-        officer: &Officer,
+        officer: &mut Officer,
         (place, driving_m_s): (Geodetic, Option<f64>),
-        now: f64,
+        (now, dt): (f64, f64),
+        context: &mut ServerContext<'_>,
     ) {
         let drives_on = driving_m_s.is_some_and(|speed| speed >= PULLED_OVER_M_S);
-        if drives_on
-            && apart(officer.place, place).0 < TOLD_WITHIN_M
-            && let Some(player) = self.players.get_mut(&officer.peer)
-            && player
-                .said
-                .as_ref()
-                .is_none_or(|(_, until_s)| *until_s < now)
+        if !drives_on || !officer.sees || apart(officer.place, place).0 >= TOLD_WITHIN_M {
+            return;
+        }
+        officer.told_s += dt;
+        let mut follows = "";
+        if officer.told_s >= GIVEN_TO_STOP_S {
+            officer.told_s = -FLEES_AGAIN_AFTER_S;
+            follows = self.offend(officer.peer, Offence::Flee, context);
+        }
+        if let Some(player) = self.players.get_mut(&officer.peer)
+            && (!follows.is_empty()
+                || player
+                    .said
+                    .as_ref()
+                    .is_none_or(|(_, until_s)| *until_s < now))
         {
             player.said = Some((
-                "Police! Pull over and stop.".to_owned(),
+                format!("Police! Pull over and stop.{follows}"),
                 now + TOLD_FOR_S * 0.5,
             ));
         }
@@ -537,124 +829,216 @@ impl PlayServer {
         }
     }
 
-    /// One tick of the law: attention fades, officers run to their
-    /// players, stop them or lose them, and go.
-    pub(in crate::play::server) fn step_law(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+    /// How far off a player is seen now, in metres: less in the dark, and less for one who
+    /// keeps low.
+    fn seen_within_m(&self, player: &Player, is_night: bool) -> f64 {
+        let rules = &self.town.law;
+        let dark = if is_night { rules.night_sight } else { 1.0 };
+        // Headlights are seen from afar.
+        let low = match player.driving {
+            Some(_) => 1.0,
+            None if player.character.is_low() => rules.low_sight,
+            None => 1.0,
+        };
+        let dark = if player.driving.is_some() { 1.0 } else { dark };
+        rules.lose_beyond_m.max(0.0) * dark.clamp(0.0, 1.0) * low.clamp(0.0, 1.0)
+    }
+
+    /// Moves officers who go after a player on by a tick, with where the player is, how fast
+    /// they drive and where to look for them. Returns how far the nearest who can stop them
+    /// is from them, in metres.
+    fn officer_comes(
+        &mut self,
+        officer: &mut Officer,
+        (place, driving_m_s): (Geodetic, Option<f64>),
+        dt: f64,
+        context: &mut ServerContext<'_>,
+    ) -> f64 {
         let rules = self.town.law;
         let now = context.clock.simulated_seconds();
-        if context.world.remove_resource::<Seek>().is_some()
-            && let Some(peer) = self.players.keys().next().copied()
-        {
-            self.offend(peer, rules.sought_at, context);
+        officer.coming_s += dt;
+        let last = self.town.last_seen.get(&officer.peer);
+        let last = last.copied().unwrap_or(place);
+        let target = if officer.sees {
+            officer.looks = Looks::default();
+            place
+        } else {
+            officer.looks.place(last, officer.place, &rules, dt)
+        };
+        if officer.entity.is_none() {
+            if self.officer_drives(officer, (target, driving_m_s), dt, context) {
+                self.town.law_watch.pulled_over += 1;
+                return 0.0;
+            }
+            self.tell_to_stop(officer, (place, driving_m_s), (now, dt), context);
+            // Driving past somebody is not stopping them.
+            return apart(officer.place, place).0.max(rules.reach_m + 1.0);
         }
-        let mut officers = std::mem::take(&mut self.town.officers);
-        officers.retain_mut(|officer| {
-            let Some((place, driving_m_s)) = self.players.get(&officer.peer).map(|player| {
-                let speed = f64::from(player.speed_m_s.abs());
-                (player.place, player.driving.map(|_| speed))
-            }) else {
-                self.officer_goes(officer, context.world);
-                return false;
-            };
-            if let Some(stays_s) = &mut officer.stays_s {
-                *stays_s -= dt;
-                if *stays_s <= 0.0 {
-                    self.officer_goes(officer, context.world);
-                    return false;
-                }
-                return true;
-            }
-            officer.coming_s += dt;
-            let apart_m = if officer.entity.is_none() {
-                let pulled_over = self.officer_drives(officer, (place, driving_m_s), dt, context);
-                if pulled_over {
-                    self.town.law_watch.pulled_over += 1;
-                    0.0
-                } else {
-                    self.tell_to_stop(officer, (place, driving_m_s), now);
-                    // Driving past somebody is not stopping them.
-                    apart(officer.place, place).0.max(rules.reach_m + 1.0)
-                }
-            } else {
-                if driving_m_s.is_some() {
-                    self.car_takes_over(officer, place, context);
-                }
-                if officer.entity.is_some() {
-                    Town::officer_runs(
-                        officer,
-                        place,
-                        rules.officer_m_s,
-                        dt,
-                        &self.ground,
-                        context.world,
-                    );
-                }
-                apart(officer.place, place).0
-            };
-            let Some(player) = self.players.get_mut(&officer.peer) else {
-                return true;
-            };
-            match player.attention.pass(dt, Some(apart_m), &rules) {
-                None => true,
-                Some(SearchEnd::Stopped { penalty_cents }) => {
-                    // A penalty is owed whether or not it can be paid.
-                    player.inventory.money_cents -= penalty_cents;
-                    player.said = Some((
-                        format!(
-                            "An officer stopped you. Penalty: {}.",
-                            money_text(penalty_cents)
-                        ),
-                        now + TOLD_FOR_S,
-                    ));
-                    let watch = &mut self.town.law_watch;
-                    watch.stopped += 1;
-                    watch.penalties_cents += penalty_cents;
-                    watch.last_set_out_m = officer.set_out_m;
-                    watch.last_arrival_s = officer.coming_s;
-                    officer.stays_s = Some(OFFICER_STAYS_S);
-                    context.ports.telemetry.log(
-                        Severity::Info,
-                        "play",
-                        &format!(
-                            "an officer who set out {:.0} m away reached a player after \
-                             {:.0} s; the penalty was {}",
-                            officer.set_out_m,
-                            officer.coming_s,
-                            money_text(penalty_cents)
-                        ),
-                    );
-                    true
-                }
-                Some(SearchEnd::Lost) => {
-                    player.said = Some(("The police have lost you.".to_owned(), now + TOLD_FOR_S));
-                    self.town.law_watch.lost += 1;
-                    context.ports.telemetry.log(
-                        Severity::Info,
-                        "play",
-                        &format!(
-                            "an officer lost a player {apart_m:.0} m away after {:.0} s",
-                            officer.coming_s
-                        ),
-                    );
-                    self.officer_goes(officer, context.world);
-                    false
-                }
-            }
+        if driving_m_s.is_some() {
+            self.car_takes_over(officer, target, context);
+        }
+        if officer.entity.is_some() {
+            officer.runs(
+                target,
+                rules.officer_m_s,
+                dt,
+                &self.ground,
+                context.ports.physics.as_ref(),
+                context.world,
+            );
+        }
+        let apart_m = apart(officer.place, place).0;
+        // Nobody is stopped through a wall.
+        if officer.sees {
+            apart_m
+        } else {
+            apart_m.max(rules.reach_m + 1.0)
+        }
+    }
+
+    /// An officer has stopped a player: they pay for what they did, and the rest go.
+    fn is_stopped(
+        &mut self,
+        officer: &mut Officer,
+        (penalty_cents, worst, to_station): (i64, Option<Offence>, bool),
+        context: &mut ServerContext<'_>,
+    ) {
+        let to_station = to_station && !self.config.police_stations.is_empty();
+        let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+        let why = worst.map_or(String::new(), |worst| format!(" for {}", worst.words()));
+        if let Some(player) = self.players.get_mut(&officer.peer) {
+            // A penalty is owed whether or not it can be paid.
+            player.inventory.money_cents -= penalty_cents;
+            player.said = Some((
+                format!(
+                    "An officer stopped you{why}. Penalty: {}.{}",
+                    money_text(penalty_cents),
+                    if to_station {
+                        " They take you to the station."
+                    } else {
+                        ""
+                    }
+                ),
+                until_s,
+            ));
+        }
+        let watch = &mut self.town.law_watch;
+        watch.stopped += 1;
+        watch.penalties_cents += penalty_cents;
+        watch.last_set_out_m = officer.set_out_m;
+        watch.last_arrival_s = officer.coming_s;
+        officer.takes_in = to_station;
+        officer.stays_s = Some(if to_station {
+            TAKEN_IN_AFTER_S
+        } else {
+            OFFICER_STAYS_S
         });
-        for (peer, player) in &mut self.players {
-            let coming = officers
-                .iter()
-                .any(|officer| officer.peer == *peer && officer.stays_s.is_none());
-            if !coming {
-                player.attention.pass(dt, None, &rules);
-            }
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "an officer who set out {:.0} m away reached a player after \
+                 {:.0} s; the penalty was {}{why}",
+                officer.set_out_m,
+                officer.coming_s,
+                money_text(penalty_cents)
+            ),
+        );
+    }
+
+    /// Whether an officer has hold of a player to take them to the station.
+    pub(in crate::play::server) fn is_taken_in(&self, peer: PeerId) -> bool {
+        let mut officers = self.town.officers.iter();
+        officers.any(|officer| officer.peer == peer && officer.takes_in)
+    }
+
+    /// Takes a player to the nearest police station, where they are let go.
+    fn lets_go_at_station(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let Some(from) = self.players.get(&peer).map(|player| player.place) else {
+            return;
+        };
+        let stations = self.config.police_stations.iter();
+        let area = self.config.area;
+        let stations = stations.filter(|station| {
+            let at = station.place;
+            area.is_none_or(|area| area.contains(at.latitude_rad, at.longitude_rad))
+        });
+        let Some(station) = crate::play::server::hurt::nearest(stations, from).cloned() else {
+            return;
+        };
+        self.let_go_of(peer, context);
+        self.put_at(peer, station.place, station.heading_rad);
+        self.town.law_watch.taken_in += 1;
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.deck_m = None;
+            player.aloft_m = None;
+            player.said = Some((
+                format!("The police took you to {} and let you go.", station.name),
+                context.clock.simulated_seconds() + TOLD_FOR_S,
+            ));
         }
-        self.town.law_watch.cars = officers
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "a player was taken to {}, {:.0} m away, and let go",
+                station.name,
+                apart(from, station.place).0
+            ),
+        );
+    }
+
+    /// One tick of the law: attention fades, officers go after their
+    /// players by what they see, stop them or lose them, and go.
+    pub(in crate::play::server) fn step_law(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let rules = self.town.law;
+        if context.world.remove_resource::<Seek>().is_some()
+            && let Some((peer, player)) = self.players.iter_mut().next()
+        {
+            let peer = *peer;
+            let raised = player.attention.offend(rules.sought_at, &rules);
+            self.answers(peer, raised, context);
+        }
+        self.reinforce(context);
+        // Those who are done, and those whose player has gone.
+        let mut officers = std::mem::take(&mut self.town.officers);
+        let mut taken_in = Vec::new();
+        officers.retain_mut(|officer| {
+            let is_over = if let Some(stays_s) = &mut officer.stays_s {
+                *stays_s -= dt;
+                *stays_s <= 0.0
+            } else {
+                false
+            };
+            let is_there = self.players.contains_key(&officer.peer);
+            if is_over && officer.takes_in && is_there {
+                taken_in.push(officer.peer);
+            }
+            if is_over || !is_there {
+                self.officer_goes(officer, context.world);
+            }
+            is_there && !is_over
+        });
+        for peer in taken_in {
+            self.lets_go_at_station(peer, context);
+        }
+        let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        self.town.last_seen.retain(|peer, _| peers.contains(peer));
+        let is_night = !peers.is_empty() && self.is_dark(context);
+        for peer in peers {
+            self.search_for(peer, is_night, &mut officers, dt, context);
+        }
+        self.town.officers = officers;
+        self.step_helicopters(dt, context);
+        let watch = &mut self.town.law_watch;
+        let officers = &self.town.officers;
+        watch.cars = officers
             .iter()
             .filter_map(|officer| Some(self.traffic.responder(officer.car?)?.place))
             .collect();
-        self.town.law_watch.officers = officers.iter().map(|officer| officer.place).collect();
-        self.town.officers = officers;
+        watch.officers = officers.iter().map(|officer| officer.place).collect();
+        watch.helicopters = self.town.eyes.iter().map(|eye| eye.place).collect();
+        watch.is_seen = officers.iter().any(|officer| officer.sees);
         if self
             .town
             .watch_ticks
@@ -662,5 +1046,95 @@ impl PlayServer {
         {
             context.world.insert_resource(self.town.law_watch.clone());
         }
+    }
+
+    /// One tick of the search for a player by the officers who are after them.
+    fn search_for(
+        &mut self,
+        peer: PeerId,
+        is_night: bool,
+        officers: &mut Vec<Officer>,
+        dt: f64,
+        context: &mut ServerContext<'_>,
+    ) {
+        let rules = self.town.law;
+        let Some(player) = self.players.get(&peer) else {
+            return;
+        };
+        let speed_m_s = f64::from(player.speed_m_s.abs());
+        let now = (player.place, player.driving.map(|_| speed_m_s));
+        let within_m = self.seen_within_m(player, is_night);
+        let is_after = |officer: &Officer| officer.peer == peer && officer.stays_s.is_none();
+        let physics = context.ports.physics.as_ref();
+        let mut is_seen = self
+            .town
+            .eyes
+            .iter()
+            .any(|eye| eye.peer == peer && eye.sees);
+        for officer in officers.iter_mut().filter(|officer| is_after(officer)) {
+            // Looked again by turns: a wall does not come and go within a moment.
+            let turn = context.clock.tick().0 + officer.set_out_m.to_bits();
+            if turn.is_multiple_of(SEES_EVERY_TICKS) {
+                officer.sees = apart(officer.place, now.0).0 <= within_m
+                    && self.sees(officer.eyes(), now.0, now.1.is_some(), physics);
+            }
+            is_seen |= officer.sees;
+        }
+        if is_seen {
+            self.town.last_seen.insert(peer, now.0);
+        }
+        let mut nearest: Option<(f64, usize)> = None;
+        let mut is_there = false;
+        for (index, officer) in officers.iter_mut().enumerate() {
+            if !is_after(officer) {
+                continue;
+            }
+            let apart_m = self.officer_comes(officer, now, dt, context);
+            is_there |= officer.looks.is_there;
+            if nearest.is_none_or(|(least_m, _)| apart_m < least_m) {
+                nearest = Some((apart_m, index));
+            }
+        }
+        let search = nearest.map(|(apart_m, _)| Search {
+            apart_m,
+            is_seen,
+            is_there,
+        });
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let end = player.attention.pass(dt, search, &rules);
+        let (Some(end), Some((apart_m, index))) = (end, nearest) else {
+            return;
+        };
+        match end {
+            SearchEnd::Stopped {
+                penalty_cents,
+                worst,
+                to_station,
+            } => {
+                if let Some(officer) = officers.get_mut(index) {
+                    self.is_stopped(officer, (penalty_cents, worst, to_station), context);
+                }
+            }
+            SearchEnd::Lost => {
+                self.town.law_watch.lost += 1;
+                let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+                player.said = Some(("The police have lost you.".to_owned(), until_s));
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!("the police lost a player, the nearest {apart_m:.0} m away"),
+                );
+            }
+        }
+        self.town.last_seen.remove(&peer);
+        officers.retain(|officer| {
+            let goes = is_after(officer);
+            if goes {
+                self.officer_goes(officer, context.world);
+            }
+            !goes
+        });
     }
 }
