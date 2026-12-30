@@ -7,6 +7,7 @@
 mod buttons;
 mod keys;
 mod language;
+mod look;
 mod menu;
 mod units;
 mod world;
@@ -26,6 +27,7 @@ use crate::play::sound::Hearing;
 use ow_port_platform::Viewport;
 use ow_port_storage::StoragePort;
 use ow_port_voice::NARRATION_PERCENT;
+use ow_session::Guise;
 use ow_sound::EarRules;
 use std::fmt::Write as _;
 
@@ -105,6 +107,8 @@ pub struct Settings {
     pub aim_help: bool,
     /// Someone who walks against a wall climbs it without being told to.
     pub climbs: bool,
+    /// How the player looks, once they have chosen.
+    pub look: Option<Guise>,
     /// Which of their own runs of a challenge they race.
     pub race: Race,
     /// How fast a world of the player's own goes, as percent of the usual.
@@ -151,6 +155,7 @@ impl Default for Settings {
             drive_help: false,
             aim_help: false,
             climbs: false,
+            look: None,
             race: Race::Best,
             pace_percent: 100,
             world: OwnWorld::default(),
@@ -264,6 +269,9 @@ impl Settings {
         }
         let _ = writeln!(text, "language {}", self.language.tag());
         let _ = writeln!(text, "race {}", self.race.word());
+        if let Some(look) = self.look {
+            let _ = writeln!(text, "look {}", look.number());
+        }
         self.world.write(&mut text);
         self.keys.write(&mut text);
         self.buttons.write(&mut text);
@@ -300,6 +308,11 @@ impl Settings {
             }
             if name == "language" {
                 self.language = Language::of_tag(value.trim()).unwrap_or(self.language);
+                continue;
+            }
+            if name == "look" {
+                let number = value.trim().parse().ok();
+                self.look = number.and_then(Guise::numbered).or(self.look);
                 continue;
             }
             if name == "race" {

@@ -369,3 +369,7 @@ core crate, and any exception to the engineering standards.
 | [0621](0621-broken-pieces-look-broken.md) | A broken piece looks like the material it is of, and what is knocked off whole keeps its shape |
 | [0622](0622-street-furniture-from-near-by.md) | Street furniture is drawn with all there is to it within 55 m |
 | [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |
+| [0690](0690-how-a-person-looks-is-one-number.md) | How a person looks is one number that follows from who they are |
+| [0691](0691-bodies-faces-and-clothes-of-parts.md) | Bodies, faces, hair and clothes are put together from parts |
+| [0692](0692-people-stand-look-and-walk-in-their-own-way.md) | People stand, look about, greet and walk in their own way |
+| [0693](0693-players-choose-how-they-look.md) | Players choose how they look, and keep it with their settings |

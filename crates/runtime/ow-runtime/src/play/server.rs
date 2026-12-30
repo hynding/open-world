@@ -58,6 +58,7 @@ mod kerb;
 mod ladders;
 mod landmarks;
 pub(crate) mod laws;
+mod looks;
 mod lifts;
 mod medics;
 mod mods;
@@ -172,6 +173,7 @@ pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
+pub(crate) use looks::{is_own_color, own_color};
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HouseWatch, LawWatch,
@@ -513,6 +515,8 @@ struct Player {
     /// Whoever they had along where they came from, until they are put out
     /// beside them here.
     brings: Vec<ow_session::KeptCompanion>,
+    /// How they asked to look.
+    guise: Option<ow_session::Guise>,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
@@ -1085,6 +1089,8 @@ pub struct PlayServer {
     character_rules: CharacterRules,
     car_rules: CarRules,
     laws: laws::Laws,
+    /// How players asked to look who have not been given it yet.
+    guises: BTreeMap<PeerId, Option<ow_session::Guise>>,
     players: BTreeMap<PeerId, Player>,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
@@ -1571,6 +1577,7 @@ impl PlayServer {
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
+            guises: BTreeMap::new(),
             chess: chess::Tables::new(chess_rules),
             rings: rings::Rows::new(rings_rules),
             window_cleaners: window_cleaners::WindowCleaners::default(),
@@ -2091,6 +2098,7 @@ impl PlayServer {
                 regard,
                 homes,
                 brings,
+                guise: None,
                 painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
@@ -3948,6 +3956,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.step_laws(context);
+        self.step_looks(context);
         self.step_challenges(context);
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());

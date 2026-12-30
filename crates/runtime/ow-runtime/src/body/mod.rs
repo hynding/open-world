@@ -21,4 +21,3 @@ pub(crate) use pose::{Joint, Mount, Pose, hand_of, raised_hand_of, sits_lower_m,
 pub(crate) use worn::Costume;
 
 #[cfg(test)]
-mod shots;

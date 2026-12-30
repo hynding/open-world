@@ -22,12 +22,14 @@ use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Hello, MessageKind, ModShown,
     Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, Refusal,
     ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Wanted, Welcome, WorldLaws,
-    message_kind,
+    message_kind, Guise, GuiseAsk,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::{CarKind, CarRules};
 use std::collections::BTreeMap;
 
+/// Where the number begins that a player's first look follows from.
+const LOOKS_SALT: u64 = 0xcbf2_9ce4_8422_2325;
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
 /// The most sounds of mods that are begun in one frame.
@@ -577,6 +579,8 @@ pub struct Client {
     /// The laws of the world this server was last asked for; nothing until it is known
     /// whether they are to be asked for at all.
     laws_asked: Option<Wanted>,
+    /// How the player last asked to look.
+    look_asked: Option<Guise>,
     settings: Settings,
     settings_keeper: Option<SettingsKeeper>,
     /// Where the player's runs of challenges are kept.
@@ -629,6 +633,7 @@ impl Client {
             aside: Aside::default(),
             can_wait: false,
             laws_asked: None,
+            look_asked: None,
             settings: Settings::default(),
             settings_keeper: None,
             runs_store: None,
@@ -780,6 +785,7 @@ impl Client {
         self.session.mods.replace(Vec::new());
         self.session.nature = NatureRules::default();
         self.laws_asked = None;
+        self.look_asked = None;
     }
 
     fn say_hello(&mut self) {
@@ -1061,6 +1067,49 @@ impl Client {
         self.laws_asked = Some(wanted);
     }
 
+    /// How the player looks: as they chose, or else always the same for their name.
+    pub(crate) fn own_look(&self) -> Option<Guise> {
+        self.settings.look.or_else(|| {
+            // By their name, which others may know. The number of the device is theirs alone.
+            let (name, _) = self.identity.as_ref()?;
+            let number = name.bytes().fold(LOOKS_SALT, |sum, byte| {
+                (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+            Some(Guise::invented(number).of_usual_height())
+        })
+    }
+
+    /// Shows the player as they look by now, before the server has had their word for it: it
+    /// may be waiting while they choose.
+    fn wear_own_look(&mut self) {
+        let own = self.status.as_ref().and_then(|status| status.follow);
+        let Some(look) = self.own_look() else {
+            return;
+        };
+        let entity = self.snapshot.entities.iter_mut();
+        let Some(entity) = entity.into_iter().find(|entity| Some(entity.id) == own) else {
+            return;
+        };
+        entity.guise = Some(look);
+        if let Appearance::Figure { kind, color, .. } = &mut entity.appearance
+            && kind.is_person()
+            && crate::play::is_own_color(*color)
+        {
+            *color = crate::play::own_color(Some(&look));
+        }
+    }
+
+    /// Asks to look so, where that has not been asked for yet.
+    fn ask_look(&mut self) {
+        let is_in = self.session.welcome.is_some() || self.status.is_some();
+        let wanted = self.own_look();
+        if is_in && wanted.is_some() && wanted != self.look_asked {
+            let ask = GuiseAsk { guise: wanted }.encode();
+            let _ = self.ports.net.broadcast(Delivery::ReliableOrdered, ask);
+            self.look_asked = wanted;
+        }
+    }
+
     /// What the server last said about this player.
     pub fn status(&self) -> Option<&PlayerStatus> {
         self.status.as_ref()
@@ -1333,6 +1382,7 @@ impl Client {
         self.receive();
         self.ask_for_files(real_seconds);
         self.ask_laws();
+        self.ask_look();
         // A world that waits is drawn as it was, with nothing on its way.
         let world_seconds = if self.is_waiting() {
             0.0
@@ -1354,6 +1404,7 @@ impl Client {
                 }
             }
         }
+        self.wear_own_look();
         self.ports.telemetry.end_span(span);
         let span = self.ports.telemetry.begin_span("client.present");
         if let Some(status) = &self.status {
