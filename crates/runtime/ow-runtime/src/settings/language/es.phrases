@@ -1600,3 +1600,41 @@ Your mark = Tu marca
 Your game is open: the list of friends has the invitation = Tu partida está abierta: la lista de amigos tiene la invitación
 Press {} to see your friends = Pulsa {} para ver a tus amigos
 Mark the place you look at = Marcar el lugar que miras
+
+## A metal detector
+Metal detector = Detector de metales
+The detector is silent = El detector no suena
+Walk on over the sand = Sigue andando por la arena
+The detector hums: dig here = El detector zumba: cava aquí
+The detector beeps: {} m ahead = El detector pita: a {} m, delante
+The detector beeps: {} m behind you = El detector pita: a {} m, detrás de ti
+The detector beeps: {} m to the right = El detector pita: a {} m, a la derecha
+The detector beeps: {} m to the left = El detector pita: a {} m, a la izquierda
+{}: walk over sand and grass with it, and dig where it says = {}: camina con él sobre arena y hierba, y cava donde te diga
+a rusty nail = un clavo oxidado
+a house key = una llave de casa
+a pair of sunglasses = unas gafas de sol
+a wristwatch = un reloj de pulsera
+a gold ring = un anillo de oro
+
+## Thieves
+Stop, thief! = ¡Al ladrón!
+My bag! = ¡Mi bolso!
+Stop the thief: {} {} = Detén al ladrón: {} al {}
+The bag of {} lies there: {} {} = El bolso de {} está ahí: {} al {}
+Press {} to pick up the bag of {} = Pulsa {} para recoger el bolso de {}
+Bring {} the bag: {} {} = Llévale el bolso a {}: {} al {}
+The thief has got away with the bag of {} = El ladrón se ha escapado con el bolso de {}
+{} has given the bag up = {} ya no espera el bolso
+
+## Skunks and owls
+skunk = mofeta
+opossum = zarigüeya
+owl = búho
+owl hooting = ulular de búho
+A skunk sprayed you! = ¡Te ha rociado una mofeta!
+You smell of it now = Ahora hueles a ella
+You smell of skunk = Hueles a mofeta
+A swim would wash it off = Un baño en el mar te lo quitaría
+The smell of skunk is gone = Ya no hueles a mofeta
+Not in here! = ¡Aquí dentro no!

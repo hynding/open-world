@@ -284,6 +284,9 @@ core crate, and any exception to the engineering standards.
 | [0327](0327-cabs-come-and-drive.md) | A called cab comes along the roads and drives the player there |
 | [0328](0328-drivers-go-round-a-car-someone-has-got-into.md) | Drivers keep going round a car that somebody has just got into |
 | [0329](0329-players-drive-people-for-money.md) | A player can pick people up and drive them where they want to go for money |
+| [0330](0330-a-metal-detector-finds-what-people-lost.md) | A metal detector tells where things lie in the ground, which follow from a number, and a spade brings them up |
+| [0331](0331-thieves-snatch-bags-and-can-be-caught.md) | Now and then somebody snatches a bag near a player, who can stop the thief and bring it back |
+| [0332](0332-skunks-opossums-and-owls-by-night.md) | Skunks, opossums and owls are about by night, and a skunk sprays whoever comes too near |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -319,6 +322,10 @@ core crate, and any exception to the engineering standards.
 | [0500](0500-invitations.md) | Friends come in by an invitation of the player's own, and a session can be for the invited only |
 | [0501](0501-groups-know-where-each-other-is.md) | A group knows where its members are, shares marks and its own talk, and nobody else is told |
 | [0502](0502-a-cab-to-a-friend.md) | A cab takes a player to a friend, and those who come by invitation start beside theirs |
+| [0510](0510-weather-differs-from-place-to-place.md) | Weather is worked out for each place, from an outline of the coast and fronts that cross it |
+| [0511](0511-low-cloud-off-the-sea.md) | Low cloud off the sea is a deck with an edge and a top, which hills stand out of |
+| [0512](0512-lightning-is-seen.md) | Lightning is dealt out by time and place, so that it is seen, heard and strikes the same for all |
+| [0513](0513-high-thin-cloud.md) | High thin cloud takes the colours of the sun after it has set on the ground |
 | [0540](0540-walls-have-relief.md) | Walls and roofs have relief when seen from near, from the picture that says how rough they are |
 | [0541](0541-soft-shade-where-things-meet-the-ground.md) | Strips and patches of soft shade lie where walls and things meet the ground |
 | [0542](0542-fewer-dots-when-the-device-is-behind.md) | The scene is drawn with fewer dots than the screen has, on fine screens and when the device is behind |

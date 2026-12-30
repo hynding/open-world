@@ -55,12 +55,15 @@ impl PlayServer {
                 }
             }
         }
-        let road_grip = self.weather.grip();
         for unit in &mut self.cars {
+            let weather = unit
+                .driver
+                .and_then(|peer| self.players.get(&peer))
+                .map_or(self.weather, |player| player.weather);
             unit.car.footing =
                 self.garage
                     .ground
-                    .footing(unit.ground, self.weather.wetness, road_grip);
+                    .footing(unit.ground, weather.wetness, weather.grip());
         }
     }
 

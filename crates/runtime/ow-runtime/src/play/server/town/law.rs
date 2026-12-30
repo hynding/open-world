@@ -260,7 +260,7 @@ impl PlayServer {
         self.town.law_watch.pushes += 1;
         let within_m = self.town.conflict.push_seen_within_m;
         let ran = self.town.frighten(at, within_m);
-        let follows = self.offend(peer, self.town.law.push_heat, context);
+        let follows = self.offend_by(peer, id, self.town.law.push_heat, context);
         if let Some(player) = self.players.get_mut(&peer) {
             player.said = Some((
                 format!("You pushed someone over.{follows}"),
@@ -276,6 +276,20 @@ impl PlayServer {
                 self.town.law_watch.pushes
             ),
         );
+    }
+
+    /// The same as [`Self::offend`] for something done to somebody. Stopping a thief is no offence.
+    pub(super) fn offend_by(
+        &mut self,
+        peer: PeerId,
+        id: u64,
+        heat: f64,
+        context: &mut ServerContext<'_>,
+    ) -> &'static str {
+        if self.town.is_thief(id) {
+            return "";
+        }
+        self.offend(peer, heat, context)
     }
 
     /// Adds to the attention a player has drawn, warns them or sends an
