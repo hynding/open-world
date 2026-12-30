@@ -68,7 +68,7 @@ impl<'a> Walls<'a> {
         }
         Self {
             corners,
-            front: Front::of(building.purpose, height_m, area_m2, draw),
+            front: Front::of((building.purpose, building.style), height_m, area_m2, draw),
             draw,
             height_m,
             floor_m: if is_level {
@@ -113,6 +113,11 @@ impl<'a> Walls<'a> {
     /// walls, from below.
     pub(crate) fn storeys_m(&self) -> Vec<f64> {
         storey_floors_m(self.floor_m, self.height_m)
+    }
+
+    /// What kind of front they have.
+    pub(crate) fn front(&self) -> Front {
+        self.front
     }
 
     /// How high the walls are, in metres.

@@ -299,6 +299,7 @@ fn beam(
         wall_color: CRANE,
         roof_color: CRANE,
         purpose: crate::Purpose::Other,
+        style: crate::Style::Plain,
         ground_m: Vec::new(),
     }
 }
@@ -390,6 +391,7 @@ mod tests {
             wall_color: [200, 190, 180],
             roof_color: [120, 120, 120],
             purpose: crate::Purpose::Other,
+            style: crate::Style::Plain,
             ground_m: Vec::new(),
         });
         let on = |east: f64| RoadPoint {

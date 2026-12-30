@@ -1,12 +1,13 @@
 //! The built tile and its file format.
 
 use crate::fittings::FittingKind;
+use crate::style::Style;
 use ow_geo::TileId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 15;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 16;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -17,7 +18,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 15;
 /// ground is at them, and versions before 11 no sports grounds, playgrounds or golf courses,
 /// versions before 12 no docks or boats, versions before 13 no running
 /// tracks or cemeteries, versions before 14 no flagpoles, and versions before 15 no bollards,
-/// vending machines, information boards or picnic tables, and do not say how footpaths lean.
+/// vending machines, information boards or picnic tables, and do not say how footpaths lean, and versions
+/// before 16 do not say in which style buildings are.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -126,6 +128,8 @@ pub struct Building {
     pub roof_color: [u8; 3],
     /// What it is for.
     pub purpose: Purpose,
+    /// The way of building it looks like.
+    pub style: Style,
     /// How high the ground is at each corner of the outline, in metres above the base. Empty
     /// where it is under all windows, or not known.
     pub ground_m: Vec<f32>,
@@ -444,6 +448,8 @@ pub enum PavedKind {
     Cemetery,
     /// One where soldiers lie, under stones that are all alike.
     SoldiersCemetery,
+    /// Grass between the two halves of a wide street, from kerb to kerb.
+    Median,
 }
 
 impl PavedKind {
@@ -510,6 +516,8 @@ pub enum BuiltTileError {
     BadPurpose,
     /// How high the ground is said to be at a building the tile does not have.
     BadSlope,
+    /// A style that nobody knows, or one of a building the tile does not have.
+    BadStyle,
 }
 
 impl fmt::Display for BuiltTileError {
@@ -522,6 +530,7 @@ impl fmt::Display for BuiltTileError {
             Self::BadRoad => write!(f, "built tile says more of a road it does not have"),
             Self::BadPurpose => write!(f, "built tile says what a building is for that it has not"),
             Self::BadSlope => write!(f, "built tile says how a building stands that it has not"),
+            Self::BadStyle => write!(f, "built tile gives a building a style that is none"),
             Self::BadPlace => write!(f, "built tile has a place with no wall to put its door in"),
         }
     }
@@ -609,6 +618,7 @@ coded!(PavedKind {
     Mown = 24,
     Dock = 25,
     Berth = 26, Track = 27, Cemetery = 28, SoldiersCemetery = 29,
+    Median = 30,
 });
 coded!(Purpose {
     Other = 0,
@@ -1057,6 +1067,21 @@ impl BuiltTile {
             }
             next = index + 1;
         }
+        // And which are in a style, as what they are for is written.
+        let styled: Vec<(usize, Style)> = self
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(|(_, building)| building.style != Style::Plain)
+            .map(|(index, building)| (index, building.style))
+            .collect();
+        w.varint(styled.len() as u64);
+        let mut next = 0;
+        for (index, style) in styled {
+            w.varint((index - next) as u64);
+            w.u8(style.code());
+            next = index + 1;
+        }
         w.into_bytes()
     }
 
@@ -1109,6 +1134,7 @@ impl BuiltTile {
                 wall_color: read_color(&mut r)?,
                 roof_color: read_color(&mut r)?,
                 purpose: Purpose::Other,
+                style: Style::Plain,
                 ground_m: Vec::new(),
             });
         }
@@ -1290,6 +1316,15 @@ impl BuiltTile {
                 }
             }
         }
+        if version >= 16 {
+            // At least 2 bytes each.
+            let mut rest = buildings.iter_mut();
+            for _ in 0..r.count(2)? {
+                let between = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
+                let style = Style::from_code(r.u8()?).ok_or(BuiltTileError::BadStyle)?;
+                rest.nth(between).ok_or(BuiltTileError::BadStyle)?.style = style;
+            }
+        }
         Ok(Self {
             crossroads,
             id,
@@ -1331,6 +1366,7 @@ pub(crate) mod tests {
                 wall_color: [220, 210, 190],
                 roof_color: [120, 70, 60],
                 purpose: Purpose::Other,
+                style: Style::Plain,
                 ground_m: Vec::new(),
             }],
             roads: vec![Road {
@@ -1437,7 +1473,7 @@ pub(crate) mod tests {
     fn a_tile_survives_the_file_format_to_the_centimetre() {
         let tile = sample();
         let bytes = tile.encode();
-        assert!(bytes.len() < 200, "{} bytes", bytes.len());
+        assert!(bytes.len() <= 200, "{} bytes", bytes.len());
         let back = BuiltTile::decode(&bytes).unwrap();
         assert_eq!(back.id, tile.id);
         assert_eq!(back.labels[0].text, tile.labels[0].text);
@@ -1486,6 +1522,7 @@ pub(crate) mod tests {
         let mut church = tile.clone();
         church.buildings.push(tile.buildings[0].clone());
         church.buildings[1].purpose = Purpose::Church;
+        church.buildings[1].style = Style::Spanish;
         church.buildings[1].ground_m = vec![0.6, 1.0, 3.2, 40.0];
         let back_again = BuiltTile::decode(&church.encode()).unwrap();
         let purposes = back_again.buildings.iter().map(|b| b.purpose);
@@ -1493,6 +1530,8 @@ pub(crate) mod tests {
             purposes.collect::<Vec<_>>(),
             [Purpose::Other, Purpose::Church]
         );
+        let styles = back_again.buildings.iter().map(|b| b.style);
+        assert_eq!(styles.collect::<Vec<_>>(), [Style::Plain, Style::Spanish]);
         assert!(back_again.buildings[0].ground_m.is_empty());
         let ground = &back_again.buildings[1].ground_m;
         for (back, given) in ground.iter().zip([0.6, 1.0, 3.2, 25.5]) {
@@ -1510,17 +1549,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 15 says 15.
-        assert_eq!(bytes[4], 15);
+        // poles and wires, and says 1 where version 16 says 16.
+        assert_eq!(bytes[4], 16);
         bytes[4] = 1;
-        assert_eq!(bytes.split_off(bytes.len() - 9), [0; 9]);
+        assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 16;
+        bytes[4] = 17;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(16)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(17)))
         ));
     }
 
@@ -1530,7 +1569,7 @@ pub(crate) mod tests {
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 2;
-        assert_eq!(bytes.split_off(bytes.len() - 9), [0; 9]);
+        assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert_eq!(back.places.len(), 1);
         assert!(!back.roads[0].one_way && back.roads[0].bridges.is_empty());
@@ -1543,7 +1582,7 @@ pub(crate) mod tests {
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 3;
-        assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
+        assert_eq!(bytes.split_off(bytes.len() - 7), [0; 7]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.roads[0].one_way && back.standing.is_empty());
     }
@@ -1552,7 +1591,7 @@ pub(crate) mod tests {
     fn a_version_four_tile_still_reads_with_no_barriers() {
         let mut bytes = without_barriers().encode();
         bytes[4] = 4;
-        assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
+        assert_eq!(bytes.split_off(bytes.len() - 7), [0; 7]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.barriers.is_empty() && back.standing.len() == 1);
     }
@@ -1617,10 +1656,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 16;
+        wrong_version[4] = 17;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(16)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(17)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

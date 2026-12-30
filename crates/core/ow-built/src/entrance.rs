@@ -7,6 +7,7 @@
 //! on it, the same for everybody who holds the same tile.
 
 use crate::billboard::add_billboards;
+use crate::dressing::{add_dressing, has_strip};
 use crate::facade::is_house;
 use crate::fittings::FittingKind;
 use crate::mesh::{
@@ -19,6 +20,7 @@ use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::room::DEEP_M;
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
 use crate::trim::{add_balconies, add_trims};
+use crate::verge::verge_beside_m;
 use ow_geo::Geodetic;
 use ow_math::polygon::{holds_origin, signed_area_m2};
 use ow_math::{DVec3, SeededRng, hypot};
@@ -56,7 +58,7 @@ const FRAME_OUT_M: f64 = 0.03;
 const DOOR_OUT_M: f64 = 0.05;
 /// How high a step is, how far it reaches out, how much wider than the door
 /// it is to each side, and how deep it goes, in metres.
-const STEP_M: f64 = 0.15;
+pub(crate) const STEP_M: f64 = 0.15;
 const STEP_OUT_M: f64 = 0.8;
 const STEP_ASIDE_M: f64 = 0.25;
 /// How deep each further step before a door that stands open is, in metres,
@@ -121,6 +123,9 @@ struct Stretch {
     is_alley: bool,
     /// How far from the line the road and its pavement end, in metres.
     edge_m: f64,
+    /// How far from there toward the line the planted strip beside it begins and ends, in
+    /// metres, or nothing.
+    verge_m: Option<Plan>,
 }
 
 /// The streets and alleys of a tile, in metres east and north of `middle`.
@@ -150,6 +155,9 @@ impl Streets {
                 _ => continue,
             };
             let edge_m = road.reaches_m();
+            let half_m = f64::from(road.width_m) * 0.5;
+            let verge_m = verge_beside_m(road.kind)
+                .map(|(from_m, to_m)| (edge_m - half_m - to_m, edge_m - half_m - from_m));
             for pair in road.points.windows(2) {
                 let [a, b] = pair else { continue };
                 let stretch = Stretch {
@@ -158,6 +166,7 @@ impl Streets {
                     heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
                     is_alley,
                     edge_m,
+                    verge_m,
                 };
                 streets.stretches.push(stretch);
             }
@@ -173,8 +182,14 @@ impl Streets {
     }
 
     /// How far straight ahead of a place the nearest street, or alley, begins, and the
-    /// height of the road there, both in metres. `outward` is one metre ahead.
-    pub(crate) fn ahead(&self, from: Plan, outward: Plan, alleys: bool) -> Option<(f64, f64)> {
+    /// height of the road there, both in metres, and from where to where on the way on from
+    /// there the planted strip beside it is crossed. `outward` is one metre ahead.
+    pub(crate) fn ahead(
+        &self,
+        from: Plan,
+        outward: Plan,
+        alleys: bool,
+    ) -> Option<(f64, f64, Option<Plan>)> {
         self.stretches
             .iter()
             .filter(|stretch| stretch.is_alley == alleys)
@@ -195,6 +210,9 @@ impl Streets {
                 is_met.then_some((
                     ahead_m - stretch.edge_m / square,
                     low + (high - low) * share,
+                    stretch
+                        .verge_m
+                        .map(|(near, far)| (near / square, far / square)),
                 ))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -336,7 +354,7 @@ pub(crate) struct Doors {
     pub(crate) alley: Option<DoorIn>,
     pub(crate) garage: Option<DoorIn>,
     pub(crate) front: Option<DoorIn>,
-    door_color: [u8; 3],
+    pub(crate) door_color: [u8; 3],
     garage_color: [u8; 3],
 }
 
@@ -352,6 +370,7 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
     }
     let house = is_house(building.purpose, f64::from(building.height_m), area_m2);
     let mut rng = SeededRng::new((f64::from(variation(first)) * 1e9) as u64);
+    let look = building.style.look();
     let door_m = if house { DOOR_M } else { DOUBLE_DOOR_M };
     let shortest_m = door_m.0 + DOOR_WALL_M - DOOR_M.0;
     let front = wall_on(streets, first, corners, shortest_m, false);
@@ -363,8 +382,11 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
         alley: alley.map(|wall| (wall, wall.length_m / 2.0, GARAGE_M)),
         garage: None,
         front: None,
-        door_color: pick(&DOOR_COLORS, &mut rng),
-        garage_color: pick(&GARAGE_COLORS, &mut rng),
+        door_color: pick(look.map_or(&DOOR_COLORS[..], |look| look.doors), &mut rng),
+        garage_color: pick(
+            look.map_or(&GARAGE_COLORS[..], |look| look.garages),
+            &mut rng,
+        ),
     };
     let at_start = rng.range(0.0, 1.0) < 0.5;
     let Some(wall) = front else {
@@ -431,9 +453,23 @@ fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, op
         return;
     };
     let site = Site::at(first, f64::from(building.base_m));
-    let Some(doors) = doors_of(streets, building, &corners_of(building, &site)) else {
+    let corners = corners_of(building, &site);
+    let Some(doors) = doors_of(streets, building, &corners) else {
         return;
     };
+    if let Some((wall, middle_m, size_m)) = doors.front.as_ref().filter(|_| doors.house)
+        && open.is_none()
+    {
+        let hung = Hung {
+            site: &site,
+            building,
+            wall,
+            middle_m: *middle_m,
+            size_m: *size_m,
+        };
+        let taken = taken_by(&doors, building, &corners);
+        add_dressing(mesh, &hung, &doors, (&corners, &taken));
+    }
     let mut hang = |door: &Option<DoorIn>, kind: Kind, color: [u8; 3]| {
         if let Some((wall, middle_m, size_m)) = door {
             Hung {
@@ -589,17 +625,23 @@ pub(crate) fn doors_in(
     corners: &[Plan],
 ) -> Vec<(usize, Hole)> {
     let doors = Streets::of(tile).and_then(|streets| doors_of(&streets, building, corners));
-    let Some(doors) = doors else {
-        return Vec::new();
-    };
-    [doors.alley, doors.garage, doors.front]
+    doors.map_or_else(Vec::new, |doors| taken_by(&doors, building, corners))
+}
+
+/// The same of doors that are known.
+fn taken_by(doors: &Doors, building: &Building, corners: &[Plan]) -> Vec<(usize, Hole)> {
+    [&doors.alley, &doors.garage, &doors.front]
         .into_iter()
         .flatten()
         .filter_map(|(wall, middle_m, size_m)| {
             let index = corners.iter().position(|corner| *corner == wall.from)?;
-            let foot_m = door_ground_m(building, &wall, size_m.1)?;
+            let foot_m = door_ground_m(building, wall, size_m.1)?;
             let half_m = size_m.0 / 2.0 + FRAME_M;
-            let top_m = foot_m + STEP_M + size_m.1 + CANOPY_M;
+            let mut top_m = foot_m + STEP_M + size_m.1 + CANOPY_M;
+            // Nobody breaks a window behind a strip of wood.
+            if *size_m == DOOR_M && has_strip(building) {
+                top_m = f64::from(building.height_m);
+            }
             Some((index, (middle_m - half_m, middle_m + half_m, 0.0, top_m)))
         })
         .collect()
@@ -658,8 +700,8 @@ pub fn house_doors(tile: &BuiltTile) -> Vec<HouseDoor> {
     found
 }
 
-fn pick<const N: usize>(colors: &[[u8; 3]; N], rng: &mut SeededRng) -> [u8; 3] {
-    let index = (rng.range(0.0, 1.0) * N as f64) as usize;
+fn pick(colors: &[[u8; 3]], rng: &mut SeededRng) -> [u8; 3] {
+    let index = (rng.range(0.0, 1.0) * colors.len() as f64) as usize;
     colors.get(index).copied().unwrap_or(FRAME_COLOR)
 }
 
@@ -773,17 +815,17 @@ pub(crate) fn door_ground_m(building: &Building, wall: &Wall, high_m: f64) -> Op
 }
 
 /// A door in a wall.
-struct Hung<'a> {
-    site: &'a Site,
-    building: &'a Building,
-    wall: &'a Wall,
+pub(crate) struct Hung<'a> {
+    pub(crate) site: &'a Site,
+    pub(crate) building: &'a Building,
+    pub(crate) wall: &'a Wall,
     /// Where its middle is along the wall, in metres.
-    middle_m: f64,
-    size_m: Plan,
+    pub(crate) middle_m: f64,
+    pub(crate) size_m: Plan,
 }
 
 impl Hung<'_> {
-    fn at(&self, along: f64, up: f64, out: f64) -> DVec3 {
+    pub(crate) fn at(&self, along: f64, up: f64, out: f64) -> DVec3 {
         let wall = self.wall;
         self.site.world(
             wall.from.0 + wall.along.0 * along + wall.out.0 * out,
@@ -793,7 +835,7 @@ impl Hung<'_> {
     }
 
     /// A flat panel that looks out from the wall.
-    fn panel(
+    pub(crate) fn panel(
         &self,
         mesh: &mut BuiltMesh,
         (start, end, low, high): (f64, f64, f64, f64),
@@ -852,7 +894,8 @@ impl Hung<'_> {
         let frame = if kind == Kind::Double {
             DARK_FRAME_COLOR
         } else {
-            FRAME_COLOR
+            let look = self.building.style.look();
+            look.map_or(FRAME_COLOR, |look| look.trim)
         };
         let color = linear(color, 1.0);
         if open {

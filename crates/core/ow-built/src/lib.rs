@@ -23,6 +23,7 @@ mod corners;
 mod covering;
 mod display;
 mod docks;
+mod dressing;
 mod entrance;
 mod escalator;
 mod facade;
@@ -48,12 +49,15 @@ mod piles;
 mod roof;
 mod room;
 mod shopfront;
+mod solid;
 mod stock;
 mod street_sign;
+mod style;
 mod tall_walls;
 mod tile;
 mod tree;
 mod trim;
+mod verge;
 mod works;
 mod worn;
 
@@ -114,6 +118,7 @@ pub use room::{home_places, room_places};
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};
+pub use style::Style;
 pub use tall_walls::{TallWall, tall_walls};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
@@ -121,4 +126,5 @@ pub use tile::{
     PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
 pub use tree::trunk_tapers;
+pub use verge::{Planting, planting_at, verge_beside_m};
 pub use works::begin_sites;

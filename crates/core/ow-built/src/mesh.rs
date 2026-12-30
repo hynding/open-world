@@ -1,7 +1,7 @@
 //! Turning a built tile into triangles.
 
 use crate::billboard::add_billboards;
-use crate::covering::{Covering, Skin};
+use crate::covering::{Covering, Eaves, Skin};
 use crate::entrance::{Doorway, OpenDoors, add_entrances, add_roof_machines, add_steps, pads_on};
 use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Piece, WallWindows};
@@ -1159,15 +1159,23 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
         }
     }
 
+    let look = building.style.look();
     let rise = f64::from(building.roof_height_m);
     let shaped = rise > 0.0 && building.roof != Roof::Flat;
     let is_ridged = matches!(building.roof, Roof::Gabled | Roof::Hipped);
     let ground = site.world(0.0, 0.0, 0.0);
     let skin = Skin {
         color: roof,
-        covering: near.map(|_| Covering::of(building.roof_color)),
+        covering: near
+            .map(|_| look.map_or_else(|| Covering::of(building.roof_color), |look| look.covering)),
         from: ground,
         up: site.world(0.0, 0.0, 1.0) - ground,
+        eaves: look.map_or(Eaves::PLAIN, |look| Eaves {
+            out_m: look.eaves_m.0,
+            rake_m: look.eaves_m.1,
+            boards: (near.is_some() && sees).then(|| linear(look.trim, tone)),
+            has_rafters: near.is_some() && sees && look.has_rafters,
+        }),
     };
     if shaped
         && is_ridged

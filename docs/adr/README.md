@@ -329,3 +329,5 @@ core crate, and any exception to the engineering standards.
 | [0540](0540-walls-have-relief.md) | Walls and roofs have relief when seen from near, from the picture that says how rough they are |
 | [0541](0541-soft-shade-where-things-meet-the-ground.md) | Strips and patches of soft shade lie where walls and things meet the ground |
 | [0542](0542-fewer-dots-when-the-device-is-behind.md) | The scene is drawn with fewer dots than the screen has, on fine screens and when the device is behind |
+| [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
+| [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |

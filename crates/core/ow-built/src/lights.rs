@@ -8,6 +8,7 @@
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{Footing, Plan, is_street_on_foot, square, squares};
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
+use crate::verge::verge_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot, shorter_2d};
 use std::collections::BTreeMap;
@@ -328,7 +329,9 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
         let out_m = if is_on_foot {
             ON_FOOT_OUT_M
         } else {
-            f64::from(road.width_m) * 0.5 + BESIDE_ROAD_M
+            let beside_m = verge_beside_m(road.kind)
+                .map_or(BESIDE_ROAD_M, |(from_m, to_m)| (from_m + to_m) * 0.5);
+            f64::from(road.width_m) * 0.5 + beside_m
         };
         // Half a space in from the road's start, then one to each space.
         let mut to_next_m = every_m * 0.5;
@@ -601,7 +604,8 @@ pub(crate) mod tests {
             assert_eq!(light.number, index as u32);
             let north_m = (light.point.latitude_deg - 34.0086) * 110_900.0;
             let side = if index % 2 == 0 { -1.0 } else { 1.0 };
-            assert!((north_m - side * 6.0).abs() < 0.1, "{light:?}");
+            // In the middle of the planted strip, past the parked cars.
+            assert!((north_m - side * 7.41).abs() < 0.1, "{light:?}");
             // The arm reaches back over the road.
             assert!(light.heading_rad.cos() * side < -0.99, "{light:?}");
         }

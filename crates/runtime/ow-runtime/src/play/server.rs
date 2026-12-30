@@ -575,6 +575,18 @@ struct Player {
 }
 
 impl Player {
+    /// Whether they are on their feet, on nothing and in nothing, and nobody carries them.
+    fn is_on_own_feet(&self) -> bool {
+        self.driving.is_none()
+            && self.riding.is_none()
+            && self.air.is_none()
+            && self.seat.is_none()
+            && self.berth.is_none()
+            && self.surf.is_none()
+            && !self.is_carried()
+            && !self.composure.is_down()
+    }
+
     /// Takes every press there has been so far as answered.
     fn count_from(&mut self, input: &ow_session::PlayerInput) {
         self.use_presses = input.use_presses;
@@ -2684,8 +2696,8 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_swimmer(peer, context) {
             return;
         }
-        // Someone taken ill comes before whatever stands beside them.
-        if !panel_open && self.give_aid(peer, context) {
+        // Someone taken ill, or hurt and with a kit at hand, comes before whatever stands beside them.
+        if !panel_open && (self.give_aid(peer, context) || self.treat(peer, context)) {
             return;
         }
         if !in_a_car && self.use_craft(peer, context) {
@@ -2953,7 +2965,10 @@ impl PlayServer {
             return prompt;
         }
         let plays = self.game_prompt(peer).or_else(|| self.sport_prompt(peer));
-        if let Some(prompt) = self.aid_prompt(player).filter(|_| plays.is_none()) {
+        let aid = self
+            .aid_prompt(player)
+            .or_else(|| self.treat_prompt(player));
+        if let Some(prompt) = aid.filter(|_| plays.is_none()) {
             return prompt;
         }
         if let Some(prompt) = self.craft_prompt(player) {
