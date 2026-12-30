@@ -113,17 +113,16 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
 pub(super) fn saved_line(game: &StoredGame, place: Option<String>) -> String {
     let by = match game.slot {
         SaveSlot::Asked => "Saved by you",
-        SaveSlot::ByItself(_) => "Saved by itself",
+        SaveSlot::ByItself(_) => "Automatic",
         SaveSlot::Apart(_) => "Kept apart",
     };
     let when = moment_text(game.world_seconds, game.at_rad.1);
-    let money = money_text(game.money_cents);
-    // Without the state or the country.
+    // Without the state or the country. A line has room for no more than one thing beside
+    // the time, and where it was says more than how much money there was.
     let place = place.and_then(|place| Some(place.split(',').next()?.to_owned()));
-    match place.filter(|place| !place.is_empty()) {
-        Some(place) => format!("{by}: {when}, {money}, {place}"),
-        None => format!("{by}: {when}, {money}"),
-    }
+    let place = place.filter(|place| !place.is_empty());
+    let what = place.unwrap_or_else(|| money_text(game.money_cents));
+    format!("{by}: {when}, {what}")
 }
 
 #[cfg(test)]
@@ -140,12 +139,9 @@ mod tests {
         };
         assert_eq!(
             saved_line(&game, Some("Venice, California".to_owned())),
-            format!(
-                "Saved by you: 13 May, 18:36, {}, Venice",
-                money_text(12_050)
-            )
+            "Saved by you: 13 May, 18:36, Venice"
         );
-        assert!(!saved_line(&game, None).contains("Venice"));
+        assert!(saved_line(&game, None).ends_with(&money_text(12_050)));
     }
 
     #[test]

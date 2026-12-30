@@ -403,7 +403,7 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
             let whereabouts = Whereabouts {
                 plays,
                 door,
-                saved: vec![(saved, "Kept apart: 14 May, 15:20, $120, Venice".to_owned())],
+                saved: vec![(saved, "Kept apart: 14 May, 15:20, Venice".to_owned())],
                 ..Whereabouts::default()
             };
             let mut settings = Settings::default();
