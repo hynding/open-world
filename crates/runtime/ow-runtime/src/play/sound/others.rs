@@ -6,7 +6,6 @@ use super::own::{tyres, wash, with_speed};
 use super::radio::Passing;
 use super::scene::{Ride, SoundScene, Underfoot};
 use crate::bike_mesh::MOTORCYCLE_FROM_M;
-use crate::car_mesh::looks_electric;
 use crate::horse_mesh::horse_stride_m;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, Vec3};
@@ -14,6 +13,7 @@ use ow_port_audio::AudioBus;
 use ow_session::{Appearance, NetId, PlayerActivity, ReplicatedEntity, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
+use ow_vehicles::CarKind;
 use std::collections::BTreeMap;
 
 /// How far off anything that moves is listened for, in metres. Loud craft are
@@ -120,6 +120,12 @@ pub(super) fn engine(rpm: f32, from: Option<(DVec3, Vec3)>) -> impl Iterator<Ite
 pub(super) fn motor(speed_m_s: f32) -> Sounding {
     let recipe = Recipe::ElectricMotor;
     Sounding::here(recipe).pitched((0.6 + 0.4 * speed_m_s / recipe.made_at()).min(2.0))
+}
+
+/// The sound of a truck's engine a metre away that turns so fast, in turns a minute.
+pub(super) fn diesel(rpm: f32) -> Sounding {
+    let recipe = Recipe::Diesel;
+    Sounding::here(recipe).pitched(rpm / recipe.made_at())
 }
 
 /// How fast the engine of something in traffic turns at a speed in metres
@@ -438,8 +444,11 @@ fn vehicle(
     };
     match kind {
         StandIn::Car if runs => {
-            if looks_electric(size) {
+            let kind = CarKind::of_size(size);
+            if kind.is_electric() {
                 hold("engine", motor(speed));
+            } else if kind == CarKind::BoxTruck {
+                hold("engine", diesel(turns_at(speed) * DIESEL_SHARE));
             } else {
                 for (sounding, _) in engine(turns_at(speed), from) {
                     hold("engine", sounding);

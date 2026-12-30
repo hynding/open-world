@@ -102,7 +102,8 @@ fn drive_walk_and_ride(physics: Box<dyn PhysicsPort>) -> Result<Recording, Strin
     session.set(|input| input.forward = 1.0);
     session.run("driving north", 3.0)?;
     session.set(|input| input.right = -0.6);
-    session.run("turning", 4.0)?;
+    // Not for longer: the house is that way.
+    session.run("turning", 2.5)?;
     session.set(|input| input.right = 0.3);
     session.run("turning back", 2.0)?;
     session.set(|input| {

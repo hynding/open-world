@@ -130,9 +130,11 @@ impl PlayServer {
         moving: &[Moving],
         context: &mut ServerContext<'_>,
     ) {
-        let half_long = self.car_rules.length_m * 0.5;
-        let car_mass_kg = self.car_rules.mass_kg;
         for car in moving {
+            let Some(made) = self.cars.get(car.car).map(|unit| unit.made) else {
+                continue;
+            };
+            let (half_long, car_mass_kg) = (made.length_m * 0.5, made.mass_kg);
             let speed = f64::from(car.velocity.length());
             let Some(near) = self.damage.walls.near.get(car.car) else {
                 continue;

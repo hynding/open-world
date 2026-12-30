@@ -237,12 +237,15 @@ mod tests {
 
     /// A vehicle of each kind: its figure, its size in metres and how far its origin is over
     /// its foot.
-    const VEHICLES: [(StandIn, Vec3, f32); 10] = [
+    const VEHICLES: [(StandIn, Vec3, f32); 13] = [
         (StandIn::Car, Vec3::new(1.8, 1.45, 4.4), 0.52),
         (StandIn::Car, Vec3::new(1.8, 1.74, 4.58), 0.52),
         (StandIn::Car, Vec3::new(1.8, 1.54, 4.09), 0.52),
         (StandIn::Car, Vec3::new(1.84, 1.73, 4.93), 0.52),
         (StandIn::Car, Vec3::new(1.8, 1.595, 4.4), 0.52),
+        (StandIn::Car, Vec3::new(1.89, 1.22, 4.4), 0.46),
+        (StandIn::Car, Vec3::new(2.03, 2.49, 5.59), 0.78),
+        (StandIn::Car, Vec3::new(2.27, 3.19, 7.04), 1.01),
         (StandIn::Bike, Vec3::new(0.8, 1.2, 2.1), 0.5),
         (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.4),
         (StandIn::Plane, Vec3::new(11.0, 2.7, 8.3), 1.2),

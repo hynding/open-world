@@ -24,6 +24,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3, hypot};
 use ow_session::{Appearance, StandIn};
 use ow_traffic::{RoadClass, TrafficRules};
+use ow_vehicles::{CarKind, CarRules};
 
 /// Mixed into the number of a place on a lane for what is ridden there.
 const RIDE_SALT: u64 = 0x7269_6465;
@@ -91,13 +92,45 @@ pub(super) enum Ride {
 #[derive(Debug, Clone, Copy)]
 pub(in crate::play::server) struct Shapes {
     pub(super) car: CarShape,
+    /// The rules of a saloon, from which those of every kind of car follow.
+    made: CarRules,
     pub(super) motorcycle: CarShape,
     pub(super) bicycle: CarShape,
     /// The size of a person: width, height and depth, in metres.
     pub(super) person: Vec3,
 }
 
+impl Shapes {
+    /// How big the car made from a number is.
+    pub(super) fn of_car(&self, id: u64) -> CarShape {
+        shape_of(Ride::Car.car_kind(id), &self.made)
+    }
+}
+
+/// How big a kind of car is, where the rules `made` describe a saloon.
+pub(in crate::play::server) fn shape_of(kind: CarKind, made: &CarRules) -> CarShape {
+    let rules = kind.rules(made);
+    CarShape {
+        size: Vec3::new(
+            rules.width_m as f32,
+            rules.height_m as f32,
+            rules.length_m as f32,
+        ),
+        ground_drop: ow_vehicles::Car::new(rules).rest_height_m(),
+    }
+}
+
 impl Ride {
+    /// What kind of car the one made from a number is; what is no car counts as a saloon.
+    pub(super) fn car_kind(self, id: u64) -> CarKind {
+        if self == Self::Car {
+            let [r, g, b, _] = car_paint(id);
+            CarKind::of_paint([r, g, b])
+        } else {
+            CarKind::Saloon
+        }
+    }
+
     /// What comes along a lane of a road of a class at a place with a number:
     /// always the same there.
     pub(super) fn at_place(id: u64, class: RoadClass, rules: &TrafficRules) -> Self {
@@ -174,7 +207,8 @@ impl Ride {
             Self::PoliceCar => super::emergency::POLICE_PAINT,
             Self::FireEngine => super::emergency::FIRE_ENGINE_PAINT,
             Self::Cab => super::cabs::CAB_PAINT,
-            Self::Car | Self::Motorcycle | Self::Bicycle => car_paint(id),
+            Self::Car => car_paint(id),
+            Self::Motorcycle | Self::Bicycle => super::plain_paint(id),
         }
     }
 
@@ -508,6 +542,7 @@ impl Traffic {
             .iter()
             .filter_map(|car| car.rider.as_ref()?.fallen.as_ref())
             .map(|fallen| InTheWay {
+                half_m: None,
                 place: fallen.place,
                 track: Track::None,
                 parked: false,
@@ -529,12 +564,8 @@ impl PlayServer {
             ground_drop,
         };
         Shapes {
-            car: shape(
-                car.width_m,
-                car.height_m,
-                car.length_m,
-                ow_vehicles::Car::new(*car).rest_height_m(),
-            ),
+            car: shape_of(CarKind::Saloon, car),
+            made: *car,
             motorcycle: shape(
                 motorcycle.width_m,
                 motorcycle.height_m,

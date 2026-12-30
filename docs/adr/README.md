@@ -355,3 +355,6 @@ core crate, and any exception to the engineering standards.
 | [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
 | [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
 | [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |
+| [0590](0590-a-kind-of-car-drives-as-it-is.md) | The paint a car was made in says its kind, and each kind has rules of its own |
+| [0591](0591-tyres-let-go-and-the-car-helps.md) | Tyres hold less once they slide, the engine drives one axle or both, and the car helps its driver |
+| [0592](0592-sports-cars-vans-and-box-trucks.md) | Sports cars, delivery vans and box trucks stand and drive in the streets |
