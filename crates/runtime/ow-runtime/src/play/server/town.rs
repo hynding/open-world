@@ -217,6 +217,9 @@ pub(super) enum Panel {
         doing: AtHome,
         said: String,
     },
+    /// The game of chess the player sits at, and the squares picked for the next move:
+    /// each column and row, 0 to 7.
+    Chess { picks: Vec<u8>, said: String },
     /// The player's phone, and what it last said.
     Phone {
         page: super::phone::Page,
@@ -607,7 +610,7 @@ fn is_by_a_car(parked: &[Geodetic], at: Geodetic) -> bool {
 }
 
 /// A person's given name: the first word of their name.
-fn given(person: &Identity) -> &str {
+pub(super) fn given(person: &Identity) -> &str {
     person.name.split(' ').next().unwrap_or(&person.name)
 }
 
@@ -1917,6 +1920,7 @@ impl PlayServer {
         for player in self.players.values_mut() {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
+                Panel::Chess { .. } => player.at_chess.is_some(),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
                     player.driving.is_none()
@@ -2097,6 +2101,7 @@ impl PlayServer {
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
+            Panel::Chess { picks, .. } => self.choose_at_chess(peer, picks, line, context),
             Panel::House { house, doing, .. } => {
                 self.choose_at_house(peer, (house, doing), line, context);
             }
@@ -2372,6 +2377,7 @@ impl PlayServer {
         match &player.panel {
             Panel::Closed => Vec::new(),
             Panel::Car { car } => self.car_panel_lines(player, *car),
+            Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
             Panel::Shop {

@@ -53,11 +53,14 @@ use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
 use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
+use crate::earth::swash::SwashLayer;
+use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::wisps::Wisps;
+use crate::earth::wrack::WrackLayer;
 use crate::earth::{
     AtlasLayer, BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide,
     LandmarkLayer, LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats,
@@ -81,7 +84,7 @@ use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
-use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
+use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope, white_share};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort, SeaDesc,
@@ -382,6 +385,10 @@ pub struct EarthViewer {
     pigeons: Pigeons,
     perchers: Perchers,
     waders: Waders,
+    /// The sea that runs up the sand.
+    swash: SwashLayer,
+    /// What it leaves on the beach.
+    wrack: WrackLayer,
     squirrels: Squirrels,
     kerb_bins: BinLayer,
     heavens: HeavensLayer,
@@ -419,6 +426,8 @@ pub struct EarthViewer {
     tour_seconds: f64,
     pointer_captured: bool,
     announced_settled: bool,
+    /// How long the tiles have not been to be had, in seconds.
+    cut_off_s: f64,
     /// Whether the log has been told what the wild plants come to.
     flora_told: bool,
     frames: u64,
@@ -431,6 +440,12 @@ pub struct EarthViewer {
 /// How far a car has to have moved since it was first seen to be marked on
 /// the small map, in metres.
 const MOVED_M: f64 = 2.0;
+
+/// When the player is told that tiles cannot be had: from so long after it began, since
+/// one that fails is had a moment later, and until this long after, in seconds.
+const CUT_OFF_TOLD_S: std::ops::Range<f64> = 3.0..12.0;
+/// What they are told.
+const CUT_OFF: &str = "Parts of the map cannot be loaded. Trying again...";
 
 /// The names of those heard speaking now.
 fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
@@ -529,8 +544,8 @@ struct Play {
     /// more seconds the last of them stay up.
     talk: (u64, f64),
     /// What of the session the log has been told: whether the welcome,
-    /// how many members, and whether the ending.
-    session_told: (bool, usize, bool),
+    /// how many members, and what of its end.
+    session_told: (bool, usize, Option<String>),
     /// Who the log was last told can be seen on neighbouring servers:
     /// each name with its server.
     across_told: Vec<(String, String)>,
@@ -564,7 +579,7 @@ impl Play {
             notice: (String::new(), 0),
             notices_seen: 0,
             talk: (0, 0.0),
-            session_told: (false, 0, false),
+            session_told: (false, 0, None),
             across_told: Vec::new(),
             photo: None,
             money_cents: None,
@@ -775,6 +790,8 @@ impl EarthViewer {
             pigeons: Pigeons::default(),
             perchers: Perchers::default(),
             waders: Waders::default(),
+            swash: SwashLayer::default(),
+            wrack: WrackLayer::default(),
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             heavens: HeavensLayer::default(),
@@ -804,6 +821,7 @@ impl EarthViewer {
             tour_seconds: 0.0,
             pointer_captured: false,
             announced_settled: false,
+            cut_off_s: 0.0,
             flora_told: false,
             frames: 0,
             config,
@@ -937,6 +955,33 @@ impl EarthViewer {
         self.camera.set_pose(pose);
     }
 
+    /// Notes whether the tiles can be had at all, for the player and the log.
+    fn watch_the_source(&mut self, context: &mut ClientContext<'_>) {
+        let is_cut_off = self
+            .terrain
+            .as_ref()
+            .is_some_and(|layer| layer.is_cut_off())
+            || self.built.as_ref().is_some_and(|layer| layer.is_cut_off());
+        let was_s = self.cut_off_s;
+        self.cut_off_s = if is_cut_off {
+            was_s + context.real_seconds
+        } else {
+            0.0
+        };
+        let told = CUT_OFF_TOLD_S.start;
+        let words = if was_s < told && self.cut_off_s >= told {
+            CUT_OFF
+        } else if was_s >= told && !is_cut_off {
+            "The map loads again."
+        } else {
+            return;
+        };
+        context
+            .ports
+            .telemetry
+            .log(Severity::Info, "earth_viewer", words);
+    }
+
     /// The names and the data credit to draw over the scene.
     fn interface(
         &self,
@@ -969,11 +1014,10 @@ impl EarthViewer {
             } else {
                 Vec::new()
             };
-            let mut notice = match (&session.refusal, &session.ended) {
-                (Some(refusal), _) => refusal.words.clone(),
-                (None, Some(why)) => format!("The connection to the server ended: {why}."),
-                (None, None) => String::new(),
-            };
+            let mut notice = session.standing();
+            if notice.is_empty() && CUT_OFF_TOLD_S.contains(&self.cut_off_s) {
+                notice.push_str(CUT_OFF);
+            }
             if !session.board.is_empty() {
                 // The servers there are to join, under why there is a choice.
                 if !notice.is_empty() {
@@ -1304,16 +1348,17 @@ impl EarthViewer {
                 news.push(format!("session: {from} said: {}", chat.text));
             }
         }
-        if !play.session_told.2 {
-            let ending = match (&session.refusal, &session.ended) {
-                (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
-                (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
-                (None, None) => None,
-            };
-            if let Some(ending) = ending {
-                play.session_told.2 = true;
-                news.push(ending);
+        let ending = match (&session.refusal, &session.ended) {
+            (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
+            (None, _) if session.is_coming_back() => {
+                Some("session: the connection was lost; trying to join again".to_owned())
             }
+            (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
+            (None, None) => None,
+        };
+        if ending != play.session_told.2 {
+            news.extend(ending.clone());
+            play.session_told.2 = ending;
         }
         for line in &news {
             context
@@ -2042,7 +2087,7 @@ impl EarthViewer {
             .update(context.ports, &day, seconds, &figures);
         if let Some(terrain) = &self.terrain {
             let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
-            let now = (&day, seconds, self.sea_level_m);
+            let now = (&day, seconds, self.sea_level_m, self.swash.waves());
             self.waders
                 .update(context.ports, eye, now, &figures, &ground_m);
         }
@@ -2260,6 +2305,8 @@ impl EarthViewer {
             seconds,
             swell_m,
             ripple_scale: steeper.sqrt() as f32,
+            white: white_share(wind_m_s) as f32,
+            tide_m: (self.sea_level_m - MEAN_TIDE_M) as f32,
             wind: (here.east * east_m_s + here.north * north_m_s).as_vec3(),
         }
     }
@@ -2852,7 +2899,7 @@ impl ClientModule for EarthViewer {
         self.sky.set_shadows(shadows_to_m);
         let view = self.camera.view(context.viewport);
         self.step_season(context);
-        self.inbox.collect(context.ports);
+        self.inbox.collect(context.ports, context.elapsed_seconds);
         self.pace = pace_after(self.pace, context.elapsed_seconds);
         if let Some(terrain) = &mut self.terrain {
             terrain.set_pace(self.pace);
@@ -2905,6 +2952,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("built.tiles_waiting", stats.waiting as f64);
             telemetry.gauge("built.megabytes", stats.bytes as f64 / 1_048_576.0);
         }
+        self.watch_the_source(context);
         if self.is_settled() && !self.announced_settled {
             self.announced_settled = true;
             self.settled_at = Some(self.frames);
@@ -3129,6 +3177,16 @@ impl ClientModule for EarthViewer {
                 .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
+            let drawn_m = terrain.drawn_height_m();
+            let now = (sea.seconds, self.sea_level_m, f64::from(sea.swell_m));
+            self.swash
+                .update(context.ports, context.snapshot, eye, now, &drawn_m);
+            if let Some(waves) = self.swash.at_sea() {
+                let day = self.sky.time().julian_day();
+                let high_m = TideRules::default().highest_before_m(day);
+                let now = (sea.seconds, high_m.max(self.sea_level_m));
+                self.wrack.update(context.ports, eye, now, &waves, &drawn_m);
+            }
             if let (Some(weather), Some(status)) = (self.sky.weather(), context.status) {
                 let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
                 let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
@@ -3158,6 +3216,8 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("beach.groups", self.bathers.count() as f64);
             telemetry.gauge("beach.kites", self.kites.count() as f64);
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
+            telemetry.gauge("sea.wrack", self.wrack.count() as f64);
+            telemetry.gauge("sea.swash", self.swash.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }

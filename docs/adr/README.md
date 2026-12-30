@@ -287,6 +287,9 @@ core crate, and any exception to the engineering standards.
 | [0330](0330-a-metal-detector-finds-what-people-lost.md) | A metal detector tells where things lie in the ground, which follow from a number, and a spade brings them up |
 | [0331](0331-thieves-snatch-bags-and-can-be-caught.md) | Now and then somebody snatches a bag near a player, who can stop the thief and bring it back |
 | [0332](0332-skunks-opossums-and-owls-by-night.md) | Skunks, opossums and owls are about by night, and a skunk sprays whoever comes too near |
+| [0333](0333-chess-tables-outdoors.md) | People play chess at tables outdoors, and a player may sit down with them |
+| [0334](0334-rings-to-swing-along.md) | Rows of rings hang on the beach, and anybody may swing along them by hand |
+| [0335](0335-paving-up-to-the-walls-of-shops.md) | The ground before shops and offices is paved up to their walls |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -326,3 +329,12 @@ core crate, and any exception to the engineering standards.
 | [0511](0511-low-cloud-off-the-sea.md) | Low cloud off the sea is a deck with an edge and a top, which hills stand out of |
 | [0512](0512-lightning-is-seen.md) | Lightning is dealt out by time and place, so that it is seen, heard and strikes the same for all |
 | [0513](0513-high-thin-cloud.md) | High thin cloud takes the colours of the sun after it has set on the ground |
+| [0520](0520-lost-tiles-are-asked-for-again.md) | Tiles that could not be had are asked for again |
+| [0521](0521-a-way-out-for-the-stuck.md) | Whoever is stuck has themselves put on open ground |
+| [0522](0522-a-save-that-does-not-read-is-kept.md) | A saved game that does not read is kept and told of |
+| [0523](0523-coming-back-to-a-server.md) | The client goes back to a server it lost by itself |
+| [0524](0524-a-save-at-hand.md) | A save is kept at hand for a program that is ended without a turn |
+| [0530](0530-waves-run-up-the-sand.md) | Waves run up the sand by a published formula, on the client alone, and leave it wet |
+| [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
+| [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
+| [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |

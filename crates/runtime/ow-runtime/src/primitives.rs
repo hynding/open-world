@@ -7,6 +7,7 @@ use crate::body::{
 };
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{push_car, push_open_hood, push_police_car};
+use crate::chess_mesh::push_chess_table;
 use crate::cleaners_mesh::{push_platform, push_ropes};
 use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
@@ -20,6 +21,7 @@ use crate::night_mesh::{push_bobcat, push_mountain_lion, push_opossum, push_racc
 use crate::plane_mesh::push_plane;
 use crate::play::lamps::shown_by;
 use crate::race_arch_mesh::push_race_arch;
+use crate::ring_mesh::{push_hand_ring, push_ring_frame};
 use crate::sail_mesh::push_dinghy;
 use crate::seats::DECK_UP_SHARE;
 use crate::signal_mesh::push_signal;
@@ -1105,6 +1107,7 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Climbing
         | StandIn::Vaulting
         | StandIn::OnLadder
+        | StandIn::OnRings
         | StandIn::Struggling
         | StandIn::Floating
         | StandIn::Kneeling
@@ -1188,6 +1191,9 @@ pub(crate) fn figure_mesh_of(
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::YardSale => push_yard_sale(&mut mesh, size, floor, color),
         StandIn::Telescope => push_telescope(&mut mesh, floor),
+        StandIn::ChessTable => push_chess_table(&mut mesh, floor),
+        StandIn::RingFrame => push_ring_frame(&mut mesh, floor),
+        StandIn::HandRing => push_hand_ring(&mut mesh, floor),
         StandIn::FoodTruck => push_food_truck(&mut mesh, size, floor, color),
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
         StandIn::FilmSet => push_film_set(&mut mesh, size, floor, color),
@@ -1693,6 +1699,14 @@ mod figure_tests {
             (
                 StandIn::Telescope,
                 crate::telescope_mesh::TELESCOPE_M,
+                0.0,
+                1.0,
+            ),
+            (StandIn::RingFrame, crate::ring_mesh::RING_FRAME_M, 0.0, 1.0),
+            (StandIn::HandRing, crate::ring_mesh::HAND_RING_M, 0.0, 1.0),
+            (
+                StandIn::ChessTable,
+                crate::chess_mesh::CHESS_TABLE_M,
                 0.0,
                 1.0,
             ),

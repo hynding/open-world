@@ -226,6 +226,10 @@ pub struct Handovers {
     pub speech: Vec<OutgoingHandover>,
 }
 
+/// How long a member has been silent when another connection from the same device
+/// takes their place, in seconds. Whoever plays is heard from many times a second, so
+/// this is a connection that has died without the server being told.
+const SILENT_AFTER_S: f64 = 1.0;
 /// How long after a neighbour was last heard from it still counts as being
 /// there, in seconds.
 const NEIGHBOUR_THERE_S: f64 = 1.0;
@@ -281,6 +285,8 @@ pub(crate) struct Lobby {
     spoke: BTreeMap<PeerId, VecDeque<f64>>,
     /// When each token last left, in seconds.
     went: BTreeMap<u64, f64>,
+    /// When anything last came from each member, in seconds.
+    heard: BTreeMap<PeerId, f64>,
     roster_sent: Roster,
     voices: VoiceRelay,
     /// Who has been heard speaking from a neighbouring server, by name, so
@@ -314,6 +320,51 @@ impl Lobby {
         );
         send(net, telemetry, peer, Refusal { reason, words }.encode());
         net.disconnect(peer);
+    }
+
+    /// What arrived, with the end of each dead connection put before the hello of
+    /// whoever comes back from the same device.
+    ///
+    /// A connection that is lost is often noticed at the player's end long before it is
+    /// here, and they would find their own shadow in their place.
+    fn let_go_of_the_dead(
+        &mut self,
+        events: &[NetEvent],
+        members: &Members,
+        net: &mut dyn NetPort,
+        seconds: f64,
+    ) -> Vec<NetEvent> {
+        for event in events {
+            if let NetEvent::Connected(peer) | NetEvent::Message { from: peer, .. } = event {
+                self.heard.insert(*peer, seconds);
+            }
+        }
+        self.heard
+            .retain(|peer, _| members.members.contains_key(peer));
+        let mut sorted = Vec::with_capacity(events.len());
+        for event in events {
+            if let NetEvent::Message { from, bytes, .. } = event
+                && !members.members.contains_key(from)
+                && message_kind(bytes) == Some(MessageKind::Hello)
+                && let Ok(hello) = Hello::decode(bytes)
+                && hello.token != 0
+                && hello.play_version == PLAY_FORMAT_VERSION
+            {
+                let dead = members.members.iter().find(|(peer, member)| {
+                    let heard = self.heard.get(peer).copied().unwrap_or(seconds);
+                    member.token == hello.token && seconds - heard >= SILENT_AFTER_S
+                });
+                if let Some((dead, _)) = dead {
+                    net.disconnect(*dead);
+                    sorted.push(NetEvent::Disconnected(
+                        *dead,
+                        "came back over another connection".to_owned(),
+                    ));
+                }
+            }
+            sorted.push(event.clone());
+        }
+        sorted
     }
 
     fn free_name(members: &Members, wanted: &str) -> String {
@@ -830,7 +881,8 @@ impl Lobby {
             .unwrap_or_default();
         let invited_only = rules.invited_only >= 0.5;
 
-        for event in events {
+        let events = self.let_go_of_the_dead(events, &members, net, seconds);
+        for event in &events {
             match event {
                 NetEvent::Connected(peer) if !remote => {
                     let name = Self::free_name(&members, DEFAULT_NAME);

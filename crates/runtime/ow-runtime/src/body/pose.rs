@@ -475,6 +475,7 @@ impl Pose {
             StandIn::Struggling => Self::struggling(0.0),
             StandIn::Floating => Self::floating(),
             StandIn::OnLadder => Self::on_ladder(0.0),
+            StandIn::OnRings => Self::on_rings(),
             StandIn::Vaulting => Self::vaulting(),
             StandIn::Kneeling => Self::kneeling(),
             StandIn::Hosing => Self::hosing(),
@@ -817,6 +818,31 @@ impl Pose {
             side.in_rad = 0.3;
         }
         self
+    }
+
+    /// Somebody who hangs by the right hand and reaches ahead with the left, the knees drawn
+    /// up a little behind.
+    fn on_rings() -> Self {
+        let mut pose = Self::default();
+        let [left, right] = &mut pose.sides;
+        *left = Side {
+            hip_rad: 0.35,
+            knee_rad: 0.95,
+            foot_rad: -0.5,
+            shoulder_rad: 2.1,
+            out_rad: 0.1,
+            elbow_rad: 0.3,
+            ..Side::default()
+        };
+        *right = Side {
+            hip_rad: 0.1,
+            knee_rad: 0.75,
+            foot_rad: -0.5,
+            shoulder_rad: PI,
+            elbow_rad: 0.0,
+            ..Side::default()
+        };
+        pose
     }
 
     /// The same with a guitar before the chest: the left hand on its neck, and

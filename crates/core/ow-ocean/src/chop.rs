@@ -17,6 +17,14 @@ const STILL_SLOPE_SQUARED: f64 = 0.003;
 /// the sea, as Cox and Munk measured it from the sun's glitter in 1954.
 const SLOPE_SQUARED_PER_M_S: f64 = 0.005_12;
 
+/// The share of the sea white with breaking crests at a wind of 1 m/s, and the power it
+/// grows with, as Monahan and O'Muircheartaigh found from photographs in 1980.
+const WHITE_AT_1_M_S: f64 = 3.84e-6;
+const WHITE_POWER: f64 = 3.41;
+/// The most of the sea that is white, as a share: in a storm streaks of foam are blown over
+/// more of it, which are not crests.
+const WHITE_MOST: f64 = 0.3;
+
 /// One train of small waves on a patch of sea that repeats: a whole number
 /// of waves fits across it each way, so that patches laid side by side
 /// join without a seam.
@@ -40,6 +48,17 @@ pub struct Ripple {
 /// second.
 pub fn mean_square_slope(wind_m_s: f64) -> f64 {
     STILL_SLOPE_SQUARED + SLOPE_SQUARED_PER_M_S * wind_m_s.max(0.0)
+}
+
+/// The share of the open sea that is white with breaking crests under a wind of `wind_m_s`
+/// metres per second: next to nothing in a breeze, 1% at 10 m/s and 10% in a gale.
+pub fn white_share(wind_m_s: f64) -> f64 {
+    let wind_m_s = if wind_m_s.is_finite() {
+        wind_m_s.max(0.0)
+    } else {
+        0.0
+    };
+    (WHITE_AT_1_M_S * wind_m_s.powf(WHITE_POWER)).min(WHITE_MOST)
 }
 
 /// `count` trains of small waves for a patch of sea `east_m` by `north_m`
@@ -100,6 +119,16 @@ mod tests {
         };
         assert!((slope_squared(5.0) - 0.0286).abs() < 1e-9);
         assert!(slope_squared(12.0) > slope_squared(5.0));
+    }
+
+    #[test]
+    fn a_breeze_whitens_nothing_and_a_gale_a_tenth_of_the_sea() {
+        assert_eq!(white_share(0.0), 0.0);
+        assert_eq!(white_share(f64::NAN), 0.0);
+        assert!(white_share(4.0) < 0.001);
+        assert!((white_share(10.0) - 0.01).abs() < 0.002);
+        assert!((white_share(20.0) - 0.105).abs() < 0.01);
+        assert_eq!(white_share(90.0), WHITE_MOST);
     }
 
     #[test]

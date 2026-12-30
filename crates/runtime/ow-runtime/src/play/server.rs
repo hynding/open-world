@@ -33,6 +33,7 @@ mod brigade;
 mod bucket;
 mod cabs;
 mod challenges;
+mod chess;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -67,11 +68,13 @@ mod refresh;
 mod replay;
 mod rescue;
 mod rides;
+mod rings;
 mod script;
 mod shows;
 mod stage;
 mod stands;
 mod struck;
+mod stuck;
 mod surf;
 mod surge;
 mod swell;
@@ -115,6 +118,7 @@ pub use blast::BlastWatch;
 pub use brigade::BrigadeWatch;
 pub use bucket::BucketWatch;
 pub use charging::ChargingWatch;
+pub use chess::{ChessWatch, PlacedChessTable};
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
@@ -150,6 +154,7 @@ pub use quake::{QuakeWatch, Shake};
 pub use refresh::RefreshWatch;
 pub use rescue::{GetIntoTrouble, RescueWatch};
 pub use rides::WheelWatch;
+pub use rings::{PlacedRings, RingsWatch};
 pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
 pub use skunks::SkunkWatch;
@@ -384,6 +389,10 @@ pub struct PlayConfig {
     pub sea_routes: Vec<crate::SeaRoute>,
     /// The coin telescopes of the world.
     pub telescopes: Vec<PlacedTelescope>,
+    /// The chess tables of the world.
+    pub chess_tables: Vec<PlacedChessTable>,
+    /// The rows of rings of the world.
+    pub rings: Vec<PlacedRings>,
     /// The mods laid over it, in the order they were chosen.
     pub mods: Vec<ow_mods::Mod>,
 }
@@ -428,6 +437,8 @@ impl PlayConfig {
             stables: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
+            chess_tables: Vec::new(),
+            rings: Vec::new(),
             mods: Vec::new(),
         }
     }
@@ -466,6 +477,8 @@ struct Player {
     push_presses: u32,
     phone_presses: u32,
     phone: phone::Phone,
+    /// Whether they get on, and what is done if they do not.
+    stuck: stuck::Stuck,
     strike_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
@@ -550,6 +563,10 @@ struct Player {
     sits: Option<bench::Sits>,
     /// The telescope they look through.
     looks: Option<telescopes::Looks>,
+    /// The seat at a chess table they sit on: which table, and 0 for white and 1 for black.
+    at_chess: Option<(usize, usize)>,
+    /// How they hang from a row of rings.
+    on_rings: Option<rings::OnRings>,
     /// The bus they ride, if they ride one.
     bus: Option<traffic::BusSeat>,
     /// The lift they ride, if they ride one.
@@ -1031,6 +1048,8 @@ pub struct PlayServer {
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
     telescopes: telescopes::Telescopes,
+    chess: chess::Tables,
+    rings: rings::Rows,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
     skunks: skunks::Skunks,
@@ -1258,6 +1277,8 @@ impl PlayServer {
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
+        let mut chess_rules = ow_games::ChessRules::default();
+        let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
         let mut lap_rules = ow_games::LapRules::default();
@@ -1346,6 +1367,8 @@ impl PlayServer {
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
+            .and_then(|()| chess_rules.apply(&rules))
+            .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
@@ -1428,6 +1451,8 @@ impl PlayServer {
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
+            chess: chess::Tables::new(chess_rules),
+            rings: rings::Rows::new(rings_rules),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
             skunks: skunks::Skunks::new(skunk_rules),
@@ -1562,6 +1587,8 @@ impl PlayServer {
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
+            self.chess.rules.rule_set(),
+            self.rings.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
             self.pets.rules.rule_set(),
@@ -1674,6 +1701,8 @@ impl PlayServer {
             PlayerActivity::Down
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
+        } else if player.on_rings.is_some() {
+            PlayerActivity::OnRings
         } else if let Some(berth) = player.berth {
             if self.trains.is_carousel(berth) {
                 PlayerActivity::OnCarousel
@@ -1913,6 +1942,7 @@ impl PlayServer {
                 push_presses: 0,
                 phone_presses: 0,
                 phone: phone::Phone::default(),
+                stuck: stuck::Stuck::default(),
                 strike_presses: 0,
                 digs_from_s: 0.0,
                 fighter,
@@ -1955,6 +1985,8 @@ impl PlayServer {
                 bag_pace: 1.0,
                 sits: None,
                 looks: None,
+                at_chess: None,
+                on_rings: None,
                 bus: None,
                 shift: None,
                 hoist: None,
@@ -2544,6 +2576,24 @@ impl PlayServer {
             };
             let center = mass.center_of_mass;
             let rotation = state.transform.rotation;
+            // A body the physics has lost its numbers for is put back where it was.
+            if !(center.is_finite()
+                && state.linear_velocity.is_finite()
+                && state.angular_velocity.is_finite())
+            {
+                let frame = LocalFrame::at(unit.place);
+                let turned = frame.orientation() * DQuat::from_rotation_y(-unit.heading_rad);
+                let back =
+                    Transform::from_translation(frame.origin).with_rotation(turned.as_quat());
+                let _ = physics.set_body_transform(unit.body, back);
+                let _ = physics.set_body_velocity(unit.body, Vec3::ZERO, Vec3::ZERO);
+                context.ports.telemetry.log(
+                    Severity::Warning,
+                    "play",
+                    "a car that was at no place at all was put back where it was",
+                );
+                continue;
+            }
             let frame = LocalFrame::at_ecef(center);
             let down = rotation.rotate(-Vec3::Y);
 
@@ -2666,6 +2716,22 @@ impl PlayServer {
         if self
             .players
             .get(&peer)
+            .is_some_and(|player| player.on_rings.is_some())
+        {
+            self.use_rings(peer, context);
+            return;
+        }
+        if self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.at_chess.is_some())
+        {
+            self.use_chess(peer, context);
+            return;
+        }
+        if self
+            .players
+            .get(&peer)
             .is_some_and(|player| player.looks.is_some())
         {
             self.use_telescope(peer, context);
@@ -2732,6 +2798,12 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_telescope(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_chess(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_rings(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
@@ -2933,6 +3005,18 @@ impl PlayServer {
         {
             return prompt;
         }
+        if let Some(prompt) = self
+            .rings_prompt(player)
+            .filter(|_| player.on_rings.is_some())
+        {
+            return prompt;
+        }
+        if let Some(prompt) = self
+            .chess_prompt(player)
+            .filter(|_| player.at_chess.is_some())
+        {
+            return prompt;
+        }
         // Nobody on a wave gets into the boat it carries them past.
         if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
             return prompt;
@@ -2998,6 +3082,8 @@ impl PlayServer {
                 .or_else(|| self.golf_prompt(player, peer))
                 .or_else(|| self.golf_offer(player))
                 .or_else(|| self.telescope_prompt(player))
+                .or_else(|| self.chess_prompt(player))
+                .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.detector_prompt(peer))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
@@ -3366,9 +3452,14 @@ impl PlayServer {
                 if let (Appearance::Figure { kind, color, .. }, Some(player)) =
                     (&mut look, self.players.get(&peer))
                 {
-                    *kind = if let Some(berth) = player.berth {
+                    *kind = if player.on_rings.is_some() {
+                        StandIn::OnRings
+                    } else if let Some(berth) = player.berth {
                         self.trains.pose(berth)
-                    } else if player.sits.is_some() || player.seat.is_some() {
+                    } else if player.sits.is_some()
+                        || player.seat.is_some()
+                        || player.at_chess.is_some()
+                    {
                         StandIn::Sitting
                     } else if player.character.mode == Mode::Swimming {
                         StandIn::Swimming
@@ -3406,6 +3497,9 @@ impl PlayServer {
                     }
                     None => ragdoll.end(physics, context.world),
                 }
+            }
+            if let Some(on) = player.on_rings {
+                transform = on.hangs;
             }
             if player.composure.is_flat() {
                 // Flat on their back, half a body's depth off the ground.
@@ -3700,11 +3794,13 @@ impl ServerModule for PlayServer {
             MakeTiles::AsTheyCome
         };
         self.ground.set_sea(self.tide_level_m());
+        let step_s = context.clock.step_seconds();
         let finished = context.timed("play.ground", |context| {
             let ports = &mut *context.ports;
             self.ground.update(
                 &places,
                 how,
+                step_s,
                 GroundPorts {
                     geodata: ports.geodata.as_mut(),
                     physics: ports.physics.as_mut(),
@@ -3854,6 +3950,8 @@ impl ServerModule for PlayServer {
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);
             self.step_telescopes(&inputs, dt, context);
+            self.step_chess(&inputs, dt, context);
+            self.step_rings(&inputs, dt, context);
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);
             self.step_warmth(dt, context);
@@ -3868,6 +3966,7 @@ impl ServerModule for PlayServer {
             self.settle_ladders();
             self.step_limp_players(dt, context);
             self.walk(&inputs, dt, context);
+            self.step_stuck(&inputs, dt, context);
         });
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);

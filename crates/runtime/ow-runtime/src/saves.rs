@@ -7,9 +7,16 @@
 //! note beside them says which is the newest. It is written only once the
 //! save it names is safely stored, so losing power half way leaves the note
 //! on the save before.
+//!
+//! A save that does not read, because it is damaged or a newer version of the
+//! game made it, is never written over: it is put aside first, under a name of
+//! its own, and looked at again by whichever version comes next.
 
 use ow_port_storage::{StorageError, StoragePort, StorageRequestId};
-use ow_session::SaveGame;
+use ow_session::{SAVE_FORMAT_VERSION, SaveError, SaveGame};
+use ow_wire::WireError;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The name of the save the player asks for.
 pub const REQUESTED_SAVE: &str = "saved.owsv";
@@ -18,8 +25,14 @@ pub const AUTOSAVES: u32 = 3;
 /// How often a session saves itself unless told otherwise, in seconds of
 /// real time.
 pub const AUTOSAVE_EVERY_S: f64 = 120.0;
+/// How often the save kept at hand is made anew, in seconds of real time.
+const AT_HAND_EVERY_S: f64 = 5.0;
 /// The name of the note that says which save is the newest.
 const NEWEST_NOTE: &str = "newest.txt";
+/// The highest version a save is believed to be of. Above it the number itself is damaged.
+const LAST_BELIEVED_VERSION: u32 = 1_000;
+/// What comes after the name of a save that was put aside.
+const ASIDE: &str = ".aside";
 /// How often a store is asked for an answer before it is given up on. A
 /// store that answers at once, or can be waited for, needs one.
 const ASKS: u32 = 4;
@@ -67,8 +80,85 @@ pub struct FoundSave {
     pub name: String,
     /// The game.
     pub save: SaveGame,
-    /// How many saves were there but did not read.
-    pub unreadable: u32,
+}
+
+/// Why a saved game that is there cannot be carried on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreadable {
+    /// A newer version of the game made it.
+    Newer,
+    /// It is damaged, or could not be read from where it is kept.
+    Damaged,
+}
+
+/// The saved games in a store.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SavedGames {
+    /// The newest that reads.
+    pub newest: Option<FoundSave>,
+    /// Those that are there and do not read: their names, and why not.
+    pub unreadable: Vec<(String, Unreadable)>,
+    /// The one that was saved last is among those that do not read.
+    pub lost_the_last: bool,
+}
+
+impl SavedGames {
+    /// What the player is to be told of saves that do not read, if there is
+    /// anything.
+    pub fn words(&self) -> Option<String> {
+        if self.newest.is_some() {
+            return self.lost_the_last.then(|| {
+                "The newest saved game cannot be read, so this is the one before it.".to_owned()
+            });
+        }
+        let is_newer = |(_, why): &(String, Unreadable)| *why == Unreadable::Newer;
+        let begins = match self.unreadable.as_slice() {
+            [] => return None,
+            all if all.iter().any(is_newer) => {
+                "Your saved games are from a newer version of the game, so this is a new one."
+            }
+            _ => "Your saved games cannot be read, so this is a new one.",
+        };
+        Some(format!("{begins} They are kept beside the new ones."))
+    }
+}
+
+/// The game as it was a moment ago, ready to be stored by whoever ends the program
+/// without the keeper getting another turn.
+///
+/// A browser gives a page that is closed no time to end its session: it may only store
+/// what is there already.
+#[derive(Debug, Clone, Default)]
+pub struct SaveAtHand(Arc<Mutex<AtHand>>);
+
+#[derive(Debug, Default)]
+struct AtHand {
+    blobs: Vec<(String, Vec<u8>)>,
+    was_filled: bool,
+}
+
+impl SaveAtHand {
+    fn with<T>(&self, act: impl FnOnce(&mut AtHand) -> T) -> T {
+        act(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// What is to be stored, each under its name and in this order, or nothing when
+    /// the last save is as new. It is given once.
+    pub fn take(&self) -> Vec<(String, Vec<u8>)> {
+        self.with(|hand| std::mem::take(&mut hand.blobs))
+    }
+
+    /// Whether there has been a game to save at all.
+    pub fn was_filled(&self) -> bool {
+        self.with(|hand| hand.was_filled)
+    }
+
+    fn fill(&self, blobs: Vec<(String, Vec<u8>)>) {
+        self.with(|hand| {
+            hand.blobs = blobs;
+            hand.was_filled = true;
+        });
+    }
 }
 
 /// Saves a session into a store as it is played.
@@ -81,6 +171,11 @@ pub struct SaveKeeper {
     looked: bool,
     writing: Option<Writing>,
     asked: bool,
+    /// The names this keeper has written to, or found free to write to.
+    own: BTreeSet<String>,
+    /// Where a save is kept ready between those that are stored, and how old it is,
+    /// in seconds.
+    at_hand: Option<(SaveAtHand, f64)>,
 }
 
 impl SaveKeeper {
@@ -100,7 +195,17 @@ impl SaveKeeper {
             looked: false,
             writing: None,
             asked: false,
+            own: BTreeSet::new(),
+            at_hand: None,
         }
+    }
+
+    /// Keeps a save ready from now on, a few seconds old at most, for whoever holds
+    /// what this gives.
+    pub fn keep_at_hand(&mut self) -> SaveAtHand {
+        let hand = SaveAtHand::default();
+        self.at_hand = Some((hand.clone(), AT_HAND_EVERY_S));
+        hand
     }
 
     /// Asks for a save at the next step.
@@ -118,6 +223,9 @@ impl SaveKeeper {
     ) -> Option<SaveNews> {
         if elapsed_s.is_finite() {
             self.since_s += elapsed_s.max(0.0);
+            if let Some((_, age_s)) = &mut self.at_hand {
+                *age_s += elapsed_s.max(0.0);
+            }
         }
         let news = self.collect();
         if self.writing.is_some() {
@@ -128,7 +236,10 @@ impl SaveKeeper {
         let why = match (self.asked, due) {
             (true, _) => Why::Asked,
             (false, true) => Why::Due,
-            (false, false) => return news,
+            (false, false) => {
+                self.lay_ready(game);
+                return news;
+            }
         };
         self.asked = false;
         match game() {
@@ -167,7 +278,8 @@ impl SaveKeeper {
         news
     }
 
-    fn write(&mut self, game: &SaveGame, why: Why) {
+    /// The name the next save goes under, free to be written to.
+    fn next_name(&mut self, why: Why) -> String {
         if !self.looked {
             self.looked = true;
             if let Some((_, next)) = read_note(self.store.as_mut()) {
@@ -178,6 +290,43 @@ impl SaveKeeper {
             Why::Asked => REQUESTED_SAVE.to_owned(),
             Why::Due => autosave_name(self.next_slot),
         };
+        if self.own.insert(name.clone()) {
+            put_aside(self.store.as_mut(), &name);
+        }
+        name
+    }
+
+    /// Makes the save at hand anew, when it is wanted and has grown old.
+    fn lay_ready(&mut self, game: impl FnOnce() -> Option<SaveGame>) {
+        let hand = match &mut self.at_hand {
+            Some((hand, age_s)) if *age_s >= AT_HAND_EVERY_S => hand.clone(),
+            _ => return,
+        };
+        let Some(game) = game() else {
+            // Nobody plays yet: the first moment that somebody does is the one to have.
+            return;
+        };
+        if let Some((_, age_s)) = &mut self.at_hand {
+            *age_s = 0.0;
+        }
+        if game.health <= 0.0 {
+            return;
+        }
+        let name = self.next_name(Why::Due);
+        let note = format!("{name} {}", slot_after(self.next_slot));
+        hand.fill(vec![
+            (name, game.encode()),
+            (NEWEST_NOTE.to_owned(), note.into_bytes()),
+        ]);
+    }
+
+    fn write(&mut self, game: &SaveGame, why: Why) {
+        let name = self.next_name(why);
+        if let Some((hand, age_s)) = &mut self.at_hand {
+            // This one is newer.
+            hand.take();
+            *age_s = 0.0;
+        }
         let bytes = game.encode();
         let size_bytes = bytes.len();
         let id = self.store.write(&name, bytes);
@@ -236,6 +385,37 @@ fn read_now(store: &mut dyn StoragePort, path: &str) -> Result<Vec<u8>, StorageE
     Err(StorageError::Io("the store did not answer".to_owned()))
 }
 
+/// Why the bytes of a save do not read, if they do not.
+fn why_unreadable(error: &SaveError) -> Unreadable {
+    match error {
+        SaveError::Wire(WireError::UnsupportedVersion(version))
+            if (SAVE_FORMAT_VERSION + 1..=LAST_BELIEVED_VERSION).contains(version) =>
+        {
+            Unreadable::Newer
+        }
+        _ => Unreadable::Damaged,
+    }
+}
+
+/// Keeps what is stored under `name` under another name too, if it is a save
+/// that does not read here, since `name` is about to be written over. A damaged
+/// one does not take the place of one that was put aside before.
+fn put_aside(store: &mut dyn StoragePort, name: &str) {
+    let Ok(bytes) = read_now(store, name) else {
+        return;
+    };
+    let Err(error) = SaveGame::decode(&bytes) else {
+        return;
+    };
+    let aside = format!("{name}{ASIDE}");
+    if why_unreadable(&error) == Unreadable::Newer || read_now(store, &aside).is_err() {
+        // There is nobody to tell if it does not go in, and the game that is
+        // being played matters more.
+        store.write(&aside, bytes);
+        store.settle();
+    }
+}
+
 /// The name of the newest save and the slot of the next self-made one.
 fn read_note(store: &mut dyn StoragePort) -> Option<(String, u32)> {
     let bytes = read_now(store, NEWEST_NOTE).ok()?;
@@ -247,45 +427,42 @@ fn read_note(store: &mut dyn StoragePort) -> Option<(String, u32)> {
         .then(|| (name.to_owned(), slot))
 }
 
-/// The newest saved game in `store`. When the note is lost, or the save it
-/// names does not read, the latest by the world's clock of those that do is
-/// taken. Nothing stored gives `None`. The store must answer at once or be
-/// one that can be waited for.
-pub fn newest_save(store: &mut dyn StoragePort) -> Option<FoundSave> {
+/// The saved games in `store`, of which the newest is wanted. When the note is
+/// lost, or the save it names does not read, the latest by the world's clock of
+/// those that do is taken. The store must answer at once or be one that can be
+/// waited for.
+pub fn saved_games(store: &mut dyn StoragePort) -> SavedGames {
     let noted = read_note(store).map(|(name, _)| name);
-    let mut unreadable = 0;
-    let mut best: Option<(String, SaveGame)> = None;
-    let names =
-        std::iter::once(REQUESTED_SAVE.to_owned()).chain((1..=AUTOSAVES).map(autosave_name));
-    for name in names {
-        let bytes = match read_now(store, &name) {
-            Ok(bytes) => bytes,
+    let mut games = SavedGames::default();
+    let names: Vec<String> = std::iter::once(REQUESTED_SAVE.to_owned())
+        .chain((1..=AUTOSAVES).map(autosave_name))
+        .collect();
+    let aside: Vec<String> = names.iter().map(|name| format!("{name}{ASIDE}")).collect();
+    for name in names.into_iter().chain(aside) {
+        let read = match read_now(store, &name) {
             Err(StorageError::NotFound(_)) => continue,
-            Err(_) => {
-                unreadable += 1;
+            Err(_) => Err(Unreadable::Damaged),
+            Ok(bytes) => SaveGame::decode(&bytes).map_err(|error| why_unreadable(&error)),
+        };
+        let is_noted = noted.as_ref() == Some(&name);
+        let save = match read {
+            Ok(save) => save,
+            Err(why) => {
+                games.lost_the_last |= is_noted;
+                games.unreadable.push((name, why));
                 continue;
             }
         };
-        let Ok(save) = SaveGame::decode(&bytes) else {
-            unreadable += 1;
-            continue;
-        };
-        let newer = match &best {
-            None => true,
-            Some((best_name, _)) if noted.as_ref() == Some(best_name) => false,
-            Some((_, best)) => {
-                noted.as_ref() == Some(&name) || save.world_seconds > best.world_seconds
-            }
-        };
+        let newer = games.newest.as_ref().is_none_or(|best| {
+            is_noted
+                || noted.as_ref() != Some(&best.name)
+                    && save.world_seconds > best.save.world_seconds
+        });
         if newer {
-            best = Some((name, save));
+            games.newest = Some(FoundSave { name, save });
         }
     }
-    best.map(|(name, save)| FoundSave {
-        name,
-        save,
-        unreadable,
-    })
+    games
 }
 
 #[cfg(test)]
@@ -326,6 +503,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_save_is_at_hand_for_a_page_that_closes() {
+        let store = Shared::default();
+        let mut keeper = SaveKeeper::new(Box::new(store.clone()), 120.0);
+        let hand = keeper.keep_at_hand();
+        for second in 0..123 {
+            keeper.step(1.0, || game(f64::from(second), 1.0));
+        }
+        // The third second after the save that was stored: that one is enough.
+        assert!(hand.take().is_empty() && hand.was_filled());
+        for second in 123..133 {
+            keeper.step(1.0, || game(f64::from(second), 1.0));
+        }
+        // The page closes: what is at hand goes in as it is, and is carried on from.
+        let mut page = store.clone();
+        for (name, bytes) in hand.take() {
+            page.write(&name, bytes);
+        }
+        page.poll();
+        let newest = saved_games(&mut page).newest.unwrap();
+        assert!(newest.save.world_seconds > 126.0, "{newest:?}");
+        assert_eq!(newest.name, "auto-2.owsv");
+        assert!(hand.take().is_empty());
+        // It was only hidden, and goes on: the next save is the newest again.
+        for second in 133..260 {
+            keeper.step(1.0, || game(f64::from(second), 1.0));
+        }
+        let newest = saved_games(&mut page).newest.unwrap();
+        assert!(newest.save.world_seconds > 230.0, "{newest:?}");
+        // Nobody who is down is kept so.
+        hand.take();
+        for _ in 0..20 {
+            keeper.step(1.0, || game(300.0, 0.0));
+        }
+        assert!(hand.take().is_empty());
+    }
+
     fn game(world_seconds: f64, health: f32) -> Option<SaveGame> {
         Some(SaveGame {
             world_seconds,
@@ -355,13 +569,14 @@ mod tests {
         let mut store = Shared::default();
         let mut keeper = SaveKeeper::new(Box::new(store.clone()), 0.0);
         assert_eq!(keeper.step(1000.0, || game(1.0, 1.0)), None);
-        assert_eq!(newest_save(&mut store), None);
+        assert_eq!(saved_games(&mut store), SavedGames::default());
         keeper.ask();
         assert_eq!(keeper.step(0.1, || game(5.0, 0.4)), None);
         let news = keeper.step(0.1, || None).unwrap();
         assert!(!news.failed && news.words.starts_with("Game saved"));
-        let found = newest_save(&mut store).unwrap();
-        assert_eq!((found.name.as_str(), found.unreadable), (REQUESTED_SAVE, 0));
+        let found = saved_games(&mut store).newest.unwrap();
+        assert_eq!(found.name, REQUESTED_SAVE);
+        assert_eq!(saved_games(&mut store).words(), None);
         assert_eq!(Some(found.save), game(5.0, 0.4));
     }
 
@@ -379,7 +594,7 @@ mod tests {
                 keeper.step(5.0, || game(at, 1.0));
                 assert!(keeper.step(0.0, || panic!("just saved")).is_some());
             }
-            let found = newest_save(&mut store).unwrap();
+            let found = saved_games(&mut store).newest.unwrap();
             assert_eq!((found.name.as_str(), found.save.world_seconds), expected);
         }
     }
@@ -391,7 +606,7 @@ mod tests {
         keeper.step(20.0, || game(1.0, 0.0));
         keeper.step(0.1, || game(1.0, 0.0));
         assert_eq!(keeper.finish(game(2.0, 0.0)), None);
-        assert_eq!(newest_save(&mut store), None);
+        assert_eq!(saved_games(&mut store), SavedGames::default());
         // It is still due, and comes once they are up.
         keeper.step(0.1, || game(3.0, 0.5));
         assert!(keeper.step(0.1, || None).is_some());
@@ -402,7 +617,7 @@ mod tests {
         let mut store = Shared::default();
         let mut keeper = SaveKeeper::new(Box::new(store.clone()), 0.0);
         assert!(!keeper.finish(game(7.0, 1.0)).unwrap().failed);
-        let found = newest_save(&mut store).unwrap();
+        let found = saved_games(&mut store).newest.unwrap();
         assert_eq!(found.save.world_seconds, 7.0);
     }
 
@@ -415,10 +630,66 @@ mod tests {
             keeper.step(0.0, || None);
         }
         store.write("auto-3.owsv", b"not a save".to_vec());
-        let found = newest_save(&mut store).unwrap();
-        assert_eq!((found.name.as_str(), found.unreadable), ("auto-2.owsv", 1));
+        let games = saved_games(&mut store);
+        assert!(games.words().unwrap().contains("the one before it"));
+        assert_eq!(games.newest.unwrap().name, "auto-2.owsv");
+        let damaged = ("auto-3.owsv".to_owned(), Unreadable::Damaged);
+        assert_eq!(games.unreadable, [damaged]);
         store.write(NEWEST_NOTE, b"\xff nonsense".to_vec());
-        assert_eq!(newest_save(&mut store).unwrap().name, "auto-2.owsv");
+        assert_eq!(saved_games(&mut store).newest.unwrap().name, "auto-2.owsv");
+    }
+
+    /// A save as a version of the game made it that is to come.
+    fn from_the_future() -> Vec<u8> {
+        let mut bytes = game(9.0, 1.0).unwrap().encode();
+        let at = bytes
+            .windows(4)
+            .position(|four| four == SAVE_FORMAT_VERSION.to_le_bytes())
+            .unwrap();
+        bytes[at..at + 4].copy_from_slice(&(SAVE_FORMAT_VERSION + 1).to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn saves_that_do_not_read_are_told_of_and_never_written_over() {
+        let mut store = Shared::default();
+        let newer = from_the_future();
+        store.write("auto-1.owsv", newer.clone());
+        store.write("auto-2.owsv", b"half a sa".to_vec());
+        let games = saved_games(&mut store);
+        assert_eq!(games.newest, None);
+        assert_eq!(games.unreadable.len(), 2);
+        assert!(games.words().unwrap().contains("a newer version"));
+
+        // A new game goes round all the names twice.
+        let mut keeper = SaveKeeper::new(Box::new(store.clone()), 10.0);
+        for at in 1..=6 {
+            keeper.step(10.0, || game(f64::from(at), 1.0));
+            assert!(!keeper.step(0.0, || None).unwrap().failed);
+        }
+        let mut read = |name: &str| read_now(&mut store, name);
+        assert_eq!(read("auto-1.owsv.aside"), Ok(newer));
+        assert_eq!(read("auto-2.owsv.aside"), Ok(b"half a sa".to_vec()));
+        assert!(read("auto-3.owsv.aside").is_err(), "nothing was there");
+        // The new game is carried on, and nobody is worried any more.
+        let games = saved_games(&mut store);
+        assert_eq!(games.words(), None);
+        assert_eq!(games.newest.unwrap().save.world_seconds, 6.0);
+    }
+
+    #[test]
+    fn a_game_put_aside_is_carried_on_by_a_version_that_reads_it() {
+        let mut store = Shared::default();
+        store.write("auto-1.owsv.aside", game(3.0, 1.0).unwrap().encode());
+        assert_eq!(
+            saved_games(&mut store).newest.unwrap().save.world_seconds,
+            3.0
+        );
+        store.write("auto-1.owsv", b"nothing".to_vec());
+        assert_eq!(
+            saved_games(&mut store).newest.unwrap().name,
+            "auto-1.owsv.aside"
+        );
     }
 
     #[test]

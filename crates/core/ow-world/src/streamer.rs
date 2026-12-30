@@ -147,6 +147,13 @@ impl TileStreamer {
         self.tiles.insert(id, TileState::Failed);
     }
 
+    /// Lets a tile that failed be asked for again, if it is still wanted.
+    pub fn retry(&mut self, id: TileId) {
+        if matches!(self.tiles.get(&id), Some(TileState::Failed)) {
+            self.tiles.remove(&id);
+        }
+    }
+
     /// Whether a tile is loaded and drawable.
     pub fn is_ready(&self, id: TileId) -> bool {
         matches!(self.tiles.get(&id), Some(TileState::Ready { .. }))
@@ -665,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_tile_keeps_its_parent_on_screen_and_is_not_retried() {
+    fn a_failed_tile_keeps_its_parent_on_screen_until_it_is_tried_again() {
         let mut streamer = TileStreamer::new(index(), QualityTier::High.settings(false));
         let view = looking_down(34.0086, -118.4986, 800.0);
         let broken = TileId::containing(9, 34.0086_f64.to_radians(), (-118.4986_f64).to_radians());
@@ -686,6 +693,19 @@ mod tests {
         assert!(update.visible.contains(&broken.parent().unwrap()));
         assert!(covers_exactly_once(&update.visible, 34.0086, -118.4986));
         assert_eq!(streamer.stats().failed, 1);
+
+        streamer.retry(broken.parent().unwrap());
+        assert!(
+            streamer.is_ready(broken.parent().unwrap()),
+            "it had not failed"
+        );
+        streamer.retry(broken);
+        let update = streamer.update(&view, 1.0);
+        assert!(update.requests.iter().any(|(id, _)| *id == broken));
+        streamer.tile_ready(broken, TILE_BYTES, 0.0, 500.0);
+        let update = streamer.update(&view, 1.0);
+        assert!(!update.visible.contains(&broken.parent().unwrap()));
+        assert_eq!(streamer.stats().failed, 0);
     }
 
     #[test]
