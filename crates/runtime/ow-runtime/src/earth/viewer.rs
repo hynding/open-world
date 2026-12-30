@@ -2532,6 +2532,9 @@ impl EarthViewer {
         }
         if let Some(menu) = &self.menu {
             context.show_list(&menu.lines(context.settings));
+            if menu.shows_look() {
+                context.dress();
+            }
             if menu.takes_any_button() {
                 context.take_buttons_as_they_are();
             }

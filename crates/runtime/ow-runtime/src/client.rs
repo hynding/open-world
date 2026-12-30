@@ -283,6 +283,12 @@ impl ClientContext<'_> {
         lines.clone_into(&mut self.aside.list);
     }
 
+    /// Says for this frame that the player is choosing how they look: they go on breathing and
+    /// moving about while the world waits.
+    pub(crate) fn dress(&mut self) {
+        self.aside.dressing = true;
+    }
+
     /// Says for this frame that the player watches a run of theirs again, and who is not to
     /// be drawn meanwhile. The world goes on.
     pub(crate) fn watch_run(&mut self, unseen: Vec<NetId>) {
@@ -1445,7 +1451,12 @@ impl Client {
             .map(|entity| entity.transform.translation);
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
-        self.presenter.look_from(eye, world_seconds);
+        let moves_s = if self.aside.dressing {
+            real_seconds
+        } else {
+            world_seconds
+        };
+        self.presenter.look_from(eye, moves_s);
         // The client's own figures are only drawn: nothing else is told of them.
         let from_server = self.snapshot.entities.len();
         self.snapshot.entities.append(&mut self.aside.figures);

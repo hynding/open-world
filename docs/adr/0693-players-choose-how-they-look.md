@@ -11,6 +11,8 @@ their shirt, by buying one.
 
 - "Your look" in the game menu has all choices but the height, on three pages. Each line goes round
   its kinds, and the change is seen at once by everybody.
+- The camera looks at the player from ahead while the page is open, and they go on moving, though
+  a world of their own waits meanwhile.
 - The choice is kept with the player's other settings on their device, not in the world: it is
   theirs in every world, and no save changes.
 - The client asks for it with `GuiseAsk` when it has come in and when it changes. The server grants
