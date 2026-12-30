@@ -1,5 +1,6 @@
 //! Streaming the built layer: buildings, roads, trees and place names.
 
+use super::footing::shade_material;
 use crate::Cleared;
 use crate::ClientPorts;
 use crate::earth::flames::{Burns, Fire};
@@ -19,11 +20,11 @@ use ow_built::{
     PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
-    add_street_signs, barriers_mesh_as, begin_sites, clear_of, clear_ruins, dock_piles, door_of,
-    door_steps, escalators, fittings, frontages, hedges_mesh, house_doors, is_a_boat, is_a_pile,
-    is_fallen, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
-    shop_awnings, street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh,
-    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
+    add_street_signs, barriers_mesh_as, begin_sites, clear_of, clear_ruins, cornice_shade_mesh,
+    dock_piles, door_of, door_steps, escalators, fittings, frontages, hedges_mesh, house_doors,
+    is_a_boat, is_a_pile, is_fallen, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles,
+    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, street_signs,
+    street_tables, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -31,7 +32,7 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
-    RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
+    Relief, RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -77,6 +78,15 @@ const ROAD_GRAIN: Grain = Grain {
 };
 /// The lit ground under street lamps is on top of the roads.
 const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
+/// So is the shade at the foot of walls, and the light of the lamps falls on it.
+const SHADE_DEPTH_BIAS_FRACTION: f32 = 0.004;
+/// The depth of walls and roofs: windows lie in them, and bricks, boards and tiles stand out.
+const WALL_RELIEF: Relief = Relief {
+    deep_m: ow_built::RELIEF_M,
+    level: ow_built::WALL_STANDS,
+    moves_m: [22.0, 32.0],
+    fades_m: [45.0, 70.0],
+};
 /// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
 /// in 4 and a colour in 8.
 const BYTES_PER_VERTEX: u64 = 24;
@@ -142,6 +152,8 @@ enum Part {
     Trees,
     /// What grows along the fronts of houses, only there while near.
     Hedges,
+    /// The soft shade at the foot of walls, only there while near.
+    Shade,
     /// What the windows of shops show, only there while near.
     Displays,
     /// What stands along the walls of shops inside, only there while at the door.
@@ -207,6 +219,25 @@ struct ShownGoods {
     breached: Breached,
 }
 
+/// The buildings of a tile as they stand.
+pub(crate) struct Walls<'a> {
+    pub(crate) buildings: &'a [Building],
+    pub(crate) places: &'a [Place],
+    breached: &'a Breached,
+}
+
+impl Walls<'_> {
+    /// The wall sections knocked out of the building at a place in the list, one bit each.
+    pub(crate) fn lost(&self, index: u32) -> u64 {
+        self.breached.lost(index)
+    }
+
+    /// The buildings with any wall section knocked out, with those sections.
+    pub(crate) fn walls_lost(&self) -> &[(u32, u64)] {
+        &self.breached.walls
+    }
+}
+
 /// One built tile held by the renderer.
 pub(crate) struct DrawnBuilt {
     parts: Vec<DrawnPart>,
@@ -253,6 +284,8 @@ pub(crate) struct DrawnBuilt {
     /// The least rectangle that holds every point of those roads, when
     /// there are any.
     roads_extent: Option<GeoRect>,
+    /// The least rectangle that holds every corner of its buildings, when there are any.
+    buildings_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
     /// The awnings over its shops.
@@ -306,6 +339,7 @@ pub(crate) struct BuiltContent {
     posts: Option<MaterialHandle>,
     lamps: Option<MaterialHandle>,
     pools: Option<MaterialHandle>,
+    shade: Option<MaterialHandle>,
     boards: Option<MaterialHandle>,
     /// Whether the street lights are on.
     lit: bool,
@@ -863,6 +897,7 @@ impl BuiltContent {
             base_color_texture: Some(color),
             roughness: BUILDING_ROUGHNESS,
             roughness_texture: Some(rough),
+            relief: Some(WALL_RELIEF),
             emissive: WINDOW_CD_M2,
             emissive_texture: Some(light),
             ..MaterialDesc::default()
@@ -897,6 +932,7 @@ impl BuiltContent {
                     base_color_texture: picture(0),
                     roughness: BUILDING_ROUGHNESS,
                     roughness_texture: picture(2),
+                    relief: Some(WALL_RELIEF),
                     ..MaterialDesc::default()
                 },
             ),
@@ -953,6 +989,7 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
+            Part::Shade => (&mut self.shade, shade_material(SHADE_DEPTH_BIAS_FRACTION)),
             Part::Pools => (
                 &mut self.pools,
                 MaterialDesc {
@@ -1127,6 +1164,7 @@ impl BuiltContent {
         drawn.near = look.near;
         self.redraw_part(render, Part::Trees, look.trees, drawn, shown)?;
         self.redraw_part(render, Part::Hedges, look.hedges, drawn, shown)?;
+        self.redraw_part(render, Part::Shade, look.shade, drawn, shown)?;
         self.redraw_part(render, Part::Buildings, look.buildings, drawn, shown)
     }
 
@@ -1153,6 +1191,10 @@ impl BuiltContent {
             &drawn.areas,
         );
         drawn.home_rooms = home_rooms(&tile, &breached);
+        if drawn.near {
+            let shade = cornice_shade_mesh(&tile, &|index| breached.lost(index));
+            self.redraw_part(render, Part::Shade, shade, drawn, shown)?;
+        }
         let mesh = buildings_of(&tile, &breached, drawn.near);
         self.redraw_part(render, Part::Buildings, mesh, drawn, shown)?;
         if breached.has_ruins() || drawn.breached.has_ruins() {
@@ -1173,6 +1215,7 @@ struct MadeLook {
     breached: Breached,
     trees: BuiltMesh,
     hedges: BuiltMesh,
+    shade: BuiltMesh,
     buildings: BuiltMesh,
     street_names: Arc<Vec<StreetSign>>,
 }
@@ -1194,6 +1237,7 @@ impl DrawnBuilt {
                 breached,
                 trees,
                 hedges: BuiltMesh::new(&tile),
+                shade: BuiltMesh::new(&tile),
                 buildings: BuiltMesh::new(&tile),
                 street_names,
             };
@@ -1310,7 +1354,7 @@ fn goods_of(kind: u8) -> Goods {
 }
 
 /// What is only drawn on the buildings of a tile from near by, a step each.
-const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 5] = [
+const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
     |look, tile| {
         let lost = |index| look.breached.lost(index);
         add_entrances(&mut look.buildings, tile, &lost);
@@ -1323,6 +1367,7 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 5] = [
     },
     |look, _| add_street_signs(&mut look.buildings, &look.street_names),
     |look, tile| look.hedges = hedges_mesh(tile),
+    |look, tile| look.shade = cornice_shade_mesh(tile, &|index| look.breached.lost(index)),
     |look, tile| {
         let lost = |index| look.breached.lost(index);
         let from = look.buildings.indices.len();
@@ -1368,14 +1413,22 @@ pub(crate) struct MadeBuilt {
     high_m: f64,
 }
 
-/// The least rectangle that holds every point of some roads.
-fn extent_of(roads: &[Road]) -> Option<GeoRect> {
-    roads
-        .iter()
-        .flat_map(|road| &road.points)
-        .map(|point| {
-            let latitude_rad = point.point.latitude_deg.to_radians();
-            let longitude_rad = point.point.longitude_deg.to_radians();
+/// The points of a road.
+fn points_of(road: &Road) -> impl Iterator<Item = GeoPoint> + '_ {
+    road.points.iter().map(|point| point.point)
+}
+
+/// The corners of a building.
+fn corners_of(building: &Building) -> impl Iterator<Item = GeoPoint> + '_ {
+    building.footprint.iter().copied()
+}
+
+/// The least rectangle that holds some places.
+fn extent_of(places: impl Iterator<Item = GeoPoint>) -> Option<GeoRect> {
+    places
+        .map(|place| {
+            let latitude_rad = place.latitude_deg.to_radians();
+            let longitude_rad = place.longitude_deg.to_radians();
             GeoRect {
                 west_rad: longitude_rad,
                 south_rad: latitude_rad,
@@ -1769,6 +1822,7 @@ fn made_of(making: Making) -> MadeBuilt {
             left_standing: left_standing(&tile.buildings, &breached),
             trees: Arc::new(tile.trees),
             felled,
+            buildings_extent: extent_of(tile.buildings.iter().flat_map(corners_of)),
             buildings: Arc::new(tile.buildings),
             places: Arc::new(tile.places),
             standing: Arc::new(tile.standing),
@@ -1786,7 +1840,7 @@ fn made_of(making: Making) -> MadeBuilt {
             lights_down,
             lamps_out,
             labels: tile.labels,
-            roads_extent: extent_of(&tile.roads),
+            roads_extent: extent_of(tile.roads.iter().flat_map(points_of)),
             roads: Arc::new(tile.roads),
             signs,
             awnings,
@@ -2346,7 +2400,10 @@ impl BuiltLayer {
     ) -> Option<f64> {
         self.tiles
             .held()
-            .filter(|(_, _, shown)| *shown)
+            .filter(|(_, drawn, shown)| {
+                let extent = drawn.buildings_extent;
+                *shown && extent.is_some_and(|it| it.contains(latitude_rad, longitude_rad))
+            })
             .filter_map(|(_, drawn, _)| {
                 flat_top_under(
                     drawn.standing_buildings(),
@@ -2362,6 +2419,12 @@ impl BuiltLayer {
     /// of the buildings being drawn is, in metres, when one is in the way.
     pub fn wall_between(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
         let (start, end) = (from.to_ecef(), to.to_ecef());
+        let between = GeoRect {
+            west_rad: from.longitude_rad.min(to.longitude_rad),
+            south_rad: from.latitude_rad.min(to.latitude_rad),
+            east_rad: from.longitude_rad.max(to.longitude_rad),
+            north_rad: from.latitude_rad.max(to.latitude_rad),
+        };
         self.tiles
             .held()
             .filter(|(_, _, shown)| *shown)
@@ -2370,8 +2433,12 @@ impl BuiltLayer {
                     let share = it.met(start, end)?;
                     (!drawn.is_by_a_ruin(Geodetic::from_ecef(it.middle))).then_some(share)
                 });
-                met.map(|share| share * start.distance(end))
-                    .chain(wall_between(drawn.standing_buildings(), from, to))
+                met.map(|share| share * start.distance(end)).chain(
+                    drawn
+                        .buildings_extent
+                        .filter(|extent| extent.intersects(&between))
+                        .and_then(|_| wall_between(drawn.standing_buildings(), from, to)),
+                )
             })
             .min_by(f64::total_cmp)
     }
@@ -2455,6 +2522,17 @@ impl BuiltLayer {
     /// How many tiles are held next to one, of its own level.
     pub(crate) fn count_beside(&self, tile: TileId) -> usize {
         self.beside(tile).count()
+    }
+
+    /// The buildings of a tile that is held, the places in them, and which wall sections of the
+    /// building at a place in the list are knocked out, one bit each.
+    pub(crate) fn walls_in(&self, tile: TileId) -> Option<Walls<'_>> {
+        let (_, drawn, _) = self.tiles.held().find(|(id, _, _)| *id == tile)?;
+        Some(Walls {
+            buildings: &drawn.buildings,
+            places: &drawn.places,
+            breached: &drawn.breached,
+        })
     }
 
     /// What is laid along the ground of a tile that is held: the drives and paths of its

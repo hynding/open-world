@@ -19,6 +19,7 @@ use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
+use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
@@ -47,6 +48,7 @@ use crate::earth::run_layer::RunLayer;
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
+use crate::earth::skirting::SkirtingLayer;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
@@ -99,7 +101,7 @@ use ow_traffic::Lamp;
 use ow_viewer::MapStyle;
 use ow_weather::Weather;
 use ow_wildlife::Outdoors;
-use ow_world::{DeviceReport, Governor, QualityTier};
+use ow_world::{DeviceReport, Governor, QualityTier, Resolution};
 use std::collections::BTreeMap;
 
 /// Where the engine of a car steams, in shares of its height above its balance point and
@@ -112,6 +114,8 @@ const FOUNTAIN_HEARD_M: f64 = 60.0;
 const TALK_SHOWN_S: f64 = 10.0;
 /// How tall most of what shadows fall on is, in metres.
 const TALL_M: f64 = 40.0;
+/// Something no farther than this over or under the land, in metres, stands on it.
+const ON_LAND_WITHIN_M: f64 = 0.9;
 /// Once detail is this many times coarser than the tier's own, because the
 /// device cannot keep up, the sun's shadows go too.
 const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
@@ -349,6 +353,7 @@ pub struct EarthViewer {
     wet: f64,
     flora: FloraLayer,
     drives: DriveLayer,
+    skirting: SkirtingLayer,
     burials: BurialLayer,
     docks: DockLayer,
     lawn: LawnLayer,
@@ -379,6 +384,7 @@ pub struct EarthViewer {
     /// What everything near stands on.
     stands_on: StandsOn,
     hoses: HoseLayer,
+    footing: FootingLayer,
     headlights: HeadlightLayer,
     flames: FlameLayer,
     small: SmallLife,
@@ -414,6 +420,11 @@ pub struct EarthViewer {
     /// stand.
     turning: Vec<BigWheel>,
     governor: Governor,
+    /// The most dots the tier draws, what share of the screen's that is now, and what the
+    /// renderer was last told.
+    most_px: f64,
+    resolution: Resolution,
+    sharpness: f32,
     /// How far the tier draws the sun's shadows, in metres.
     shadows_to_m: f64,
     /// Seconds until shadows are drawn, or zero while the device keeps up
@@ -758,6 +769,7 @@ impl EarthViewer {
             wet: 0.0,
             flora: FloraLayer::new(),
             drives: DriveLayer::default(),
+            skirting: SkirtingLayer::default(),
             burials: BurialLayer::default(),
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
@@ -784,6 +796,7 @@ impl EarthViewer {
             escalators: EscalatorLayer::default(),
             stands_on: StandsOn::default(),
             hoses: HoseLayer::default(),
+            footing: FootingLayer::default(),
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
             small: SmallLife::default(),
@@ -813,6 +826,9 @@ impl EarthViewer {
                 .map(|wheel| BigWheel::new(wheel.shape.clone()))
                 .collect(),
             governor: Governor::new(60.0),
+            most_px: f64::INFINITY,
+            resolution: Resolution::default(),
+            sharpness: 1.0,
             shadows_to_m: 0.0,
             no_shadows_s: 0.0,
             tier: config.tier.unwrap_or(QualityTier::Medium),
@@ -877,6 +893,7 @@ impl EarthViewer {
     fn are_plants_settled(&self) -> bool {
         self.lawn.is_settled()
             && self.drives.is_settled()
+            && self.skirting.is_settled()
             && self.burials.is_settled()
             && self.docks.is_settled()
             && self.terrain.as_ref().is_some_and(|terrain| {
@@ -1979,6 +1996,10 @@ impl EarthViewer {
                     let render = context.ports.render.as_mut();
                     self.drives.update(render, eye, terrain, built);
                 }
+                if turn == 0 || !self.skirting.is_settled() {
+                    let render = context.ports.render.as_mut();
+                    self.skirting.update(render, eye, terrain, built);
+                }
                 if turn == 0 || !self.lawn.is_settled() {
                     let layers = (terrain, built, &self.drives);
                     self.lawn.update(context.ports, eye, growth, layers);
@@ -2321,6 +2342,39 @@ impl EarthViewer {
             Some(status) => f64::from(status.sea_level_m),
             None => TideRules::default().level_at_julian_day_m(self.sky.time().julian_day()),
         }
+    }
+
+    /// Has the scene drawn with as many of the screen's dots as the device can.
+    fn set_sharpness(&mut self, context: &mut ClientContext<'_>, error_scale: f64) {
+        let screen = [context.viewport.width_px, context.viewport.height_px];
+        let share = self.resolution.share(screen, self.most_px, error_scale);
+        // A picture taken to be kept has all of them.
+        let is_picturing = self.play.as_ref().is_some_and(|play| play.photo.is_some());
+        let sharpness = if is_picturing { 1.0 } else { share as f32 };
+        if sharpness != self.sharpness {
+            self.sharpness = sharpness;
+            context.ports.render.set_sharpness(sharpness);
+        }
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("render.sharpness", f64::from(sharpness));
+    }
+
+    /// Draws the soft shade under what stands near the eye.
+    fn shade_under_things(&mut self, context: &mut ClientContext<'_>, eye: DVec3) {
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        // Most stands on the land. The rest may be on a pier, or in the air.
+        let ground_m = |foot: Geodetic| {
+            let (latitude, longitude) = (foot.latitude_rad, foot.longitude_rad);
+            let land_m = terrain?.ground_height_m(latitude, longitude);
+            let on_land = |height_m: &f64| (foot.height_m - height_m).abs() < ON_LAND_WITHIN_M;
+            land_m
+                .filter(on_land)
+                .or_else(|| built?.flat_top_under(latitude, longitude, foot.height_m))
+        };
+        self.footing
+            .update(context.ports, context.snapshot, eye, &ground_m);
+        let count = self.footing.count() as f64;
+        context.ports.telemetry.gauge("shade.things", count);
     }
 
     /// How far under `sea` the eye is, in metres, when it is.
@@ -2690,6 +2744,7 @@ impl ClientModule for EarthViewer {
         self.governor = Governor::new(settings.target_frames_per_second);
         self.tile_memory_bytes = settings.tile_memory_bytes;
         self.shadows_to_m = settings.shadows_to_m;
+        self.most_px = settings.most_px;
         self.terrain = Some(TerrainLayer::new(
             &self.config.layer,
             &self.config.state,
@@ -2880,7 +2935,8 @@ impl ClientModule for EarthViewer {
         } else {
             1.0
         };
-        // Detail far off goes first, then the shadows, which come back when
+        self.set_sharpness(context, error_scale);
+        // Detail far off goes first, then some of the dots, then the shadows, which come back when
         // there is time to spare again.
         if error_scale > NO_SHADOWS_FROM_SCALE {
             self.no_shadows_s = SHADOWS_BACK_AFTER_S;
@@ -3128,6 +3184,7 @@ impl ClientModule for EarthViewer {
         // Nothing of the sky is seen from under the water.
         self.grow_plants(context);
         self.show_small_life(context, self.camera.eye(), by_light_rad);
+        self.shade_under_things(context, self.camera.eye());
         let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         // The deck off the sea is drawn where it is, and the other clouds over it.

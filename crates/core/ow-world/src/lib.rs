@@ -11,6 +11,7 @@ mod governor;
 mod index;
 mod quality;
 mod region;
+mod resolution;
 mod streamer;
 mod view;
 
@@ -18,5 +19,6 @@ pub use governor::Governor;
 pub use index::{TilesetIndex, TilesetIndexError};
 pub use quality::{DeviceReport, QualitySettings, QualityTier};
 pub use region::TileRegion;
+pub use resolution::Resolution;
 pub use streamer::{StreamUpdate, StreamerStats, TileStreamer};
 pub use view::View;

@@ -84,7 +84,7 @@ fn from_origin_m(a: Plan, b: Plan) -> f64 {
 }
 
 /// An outline that runs counter-clockwise, `out_m` metres further out.
-fn widened(corners: &[Plan], out_m: f64) -> Vec<Plan> {
+pub(crate) fn widened(corners: &[Plan], out_m: f64) -> Vec<Plan> {
     let count = corners.len();
     let corner = |index: usize| corners.get(index % count).copied().unwrap_or_default();
     let looks = |index: usize| outward(corner(index), corner(index + 1)).map(|(way, _)| way);
@@ -136,6 +136,15 @@ fn add_strip(
     }
 }
 
+/// How far the cornice of a front stands out and how high it is, in metres.
+pub(crate) fn cornice_m(front: Front) -> Profile {
+    match front {
+        Front::Brick => BRICK_CORNICE_M,
+        Front::Glass => GLASS_CORNICE_M,
+        Front::Stucco | Front::Boards | Front::Own => STUCCO_CORNICE_M,
+    }
+}
+
 /// Adds the cornices and bands of the buildings of a tile. One with holes
 /// knocked in it keeps its cornice and loses its band.
 pub(crate) fn add_trims(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
@@ -180,13 +189,13 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
     let draw = f64::from(variation(first));
     let front = Front::of(building.purpose, height_m, area_m2, draw);
     let tone = tone_of(first);
-    let ((out_m, tall_m), color) = match front {
-        Front::Brick => (BRICK_CORNICE_M, linear(STONE, tone)),
-        Front::Glass => (GLASS_CORNICE_M, linear(METAL, tone)),
-        Front::Stucco | Front::Boards | Front::Own => (
-            STUCCO_CORNICE_M,
-            linear(building.wall_color, tone * STUCCO_LIFT),
-        ),
+    let (out_m, tall_m) = cornice_m(front);
+    let color = match front {
+        Front::Brick => linear(STONE, tone),
+        Front::Glass => linear(METAL, tone),
+        Front::Stucco | Front::Boards | Front::Own => {
+            linear(building.wall_color, tone * STUCCO_LIFT)
+        }
     };
     let lip_m = height_m + LIP_M.0 + LIP_DRAW_M * (draw * 509.0).fract();
     let (outer, inner) = (widened(&corners, out_m), widened(&corners, -LIP_M.1));
