@@ -343,6 +343,7 @@ impl MakerLayer {
                         PLACE_COLOR
                     },
                 },
+                guise: None,
             }
         });
         let snapshot = Snapshot {

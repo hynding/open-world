@@ -952,6 +952,7 @@ mod tests {
             id: NetId(id),
             transform: Transform::from_translation(DVec3::new(x, 0.0, 0.0)),
             appearance,
+            guise: None,
         }
     }
 

@@ -15,6 +15,7 @@ mod craft;
 mod errand;
 mod fit;
 mod group;
+mod guise;
 mod handover;
 mod home;
 mod lobby;
@@ -44,6 +45,10 @@ pub use fit::CarFit;
 pub use group::{
     GROUP_ASK_MAGIC, GROUP_MAGIC, GroupAsk, GroupMark, GroupMember, GroupNews, GroupPlace,
     INVITATION_LETTERS, MAX_GROUP, clean_invitation, invitation_of,
+};
+pub use guise::{
+    Age, Bag, Beard, Bottom, Feature, Frame, GUISE_ASK_MAGIC, Glasses, Guise, GuiseAsk, Hair, Hat,
+    Print, Top,
 };
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,

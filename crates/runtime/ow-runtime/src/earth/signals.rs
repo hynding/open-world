@@ -124,6 +124,7 @@ mod tests {
                         ground_drop: 2.8,
                         dents: ow_session::Dents::NONE,
                     },
+                    guise: None,
                 }],
             };
             layer.update(&mut ports, &snapshot, DVec3::ZERO);

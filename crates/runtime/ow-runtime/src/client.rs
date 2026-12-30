@@ -1688,6 +1688,7 @@ mod tests {
                         id: NetId(1),
                         transform: Transform::from_translation(frame.origin),
                         appearance: figure(StandIn::Person, Vec3::new(0.5, 1.8, 0.3), 0.0),
+                        guise: None,
                     },
                     ReplicatedEntity {
                         id: NetId(2),
@@ -1696,6 +1697,7 @@ mod tests {
                         )
                         .with_rotation(turn),
                         appearance: figure(StandIn::Car, Vec3::new(1.8, 1.4, 4.4), 0.6),
+                        guise: None,
                     },
                 ],
             };

@@ -19,7 +19,9 @@ use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
-use ow_session::{Across, Appearance, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn};
+use ow_session::{
+    Across, Appearance, Guise, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn,
+};
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
 use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Leap, Paddleboard, Sub, Windsurfer};
 
@@ -176,6 +178,7 @@ impl PlayServer {
                             id,
                             transform: *transform,
                             appearance: appearance.clone(),
+                            guise: shown_as(context.world, entity, id),
                         });
                     }
                 }
@@ -204,6 +207,7 @@ impl PlayServer {
                         id: replicated.id,
                         transform: *transform,
                         appearance: appearance.clone(),
+                        guise: shown_as(context.world, entity, replicated.id),
                     });
                 }
             }
@@ -402,6 +406,9 @@ impl PlayServer {
                 }
                 let _ = context.world.insert(held.entity, entity.transform);
                 let _ = context.world.insert(held.entity, entity.appearance);
+                if let Some(guise) = entity.guise {
+                    let _ = context.world.insert(held.entity, guise);
+                }
                 if let Some(body) = held.body {
                     let _ = context
                         .ports
@@ -458,6 +465,9 @@ impl PlayServer {
                         });
                 let (held, id) =
                     spawn_replicated(context.world, entity.transform, entity.appearance);
+                if let Some(guise) = entity.guise {
+                    let _ = context.world.insert(held, guise);
+                }
                 self.across.insert(
                     key.clone(),
                     HeldAcross {
@@ -941,6 +951,17 @@ impl PlayServer {
 }
 
 /// What a flying craft is as its pilot is passed on.
+/// How somebody looks here, for a neighbour who knows them by another number. A guise says
+/// nothing of what is no person, and is not drawn there.
+fn shown_as(world: &ow_entity::World, entity: Entity, id: NetId) -> Option<Guise> {
+    let is_figure = matches!(
+        world.get::<Appearance>(entity),
+        Some(Appearance::Figure { dents, .. }) if *dents == ow_session::Dents::NONE
+    );
+    let own = world.get::<Guise>(entity).copied();
+    is_figure.then(|| own.unwrap_or_else(|| Guise::invented(id.0)))
+}
+
 fn handed_flyer(
     kind: RideKind,
     flyer: &Flyer,

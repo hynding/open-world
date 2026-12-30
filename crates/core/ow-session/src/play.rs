@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning and the low cloud off the sea.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 6] = [1, 8, 9, 11, 12, 13];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 81;
+pub const PLAY_FORMAT_VERSION: u32 = 83;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -100,6 +100,8 @@ pub enum MessageKind {
     Modded,
     /// A [`crate::ModAsk`].
     ModAsk,
+    /// A [`crate::GuiseAsk`].
+    GuiseAsk,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -129,6 +131,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::CHALLENGE_NEWS_MAGIC => Some(MessageKind::ChallengeNews),
         magic if magic == crate::MODDED_MAGIC => Some(MessageKind::Modded),
         magic if magic == crate::MOD_ASK_MAGIC => Some(MessageKind::ModAsk),
+        magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         _ => None,
     }
 }
