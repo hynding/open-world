@@ -393,6 +393,12 @@ impl PlayServer {
                     "{name}: in your hand. R puts up a floor where you look, or takes it down. \
                      Q makes it a wall or a ramp."
                 )
+            } else if item.effect == Effect::Line {
+                format!("{name}: in your hand. R hooks one end of a line where you look.")
+            } else if item.effect == Effect::Look {
+                format!("{name}: in your hand. R looks through them.")
+            } else if item.effect == Effect::Fell {
+                format!("{name}: in your hand. R swings it, and by a tree it fells it.")
             } else if matches!(item.effect, Effect::Light { .. }) {
                 format!("{name}: in your hand and lit.")
             } else {

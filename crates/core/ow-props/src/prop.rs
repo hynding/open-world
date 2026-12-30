@@ -197,6 +197,12 @@ props! {
     PaperFlag "paper-flag" (0.148, 0.26, 0.008) sand::flag;
     /// A toy bucket with a spade in it.
     BeachBucket "beach-bucket" (0.2, 0.26, 0.2) sand::bucket;
+    /// An axe with a wedge of steel on a shaft of wood.
+    Axe "axe" (0.17, 0.03, 0.78) tools::axe;
+    /// Binoculars, with the eyepieces towards the hand.
+    Binoculars "binoculars" (0.17, 0.07, 0.16) tools::binoculars;
+    /// A launcher with a barbed hook in its mouth and a drum of line under it.
+    LineLauncher "line-launcher" (0.12, 0.17, 0.6) tools::line_launcher;
 }
 
 impl Prop {

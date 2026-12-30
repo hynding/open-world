@@ -526,3 +526,39 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
         }
     }
 }
+
+#[test]
+fn lines_axes_and_the_dogs_ball_are_told() {
+    for (text, said) in [
+        (
+            "Line launcher. R hooks one end of a line where you look",
+            "Lanzacabos. R engancha un extremo de un cabo donde miras",
+        ),
+        (
+            "Line launcher: 2 out. Q takes them in. C with R lets them go",
+            "Lanzacabos: 2 tendidos. Q los recoge. C con R los suelta",
+        ),
+        (
+            "Nothing to hook there within 80 m.",
+            "Nada que enganchar ahí a menos de 80 m.",
+        ),
+        (
+            "That is too far from the other end. A line is 80 m.",
+            "Está demasiado lejos del otro extremo. Un cabo mide 80 m.",
+        ),
+        (
+            "The tree is down, and there are 2 pieces of lumber in it.",
+            "El árbol ha caído y deja 2 piezas de madera.",
+        ),
+        (
+            "Biscuit brings your ball back. Throw it again!",
+            "Biscuit te trae la pelota. ¡Lánzala otra vez!",
+        ),
+        (
+            "Axe: in your hand. R swings it, and by a tree it fells it.",
+            "Hacha: en la mano. R da un golpe, y junto a un árbol lo tala.",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}

@@ -35,7 +35,7 @@ mod species;
 mod squirrel;
 
 pub use bay::{Afloat, BayKind, opens_m};
-pub use dog::{Dog, DogMood, DogRules, DogSees};
+pub use dog::{Dog, DogMood, DogRules, DogSees, Fetch};
 pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
 pub use group::{Animal, Group};
 pub use grunion::{GrunionNight, GrunionRules};
