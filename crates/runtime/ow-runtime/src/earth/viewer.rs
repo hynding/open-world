@@ -154,6 +154,9 @@ const MAP_LABEL_REACH: f64 = 4.0;
 /// How many frames after the first view has loaded the camera still
 /// returns to its starting height.
 const FRAMES_HELD_AFTER_LOADING: u64 = 3;
+/// How many layers lie on the ground and grow a patch at a time: docks, graves, drives, the foot
+/// of walls and lawns.
+const GROUND_LAYERS: u64 = 5;
 /// The terrain may use the whole tile budget and the built layer half as
 /// much again.
 const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
@@ -2023,24 +2026,28 @@ impl EarthViewer {
             }
         }
         if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
+            // Once all has grown they take turns to look whether there is anything new: that is
+            // most of what they do.
+            let turns = self.flora_told.then_some(self.frames % GROUND_LAYERS);
+            let looks = |turn, layer| turn == 0 && turns.is_none_or(|whose| whose == layer);
             for turn in 0..self.pace {
-                if turn == 0 || !self.docks.is_settled() {
+                if looks(turn, 0) || !self.docks.is_settled() {
                     let render = context.ports.render.as_mut();
                     self.docks.update(render, eye, self.sea_level_m, built);
                 }
-                if turn == 0 || !self.burials.is_settled() {
+                if looks(turn, 1) || !self.burials.is_settled() {
                     let render = context.ports.render.as_mut();
                     self.burials.update(render, eye, terrain, built);
                 }
-                if turn == 0 || !self.drives.is_settled() {
+                if looks(turn, 2) || !self.drives.is_settled() {
                     let render = context.ports.render.as_mut();
                     self.drives.update(render, eye, terrain, built);
                 }
-                if turn == 0 || !self.skirting.is_settled() {
+                if looks(turn, 3) || !self.skirting.is_settled() {
                     let render = context.ports.render.as_mut();
                     self.skirting.update(render, eye, terrain, built);
                 }
-                if turn == 0 || !self.lawn.is_settled() {
+                if looks(turn, 4) || !self.lawn.is_settled() {
                     let layers = (terrain, built, &self.drives);
                     self.lawn.update(context.ports, eye, growth, layers);
                 }
@@ -3133,7 +3140,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("built.megabytes", stats.bytes as f64 / 1_048_576.0);
         }
         self.watch_the_source(context);
-        if self.is_settled() && !self.announced_settled {
+        if !self.announced_settled && self.is_settled() {
             self.announced_settled = true;
             self.settled_at = Some(self.frames);
             let terrain = self.terrain_stats();
@@ -3648,11 +3655,13 @@ impl ClientModule for EarthViewer {
             sun_rad: by_light_rad as f32,
             seconds: self.viewed_seconds,
         };
-        let poles = self.built.as_ref().map_or(Vec::new(), |built| {
-            built.flagpoles_near(Geodetic::from_ecef(eye), FLAGS_WITHIN_M)
-        });
+        let poles = || {
+            self.built.as_ref().map_or(Vec::new(), |built| {
+                built.flagpoles_near(Geodetic::from_ecef(eye), FLAGS_WITHIN_M)
+            })
+        };
         self.flags
-            .update(context.ports, eye, self.landmarks.placed(), &poles, &air);
+            .update(context.ports, eye, self.landmarks.placed(), poles, &air);
         let flying = self.flags.count() as f64;
         context.ports.telemetry.gauge("flags", flying);
         let is_hidden = self.menu.is_some() || self.has_layer_keys();

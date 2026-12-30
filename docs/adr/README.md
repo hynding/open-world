@@ -380,3 +380,5 @@ core crate, and any exception to the engineering standards.
 | [0651](0651-fish-in-the-bay.md) | Fish and jellies follow from the clock, on the client alone |
 | [0652](0652-more-kinds-of-animals.md) | Parakeets, vultures, quail, cats, hummingbirds and bats |
 | [0653](0653-animals-that-hunt.md) | Pelicans plunge, coyotes run after rabbits, and what they are after gets away |
+| [0660](0660-what-seldom-changes-is-worked-out-once.md) | What seldom changes is worked out once, or in turns |
+| [0661](0661-paving-asks-only-the-streets-before-the-building.md) | Paving asks only the streets before the building |

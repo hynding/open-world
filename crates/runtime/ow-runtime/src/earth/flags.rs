@@ -101,9 +101,16 @@ pub(crate) struct Air {
     pub seconds: f64,
 }
 
+/// How long a flag waves on as it was last made, in seconds, where the nearest is close by and
+/// where none is, and how far the eye may go before they are made anew, in metres.
+const MADE_EVERY_S: (f64, f64) = (0.03, 0.08);
+const MADE_AFTER_M: f64 = 4.0;
+
 /// The flags near the eye.
 #[derive(Debug, Default)]
 pub(crate) struct FlagLayer {
+    /// When and for which eye they were last made, and how long that is good for, in seconds.
+    made: Option<(f64, DVec3, f64)>,
     cloth: Option<MaterialHandle>,
     drawn: Option<(MeshHandle, InstanceHandle)>,
     flying: usize,
@@ -272,9 +279,14 @@ impl FlagLayer {
         ports: &mut ClientPorts,
         eye: DVec3,
         landmarks: impl Iterator<Item = &'a PlacedLandmark>,
-        poles: &[Geodetic],
+        poles: impl FnOnce() -> Vec<Geodetic>,
         air: &Air,
     ) {
+        if self.made.is_some_and(|(at_s, by, good_s)| {
+            (0.0..good_s).contains(&(air.seconds - at_s)) && by.distance(eye) < MADE_AFTER_M
+        }) {
+            return;
+        }
         let render = ports.render.as_mut();
         let frame = LocalFrame::at(Geodetic::from_ecef(eye));
         let wind = Vec3::new(air.wind_m_s.0 as f32, 0.0, -air.wind_m_s.1 as f32);
@@ -282,8 +294,9 @@ impl FlagLayer {
         let seconds = air.seconds.rem_euclid(3600.0) as f32;
         let mut mesh = MeshData::default();
         let mut flying = 0;
+        let mut nearest_m = f64::INFINITY;
         let around = (wind, seconds, air.waves_m);
-        for pole in poles {
+        for pole in &poles() {
             let top = frame.to_local(pole.to_ecef()).as_vec3();
             let out = wind.normalize_or(Vec3::X) * FROM_POLE_M;
             let pair = [(FlagKind::Country, COUNTRY_M), (FlagKind::State, STATE_M)];
@@ -295,6 +308,7 @@ impl FlagLayer {
                     kind,
                 };
                 let away_m = f64::from(top.length());
+                nearest_m = nearest_m.min(away_m);
                 push_flag(&mut mesh, top + flag.at, &flag, around, away_m);
                 flying += 1;
             }
@@ -310,6 +324,7 @@ impl FlagLayer {
                 let top = landmark.place(flag.at, Quat::IDENTITY).translation;
                 let away_m = top.distance(eye);
                 let top = frame.to_local(top).as_vec3();
+                nearest_m = nearest_m.min(away_m);
                 push_flag(&mut mesh, top, flag, around, away_m);
                 flying += 1;
             }
@@ -319,6 +334,13 @@ impl FlagLayer {
             let _ = render.destroy_mesh(mesh);
         }
         self.flying = flying;
+        let (close_s, far_s) = MADE_EVERY_S;
+        let good_s = if nearest_m < FINE_WITHIN_M {
+            close_s
+        } else {
+            far_s
+        };
+        self.made = Some((air.seconds, eye, good_s));
         if flying > 0 {
             self.drawn = self.show(render, mesh, &frame);
         }
@@ -423,13 +445,18 @@ mod tests {
             sun_rad: 1.0,
             seconds: 5.0,
         };
-        layer.update(
-            &mut ports,
-            pole.to_ecef(),
-            std::iter::empty(),
-            &[pole],
-            &air,
-        );
-        assert_eq!(layer.count(), 2);
+        let mut looks = |seconds: f64| {
+            let (eye, now) = (pole.to_ecef(), Air { seconds, ..air });
+            let mut has_looked = false;
+            let poles = || {
+                has_looked = true;
+                vec![pole]
+            };
+            layer.update(&mut ports, eye, std::iter::empty(), poles, &now);
+            assert_eq!(layer.count(), 2);
+            has_looked
+        };
+        // They wave on for a moment as they were made, and are made anew when time goes back.
+        assert!(looks(5.0) && !looks(5.01) && looks(5.05) && looks(2.0));
     }
 }
