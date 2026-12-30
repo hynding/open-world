@@ -3,7 +3,7 @@
 use crate::ClientPorts;
 use crate::earth::deep::under_water;
 use crate::earth::shade::CloudShade;
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3, smoothstep};
 use ow_port_render::{EnvironmentDesc, LightDesc, LightHandle, LightKind};
 use ow_port_telemetry::Severity;
 use ow_sky::{SkyLight, WorldTime, sky_light};
@@ -15,6 +15,10 @@ const AIM_DISTANCE_M: f64 = 1_000.0;
 
 /// The share of direct sunlight a full cover of cloud stops.
 pub(super) const CLOUD_STOPS_SUN: f64 = 0.95;
+/// The share of direct sunlight stopped by a deck of cloud without a gap, and the cover from
+/// which a sky begins to be one: under it nothing throws a shadow.
+const DECK_STOPS_SUN: f64 = 0.997;
+const DECK_FROM: f64 = 0.85;
 /// The share of the sky's own light a full cover of cloud stops.
 const CLOUD_STOPS_SKY: f64 = 0.55;
 /// How bright a cloud deck looks next to the clear sky it hides.
@@ -51,6 +55,18 @@ const MOON_SHADOWS_FROM_LUX: f32 = 0.4;
 /// the ellipsoid. The region's hills reach some 700.
 const SHADOWS_BELOW_M: f64 = 1_500.0;
 
+/// What a cover of cloud, 0 to 1, stops of the direct sunlight over what its clouds stop one
+/// by one, as a share of all of it: something only where it closes to a deck.
+pub(super) fn deck_stops(cover: f64) -> f64 {
+    (DECK_STOPS_SUN - CLOUD_STOPS_SUN) * smoothstep(DECK_FROM, 1.0, cover)
+}
+
+/// The share of direct sunlight that comes through a cover of cloud, 0 to 1.
+fn sun_through(cover: f64) -> f64 {
+    let cover = cover.clamp(0.0, 1.0);
+    1.0 - CLOUD_STOPS_SUN * cover - deck_stops(cover)
+}
+
 /// The light under a weather: cloud takes most of the direct sun and some
 /// of the sky's light, greys the sky and the haze, and fog or rain brings
 /// the haze close. The exposure follows the light part of the way down,
@@ -70,12 +86,16 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
     };
     let thrown_back_lux = light.thrown_back_lux();
     let from_sky_lux = light.ambient_lux - thrown_back_lux;
+    // What a deck takes out of the beam still comes down, from everywhere alike.
+    let spread_lux =
+        f64::from(light.sun_lux) * deck_stops(cloud) * light.sun_elevation_rad.sin().max(0.0);
     let weather_half_m = (weather.visibility_m.max(20.0) * HALF_OF_VISIBILITY) as f32;
     SkyLight {
-        sun_lux: light.sun_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
-        moon_lux: light.moon_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
+        sun_lux: light.sun_lux * sun_through(cloud) as f32,
+        moon_lux: light.moon_lux * sun_through(cloud) as f32,
         ambient_lux: from_sky_lux * ((1.0 - CLOUD_STOPS_SKY * cloud) * through) as f32
-            + thrown_back_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
+            + thrown_back_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32
+            + spread_lux as f32,
         sky_color: grey(light.sky_color),
         haze_color: grey(light.haze_color),
         haze_half_distance_m: Some(
@@ -273,9 +293,8 @@ impl SkyLayer {
             && let LightKind::Directional { illuminance_lux } = &mut desc.kind
         {
             // The weather took the clouds' share of the light everywhere alike.
-            let taken = CLOUD_STOPS_SUN * self.cloud_over(eye).clamp(0.0, 1.0);
-            let left_by_low = 1.0 - CLOUD_STOPS_SUN * self.low_over;
-            let bare = f64::from(lux) / (1.0 - taken) * left_by_low;
+            let left_by_low = sun_through(self.low_over);
+            let bare = f64::from(lux) / sun_through(self.cloud_over(eye)) * left_by_low;
             *illuminance_lux = match shade.picture {
                 None => (bare * shade.at_eye) as f32,
                 Some((mask, at)) => {
@@ -347,6 +366,31 @@ mod tests {
         assert_eq!(sky.shadows_to_m(high, &noon), 0.0);
         let night = sky_light(time.plus_seconds(43_200.0), near);
         assert_eq!(sky.shadows_to_m(near, &night), 0.0);
+    }
+
+    #[test]
+    fn nothing_throws_a_shadow_under_a_closed_deck_and_broken_cloud_lets_the_sun_through() {
+        let eye = Geodetic::from_degrees(34.0, -118.5, 5.0).to_ecef();
+        let mut sky = SkyLayer::new(WorldTime::from_utc(2024, 6, 10, 20, 0, 0.0), 0.0);
+        sky.set_shadows(200.0);
+        let clear = sky_light(sky.time(), eye);
+        let under = |cloud_cover| {
+            under_weather(
+                clear,
+                &Weather {
+                    cloud_cover,
+                    ..Weather::fair()
+                },
+            )
+        };
+        assert_eq!(sky.shadows_to_m(eye, &under(1.0)), 0.0);
+        assert_eq!(sky.shadows_to_m(eye, &under(0.8)), 200.0);
+        // It gets no brighter as the clouds close.
+        for step in 0..20 {
+            let (less, more) = (f64::from(step) / 20.0, f64::from(step + 1) / 20.0);
+            let whole = |light: SkyLight| light.sun_lux + light.ambient_lux;
+            assert!(whole(under(more)) < whole(under(less)), "{less}");
+        }
     }
 
     #[test]
