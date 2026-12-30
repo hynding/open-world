@@ -148,7 +148,7 @@ pub fn paved_ways(tile: &BuiltTile) -> Vec<PavedWay> {
 /// pavements of the streets they look on. `beside` are the roads of the tiles next to it: a
 /// building at the edge of a tile often looks on one of those.
 pub fn frontages<'r>(
-    tile: &BuiltTile,
+    tile: &'r BuiltTile,
     beside: impl IntoIterator<Item = &'r Road> + Clone,
 ) -> Vec<PavedWay> {
     let mut paved = Vec::new();
