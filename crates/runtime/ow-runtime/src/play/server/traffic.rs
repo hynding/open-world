@@ -2973,8 +2973,8 @@ impl PlayServer {
             speed_m_s: unit.craft.velocity().length(),
             heading_rad: None,
         }));
-        // Drivers stop for the dog and go round it, as for anyone.
-        in_the_way.extend(self.pets.at_large().into_iter().map(|place| InTheWay {
+        // Drivers stop for a pet and go round it, as for anyone.
+        in_the_way.extend(self.pets.at_large().map(|place| InTheWay {
             half_m: None,
             place,
             track: Track::None,

@@ -427,3 +427,6 @@ core crate, and any exception to the engineering standards.
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
 | [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |
+| [0890](0890-pets-of-several-kinds.md) | Pets of several kinds, and several at once |
+| [0891](0891-saves-hold-all-pets.md) | Saves hold all pets |
+| [0892](0892-animals-that-sit.md) | Animals that sit |

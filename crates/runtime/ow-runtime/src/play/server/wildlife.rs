@@ -324,6 +324,49 @@ impl Wildlife {
             .fold(f64::MAX, f64::min)
     }
 
+    /// Which cat of the town is nearest to a place, within so many metres of it.
+    fn nearest_cat(&self, place: Geodetic, within_m: f64) -> Option<(usize, usize)> {
+        let at = place.to_ecef();
+        let groups = self.groups.iter().enumerate();
+        groups
+            .filter(|(_, unit)| unit.group.species == Species::Cat)
+            .flat_map(|(group, unit)| {
+                let beasts = unit.beasts.iter().enumerate();
+                beasts.map(move |(index, beast)| ((group, index), beast))
+            })
+            .filter(|(_, beast)| beast.down.is_none())
+            .map(|(which, beast)| (which, beast.place.to_ecef().distance(at)))
+            .filter(|(_, away_m)| *away_m <= within_m)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(which, _)| which)
+    }
+
+    /// Where the nearest cat of the town within so many metres of a place is.
+    pub(super) fn cat_near(&self, place: Geodetic, within_m: f64) -> Option<Geodetic> {
+        let (group, index) = self.nearest_cat(place, within_m)?;
+        Some(self.groups.get(group)?.beasts.get(index)?.place)
+    }
+
+    /// Takes that cat out of the wild. Returns where it was, the way it faced in radians and
+    /// its colour. No other comes in its place while anyone is near.
+    pub(super) fn take_cat(
+        &mut self,
+        place: Geodetic,
+        within_m: f64,
+        physics: &mut dyn PhysicsPort,
+        world: &mut World,
+    ) -> Option<(Geodetic, f64, [f32; 4])> {
+        let (group, index) = self.nearest_cat(place, within_m)?;
+        let unit = self.groups.get_mut(group)?;
+        let animal = unit.group.animals.remove(index);
+        let beast = unit.beasts.remove(index);
+        if let Some(body) = beast.body {
+            let _ = physics.remove_body(body);
+        }
+        world.despawn(beast.entity);
+        Some((beast.place, animal.heading_rad(), beast.color))
+    }
+
     /// Where every animal is, with its species.
     pub(super) fn animals(&self) -> Vec<(Species, Geodetic)> {
         self.groups
@@ -666,7 +709,7 @@ impl PlayServer {
         let rules = self.wildlife.rules;
         let conflict = self.town.conflict;
         let vehicles = self.oncoming(context.ports.physics.as_ref());
-        let players: Vec<(DVec3, bool, f64)> = self
+        let players: Vec<(DVec3, bool, f64, bool)> = self
             .players
             .values()
             .map(|player| {
@@ -676,7 +719,8 @@ impl PlayServer {
                 } else {
                     1.0
                 };
-                (player.place.to_ecef(), on_foot, shy)
+                let treats = self.smells_of_treats(player);
+                (player.place.to_ecef(), on_foot, shy, treats)
             })
             .collect();
         let mut room = self.may_go_limp();
@@ -715,8 +759,10 @@ impl PlayServer {
                     .map(|vehicle| (vehicle.middle, rules.shuns_vehicles_m));
                 let from_people = players
                     .iter()
-                    .filter(|(_, on_foot, _)| *on_foot)
-                    .map(|(at, _, shy)| (*at, species.shy_m() * shy));
+                    .filter(|(_, on_foot, ..)| *on_foot)
+                    // A cat lets whoever has something good for it come near.
+                    .filter(|(.., treats)| !(*treats && species == Species::Cat))
+                    .map(|(at, _, shy, _)| (*at, species.shy_m() * shy));
                 let nearest = from_vehicle
                     .chain(from_people)
                     .filter(|(at, within_m)| at.distance(here) < *within_m)

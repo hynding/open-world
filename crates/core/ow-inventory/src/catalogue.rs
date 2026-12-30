@@ -122,6 +122,40 @@ pub enum Effect {
     },
     /// A better part for a car, used up when it is fitted.
     Tune(CarPart),
+    /// An animal in a carrier, which belongs to whoever lets it out.
+    Pet(Companion),
+    /// Food for a pet, used up when one eats it.
+    Treat,
+    /// Calls one's pets from far off, and is kept.
+    Whistle,
+}
+
+/// An animal somebody can take home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Companion {
+    /// A dog.
+    Dog,
+    /// A cat.
+    Cat,
+    /// A rabbit.
+    Rabbit,
+    /// A parrot.
+    Parrot,
+}
+
+impl Companion {
+    /// Every one of them.
+    pub const ALL: [Self; 4] = [Self::Dog, Self::Cat, Self::Rabbit, Self::Parrot];
+
+    /// The word for it in item definitions.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Dog => "dog",
+            Self::Cat => "cat",
+            Self::Rabbit => "rabbit",
+            Self::Parrot => "parrot",
+        }
+    }
 }
 
 /// A part of a car that can be swapped for a better one.
@@ -160,6 +194,8 @@ impl Effect {
                 | Self::Paint { .. }
                 | Self::Petrol { .. }
                 | Self::Tune(_)
+                | Self::Pet(_)
+                | Self::Treat
         )
     }
 }
@@ -840,6 +876,55 @@ price 340.00
 effect tune tyres
 look tyre 0.64 0.21 0.64 0.03 0.03 0.035
 sold-by hardware fuel
+
+item pet-treats
+name Pet treats
+mass 0.03
+price 0.60
+pack 10
+effect treat
+look round 0.05 0.03 0.05 0.35 0.18 0.07
+sold-by grocery general
+
+item pet-whistle
+name Pet whistle
+mass 0.02
+price 6.00
+effect whistle
+look box 0.02 0.02 0.06 0.6 0.6 0.62
+sold-by general
+
+item shelter-dog
+name Shelter dog in a carrier
+mass 6
+price 120.00
+effect pet dog
+look carton 0.4 0.42 0.6 0.35 0.4 0.45
+sold-by general
+
+item shelter-cat
+name Shelter cat in a carrier
+mass 5
+price 75.00
+effect pet cat
+look carton 0.3 0.32 0.46 0.5 0.35 0.45
+sold-by general
+
+item shelter-rabbit
+name Shelter rabbit in a carrier
+mass 3
+price 40.00
+effect pet rabbit
+look carton 0.28 0.3 0.4 0.35 0.5 0.35
+sold-by general
+
+item shelter-parrot
+name Shelter parrot in a cage
+mass 2.5
+price 160.00
+effect pet parrot
+look carton 0.32 0.44 0.32 0.55 0.5 0.3
+sold-by general
 ";
 
 /// A set of item definitions, by identifier.
@@ -1042,6 +1127,17 @@ fn effect(words: &str) -> Result<Effect, String> {
                     .ok_or_else(|| format!("unknown part {word:?}"))?,
             )
         }
+        "pet" => {
+            let word = words.next().ok_or("the animal is missing")?;
+            Effect::Pet(
+                Companion::ALL
+                    .into_iter()
+                    .find(|animal| animal.word() == word)
+                    .ok_or_else(|| format!("unknown pet {word:?}"))?,
+            )
+        }
+        "treat" => Effect::Treat,
+        "whistle" => Effect::Whistle,
         other => return Err(format!("unknown effect {other:?}")),
     };
     if words.next().is_some() {
@@ -1065,7 +1161,8 @@ impl Catalogue {
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
     /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
     /// `light METRES`, `cut`, `spikes`, `dig`, `skateboard`, `mend SHARE`, `paint RED GREEN
-    /// BLUE`, `petrol LITRES` and `tune engine|brakes|tyres`.
+    /// BLUE`, `petrol LITRES`, `tune engine|brakes|tyres`, `pet dog|cat|rabbit|parrot`, `treat`
+    /// and `whistle`.
     ///
     /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
     /// `look box|round|spade|detector WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
@@ -1241,7 +1338,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 61);
+        assert_eq!(catalogue.len(), 67);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1340,7 +1437,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 62);
+        assert_eq!(catalogue.len(), 68);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

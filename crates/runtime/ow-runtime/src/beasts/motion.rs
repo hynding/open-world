@@ -25,6 +25,9 @@ const FEEDS_EVERY_S: f32 = 11.0;
 /// near they are when it looks at them.
 const SITS_EVERY_S: f32 = 31.0;
 const SITS_FROM_SHARE: f32 = 0.45;
+/// An animal that stands with its nose up by more than this has been told to sit, in radians:
+/// no slope they are put on leans them.
+const TOLD_TO_SIT_RAD: f32 = 0.3;
 /// How far to either side it looks about, and how far round it can turn its head, in radians.
 const LOOKS_RAD: f32 = 0.45;
 const TURNS_RAD: f32 = 1.2;
@@ -54,6 +57,8 @@ pub(crate) struct Motion {
     pub(super) turned_rad: f32,
     /// How far it has sat down, 0 to 1.
     pub(super) sat: f32,
+    /// How far its nose is up in the place it was given, because it is to sit, in radians.
+    pub(super) told_rad: f32,
     /// How far a bird leans to the left, in radians.
     pub(super) leans_rad: f32,
     /// Where its wings are in a beat, 0 to 1, how much it beats them, 0 to 1, and how far
@@ -61,6 +66,8 @@ pub(crate) struct Motion {
     pub(super) beat: f32,
     pub(super) beats: f32,
     pub(super) folded: f32,
+    /// How far they lie along its back because it sits, 0 to 1.
+    pub(super) perched: f32,
 }
 
 /// `was`, as much of the way on to `to` as it goes in `dt` seconds if it takes about `takes_s`.
@@ -79,10 +86,12 @@ impl Motion {
             lowered: 0.0,
             turned_rad: 0.0,
             sat: 0.0,
+            told_rad: 0.0,
             leans_rad: 0.0,
             beat: own.next_f64() as f32,
             beats: 1.0,
             folded: 0.0,
+            perched: 0.0,
         }
     }
 
@@ -104,7 +113,15 @@ impl Motion {
         let speed_m_s = (went.length() / dt).min(FASTEST_M_S);
         self.speed_m_s = eased(self.speed_m_s, speed_m_s, dt, GAIT_S);
         let up = to.translation.normalize_or(DVec3::Y).as_vec3();
+        let nose_up = to.rotation.rotate(-Vec3::Z).dot(up).clamp(-1.0, 1.0).asin();
+        let told_rad = if nose_up > TOLD_TO_SIT_RAD {
+            nose_up
+        } else {
+            0.0
+        };
         if kind == StandIn::Bird {
+            let perched = f32::from(u8::from(told_rad > 0.0 && self.speed_m_s < STANDS_M_S));
+            self.perched = eased(self.perched, perched, dt, BEATS_S);
             let turned = {
                 let ahead = |at: &Transform| at.rotation.rotate(-Vec3::Z);
                 ahead(from).cross(ahead(to)).dot(up) / dt
@@ -127,6 +144,7 @@ impl Motion {
                 let to_eye = (eye - to.translation).as_vec3();
                 to.rotation.inverse().rotate(to_eye)
             });
+            self.told_rad = told_rad;
             self.look(build, seen, dt);
         }
     }
@@ -146,7 +164,8 @@ impl Motion {
         // Its bouts of sitting are longer than those of feeding, and somebody near ends one.
         let sits = (self.clock_s / SITS_EVERY_S).fract() < build.sits_share;
         let is_calm = seen.is_none_or(|at| at.length() > build.wary_m * SITS_FROM_SHARE);
-        let sat = f32::from(u8::from(stands && sits && is_calm));
+        let is_told = self.told_rad > 0.0;
+        let sat = f32::from(u8::from(stands && (is_told || (sits && is_calm))));
         self.sat = eased(self.sat, sat, dt, HEAD_S);
         if self.sat < 1e-3 {
             self.sat = 0.0;
@@ -236,6 +255,25 @@ mod tests {
             deer.go(DEER, (&here, &here), 1.0 / 60.0, Some(eye));
         }
         assert!(deer.lowered < 0.05 && deer.turned_rad > 1.0, "{deer:?}");
+    }
+
+    #[test]
+    fn a_dog_told_to_sits_down_whoever_is_near_and_gets_up_again() {
+        let dog = (
+            StandIn::Dog,
+            Vec3::new(0.3, 0.66, 0.95),
+            [0.5, 0.33, 0.16, 1.0],
+        );
+        let mut motion = Motion::new(NetId(4));
+        let stands = at(0.0, 0.0);
+        let sits = stands.with_rotation(Quat::from_rotation_x(0.45));
+        let eye = stands.translation + DVec3::new(0.0, 1.6, -1.5);
+        for (place, least, most) in [(stands, 0.0, 0.01), (sits, 0.95, 1.0), (stands, 0.0, 0.05)] {
+            for _ in 0..240 {
+                motion.go(dog, (&place, &place), 1.0 / 60.0, Some(eye));
+            }
+            assert!((least..=most).contains(&motion.sat), "{motion:?}");
+        }
     }
 
     #[test]

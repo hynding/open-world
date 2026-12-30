@@ -44,13 +44,13 @@ pub use server::{
     HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch,
     Lasting, LawWatch, LeakGas, LiftWatch, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, MendingWatch,
     MissionState, MissionWatch, ModLookedOver, ModWatch, NoiseWatch, OccasionWatch, OrchardWatch,
-    PetWatch, PlacedChessTable, PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer,
-    PowerWatch, QuakeWatch, RefreshWatch, Refuge, RescueWatch, RiderWatch, RingsWatch, RoundWatch,
-    RunWatch, SandcastleWatch, ScooterWatch, Seek, Shake, SkunkWatch, SlideWatch, Slip, SnakeWatch,
-    SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch,
-    TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch,
-    TsunamiWave, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch,
-    WishWatch, WorksWatch, look_over_mod, permission_for,
+    PetSeen, PetWatch, PetsWatch, PlacedChessTable, PlacedCourt, PlacedRings, PlacedTelescope,
+    PlayConfig, PlayServer, PowerWatch, QuakeWatch, RefreshWatch, Refuge, RescueWatch, RiderWatch,
+    RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek, Shake, SkunkWatch,
+    SlideWatch, Slip, SnakeWatch, SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch,
+    SurgeWatch, TakeIll, TelescopeWatch, TheftWatch, ThicketWatch, TillWatch, TimeRules,
+    TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch, VoyageWatch, WheelWatch,
+    WildlifeWatch, WindowCleanerWatch, WishWatch, WorksWatch, look_over_mod, permission_for,
 };
 pub(crate) use server::{CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, own_color};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;
