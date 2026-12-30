@@ -362,6 +362,13 @@ effect eat 0.15 10
 look fruit-bag 0.2 0.28 0.14 0.5 0.36 0.2
 sold-by grocery food
 
+item orange
+name Orange
+mass 0.2
+price 0.75
+effect eat 0.04 6
+look round 0.075 0.075 0.075 0.9 0.32 0.03
+
 item ice-cream
 name Ice cream cone
 mass 0.15

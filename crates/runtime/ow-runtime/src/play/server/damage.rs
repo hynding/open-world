@@ -735,6 +735,15 @@ impl Damage {
         Some(trunk)
     }
 
+    /// The map's trees that stand near the players, each with where its foot is, in
+    /// Earth-centred metres. Wild trees are not among them.
+    pub(super) fn planted(&self) -> impl Iterator<Item = (StandingKey, DVec3)> + '_ {
+        self.trunks
+            .iter()
+            .filter(|(key, trunk)| matches!(trunk.top, Top::Crown(..)) && !is_wild(key))
+            .map(|(key, trunk)| (*key, trunk.foot_ecef))
+    }
+
     /// The trunks of the trees that stand near the players.
     pub(super) fn stems(&self) -> impl Iterator<Item = Stem> + '_ {
         self.trunks

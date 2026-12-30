@@ -120,6 +120,7 @@ mod nature;
 mod occasions;
 mod off_road;
 mod onlookers;
+mod orchard;
 mod paddleboard;
 mod parts;
 mod pass;
@@ -284,6 +285,7 @@ pub use nature::{AfloatReport, NatureReport, check_nature};
 pub use occasions::{OccasionReport, check_occasions};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use onlookers::{OnlookersReport, check_onlookers};
+pub use orchard::{OrchardReport, check_orchard};
 pub use paddleboard::{PaddleboardReport, check_paddleboard};
 pub use parts::{PartsReport, check_parts};
 pub use pass::{PassReport, check_pass};
@@ -462,6 +464,8 @@ const MOTORWAY_REACH_M: f64 = 260.0;
 const SAPLING_HEIGHT_M: f32 = 5.0;
 /// How tall the palm is that somebody climbs, in metres.
 const PALM_M: f32 = 12.0;
+/// How tall the orange tree is that somebody picks from, in metres.
+const ORANGE_TREE_M: f32 = 3.2;
 /// How many trees the grove has along each side.
 const GROVE_SIDE: u32 = 7;
 /// How far apart the grove's trees stand, in metres.
@@ -644,6 +648,8 @@ pub(super) struct Coast {
     deck_north_m: Option<f64>,
     /// A tall palm: how far east and north of the start it stands, in metres.
     palm_m: Option<(f64, f64)>,
+    /// How far east and north of the start an orange tree stands, in metres.
+    orange_tree_m: Option<(f64, f64)>,
     /// The middle of a pier as wide, which stands on piles in the sea.
     pier_north_m: Option<f64>,
     /// The height of the top of that deck, in metres above the ellipsoid.
@@ -743,6 +749,7 @@ impl Coast {
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
             palm_m: None,
+            orange_tree_m: None,
             pier_north_m: None,
             deck_top_m: DECK_M,
             deck_thick_m: None,
@@ -1389,6 +1396,16 @@ impl Coast {
                     height_m: PIER_THICK_M,
                     roof_height_m: under_m - deck.base_m,
                     ..deck
+                });
+            }
+        }
+        if let Some((east_m, north_m)) = self.orange_tree_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.trees.push(Tree {
+                    height_m: ORANGE_TREE_M,
+                    species: TreeSpecies::Citrus,
+                    ..self.grove_tree(east_m, north_m)
                 });
             }
         }

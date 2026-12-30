@@ -575,6 +575,11 @@ impl TreeSpecies {
         pairs.into_iter().all(|(a, b)| (a - b).abs() < SEEN)
     }
 
+    /// Whether it bears fruit that is ripe on a day, counted from the turn of the year.
+    pub fn is_ripe(self, day_of_year: f64) -> bool {
+        self == Self::Citrus && self.dress(day_of_year).blooming.0 > SEEN
+    }
+
     /// How it looks on a day, counted from the turn of the year.
     pub fn dress(self, day_of_year: f64) -> Dress {
         let row = self.row();
@@ -606,6 +611,13 @@ impl TreeSpecies {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oranges_are_ripe_from_winter_to_spring() {
+        assert!(TreeSpecies::Citrus.is_ripe(10.0) && TreeSpecies::Citrus.is_ripe(80.0));
+        assert!(!TreeSpecies::Citrus.is_ripe(220.0));
+        assert!(!TreeSpecies::Jacaranda.is_ripe(150.0));
+    }
 
     #[test]
     fn every_species_is_found_by_its_own_name_and_looks_sound_all_year() {

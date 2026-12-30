@@ -112,6 +112,7 @@ mod gas;
 mod golf;
 mod laps;
 mod occasions;
+mod orchard;
 mod sandcastle;
 mod sport;
 mod telescopes;
@@ -165,6 +166,7 @@ pub use mods::{
 };
 pub use noise::NoiseWatch;
 pub use occasions::OccasionWatch;
+pub use orchard::OrchardWatch;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
@@ -1194,6 +1196,7 @@ pub struct PlayServer {
     collapses: collapse::Collapses,
     holes: dig::Holes,
     castles: sandcastle::Castles,
+    orchard: orchard::Orchard,
     wishes: wishes::Wishes,
     carpentry: carpentry::Carpentry,
     detectors: detector::Detectors,
@@ -1693,6 +1696,7 @@ impl PlayServer {
             host: None,
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             castles: sandcastle::Castles::new(castle_rules),
+            orchard: orchard::Orchard::default(),
             wishes: wishes::Wishes::default(),
             carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
@@ -3153,6 +3157,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.toss_coin(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.pick_orange(peer, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.let_go_along(peer, context) {
             return;
         }
@@ -3453,6 +3460,7 @@ impl PlayServer {
                 .or_else(|| self.drink_prompt(player))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.wish_prompt(player))
+                .or_else(|| self.orange_prompt(player, seconds))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
