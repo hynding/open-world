@@ -27,7 +27,7 @@ const REACH_M: f32 = 100_000.0;
 /// How brightly what gives off light in a file does so, in candela per square
 /// metre for a light of 1, and the most that comes of it: a window
 /// with the light on behind it, and a bare lamp.
-const GLOW_CD_M2: f32 = 8.0;
+const GLOW_CD_M2: f32 = 3.0;
 const MOST_GLOW_CD_M2: f32 = 900.0;
 /// Below which alpha a picture has a hole.
 const HOLE_BELOW: f32 = 0.5;
@@ -205,7 +205,7 @@ fn add(to: &mut MeshData, from: &MeshData, stands: &Stands) {
     };
     let mut order = Vec::with_capacity(from.indices.len());
     if is_flat {
-        for triangle in from.indices.chunks_exact(3) {
+        for triangle in from.indices.as_chunks::<3>().0 {
             let corner = |at: usize| triangle.get(at).map_or(0, |it| *it as usize);
             let at = |which: usize| {
                 let corner = from.positions.get(corner(which));
@@ -228,7 +228,7 @@ fn add(to: &mut MeshData, from: &MeshData, stands: &Stands) {
         order.extend(from.indices.iter().map(|corner| first + corner));
     }
     if stands.is_mirrored() {
-        for triangle in order.chunks_exact_mut(3) {
+        for triangle in order.as_chunks_mut::<3>().0 {
             triangle.swap(1, 2);
         }
     }
@@ -331,8 +331,8 @@ pub(crate) fn left_of(
         let from = &part.mesh;
         let mut left = MeshData::default();
         let mut known: BTreeMap<u32, u32> = BTreeMap::new();
-        let triangles = from.indices.chunks_exact(3);
-        for corner in triangles.filter(|it| is_left(from, it)).flatten() {
+        let triangles = from.indices.as_chunks::<3>().0.iter();
+        for corner in triangles.filter(|it| is_left(from, &it[..])).flatten() {
             let number = *known.entry(*corner).or_insert_with(|| {
                 let at = *corner as usize;
                 left.positions.extend(from.positions.get(at));

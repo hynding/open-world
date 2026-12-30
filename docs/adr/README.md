@@ -338,3 +338,6 @@ core crate, and any exception to the engineering standards.
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
 | [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
+| [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
+| [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
+| [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |

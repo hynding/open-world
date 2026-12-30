@@ -2,10 +2,12 @@
 
 use super::skin_files::{Ready, make_ready};
 use super::skins::shows;
-use crate::ClientPorts;
 use crate::play::LONGEST_MOD_SOUND_S;
 use ow_math::Vec3;
 use ow_mods::{FileKind, Mod, Model, Skin};
+use ow_port_audio::AudioPort;
+use ow_port_codec::CodecPort;
+use ow_port_models::ModelPort;
 use std::collections::BTreeMap;
 
 /// A model of this many corners or more takes its time to draw, wherever it
@@ -22,8 +24,14 @@ pub struct FilesSeen {
 }
 
 /// Opens the files of a mod with the adapters of a client, as those of players
-/// will, and says what is in them. A server opens none.
-pub fn look_into_files(it: &Mod, ports: &mut ClientPorts) -> FilesSeen {
+/// will, and says what is in them. A server opens none. Without `audio`, sounds
+/// are left alone.
+pub fn look_into_files(
+    it: &Mod,
+    models: &dyn ModelPort,
+    codec: &dyn CodecPort,
+    mut audio: Option<&mut dyn AudioPort>,
+) -> FilesSeen {
     let mut seen = FilesSeen::default();
     let mut ready: BTreeMap<&str, Ready> = BTreeMap::new();
     for note in &it.things.files {
@@ -34,13 +42,14 @@ pub fn look_into_files(it: &Mod, ports: &mut ClientPorts) -> FilesSeen {
         };
         let size = format!("{} KiB", bytes.len().div_ceil(1024));
         if note.kind == FileKind::Sound {
-            match ports.audio.load_sound_within(bytes, LONGEST_MOD_SOUND_S) {
-                Ok(sound) => {
-                    seen.about.push(format!("{name}: a sound, {size}"));
-                    // Nothing else is played here.
-                    let _ = ports.audio.unload_sound(sound);
-                }
-                Err(error) => seen.problems.push(format!("{name}: {error}")),
+            let opened = audio.as_mut().map(|audio| {
+                let sound = audio.load_sound_within(bytes, LONGEST_MOD_SOUND_S)?;
+                audio.unload_sound(sound)
+            });
+            match opened {
+                None => (seen.about).push(format!("{name}: a sound, {size}, not opened")),
+                Some(Ok(())) => seen.about.push(format!("{name}: a sound, {size}")),
+                Some(Err(error)) => seen.problems.push(format!("{name}: {error}")),
             }
             if note.words.is_empty() {
                 seen.problems.push(format!(
@@ -50,12 +59,7 @@ pub fn look_into_files(it: &Mod, ports: &mut ClientPorts) -> FilesSeen {
             }
             continue;
         }
-        match make_ready(
-            ports.models.as_ref(),
-            ports.codec.as_ref(),
-            note.kind,
-            bytes,
-        ) {
+        match make_ready(models, codec, note.kind, bytes) {
             Ok(made) => {
                 seen.about.push(about(name, &made, &size));
                 if made.vertices() > HEAVY_VERTICES {
@@ -144,8 +148,7 @@ fn goes_through(name: &str, model: &Model, ready: &BTreeMap<&str, Ready>) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_null::NullCodec;
-    use ow_port_codec::CodecPort;
+    use ow_null::{NullAudio, NullCodec, NullModels};
     use std::sync::Arc;
 
     #[test]
@@ -165,7 +168,10 @@ mod tests {
             .into(),
         )
         .unwrap();
-        let seen = look_into_files(&it, &mut ClientPorts::null());
+        let seen = look_into_files(&it, &NullModels, &NullCodec, None);
+        assert!(seen.about[0].ends_with("not opened"), "{seen:?}");
+        let mut audio = NullAudio::new();
+        let seen = look_into_files(&it, &NullModels, &NullCodec, Some(&mut audio));
         assert_eq!(seen.about.len(), 2, "{seen:?}");
         let [picture, words] = seen.problems.as_slice() else {
             panic!("{seen:?}");

@@ -23,6 +23,10 @@ const MOST_ASKED: usize = 16;
 /// The most parts all players together are given in one tick. One player gets
 /// one at most.
 const PARTS_A_TICK: usize = 8;
+/// How many times over a player is given all there is. Nobody needs a part
+/// again more than now and then, and one who goes on asking would have the
+/// server send for ever.
+const TIMES_OVER: usize = 4;
 /// The most that is kept of files of worlds left behind, in bytes.
 const MOST_KEPT_BYTES: usize = 2 * MOST_WORLD_FILE_BYTES;
 
@@ -53,6 +57,8 @@ impl ModAsks {
 pub(crate) struct FileDesk {
     files: Vec<Arc<[u8]>>,
     waiting: BTreeMap<PeerId, VecDeque<ModAsk>>,
+    /// How many parts each has been given.
+    given: BTreeMap<PeerId, usize>,
     /// The player who was given a part last.
     last: Option<PeerId>,
 }
@@ -81,6 +87,12 @@ impl FileDesk {
     pub(crate) fn hand_out(&mut self, is_here: impl Fn(PeerId) -> bool) -> Vec<(PeerId, Modded)> {
         self.waiting
             .retain(|peer, asks| !asks.is_empty() && is_here(*peer));
+        self.given.retain(|peer, _| is_here(*peer));
+        let parts = self
+            .files
+            .iter()
+            .map(|it| it.len().div_ceil(FILE_PART_BYTES));
+        let most = parts.sum::<usize>() * TIMES_OVER;
         let after = self.last;
         let mut turn: Vec<PeerId> = self.waiting.keys().copied().collect();
         turn.sort_by_key(|peer| (after.is_some_and(|last| *peer <= last), *peer));
@@ -93,7 +105,9 @@ impl FileDesk {
             let Some(ask) = ask else { continue };
             let bytes = self.files.get(ask.file as usize);
             let part = bytes.and_then(|it| it.chunks(FILE_PART_BYTES).nth(ask.part as usize));
-            if let Some(part) = part {
+            let has_had = self.given.entry(peer).or_default();
+            if let Some(part) = part.filter(|_| *has_had < most) {
+                *has_had += 1;
                 self.last = Some(peer);
                 given.push((
                     peer,
@@ -393,5 +407,17 @@ mod tests {
             desk.waiting[&PeerId(0)].len(),
             MOST_ASKED - given[&PeerId(0)]
         );
+    }
+
+    #[test]
+    fn who_asks_without_end_is_not_given_without_end() {
+        let mut desk = FileDesk::new(vec![file(1, 20_000)]);
+        let mut given = 0;
+        for tick in 0..100 {
+            let part = tick % 3;
+            desk.hear(vec![(PeerId(1), ModAsk { file: 0, part })]);
+            given += desk.hand_out(|_| true).len();
+        }
+        assert_eq!(given, 3 * TIMES_OVER);
     }
 }
