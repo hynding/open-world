@@ -4,11 +4,11 @@
 //! shade is a dark strip that ends in nothing, on the wall and on the ground before it. What is
 //! at the foot lies along the ground as it is drawn, which the tile does not know.
 
-use crate::facade::{Front, is_house};
+use crate::facade::Front;
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, local_corners, variation};
 use crate::paint::Plan;
 use crate::tile::{Building, BuiltTile, Roof};
-use crate::trim::{cornice_m, widened};
+use crate::trim::{cornice_m, has_no_top, widened};
 use ow_geo::Geodetic;
 use ow_math::polygon::signed_area_m2;
 use ow_math::{DVec3, hypot};
@@ -208,14 +208,14 @@ pub fn cornice_shade_mesh(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> 
 
 fn add_under_cornice(mesh: &mut BuiltMesh, laid: &Laid<'_>) {
     let (building, height_m, area_m2) = (laid.building, laid.height_m, laid.area_m2);
-    if building.roof != Roof::Flat || is_house(building.purpose, height_m, area_m2) {
+    if building.roof != Roof::Flat || has_no_top(building, height_m, area_m2) {
         return;
     }
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
     let front = Front::of(
-        building.purpose,
+        (building.purpose, building.style),
         height_m,
         area_m2,
         f64::from(variation(first)),

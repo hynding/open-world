@@ -359,6 +359,7 @@ mod tests {
             wall_color: [200; 3],
             roof_color: [120; 3],
             purpose: Purpose::Other,
+            style: crate::Style::Plain,
             ground_m: Vec::new(),
         }];
         tile.places = vec![Place {

@@ -374,3 +374,5 @@ core crate, and any exception to the engineering standards.
 | [0641](0641-lists-are-pointed-at.md) | Lists are chosen from with a mouse, or with the arrows and Enter |
 | [0642](0642-hints-and-what-can-be-done.md) | One table says what can be done at each activity, for a list and for first-time hints |
 | [0643](0643-the-mouse-looks-around-by-itself.md) | The mouse looks around from a click on, and a device says when it lets go of the pointer |
+| [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
+| [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |

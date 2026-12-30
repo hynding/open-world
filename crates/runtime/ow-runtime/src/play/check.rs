@@ -1203,6 +1203,7 @@ impl Coast {
             wall_color: [200, 190, 170],
             roof_color: [120, 70, 60],
             purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         }
     }

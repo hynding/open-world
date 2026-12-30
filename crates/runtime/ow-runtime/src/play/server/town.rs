@@ -170,9 +170,14 @@ const LEAST_BETWEEN_RUNNERS_M: f64 = 2.0;
 const SHORTEST_WALK_M: f64 = 30.0;
 /// How far past the edge of a road people walk, in metres.
 const BESIDE_ROAD_M: f64 = 0.8;
-/// How far past the edge of a road that people park on they walk, in metres:
-/// on the far side of the parked cars.
-const BESIDE_PARKED_M: f64 = 2.6;
+/// How far past the planted strip beside a street with houses they walk, in metres: on the
+/// pavement beyond the parked cars.
+const BESIDE_VERGE_M: f64 = 0.6;
+
+/// How far past the edge of a road of a kind people walk, in metres.
+fn walks_beside_m(kind: RoadKind) -> f64 {
+    ow_built::verge_beside_m(kind).map_or(BESIDE_ROAD_M, |(_, to_m)| to_m + BESIDE_VERGE_M)
+}
 /// How far from the middle of water that comes up out of the ground people walk, in
 /// metres.
 const WET_M: f64 = 2.0;
@@ -366,7 +371,7 @@ impl Stretch {
     fn is_driven_at(&self, place: DVec3) -> bool {
         let beside_m = match self.kind {
             RoadKind::Path => return false,
-            RoadKind::Residential => BESIDE_PARKED_M,
+            RoadKind::Residential => walks_beside_m(self.kind),
             _ => BESIDE_ROAD_M,
         };
         self.is_near(place, self.side_m - beside_m)
@@ -884,8 +889,7 @@ impl Town {
             let half_m = f64::from(road.width_m) * 0.5;
             let side_m = match road.kind {
                 RoadKind::Path => (half_m - 0.5).max(0.0),
-                RoadKind::Residential => half_m + BESIDE_PARKED_M,
-                _ => half_m + BESIDE_ROAD_M,
+                kind => half_m + walks_beside_m(kind),
             };
             let heights: Vec<f64> = road
                 .points
@@ -2569,6 +2573,7 @@ mod tests {
             wall_color: [200, 200, 200],
             roof_color: [90, 90, 90],
             purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         });
         // A door in the middle of the south wall.

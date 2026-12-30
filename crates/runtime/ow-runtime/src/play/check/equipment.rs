@@ -45,6 +45,8 @@ const PRESS_EVERY_S: f64 = 0.4;
 const NET_HOLDS_AT_MOST_S: f64 = 16.0;
 /// How near someone the player takes hold of them, in metres.
 const GRIP_FROM_M: f64 = 1.0;
+/// How many people are taken hold of at most until one stays held.
+const GRIPS_AT_MOST: usize = 4;
 /// How far the player takes someone they have hold of, in metres.
 const TAKES_THEM_M: f64 = 2.0;
 
@@ -138,11 +140,12 @@ fn fire_until(
 /// Goes after whoever is nearest with a guard up at the last, and takes hold
 /// of them.
 fn grip_someone(session: &mut Session) -> Result<bool, String> {
+    let before = resource::<EquipmentWatch>(session).taken_hold;
     for frame in 0..(CHASE_SECONDS * super::RATE_HZ) as u32 {
         let Some(moment) = session.step()? else {
             continue;
         };
-        if resource::<EquipmentWatch>(session).taken_hold >= 1 {
+        if resource::<EquipmentWatch>(session).taken_hold > before {
             return Ok(true);
         }
         let standing = resource::<ConflictWatch>(session).standing;
@@ -299,6 +302,8 @@ pub fn check_equipment(
     expect(painted, || "nobody could be painted".to_owned())?;
     session.run("the marker being ready again", 0.5)?;
     session.set(|input| {
+        // Away from whoever was painted, who may stand right there.
+        input.heading_rad += std::f32::consts::PI;
         input.pitch_rad = -0.8;
         input.strike_presses += 1;
     });
@@ -330,23 +335,35 @@ pub fn check_equipment(
     })?;
 
     // Take hold of someone, take them along, and throw them down.
-    let gripped = grip_someone(&mut session)?;
-    expect(gripped, || "nobody could be taken hold of".to_owned())?;
-    session.set(|input| {
-        input.guard = true;
-        input.forward = 1.0;
-        input.sprint = false;
-        input.heading_rad += std::f32::consts::PI;
-    });
-    let from = session.run("turning round", 0.3)?;
-    let along = session.until("taking them along", 6.0, |m| {
-        m.distance_m(&from) > TAKES_THEM_M
-    })?;
-    let apart_m = beside_m(&session, &along);
+    // The bold are soon free, so more than one may have to be tried.
+    let (mut apart_m, mut taken_m) = (f64::INFINITY, 0.0);
+    for _ in 0..GRIPS_AT_MOST {
+        let gripped = grip_someone(&mut session)?;
+        expect(gripped, || "nobody could be taken hold of".to_owned())?;
+        session.set(|input| {
+            input.guard = true;
+            input.forward = 1.0;
+            input.sprint = false;
+            input.heading_rad += std::f32::consts::PI;
+        });
+        let from = session.run("turning round", 0.3)?;
+        let along = session.until("taking them along", 6.0, |m| {
+            m.distance_m(&from) > TAKES_THEM_M
+        })?;
+        apart_m = beside_m(&session, &along);
+        taken_m = along.distance_m(&from);
+        if apart_m < 1.0 {
+            break;
+        }
+        session.set(|input| {
+            input.guard = false;
+            input.forward = 0.0;
+        });
+        session.run("letting go", 0.5)?;
+    }
     expect(apart_m < 1.0, || {
         format!("whoever was held is {apart_m:.1} m away after being taken along")
     })?;
-    let taken_m = along.distance_m(&from);
     let pushes = resource::<LawWatch>(&session).pushes;
     session.set(|input| {
         input.forward = 0.0;

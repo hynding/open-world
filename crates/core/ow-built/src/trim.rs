@@ -4,6 +4,8 @@
 //! The map knows of none of these, so they are ours, as the windows are. The
 //! cornice and the band only show; balconies can be stood on.
 
+use crate::covering::{Covering, Eaves, Skin};
+use crate::entrance::add_block;
 use crate::facade::{Front, WallWindows, is_house};
 use crate::mesh::{
     BuiltMesh, OPEN_DOOR, Site, breaches_of, linear, local_corners, tone_of, variation,
@@ -11,6 +13,7 @@ use crate::mesh::{
 use crate::mural::mural_on;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::shopfront::AWNING_M;
+use crate::style::Style;
 use crate::tile::{Building, BuiltTile, Road, RoadKind, RoadPoint, Roof};
 use ow_math::hypot;
 use ow_math::polygon::{holds_origin, signed_area_m2};
@@ -22,6 +25,25 @@ type Profile = (f64, f64);
 const BRICK_CORNICE_M: Profile = (0.32, 0.5);
 const STUCCO_CORNICE_M: Profile = (0.14, 0.3);
 const GLASS_CORNICE_M: Profile = (0.08, 0.35);
+/// Those of hand-laid stucco, whose top is tiles of clay, of wide fronts, whose top is a thin
+/// slab, and of fronts of the thirties.
+const CLAY_CORNICE_M: Profile = (0.28, 0.1);
+const SLAB_CORNICE_M: Profile = (0.55, 0.2);
+const DECO_CORNICE_M: Profile = (0.16, 0.45);
+/// How high the tiles rise from the edge to the roof side of such a wall, in metres, and the
+/// colour of them, as sRGB.
+const CLAY_RISE_M: f64 = 0.34;
+const CLAY: [u8; 3] = [184, 104, 76];
+/// How high the slab over a wide front is above the roof, in metres.
+const SLAB_OVER_M: f64 = 0.06;
+/// The ribs of a front of the thirties that go up past its top: how wide each is and how far it
+/// stands out, how high it goes over the roof, and how much higher and wider the middle one of
+/// a wall is, in metres. There is one every so many bays.
+const RIB_M: (f64, f64, f64) = (0.42, 0.24, 0.85);
+const TALL_RIB_M: (f64, f64) = (0.9, 0.24);
+const RIBS_EVERY: usize = 3;
+/// The shortest wall with ribs, in metres.
+const RIBBED_WALL_M: f64 = 10.0;
 /// How high the lip of a cornice is above the roof and how thick, in metres.
 const LIP_M: (f64, f64) = (0.3, 0.2);
 /// How much the lips of two buildings side by side may differ, in metres, so
@@ -116,10 +138,26 @@ fn add_strip(
     less: &[usize],
 ) {
     let pairs = low.iter().zip(high);
+    let count = low.len().min(high.len());
+    if low_m == high_m {
+        // A level one looks the same way all round, so its faces share their corners. It is
+        // seen from above where it runs inward, for the corners run counter-clockwise.
+        let is_inward = signed_area_m2(high) < signed_area_m2(low);
+        let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+        let looks = if is_inward { up } else { -up };
+        let round = pairs.cycle().take(count + 1).map(|(low, high)| {
+            (
+                site.world(low.0, low.1, low_m),
+                site.world(high.0, high.1, high_m),
+            )
+        });
+        mesh.ribbon(round, &|_| looks, color, less);
+        return;
+    }
     for (wall, ((a, d), (b, c))) in pairs
         .clone()
         .zip(pairs.cycle().skip(1))
-        .take(low.len().min(high.len()))
+        .take(count)
         .enumerate()
     {
         if less.contains(&wall) {
@@ -142,8 +180,17 @@ pub(crate) fn cornice_m(front: Front) -> Profile {
     match front {
         Front::Brick => BRICK_CORNICE_M,
         Front::Glass => GLASS_CORNICE_M,
-        Front::Stucco | Front::Boards | Front::Own => STUCCO_CORNICE_M,
+        Front::Arched => CLAY_CORNICE_M,
+        Front::Wide => SLAB_CORNICE_M,
+        Front::Deco => DECO_CORNICE_M,
+        Front::Stucco | Front::Boards | Front::Shingled | Front::Own => STUCCO_CORNICE_M,
     }
+}
+
+/// Whether nothing goes round the top of the walls of a building with a flat roof: it is a house
+/// in no style.
+pub(crate) fn has_no_top(building: &Building, height_m: f64, area_m2: f64) -> bool {
+    building.style == Style::Plain && is_house(building.purpose, height_m, area_m2)
 }
 
 /// Adds the cornices and bands of the buildings of a tile. One with holes
@@ -184,21 +231,28 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
     }
     let area_m2 = area_m2.abs();
     let is_plain = building.roof == Roof::Flat && height_m.is_finite() && area_m2.is_finite();
-    if !is_plain || corners.len() < 3 || is_house(building.purpose, height_m, area_m2) {
+    if !is_plain || corners.len() < 3 || has_no_top(building, height_m, area_m2) {
         return;
     }
     let draw = f64::from(variation(first));
-    let front = Front::of(building.purpose, height_m, area_m2, draw);
+    let front = Front::of((building.purpose, building.style), height_m, area_m2, draw);
     let tone = tone_of(first);
     let (out_m, tall_m) = cornice_m(front);
     let color = match front {
         Front::Brick => linear(STONE, tone),
         Front::Glass => linear(METAL, tone),
-        Front::Stucco | Front::Boards | Front::Own => {
-            linear(building.wall_color, tone * STUCCO_LIFT)
-        }
+        Front::Wide => match building.style.look() {
+            Some(look) => linear(look.trim, tone),
+            None => linear(METAL, tone),
+        },
+        _ => linear(building.wall_color, tone * STUCCO_LIFT),
     };
-    let lip_m = height_m + LIP_M.0 + LIP_DRAW_M * (draw * 509.0).fract();
+    let own_m = LIP_DRAW_M * (draw * 509.0).fract();
+    let lip_m = match front {
+        Front::Arched => height_m + own_m * 0.5,
+        Front::Wide => height_m + SLAB_OVER_M + own_m * 0.5,
+        _ => height_m + LIP_M.0 + own_m,
+    };
     let (outer, inner) = (widened(&corners, out_m), widened(&corners, -LIP_M.1));
     let under_m = height_m - tall_m;
     add_strip(
@@ -210,8 +264,21 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
         &[],
     );
     add_strip(mesh, &site, (&outer, under_m), (&outer, lip_m), color, &[]);
-    add_strip(mesh, &site, (&outer, lip_m), (&inner, lip_m), color, &[]);
-    add_strip(mesh, &site, (&inner, lip_m), (&inner, height_m), color, &[]);
+    let inner_m = if front == Front::Arched {
+        add_clay_top(mesh, &site, (&outer, lip_m), (&inner, lip_m + CLAY_RISE_M));
+        lip_m + CLAY_RISE_M
+    } else {
+        add_strip(mesh, &site, (&outer, lip_m), (&inner, lip_m), color, &[]);
+        lip_m
+    };
+    add_strip(
+        mesh,
+        &site,
+        (&inner, inner_m),
+        (&inner, height_m),
+        color,
+        &[],
+    );
 
     let rises = (floor_of(building, shops.is_empty()), height_m);
     let Some(windows) = WallWindows::on(front, area_m2.sqrt(), rises, draw, 0) else {
@@ -219,7 +286,11 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
     };
     let (storey_m, floor_m) = (windows.cell_m().1, windows.floor_m());
     let over_m = height_m - floor_m;
-    if is_damaged || front == Front::Glass || over_m < storey_m * BAND_FROM_STOREYS - 0.1 {
+    if front == Front::Deco && !is_damaged {
+        add_ribs(mesh, &site, &corners, (rises, draw), color);
+    }
+    let has_none = matches!(front, Front::Glass | Front::Arched | Front::Wide);
+    if is_damaged || has_none || over_m < storey_m * BAND_FROM_STOREYS - 0.1 {
         return;
     }
     let (out_m, tall_m) = BAND_M;
@@ -250,6 +321,96 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
         color,
         &fronts,
     );
+}
+
+/// Adds the tiles of clay on top of a wall, from its outer edge up to the inner one.
+fn add_clay_top(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    (outer, low_m): (&[Plan], f64),
+    (inner, high_m): (&[Plan], f64),
+) {
+    let ground = site.world(0.0, 0.0, 0.0);
+    let skin = Skin {
+        color: linear(CLAY, 1.0),
+        covering: Some(Covering::Clay),
+        from: ground,
+        up: site.world(0.0, 0.0, 1.0) - ground,
+        eaves: Eaves::PLAIN,
+    };
+    let pairs = outer.iter().zip(inner);
+    for ((a, d), (b, c)) in pairs
+        .clone()
+        .zip(pairs.cycle().skip(1))
+        .take(outer.len().min(inner.len()))
+    {
+        let face = [
+            site.world(a.0, a.1, low_m),
+            site.world(b.0, b.1, low_m),
+            site.world(c.0, c.1, high_m),
+            site.world(d.0, d.1, high_m),
+        ];
+        skin.face(mesh, &face);
+    }
+}
+
+/// Adds the ribs of a front of the thirties that go up past its top, the middle one of each wall
+/// the highest. They begin over the ground floor, where doors and shops are.
+fn add_ribs(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    corners: &[Plan],
+    (rises, draw): ((f64, f64), f64),
+    color: [f32; 4],
+) {
+    let ends = corners.iter().zip(corners.iter().cycle().skip(1));
+    for (wall, (from, to)) in ends.enumerate() {
+        let Some((out, length_m)) = outward(*from, *to).filter(|(_, long)| *long >= RIBBED_WALL_M)
+        else {
+            continue;
+        };
+        let Some(windows) = WallWindows::on(Front::Deco, length_m, rises, draw, wall) else {
+            continue;
+        };
+        let (bay_m, storey_m) = windows.cell_m();
+        let bays = (length_m / bay_m).round() as usize;
+        let along = ((to.0 - from.0) / length_m, (to.1 - from.1) / length_m);
+        let at = |along_m: f64, up_m: f64, out_m: f64| {
+            site.world(
+                from.0 + along.0 * along_m + out.0 * out_m,
+                from.1 + along.1 * along_m + out.1 * out_m,
+                up_m,
+            )
+        };
+        let low_m = windows.floor_m() + storey_m;
+        let (wide_m, out_m, over_m) = RIB_M;
+        for bay in 0..=bays {
+            let from_middle = bay.abs_diff(bays / 2);
+            if !from_middle.is_multiple_of(RIBS_EVERY) && from_middle != 1 {
+                continue;
+            }
+            let (more_m, wider_m) = match from_middle {
+                0 => TALL_RIB_M,
+                1 => (TALL_RIB_M.0 * 0.5, 0.0),
+                _ => (0.0, 0.0),
+            };
+            let half = (wide_m + wider_m) * 0.5;
+            let middle = (bay as f64 * bay_m).clamp(half, length_m - half);
+            let (left, right, high_m) = (middle - half, middle + half, rises.1 + over_m + more_m);
+            if high_m - low_m < storey_m * 0.5 {
+                continue;
+            }
+            add_block(mesh, &at, (left, right, low_m, high_m), out_m, true, color);
+            // Over the roof it is seen from behind as well.
+            let back = [
+                at(right, rises.1, 0.0),
+                at(left, rises.1, 0.0),
+                at(left, high_m, 0.0),
+                at(right, high_m, 0.0),
+            ];
+            mesh.quad(back, color);
+        }
+    }
 }
 
 /// How high the lowest storey of a building begins, in metres above its base: over the highest
@@ -300,12 +461,13 @@ fn add_balconies_of(
     let height_m = f64::from(building.height_m);
     let area_m2 = signed_area_m2(corners).abs();
     let draw = f64::from(variation(first));
+    let front = Front::of((building.purpose, building.style), height_m, area_m2, draw);
     let is_block = building.roof != Roof::Deck
         && (BLOCK_M.0..BLOCK_M.1).contains(&height_m)
         && area_m2 <= BLOCK_MOST_M2
         && !is_house(building.purpose, height_m, area_m2)
         && (draw * 6_007.0).fract() < WITH_BALCONIES
-        && Front::of(building.purpose, height_m, area_m2, draw) == Front::Stucco;
+        && matches!(front, Front::Stucco | Front::Wide | Front::Arched);
     if !is_block {
         return;
     }
@@ -330,7 +492,8 @@ fn add_balconies_of(
     }
     let holes = breaches_of(&stored, height_m, lost);
     let tone = tone_of(first);
-    let color = match RAILS.get((draw * 4.0) as usize) {
+    let own_rail = building.style.look().map(|look| look.trim);
+    let color = match own_rail.as_ref().or(RAILS.get((draw * 4.0) as usize)) {
         Some(rail) => linear(*rail, tone),
         None => linear(building.wall_color, tone),
     };
@@ -388,7 +551,7 @@ fn add_balconies_of(
             continue;
         };
         let has_room = length_m >= BALCONY_WALL_M && painted != Some(wall);
-        let windows = WallWindows::on(Front::Stucco, length_m, rises, draw, wall);
+        let windows = WallWindows::on(front, length_m, rises, draw, wall);
         let Some(windows) = windows.filter(|_| has_room) else {
             continue;
         };
@@ -499,6 +662,7 @@ mod tests {
                 wall_color: [200, 190, 180],
                 roof_color: [120, 120, 120],
                 purpose: crate::Purpose::Other,
+                style: crate::Style::Plain,
                 ground_m: Vec::new(),
             });
         }
