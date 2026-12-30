@@ -338,3 +338,6 @@ core crate, and any exception to the engineering standards.
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
 | [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
+| [0600](0600-missions-are-scenarios-with-a-plot.md) | A mission is a scenario with people, choices and several endings |
+| [0601](0601-missions-are-offered-in-the-street.md) | Townspeople offer missions, each to one player at a time |
+| [0602](0602-every-ending-is-played.md) | An automatic player goes to every ending of a mission |

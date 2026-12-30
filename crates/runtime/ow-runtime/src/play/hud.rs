@@ -1052,14 +1052,17 @@ impl Hud {
                     WHITE,
                 ));
                 y += TEXT_PX + 14.0;
-                widgets.push(PlacedWidget {
-                    anchor: Anchor::TopLeft,
-                    offset_px: [MARGIN_PX, y],
-                    widget: Widget::Progress {
-                        fraction: status.scenario_progress.clamp(0.0, 1.0),
-                        label: String::new(),
-                    },
-                });
+                // Nor how much of what it asks for is done.
+                if !is_mission {
+                    widgets.push(PlacedWidget {
+                        anchor: Anchor::TopLeft,
+                        offset_px: [MARGIN_PX, y],
+                        widget: Widget::Progress {
+                            fraction: status.scenario_progress.clamp(0.0, 1.0),
+                            label: String::new(),
+                        },
+                    });
+                }
             }
         }
 
