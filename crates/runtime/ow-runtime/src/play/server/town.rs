@@ -34,6 +34,7 @@ mod race;
 mod riders;
 mod shelves;
 mod sitters;
+mod tables;
 mod thieves;
 mod treats;
 mod trucks;
@@ -2137,7 +2138,12 @@ impl PlayServer {
             return false;
         }
         let place = player.place;
-        if let Some(index) = self.town.keeper_near(place, KEEPER_REACH_M) {
+        let sits = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| self.is_at_a_seat(player));
+        let keeper = self.town.keeper_near(place, KEEPER_REACH_M);
+        if let Some(index) = keeper.filter(|_| !sits) {
             let unit = &self.town.shops[index];
             if !unit.shop.is_open(hour, &self.town.economy) {
                 // The prompt says it is closed; the press goes no further.
@@ -2491,7 +2497,8 @@ impl PlayServer {
         {
             return None;
         }
-        if let Some(index) = self.town.keeper_near(player.place, KEEPER_REACH_M) {
+        let keeper = self.town.keeper_near(player.place, KEEPER_REACH_M);
+        if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
             let unit = &self.town.shops[index];
             return Some(if unit.shop.is_open(hour, &self.town.economy) {
                 format!("Press E to shop at {}", unit.shop.name)

@@ -6,6 +6,7 @@
 
 use super::super::bench::{Bench, BenchWay};
 use super::super::damage::StandingKey;
+use super::tables::Dining;
 use super::{
     KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, identity, on_the_street,
 };
@@ -143,17 +144,84 @@ struct Open {
     who: Identity,
     /// Where they stand, and where whoever asks them something does.
     desk: Option<(Geodetic, f64, Geodetic)>,
-    seats: Vec<Bench>,
-    /// The seats somebody sits on, and their figures with that of whoever works there.
-    taken: Vec<usize>,
+    seated: Seated,
+    /// Whether it is open, and the figure of whoever works there.
     works: bool,
     entities: Vec<Entity>,
+}
+
+/// The seats of a room and those from the town who sit there.
+#[derive(Default)]
+pub(super) struct Seated {
+    pub(super) seats: Vec<Bench>,
+    taken: Vec<usize>,
+    entities: Vec<Entity>,
+}
+
+impl Seated {
+    /// The key of a seat in a building.
+    pub(super) fn key((tile, building): HallKey, number: u32) -> StandingKey {
+        let first = SEATS_FROM + building * SEATS_PER_HALL;
+        (tile, ObjectKey::new(ObjectKind::Prop, first + number))
+    }
+
+    /// Has some of the seats taken, but none that a player sits on.
+    pub(super) fn fill(
+        &mut self,
+        seed: u64,
+        rules: &HallRules,
+        players: &[StandingKey],
+        world: &mut World,
+        size: Vec3,
+    ) {
+        let mut rng = SeededRng::new(seed ^ WORKS_SALT);
+        let most = rules.most_sitting.max(0.0) as usize;
+        for (index, seat) in self.seats.iter().enumerate() {
+            let id = rng.next_u64();
+            let sits = rng.next_f64() < rules.seats_taken;
+            if !sits || self.taken.len() >= most || players.contains(&seat.key) {
+                continue;
+            }
+            let mut figure = on_the_street(id, size);
+            if let Appearance::Figure { kind, .. } = &mut figure {
+                *kind = StandIn::Sitting;
+            }
+            let transform = PlayServer::person_transform(seat.foot, seat.heading_rad);
+            let (entity, _) = spawn_replicated(world, transform, figure);
+            self.entities.push(entity);
+            self.taken.push(index);
+        }
+    }
+
+    pub(super) fn empty(&mut self, world: &mut World) {
+        for entity in self.entities.drain(..) {
+            world.despawn(entity);
+        }
+        self.taken.clear();
+    }
+
+    fn has(&self, key: StandingKey) -> bool {
+        let mut taken = self.taken.iter();
+        taken.any(|seat| self.seats.get(*seat).is_some_and(|seat| seat.key == key))
+    }
+
+    /// Where one stands to sit down on each of the seats that are free.
+    fn free(&self) -> impl Iterator<Item = Geodetic> + '_ {
+        let seats = self.seats.iter().enumerate();
+        let free = seats.filter(|(index, _)| !self.taken.contains(index));
+        free.filter_map(|(_, seat)| match seat.way {
+            BenchWay::Chair { beside } => Some(beside),
+            BenchWay::Bench | BenchWay::Table => None,
+        })
+    }
 }
 
 /// The halls near the players.
 pub(super) struct Halls {
     rules: HallRules,
     open: BTreeMap<HallKey, Open>,
+    /// The restaurants and cafés near the players.
+    pub(super) dining: BTreeMap<HallKey, Dining>,
     ticks: u64,
     watch: HallWatch,
 }
@@ -163,6 +231,7 @@ impl Halls {
         Self {
             rules,
             open: BTreeMap::new(),
+            dining: BTreeMap::new(),
             ticks: LOOKS_EVERY_TICKS,
             watch: HallWatch::default(),
         }
@@ -190,28 +259,27 @@ impl Halls {
 
     /// The seats of the halls near the players.
     pub(super) fn seats(&self) -> impl Iterator<Item = Bench> + '_ {
-        self.open
-            .values()
-            .flat_map(|open| open.seats.iter().copied())
+        self.rooms().flat_map(|room| room.seats.iter().copied())
     }
 
     /// Whether somebody from the town sits there.
     pub(super) fn has_seat(&self, key: StandingKey) -> bool {
-        self.open.values().any(|open| {
-            let mut taken = open.taken.iter();
-            taken.any(|seat| open.seats.get(*seat).is_some_and(|seat| seat.key == key))
-        })
+        self.rooms().any(|room| room.has(key))
+    }
+
+    fn rooms(&self) -> impl Iterator<Item = &Seated> {
+        let halls = self.open.values().map(|open| &open.seated);
+        halls.chain(self.dining.values().map(|dining| &dining.seated))
     }
 }
 
 impl Open {
-    fn of((tile, building): HallKey, inside: HallInside) -> Self {
+    fn of(hall: HallKey, inside: HallInside) -> Self {
         let place = Geodetic::from_ecef;
-        let first = SEATS_FROM + building * SEATS_PER_HALL;
         let seats = (0..SEATS_PER_HALL)
             .zip(&inside.seats)
             .map(|(number, seat)| Bench {
-                key: (tile, ObjectKey::new(ObjectKind::Prop, first + number)),
+                key: Seated::key(hall, number),
                 foot: place(seat.floor),
                 heading_rad: seat.heading_rad,
                 way: BenchWay::Chair {
@@ -224,8 +292,10 @@ impl Open {
             desk: inside
                 .desk
                 .map(|desk| (place(desk.floor), desk.heading_rad, place(desk.before))),
-            seats: seats.collect(),
-            taken: Vec::new(),
+            seated: Seated {
+                seats: seats.collect(),
+                ..Seated::default()
+            },
             works: false,
             entities: Vec::new(),
             inside,
@@ -236,17 +306,12 @@ impl Open {
         for entity in self.entities.drain(..) {
             world.despawn(entity);
         }
-        self.taken.clear();
+        self.seated.empty(world);
         self.works = false;
     }
 
     /// Puts whoever works there and those who sit there in, but not on a seat of a player.
     fn fill(&mut self, rules: &HallRules, players: &[StandingKey], world: &mut World, size: Vec3) {
-        let mut stand = |place: Geodetic, heading_rad: f64, figure: Appearance| {
-            let transform = PlayServer::person_transform(place, heading_rad);
-            let (entity, _) = spawn_replicated(world, transform, figure);
-            self.entities.push(entity);
-        };
         self.works = true;
         if let Some((place, heading_rad, _)) = self.desk {
             let figure = Appearance::Figure {
@@ -256,23 +321,12 @@ impl Open {
                 ground_drop: 0.0,
                 dents: ow_session::Dents::NONE,
             };
-            stand(place, heading_rad, figure);
+            let transform = PlayServer::person_transform(place, heading_rad);
+            let (entity, _) = spawn_replicated(world, transform, figure);
+            self.entities.push(entity);
         }
-        let mut rng = SeededRng::new(u64::from(self.inside.seed) ^ WORKS_SALT);
-        let most = rules.most_sitting.max(0.0) as usize;
-        for (index, seat) in self.seats.iter().enumerate() {
-            let id = rng.next_u64();
-            let sits = rng.next_f64() < rules.seats_taken;
-            if !sits || self.taken.len() >= most || players.contains(&seat.key) {
-                continue;
-            }
-            let mut figure = on_the_street(id, size);
-            if let Appearance::Figure { kind, .. } = &mut figure {
-                *kind = StandIn::Sitting;
-            }
-            stand(seat.foot, seat.heading_rad, figure);
-            self.taken.push(index);
-        }
+        self.seated
+            .fill(u64::from(self.inside.seed), rules, players, world, size);
     }
 
     /// What it costs to have done there what the place is for, in cents, or nothing.
@@ -391,16 +445,14 @@ impl PlayServer {
             let before = open.desk.map(|(_, _, before)| before);
             let door = Geodetic::from_ecef(open.inside.door);
             watch.near.push((open.inside.hall, door, before));
-            let seats = open.seats.iter().enumerate();
-            let free = seats.filter(|(index, _)| !open.taken.contains(index));
-            watch
-                .free
-                .extend(free.filter_map(|(_, seat)| match seat.way {
-                    BenchWay::Chair { beside } => Some(beside),
-                    _ => None,
-                }));
+            watch.free.extend(open.seated.free());
             watch.working += usize::from(open.works && open.desk.is_some());
-            watch.sitting += open.taken.len();
+            watch.sitting += open.seated.taken.len();
+        }
+        self.step_tables(hour, &places, &players, context);
+        for dining in self.town.halls.dining.values() {
+            watch.free.extend(dining.seated.free());
+            watch.sitting += dining.seated.taken.len();
         }
         context.world.insert_resource(watch.clone());
         self.town.halls.watch = watch;
@@ -409,6 +461,9 @@ impl PlayServer {
     /// What the use control would do at the desk of a hall.
     pub(super) fn hall_prompt(&self, player: &Player) -> Option<String> {
         let (_, open) = self.town.halls.near(player.place)?;
+        if self.is_at_a_seat(player) {
+            return None;
+        }
         Some(if open.works {
             format!("Press E to ask at the {}", open.inside.hall.title())
         } else {
@@ -420,10 +475,16 @@ impl PlayServer {
 
     /// The use control at the desk of a hall. Returns whether the press was used up.
     pub(super) fn use_hall(&mut self, peer: PeerId) -> bool {
-        let Some(player) = self.players.get_mut(&peer) else {
+        let at = self.players.get(&peer);
+        let Some(place) = at
+            .filter(|player| !self.is_at_a_seat(player))
+            .map(|player| player.place)
+        else {
             return false;
         };
-        let Some((hall, open)) = self.town.halls.near(player.place) else {
+        let (Some((hall, open)), Some(player)) =
+            (self.town.halls.near(place), self.players.get_mut(&peer))
+        else {
             return false;
         };
         if open.works {

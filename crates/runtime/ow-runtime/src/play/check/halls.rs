@@ -2,12 +2,13 @@
 //!
 //! A player who is hurt walks into a clinic by day, has their wounds seen to at the desk and
 //! pays for it, sits down on a seat nobody has taken, and gets up again. At a school they are
-//! asked a question, which only the null engine is asked to play.
+//! asked a question, which only the null engine is asked to play. In a restaurant they sit down at
+//! a table beside people from the town.
 
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
-use super::{Coast, Session, TOWER_HALF_M, expect};
+use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, TOWER_HALF_M, expect};
 use crate::play::{BenchWatch, HallWatch};
 use ow_built::Hall;
 use ow_geo::Geodetic;
@@ -91,6 +92,63 @@ fn ask(session: &mut Session, prompt: &str) -> Result<ow_session::PlayerStatus, 
     Ok(session.status())
 }
 
+/// Walks into a restaurant and sits down at one of its tables. Returns how many frames it took.
+fn sit_at_a_table(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let mut coast = Coast::with_town()?;
+    coast.shop_kind = ow_economy::ShopKind::Food;
+    let mut session = Session::start(physics, coast, |config| {
+        for (rule, value) in [
+            ("traffic.density", 0.0),
+            ("traffic.parked_share", 0.0),
+            ("handling.enabled", 0.0),
+            ("halls.seats_taken", 0.3),
+            ("time.fixed_hour", 12.0),
+        ] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    let door = (SHOP_EAST_M, SHOP_NORTH_M - HOUSE_HALF_DEPTH_M);
+    let before = (door.0, door.1 - 3.0);
+    walk_to(&mut session, "walking to the restaurant", before, 0.4, 60.0)?;
+    session.run("the tables being put out", 2.0)?;
+    let watch: HallWatch = resource(&session);
+    let seats: Vec<(f64, f64)> = watch
+        .free
+        .iter()
+        .map(|place| spot(&session, *place))
+        .collect();
+    expect(watch.sitting > 0 && !seats.is_empty(), || {
+        format!("some should sit in the restaurant, with room for more: {watch:?}")
+    })?;
+    // The way in is straight ahead, and the first table beside it.
+    let inside = (door.0, door.1 + 0.9);
+    walk_to(
+        &mut session,
+        "walking into the restaurant",
+        inside,
+        0.3,
+        20.0,
+    )?;
+    let away = |at: &(f64, f64)| (at.0 - inside.0).hypot(at.1 - inside.1);
+    let seat = seats
+        .into_iter()
+        .min_by(|a, b| away(a).total_cmp(&away(b)))
+        .ok_or("no seat is free")?;
+    walk_to(&mut session, "walking to a table", seat, 0.35, 20.0)?;
+    session.run("standing by it", 0.3)?;
+    let prompt = session.status().prompt;
+    expect(prompt == "Press E to sit down", || {
+        format!("nobody may sit down at the table: {prompt:?}")
+    })?;
+    session.set(|input| input.use_presses += 1);
+    session.run("sitting at the table", 1.0)?;
+    expect(resource::<BenchWatch>(&session).sitting == 1, || {
+        "the player does not sit at the table".to_owned()
+    })?;
+    Ok(session.frames)
+}
+
 /// Has a player seen to at a clinic on `physics` and lets them sit there. Reports how it went, or
 /// says what went wrong.
 pub fn check_halls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HallReport, String> {
@@ -142,11 +200,12 @@ pub fn check_halls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HallRep
         up.activity == OnFoot && (up.east_m - seat.0).hypot(up.north_m - seat.1) < 1.5,
         || format!("the player did not get up beside the seat: {up:?}"),
     )?;
+    let frames = session.frames + sit_at_a_table(physics())?;
     Ok(HallReport {
         health,
         paid_cents,
         sitting: watch.sitting,
-        frames: session.frames,
+        frames,
     })
 }
 
