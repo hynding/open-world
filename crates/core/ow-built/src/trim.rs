@@ -205,7 +205,7 @@ pub(crate) fn add_trims(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn
         let shops: Vec<usize> = tile
             .places
             .iter()
-            .filter(|place| place.building as usize == index)
+            .filter(|place| place.building as usize == index && place.is_shop())
             .map(|place| usize::from(place.edge))
             .collect();
         add_trim(mesh, building, holes != 0, &shops);

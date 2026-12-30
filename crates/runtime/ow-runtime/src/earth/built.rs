@@ -6,6 +6,7 @@ use crate::ClientPorts;
 use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
+use crate::earth::small::Host;
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
@@ -23,8 +24,8 @@ use ow_built::{
     add_displays, add_entrances, add_fitting_models, add_fittings, add_house_numbers, add_porches,
     add_shop_names, add_stock, add_street_signs, barriers_mesh_as, begin_sites, clear_of,
     clear_ruins, cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings,
-    frontages, gardens_look_alike, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
-    is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
+    frontages, gardens_look_alike, hall_looks, hedges_mesh, house_doors, is_a_boat, is_a_pile,
+    is_fallen, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
     shop_awnings, street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh,
     trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
@@ -661,10 +662,14 @@ struct Room {
     floor_m: f64,
     /// The height of its ceiling, in the same.
     ceiling_m: f64,
+    /// The height of the underside of its ceiling, in the same: over that is the next floor.
+    under_m: f64,
     /// Where its lamp is, or one of them, in Earth-centred metres.
     lamp: DVec3,
     /// Where the light that falls out of its windows comes from, in the same.
     before: DVec3,
+    /// Whether it only says where the door of a hall is, whose rooms are told of apart.
+    is_a_door: bool,
 }
 
 impl Room {
@@ -674,13 +679,25 @@ impl Room {
             building,
             floor_m: f64::from(door.floor_m),
             ceiling_m: f64::from(door.floor_m) + ROOM_HEIGHT_M,
+            under_m: f64::from(door.floor_m) + ROOM_HEIGHT_M,
             lamp: from_door(
                 door,
                 ROOM_LAMP_IN_M,
                 ROOM_HEIGHT_M - ROOM_LAMP_UNDER_CEILING_M,
             ),
             before: from_door(door, -BEFORE_WINDOWS_M.0, BEFORE_WINDOWS_M.1),
+            is_a_door: false,
         }
+    }
+
+    /// How far along the way from a place in the room to another the ceiling is, 0 to 1, if that
+    /// is higher.
+    fn ceiling_met(&self, from: &Geodetic, to: &Geodetic) -> Option<f64> {
+        // The eye keeps so far under it that it is not cut off, in metres.
+        const CLEAR_M: f64 = 0.2;
+        let up_m = to.height_m - from.height_m;
+        let most_m = self.under_m - CLEAR_M;
+        (up_m > 0.0 && to.height_m > most_m).then(|| ((most_m - from.height_m) / up_m).max(0.0))
     }
 
     /// Whether a place is in the room, given the tile's buildings.
@@ -787,10 +804,12 @@ fn left_standing(buildings: &[Building], breached: &Breached) -> Option<Vec<Buil
     })
 }
 
-/// The rooms of a tile's houses whose front doors stand open, once for each of their lamps.
+/// The rooms of a tile's houses whose front doors stand open and of its halls, once for each of
+/// their lamps.
 fn home_rooms(tile: &BuiltTile, breached: &Breached) -> Vec<Room> {
     let is_open = |(_, lost): &(u32, u64)| door_steps(*lost).is_some();
-    if !breached.walls.iter().any(is_open) {
+    let has_halls = tile.places.iter().any(|place| place.hall().is_some());
+    if !has_halls && !breached.walls.iter().any(is_open) {
         return Vec::new();
     }
     let rooms = ow_built::home_rooms(tile, &|index| breached.lost(index));
@@ -805,8 +824,10 @@ fn home_rooms(tile: &BuiltTile, breached: &Breached) -> Vec<Room> {
             building: room.building,
             floor_m: room.floor_m,
             ceiling_m,
+            under_m: room.ceiling_m,
             lamp: *lamp,
             before: *lamp,
+            is_a_door: false,
         }));
     }
     found
@@ -1420,12 +1441,15 @@ impl DrawnBuilt {
             let mut mesh = BuiltMesh::new(&tile);
             if part == Part::Stock {
                 add_stock(&mut mesh, &tile, &lost, &goods_of);
+                // What stands in the rooms of the halls.
+                for place in tile.places.iter().filter(|place| place.hall().is_some()) {
+                    if let Some(inside) = hall_looks(&tile, place.building, &lost) {
+                        mesh.append(inside);
+                    }
+                }
             } else {
                 add_displays(&mut mesh, &tile, &lost, &goods_of);
-                add_shop_names(&mut mesh, &tile, &lost, &|place| {
-                    let kind = ShopKind::from_index(place.kind)?;
-                    Some(shop_name(kind, u64::from(place.seed)))
-                });
+                add_shop_names(&mut mesh, &tile, &lost, &name_of);
             }
             Step::Done(mesh)
         })
@@ -1662,7 +1686,12 @@ const FINDING: [Act<Making>; 5] = [
         found.awnings = shop_awnings(tile);
         let places = tile.places.iter();
         found.rooms = places
-            .filter_map(|place| Some(Room::behind(&door_of(tile, place)?, place.building)))
+            .filter_map(|place| {
+                Some(Room {
+                    is_a_door: place.hall().is_some(),
+                    ..Room::behind(&door_of(tile, place)?, place.building)
+                })
+            })
             .collect();
         found.escalators = escalators(tile);
     },
@@ -1680,17 +1709,26 @@ const FINDING: [Act<Making>; 5] = [
     |making| making.found.bins = kerb_bins_before(&making.tile, &making.doors),
 ];
 
-/// The names over the doors of a tile's shops.
+/// What a shop or a hall is called.
+fn name_of(place: &Place) -> Option<String> {
+    if let Some(hall) = place.hall() {
+        return Some(hall.name(place.seed));
+    }
+    let kind = ShopKind::from_index(place.kind)?;
+    Some(shop_name(kind, u64::from(place.seed)))
+}
+
+/// The names over the doors of a tile's shops and halls.
 fn signs_of(tile: &BuiltTile) -> Vec<ShopSign> {
     // A shop is called what the server calls it: the name comes from
     // the same kind and the same number.
     tile.places
         .iter()
         .filter_map(|place| {
-            let kind = ShopKind::from_index(place.kind)?;
+            let name = name_of(place)?;
             let door = door_of(tile, place)?;
             Some(ShopSign {
-                name: shop_name(kind, u64::from(place.seed)),
+                name,
                 at: Geodetic::from_degrees(
                     door.point.latitude_deg,
                     door.point.longitude_deg,
@@ -2499,7 +2537,7 @@ impl BuiltLayer {
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| {
                 let rooms = drawn.rooms.iter().chain(&drawn.home_rooms);
-                rooms.filter(|room| drawn.stands(room.building))
+                rooms.filter(|room| !room.is_a_door && drawn.stands(room.building))
             })
             .filter(|room| room.lamp.distance(eye) < within_m)
             .map(|room| {
@@ -2674,6 +2712,16 @@ impl BuiltLayer {
                     let share = it.met(start, end)?;
                     (!drawn.is_by_a_ruin(Geodetic::from_ecef(it.middle))).then_some(share)
                 });
+                let rooms = drawn.rooms.iter().chain(&drawn.home_rooms);
+                let ceilings = rooms.filter_map(move |room| {
+                    (!room.is_a_door
+                        && room.lamp.distance(start) < ROOM_ACROSS_M
+                        && drawn.stands(room.building)
+                        && room.has(&drawn.buildings, &from))
+                    .then(|| room.ceiling_met(&from, &to))
+                    .flatten()
+                });
+                let met = met.chain(ceilings);
                 met.map(|share| share * start.distance(end)).chain(
                     drawn
                         .buildings_extent
@@ -2828,8 +2876,8 @@ impl BuiltLayer {
         Burials::of(&tile)
     }
 
-    /// The feet of the trees that stand within some metres of an eye.
-    pub(crate) fn trees_near(&self, eye: DVec3, within_m: f64) -> Vec<DVec3> {
+    /// The trees that stand within some metres of an eye.
+    pub(crate) fn trees_near(&self, eye: DVec3, within_m: f64) -> Vec<Host> {
         let mut near = Vec::new();
         for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
             for (index, tree) in drawn.trees.iter().enumerate() {
@@ -2842,7 +2890,7 @@ impl BuiltLayer {
                 if foot.distance(eye) < within_m
                     && look_of(&drawn.felled, index as u32) == TreeLook::Standing
                 {
-                    near.push(foot);
+                    near.push(Host { foot, tree: *tree });
                 }
             }
         }

@@ -40,21 +40,25 @@ impl LocalFrame {
     }
 
     /// Converts a point in this frame (east, up, south) to Earth-centred metres.
+    #[inline]
     pub fn to_world(&self, local: DVec3) -> DVec3 {
         self.origin + self.direction_to_world(local)
     }
 
     /// Converts a direction in this frame to the Earth-centred frame.
+    #[inline]
     pub fn direction_to_world(&self, local: DVec3) -> DVec3 {
         self.east * local.x + self.up * local.y - self.north * local.z
     }
 
     /// Converts a point in Earth-centred metres to this frame.
+    #[inline]
     pub fn to_local(&self, ecef: DVec3) -> DVec3 {
         self.direction_to_local(ecef - self.origin)
     }
 
     /// Converts a direction in the Earth-centred frame to this frame.
+    #[inline]
     pub fn direction_to_local(&self, world: DVec3) -> DVec3 {
         DVec3::new(
             world.dot(self.east),

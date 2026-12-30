@@ -410,3 +410,10 @@ core crate, and any exception to the engineering standards.
 | [0800](0800-hitches-are-forces.md) | What is towed is held by forces, and nothing is joined |
 | [0801](0801-dirt-bikes-and-kayaks.md) | A dirt bike flies when the ground falls away, and a kayak is a board with a hollow |
 | [0802](0802-yards.md) | Vehicles wait in yards that the game names |
+| [0740](0740-first-steps-are-done-by-doing.md) | First steps are the player's own, and done by doing them |
+| [0741](0741-the-game-opens-with-ways-to-begin.md) | The game opens with the ways to begin, and the menu says what there is to do |
+| [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
+| [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
+| [0790](0790-what-takes-long-about-a-tile-is-done-beside-the-tick.md) | What takes long about a tile is worked out beside the tick, or in counted turns |
+| [0791](0791-first-on-the-map-then-in-metres.md) | Searches pass over what cannot be near by degrees first, and measure in metres second |
+| [0792](0792-first-uses-do-not-hold-up-a-frame.md) | Sounds and bodies are made beside the frame that first needs them |

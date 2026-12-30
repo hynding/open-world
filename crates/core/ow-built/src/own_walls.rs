@@ -5,9 +5,11 @@
 //! The map says what such a building is and nothing of its walls, so these are ours. They
 //! only show: nobody is stopped by them who is not by the wall.
 
-use crate::entrance::{DoorIn, Streets, add_block, corners_of, doors_of};
+use crate::entrance::{DoorIn, Doorway, Streets, add_block, corners_of, doors_of};
 use crate::facade::{SHORTEST_M, clear_pane_uv, is_shed};
-use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
+use crate::hall::{Hall, hall_doorway};
+use crate::home::{Home, sides};
+use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, WALL_THICKNESS_M, linear, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, Purpose, Roof};
 use ow_geo::Geodetic;
@@ -438,18 +440,28 @@ pub(crate) fn add_own_walls(
     }
     for (index, building) in tile.buildings.iter().enumerate() {
         let is_whole = lost_walls(index as u32) & ((1 << OPEN_DOOR) - 1) == 0;
-        // The front of a shop is on the wall it is told, which another may take for its own.
-        let trades = || tile.places.iter().any(|at| at.building as usize == index);
+        // The front of a shop is on the wall it is told, which another may take for its own. Of
+        // those people walk into, a church keeps its windows.
+        let mut places = tile
+            .places
+            .iter()
+            .filter(|at| at.building as usize == index);
+        let hall = places.next();
+        if hall.is_some_and(|place| place.hall() != Some(Hall::Church)) {
+            continue;
+        }
         let is_home = matches!(building.purpose, Purpose::Other | Purpose::House);
         let is_any = building.purpose.has_own_walls() || is_home;
-        if is_any && building.roof != Roof::Deck && is_whole && !trades() {
-            add_to(mesh, building, streets);
+        if is_any && building.roof != Roof::Deck && is_whole {
+            let open = hall.and_then(|place| hall_doorway(tile, place, 0));
+            let open = open.map(|(_, _, doorway)| doorway);
+            add_to(mesh, building, streets, open);
         }
     }
     mesh.bare_from_here();
 }
 
-fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
+fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets, open: Option<Doorway>) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -464,7 +476,8 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
     if !is_shed && !building.purpose.has_own_walls() {
         return;
     }
-    let doors = doors_of(streets, building, &corners);
+    // What is walked into has the one door.
+    let doors = doors_of(streets, building, &corners).filter(|_| open.is_none());
     let doors: Vec<DoorIn> = doors
         .map(|doors| [doors.alley, doors.garage, doors.front])
         .into_iter()
@@ -487,13 +500,20 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
             hypot(at.0 - from.0, at.1 - from.1) < 0.01
         };
         let taken = |door: &DoorIn| (door.1 - door.2.0 * 0.5, door.1 + door.2.0 * 0.5);
+        let way_in = open.filter(|open| open.wall == wall);
+        let way_in = way_in.map(|open| (open.hole.0, open.hole.1));
         let here = Here {
             site: &site,
             from: *from,
             along: (way.0 / long_m, way.1 / long_m),
             long_m,
             high_m,
-            doors: doors.iter().filter(is_here).map(taken).collect(),
+            doors: doors
+                .iter()
+                .filter(is_here)
+                .map(taken)
+                .chain(way_in)
+                .collect(),
         };
         match building.purpose {
             Purpose::Church if building.roof == Roof::Pyramid && long_m < TOWER_MOST_M => {
@@ -511,6 +531,68 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
                 here.add_shed_door(mesh, ground_m, (tone, draw));
             }
             _ => {}
+        }
+    }
+}
+
+/// Adds the windows of a church to the insides of its walls, where its room is behind them.
+pub(crate) fn add_nave_inside(
+    mesh: &mut BuiltMesh,
+    building: &Building,
+    (site, corners): (&Site, &[Plan]),
+    home: &Home,
+    open: &Doorway,
+) {
+    let Some(first) = building.footprint.first().copied() else {
+        return;
+    };
+    let (tone, draw) = (tone_of(first), f64::from(variation(first)));
+    let up_to_m = home.levels.first().map_or(0.0, |level| level.ceiling_m);
+    for (wall, from, along, long_m) in sides(corners) {
+        if long_m < SHORTEST_M {
+            continue;
+        }
+        // Seen from inside, the wall runs the other way: what is so far from its end is as far
+        // from its start.
+        let turned = |along_m: f64| long_m - along_m;
+        let to = (from.0 + along.0 * long_m, from.1 + along.1 * long_m);
+        let way_in = (open.wall == wall).then(|| (turned(open.hole.1), turned(open.hole.0)));
+        // Where no room is behind the wall nothing is added either.
+        let mut free: Vec<Plan> = Vec::new();
+        for (_, corner, way, length_m) in sides(&home.outline) {
+            let off = (corner.0 - from.0, corner.1 - from.1);
+            let aside_m = off.0 * along.1 - off.1 * along.0;
+            if way.0 * along.0 + way.1 * along.1 > 0.999 && aside_m.abs() < 1e-3 {
+                let start_m = off.0 * along.0 + off.1 * along.1;
+                free.push((turned(start_m + length_m), turned(start_m)));
+            }
+        }
+        free.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut taken = Vec::new();
+        let mut from_m = -FROM_DOOR_M;
+        for (start, end) in free {
+            if start > from_m + FROM_DOOR_M + SAME_LENGTH_M {
+                taken.push((from_m, start));
+            }
+            from_m = from_m.max(end);
+        }
+        if from_m < long_m - SAME_LENGTH_M {
+            taken.push((from_m, long_m + FROM_DOOR_M));
+        }
+        let inward = (-along.1, along.0);
+        let here = Here {
+            site,
+            from: (
+                to.0 + inward.0 * WALL_THICKNESS_M,
+                to.1 + inward.1 * WALL_THICKNESS_M,
+            ),
+            along: (-along.0, -along.1),
+            long_m,
+            high_m: f64::from(building.height_m),
+            doors: taken.into_iter().chain(way_in).collect(),
+        };
+        if here.high_m * NAVE_SHARE + STONE_M * 2.0 < up_to_m {
+            here.add_nave(mesh, tone, draw);
         }
     }
 }

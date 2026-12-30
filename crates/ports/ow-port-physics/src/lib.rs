@@ -190,7 +190,8 @@ pub trait PhysicsPort: Send {
     /// Applies a turning force in newton metres for the next step.
     fn apply_torque(&mut self, body: BodyId, torque: Vec3) -> Result<(), PhysicsError>;
 
-    /// The mass of a body and where it balances, from its colliders.
+    /// The mass of a body and where it balances, from its colliders. The meshes of a static
+    /// body may count for nothing: it does not move, and a large one takes long to weigh.
     fn body_mass(&self, body: BodyId) -> Result<MassProperties, PhysicsError>;
 
     /// Advances the world by `dt_seconds`.

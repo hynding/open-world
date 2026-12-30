@@ -10,8 +10,8 @@ use crate::play::KerbWatch;
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
-    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, PavedArea, PavedKind, Place,
-    Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeSpecies,
+    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, Hall, PavedArea, PavedKind,
+    Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeSpecies,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -85,6 +85,7 @@ mod gas;
 mod golf;
 #[cfg(test)]
 mod habits;
+mod halls;
 mod handover;
 mod haul;
 mod haulout;
@@ -255,6 +256,7 @@ pub use friends::{FriendsReport, check_friends};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
+pub use halls::{HallReport, check_halls};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
 pub use haulout::{HauloutReport, check_haulout};
@@ -422,6 +424,11 @@ const STREET_NORTH_M: f64 = 14.0;
 /// the middle of its street is, in metres.
 const TOWER_HALF_M: f64 = 12.0;
 const TOWER_HIGH_M: f32 = 40.0;
+/// The building that people walk into, as wide as the tower: how high it is and how far over the
+/// ground its floor lies, in metres, and which size of rooms it has.
+const HALL_HIGH_M: f32 = 8.0;
+const HALL_FLOOR_M: f32 = 0.3;
+const HALL_SIZE: u8 = 2;
 const STREET_BEFORE_TOWER_M: f64 = 8.0;
 /// How far north of the start a footpath before the made-up shop runs, and
 /// one behind it, far from the street, and their width, in metres.
@@ -636,6 +643,9 @@ pub(super) struct Coast {
     /// How far north of the start the middle of a tower stands, in metres, with a
     /// street before it.
     tower_north_m: Option<f64>,
+    /// How far north of the start the middle of a building that people walk into stands, in
+    /// metres, and what it is.
+    hall_north_m: Option<(f64, Hall)>,
     /// What the shop deals in.
     shop_kind: ShopKind,
     /// Whether a street goes over a motorway on a bridge, across the way
@@ -748,6 +758,7 @@ impl Coast {
             drinks_at_m: None,
             hydrant_at_m: None,
             tower_north_m: None,
+            hall_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
             palm_m: None,
@@ -1435,6 +1446,24 @@ impl Coast {
                     height_m: MOLE_HEIGHT_M,
                     ..self.block(0.0, north_m)
                 });
+            }
+        }
+        if let Some((north_m, hall)) = self.hall_north_m {
+            let at = self.place(0.0, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                let block = Building {
+                    height_m: HALL_HIGH_M,
+                    ..self.tower(north_m)
+                };
+                things.places.push(Place {
+                    building: things.buildings.len() as u32,
+                    edge: 0,
+                    along: 0.5,
+                    floor_m: block.base_m + HALL_FLOOR_M,
+                    kind: hall.kind(HALL_SIZE),
+                    seed: 41,
+                });
+                things.buildings.push(block);
             }
         }
         if let Some(north_m) = self.tower_north_m {

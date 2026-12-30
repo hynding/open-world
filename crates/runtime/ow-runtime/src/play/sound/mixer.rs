@@ -23,6 +23,8 @@ use std::collections::BTreeMap;
 const MOST_LOOPS: usize = 26;
 /// The most sounds on their way that are kept.
 const MOST_WAITING: usize = 64;
+/// How late something may be heard because its sound was still being made, in seconds.
+const LATE_S: f64 = 0.3;
 /// How long a sound that goes on takes to end when nothing makes it any
 /// more, in seconds.
 const ENDS_S: f32 = 0.25;
@@ -153,6 +155,9 @@ pub(super) struct Mixer {
     /// What is played once, and when its sound sets out, in seconds of the
     /// mixer's clock.
     waiting: Vec<(f64, Sounding)>,
+    /// What was heard before its sound was made: until when it may still be played, in seconds
+    /// of this mixer, and how.
+    late: Vec<(f64, Recipe, PlayDesc)>,
     /// How loud what was started of late is, and until when it is minded.
     minded: Vec<(f64, f32)>,
     seconds: f64,
@@ -181,6 +186,7 @@ impl Mixer {
     pub(super) fn end(&mut self, audio: &mut dyn AudioPort) {
         self.wanted.clear();
         self.waiting.clear();
+        self.late.clear();
         for voice in std::mem::take(&mut self.loops).into_values() {
             let _ = audio.stop(voice, ENDS_S);
         }
@@ -233,6 +239,7 @@ impl Mixer {
             loops: BTreeMap::new(),
             wanted: BTreeMap::new(),
             waiting: Vec::new(),
+            late: Vec::new(),
             minded: Vec::new(),
             seconds: 0.0,
             rng: SeededRng::new(0x736f_756e_6473),
@@ -260,11 +267,13 @@ impl Mixer {
         self.is_helped = true;
         while let Some((recipe, output)) = inbox.take_job(|job| self.making.remove(&job)) {
             let wav = errands::answer(output);
-            // One that failed is made here when it is heard.
-            if !wav.is_empty() && !self.loaded.contains_key(&recipe) {
-                let handle = ports.audio.load_sound(&wav).ok();
-                self.loaded.insert(recipe, handle);
+            if self.loaded.contains_key(&recipe) {
+                continue;
             }
+            // One that failed is made here.
+            let wav = if wav.is_empty() { recipe.wav() } else { wav };
+            let handle = ports.audio.load_sound(&wav).ok();
+            self.loaded.insert(recipe, handle);
         }
         for recipe in std::mem::take(&mut self.to_load).into_iter().rev() {
             let is_there = self.loaded.contains_key(&recipe)
@@ -329,6 +338,18 @@ impl Mixer {
     #[cfg(test)]
     pub(super) fn stations(&self) -> Vec<(super::radio::Set, ow_sound::Station)> {
         self.receivers.stations()
+    }
+
+    /// How many sounds were heard and are still being made.
+    #[cfg(test)]
+    pub(super) fn still_made(&self) -> usize {
+        self.late.len()
+    }
+
+    /// Whether a sound has been made.
+    #[cfg(test)]
+    pub(super) fn is_ready(&self, recipe: Recipe) -> bool {
+        self.loaded.get(&recipe).is_some_and(Option::is_some)
     }
 
     /// How many sounds go on now.
@@ -503,13 +524,19 @@ impl Mixer {
         self.play_going(audio, going);
         self.play_radios(audio, on_air, elapsed_s);
         self.captions.retain(|caption| caption.until > now);
+        self.play_late(audio, now);
         self.play_brought(audio, mods, brought, ear);
         for (sounding, arrives) in come {
             let Some(gain) = self.ear.gain(arrives.level_db) else {
                 continue;
             };
-            if let Some(sound) = self.sound(audio, sounding.recipe, false) {
-                let _ = audio.play(sound, self.desc(&sounding, &arrives, gain, false));
+            let desc = self.desc(&sounding, &arrives, gain, false);
+            if self.is_helped && !self.loaded.contains_key(&sounding.recipe) {
+                // It takes longer than a frame to make, and nobody hears that it is one late.
+                self.to_load.push(sounding.recipe);
+                self.late.push((now + LATE_S, sounding.recipe, desc));
+            } else if let Some(sound) = self.sound(audio, sounding.recipe, false) {
+                let _ = audio.play(sound, desc);
             }
             #[cfg(test)]
             self.played.push((sounding.recipe, gain));
@@ -520,6 +547,20 @@ impl Mixer {
         if !self.has_loaded {
             self.make_ready(audio);
         }
+    }
+
+    /// Plays what was still being made when it was heard, unless that took too long.
+    fn play_late(&mut self, audio: &mut dyn AudioPort, now: f64) {
+        let loaded = &self.loaded;
+        self.late.retain(|(until, recipe, desc)| {
+            let Some(sound) = loaded.get(recipe) else {
+                return *until > now;
+            };
+            if let Some(sound) = sound.filter(|_| *until > now) {
+                let _ = audio.play(sound, *desc);
+            }
+            false
+        });
     }
 
     fn play_radios(

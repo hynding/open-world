@@ -21,6 +21,7 @@ pub(super) mod festive;
 mod film;
 mod grip;
 pub(super) mod guises;
+mod halls;
 mod homes;
 mod knock;
 mod law;
@@ -37,6 +38,7 @@ mod riders;
 mod rounds;
 mod shelves;
 mod sitters;
+mod tables;
 mod thieves;
 mod till;
 mod trade;
@@ -56,9 +58,11 @@ pub use doings::DailyWatch;
 pub use fares::FareWatch;
 pub(super) use fares::Shift;
 pub(super) use film::Extra;
+pub use halls::HallWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
 pub use law::{LawWatch, Seek};
+pub(in crate::play) use mail::mail_on_foot;
 pub(super) use missions::{Jobs, Missions};
 pub use missions::{MissionState, MissionWatch};
 pub use property::HouseWatch;
@@ -95,7 +99,7 @@ use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
 use ow_economy::{
-    Customer, EconomyRules, FareRules, HireRules, RoundRules, Shop, ShopKind, TillRules,
+    Customer, EconomyRules, FareRules, HallRules, HireRules, RoundRules, Shop, ShopKind, TillRules,
     TradeError, TradeRules, WorkRules,
 };
 use ow_entity::{Entity, World};
@@ -253,6 +257,13 @@ pub(super) enum Panel {
     /// The game of chess the player sits at, and the squares picked for the next move:
     /// each column and row, 0 to 7.
     Chess { picks: Vec<u8>, said: String },
+    /// The desk of a building people walk into, the question they are asked there, if any, and
+    /// what was last said.
+    Hall {
+        hall: halls::HallKey,
+        asks: Option<usize>,
+        said: String,
+    },
     /// A talk in the mission they are on, or are being asked about.
     Job,
     /// The player's phone, and what it last said.
@@ -586,6 +597,8 @@ pub(super) struct Town {
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
+    /// The footpaths that are being looked over for where one can be.
+    market_search: Option<market::Search>,
     /// Where water comes up out of the ground, which people walk round.
     wet: Vec<Geodetic>,
     /// Places along the walls that players have built.
@@ -645,6 +658,8 @@ pub(super) struct Town {
     fallen: BTreeSet<(TileId, u32)>,
     /// Who each line asked of the dialogue adapter is for.
     asked: BTreeMap<DialogueRequestId, PeerId>,
+    /// The buildings people walk into near the players, with whoever is in them.
+    halls: halls::Halls,
 }
 
 /// True when a point is inside a footprint, both in metres east and north.
@@ -760,6 +775,17 @@ impl Town {
             .map(|person| (person.id, person.place))
     }
 
+    /// Sets what is done in the buildings people walk into.
+    pub(super) fn with_halls(mut self, rules: HallRules) -> Self {
+        self.halls = halls::Halls::new(rules);
+        self
+    }
+
+    /// The rules of the buildings people walk into.
+    pub(super) fn hall_rules(&self) -> &HallRules {
+        self.halls.rules()
+    }
+
     pub(super) fn new(
         catalogue: Catalogue,
         economy: EconomyRules,
@@ -808,6 +834,7 @@ impl Town {
             looks_for_yard_sales: BTreeMap::new(),
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
+            market_search: None,
             wet: Vec::new(),
             parked: Vec::new(),
             shops: Vec::new(),
@@ -838,6 +865,7 @@ impl Town {
             settled: BTreeSet::new(),
             fallen: BTreeSet::new(),
             asked: BTreeMap::new(),
+            halls: halls::Halls::new(HallRules::default()),
         }
     }
 
@@ -1812,7 +1840,9 @@ impl PlayServer {
         if !is_as_known || (settled && !self.town.fallen.is_empty()) {
             self.town.settle_ruins(&self.ground, context.world, size);
         }
+        self.step_halls(context);
         let turn = self.street_turn(context.clock.simulated_seconds());
+        self.town.search_for_markets(&self.ceded, &self.ground);
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;
@@ -1865,8 +1895,7 @@ impl PlayServer {
             }
             let on_stage = turn.on_stage();
             if turn.has_market || on_stage.is_some() {
-                self.town
-                    .look_for_markets(&players, &self.ceded, &self.ground);
+                self.town.look_for_markets(&players);
             }
             let market = self.town.set_markets_out(
                 turn.has_market,
@@ -2098,6 +2127,7 @@ impl PlayServer {
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
                 Panel::Job => talking.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
+                Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
                     player.driving.is_none()
@@ -2180,7 +2210,12 @@ impl PlayServer {
             return false;
         }
         let place = player.place;
-        if let Some(index) = self.town.keeper_near(place, KEEPER_REACH_M) {
+        let sits = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| self.is_at_a_seat(player));
+        let keeper = self.town.keeper_near(place, KEEPER_REACH_M);
+        if let Some(index) = keeper.filter(|_| !sits) {
             let unit = &self.town.shops[index];
             if !unit.shop.is_open(hour, &self.town.economy) {
                 // The prompt says it is closed; the press goes no further.
@@ -2217,6 +2252,7 @@ impl PlayServer {
         if self.pick_up_bag(peer)
             || self.help_up(peer, context)
             || self.hand_over_order(peer, context)
+            || self.use_hall(peer)
         {
             return true;
         }
@@ -2289,6 +2325,9 @@ impl PlayServer {
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
             Panel::Chess { picks, .. } => self.choose_at_chess(peer, picks, line, context),
+            Panel::Hall { hall, asks, .. } => {
+                self.choose_at_hall(peer, (hall, asks), line, context);
+            }
             Panel::House { house, doing, .. } => {
                 self.choose_at_house(peer, (house, doing), line, context);
             }
@@ -2478,6 +2517,22 @@ impl PlayServer {
         self.tell_mod_of_item(peer, &id, context);
     }
 
+    /// The way to the nearest shop from a place, as somebody tells it.
+    fn way_to_a_shop(&self, who: &Identity, from: Geodetic) -> String {
+        match self.town.nearest_shop(from) {
+            // Directions are facts, so they are never reworded.
+            Some((name, bearing_rad, distance_m)) => say(
+                who,
+                &Topic::Directions {
+                    name,
+                    bearing_rad,
+                    distance_m,
+                },
+            ),
+            None => say(who, &Topic::NoDirections),
+        }
+    }
+
     fn ask(&mut self, peer: PeerId, person: u64, line: usize, context: &mut ServerContext<'_>) {
         let Some(other) = self.town.people.iter().find(|other| other.id == person) else {
             return;
@@ -2501,24 +2556,7 @@ impl PlayServer {
                 let said = self.speak(peer, &who, &situation, &Topic::HowAreYou, context);
                 day.map_or(said.clone(), |day| format!("{said} {day}"))
             }
-            1 => {
-                let shop = self
-                    .town
-                    .nearest_shop(from)
-                    .map(|(name, bearing, distance)| (name.to_owned(), bearing, distance));
-                match shop {
-                    // Directions are facts, so they are never reworded.
-                    Some((name, bearing_rad, distance_m)) => say(
-                        &who,
-                        &Topic::Directions {
-                            name: &name,
-                            bearing_rad,
-                            distance_m,
-                        },
-                    ),
-                    None => say(&who, &Topic::NoDirections),
-                }
-            }
+            1 => self.way_to_a_shop(&who, from),
             2 => self.give_errand(peer, person, from, context),
             3 => say(&who, &Topic::Farewell),
             4 if self.town.is_playing(person) => self.give_coin(peer, person),
@@ -2545,7 +2583,8 @@ impl PlayServer {
         {
             return None;
         }
-        if let Some(index) = self.town.keeper_near(player.place, KEEPER_REACH_M) {
+        let keeper = self.town.keeper_near(player.place, KEEPER_REACH_M);
+        if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
             let unit = &self.town.shops[index];
             return Some(if unit.shop.is_open(hour, &self.town.economy) {
                 format!("Press E to shop at {}", unit.shop.name)
@@ -2558,7 +2597,8 @@ impl PlayServer {
             });
         }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
-        if let Some(prompt) = at_feet.or_else(|| self.order_prompt(player)) {
+        let prompt = at_feet.or_else(|| self.order_prompt(player));
+        if let Some(prompt) = prompt.or_else(|| self.hall_prompt(player)) {
             return Some(prompt);
         }
         self.town
@@ -2575,6 +2615,7 @@ impl PlayServer {
             Panel::Job => self.job_lines(player),
             Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
+            Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
             Panel::Shop {

@@ -7,6 +7,7 @@
 
 use crate::entrance::doors_in;
 use crate::facade::{Front, Piece, WallWindows, clear_pane_uv, is_shed, storey_floors_m};
+use crate::hall::hall_doorway;
 use crate::mesh::{BuiltMesh, Hole, Site, linear, local_corners, variation};
 use crate::mural::mural_on;
 use crate::shopfront::{AWNING_M, SPLINTERS};
@@ -25,6 +26,8 @@ pub(crate) const HOLLOW_M: f64 = 0.9;
 const HOLLOW_COLOR: [u8; 3] = [34, 31, 28];
 /// How far out from the wall the splinters of a window are, in metres.
 const SPLINTERS_OUT_M: f64 = 0.01;
+/// How near the door of a hall no window breaks, in metres.
+const BESIDE_DOOR_M: f64 = 0.2;
 
 /// What the walls of a building look like: which windows are on each. Its corners run
 /// counter-clockwise.
@@ -195,7 +198,7 @@ pub fn window_panes(tile: &BuiltTile, building: u32) -> Vec<WindowPane> {
     let shops: Vec<(usize, Hole)> = tile
         .places
         .iter()
-        .filter(|place| place.building == building)
+        .filter(|place| place.building == building && place.is_shop())
         .map(|place| {
             let stored = usize::from(place.edge) % count;
             let wall = if reversed {
@@ -209,8 +212,20 @@ pub fn window_panes(tile: &BuiltTile, building: u32) -> Vec<WindowPane> {
         })
         .collect();
     let trades = !shops.is_empty();
+    let hall = tile.places.iter().find(|place| place.building == building);
     let covered = if trades {
         shops
+    } else if let Some(hall) = hall {
+        let (_, _, door) = match hall_doorway(tile, hall, 0) {
+            Some(open) => open,
+            None => return Vec::new(),
+        };
+        let (start, end, foot, top) = door.hole;
+        let beside_m = BESIDE_DOOR_M;
+        vec![(
+            door.wall,
+            (start - beside_m, end + beside_m, foot, top + beside_m),
+        )]
     } else {
         doors_in(tile, of, &corners)
     };

@@ -12,11 +12,12 @@ use super::{
     VANISH_BEYOND_M, offset,
 };
 use crate::play::GroundTiles;
+use crate::play::ground::BuiltWork;
 use crate::play::server::PlayServer;
 use crate::spawn_replicated;
 use crate::yard_sale_mesh::{YARD_SALE_M, yard_sale_solids};
 use ow_agents::identity;
-use ow_built::{BuiltTile, front_paths};
+use ow_built::{BuiltTile, GeoPoint};
 use ow_economy::Shop;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -113,8 +114,8 @@ impl Town {
         ceded: &[ServerArea],
         ground: &GroundTiles,
     ) {
-        let mut nearest: Option<(f64, &BuiltTile)> = None;
-        for tile in ground.built_tiles() {
+        let mut nearest: Option<(f64, &BuiltTile, &BuiltWork)> = None;
+        for (tile, worked) in ground.built_worked() {
             if self.looked_for_yard_sales.contains(&tile.id) || !self.settled.contains(&tile.id) {
                 continue;
             }
@@ -130,24 +131,30 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(middle))
                 .fold(f64::MAX, f64::min);
-            if nearest.is_none_or(|(least_m, _)| away_m < least_m) {
-                nearest = Some((away_m, tile));
+            if nearest.is_none_or(|(least_m, ..)| away_m < least_m) {
+                nearest = Some((away_m, tile, worked));
             }
         }
         // The others have their turn: it takes a while.
-        if let Some((_, tile)) = nearest {
+        if let Some((_, tile, worked)) = nearest {
             self.looks_for_yard_sales.remove(&tile.id);
             self.looked_for_yard_sales.insert(tile.id);
-            self.add_yard_sales(tile, ceded, ground);
+            self.add_yard_sales((tile, &worked.paths), ceded, ground);
         }
     }
 
-    fn add_yard_sales(&mut self, tile: &BuiltTile, ceded: &[ServerArea], ground: &GroundTiles) {
-        let mut houses: Vec<(u64, u64, [Pitch; 2])> = front_paths(tile)
-            .into_iter()
-            .filter_map(|(door, gate)| {
+    /// `paths` go from the doors of the houses of the tile to the street.
+    fn add_yard_sales(
+        &mut self,
+        (tile, paths): (&BuiltTile, &[(u32, GeoPoint, GeoPoint)]),
+        ceded: &[ServerArea],
+        ground: &GroundTiles,
+    ) {
+        let mut houses: Vec<(u64, u64, [Pitch; 2])> = paths
+            .iter()
+            .filter_map(|&(_, door, gate)| {
                 let house = number_of(door);
-                let at = |point: ow_built::GeoPoint| {
+                let at = |point: GeoPoint| {
                     let flat = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
                     let near_m = tile.buildings.first().map_or(0.0, |b| f64::from(b.base_m));
                     ground

@@ -81,7 +81,7 @@ pub(crate) fn mural_on(tile: &BuiltTile, index: usize) -> Option<Mural> {
     let doors: Vec<usize> = tile
         .places
         .iter()
-        .filter(|place| place.building as usize == index)
+        .filter(|place| place.building as usize == index && place.is_shop())
         .map(|place| {
             let edge = usize::from(place.edge) % count;
             if reversed {

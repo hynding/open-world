@@ -40,7 +40,7 @@ pub use server::{
     BurstMain, COURT_KEPT_CLEAR_M, CabStop, CarpentryWatch, ChargingWatch, ChessWatch,
     CollapseWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DailyWatch, DamageWatch,
     DetectorWatch, DigWatch, EquipmentWatch, FareWatch, FishingWatch, Flood, GasWatch,
-    GetIntoTrouble, GoOff, GolfWatch, HOST_FUNCTIONS, HaulWatch, HauloutWatch, HitchWatch,
+        GetIntoTrouble, GoOff, GolfWatch, HOST_FUNCTIONS, HaulWatch, HauloutWatch, HitchWatch, HallWatch,
     HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch,
     Lasting, LawWatch, LeakGas, LiftWatch, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, MendingWatch,
     MissionState, MissionWatch, ModLookedOver, ModWatch, NoiseWatch, OccasionWatch, PetWatch,

@@ -1,6 +1,7 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::airliners::AirRoute;
+use crate::body::Fineness;
 use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
@@ -29,7 +30,7 @@ use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hidden::{Hidden, may_be_short_m};
-use crate::earth::hints::{Hints, saved_line, whereabouts};
+use crate::earth::hints::{Hints, go_on_line, saved_line, whereabouts};
 use crate::earth::holidays::{self, HolidayLayer};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
@@ -68,6 +69,7 @@ use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
+use crate::earth::welcome::{Newcomers, Outing, Welcome};
 use crate::earth::wisps::Wisps;
 use crate::earth::wrack::WrackLayer;
 use crate::earth::{
@@ -192,6 +194,11 @@ const EAR_MOST_M_S: f64 = 150.0;
 const GUIDE_REFRESH_FRAMES: u32 = 90;
 /// How near the place a player must come to have arrived, in metres.
 const ARRIVED_WITHIN_M: f64 = 12.0;
+/// How far somebody on foot is moved from one frame to the next, in metres, when they did not
+/// go there but were brought.
+const SET_DOWN_BEYOND_M: f64 = 60.0;
+/// How little they go from one frame to the next once they are there, in metres.
+const SET_DOWN_WITHIN_M: f64 = 1.0;
 /// How long a line about the search stays up once there is no way to
 /// show, in frames.
 const NOTICE_FRAMES: u32 = 300;
@@ -199,7 +206,10 @@ const NOTICE_FRAMES: u32 = 300;
 const BY_NUMBER: &str = "Choose by number";
 const TAP_ONE: &str = "Tap one to choose it";
 /// What somebody who has just stepped into the world is told.
-const STEPPED_IN: &str = "You are in the world. Z leads out again";
+const STEPPED_IN: &str = "You are in the world";
+const MENU: &str = "Menu";
+/// What somebody is told who has taken the last of their first steps.
+const KNOWS_THE_WAY: &str = "You know your way now. The menu has things to do";
 /// The colour of the line drawn along the way to a place.
 const GUIDE_COLORS: [[f32; 4]; 2] = [[0.1, 0.75, 1.0, 1.0], [1.0, 0.68, 0.0, 1.0]];
 /// How far the line along the way is pulled toward the camera, as a
@@ -267,6 +277,8 @@ pub struct EarthViewerConfig {
     /// Where nobody on the beach settles down and nothing wild grows, such as the courts there,
     /// each with how far round it, in metres.
     pub beach_kept_clear: Vec<(Geodetic, f64)>,
+    /// How somebody is received who has just come.
+    pub newcomers: Newcomers,
     /// Where fireworks are let off from on the nights that have them, such as a barge.
     pub fireworks_from: Option<Geodetic>,
     /// The ways airliners take over the world.
@@ -300,6 +312,7 @@ impl EarthViewerConfig {
             wheels: Vec::new(),
             landmarks: Vec::new(),
             beach_kept_clear: Vec::new(),
+            newcomers: Newcomers::default(),
             fireworks_from: None,
             air_routes: Vec::new(),
             sea_routes: Vec::new(),
@@ -328,6 +341,8 @@ pub struct EarthViewer {
     maker: MakerLayer,
     /// Who the player is together with.
     friends: FriendLayer,
+    /// Receiving the player, if they have just come.
+    welcome: Welcome,
     config: EarthViewerConfig,
     camera: FlyCamera,
     /// The units the player reads.
@@ -559,6 +574,8 @@ struct Play {
     /// Whether the last line logged for `activity` could say how high the
     /// player was.
     height_logged: bool,
+    /// Whether the player is being brought somewhere.
+    brought: Brought,
     /// The way to a place the player asked for.
     guide: Option<Guide>,
     /// What helps the player drive, if they want it.
@@ -608,6 +625,7 @@ impl Play {
             told_at: None,
             activity: None,
             height_logged: false,
+            brought: Brought::default(),
             guide: None,
             drive_help: DriveHelp::default(),
             climb_help: ClimbHelp::default(),
@@ -624,6 +642,20 @@ impl Play {
             photo: None,
             money_cents: None,
         }
+    }
+
+    /// Shows the way to a place from the next frame on.
+    fn lead_to(&mut self, name: String, target: Geodetic) {
+        self.notice = (String::new(), 0);
+        self.guide = Some(Guide {
+            name,
+            target,
+            line: Vec::new(),
+            length_m: 0.0,
+            seconds: 0.0,
+            driving: false,
+        });
+        self.guide_age = GUIDE_REFRESH_FRAMES;
     }
 
     /// Takes the drawn line away.
@@ -775,6 +807,7 @@ impl EarthViewer {
             friends: FriendLayer::default(),
             menu: None,
             hints: Hints::default(),
+            welcome: Welcome::default(),
             credits_aside: false,
             spells: None,
             camera: FlyCamera::new(config.start),
@@ -1490,6 +1523,14 @@ impl EarthViewer {
         let shows_look = self.menu.as_ref().is_some_and(Menu::shows_look);
         play.controls.show_self(shows_look);
         play.controls.turn_with(carried);
+        // Whoever is brought somewhere else, to a hospital or the start of a challenge, looks the
+        // way they were set down, and not at the wall behind them.
+        let at = followed.transform.translation;
+        if play.brought.is_set_down(at, status.activity) {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let ahead = LocalFrame::at(place).direction_to_local(ahead);
+            play.controls.face(ahead.x.atan2(-ahead.z));
+        }
         if context.settings.drive_help && status.activity == PlayerActivity::Driving {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
             let ahead = LocalFrame::at(place).direction_to_local(ahead);
@@ -2139,6 +2180,7 @@ impl EarthViewer {
             let haunts = Haunts {
                 plants: self.flora.homes_near(eye, within_m),
                 trees,
+                day_of_year: day.day_of_year,
                 lamps,
             };
             let terrain = self.terrain.as_ref();
@@ -2579,6 +2621,14 @@ impl EarthViewer {
                         context.request_exit();
                         break;
                     }
+                    asked @ (Pressed::StepIn(_)
+                    | Pressed::ShowRound(_)
+                    | Pressed::LeaveOut
+                    | Pressed::Outing(_)) => {
+                        self.menu = None;
+                        self.receive(context, asked);
+                        break;
+                    }
                     Pressed::Spell(spelling) => {
                         self.menu = None;
                         // The key that chose it is not its first letter.
@@ -2587,6 +2637,13 @@ impl EarthViewer {
                     }
                 }
             }
+        } else if !busy && self.welcome.is_due(context, &self.config.newcomers) {
+            let mut at = whereabouts(context, self.play.is_some());
+            at.saved = self.saved_words(context);
+            if let Some((_, words)) = at.saved.first_mut() {
+                *words = go_on_line(words);
+            }
+            self.menu = Some(Menu::with_told(context.told.iter()).at_welcome(at));
         } else if !busy {
             self.open_menu(context);
         }
@@ -2606,6 +2663,98 @@ impl EarthViewer {
             context.spell(spelling);
         }
         was_open
+    }
+
+    /// Does what the player chose of the ways to begin and the things there are to do.
+    fn receive(&mut self, context: &mut ClientContext<'_>, asked: Pressed) {
+        match asked {
+            Pressed::StepIn(shown_round) => {
+                if shown_round {
+                    self.welcome.begin(context);
+                } else {
+                    context.settings.first_steps.stop();
+                }
+                self.step_in(context);
+            }
+            Pressed::ShowRound(true) => self.welcome.begin(context),
+            Pressed::ShowRound(false) => context.settings.first_steps.stop(),
+            Pressed::LeaveOut => self.welcome.leave_out(context),
+            Pressed::Outing(place) => {
+                if let (Some(play), Some(outing)) = (&mut self.play, self.welcome.offered(place)) {
+                    play.lead_to(outing.words, outing.at);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Steps into the world where somebody new does, or where the camera looks if no place
+    /// is known for that.
+    fn step_in(&mut self, context: &mut ClientContext<'_>) {
+        let Some((at, heading_rad)) = self.config.newcomers.start else {
+            context.press_for_them(Key::Enter);
+            return;
+        };
+        let terrain = self.terrain.as_ref();
+        let sight = Sight {
+            viewport: context.viewport,
+            ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
+            is_map: false,
+        };
+        let entry = self
+            .roam
+            .enter_at(at, heading_rad, &self.sky, &self.camera, &sight);
+        self.enter_world(context, entry);
+    }
+
+    /// Watches the player take their first steps, and shows them the way where one has to go
+    /// somewhere for them.
+    fn step_welcome(&mut self, context: &mut ClientContext<'_>) {
+        let menu_open = self.menu.as_ref().is_some_and(Menu::is_at_game);
+        let Some(play) = &mut self.play else {
+            return;
+        };
+        let looks_rad = play.controls.rig().heading_rad;
+        let seen = (looks_rad, menu_open, self.map_on, play.photo.is_some());
+        if self.welcome.step(context, seen) {
+            play.notice = (KNOWS_THE_WAY.to_owned(), NOTICE_FRAMES);
+        }
+        if let Some(guide) = &play.guide
+            && self.welcome.is_past(&guide.name, context)
+        {
+            play.guide = None;
+            play.erase_guide(context.ports.render.as_mut());
+        }
+        let Some(here) = play.followed.filter(|_| play.guide.is_none()) else {
+            return;
+        };
+        let built = self.built.as_ref();
+        let shop = || {
+            let signs = built.into_iter().flat_map(BuiltLayer::signs);
+            let near = signs.min_by(|a, b| {
+                flat_distance_m(here, a.at).total_cmp(&flat_distance_m(here, b.at))
+            })?;
+            Some(Outing {
+                words: near.name.clone(),
+                at: near.at,
+            })
+        };
+        let leads = self
+            .welcome
+            .leads_to(context, &self.config.newcomers, here, &shop);
+        if let Some(place) = leads {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: shown the way to {} at {:.5}, {:.5}",
+                    place.words,
+                    place.at.latitude_deg(),
+                    place.at.longitude_deg()
+                ),
+            );
+            play.lead_to(place.words, place.at);
+        }
     }
 
     /// Opens the menu, the settings or what can be done, whichever the player asks for.
@@ -2630,6 +2779,8 @@ impl EarthViewer {
         self.menu = Some(if wants_out {
             let mut at = whereabouts(context, plays);
             at.saved = self.saved_words(context);
+            let here = self.play.as_ref().and_then(|play| play.followed);
+            at.todo = self.welcome.todo(context, &self.config.newcomers, here);
             menu.at_game(at)
         } else if asks {
             menu.at_doable(whereabouts(context, plays))
@@ -2794,6 +2945,9 @@ impl EarthViewer {
             built: self.built.as_ref(),
         };
         let busy = busy && !self.roam.is_busy() || self.menu.is_some();
+        if self.menu.is_some() {
+            self.roam.hold_hint();
+        }
         let roamed = self.roam.step(context, world, &sight, busy);
         if let Some(entry) = roamed.enters {
             self.enter_world(context, entry);
@@ -2812,13 +2966,7 @@ impl EarthViewer {
 
     /// Steps into the world as somebody who plays in it.
     fn enter_world(&mut self, context: &mut ClientContext<'_>, entry: Entry) {
-        self.set_map(false);
-        self.touring = false;
-        let mut play = Play::new(&self.config, entry.heading_rad);
-        play.notice = (STEPPED_IN.to_owned(), NOTICE_FRAMES);
-        play.notices_seen = context.session.notice_count;
-        play.talk.0 = context.session.chat_count;
-        self.play = Some(play);
+        self.begin_play(context, entry.heading_rad);
         let at = Geodetic::new(entry.latitude_rad, entry.longitude_rad, 0.0);
         context.ports.telemetry.log(
             Severity::Info,
@@ -2830,6 +2978,22 @@ impl EarthViewer {
             ),
         );
         context.ask_door(DoorRequest::Enter(entry));
+    }
+
+    /// Follows the player from here on, who faces a compass direction in radians.
+    fn begin_play(&mut self, context: &ClientContext<'_>, heading_rad: f64) {
+        self.set_map(false);
+        self.touring = false;
+        let mut play = Play::new(&self.config, heading_rad);
+        // The button on a touch screen says by itself what it is.
+        let words = match context.name_of(Key::Escape).filter(|name| name != MENU) {
+            Some(name) => format!("{STEPPED_IN}. {MENU}: {name}"),
+            None => STEPPED_IN.to_owned(),
+        };
+        play.notice = (words, NOTICE_FRAMES);
+        play.notices_seen = context.session.notice_count;
+        play.talk.0 = context.session.chat_count;
+        self.play = Some(play);
     }
 
     /// Steps out of the world to look at it from outside, where that can be done.
@@ -2885,6 +3049,39 @@ impl EarthViewer {
         input
             .iter()
             .any(|event| matches!(event, InputEvent::Key { key, pressed: true } if *key == wanted))
+    }
+}
+
+/// Notices when a player has been brought somewhere else. They wait there until the ground has
+/// come, and stand the way they were set down only then.
+#[derive(Debug, Default)]
+struct Brought {
+    /// Where they were in the last frame, in Earth-centred metres.
+    was: Option<DVec3>,
+    is_on_the_way: bool,
+}
+
+impl Brought {
+    /// Whether they have just been set down, at a place in Earth-centred metres.
+    fn is_set_down(&mut self, now: DVec3, activity: PlayerActivity) -> bool {
+        let went_m = self.was.replace(now).map_or(0.0, |was| was.distance(now));
+        let is_there = match activity {
+            PlayerActivity::Waiting => {
+                self.is_on_the_way |= went_m > SET_DOWN_BEYOND_M;
+                false
+            }
+            PlayerActivity::OnFoot => {
+                self.is_on_the_way |= went_m > SET_DOWN_BEYOND_M;
+                self.is_on_the_way && went_m < SET_DOWN_WITHIN_M
+            }
+            // Whoever falls or drives goes as far by themselves.
+            _ => {
+                self.is_on_the_way = false;
+                false
+            }
+        };
+        self.is_on_the_way &= !is_there;
+        is_there
     }
 }
 
@@ -3007,6 +3204,16 @@ impl ClientModule for EarthViewer {
             }
         }
         let typing = typing || self.has_layer_keys();
+        // Whoever goes back to a saved game while they look at the world from outside is in
+        // it without having stepped in.
+        if self.play.is_none() && context.door() == DoorStands::Inside && context.status.is_some() {
+            let heading_rad = self.camera.pose().heading_rad;
+            self.begin_play(context, heading_rad);
+            if let Some(play) = &mut self.play {
+                play.notice = (context.session.notice.clone(), NOTICE_FRAMES);
+            }
+        }
+        self.step_welcome(context);
         let list_open = self.play.is_some()
             && context
                 .status
@@ -3069,6 +3276,7 @@ impl ClientModule for EarthViewer {
             if let Some(play) = &mut self.play {
                 // Before the first sound is made, so that none is made here.
                 play.sound.make_beside(context.ports, &mut self.inbox);
+                Fineness::make_beside(context.ports.task.as_mut());
             }
             self.advance_play(context);
             self.watch_run(context.elapsed_seconds);
@@ -3137,7 +3345,11 @@ impl ClientModule for EarthViewer {
             if self.hints.is_past(&play.notice.0, context.status) {
                 play.notice = (String::new(), 0);
             }
-            let quiet = play.notice.1 > 0 || play.guide.is_some() || points;
+            let is_shown_how = self.welcome.is_guiding(context)
+                && context
+                    .status
+                    .is_some_and(|status| status.activity == PlayerActivity::OnFoot);
+            let quiet = play.notice.1 > 0 || play.guide.is_some() || points || is_shown_how;
             let wide_px = context.viewport.width_px as f32 / context.viewport.scale_factor.max(0.1);
             let interpreter = &self.interpreter;
             self.hints.step(context, quiet, &|line| {
@@ -3335,6 +3547,10 @@ impl ClientModule for EarthViewer {
                 }
                 lines
             });
+            let first_step = self.welcome.told(context);
+            if let Some(told) = &first_step {
+                context.show_task(told);
+            }
             let set_aside = context
                 .status
                 .zip(settings.as_ref())
@@ -3343,7 +3559,8 @@ impl ClientModule for EarthViewer {
                     prompt: String::new(),
                     ..status.clone()
                 })
-                .or_else(|| self.runs.told(context));
+                .or_else(|| self.runs.told(context))
+                .or(first_step);
             let list_open = settings.is_some()
                 || context
                     .status
@@ -3383,6 +3600,7 @@ impl ClientModule for EarthViewer {
                     .map_or(0, |status| status.panel.len());
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
+            Hud::fit_lines(&mut own, wide_px);
             Hud::break_lines(&mut own, (wide_px, high_px));
             Hud::clear_task(&mut own, wide_px);
             // On a touch screen it goes by the hand, for the buttons are in the way.
@@ -3894,6 +4112,33 @@ mod tests {
         assert_eq!(after([0.016, 0.1, 0.05, 0.016, 0.1]), 1);
         assert_eq!(after([0.25; 5]), FASTEST_PACE);
         assert_eq!(after([0.016, 0.25, 0.016, 0.016, 0.016]), 1);
+    }
+
+    #[test]
+    fn who_is_brought_somewhere_is_set_down_once_they_are_there() {
+        use PlayerActivity::{Down, Freefall, OnFoot, Waiting};
+        let mut brought = Brought::default();
+        let mut set_down = |(east_m, activity): (f64, PlayerActivity)| {
+            brought.is_set_down(DVec3::new(east_m, 0.0, 0.0), activity)
+        };
+        let walks = [0.0, 0.1, 0.2, 5.0, 5.1].map(|at| set_down((at, OnFoot)));
+        assert_eq!(walks, [false; 5]);
+        // To a hospital, where they wait for the ground and then stand on it.
+        let hurt = [
+            (5.1, Down),
+            (1_600.0, Waiting),
+            (1_600.0, Waiting),
+            (1_649.0, OnFoot),
+            (1_649.0, OnFoot),
+            (1_649.1, OnFoot),
+        ];
+        assert_eq!(
+            hurt.map(&mut set_down),
+            [false, false, false, false, true, false]
+        );
+        // A long fall in slow frames is no such thing.
+        let falls = [(1_720.0, Freefall), (1_790.0, Freefall), (1_790.0, OnFoot)];
+        assert_eq!(falls.map(&mut set_down), [false; 3]);
     }
 
     #[test]

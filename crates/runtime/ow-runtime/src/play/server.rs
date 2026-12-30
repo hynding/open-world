@@ -92,6 +92,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_beside, posts_of};
+pub(in crate::play) use town::mail_on_foot;
 mod atop;
 mod charging;
 mod horses;
@@ -194,9 +195,9 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HouseWatch, LawWatch,
-    MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch, Seek, StreetWatch, StrikeWatch,
-    TheftWatch, TillWatch,
+    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HallWatch, HouseWatch,
+    LawWatch, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch, Seek, StreetWatch,
+    StrikeWatch, TheftWatch, TillWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -1557,6 +1558,7 @@ impl PlayServer {
         let mut shot_rules = ow_flight::ShotRules::default();
         let mut garage = garage::Garage::default();
         let mut cab_rules = ow_economy::CabRules::default();
+        let mut hall_rules = ow_economy::HallRules::default();
         let mut lift_rules = ow_assembly::LiftRules::default();
         let mut escalator_rules = ow_assembly::EscalatorRules::default();
         let mut property_rules = ow_economy::PropertyRules::default();
@@ -1637,6 +1639,7 @@ impl PlayServer {
             .and_then(|()| emergency_rules.apply(&rules))
             .and_then(|()| brigade_rules.apply(&rules))
             .and_then(|()| lift_rules.apply(&rules))
+            .and_then(|()| hall_rules.apply(&rules))
             .and_then(|()| escalator_rules.apply(&rules))
             .and_then(|()| hydrant_rules.apply(&rules))
             .and_then(|()| bucket_rules.apply(&rules))
@@ -1747,7 +1750,8 @@ impl PlayServer {
                         ..strike_rules
                     },
                 ),
-            ),
+            )
+            .with_halls(hall_rules),
             traffic: traffic::Traffic::new(
                 traffic_rules,
                 emergency_rules,
@@ -1906,6 +1910,7 @@ impl PlayServer {
             self.breakdowns.rules.rule_set(),
             self.brigade.rules.rule_set(),
             self.lift_rules.rule_set(),
+            self.town.hall_rules().rule_set(),
             self.escalator_rules.rule_set(),
             self.hydrants.rules.rule_set(),
             self.buckets.rules.rule_set(),

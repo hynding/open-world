@@ -16,8 +16,8 @@ type Plan = (f64, f64);
 
 /// How deep a room goes from its door, in metres.
 pub(crate) const DEEP_M: f64 = 8.0;
-/// How far a room goes to either side of its door, in metres.
-const ASIDE_M: f64 = 6.0;
+/// How far the room of a shop or a house goes to either side of its door, in metres.
+pub(crate) const ASIDE_M: f64 = 6.0;
 /// How far apart the ground under a room is asked for, in metres.
 const GROUND_EVERY_M: f64 = 1.0;
 /// The least length a partition has, in metres.
@@ -31,6 +31,8 @@ pub(crate) struct Behind {
     pub inward: Plan,
     /// How deep the box goes, in metres.
     pub deep_m: f64,
+    /// How far it goes to either side of the door, in metres.
+    pub aside_m: f64,
 }
 
 impl Behind {
@@ -47,13 +49,11 @@ impl Behind {
     /// The partitions a building with these corners needs, each from one end
     /// to the other.
     pub(crate) fn partitions(&self, corners: &[Plan]) -> Vec<(Plan, Plan)> {
+        let (aside_m, deep_m) = (self.aside_m, self.deep_m);
         let ways = [
-            (self.at(-ASIDE_M, 0.0), self.at(-ASIDE_M, self.deep_m)),
-            (
-                self.at(-ASIDE_M, self.deep_m),
-                self.at(ASIDE_M, self.deep_m),
-            ),
-            (self.at(ASIDE_M, self.deep_m), self.at(ASIDE_M, 0.0)),
+            (self.at(-aside_m, 0.0), self.at(-aside_m, deep_m)),
+            (self.at(-aside_m, deep_m), self.at(aside_m, deep_m)),
+            (self.at(aside_m, deep_m), self.at(aside_m, 0.0)),
         ];
         ways.into_iter()
             .flat_map(|(from, to)| within(corners, from, to))
@@ -66,8 +66,8 @@ impl Behind {
         let mut room = corners.to_vec();
         for (out, most) in [
             (self.inward, self.deep_m),
-            (along, ASIDE_M),
-            ((-along.0, -along.1), ASIDE_M),
+            (along, self.aside_m),
+            ((-along.0, -along.1), self.aside_m),
         ] {
             // How far past this side of the box a place is.
             let past =
@@ -136,6 +136,25 @@ pub fn home_places(
     inward_rad: f64,
     deep_m: f64,
 ) -> Vec<GeoPoint> {
+    places_behind(building, door, inward_rad, (deep_m, ASIDE_M))
+}
+
+/// The same for the room of a hall of a size, as [`hall_room_m`](crate::hall_room_m) has it.
+pub fn hall_places(
+    building: &Building,
+    door: GeoPoint,
+    inward_rad: f64,
+    size: u8,
+) -> Vec<GeoPoint> {
+    places_behind(building, door, inward_rad, crate::hall::hall_room_m(size))
+}
+
+fn places_behind(
+    building: &Building,
+    door: GeoPoint,
+    inward_rad: f64,
+    (deep_m, aside_m): (f64, f64),
+) -> Vec<GeoPoint> {
     let base_m = f64::from(building.base_m);
     let site = Site::at(door, base_m);
     let corners = local_corners(building, &site);
@@ -143,10 +162,11 @@ pub fn home_places(
         door: (0.0, 0.0),
         inward: inward_rad.sin_cos(),
         deep_m,
+        aside_m,
     };
     let steps = |most: f64| (most / GROUND_EVERY_M).round() as i32;
     let mut found = Vec::new();
-    for aside in -steps(ASIDE_M)..=steps(ASIDE_M) {
+    for aside in -steps(aside_m)..=steps(aside_m) {
         for deep in 0..=steps(deep_m) {
             let at = behind.at(
                 f64::from(aside) * GROUND_EVERY_M,
@@ -175,6 +195,7 @@ mod tests {
         door: (15.0, 0.0),
         inward: (0.0, 1.0),
         deep_m: DEEP_M,
+        aside_m: ASIDE_M,
     };
 
     #[test]
