@@ -85,6 +85,12 @@ impl Listener {
         });
     }
 
+    /// Has what was put there hang so, or lie or turn another way.
+    fn alter(&mut self, id: u64, alter: impl Fn(&mut ReplicatedEntity)) {
+        let mut entities = self.snapshot.entities.iter_mut();
+        alter(entities.find(|entity| entity.id.0 == id).unwrap());
+    }
+
     fn frame(&mut self) {
         self.seconds += FRAME_S;
         self.status.tick += 2;
@@ -668,4 +674,182 @@ fn a_script_cannot_fill_the_ears_with_sounds() {
         assert!(listener.sound.mixer.brought.sounding().len() <= 17);
     }
     assert!(!listener.sound.mixer.brought.sounding().is_empty());
+}
+
+const MAN: Vec3 = Vec3::new(0.5, 1.8, 0.3);
+
+#[test]
+fn a_house_creaks_and_then_comes_down() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let noise = |kind: NoiseKind, energy_j: f32| Noise {
+        kind,
+        at: aside(20.0),
+        energy_j,
+    };
+    listener.noises = vec![noise(NoiseKind::Creak, 0.0)];
+    listener.run(0.5);
+    assert_eq!(listener.times(Recipe::Creak), 1);
+    let wood = NoiseKind::Broke(ow_destruction::Material::Wood);
+    listener.noises = vec![noise(wood, 3.0e6)];
+    listener.run(0.5);
+    assert_eq!(listener.times(Recipe::Collapse), 1);
+}
+
+#[test]
+fn a_bumper_scrapes_only_while_the_car_goes() {
+    use ow_vehicles::{Held, Parts, car_part};
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let goes = |listener: &mut Listener, by_m: f64| {
+        for step in 0..60 {
+            // Up and away: down would be into the sea.
+            let along = DVec3::Y * (f64::from(step) * FRAME_S * -by_m);
+            listener.put(5, StandIn::Car, CAR, aside(8.0) + along);
+            listener.alter(5, |car| {
+                if let Appearance::Figure { dents, .. } = &mut car.appearance {
+                    let parts = Parts::WHOLE.with(car_part::REAR_BUMPER, Held::Loose);
+                    *dents = dents.with_parts(parts);
+                }
+            });
+            listener.frame();
+        }
+    };
+    goes(&mut listener, 9.0);
+    assert!(listener.goes_on(Recipe::Scrape));
+    assert!(!listener.goes_on(Recipe::Clatter));
+    listener.run(1.5);
+    assert!(!listener.goes_on(Recipe::Scrape));
+}
+
+#[test]
+fn a_truck_beeps_backwards_and_a_car_does_not() {
+    use ow_math::Quat;
+    let truck = [ow_vehicles::CarKind::BoxTruck, ow_vehicles::CarKind::Saloon];
+    for (kind, beeps) in truck.into_iter().zip([true, false]) {
+        for ahead in [false, true] {
+            let mut listener = Listener::new(PlayerActivity::OnFoot);
+            let rules = kind.rules(&ow_vehicles::CarRules::default());
+            let size = Vec3::new(
+                rules.width_m as f32,
+                rules.height_m as f32,
+                rules.length_m as f32,
+            );
+            // It faces the way it goes, or the other.
+            let facing = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+            let way = if ahead { 1.0 } else { -1.0 };
+            for step in 0..60 {
+                let along = DVec3::Y * (f64::from(step) * FRAME_S * 2.0 * way);
+                listener.put(5, StandIn::Car, size, aside(8.0) + along);
+                listener.alter(5, |car| car.transform.rotation = facing);
+                listener.frame();
+            }
+            assert_eq!(listener.goes_on(Recipe::Backing), beeps && !ahead);
+        }
+    }
+}
+
+#[test]
+fn a_car_that_sinks_bubbles_for_a_while_and_is_still() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.status.sea_level_m = 20.0;
+    listener.put(5, StandIn::Car, CAR, aside(8.0));
+    listener.run(3.0);
+    assert!(listener.goes_on(Recipe::Bubbles) && !listener.goes_on(Recipe::EngineLow));
+    listener.run(26.0);
+    assert!(!listener.goes_on(Recipe::Bubbles));
+}
+
+#[test]
+fn what_people_do_with_their_bodies_is_heard_as_they_begin() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    for id in [1, 6] {
+        listener.put(id, StandIn::Person, MAN, aside(3.0 * (id - 1) as f64));
+    }
+    listener.run(0.2);
+    for (kind, recipe, times) in [
+        (StandIn::Striking, Recipe::Whoosh, 2),
+        (StandIn::Rolling, Recipe::Rustle, 2),
+        (StandIn::Hanging, Recipe::Rustle, 4),
+    ] {
+        for id in [1, 6] {
+            listener.put(id, kind, MAN, aside(3.0 * (id - 1) as f64));
+        }
+        listener.run(0.4);
+        assert_eq!(listener.times(recipe), times, "{kind:?}");
+    }
+    assert!(!listener.goes_on(Recipe::Scuff));
+    listener.status.speed_m_s = 5.0;
+    listener.put(1, StandIn::Sliding, MAN, here());
+    listener.run(0.4);
+    assert!(listener.goes_on(Recipe::Scuff));
+}
+
+#[test]
+fn low_steps_are_soft() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let mut gain_of = |kind: StandIn| {
+        listener.put(1, kind, MAN, here());
+        listener.run(0.2);
+        listener.status.footsteps += 1;
+        listener.run(0.2);
+        listener.sound.mixer.played.last().unwrap().1
+    };
+    let upright = gain_of(StandIn::Person);
+    assert!(gain_of(StandIn::Crouching) < upright * 0.6);
+}
+
+#[test]
+fn two_who_stand_together_talk_and_one_alone_does_not() {
+    let said = |apart_m: f64| {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.put(5, StandIn::Person, MAN, aside(4.0));
+        listener.put(6, StandIn::Person, MAN, aside(4.0 + apart_m));
+        listener.run(40.0);
+        listener.times(Recipe::Talk) + listener.times(Recipe::Ask)
+    };
+    let times = said(1.15);
+    assert!((6..18).contains(&times), "{times}");
+    assert_eq!(said(6.0), 0);
+}
+
+#[test]
+fn whoever_speaks_to_the_player_has_a_voice_of_their_own() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.put(5, StandIn::Person, MAN, aside(1.5));
+    listener.noises = vec![Noise {
+        kind: NoiseKind::Asks,
+        at: aside(1.5),
+        energy_j: 0.0,
+    }];
+    listener.run(0.4);
+    assert_eq!(listener.times(Recipe::Ask), 1);
+}
+
+#[test]
+fn a_gale_howls_round_houses_and_a_breeze_does_not() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.status.weather.wind_east_m_s = 6.0;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Gale));
+    listener.status.weather.wind_east_m_s = 19.0;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Gale));
+}
+
+#[test]
+fn the_edge_of_a_wave_is_heard_while_it_moves() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    for (speed_m_s, heard) in [(1.6, true), (0.0, false), (-0.7, true)] {
+        listener.around.run_up = Some((aside(3.0), speed_m_s));
+        listener.run(0.5);
+        assert_eq!(listener.goes_on(Recipe::Swash), heard, "{speed_m_s}");
+    }
+}
+
+#[test]
+fn a_skateboard_rolls_and_does_not_tick_like_a_bicycle() {
+    let mut listener = Listener::new(PlayerActivity::Riding);
+    listener.status.speed_m_s = 4.0;
+    listener.put(1, StandIn::Bike, Vec3::new(0.2, 0.12, 0.8), here());
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Rolling) && !listener.goes_on(Recipe::Freewheel));
 }

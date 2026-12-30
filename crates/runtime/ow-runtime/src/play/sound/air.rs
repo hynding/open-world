@@ -1,6 +1,7 @@
 //! The air, the sea, the town, fire and the ground: what is all around.
 
 use super::mixer::{Mixer, Sounding};
+use super::own::with_speed;
 use super::scene::{Shut, SoundScene};
 use crate::airliners::AirSort;
 use crate::fireworks::Display;
@@ -16,6 +17,19 @@ use std::f64::consts::TAU;
 const RAIN_MM_H: f64 = 4.0;
 /// The wind the sounds of it were made for, in metres per second.
 const WIND_M_S: f64 = 8.0;
+/// The wind that the howl of a gale was made for and the least there is any in, in metres
+/// per second. Where nothing stands it has little to howl round, and it is so much quieter,
+/// in decibels; indoors it is heard at the windows, and only so much quieter.
+const GALE_M_S: f64 = 17.0;
+const GALE_FROM_M_S: f64 = 10.0;
+const BARE_DB: f32 = -9.0;
+const AT_WINDOWS_DB: f32 = -9.0;
+/// How much louder the thin sheet of a wave is for ten times its speed, in decibels, how
+/// much quieter while it slides back, and the least speed it is heard at, in metres per
+/// second.
+const SWASH_DB_TENFOLD: f32 = 24.0;
+const SLIDES_BACK_DB: f32 = -5.0;
+const SWASH_FROM_M_S: f64 = 0.08;
 /// How many trees rustle as loud as the sound of leaves.
 const TREES: f32 = 8.0;
 /// Waves shorter than this lap and do not break, in metres.
@@ -217,6 +231,20 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         // The noise of air grows with the fifth power of its speed.
         let more_db = 5.0 * times_db(wind_m_s / WIND_M_S);
         around("wind", Recipe::Wind, more_db + inside_db);
+        if wind_m_s > GALE_FROM_M_S {
+            let bare_db = if scene.around.blocks.is_empty() {
+                BARE_DB
+            } else {
+                0.0
+            };
+            let shut_db = if shut == Shut::Out {
+                0.0
+            } else {
+                AT_WINDOWS_DB
+            };
+            let gale_db = 5.0 * times_db(wind_m_s / GALE_M_S);
+            around("gale", Recipe::Gale, gale_db + bare_db + shut_db);
+        }
         let near = scene
             .around
             .trees
@@ -327,6 +355,26 @@ fn near_things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             Sounding {
                 bus: AudioBus::Ambience,
                 ..Sounding::at(Recipe::Brook, creek.place).louder(fuller_db)
+            },
+        );
+    }
+    if let Some((edge, speed_m_s)) = scene.around.run_up
+        && speed_m_s.abs() > SWASH_FROM_M_S
+    {
+        let recipe = Recipe::Swash;
+        let (back_db, pitch) = if speed_m_s < 0.0 {
+            (SLIDES_BACK_DB, 0.82)
+        } else {
+            (0.0, 1.0)
+        };
+        let fast = speed_m_s.abs() as f32;
+        mixer.hold(
+            ("swash", 0),
+            Sounding {
+                bus: AudioBus::Ambience,
+                ..Sounding::at(recipe, edge)
+                    .louder(with_speed(recipe, fast, SWASH_DB_TENFOLD) + back_db)
+                    .pitched(pitch)
             },
         );
     }

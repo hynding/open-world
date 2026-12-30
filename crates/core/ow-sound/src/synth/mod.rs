@@ -4,6 +4,8 @@ mod blows;
 mod fair;
 mod life;
 mod machines;
+mod moves;
+mod ruin;
 mod steps;
 mod weather;
 
@@ -104,6 +106,23 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Hydraulics => machines::hydraulics(),
         Sweeping => machines::sweeping(),
         WingClaps => life::wing_claps(),
+
+        Collapse => ruin::collapse(),
+        Creak => ruin::creak(),
+        Ratchet => ruin::ratchet(),
+        Scrape => ruin::scrape(),
+        Clatter => ruin::clatter(),
+        Scuff => moves::scuff(),
+        Rustle => moves::rustle(),
+        Whoosh => moves::whoosh(),
+        Rolling => moves::rolling(),
+        Swash => weather::swash(),
+        Gale => weather::gale(),
+        Bubbles => weather::bubbles(),
+        Talk => life::talk(),
+        Ask => life::ask(),
+        Sporty => machines::sporty(recipe.made_at()),
+        Backing => machines::backing(),
 
         Tick => fair::tick(),
         Open => fair::open(),

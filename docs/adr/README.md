@@ -358,3 +358,5 @@ core crate, and any exception to the engineering standards.
 | [0590](0590-a-kind-of-car-drives-as-it-is.md) | The paint a car was made in says its kind, and each kind has rules of its own |
 | [0591](0591-tyres-let-go-and-the-car-helps.md) | Tyres hold less once they slide, the engine drives one axle or both, and the car helps its driver |
 | [0592](0592-sports-cars-vans-and-box-trucks.md) | Sports cars, delivery vans and box trucks stand and drive in the streets |
+| [0680](0680-the-client-hears-what-it-sees.md) | Sounds of the newest features follow from what is shown, and the server says only four new kinds of noise |
+| [0681](0681-voices-without-words.md) | People who talk have voices without words, each their own |

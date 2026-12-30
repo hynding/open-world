@@ -141,6 +141,7 @@ impl PlayServer {
             self.damage.book.set(key.0, key.1, condition);
             let physics = context.ports.physics.as_mut();
             if let Some(trunk) = self.damage.drop_trunk(key, physics) {
+                self.noise.make(NoiseKind::Ratchet, here, 0.0);
                 self.noise.make(
                     NoiseKind::Broke(trunk.top.material()),
                     trunk.foot_ecef,
@@ -172,6 +173,7 @@ impl PlayServer {
         }
         self.damage.book.set(key.0, key.1, Condition::AS_BUILT);
         self.damage.sweep(key, context);
+        self.noise.make(NoiseKind::Ratchet, here, 0.0);
         let line = format!("a player put a {kind} together again");
         context.ports.telemetry.log(Severity::Info, "play", &line);
         format!("{name}: the {kind} is together again.")

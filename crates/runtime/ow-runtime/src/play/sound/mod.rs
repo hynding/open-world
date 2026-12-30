@@ -14,6 +14,8 @@ mod others;
 mod own;
 mod radio;
 mod scene;
+mod talk;
+mod worn;
 
 pub(crate) use brought::LONGEST_S as LONGEST_MOD_SOUND_S;
 pub use scene::{Around, Block, Creek, FixedSound, FromMods, Ride, Shut, SoundScene, Underfoot};
@@ -161,6 +163,7 @@ impl WorldSound {
         if scene.status.activity != PlayerActivity::Waiting {
             self.own.sound(scene, &mut self.mixer);
             let passing = self.others.sound(scene, &mut self.mixer);
+            talk::sound(scene, self.others.standing(), &mut self.mixer);
             self.radios.sound(scene, &passing, &mut self.mixer);
             self.air.sound(scene, &mut self.mixer);
             self.hear_noises(scene);
@@ -200,10 +203,14 @@ impl WorldSound {
             if noise.kind == NoiseKind::Splash && away_m < OWN_WITHIN_M {
                 continue;
             }
+            let voice = match noise.kind {
+                NoiseKind::Says | NoiseKind::Asks => talk::voice_at(scene, noise.at),
+                _ => 1.0,
+            };
             for voicing in noise.voicings() {
                 let mut sounding = Sounding::at(voicing.recipe, noise.at);
                 sounding.level_db = voicing.level_db;
-                sounding.pitch = voicing.pitch;
+                sounding.pitch = voicing.pitch * voice;
                 self.mixer.once(sounding);
             }
         }

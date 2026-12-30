@@ -14,6 +14,7 @@ use super::{
 use crate::play::{BenchWatch, CollapseWatch, DamageWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
+use ow_sound::NoiseKind;
 
 /// Where the bench stands, in metres east and north of the start.
 const BENCH_AT_M: (f64, f64) = (-14.0, 8.0);
@@ -120,6 +121,11 @@ pub fn check_apart(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<ApartRe
         seen.fittings_down == 1 && pieces == 4 && benches(&session).len() + 1 == stood,
         || format!("{pieces} pieces lie there: {seen:?}"),
     )?;
+    let turned = lock(&session.shared)
+        .noises
+        .iter()
+        .any(|noise| noise.kind == NoiseKind::Ratchet);
+    expect(turned, || "the wrench was not heard".to_owned())?;
     let is_down = |session: &Session| !lock(&session.shared).damage.is_empty();
     expect(is_down(&session), || {
         "the player was not told that the bench is down".to_owned()

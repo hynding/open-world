@@ -1528,6 +1528,19 @@ impl Town {
             .map(|(person, _)| person)
     }
 
+    /// What somebody says to a player who has such a panel open, and where they stand.
+    pub(super) fn told<'a>(&self, panel: &'a Panel) -> Option<(Geodetic, &'a str)> {
+        let told = match panel {
+            Panel::Talk { person, said } => {
+                let who = self.people.iter().find(|other| other.id == *person)?;
+                Some((who.place, said.as_str()))
+            }
+            Panel::Shop { shop, said, .. } => Some((self.shops.get(*shop)?.counter, said.as_str())),
+            _ => None,
+        };
+        told.filter(|(_, said)| !said.is_empty())
+    }
+
     /// The nearest shop with a door to a place: its name, the compass
     /// direction to its door in radians and the distance in metres.
     fn nearest_shop(&self, place: Geodetic) -> Option<(&str, f64, f64)> {
