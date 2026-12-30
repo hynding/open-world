@@ -94,6 +94,16 @@ pub enum Next {
     Leave,
 }
 
+/// How somebody in a mission is while they are where it has them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pose {
+    /// Standing.
+    #[default]
+    Stands,
+    /// Dancing.
+    Dances,
+}
+
 /// What a mission does to its world as something in it is done.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
@@ -112,6 +122,9 @@ pub enum Effect {
     Send(usize, f64, f64),
     /// A member of the cast comes, to where their line puts them.
     Come(usize),
+    /// A member of the cast is like this from now on wherever the mission has
+    /// them stand, until it has them do something else.
+    Pose(usize, Pose),
     /// A member of the cast goes back to their own day.
     Go(usize),
     /// A member of the cast thinks well of the player from now on.

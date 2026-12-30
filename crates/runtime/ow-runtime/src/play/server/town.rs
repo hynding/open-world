@@ -402,6 +402,8 @@ struct Person {
     rested_at: Option<Geodetic>,
     /// What they have to do with music on the street.
     music: Option<Music>,
+    /// How a mission has them be where they stand.
+    poses: ow_scenario::Pose,
     /// Whether they run, and whether that is in a race.
     runs: bool,
     races: bool,
@@ -1083,6 +1085,7 @@ impl Town {
                         rest: None,
                         rested_at: None,
                         music: None,
+                        poses: ow_scenario::Pose::Stands,
                         runs: runs.is_some(),
                         races: slot.races,
                         on_wide_path,

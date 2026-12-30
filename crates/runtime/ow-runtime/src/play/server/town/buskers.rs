@@ -347,13 +347,15 @@ pub(super) fn is_on_road(stretches: &BTreeMap<TileId, Vec<Stretch>>, at: Geodeti
 }
 
 impl Person {
-    /// Whether they stand in their place before a band.
+    /// Whether they stand in their place before a band, or have it for their
+    /// part in a mission.
     pub(super) fn dances(&self) -> bool {
-        matches!(
-            self.music,
-            Some(Music::Stops { kind: StageKind::Concert, at, .. })
-                if apart(self.place, at).0 < THERE_M
-        )
+        self.poses == ow_scenario::Pose::Dances
+            || matches!(
+                self.music,
+                Some(Music::Stops { kind: StageKind::Concert, at, .. })
+                    if apart(self.place, at).0 < THERE_M
+            )
     }
 
     /// Whether they are at a place, near enough to be in it.

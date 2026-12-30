@@ -13,7 +13,7 @@ const MAX_LISTED: usize = 256;
 const DONE_BYTES: usize = 2;
 const WORD_BYTES: usize = 1;
 const THING_BYTES: usize = 1;
-const MEMBER_BYTES: usize = 3;
+const MEMBER_BYTES: usize = 4;
 const WAY_BYTES: usize = 16;
 
 /// Where somebody stands and which way they face.
@@ -61,6 +61,20 @@ fn is_on_the_globe(latitude_rad: f64, longitude_rad: f64) -> bool {
     latitude_rad.abs() <= std::f64::consts::FRAC_PI_2 && longitude_rad.abs() <= std::f64::consts::PI
 }
 
+/// How somebody in a mission is where they stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeptPose {
+    /// Standing.
+    #[default]
+    Stands,
+    /// Dancing.
+    Dances,
+}
+
+impl KeptPose {
+    const ALL: [Self; 2] = [Self::Stands, Self::Dances];
+}
+
 /// Somebody who has a part in a mission.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct KeptMember {
@@ -68,6 +82,8 @@ pub struct KeptMember {
     pub place: Option<KeptPlace>,
     /// Whether they go along with whoever is on the mission.
     pub follows: bool,
+    /// How they are once they are where they are to be.
+    pub pose: KeptPose,
     /// The places they are on their way to, a latitude and a longitude in
     /// radians each, the next first.
     pub way: Vec<(f64, f64)>,
@@ -141,6 +157,7 @@ pub(crate) fn write_missions(to: &mut ByteWriter, missions: &KeptMissions) {
             place.write(to);
         }
         to.u8(u8::from(member.follows));
+        to.u8(member.pose as u8);
         let way = some_of(&member.way, MAX_LISTED);
         to.varint(way.len() as u64);
         for (latitude_rad, longitude_rad) in way {
@@ -221,8 +238,13 @@ pub(crate) fn read_missions(from: &mut ByteReader<'_>) -> Result<Option<KeptMiss
             Some(false) => None,
             None => return Ok(None),
         };
-        let (Some(follows), Some(count)) = (yes(from)?, listed(from, WAY_BYTES, MAX_LISTED)?)
-        else {
+        let (Some(follows), Some(pose)) = (
+            yes(from)?,
+            KeptPose::ALL.get(usize::from(from.u8()?)).copied(),
+        ) else {
+            return Ok(None);
+        };
+        let Some(count) = listed(from, WAY_BYTES, MAX_LISTED)? else {
             return Ok(None);
         };
         let mut way = Vec::with_capacity(count);
@@ -239,6 +261,7 @@ pub(crate) fn read_missions(from: &mut ByteReader<'_>) -> Result<Option<KeptMiss
         cast.push(KeptMember {
             place,
             follows,
+            pose,
             way,
         });
     }
@@ -277,11 +300,13 @@ pub(crate) fn example() -> KeptMissions {
                 KeptMember {
                     place: Some(place),
                     follows: true,
+                    pose: KeptPose::Stands,
                     way: Vec::new(),
                 },
                 KeptMember {
                     place: None,
                     follows: false,
+                    pose: KeptPose::Dances,
                     way: vec![(0.591, -2.071)],
                 },
             ],

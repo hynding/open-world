@@ -212,6 +212,7 @@ impl Person {
     /// Ends their agreement and sends them back to where they were going.
     pub(super) fn is_let_go(&mut self) {
         self.hired = None;
+        self.poses = ow_scenario::Pose::Stands;
         if matches!(self.composure, Composure::Calm | Composure::Fleeing { .. }) {
             self.composure = Composure::Returning;
         }
@@ -267,6 +268,7 @@ impl Person {
             None => Wants::Part,
         };
         self.at_stop = None;
+        self.poses = ow_scenario::Pose::Stands;
         self.waits(along_with.unwrap_or(NOBODY), wants);
     }
 
@@ -420,6 +422,7 @@ impl Town {
             rest: None,
             rested_at: None,
             music: None,
+            poses: ow_scenario::Pose::Stands,
             runs: false,
             races: false,
             on_wide_path: false,

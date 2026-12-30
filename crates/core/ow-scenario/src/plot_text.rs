@@ -3,7 +3,8 @@
 use crate::parse::{at_end, deck, deck_words, goal, goal_words, number, positive, spot};
 use crate::plot::LEAVE;
 use crate::{
-    Answer, Effect, Ending, Failure, Member, Need, Next, Plot, Scenario, Step, Talk, Thing, Way,
+    Answer, Effect, Ending, Failure, Member, Need, Next, Plot, Pose, Scenario, Step, Talk, Thing,
+    Way,
 };
 
 /// What `then`, `do` and `need` lines belong to.
@@ -102,6 +103,7 @@ fn effect(plot: &Plot, rest: &str) -> Result<Effect, String> {
             number(words.next(), "the longitude in degrees")?,
         ),
         "come" => Effect::Come(member(plot, words.next())?),
+        "dance" => Effect::Pose(member(plot, words.next())?, Pose::Dances),
         "go" => Effect::Go(member(plot, words.next())?),
         "thank" => Effect::Thank(member(plot, words.next())?),
         "wrong" => Effect::Wrong(member(plot, words.next())?),
@@ -406,6 +408,9 @@ impl Scenario {
                 format!("send {} {latitude} {longitude}", who(member))
             }
             Effect::Come(member) => format!("come {}", who(member)),
+            Effect::Pose(member, Pose::Dances) => format!("dance {}", who(member)),
+            // Whoever stays, stands.
+            Effect::Pose(member, Pose::Stands) => format!("stay {}", who(member)),
             Effect::Go(member) => format!("go {}", who(member)),
             Effect::Thank(member) => format!("thank {}", who(member)),
             Effect::Wrong(member) => format!("wrong {}", who(member)),

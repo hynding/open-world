@@ -51,7 +51,7 @@ pub use mission_rules::MissionRules;
 pub use parse::ScenarioError;
 pub use plot::{
     Answer, Effect, Ending, Failure, Leaves, MAX_TALK_CHARS, MAX_TALK_LINES, Member, Need, Next,
-    Plot, Talk, Thing, Way,
+    Plot, Pose, Talk, Thing, Way,
 };
 pub use runner::{
     Activity, Checkpoint, Known, KnownMember, Observation, Runner, ScenarioEvent, distance_m,

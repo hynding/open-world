@@ -22,10 +22,12 @@ use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_scenario::{
-    Checkpoint, Effect, Known, KnownMember, MissionRules, Observation, Runner, Scenario,
+    Checkpoint, Effect, Known, KnownMember, MissionRules, Observation, Pose, Runner, Scenario,
     ScenarioEvent,
 };
-use ow_session::{Appearance, KeptMember, KeptMission, KeptMissions, KeptPlace, PrimitiveShape};
+use ow_session::{
+    Appearance, KeptMember, KeptMission, KeptMissions, KeptPlace, KeptPose, PrimitiveShape,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// How near a player whoever offers a mission is put out, and how far from
@@ -80,6 +82,8 @@ struct Role {
     /// Where they are; `None` while they are not in the world.
     spot: Option<Spot>,
     does: Does,
+    /// How they are while they stand.
+    pose: Pose,
     harmed: bool,
     lost: bool,
     /// How many ticks they have waited for what they are to stand on.
@@ -238,6 +242,7 @@ impl Offer {
                     id: number_of(&self.scenario.id, &member.id),
                     spot: self.home(index).filter(|_| is_there),
                     does: Does::Stands,
+                    pose: Pose::Stands,
                     harmed: false,
                     lost: false,
                     waited: 0,
@@ -724,6 +729,11 @@ impl PlayServer {
                 places.push_back((*latitude_deg, *longitude_deg));
                 from_now = Some((*member, Does::Goes(places)));
             }
+            Effect::Pose(member, pose) => {
+                if let Some(role) = offer.cast.get_mut(*member) {
+                    role.pose = *pose;
+                }
+            }
             Effect::Come(member) => {
                 let home = offer.home(*member);
                 if let Some(role) = offer.cast.get_mut(*member) {
@@ -734,6 +744,7 @@ impl PlayServer {
                 if let Some(role) = offer.cast.get_mut(*member) {
                     role.spot = None;
                     role.does = Does::Stands;
+                    role.pose = Pose::Stands;
                     if let Some(person) = self.town.somebody(role.id) {
                         person.is_let_go();
                     }
@@ -756,6 +767,7 @@ impl PlayServer {
             && let Some(role) = offer.cast.get_mut(member)
         {
             role.does = does;
+            role.pose = Pose::Stands;
             let follows = role.does == Does::Follows;
             if let Some(person) = self.town.somebody(role.id) {
                 person.plays_a_part(follows.then_some(peer));
@@ -944,6 +956,10 @@ impl PlayServer {
             let way: VecDeque<(f64, f64)> = (kept.way.iter())
                 .map(|(north, east)| (north.to_degrees(), east.to_degrees()))
                 .collect();
+            role.pose = match kept.pose {
+                KeptPose::Stands => Pose::Stands,
+                KeptPose::Dances => Pose::Dances,
+            };
             role.does = match (kept.follows, way.is_empty()) {
                 (true, _) => Does::Follows,
                 (false, true) => Does::Stands,
@@ -1093,8 +1109,10 @@ impl PlayServer {
                 continue;
             };
             let Does::Goes(places) = &mut role.does else {
+                person.poses = role.pose;
                 continue;
             };
+            person.poses = Pose::Stands;
             let Some((latitude_deg, longitude_deg)) = places.front().copied() else {
                 role.does = Does::Stands;
                 continue;
@@ -1352,7 +1370,7 @@ impl PlayServer {
                 return Some(format!("{line} {title}: somebody else is on it"));
             }
             let (far_m, compass) = way(player.place, offer.giver_at()?);
-            Some(format!("{line} {title}: {} {compass}", roughly(far_m)))
+            Some(format!("{line} {title}: {} to the {compass}", roughly(far_m)))
         };
         (1..).zip(&listed).filter_map(line).collect()
     }
@@ -1459,6 +1477,10 @@ fn kept_role(role: &Role) -> KeptMember {
     KeptMember {
         place,
         follows: role.does == Does::Follows,
+        pose: match role.pose {
+            Pose::Stands => KeptPose::Stands,
+            Pose::Dances => KeptPose::Dances,
+        },
         way,
     }
 }

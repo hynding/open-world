@@ -57,7 +57,7 @@ pub use lobby::{
     Welcome, clean_chat, clean_name,
 };
 pub use look::CarLook;
-pub use mission::{KeptMember, KeptMission, KeptMissions, KeptPlace};
+pub use mission::{KeptMember, KeptMission, KeptMissions, KeptPlace, KeptPose};
 pub use modded::{MODDED_FORMAT_VERSION, MODDED_MAGIC, ModShown, Modded, ModdedError};
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{

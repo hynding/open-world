@@ -26,7 +26,7 @@ const RING: &str = "scenario ring\ntitle The ring\n\
     fail late | The tide took it.\n\
     end returned | Rosa has her ring.\ndo pay 1000\n\
     end paid | A deal is a deal.\ndo pay 4000\n\
-    end sold | Vern has it now.\ndo pay 9000\n";
+    end sold | Vern has it now.\ndo pay 9000\ndo dance vern\n";
 
 fn ring() -> Scenario {
     Scenario::parse(RING).unwrap()
