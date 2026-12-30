@@ -20,8 +20,8 @@ use ow_built::{
     PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
-    add_street_signs, barriers_mesh_as, begin_sites, dock_piles, door_of, door_steps, escalators,
-    fittings, foot_shade_mesh, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line,
+    add_street_signs, barriers_mesh_as, begin_sites, cornice_shade_mesh, dock_piles, door_of,
+    door_steps, escalators, fittings, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line,
     kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings,
     street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as,
     trunk_of, trunk_tapers,
@@ -216,6 +216,25 @@ impl DrawnPart {
 struct ShownGoods {
     shops: Vec<u32>,
     breached: Breached,
+}
+
+/// The buildings of a tile as they stand.
+pub(crate) struct Walls<'a> {
+    pub(crate) buildings: &'a [Building],
+    pub(crate) places: &'a [Place],
+    breached: &'a Breached,
+}
+
+impl Walls<'_> {
+    /// The wall sections knocked out of the building at a place in the list, one bit each.
+    pub(crate) fn lost(&self, index: u32) -> u64 {
+        self.breached.lost(index)
+    }
+
+    /// The buildings with any wall section knocked out, with those sections.
+    pub(crate) fn walls_lost(&self) -> &[(u32, u64)] {
+        &self.breached.walls
+    }
 }
 
 /// One built tile held by the renderer.
@@ -1141,7 +1160,7 @@ impl BuiltContent {
         );
         drawn.home_rooms = home_rooms(&tile, &breached);
         if drawn.near {
-            let shade = foot_shade_mesh(&tile, &|index| breached.lost(index));
+            let shade = cornice_shade_mesh(&tile, &|index| breached.lost(index));
             self.redraw_part(render, Part::Shade, shade, drawn, shown)?;
         }
         let mesh = buildings_of(&tile, &breached, drawn.near);
@@ -1272,7 +1291,7 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
     },
     |look, _| add_street_signs(&mut look.buildings, &look.street_names),
     |look, tile| look.hedges = hedges_mesh(tile),
-    |look, tile| look.shade = foot_shade_mesh(tile, &|index| look.breached.lost(index)),
+    |look, tile| look.shade = cornice_shade_mesh(tile, &|index| look.breached.lost(index)),
     |look, tile| {
         let lost = |index| look.breached.lost(index);
         add_house_numbers(&mut look.buildings, tile, &lost);
@@ -2381,6 +2400,17 @@ impl BuiltLayer {
             .map(|(id, _, _)| id)
             .filter(|id| id.bounds().intersects(area))
             .collect()
+    }
+
+    /// The buildings of a tile that is held, the places in them, and which wall sections of the
+    /// building at a place in the list are knocked out, one bit each.
+    pub(crate) fn walls_in(&self, tile: TileId) -> Option<Walls<'_>> {
+        let (_, drawn, _) = self.tiles.held().find(|(id, _, _)| *id == tile)?;
+        Some(Walls {
+            buildings: &drawn.buildings,
+            places: &drawn.places,
+            breached: &drawn.breached,
+        })
     }
 
     /// What is laid along the ground of a tile that is held: the drives and paths of its

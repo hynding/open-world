@@ -80,7 +80,7 @@ pub use facade::{
     BARE_WALL_UV, FACADE_CELLS, FacadePictures, RELIEF_M, WALL_STANDS, facade_pictures,
 };
 pub use fittings::{FLAGPOLE_M, Fitting, FittingKind, TABLE_SEAT_OUT_M, add_fittings, fittings};
-pub use foot_shade::foot_shade_mesh;
+pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};

@@ -48,6 +48,7 @@ use crate::earth::run_layer::RunLayer;
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
+use crate::earth::skirting::SkirtingLayer;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
@@ -349,6 +350,7 @@ pub struct EarthViewer {
     wet: f64,
     flora: FloraLayer,
     drives: DriveLayer,
+    skirting: SkirtingLayer,
     burials: BurialLayer,
     docks: DockLayer,
     lawn: LawnLayer,
@@ -752,6 +754,7 @@ impl EarthViewer {
             wet: 0.0,
             flora: FloraLayer::new(),
             drives: DriveLayer::default(),
+            skirting: SkirtingLayer::default(),
             burials: BurialLayer::default(),
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
@@ -872,6 +875,7 @@ impl EarthViewer {
     fn are_plants_settled(&self) -> bool {
         self.lawn.is_settled()
             && self.drives.is_settled()
+            && self.skirting.is_settled()
             && self.burials.is_settled()
             && self.docks.is_settled()
             && self.terrain.as_ref().is_some_and(|terrain| {
@@ -1946,6 +1950,10 @@ impl EarthViewer {
                 if turn == 0 || !self.drives.is_settled() {
                     let render = context.ports.render.as_mut();
                     self.drives.update(render, eye, terrain, built);
+                }
+                if turn == 0 || !self.skirting.is_settled() {
+                    let render = context.ports.render.as_mut();
+                    self.skirting.update(render, eye, terrain, built);
                 }
                 if turn == 0 || !self.lawn.is_settled() {
                     let layers = (terrain, built, &self.drives);
