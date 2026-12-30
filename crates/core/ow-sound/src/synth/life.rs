@@ -261,6 +261,54 @@ pub(super) fn hoot() -> Tape {
     out
 }
 
+pub(super) fn parakeets() -> Tape {
+    // Many short harsh screeches from birds of a flock, over one another.
+    let mut out = Tape::blank(2.0);
+    for bird in 0..11_u64 {
+        let turn = bird as f32;
+        let high = 1.0 + 0.09 * (turn * 2.4).sin();
+        let seconds = 0.11 + 0.035 * (turn * 1.3).cos();
+        let screech = call(
+            seconds,
+            [2_300.0 * high, 3_100.0 * high, 2_200.0 * high],
+            &[1.0, 0.6, 0.35],
+            0.9,
+            640 + bird,
+        );
+        let at = (turn * 0.618).fract() * 1.75;
+        out = out.with_at(&screech, at, 0.55 + 0.4 * (turn * 0.77).fract());
+    }
+    out
+}
+
+pub(super) fn quail() -> Tape {
+    // "Chi-ca-go", the middle of it the highest and the longest.
+    let mut out = Tape::blank(1.1);
+    for (index, (at, seconds, hz, loud)) in [
+        (0.0, 0.12, [850.0, 1_050.0, 950.0], 0.7),
+        (0.19, 0.3, [1_000.0, 1_650.0, 1_250.0], 1.0),
+        (0.58, 0.22, [1_000.0, 1_100.0, 750.0], 0.75),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let note = call(seconds, hz, &[1.0, 0.5, 0.2], 0.25, 660 + index as u64);
+        out = out.with_at(&note, at, loud);
+    }
+    out
+}
+
+pub(super) fn mew() -> Tape {
+    let seconds = 0.75;
+    call(
+        seconds,
+        [620.0, 860.0, 560.0],
+        &[0.7, 1.0, 0.7, 0.35, 0.15],
+        0.08,
+        670,
+    )
+}
+
 pub(super) fn snort() -> Tape {
     Tape::noise(0.5, 561)
         .band(1_700.0, 0.6)

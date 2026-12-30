@@ -1,4 +1,4 @@
-//! Butterflies, bees, dragonflies, moths and lizards near the eye.
+//! Butterflies, bees, dragonflies, moths, lizards, hummingbirds and bats near the eye.
 //!
 //! None of them is sent. Which plants, trees and lamps have one follows from their
 //! numbers, and where it is from the clock, so that players side by side see the same.
@@ -41,6 +41,15 @@ const BEES_AT_PLANT: u64 = 4;
 pub(crate) const LAMPS: usize = 5;
 const MOTHS_AT_LAMP: u64 = 6;
 const UNDER_LAMP_M: f64 = 0.55;
+/// The share of the plants with bees' flowers that have a hummingbird as well, and of the
+/// trees of a town.
+const HUMMINGBIRD_SHARE: f64 = 0.02;
+const HUMMINGBIRD_TREES: f64 = 0.2;
+/// The share of the lamps that bats hunt over, how many there are, and how high over the
+/// lamp the lowest of them flies, in metres.
+const BATS_SHARE: f64 = 0.6;
+const BATS_AT_LAMP: u64 = 2;
+const OVER_LAMP_M: f64 = 0.8;
 /// How far over the top of its plant what flies sits, in metres.
 const OVER_PLANT_M: f64 = 0.03;
 /// How far outside the leaves of its plant a lizard lies, in metres.
@@ -64,6 +73,10 @@ const GLASSY: [f32; 3] = [0.55, 0.62, 0.66];
 const DRAGONFLY: [f32; 3] = [0.04, 0.22, 0.42];
 const BEE: [f32; 3] = [0.40, 0.19, 0.03];
 const MOTH: [f32; 3] = [0.52, 0.45, 0.34];
+const HUMMINGBIRD: [f32; 3] = [0.05, 0.16, 0.07];
+const THROAT: [f32; 3] = [0.55, 0.02, 0.16];
+const BREAST: [f32; 3] = [0.34, 0.36, 0.32];
+const BAT: [f32; 3] = [0.045, 0.034, 0.028];
 const LIZARD: [f32; 3] = [0.20, 0.16, 0.11];
 
 /// A place one of them keeps to.
@@ -159,7 +172,21 @@ pub(crate) fn bees_at_plant(plant: &Plant, number: u64, season: &Season) -> Vec<
             rises: (0.0, 0.0),
         }
     };
-    (0..BEES_AT_PLANT).map(bee).collect()
+    let mut homes: Vec<Home> = (0..BEES_AT_PLANT).map(bee).collect();
+    if lot < HUMMINGBIRD_SHARE {
+        let over = Geodetic::new(
+            plant.latitude_rad,
+            plant.longitude_rad,
+            plant.base_m + plant.height_m * 0.7,
+        );
+        homes.push(Home {
+            kind: Small::Hummingbird,
+            at: over.to_ecef(),
+            seed: seed.rotate_left(9),
+            rises: (0.0, 0.0),
+        });
+    }
+    homes
 }
 
 /// What keeps to a tree of a town whose foot is at `foot`.
@@ -173,7 +200,14 @@ fn homes_at_tree(foot: DVec3) -> impl Iterator<Item = Home> {
         0
     };
     let up = foot.normalize_or(DVec3::Y);
-    (0..count).map(move |which| {
+    let hums = lot_of(number.rotate_left(29)).0 < HUMMINGBIRD_TREES;
+    let hummingbird = hums.then(|| Home {
+        kind: Small::Hummingbird,
+        at: foot + up * TREE_HEIGHT_M.1,
+        seed: seed.rotate_left(9),
+        rises: (0.0, 0.0),
+    });
+    let butterflies = (0..count).map(move |which| {
         let (share, seed) = lot_of(seed.wrapping_add(which));
         Home {
             kind: if which == 0 {
@@ -185,20 +219,30 @@ fn homes_at_tree(foot: DVec3) -> impl Iterator<Item = Home> {
             seed,
             rises: (0.0, 0.0),
         }
-    })
+    });
+    butterflies.chain(hummingbird)
 }
 
-/// The moths round a lamp.
+/// The moths round a lamp, and the bats over it.
 fn homes_at_lamp(lamp: DVec3) -> impl Iterator<Item = Home> {
     let whole = |metres: f64| (metres * 8.0).round() as i64 as u64;
-    let (_, seed) = lot_of(whole(lamp.x) ^ whole(lamp.y).rotate_left(20) ^ whole(lamp.z));
-    let under = lamp.normalize_or(DVec3::Y) * -UNDER_LAMP_M;
-    (0..MOTHS_AT_LAMP).map(move |which| Home {
+    let (lot, seed) = lot_of(whole(lamp.x) ^ whole(lamp.y).rotate_left(20) ^ whole(lamp.z));
+    let up = lamp.normalize_or(DVec3::Y);
+    let under = up * -UNDER_LAMP_M;
+    let bats = if lot < BATS_SHARE { BATS_AT_LAMP } else { 0 };
+    let bats = (0..bats).map(move |which| Home {
+        kind: Small::Bat,
+        at: lamp + up * OVER_LAMP_M,
+        seed: seed.rotate_left(11).wrapping_add(which),
+        rises: (0.0, 0.0),
+    });
+    let moths = (0..MOTHS_AT_LAMP).map(move |which| Home {
         kind: Small::Moth,
         at: lamp + under,
         seed: seed.wrapping_add(which),
         rises: (0.0, 0.0),
-    })
+    });
+    moths.chain(bats)
 }
 
 /// The same home on the ground as `ground_m` has it, for what lies there.
@@ -361,6 +405,59 @@ const HIND: [(f32, f32); 5] = [
 const FRONT_BLADE: [(f32, f32); 4] = [(0.08, 0.02), (0.15, 0.46), (0.10, 0.5), (0.03, 0.12)];
 const HIND_BLADE: [(f32, f32); 4] = [(0.0, 0.02), (-0.02, 0.44), (-0.09, 0.45), (-0.10, 0.12)];
 
+/// The narrow wing of a hummingbird, and the long bent one of a bat.
+const HUM_WING: [(f32, f32); 4] = [(0.09, 0.05), (0.16, 0.3), (0.02, 0.5), (-0.02, 0.1)];
+const BAT_WING: [(f32, f32); 5] = [
+    (0.07, 0.03),
+    (0.17, 0.22),
+    (0.0, 0.5),
+    (-0.08, 0.27),
+    (-0.12, 0.04),
+];
+
+/// Adds a hummingbird, which hangs upright on wings too fast to see.
+fn push_hummingbird(mesh: &mut MeshData, axes: &Axes, wings_rad: f32) {
+    let span_m = Small::Hummingbird.span_m() as f32;
+    for side in [-1.0, 1.0] {
+        let blur = (GLASSY, GLASSY);
+        push_wing(mesh, axes, &HUM_WING, (span_m, side, wings_rad), blur);
+    }
+    let upright = |ahead: f32, up: f32, share: f32| Axes {
+        at: axes.point(ahead * span_m, up * span_m, 0.0),
+        ahead: (axes.ahead * share + axes.up).normalize_or(axes.up),
+        up: (axes.up * share - axes.ahead).normalize_or(axes.ahead),
+        ..*axes
+    };
+    let body = |from: f32, to: f32| (from * span_m, to * span_m, 0.6);
+    push_body(
+        mesh,
+        &upright(0.0, 0.0, 0.6),
+        body(-0.3, 0.3),
+        span_m * 0.085,
+        HUMMINGBIRD,
+    );
+    push_body(
+        mesh,
+        &upright(0.035, 0.0, 0.6),
+        body(-0.2, 0.22),
+        span_m * 0.07,
+        BREAST,
+    );
+    push_body(
+        mesh,
+        &upright(0.17, 0.2, 0.7),
+        body(-0.05, 0.08),
+        span_m * 0.06,
+        THROAT,
+    );
+    let head = Axes {
+        at: axes.point(0.17 * span_m, 0.3 * span_m, 0.0),
+        ..*axes
+    };
+    push_body(mesh, &head, body(-0.09, 0.1), span_m * 0.075, HUMMINGBIRD);
+    push_body(mesh, &head, body(0.05, 0.3), span_m * 0.009, DARK);
+}
+
 /// Adds something with wings.
 fn push_winged(mesh: &mut MeshData, kind: Small, seed: u64, axes: &Axes, wings_rad: f32) {
     let span_m = kind.span_m() as f32;
@@ -374,6 +471,11 @@ fn push_winged(mesh: &mut MeshData, kind: Small, seed: u64, axes: &Axes, wings_r
             &[&FORE, &HIND],
             (MOTH, MOTH.map(|c| c * 0.7)),
             (-0.3, 0.2, 0.6, MOTH),
+        ),
+        Small::Bat => (
+            &[&BAT_WING],
+            (BAT, BAT.map(|c| c * 0.7)),
+            (-0.16, 0.18, 0.6, BAT),
         ),
         Small::Bee => (&[&FORE], (GLASSY, GLASSY), (-0.42, 0.24, 0.55, BEE)),
         Small::Monarch => (&[&FORE, &HIND], (MONARCH, DARK), (-0.25, 0.2, 0.6, DARK)),
@@ -515,6 +617,11 @@ impl SmallLife {
             let at = middle.to_local(home.at).as_vec3()
                 + Vec3::new(east as f32, up as f32, -north as f32);
             let mut axes = Axes::facing(at, way.heading_rad);
+            if home.kind == Small::Hummingbird {
+                push_hummingbird(&mut mesh, &axes, way.wings_rad as f32);
+                count += 1;
+                continue;
+            }
             if home.kind != Small::Lizard {
                 push_winged(&mut mesh, home.kind, home.seed, &axes, way.wings_rad as f32);
                 count += 1;

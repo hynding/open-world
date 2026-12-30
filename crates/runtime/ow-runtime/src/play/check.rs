@@ -83,6 +83,8 @@ mod friends;
 mod garage;
 mod gas;
 mod golf;
+#[cfg(test)]
+mod habits;
 mod handover;
 mod haul;
 mod haulout;

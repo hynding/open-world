@@ -376,3 +376,7 @@ core crate, and any exception to the engineering standards.
 | [0643](0643-the-mouse-looks-around-by-itself.md) | The mouse looks around from a click on, and a device says when it lets go of the pointer |
 | [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
 | [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |
+| [0650](0650-animals-move-their-bodies.md) | Animals move their legs, heads and wings, worked out where they are drawn |
+| [0651](0651-fish-in-the-bay.md) | Fish and jellies follow from the clock, on the client alone |
+| [0652](0652-more-kinds-of-animals.md) | Parakeets, vultures, quail, cats, hummingbirds and bats |
+| [0653](0653-animals-that-hunt.md) | Pelicans plunge, coyotes run after rabbits, and what they are after gets away |
