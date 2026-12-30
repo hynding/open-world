@@ -41,6 +41,7 @@ mod guide;
 mod headlights;
 mod hearing;
 mod heavens;
+mod hidden;
 mod hints;
 mod holidays;
 mod hoses;
