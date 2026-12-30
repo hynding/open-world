@@ -59,7 +59,7 @@ const RIGHT_LEAST: f64 = 0.3;
 /// How far apart the places are that the way a boat points is taken from, in seconds.
 const LOOK_S: f64 = 1.0;
 /// How many looks there are of each sort of boat.
-const LOOKS: u64 = 5;
+pub(crate) const LOOKS: u64 = 5;
 /// How long the first look of one that sails is and how much longer each after it, and the
 /// same of one with a motor, in metres.
 const SAILS_LONG_M: (f64, f64) = (8.5, 1.1);
@@ -171,15 +171,25 @@ fn moored(route: &SeaRoute, number: usize) -> Option<Voyage> {
     })
 }
 
-/// The boats that are out at `seconds` of the time everybody shares, at an hour of the day by
-/// the sun, in a wind whose gusts are so fast, in metres per second.
-pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, gusts_m_s: f64) -> Vec<Voyage> {
-    let mut out = Vec::new();
-    for (number, route) in routes.iter().enumerate() {
-        if route.speed_m_s <= 0.0 {
-            out.extend(moored(route, number));
-            continue;
-        }
+/// The ways boats take, with what of them stays the same worked out once: this is asked for in
+/// every frame and every tick.
+#[derive(Debug, Default)]
+pub(crate) struct SeaWays(Vec<SeaWay>);
+
+/// One such way.
+#[derive(Debug)]
+struct SeaWay {
+    route: SeaRoute,
+    way: AirRoute,
+    /// The places it goes by, in Earth-centred metres.
+    places: Vec<DVec3>,
+    /// The middle of a ball that holds all that go along it, in Earth-centred metres, and how
+    /// far that reaches, in metres.
+    ball: (DVec3, f64),
+}
+
+impl SeaWay {
+    fn of(route: &SeaRoute) -> Self {
         let points = route.points.iter();
         let way = AirRoute {
             sort: AirSort::default(),
@@ -192,33 +202,83 @@ pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, gusts_m_s: f
             leaves_trails: false,
         };
         let places = places_of(&way);
-        // Those that leave by day are asked for, at whatever hour they come home.
-        for flight in flights_over(&places, &way, SALT + number as u64, seconds, 12.0) {
-            let set_out = hour - flight.gone_s / 3_600.0;
-            let mut rng = SeededRng::new(flight.id);
-            if !is_out(route.sort, (set_out, gusts_m_s), rng.next_f64()) {
-                continue;
-            }
-            let right = rng.range(RIGHT_LEAST, 1.0);
-            let look = rng.next_u64() % LOOKS;
-            let place_at = |ago_s: f64| {
-                let at = earlier_over(&places, &way, &flight, ago_s)?;
-                Some(kept_right(route, &places, &flight, at, (ago_s, right)))
-            };
-            let (Some(now), Some(was)) = (place_at(0.0), place_at(LOOK_S)) else {
-                continue;
-            };
-            let went = LocalFrame::at(was).to_local(now.to_ecef());
-            out.push(Voyage {
-                id: flight.id,
-                at: now.to_ecef(),
-                heading_rad: went.x.atan2(-went.z),
-                look,
-                sort: route.sort,
-            });
+        let all = places.iter().fold(DVec3::ZERO, |all, place| all + *place);
+        let middle = all / places.len().max(1) as f64;
+        let aside_m = route.points.iter().map(|(_, right_m)| right_m.abs());
+        let reaches_m = places.iter().map(|place| place.distance(middle));
+        let ball = (
+            middle,
+            reaches_m.fold(0.0, f64::max) + aside_m.fold(0.0, f64::max),
+        );
+        Self {
+            route: route.clone(),
+            way,
+            places,
+            ball,
         }
     }
-    out
+}
+
+impl SeaWays {
+    /// Those of routes.
+    pub(crate) fn of(routes: &[SeaRoute]) -> Self {
+        Self(routes.iter().map(SeaWay::of).collect())
+    }
+
+    /// The boats that are out at `seconds` of the time everybody shares, at an hour of the day
+    /// by the sun, in a wind whose gusts are so fast, in metres per second. Routes are left out
+    /// that go nowhere nearer to any of `eyes`, in Earth-centred metres, than `within_m` says
+    /// for their sort, in metres.
+    pub(crate) fn out(
+        &self,
+        (seconds, hour, gusts_m_s): (f64, f64, f64),
+        eyes: &[DVec3],
+        within_m: impl Fn(SeaSort) -> f64,
+    ) -> Vec<Voyage> {
+        let mut out = Vec::new();
+        for (number, sea_way) in self.0.iter().enumerate() {
+            let SeaWay {
+                route,
+                way,
+                places,
+                ball: (middle, reaches_m),
+            } = sea_way;
+            let from_m = reaches_m + within_m(route.sort);
+            if !eyes.iter().any(|eye| eye.distance(*middle) <= from_m) {
+                continue;
+            }
+            if route.speed_m_s <= 0.0 {
+                out.extend(moored(route, number));
+                continue;
+            }
+            // Those that leave by day are asked for, at whatever hour they come home.
+            for flight in flights_over(places, way, SALT + number as u64, seconds, 12.0) {
+                let set_out = hour - flight.gone_s / 3_600.0;
+                let mut rng = SeededRng::new(flight.id);
+                if !is_out(route.sort, (set_out, gusts_m_s), rng.next_f64()) {
+                    continue;
+                }
+                let right = rng.range(RIGHT_LEAST, 1.0);
+                let look = rng.next_u64() % LOOKS;
+                let place_at = |ago_s: f64| {
+                    let at = earlier_over(places, way, &flight, ago_s)?;
+                    Some(kept_right(route, places, &flight, at, (ago_s, right)))
+                };
+                let (Some(now), Some(was)) = (place_at(0.0), place_at(LOOK_S)) else {
+                    continue;
+                };
+                let went = LocalFrame::at(was).to_local(now.to_ecef());
+                out.push(Voyage {
+                    id: flight.id,
+                    at: now.to_ecef(),
+                    heading_rad: went.x.atan2(-went.z),
+                    look,
+                    sort: route.sort,
+                });
+            }
+        }
+        out
+    }
 }
 
 /// Where a boat is that was in the middle of its way at `at` so long ago, in seconds: to the
@@ -286,6 +346,30 @@ pub(crate) fn lies(boat: &Voyage, lean_rad: f64, ocean: &Ocean, seconds: f64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// All that are out.
+    fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, gusts_m_s: f64) -> Vec<Voyage> {
+        let now = (seconds, hour, gusts_m_s);
+        SeaWays::of(routes).out(now, &[DVec3::ZERO], |_| f64::INFINITY)
+    }
+
+    #[test]
+    fn a_route_is_left_out_only_where_none_of_its_boats_are_near() {
+        let ways = SeaWays::of(&[route()]);
+        let now = (50_000.0, 13.0, 5.0);
+        let all = ways.out(now, &[DVec3::ZERO], |_| f64::INFINITY);
+        for north in 0..40 {
+            let eye = Geodetic::from_degrees(33.9 + f64::from(north) * 0.005, -118.52, 0.0);
+            let eye = eye.to_ecef();
+            let near = |boats: Vec<Voyage>| -> Vec<Voyage> {
+                let boats = boats.into_iter();
+                boats.filter(|boat| boat.at.distance(eye) < 900.0).collect()
+            };
+            assert_eq!(near(ways.out(now, &[eye], |_| 900.0)), near(all.clone()));
+        }
+        let inland = Geodetic::from_degrees(34.2, -118.3, 100.0).to_ecef();
+        assert!(ways.out(now, &[inland], |_| 900.0).is_empty());
+    }
 
     fn route() -> SeaRoute {
         SeaRoute {

@@ -588,14 +588,7 @@ impl PlayServer {
 
     /// The call whose patient a player on foot may give first aid, by its place among them.
     fn may_give_aid(&self, player: &super::Player) -> Option<usize> {
-        let on_foot = player.driving.is_none()
-            && player.riding.is_none()
-            && player.air.is_none()
-            && player.seat.is_none()
-            && player.berth.is_none()
-            && player.surf.is_none()
-            && !player.is_carried()
-            && !player.composure.is_down();
+        let on_foot = player.is_on_own_feet();
         self.medics.calls.iter().position(|call| {
             on_foot
                 && !call.first_aid

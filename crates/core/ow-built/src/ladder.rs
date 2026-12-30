@@ -169,6 +169,7 @@ mod tests {
             wall_color: [120, 100, 80],
             roof_color: [120, 100, 80],
             purpose: crate::Purpose::Other,
+            style: crate::Style::Plain,
             ground_m: Vec::new(),
         }
     }

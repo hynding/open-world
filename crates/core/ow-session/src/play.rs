@@ -3,7 +3,7 @@
 use crate::{AttemptStatus, NetId};
 use ow_assembly::WheelState;
 use ow_ecology::Growth;
-use ow_math::Vec3;
+use ow_math::{Quat, Vec3};
 use ow_terrain::Ground;
 use ow_weather::{LowCloud, Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -38,6 +38,65 @@ pub struct Throws {
     pub holds_m2_kg: f32,
     /// How far above the player's feet it goes off, in metres.
     pub from_m: f32,
+}
+
+/// The panel that a player with lumber in the hand is about to put up, or to take down.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Planned {
+    /// From the player's feet to its middle, along the Earth-centred axes, in metres.
+    pub to_middle_m: Vec3,
+    /// How it is turned in those axes.
+    pub turned: Quat,
+    /// How large it is before it is turned, in metres.
+    pub size_m: Vec3,
+    /// What the strike control would do.
+    pub would: PlannedAs,
+}
+
+/// What comes of a panel that somebody plans.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlannedAs {
+    /// Nothing: it does not go there.
+    #[default]
+    Refused,
+    /// It goes up.
+    PutUp,
+    /// It stands there, and comes down.
+    TakenDown,
+}
+
+impl PlannedAs {
+    /// Each of them, in the order of their numbers.
+    const ALL: [Self; 3] = [Self::Refused, Self::PutUp, Self::TakenDown];
+}
+
+impl Planned {
+    fn write(&self, w: &mut ByteWriter) {
+        let turned = self.turned;
+        let numbers = self.to_middle_m.to_array().into_iter();
+        let numbers = numbers.chain([turned.x, turned.y, turned.z, turned.w]);
+        for number in numbers.chain(self.size_m.to_array()) {
+            w.f32(number);
+        }
+        w.u8(self.would as u8);
+    }
+
+    fn read(r: &mut ByteReader<'_>) -> Result<Self, WireError> {
+        let mut numbers = [0.0_f32; 10];
+        for number in &mut numbers {
+            *number = r.f32()?;
+        }
+        let [x, y, z, a, b, c, d, wide, high, long] = numbers;
+        Ok(Self {
+            to_middle_m: Vec3::new(x, y, z),
+            turned: Quat::from_xyzw(a, b, c, d),
+            size_m: Vec3::new(wide, high, long),
+            would: PlannedAs::ALL
+                .get(usize::from(r.u8()?))
+                .copied()
+                .unwrap_or_default(),
+        })
+    }
 }
 
 /// A vehicle that signals that it is about to turn.
@@ -626,6 +685,8 @@ pub struct PlayerStatus {
     pub signals: Vec<Signal>,
     /// What the strike control would throw or fire now, if anything.
     pub throws: Option<Throws>,
+    /// The panel that lumber in the hand would go up as, if there is any.
+    pub planned: Option<Planned>,
     /// How their attempt stands, in a timed scenario.
     pub attempt: Option<AttemptStatus>,
 }
@@ -783,6 +844,10 @@ impl PlayerStatus {
             w.f32(throws.holds_m2_kg);
             w.f32(throws.from_m);
         }
+        w.u8(u8::from(self.planned.is_some()));
+        if let Some(planned) = &self.planned {
+            planned.write(&mut w);
+        }
         w.u8(u8::from(self.attempt.is_some()));
         if let Some(attempt) = &self.attempt {
             attempt.write(&mut w);
@@ -860,6 +925,7 @@ impl PlayerStatus {
             plants: 1.0,
             signals: Vec::new(),
             throws: None,
+            planned: None,
             attempt: None,
         };
         status.money_cents = r.signed_varint()?;
@@ -994,6 +1060,9 @@ impl PlayerStatus {
                 holds_m2_kg: r.f32()?,
                 from_m: r.f32()?,
             });
+        }
+        if r.u8()? != 0 {
+            status.planned = Some(Planned::read(&mut r)?);
         }
         if r.u8()? != 0 {
             status.attempt = Some(AttemptStatus::read(&mut r)?);
@@ -1135,6 +1204,12 @@ mod tests {
                 speed_m_s: 17.0,
                 holds_m2_kg: 0.015,
                 from_m: 1.4,
+            }),
+            planned: Some(Planned {
+                to_middle_m: Vec3::new(0.5, 1.25, -2.0),
+                turned: Quat::from_rotation_y(0.5),
+                size_m: Vec3::new(2.5, 0.125, 2.5),
+                would: PlannedAs::TakenDown,
             }),
             attempt: Some(AttemptStatus {
                 chosen: true,

@@ -5,21 +5,26 @@ use crate::craft::{KeptCraft, MAX_KEPT_CRAFTS, read_crafts, write_crafts};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
+use crate::lasting::{
+    KeptBearing, KeptDog, KeptMark, KeptPlayer, read_bearing, read_dog, read_marks, read_players,
+    write_bearing, write_dog, write_marks, write_players,
+};
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
+use crate::structure::{KeptStructure, read_structures, write_structures};
 use ow_destruction::{DamageBook, DamageError};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 11;
+pub const SAVE_FORMAT_VERSION: u32 = 13;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
 const MAX_STACKS: usize = 4_096;
 /// The most cars besides the first a save may hold.
-pub const MAX_OTHER_CARS: usize = 32;
+pub const MAX_OTHER_CARS: usize = 128;
 /// The least bytes one of them takes: its place, its heading, its health, two
 /// bytes for what may not be known, and its tank and parts.
 const LEAST_CAR_BYTES: usize = 37;
@@ -105,8 +110,8 @@ pub struct SaveGame {
     /// The player's car, or `None` in a save from before cars were kept:
     /// the car is then parked afresh beside the player.
     pub car: Option<SavedCar>,
-    /// The other cars that are theirs: by the houses they own and near them.
-    /// Empty in a save from before those were kept.
+    /// The other cars that are theirs: by the houses they own, near them, and
+    /// where they left them. Empty in a save from before those were kept.
     pub other_cars: Vec<SavedCar>,
     /// The motorcycles, boats and aircraft by the houses they own and near
     /// them. Empty in a save from before those were kept.
@@ -114,6 +119,22 @@ pub struct SaveGame {
     /// The missions they have been through and the one they are on. Empty in
     /// a save from before those were kept.
     pub missions: KeptMissions,
+    /// What the players have built by hand. Empty in a save from before that was kept.
+    pub built: Vec<KeptStructure>,
+    /// Whether it is a server's, where everyone is among the `players` and what is said
+    /// above of the one player means nothing. No save from before that was kept is.
+    pub is_a_servers: bool,
+    /// How they are besides their health. Sound and unnoticed in a save from before that
+    /// was kept.
+    pub bearing: KeptBearing,
+    /// Everyone else who plays or has played in this world. Empty in a save from before
+    /// they were kept.
+    pub players: Vec<KeptPlayer>,
+    /// The dog, if it is somebody's.
+    pub dog: Option<KeptDog>,
+    /// What is known of the things that are not as built. Empty in a save from before that
+    /// was kept.
+    pub marks: Vec<KeptMark>,
 }
 
 /// Why a save could not be read.
@@ -211,6 +232,12 @@ impl SaveGame {
             write_parts(&mut to, craft.parts);
         }
         write_missions(&mut to, &self.missions);
+        write_structures(&mut to, &self.built);
+        to.bool(self.is_a_servers);
+        write_bearing(&mut to, &self.bearing);
+        write_players(&mut to, &self.players);
+        write_dog(&mut to, self.dog.as_ref());
+        write_marks(&mut to, &self.marks);
         to.into_bytes()
     }
 
@@ -349,6 +376,25 @@ impl SaveGame {
         } else {
             KeptMissions::default()
         };
+        let built = if version >= 12 {
+            read_structures(&mut from)?.ok_or(SaveError::BadValue("a structure that cannot be"))?
+        } else {
+            Vec::new()
+        };
+        let mut is_a_servers = false;
+        let mut bearing = KeptBearing::default();
+        let mut players = Vec::new();
+        let mut dog = None;
+        let mut marks = Vec::new();
+        if version >= 13 {
+            is_a_servers = from.bool()?;
+            bearing = read_bearing(&mut from)?.ok_or(SaveError::BadValue("hurt that cannot be"))?;
+            players =
+                read_players(&mut from)?.ok_or(SaveError::BadValue("a player who cannot be"))?;
+            dog = read_dog(&mut from)?.ok_or(SaveError::BadValue("a dog that cannot be"))?;
+            marks = read_marks(&mut from)?
+                .ok_or(SaveError::BadValue("something broken that cannot be"))?;
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -381,6 +427,12 @@ impl SaveGame {
             other_cars,
             crafts,
             missions,
+            built,
+            is_a_servers,
+            bearing,
+            players,
+            dog,
+            marks,
         })
     }
 }
@@ -552,6 +604,12 @@ mod tests {
             }],
             damage,
             missions: KeptMissions::default(),
+            built: Vec::new(),
+            is_a_servers: false,
+            bearing: KeptBearing::default(),
+            players: Vec::new(),
+            dog: None,
+            marks: Vec::new(),
             crafts: vec![KeptCraft {
                 kind: RideKind::Motorcycle,
                 latitude_rad: 0.5937,
@@ -597,6 +655,23 @@ mod tests {
     }
 
     #[test]
+    fn what_was_built_is_kept_and_a_save_from_before_still_reads() {
+        let mut save = sample();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - BUILT_BYTES - LASTING_BYTES);
+        bytes[4..8].copy_from_slice(&11_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        save.built.push(KeptStructure {
+            latitude_rad: 0.59,
+            longitude_rad: -2.07,
+            height_m: 3.5,
+            heading_rad: 0.4,
+            panels: vec![[4, 0, 1, 0]],
+        });
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
+    }
+
+    #[test]
     fn missions_are_kept_and_a_save_from_before_they_were_still_reads() {
         let mut save = sample();
         let mut bytes = save.encode();
@@ -605,6 +680,87 @@ mod tests {
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         save.missions = crate::mission::example();
         assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
+    }
+
+    /// A save of a server where somebody has been, with their dog and a tree they felled.
+    fn of_a_server() -> SaveGame {
+        let mut save = sample();
+        let (tile, damage) = save.damage.tiles().next().unwrap();
+        let (key, _) = damage.iter().next().unwrap();
+        save.marks = vec![
+            KeptMark {
+                tile,
+                key,
+                since_s: 1_707_100_000.0,
+                stands: Some((0.5937, -2.0682)),
+            },
+            KeptMark {
+                tile,
+                key: ObjectKey::new(ObjectKind::Building, 3),
+                since_s: 1_707_100_000.0,
+                stands: None,
+            },
+        ];
+        save.is_a_servers = true;
+        save.bearing.heat = 1.5;
+        save.dog = Some(KeptDog {
+            owner: 99,
+            latitude_rad: 0.5937,
+            longitude_rad: -2.0682,
+            heading_rad: 1.0,
+            stays: true,
+        });
+        save.players = vec![KeptPlayer {
+            token: 99,
+            latitude_rad: 0.5937,
+            longitude_rad: -2.0682,
+            height_m: Some(4.0),
+            facing_rad: 1.0,
+            health: 0.5,
+            bearing: KeptBearing {
+                hurt: [0.0, 0.25, 0.0, 1.0],
+                heat: 0.0,
+            },
+            money_cents: -20,
+            belongings: save.belongings.clone(),
+            in_use: save.in_use.clone(),
+            errand: save.errand.clone(),
+            regard: save.regard.clone(),
+            homes: save.homes.clone(),
+            company: save.company.clone(),
+            missions: crate::mission::example(),
+            last_here_s: 1_707_110_000.0,
+        }];
+        save
+    }
+
+    #[test]
+    fn a_world_that_lasts_reads_back_the_same_and_a_save_from_before_still_reads() {
+        let save = of_a_server();
+        let bytes = save.encode();
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        for cut in 0..bytes.len() {
+            assert!(SaveGame::decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        for spoil in [
+            |save: &mut SaveGame| save.players[0].token = 0,
+            |save: &mut SaveGame| save.players[0].latitude_rad = 2.0,
+            |save: &mut SaveGame| save.players[0].bearing.hurt[0] = 2.0,
+            |save: &mut SaveGame| save.bearing.heat = f32::NAN,
+            |save: &mut SaveGame| save.dog.as_mut().unwrap().longitude_rad = 4.0,
+            |save: &mut SaveGame| save.marks[0].since_s = f64::INFINITY,
+            |save: &mut SaveGame| save.marks[0].stands = Some((9.0, 0.0)),
+        ] {
+            let mut odd = save.clone();
+            spoil(&mut odd);
+            assert!(SaveGame::decode(&odd.encode()).is_err(), "{odd:?}");
+        }
+        // Without all that, it is one of version 12.
+        let before = sample();
+        let mut bytes = before.encode();
+        bytes.truncate(bytes.len() - LASTING_BYTES);
+        bytes[4..8].copy_from_slice(&12_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(before));
     }
 
     #[test]
@@ -631,8 +787,13 @@ mod tests {
         assert!(SaveGame::decode(&ill.encode()).is_err());
     }
 
-    /// The bytes no missions take, which came with version 11.
-    const MISSION_BYTES: usize = 2;
+    /// The bytes that nobody else, no dog and nothing known of what is broken take, which came
+    /// with version 13.
+    const LASTING_BYTES: usize = 1 + 5 * 4 + 1 + 1 + 1;
+    /// What nothing built leaves, which came with version 12: how many structures there are.
+    const BUILT_BYTES: usize = 1;
+    /// The bytes no missions take, which came with version 11, and all that has come since.
+    const MISSION_BYTES: usize = 2 + BUILT_BYTES + LASTING_BYTES;
     /// The byte the parts of one car with nothing off it take, which came with version 10.
     const PARTS_BYTES: usize = 1;
     /// The byte the count of nothing to ride takes, which came with version 8, and all that
@@ -797,13 +958,13 @@ mod tests {
         forget_the_rest(&mut save);
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a newer one without the last eleven bytes,
+        // A version 1 save is a newer one without the last twelve bytes,
         // which say whether there is a car, whether the height is known, what
         // is in use, whether there is an errand, what people think, what
         // houses there are, who is along, what other cars there are, what there is to
-        // ride and what missions there were.
+        // ride, what missions there were and what was built, and without all that came later.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 11);
+        bytes.truncate(bytes.len() - 12 - LASTING_BYTES);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
@@ -830,7 +991,11 @@ mod tests {
             ..sample()
         }
         .encode();
-        assert_eq!(bytes[bytes.len() - 5..], [0, 0, 0, 0, 0]);
+        assert!(
+            bytes[bytes.len() - 5 - LASTING_BYTES..]
+                .iter()
+                .all(|byte| *byte == 0)
+        );
         assert_eq!(SaveGame::decode(&bytes).map(|save| save.car), Ok(None));
     }
 }

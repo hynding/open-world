@@ -1,9 +1,10 @@
 //! The headless check for people, shops and what a player carries.
 
-use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, expect};
+use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, expect, lock};
 use ow_port_physics::PhysicsPort;
 use ow_session::SaveGame;
 use ow_session::{PlayerActivity, PlayerStatus};
+use ow_sound::NoiseKind;
 
 /// What the session in the made-up town measured.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +123,15 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
     let asked = choose(&mut session, choice_for(&greeted, "nearest shop")?)?;
     let directions = asked.panel.get(1).cloned().unwrap_or_default();
     session.run("listening", 1.0)?;
+    let voices = |session: &Session| {
+        let noises = &lock(&session.shared).noises;
+        let said = [NoiseKind::Says, NoiseKind::Asks];
+        noises.iter().filter(|it| said.contains(&it.kind)).count()
+    };
+    let spoke = voices(&session);
+    expect(spoke >= 2, || {
+        format!("their greeting and their answer were heard as {spoke} voices")
+    })?;
     // Whoever is being talked to stands still for it.
     let them_after = on_street(session.people());
     let stayed = them_before.iter().any(|before| {

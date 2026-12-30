@@ -1,12 +1,12 @@
 //! The motorcycles, boats and aircraft a saved game keeps.
 
+use super::PlayServer;
 use super::craft::{Craft, CraftUnit};
 use super::garage::THEIRS_WITHIN_M;
 use super::handover::arriving_craft;
-use super::{PlayServer, Player};
 use crate::ServerContext;
 use ow_geo::Geodetic;
-use ow_session::{HandedRide, KeptCraft, MAX_KEPT_CRAFTS, RideKind};
+use ow_session::{HandedRide, KeptCraft, RideKind};
 
 /// One that is kept this near where a session starts takes the place of the
 /// one of its kind that would be put out there, in metres.
@@ -60,7 +60,7 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
 
 impl PlayServer {
     /// One of these vehicles as a save has it, or nothing for a wreck.
-    fn kept_craft(&self, unit: &CraftUnit) -> Option<KeptCraft> {
+    pub(super) fn kept_craft(&self, unit: &CraftUnit) -> Option<KeptCraft> {
         let kind = kind_of(&unit.craft)?;
         let aloft = matches!(
             unit.craft,
@@ -85,30 +85,6 @@ impl PlayServer {
         })
     }
 
-    /// The motorcycles, boats and aircraft a player would miss: those by
-    /// houses that are owned, those near the player, and those of the save
-    /// they carried on from that nobody has come near yet. A helicopter that
-    /// waits on a helipad is the pad's, a scooter or a dock's
-    /// bicycle is only on hire, and a horse belongs to its stables.
-    pub(super) fn kept_crafts(&self, player: &Player) -> Vec<KeptCraft> {
-        let here = player.place.to_ecef();
-        self.crafts
-            .iter()
-            .filter(|unit| {
-                let at = unit.place.to_ecef();
-                (at.distance(here) <= THEIRS_WITHIN_M || self.is_by_a_home(at))
-                    && !self.pads.put_out_at(at)
-                    && !matches!(
-                        unit.craft,
-                        Craft::Scooter(_) | Craft::DockCycle(_) | Craft::Horse { .. }
-                    )
-            })
-            .filter_map(|unit| self.kept_craft(unit))
-            .chain(self.crafts_due.iter().copied())
-            .take(MAX_KEPT_CRAFTS)
-            .collect()
-    }
-
     /// Puts what the save a session was carried on from has to ride, sail
     /// and fly where it was left, once the ground there has come.
     pub(super) fn stand_crafts_due(&mut self, context: &mut ServerContext<'_>) {
@@ -128,8 +104,10 @@ impl PlayServer {
         let (ready, due): (Vec<KeptCraft>, Vec<KeptCraft>) = std::mem::take(&mut self.crafts_due)
             .into_iter()
             .partition(|kept| {
-                self.ground
-                    .is_ready_at(kept.latitude_rad, kept.longitude_rad)
+                self.is_come_by(kept.latitude_rad, kept.longitude_rad)
+                    && self
+                        .ground
+                        .is_ready_at(kept.latitude_rad, kept.longitude_rad)
             });
         self.crafts_due = due;
         let sea_m = self.config.ocean.level_m();
@@ -170,6 +148,7 @@ impl PlayServer {
             let index = self.add_craft(context, craft, place, kept.heading_rad);
             if let Some(unit) = self.crafts.get_mut(index) {
                 unit.fuel = f64::from(kept.fuel);
+                unit.used_s = Some(0.0);
             }
             self.wear_craft(index, (kept.health, kept.parts), context);
         }

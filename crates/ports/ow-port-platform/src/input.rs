@@ -385,6 +385,12 @@ pub enum InputEvent {
         /// Which one, counted from 0.
         gamepad: u8,
     },
+    /// A captured pointer was let go by the device and not by the game: a browser does
+    /// that whenever it likes, and always for Escape, which it then keeps to itself.
+    PointerFreed {
+        /// Whether the player did it, rather than the capture having failed.
+        by_player: bool,
+    },
     /// The window gained or lost focus. Held keys should be released on loss.
     Focus {
         /// True when focus was gained.

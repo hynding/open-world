@@ -4,6 +4,7 @@ pub(crate) mod balls;
 pub(crate) mod food;
 pub(crate) mod gear;
 pub(crate) mod home;
+pub(crate) mod sand;
 pub(crate) mod street;
 pub(crate) mod tools;
 pub(crate) mod trade;

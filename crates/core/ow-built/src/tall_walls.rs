@@ -67,7 +67,7 @@ fn wall_of(tile: &BuiltTile, index: usize, building: &Building) -> Option<TallWa
     let corners = corners_of(building, &site);
     let area_m2 = signed_area_m2(&corners).abs();
     let draw = f64::from(variation(first));
-    let front = Front::of(building.purpose, roof_m, area_m2, draw);
+    let front = Front::of((building.purpose, building.style), roof_m, area_m2, draw);
     if !matches!(front, Front::Glass | Front::Brick) {
         return None;
     }

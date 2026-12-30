@@ -4,11 +4,14 @@
 //! everyone who might be out walking out. People must cross at the
 //! junctions, be out of the road before its light turns green, never have
 //! a moving car on top of them, and never jump from one place to another.
+//! Where somebody has built a wall across a pavement, they turn back.
 
+use super::strike::resource;
 use super::{Coast, RATE_HZ, Session, expect};
 use crate::play::CrossingWatch;
+use ow_carpentry::{Piece, PieceKind};
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{KeptStructure, PlayerActivity, SaveGame};
 
 /// How long the streets are watched, in seconds.
 const WATCH_SECONDS: f64 = 300.0;
@@ -17,6 +20,16 @@ const WATCH_SECONDS: f64 = 300.0;
 const NEAREST_M: f64 = 1.3;
 /// The farthest anyone may move in one tick, in metres.
 const STEP_MOST_M: f64 = 0.3;
+
+/// How long people walk up to a wall across their way, in seconds.
+const BOARDED_SECONDS: f64 = 90.0;
+/// Where the walls across the main road begin and how far apart they are, in metres east of the
+/// start, how many there are, and where they start, in metres north of it.
+const WALLS_EAST_M: (f64, f64) = (-60.0, 25.0);
+const WALLS: u8 = 4;
+const WALLS_NORTH_M: f64 = 45.0;
+/// How many panels each wall has, which is right across the road and both its pavements.
+const WALL_PANELS: i8 = 12;
 
 /// What the check of crossings measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,7 +95,50 @@ pub fn check_crossing(
     expect(report.cars_crossed >= 40, || {
         format!("the traffic did not flow: {report:?}")
     })?;
+    turn_back_at_walls(physics())?;
     Ok(report)
+}
+
+/// Has walls across the pavements of the main road, and people come up to them.
+fn turn_back_at_walls(physics: Box<dyn PhysicsPort>) -> Result<(), String> {
+    let coast = Coast::with_crossroads()?;
+    let start = coast.start;
+    let walls = (0..WALLS).map(|number| {
+        let east_m = WALLS_EAST_M.0 + f64::from(number) * WALLS_EAST_M.1;
+        let corner = coast.place(east_m, WALLS_NORTH_M);
+        let panels =
+            (0..WALL_PANELS).map(|ahead| Piece::new(PieceKind::Wall, (0, ahead, 0), 1).to_bytes());
+        KeptStructure {
+            latitude_rad: corner.latitude_rad,
+            longitude_rad: corner.longitude_rad,
+            height_m: coast.height_m(corner).unwrap_or(0.0),
+            heading_rad: 0.0,
+            panels: panels.collect(),
+        }
+    });
+    let save = SaveGame {
+        built: walls.collect(),
+        latitude_rad: start.latitude_rad,
+        longitude_rad: start.longitude_rad,
+        ..SaveGame::default()
+    };
+    let mut session = Session::start(physics, coast, |config| {
+        config.set_local_hour(12.0);
+        config.load = Some(save);
+        for (rule, value) in [("time.fixed_hour", 12.0), ("traffic.density", 0.0)] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    for _ in 0..(BOARDED_SECONDS * RATE_HZ) as u32 {
+        session.step()?;
+    }
+    let people: CrossingWatch = resource(&session);
+    expect(people.turned_at_boards >= 3, || {
+        format!("people walk through walls: {people:?}")
+    })?;
+    expect(people.largest_step_m < STEP_MOST_M, || {
+        format!("someone jumped at a wall: {people:?}")
+    })
 }
 
 #[cfg(test)]

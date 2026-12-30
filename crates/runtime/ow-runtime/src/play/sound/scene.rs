@@ -87,6 +87,9 @@ pub struct Around {
     pub sea_m: f64,
     /// The nearest creek with water in it, if one is near enough to hear.
     pub creek: Option<Creek>,
+    /// Where the edge of a spent wave on the sand is nearest, in Earth-centred metres, and how
+    /// fast it goes, in metres per second, up the beach above 0.
+    pub run_up: Option<(DVec3, f64)>,
     /// The fountains near by that run, in Earth-centred metres.
     pub fountains: Vec<DVec3>,
     /// The bells of the churches about, in Earth-centred metres.
@@ -112,6 +115,7 @@ impl Default for Around {
             shore: Vec::new(),
             sea_m: f64::INFINITY,
             creek: None,
+            run_up: None,
             fountains: Vec::new(),
             bells: Vec::new(),
             trees: Vec::new(),

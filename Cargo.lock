@@ -37,6 +37,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ow-carpentry"
+version = "0.1.0"
+dependencies = [
+ "ow-math",
+ "ow-rules",
+]
+
+[[package]]
 name = "ow-character"
 version = "0.1.0"
 dependencies = [
@@ -308,6 +316,7 @@ dependencies = [
  "ow-assembly",
  "ow-bodies",
  "ow-built",
+ "ow-carpentry",
  "ow-character",
  "ow-destruction",
  "ow-ecology",

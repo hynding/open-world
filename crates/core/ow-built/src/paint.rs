@@ -11,7 +11,8 @@ use crate::lights::within_of_stretch;
 use crate::mesh::{
     BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, road_color, roads_mesh, variation,
 };
-use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind, Roof};
+use crate::tile::{BuiltTile, GeoPoint, PavedKind, Road, RoadKind, Roof};
+use crate::verge::{add_pits, add_verge, verge_beside_m};
 use crate::worn::{gutters, worn};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_point, triangulate};
@@ -42,6 +43,11 @@ const CORNER_DROP_M: f64 = 0.065;
 const SKIRT_M: f64 = 0.7;
 /// The width of the strip to park on beside a residential street, in metres.
 pub(crate) const PARKING_M: f64 = 2.1;
+/// How wide the planted strip between the kerb and the pavement of a street with houses is, in
+/// metres.
+pub(crate) const VERGE_M: f64 = 1.3;
+/// How wide the pavement beside that strip is, in metres.
+const WALK_M: f64 = 1.5;
 /// The width of a kerb, in metres.
 pub(crate) const KERB_M: f64 = 0.16;
 /// The width of a painted line, in metres.
@@ -136,21 +142,23 @@ pub struct RoadMark {
 /// road's line, the second further left than the first.
 #[derive(Clone, Copy)]
 pub(crate) struct Strip {
-    from_m: f64,
-    to_m: f64,
+    pub(crate) from_m: f64,
+    pub(crate) to_m: f64,
     /// Metres above the road's surface.
-    lift_m: f64,
-    color: [u8; 3],
+    pub(crate) lift_m: f64,
+    pub(crate) color: [u8; 3],
     /// The length of a dash and of a dash with its gap, in metres.
-    dashes: Option<(f64, f64)>,
+    pub(crate) dashes: Option<(f64, f64)>,
     /// How far it keeps from the edge of every other road, in metres.
-    clear_m: f64,
+    pub(crate) clear_m: f64,
     /// Whether it keeps off the pavements beside other roads as well.
-    off_pavements: bool,
+    pub(crate) off_pavements: bool,
     /// Whether its outer side is drawn down to the ground.
-    skirt: bool,
+    pub(crate) skirt: bool,
     /// Whether it is laid of slabs, one after another along it.
-    slabs: bool,
+    pub(crate) slabs: bool,
+    /// Whether there is none of it along a median, which is planted from kerb to kerb.
+    pub(crate) off_medians: bool,
 }
 
 impl Strip {
@@ -165,6 +173,7 @@ impl Strip {
             off_pavements: false,
             skirt: false,
             slabs: false,
+            off_medians: false,
         }
     }
 
@@ -179,6 +188,7 @@ impl Strip {
             off_pavements: false,
             skirt: false,
             slabs: false,
+            off_medians: false,
         }
     }
 
@@ -192,13 +202,13 @@ impl Strip {
     }
 }
 
-/// How wide the pavement of a kind of road is and how far from the road's
+/// How wide the pavement of a kind of road is, with the planted strip along it, and how far from the road's
 /// edge it begins, in metres. `None` for a road without one.
 pub(crate) fn pavement(kind: RoadKind) -> Option<(f64, f64)> {
     match kind {
         RoadKind::Major => Some((2.6, 0.0)),
         RoadKind::Minor => Some((2.2, 0.0)),
-        RoadKind::Residential => Some((1.6, PARKING_M)),
+        RoadKind::Residential => Some((KERB_M + VERGE_M + WALK_M, PARKING_M)),
         RoadKind::Motorway
         | RoadKind::Service
         | RoadKind::Path
@@ -292,17 +302,15 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
     }
     if let Some((wide_m, begins_m)) = pavement(kind) {
         let inner_m = half_m + begins_m;
+        // The planted strip is laid apart.
+        let walked_m = verge_beside_m(kind).map_or(inner_m + KERB_M, |(_, to_m)| half_m + to_m);
         let mut beside = vec![
             Strip::slab(inner_m, inner_m + KERB_M, PAVEMENT_DROP_M, KERB_COLOR),
             Strip {
                 skirt: true,
                 slabs: true,
-                ..Strip::slab(
-                    inner_m + KERB_M,
-                    inner_m + wide_m,
-                    PAVEMENT_DROP_M,
-                    PAVEMENT_COLOR,
-                )
+                off_medians: true,
+                ..Strip::slab(walked_m, inner_m + wide_m, PAVEMENT_DROP_M, PAVEMENT_COLOR)
             },
         ];
         if begins_m > 0.0 {
@@ -336,6 +344,8 @@ struct Stretch {
     /// How far beyond its edge the pavement ends, in metres, or none.
     beside_m: f64,
     height_m: f64,
+    /// How high it is at its two ends.
+    heights_m: (f64, f64),
 }
 
 impl Stretch {
@@ -351,6 +361,8 @@ pub(crate) struct InTheWay {
     /// The numbers of buildings.
     buildings: BTreeMap<(i64, i64), Vec<usize>>,
     outlines: Vec<Footing>,
+    /// The grass between the two halves of wide streets.
+    medians: Vec<Footing>,
 }
 
 /// The outline of a building on the plan.
@@ -434,6 +446,7 @@ impl InTheWay {
                         half_m,
                         beside_m,
                         height_m,
+                        heights_m: (f64::from(from.height_m), f64::from(to.height_m)),
                     });
                 }
             }
@@ -449,6 +462,16 @@ impl InTheWay {
             }
             found.outlines.push(Footing::new(outline));
         }
+        let medians = tile.areas.iter();
+        let medians = medians.filter(|area| area.kind == PavedKind::Median);
+        found.medians.extend(medians.map(|area| {
+            Footing::new(
+                area.outline
+                    .iter()
+                    .map(|corner| local(corner.point))
+                    .collect(),
+            )
+        }));
         found
     }
 
@@ -475,6 +498,35 @@ impl InTheWay {
             })
         });
         !crossed && !self.is_indoors(at)
+    }
+
+    /// Whether a place is on the grass in the middle of a wide street.
+    fn is_on_median(&self, at: Plan) -> bool {
+        self.medians.iter().any(|median| median.holds(at))
+    }
+
+    /// The stretch of road whose pavement a place is in, wholly within `room_m` metres round
+    /// it, by the ends of the stretch and how high the road is at each. Only for a road
+    /// that has its pavement right beside it.
+    pub(crate) fn pavement_under(
+        &self,
+        tile: &BuiltTile,
+        at: Plan,
+        room_m: f64,
+    ) -> Option<((Plan, Plan), (f64, f64))> {
+        let near = self.roads.get(&square(at))?;
+        let is_paved = |stretch: &&Stretch| {
+            let is_larger = tile
+                .roads
+                .get(stretch.road)
+                .is_some_and(|road| matches!(road.kind, RoadKind::Major | RoadKind::Minor));
+            is_larger
+                && !stretch.is_near(at, room_m + KERB_M)
+                && stretch.is_near(at, stretch.beside_m - room_m)
+        };
+        let stretch = near.iter().find(is_paved)?;
+        let alone = !near.iter().any(|other| other.is_near(at, room_m));
+        (alone && !self.is_on_median(at)).then_some(((stretch.from, stretch.to), stretch.heights_m))
     }
 
     /// Whether a place is within a building.
@@ -615,7 +667,7 @@ impl Laid {
     }
 
     /// The middle of a strip a way along the road, and how high the surface is there.
-    fn beside(&self, strip: &Strip, along_m: f64) -> Option<(Plan, f64)> {
+    pub(crate) fn beside(&self, strip: &Strip, along_m: f64) -> Option<(Plan, f64)> {
         let point = self.at(along_m)?;
         let out_m = (strip.from_m + strip.to_m) * 0.5;
         let at = (
@@ -679,8 +731,16 @@ impl Laid {
 
     /// The stretches of the road, from and to in metres along it, where a
     /// strip has nothing in its way.
-    fn clear_stretches(&self, strip: &Strip, own: usize, way: &InTheWay) -> Vec<(f64, f64)> {
+    pub(crate) fn clear_stretches(
+        &self,
+        strip: &Strip,
+        own: usize,
+        way: &InTheWay,
+    ) -> Vec<(f64, f64)> {
         self.stretches_where(strip, &|places, height_m| {
+            if strip.off_medians && places.iter().any(|at| way.is_on_median(*at)) {
+                return false;
+            }
             places.iter().all(|at| {
                 way.clear_of((*at, height_m), own, &|other| {
                     if strip.off_pavements {
@@ -974,6 +1034,12 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
     let (way, roads, corners) = streets_of(tile, &frame);
     add_corners(mesh, &world, up, (&corners.round, &roads), ROAD_LIFT_M);
     add_bicycles(mesh, &world, up, tile, (&way, &roads));
+    for (own, (road, laid)) in tile.roads.iter().zip(&roads).enumerate() {
+        if let Some(laid) = laid {
+            add_verge(mesh, &world, up, (own, road, laid), &way);
+        }
+    }
+    add_pits(mesh, &world, up, (tile, &frame), &way);
     let mut lay = |strip: &Strip, laid: &Laid, piece: (f64, f64)| {
         lay_strip(mesh, &world, up, strip, laid, piece);
     };
@@ -1190,7 +1256,7 @@ fn at_junction(
 
 /// Lays a piece of a strip along a road, `piece` being where it starts and
 /// ends in metres along it.
-fn lay_strip(
+pub(crate) fn lay_strip(
     mesh: &mut BuiltMesh,
     world: &dyn Fn(Plan, f64) -> DVec3,
     up: DVec3,
@@ -1259,6 +1325,7 @@ fn face(mesh: &mut BuiltMesh, corners: [Option<u32>; 4], forward: bool) {
 mod tests {
     use super::*;
     use crate::lights::tests::street;
+    use crate::verge::tests::is_plant;
     use crate::worn::{GUTTER_COLOR, IRON_COLOR, MOUTH_COLOR};
     use crate::{Building, RoadPoint};
     use ow_math::Vec3;
@@ -1276,6 +1343,10 @@ mod tests {
                 let [a, b, c] =
                     [0, 1, 2].map(|i| Vec3::from_array(mesh.positions[triangle[i] as usize]));
                 let facing = (b - a).cross(c - a).normalize_or(Vec3::ZERO);
+                let color = mesh.colors[triangle[0] as usize];
+                if is_plant(color) {
+                    return None;
+                }
                 assert!(facing.dot(up) > -1e-3, "a face looks down");
                 let middle = mesh.center + ((a + b + c) * (1.0 / 3.0)).as_dvec3();
                 let at = Geodetic::from_ecef(middle);
@@ -1286,7 +1357,7 @@ mod tests {
                             (at.longitude_rad.to_degrees() + 118.4986) * 92_300.0,
                             (at.latitude_rad.to_degrees() - 34.0086) * 110_900.0,
                         ),
-                        mesh.colors[triangle[0] as usize],
+                        color,
                     )
                 })
             })
@@ -1370,7 +1441,7 @@ mod tests {
         assert!(pavement.iter().any(|at| at.1 < 0.0));
         for at in &pavement {
             let beside_m = at.1.abs() - 4.5;
-            assert!((PARKING_M..PARKING_M + 1.6).contains(&beside_m), "{at:?}");
+            assert!((PARKING_M..PARKING_M + 3.0).contains(&beside_m), "{at:?}");
         }
         // The strip to park on goes on under both, so that no ground shows beside it. These
         // are the middles of its triangles: a third of its width from either side.
@@ -1409,7 +1480,8 @@ mod tests {
         assert_eq!(over(&road, 1.0), Some(8.0));
         assert_eq!(over(&road, 5.0), Some(4.0));
         assert_eq!(over(&road, 6.5), Some(6.0));
-        assert_eq!(over(&road, 8.0), None);
+        assert_eq!(over(&road, 8.5), Some(6.0));
+        assert_eq!(over(&road, 9.2), None);
         road.kind = RoadKind::Path;
         assert_eq!((over(&road, 3.9), over(&road, 4.1)), (Some(8.0), None));
     }
@@ -1484,6 +1556,7 @@ mod tests {
             wall_color: [200; 3],
             roof_color: [90; 3],
             purpose: crate::Purpose::Other,
+            style: crate::Style::Plain,
             ground_m: Vec::new(),
         });
         let inside = |at: &&Plan| (-39.0..-21.0).contains(&at.0) && at.1 < 0.0;

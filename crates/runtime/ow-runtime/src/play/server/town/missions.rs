@@ -28,6 +28,7 @@ use ow_scenario::{
 use ow_session::{
     Appearance, KeptMember, KeptMission, KeptMissions, KeptPlace, KeptPose, PrimitiveShape,
 };
+use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// How near a player whoever offers a mission is put out, and how far from
@@ -555,6 +556,18 @@ impl PlayServer {
         );
         lines.push("0 Walk away".to_owned());
         lines
+    }
+
+    /// The last line of what somebody in a mission says to a player who talks to
+    /// them, and where they stand.
+    pub(in crate::play::server) fn told_in_job<'a>(
+        &'a self,
+        player: &'a Player,
+    ) -> Option<(Geodetic, &'a str)> {
+        let on = (player.jobs.on.as_ref()).filter(|_| player.panel == Panel::Job)?;
+        let (member, talk, _) = on.runner.talk()?;
+        let role = self.missions.offers.get(on.index)?.cast.get(member)?;
+        Some((role.spot?.at, talk.says.last()?))
     }
 
     /// Whether the talk that a player has open in a mission goes on.
@@ -1308,6 +1321,10 @@ impl PlayServer {
                     continue;
                 }
                 let words = format!("{}: {hail}", offer.giver_name());
+                let giver = offer.cast.get(offer.giver).and_then(|it| it.spot);
+                if let Some(spot) = giver {
+                    self.noise.make(NoiseKind::Says, spot.at.to_ecef(), 0.0);
+                }
                 if let Some(offer) = self.missions.offers.get_mut(index) {
                     offer.hailed.insert(peer);
                 }

@@ -10,6 +10,7 @@ use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
 use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
+use crate::verge::stands_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot};
 use ow_props::{Prop, Solid};
@@ -411,12 +412,13 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
     };
     let seed = (u64::from(tile.id.x) << 32) | u64::from(tile.id.y);
     for (number, road) in tile.roads.iter().enumerate() {
-        let (Some((wide_m, begins_m)), Some((every_m, kinds))) =
-            (pavement(road.kind), along(road.kind))
-        else {
+        let (Some(beside_m), Some((every_m, kinds))) = (
+            stands_beside_m(road.kind, IN_FROM_KERB_SHARE),
+            along(road.kind),
+        ) else {
             continue;
         };
-        let out_m = f64::from(road.width_m) * 0.5 + begins_m + wide_m * IN_FROM_KERB_SHARE;
+        let out_m = f64::from(road.width_m) * 0.5 + beside_m;
         let line: Vec<(f64, f64)> = road.points.iter().map(|p| local(p.point)).collect();
         let lengths: Vec<f64> = line
             .windows(2)
@@ -537,7 +539,7 @@ fn mapped(
             if let Some((wide_m, begins_m)) = near.pavement
                 && near.away_m < near.half_m + begins_m + wide_m
             {
-                let out_m = near.half_m + begins_m + wide_m * IN_FROM_KERB_SHARE;
+                let out_m = near.half_m + near.stands_m;
                 at = (
                     near.foot.0 + near.side.0 * out_m,
                     near.foot.1 + near.side.1 * out_m,
@@ -582,6 +584,8 @@ pub(crate) struct NearRoad {
     half_m: f64,
     /// Its pavement, if it has one.
     pavement: Option<(f64, f64)>,
+    /// How far from its edge what stands there stands, in metres.
+    stands_m: f64,
 }
 
 /// The road of a kind that `is_meant` nearest to a place, by its edge, if one is within so
@@ -628,6 +632,7 @@ pub(crate) fn nearest(
                 height_m: from.height_m + (to.height_m - from.height_m) * share as f32,
                 half_m,
                 pavement: pavement(road.kind),
+                stands_m: stands_beside_m(road.kind, IN_FROM_KERB_SHARE).unwrap_or(0.0),
             });
         }
     }

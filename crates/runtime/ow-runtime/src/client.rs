@@ -6,14 +6,14 @@ use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Whe
 use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::SettingsKeeper;
-use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, Settings};
+use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, SaveWish, Settings, StoredGame};
 use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_nature::NatureRules;
 use ow_port_net::{Delivery, NetEvent};
-use ow_port_platform::{FilePort, InputEvent, TakenFile, Viewport};
+use ow_port_platform::{FilePort, InputEvent, Key, TakenFile, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
@@ -174,6 +174,7 @@ pub struct ClientContext<'a> {
     pub on_screen: &'a [PlacedWidget],
     /// What the player last used to play.
     pub device: Device,
+    devices: &'a Devices,
     /// What the player has chosen for themselves. What a module changes is
     /// kept.
     pub settings: &'a mut Settings,
@@ -198,7 +199,8 @@ pub struct ClientContext<'a> {
     seen_tick: u64,
     view: &'a ow_session::ClientView,
     exit_requested: &'a mut bool,
-    save_requested: &'a mut bool,
+    save_wish: &'a mut Option<SaveWish>,
+    saved_games: &'a [StoredGame],
     server_chosen: &'a mut Option<usize>,
     door: &'a mut Door,
     aside: &'a mut Aside,
@@ -250,6 +252,9 @@ pub struct Entry {
     pub world_seconds: f64,
     /// The weather there is, held, or `None` to let it follow the climate.
     pub weather: Option<ow_weather::WeatherKind>,
+    /// Whether a saved game goes on just as it was left, rather than from a place and a time
+    /// that were looked at.
+    pub as_left: bool,
 }
 
 impl ClientContext<'_> {
@@ -337,9 +342,25 @@ impl ClientContext<'_> {
         files.map(|files| files.poll()).unwrap_or_default()
     }
 
-    /// Says for this frame whether there are friends to play with, or can be.
-    pub(crate) fn offer_friends(&mut self, offers: bool) {
-        self.aside.friends = offers;
+    /// Presses a key for the player in the next frame, by what it usually means: what they
+    /// chose from a list is done as if they had used the control for it.
+    pub(crate) fn press_for_them(&mut self, key: Key) {
+        self.aside.presses.push(key);
+    }
+
+    /// Tells the player something in the next frame, as [`Client::tell`] does.
+    pub(crate) fn tell(&mut self, words: String) {
+        self.aside.tells.push(words);
+    }
+
+    /// What the player calls the control that does what a key usually does, going about as
+    /// they do. `None` when their device has none for it.
+    pub(crate) fn name_of(&self, key: Key) -> Option<String> {
+        let activity = self
+            .status
+            .map_or(PlayerActivity::OnFoot, |status| status.activity);
+        self.devices
+            .name_of(key, activity, self.viewport, self.settings)
     }
 
     /// Says for this frame that the player is laying out a challenge.
@@ -496,7 +517,18 @@ impl ClientContext<'_> {
     /// Asks for the game to be saved. What came of it is told in
     /// [`SessionNews::notice`] in a later frame.
     pub fn request_save(&mut self) {
-        *self.save_requested = true;
+        self.wish_save(SaveWish::Now);
+    }
+
+    /// Asks for something to be done with the saved games. What came of it is told in
+    /// [`SessionNews::notice`] in a later frame.
+    pub fn wish_save(&mut self, wish: SaveWish) {
+        *self.save_wish = Some(wish);
+    }
+
+    /// The saved games there are to go back to.
+    pub fn saved_games(&self) -> &[StoredGame] {
+        self.saved_games
     }
 
     /// Asks to join the server with a number on [`SessionNews::board`],
@@ -569,7 +601,8 @@ pub struct Client {
     snapshots_received: u64,
     started: bool,
     exit_requested: bool,
-    save_requested: bool,
+    save_wish: Option<SaveWish>,
+    saved_games: Vec<StoredGame>,
     server_chosen: Option<usize>,
     door: Door,
     aside: Aside,
@@ -623,7 +656,8 @@ impl Client {
             snapshots_received: 0,
             started: false,
             exit_requested: false,
-            save_requested: false,
+            save_wish: None,
+            saved_games: Vec::new(),
             server_chosen: None,
             door: Door::default(),
             aside: Aside::default(),
@@ -668,10 +702,15 @@ impl Client {
         &self.session
     }
 
-    /// Whether the player asked for the game to be saved since the last
-    /// time this was called.
-    pub fn take_save_request(&mut self) -> bool {
-        std::mem::take(&mut self.save_requested)
+    /// What the player wanted done with their saved games since the last time this was
+    /// called.
+    pub fn take_save_wish(&mut self) -> Option<SaveWish> {
+        self.save_wish.take()
+    }
+
+    /// Says which saved games there are to go back to.
+    pub fn set_saved_games(&mut self, games: Vec<StoredGame>) {
+        self.saved_games = games;
     }
 
     /// Shows the player the servers there are to choose from, as
@@ -1404,15 +1443,24 @@ impl Client {
         let viewport = self.ports.platform.viewport();
         let mut aside = std::mem::take(&mut self.aside);
         aside.door = self.door.stands;
+        for words in std::mem::take(&mut aside.tells) {
+            self.tell(&words);
+        }
+        let presses = std::mem::take(&mut aside.presses);
         let moment = Moment::of(self.status.as_ref(), viewport, &aside)
             .scaled(self.settings.text_scale(viewport));
-        let (input, steering) = self.devices.read(
+        let (mut input, steering) = self.devices.read(
             &input,
             &moment,
             real_seconds,
             &self.settings,
             (aside.raw_keys, aside.raw_buttons),
         );
+        for key in presses {
+            for pressed in [true, false] {
+                input.push(InputEvent::Key { key, pressed });
+            }
+        }
         // It is read whatever is used, so that nothing old is felt on the first press
         // of a gamepad.
         let rumbles = self
@@ -1457,7 +1505,8 @@ impl Client {
             view,
             started,
             exit_requested,
-            save_requested,
+            save_wish,
+            saved_games,
             server_chosen,
             door,
             aside,
@@ -1497,7 +1546,8 @@ impl Client {
             seen_tick,
             view,
             exit_requested,
-            save_requested,
+            save_wish,
+            saved_games,
             server_chosen,
             door,
             aside,
@@ -1505,6 +1555,7 @@ impl Client {
             files,
             can_wait: *can_wait,
             device: devices.using(),
+            devices,
             settings,
             told: narrator.told(),
             at_line,

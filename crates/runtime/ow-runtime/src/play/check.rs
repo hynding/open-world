@@ -45,6 +45,7 @@ mod bus;
 mod buskers;
 mod cab;
 mod carousel;
+mod carpentry;
 mod challenge;
 mod charging;
 #[cfg(test)]
@@ -82,6 +83,8 @@ mod friends;
 mod garage;
 mod gas;
 mod golf;
+#[cfg(test)]
+mod habits;
 mod handover;
 mod haul;
 mod haulout;
@@ -101,6 +104,7 @@ mod ladder;
 mod lamp;
 mod landmark;
 mod laps;
+mod lasting;
 mod law;
 mod lift;
 mod low;
@@ -135,6 +139,7 @@ mod rings;
 mod rip;
 mod round;
 mod sail;
+mod sandcastle;
 mod scooter;
 mod seaplane;
 mod search;
@@ -203,6 +208,7 @@ pub use bus::{BusReport, check_bus};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
 pub use carousel::{CarouselReport, check_carousel};
+pub use carpentry::{CarpentryReport, check_carpentry};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use charging::{ChargingReport, check_charging};
 pub use chosen::{ChosenReport, PassedOnReport, check_chosen, check_passed_on};
@@ -260,6 +266,7 @@ pub use ladder::{LadderReport, check_ladder};
 pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
 pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, check_landmark};
 pub use laps::{LapReport, check_laps};
+pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
 pub use low::{LowReport, check_low};
@@ -292,6 +299,7 @@ pub use riders::{RidersReport, check_riders};
 pub use rip::{RipReport, check_rip};
 pub use round::{RoundReport, check_round};
 pub use sail::{SailReport, check_sail};
+pub use sandcastle::{SandcastleReport, check_sandcastle};
 pub use scooter::{ScooterReport, check_scooter};
 pub use seaplane::{SeaplaneReport, check_seaplane};
 pub use search::{SearchReport, check_search};
@@ -1205,6 +1213,7 @@ impl Coast {
             wall_color: [200, 190, 170],
             roof_color: [120, 70, 60],
             purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         }
     }

@@ -17,6 +17,7 @@ mod fit;
 mod group;
 mod handover;
 mod home;
+mod lasting;
 mod laws;
 mod lobby;
 mod look;
@@ -28,6 +29,7 @@ mod play;
 mod replication;
 mod save;
 mod snapshot;
+mod structure;
 mod view;
 mod voice;
 
@@ -52,6 +54,7 @@ pub use handover::{
     HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
 };
 pub use home::KeptHome;
+pub use lasting::{KeptBearing, KeptDog, KeptMark, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PLAYERS};
 pub use laws::{LAWS_FORMAT_VERSION, LAWS_MAGIC, MOST_ASKED_BYTES, Wanted, WorldLaws};
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,
@@ -66,12 +69,13 @@ pub use modded::{
 };
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
-    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION,
-    PlayerActivity, PlayerInput, PlayerStatus, Police, Signal, Throws, message_kind,
+    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, Planned,
+    PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Police, Signal, Throws, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
+pub use structure::KeptStructure;
 pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
 };

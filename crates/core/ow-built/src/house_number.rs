@@ -4,7 +4,7 @@
 //! that numbers grow along a street, are even on one side and odd on the other, and are the
 //! same for everybody.
 
-use crate::approach::{PORCH_OUT_M, porches};
+use crate::approach::number_places;
 use crate::collection::{KerbBins, kerb_bins_before};
 use crate::entrance::{HouseDoor, house_doors};
 use crate::fittings::nearest;
@@ -309,12 +309,12 @@ pub fn add_house_numbers(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dy
         return;
     }
     let numbers = numbers_of(tile, &doors);
-    let porches = porches(tile);
+    let places = number_places(tile);
     for door in doors.iter().filter(|door| lost_walls(door.building) == 0) {
         if let Some(number) = numbers.get(&door.building) {
-            let porch = porches.get(&door.building).and_then(|over_m| {
+            let porch = places.get(&door.building).and_then(|(over_m, out_m)| {
                 let house = tile.buildings.get(door.building as usize)?;
-                Some(f64::from(house.base_m) + over_m)
+                Some((f64::from(house.base_m) + over_m, *out_m))
             });
             add_plate(mesh, door, *number, porch);
         }
@@ -349,13 +349,13 @@ impl Facing {
     }
 }
 
-/// Adds the plate over a door, or on the edge of the porch's roof before it, whose middle is
-/// `porch_m` metres above the ellipsoid.
-fn add_plate(mesh: &mut BuiltMesh, door: &HouseDoor, number: u32, porch_m: Option<f64>) {
+/// Adds the plate over a door, or where `porch_m` says: how high its middle is, in metres above
+/// the ellipsoid, and how far out from the wall it is.
+fn add_plate(mesh: &mut BuiltMesh, door: &HouseDoor, number: u32, porch_m: Option<Plan>) {
     let face = Facing::new(door.point, door.step_m, door.outward_rad);
     let (high_m, wider_m, digits_m, over_m) = PLATE_M;
     let (up_m, before_m) = match porch_m {
-        Some(porch_m) => (porch_m - door.step_m - high_m * 0.5, PORCH_OUT_M),
+        Some((middle_m, out_m)) => (middle_m - door.step_m - high_m * 0.5, out_m),
         None => (over_m, 0.0),
     };
     let (strokes, long_m) = letters(&number.to_string(), digits_m, 1.0);

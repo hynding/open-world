@@ -60,11 +60,24 @@ const STAR: [[f32; 3]; 3] = [[0.52, 0.16, 0.03], [0.24, 0.05, 0.16], [0.42, 0.27
 const RAY_SALT: u64 = 0x7261_7973;
 const STAR_SALT: u64 = 0x7374_6172;
 
-/// Something that lives on the sea floor: its place, and its number.
+/// Something that lives in the sea: the place on the sea floor it keeps to, and its number.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Home {
-    at: Geodetic,
-    seed: u64,
+pub(super) struct Home {
+    pub(super) at: Geodetic,
+    pub(super) seed: u64,
+}
+
+/// The squares of sea floor that have at most one home of some kind each.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Squares {
+    /// The length of their sides, in metres.
+    pub(super) side_m: f64,
+    /// The share of them that has one.
+    pub(super) share: f64,
+    /// Sets the generator apart from others that go by the same squares.
+    pub(super) salt: u64,
+    /// How far from the eye they are looked for, in metres.
+    pub(super) within_m: f64,
 }
 
 /// What lives on the sea floor round the eye.
@@ -79,24 +92,25 @@ pub(crate) struct SeabedLife {
 }
 
 /// The homes in the squares round `eye` where the sea, which stands at `level_m`, is so deep.
-fn homes(
+pub(super) fn homes(
     eye: Geodetic,
-    (square_m, share, salt): (f64, f64, u64),
+    squares: Squares,
     (level_m, depth_m): (f64, (f64, f64)),
     ground_m: GroundM<'_>,
 ) -> Vec<Home> {
+    let square_m = squares.side_m;
     // The same squares for everyone near: the grid narrows by whole tenths of a degree.
     let band = (eye.latitude_rad.to_degrees() * 10.0).round() / 10.0;
     let narrow = band.to_radians().cos().max(0.01);
     let square = |radians: f64| (radians * MEAN_RADIUS_M / square_m).floor() as i64;
     let (middle_row, middle_column) =
         (square(eye.latitude_rad), square(eye.longitude_rad * narrow));
-    let reach = (SEEN_WITHIN_M / square_m).ceil() as i64;
+    let reach = (squares.within_m / square_m).ceil() as i64;
     let mut found = Vec::new();
     for row in middle_row - reach..=middle_row + reach {
         for column in middle_column - reach..=middle_column + reach {
-            let mut rng = square_rng(row, column, salt);
-            if rng.next_f64() >= share {
+            let mut rng = square_rng(row, column, squares.salt);
+            if rng.next_f64() >= squares.share {
                 continue;
             }
             let latitude = (row as f64 + rng.next_f64()) * square_m / MEAN_RADIUS_M;
@@ -258,9 +272,15 @@ impl SeabedLife {
             self.stars.clear();
         } else if looks {
             self.looked = Some((eye, seconds));
-            let rays = (RAY_SQUARE_M, RAYS, RAY_SALT);
+            let squares = |side_m, share, salt| Squares {
+                side_m,
+                share,
+                salt,
+                within_m: SEEN_WITHIN_M,
+            };
+            let rays = squares(RAY_SQUARE_M, RAYS, RAY_SALT);
             self.rays = homes(place, rays, (level_m, RAY_DEPTH_M), ground_m);
-            let stars = (STAR_SQUARE_M, STARS, STAR_SALT);
+            let stars = squares(STAR_SQUARE_M, STARS, STAR_SALT);
             self.stars = homes(place, stars, (level_m, STAR_DEPTH_M), ground_m);
         }
         if self.rays.is_empty() && self.stars.is_empty() {

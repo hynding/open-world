@@ -164,6 +164,14 @@ const POPULATE_EVERY_TICKS: u64 = 30;
 /// How far from people somebody who runs keeps as they pass, in metres, and how many times as
 /// fast as those who walk they step aside.
 const PASSES_M: f64 = 0.95;
+/// From how far off people on foot see that a wall somebody built shuts off their way, in metres,
+/// and how far to either side of their middle it does.
+const BOARDS_SEEN_M: f64 = 1.5;
+const BOARDS_ASIDE_M: f64 = 0.7;
+/// What is lower than this over somebody's feet is stepped over, and what is higher than that
+/// is walked under, in metres.
+const UNDERFOOT_M: f64 = 0.25;
+const OVERHEAD_M: f64 = 1.9;
 const RUNS_ASIDE_TIMES: f64 = 2.5;
 /// The least path each runner in a race has, in metres.
 const LEAST_BETWEEN_RUNNERS_M: f64 = 2.0;
@@ -171,9 +179,14 @@ const LEAST_BETWEEN_RUNNERS_M: f64 = 2.0;
 const SHORTEST_WALK_M: f64 = 30.0;
 /// How far past the edge of a road people walk, in metres.
 const BESIDE_ROAD_M: f64 = 0.8;
-/// How far past the edge of a road that people park on they walk, in metres:
-/// on the far side of the parked cars.
-const BESIDE_PARKED_M: f64 = 2.6;
+/// How far past the planted strip beside a street with houses they walk, in metres: on the
+/// pavement beyond the parked cars.
+const BESIDE_VERGE_M: f64 = 0.6;
+
+/// How far past the edge of a road of a kind people walk, in metres.
+fn walks_beside_m(kind: RoadKind) -> f64 {
+    ow_built::verge_beside_m(kind).map_or(BESIDE_ROAD_M, |(_, to_m)| to_m + BESIDE_VERGE_M)
+}
 /// How far from the middle of water that comes up out of the ground people walk, in
 /// metres.
 const WET_M: f64 = 2.0;
@@ -367,7 +380,7 @@ impl Stretch {
     fn is_driven_at(&self, place: DVec3) -> bool {
         let beside_m = match self.kind {
             RoadKind::Path => return false,
-            RoadKind::Residential => BESIDE_PARKED_M,
+            RoadKind::Residential => walks_beside_m(self.kind),
             _ => BESIDE_ROAD_M,
         };
         self.is_near(place, self.side_m - beside_m)
@@ -524,6 +537,8 @@ pub(super) struct Town {
     looked_for_markets: BTreeSet<TileId>,
     /// Where water comes up out of the ground, which people walk round.
     wet: Vec<Geodetic>,
+    /// Places along the walls that players have built.
+    boarded: Vec<Geodetic>,
     /// Where the cars of the players stand, which nobody stops in.
     parked: Vec<Geodetic>,
     shops: Vec<ShopUnit>,
@@ -674,6 +689,16 @@ pub(super) fn is_clear_footway(town: &Town, ground: &GroundTiles, at: Geodetic) 
     !buskers::is_on_road(&town.stretches, at) && !buskers::is_in_building(ground, at)
 }
 
+/// Whether a board is before somebody who stands at a place and faces along a compass
+/// direction, in radians. Both places are in metres east and north.
+fn is_ahead((at, heading_rad): ((f64, f64), f64), board: (f64, f64)) -> bool {
+    let (sin, cos) = heading_rad.sin_cos();
+    let (east_m, north_m) = (board.0 - at.0, board.1 - at.1);
+    let ahead_m = east_m * sin + north_m * cos;
+    let aside_m = east_m * cos - north_m * sin;
+    (0.0..BOARDS_SEEN_M).contains(&ahead_m) && aside_m.abs() < BOARDS_ASIDE_M
+}
+
 impl Town {
     /// Who is on the ground or getting up from it, and where.
     pub(super) fn fallen(&self) -> impl Iterator<Item = (u64, Geodetic)> {
@@ -747,6 +772,7 @@ impl Town {
             last_seen: BTreeMap::new(),
             eyes: Vec::new(),
             law_watch: LawWatch::default(),
+            boarded: Vec::new(),
             crossing_watch: CrossingWatch::default(),
             knocked: 0,
             fines_cents: 0,
@@ -891,8 +917,7 @@ impl Town {
             let half_m = f64::from(road.width_m) * 0.5;
             let side_m = match road.kind {
                 RoadKind::Path => (half_m - 0.5).max(0.0),
-                RoadKind::Residential => half_m + BESIDE_PARKED_M,
-                _ => half_m + BESIDE_ROAD_M,
+                kind => half_m + walks_beside_m(kind),
             };
             let heights: Vec<f64> = road
                 .points
@@ -1308,6 +1333,11 @@ impl Town {
         }
     }
 
+    /// Where everybody is.
+    pub(super) fn people_at(&self) -> impl Iterator<Item = DVec3> + '_ {
+        self.people.iter().map(|person| person.place.to_ecef())
+    }
+
     /// Where the people who stand in a walker's way are, in
     /// Earth-centred metres: everyone on their feet, if the rules have
     /// people solid. Whoever is held goes where they are taken.
@@ -1348,7 +1378,8 @@ impl Town {
     }
 
     /// Walks everyone on the streets for `dt` seconds. People stop for
-    /// anything in `in_the_way` and stand still while they are `talking`.
+    /// anything in `in_the_way`, stand still while they are `talking` and turn back at what
+    /// is `boarded`.
     fn walk(
         &mut self,
         dt: f64,
@@ -1430,6 +1461,20 @@ impl Town {
                     },
                 }
             } else {
+                let is_shut_off = person.walker.place(&person.line).is_some_and(|at| {
+                    self.boarded.iter().any(|board| {
+                        let (away_m, _) = apart(person.place, *board);
+                        let up_m = board.height_m - person.place.height_m;
+                        let local = person.frame.to_local(board.to_ecef());
+                        away_m < NOTICE_M
+                            && (UNDERFOOT_M..OVERHEAD_M).contains(&up_m)
+                            && is_ahead(at, (local.x, -local.z))
+                    })
+                });
+                if is_shut_off {
+                    person.walker.turn_back();
+                    watch.turned_at_boards += 1;
+                }
                 let Some(step) = person.walker.step(dt * pace, &person.line, &others) else {
                     continue;
                 };
@@ -1540,6 +1585,19 @@ impl Town {
                 b.plays().cmp(&a.plays()).then(a_m.total_cmp(b_m))
             })
             .map(|(person, _)| person)
+    }
+
+    /// What somebody says to a player who has such a panel open, and where they stand.
+    pub(super) fn told<'a>(&self, panel: &'a Panel) -> Option<(Geodetic, &'a str)> {
+        let told = match panel {
+            Panel::Talk { person, said } => {
+                let who = self.people.iter().find(|other| other.id == *person)?;
+                Some((who.place, said.as_str()))
+            }
+            Panel::Shop { shop, said, .. } => Some((self.shops.get(*shop)?.counter, said.as_str())),
+            _ => None,
+        };
+        told.filter(|(_, said)| !said.is_empty())
     }
 
     /// The nearest shop with a door to a place: its name, the compass
@@ -1920,6 +1978,7 @@ impl PlayServer {
             .chain(self.gas.leaks().map(|(_, place)| place))
             .chain(self.blasts.craters())
             .collect();
+        self.town.boarded = self.boards();
         self.town.walk(
             dt,
             &self.ground,
@@ -2318,6 +2377,8 @@ impl PlayServer {
                 | Effect::Demolish
                 | Effect::Spikes
                 | Effect::Dig
+                | Effect::Build
+                | Effect::Mould
                 | Effect::Skateboard
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
@@ -2570,6 +2631,7 @@ mod tests {
             wall_color: [200, 200, 200],
             roof_color: [90, 90, 90],
             purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         });
         // A door in the middle of the south wall.
