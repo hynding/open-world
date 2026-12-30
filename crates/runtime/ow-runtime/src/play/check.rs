@@ -123,6 +123,7 @@ mod mail;
 mod manners;
 mod market;
 mod medics;
+mod meters;
 mod mission_together;
 mod missions;
 mod mods;
@@ -302,6 +303,7 @@ pub use mail::{MailReport, check_mail};
 pub use manners::{MannersReport, check_manners};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
+pub use meters::{MeterReport, check_meters};
 pub use mission_together::{MissionTogetherReport, check_mission_together};
 pub use missions::{MissionReport, check_missions};
 pub use mods::{ModsReport, check_mods};
@@ -663,6 +665,8 @@ pub(super) struct Coast {
     drinks_at_m: Option<((f64, f64), (f64, f64))>,
     /// Where a fire hydrant stands, in metres east and north of the start.
     hydrant_at_m: Option<(f64, f64)>,
+    /// Where a parking meter stands, in metres east and north of the start.
+    meter_at_m: Option<(f64, f64)>,
     /// How far north of the start the middle of a tower stands, in metres, with a
     /// street before it.
     tower_north_m: Option<f64>,
@@ -782,6 +786,7 @@ impl Coast {
             bench_at_m: None,
             drinks_at_m: None,
             hydrant_at_m: None,
+            meter_at_m: None,
             tower_north_m: None,
             hall_north_m: None,
             shop_kind: ShopKind::Grocery,
@@ -1587,6 +1592,7 @@ impl Coast {
             (FittingKind::Fountain, self.drinks_at_m.map(|at| at.0)),
             (FittingKind::VendingMachine, self.drinks_at_m.map(|at| at.1)),
             (FittingKind::Hydrant, self.hydrant_at_m),
+            (FittingKind::Meter, self.meter_at_m),
             (FittingKind::BicycleStand, self.bicycle_stand_at_m),
         ] {
             let Some((east_m, north_m)) = at_m else {

@@ -75,6 +75,7 @@ mod lines;
 mod looks;
 mod medics;
 mod mending;
+mod meters;
 mod mods;
 mod noise;
 mod pet;
@@ -183,6 +184,7 @@ pub use bells::{BellKind, BellWatch};
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
+pub use meters::MeterWatch;
 pub use mods::{
     CALLED as MOD_CALLED, MOD_FUNCTIONS, ModLookedOver, ModWatch, look_over as look_over_mod,
     permission_for,
@@ -1331,6 +1333,8 @@ pub struct PlayServer {
     castles: sandcastle::Castles,
     orchard: orchard::Orchard,
     wishes: wishes::Wishes,
+    /// The parking meters, and the cars left at them.
+    meters: meters::Meters,
     carpentry: carpentry::Carpentry,
     detectors: detector::Detectors,
     medics: medics::Medics,
@@ -1586,6 +1590,7 @@ impl PlayServer {
         let mut mission_rules = ow_scenario::MissionRules::default();
         let mut theft_rules = ow_agents::TheftRules::default();
         let mut alarms = alarms::Alarms::default();
+        let mut meters = meters::Meters::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
@@ -1697,6 +1702,7 @@ impl PlayServer {
             .and_then(|()| mission_rules.apply(&rules))
             .and_then(|()| theft_rules.apply(&rules))
             .and_then(|()| alarms.rules.apply(&rules))
+            .and_then(|()| meters.rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
@@ -1894,6 +1900,7 @@ impl PlayServer {
             horses: horses::Horses::default(),
             kerb: kerb::Kerb::default(),
             alarms,
+            meters,
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             noise: noise::Hearsay::default(),
@@ -1999,6 +2006,7 @@ impl PlayServer {
             self.town.fares.rule_set(),
             self.theft_rules(),
             self.alarms.rules.rule_set(),
+            self.meters.rules.rule_set(),
             self.missions.rules.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
@@ -3346,6 +3354,10 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.get_in_with_friend(peer, context) {
             return;
         }
+        // Whoever stands at the meter of their own car means the meter.
+        if !in_a_car && !panel_open && self.use_meter(peer, context) {
+            return;
+        }
         if !in_a_car && !panel_open && self.use_fixture(peer, context) {
             return;
         }
@@ -3611,6 +3623,7 @@ impl PlayServer {
         if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
             *appearance = Appearance::Hidden;
         }
+        self.settle_ticket(peer, index, context.clock.simulated_seconds());
     }
 
     /// Whether a player swims in a rip current.
@@ -3748,6 +3761,9 @@ impl PlayServer {
             return prompt;
         }
         if let Some(prompt) = self.along_prompt(peer, player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.meter_prompt(peer, player, seconds) {
             return prompt;
         }
         if let Some(prompt) = self.fixture_prompt(player, hour) {
@@ -4824,6 +4840,7 @@ impl ServerModule for PlayServer {
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
             self.step_alarms(dt);
+            self.step_meters(dt, context);
             self.step_houses(context);
             self.step_fixtures(dt, context);
             self.step_bells(dt, context);
