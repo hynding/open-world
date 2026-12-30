@@ -1,11 +1,12 @@
-//! What follows harm done to people: a warning, then an officer.
+//! What follows harm done to people and their things: a warning, then the police.
 //!
-//! Every push and every knock-down adds to the attention a player has
-//! drawn. A little earns a warning and fades with time. More sends an
-//! officer, who comes on foot from a real distance and so takes real
-//! time to arrive, or by car when the player drives. Reaching the player,
-//! they hand out a penalty and it is over. A player who stays far away for long enough is lost.
-//! Nobody is arrested, held or hurt. All of it is in the `law` rules.
+//! Everything a player does that is against the law and that somebody saw adds to the
+//! attention they have drawn. A little earns a warning and fades with time. More sends an
+//! officer, who comes from a real distance and so takes real time to arrive, on foot or by
+//! car. Worse harm, or more of it while they look, brings more of them. They go by what
+//! they see: a player they have lost sight of is looked for where they were seen last, and
+//! has got away once nobody has seen them for long enough. Whoever is stopped pays for
+//! what they did. Nobody is hurt or held for long. All of it is in the `law` rules.
 
 use ow_rules::rule_struct;
 
@@ -26,10 +27,25 @@ rule_struct! {
         collision_heat: 1.0,
         /// The attention driving off in someone's parked car draws.
         take_car_heat: 2.0,
+        /// The attention breaking what belongs to somebody draws.
+        damage_heat: 1.0,
+        /// The attention driving on when told to pull over draws.
+        flee_heat: 1.0,
+        /// 1 has harm to things go unnoticed when nobody is there to see it; 0 has
+        /// all of it noticed.
+        witnesses: 1.0,
+        /// How far off somebody sees such a thing, in metres.
+        witness_m: 45.0,
         /// Attention at or above this earns a warning.
         warn_at: 1.0,
         /// Attention at or above this sends an officer.
         sought_at: 3.0,
+        /// Attention at or above this has a second one come.
+        second_at: 6.0,
+        /// Attention at or above this has a third one come, and a helicopter.
+        search_at: 9.0,
+        /// 1 has a helicopter come at that; 0 has none.
+        helicopter: 1.0,
         /// How long one unit of attention takes to fade while nobody
         /// is looking for the player, in seconds.
         cool_seconds: 45.0,
@@ -48,13 +64,110 @@ rule_struct! {
         pulls_over_s: 1.5,
         /// How near the officer must come to stop the player, in metres.
         reach_m: 2.5,
-        /// What being stopped costs, in dollars.
-        penalty_dollars: 250.0,
-        /// A player farther than this from the officer is out of
-        /// sight, in metres.
-        lose_beyond_m: 300.0,
+        /// What being stopped costs whatever it is for, in dollars.
+        penalty_dollars: 100.0,
+        /// What each push and each time taking hold of somebody adds, in dollars.
+        push_dollars: 50.0,
+        /// What each blow adds, in dollars.
+        strike_dollars: 75.0,
+        /// What each person or rider knocked down adds, in dollars.
+        knock_dollars: 150.0,
+        /// What each car run into adds, in dollars.
+        collision_dollars: 75.0,
+        /// What each car taken adds, in dollars.
+        take_car_dollars: 300.0,
+        /// What each thing broken adds, in dollars.
+        damage_dollars: 100.0,
+        /// What driving on when told to pull over adds, in dollars.
+        flee_dollars: 150.0,
+        /// A player farther than this from an officer is out of
+        /// sight by day, in metres.
+        lose_beyond_m: 160.0,
+        /// The share of that at night, 0 to 1.
+        night_sight: 0.5,
+        /// The share of that at which a player who keeps low is seen, 0 to 1.
+        low_sight: 0.4,
+        /// How far from where a player was seen last the search for them goes, in
+        /// metres.
+        search_within_m: 45.0,
         /// How long a player must stay out of sight to be lost, in seconds.
         search_seconds: 60.0,
+        /// How many officers have to be out for a player who is stopped to be
+        /// taken to the police station.
+        station_from: 3.0,
+    }
+}
+
+/// Something that is against the law.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Offence {
+    /// Pushed somebody over, or took hold of them.
+    Push,
+    /// Struck somebody, by hand or with something thrown.
+    Strike,
+    /// Knocked somebody down with a vehicle.
+    KnockDown,
+    /// Ran into somebody's car.
+    Collision,
+    /// Drove off in somebody's car.
+    TakeCar,
+    /// Broke what belongs to somebody.
+    Damage,
+    /// Drove on when told to pull over.
+    Flee,
+}
+
+impl Offence {
+    /// How many kinds there are.
+    pub const COUNT: usize = 7;
+    /// All of them, the worst first.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::KnockDown,
+        Self::TakeCar,
+        Self::Strike,
+        Self::Push,
+        Self::Damage,
+        Self::Collision,
+        Self::Flee,
+    ];
+
+    /// The attention it draws, in the units of the rules.
+    pub fn heat(self, rules: &LawRules) -> f64 {
+        match self {
+            Self::Push => rules.push_heat,
+            Self::Strike => rules.strike_heat,
+            Self::KnockDown => rules.knock_heat,
+            Self::Collision => rules.collision_heat,
+            Self::TakeCar => rules.take_car_heat,
+            Self::Damage => rules.damage_heat,
+            Self::Flee => rules.flee_heat,
+        }
+    }
+
+    /// What it adds to a penalty each time, in dollars.
+    pub fn dollars(self, rules: &LawRules) -> f64 {
+        match self {
+            Self::Push => rules.push_dollars,
+            Self::Strike => rules.strike_dollars,
+            Self::KnockDown => rules.knock_dollars,
+            Self::Collision => rules.collision_dollars,
+            Self::TakeCar => rules.take_car_dollars,
+            Self::Damage => rules.damage_dollars,
+            Self::Flee => rules.flee_dollars,
+        }
+    }
+
+    /// What it is called after "for".
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Push => "pushing people",
+            Self::Strike => "striking people",
+            Self::KnockDown => "knocking people down",
+            Self::Collision => "running into cars",
+            Self::TakeCar => "taking a car",
+            Self::Damage => "breaking things",
+            Self::Flee => "driving on",
+        }
     }
 }
 
@@ -66,31 +179,56 @@ pub enum Standing {
     Unnoticed,
     /// Warned: more of the same sends an officer.
     Warned,
-    /// An officer is on the way.
-    Sought,
+    /// Officers are on the way: this many are wanted, 1 to 3.
+    Sought(u8),
 }
 
 /// How a search for a player ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchEnd {
-    /// The officer reached the player, who owes this many cents.
+    /// An officer reached the player, who owes this many cents.
     Stopped {
         /// The penalty, in cents.
         penalty_cents: i64,
+        /// The worst of what they did, if anything is known.
+        worst: Option<Offence>,
+        /// Whether they are taken to the police station.
+        to_station: bool,
     },
     /// The player stayed out of sight until the search was given up.
     Lost,
 }
 
-/// The attention one player has drawn.
+/// What the officers who look for a player know of them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Search {
+    /// How far the nearest officer is from the player, in metres.
+    pub apart_m: f64,
+    /// Whether any of them sees the player.
+    pub is_seen: bool,
+    /// Whether one of them has come to where the player was seen last, or
+    /// nearly, and looks round there.
+    pub is_there: bool,
+}
+
+/// How many times as long as a search takes officers who cannot come to where a player was
+/// seen last go on trying.
+const TRIES_TIMES: f64 = 3.0;
+
+/// The attention one player has drawn, and for what.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Attention {
     /// How much, in the units of the `law` rules.
     heat: f64,
     /// Whether an officer is looking for the player.
     sought: bool,
-    /// How long the player has been out of the officer's sight, in seconds.
+    /// How long the player has been out of every officer's sight while they looked
+    /// where they had seen them, in seconds.
     away_s: f64,
+    /// How long they have been out of sight altogether, in seconds.
+    unseen_s: f64,
+    /// How many times they did each thing, in the order of [`Offence::ALL`].
+    did: [u16; Offence::COUNT],
 }
 
 impl Attention {
@@ -99,10 +237,17 @@ impl Attention {
         self.heat
     }
 
+    /// Whether officers look for the player and none has seen them for a moment.
+    pub fn is_out_of_sight(&self) -> bool {
+        self.sought && self.unseen_s > 0.0
+    }
+
     /// How the law stands towards the player.
     pub fn standing(&self, rules: &LawRules) -> Standing {
         if self.sought {
-            Standing::Sought
+            let more = [rules.second_at, rules.search_at];
+            let more = more.iter().filter(|at| self.heat >= **at).count();
+            Standing::Sought(1 + more as u8)
         } else if rules.enabled >= 0.5 && self.heat > 0.0 && self.heat >= rules.warn_at {
             Standing::Warned
         } else {
@@ -110,17 +255,31 @@ impl Attention {
         }
     }
 
-    /// Adds the attention an offence draws. Returns the new standing
+    /// Adds what an offence draws, `times` over. Returns the new standing
     /// when the offence raised it.
+    pub fn commit(&mut self, offence: Offence, times: f64, rules: &LawRules) -> Option<Standing> {
+        let before = self.heat;
+        let raised = self.offend(offence.heat(rules) * times, rules);
+        if self.heat > before {
+            let place = Offence::ALL.iter().position(|it| *it == offence);
+            if let Some(count) = place.and_then(|place| self.did.get_mut(place)) {
+                *count = count.saturating_add(1);
+            }
+        }
+        raised
+    }
+
+    /// Adds so much attention for nothing in particular. Returns the new standing when
+    /// that raised it.
     pub fn offend(&mut self, heat: f64, rules: &LawRules) -> Option<Standing> {
         if rules.enabled < 0.5 || !heat.is_finite() || heat <= 0.0 {
             return None;
         }
         let before = self.standing(rules);
         self.heat += heat;
-        if self.heat >= rules.sought_at {
+        if self.heat >= rules.sought_at && !self.sought {
             self.sought = true;
-            self.away_s = 0.0;
+            (self.away_s, self.unseen_s) = (0.0, 0.0);
         }
         let after = self.standing(rules);
         (after != before).then_some(after)
@@ -134,52 +293,100 @@ impl Attention {
         }
     }
 
+    /// What being stopped now costs, in cents.
+    pub fn penalty_cents(&self, rules: &LawRules) -> i64 {
+        let each = Offence::ALL.iter().zip(self.did);
+        let dollars: f64 = each
+            .map(|(offence, times)| offence.dollars(rules).max(0.0) * f64::from(times))
+            .sum();
+        ((rules.penalty_dollars.max(0.0) + dollars) * 100.0).round() as i64
+    }
+
+    /// The worst thing they did that is known.
+    pub fn worst(&self) -> Option<Offence> {
+        let mut each = Offence::ALL.iter().zip(self.did);
+        each.find(|(_, times)| *times > 0)
+            .map(|(offence, _)| *offence)
+    }
+
     /// Lets `dt` seconds pass. While nobody is looking, attention
-    /// fades. While an officer is looking and is `officer_apart_m`
-    /// metres from the player, the search may end: say `None` for an
-    /// officer who has not set out yet.
-    pub fn pass(
-        &mut self,
-        dt: f64,
-        officer_apart_m: Option<f64>,
-        rules: &LawRules,
-    ) -> Option<SearchEnd> {
+    /// fades and what it was for is forgotten with the last of it. While officers are
+    /// looking, `search` is what they know, and the search may end: say `None` for
+    /// officers who have not set out yet.
+    pub fn pass(&mut self, dt: f64, search: Option<Search>, rules: &LawRules) -> Option<SearchEnd> {
         let dt = dt.max(0.0);
         if !self.sought {
             if rules.cool_seconds > 0.0 {
                 self.heat = (self.heat - dt / rules.cool_seconds).max(0.0);
             }
+            if self.heat <= 0.0 {
+                self.did = [0; Offence::COUNT];
+            }
             return None;
         }
-        let apart_m = officer_apart_m?;
-        if apart_m <= rules.reach_m {
+        let search = search?;
+        if search.apart_m <= rules.reach_m {
+            let end = SearchEnd::Stopped {
+                penalty_cents: self.penalty_cents(rules),
+                worst: self.worst(),
+                to_station: matches!(self.standing(rules), Standing::Sought(wanted)
+                    if f64::from(wanted) >= rules.station_from),
+            };
             *self = Self::default();
-            return Some(SearchEnd::Stopped {
-                penalty_cents: (rules.penalty_dollars.max(0.0) * 100.0).round() as i64,
-            });
+            return Some(end);
         }
-        if apart_m <= rules.lose_beyond_m {
-            self.away_s = 0.0;
+        if search.is_seen {
+            (self.away_s, self.unseen_s) = (0.0, 0.0);
             return None;
         }
-        self.away_s += dt;
-        if self.away_s < rules.search_seconds {
+        self.unseen_s += dt;
+        if search.is_there || search.apart_m > rules.lose_beyond_m {
+            self.away_s += dt;
+        }
+        if self.away_s < rules.search_seconds && self.unseen_s < rules.search_seconds * TRIES_TIMES
+        {
             return None;
         }
         // Lost, but not forgotten: the next offence brings a warning's
         // worth of attention with it.
         *self = Self {
             heat: rules.warn_at.clamp(0.0, rules.sought_at.max(0.0)) * 0.5,
-            sought: false,
-            away_s: 0.0,
+            did: self.did,
+            ..Self::default()
         };
         Some(SearchEnd::Lost)
     }
 }
 
+/// Where officers who have lost sight of a player look next, as metres east and north of
+/// where the player was seen last: farther out each time and never twice the same way.
+pub fn looks_at(step: u32, within_m: f64) -> (f64, f64) {
+    /// The part of a turn that never comes round to where it was.
+    const TURN_RAD: f64 = 2.399_963;
+    let out_m = within_m.max(0.0) * (f64::from(step % 12 + 1) / 12.0).sqrt();
+    let (sin, cos) = (f64::from(step) * TURN_RAD).sin_cos();
+    (sin * out_m, cos * out_m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn seen(apart_m: f64) -> Option<Search> {
+        Some(Search {
+            apart_m,
+            is_seen: true,
+            is_there: false,
+        })
+    }
+
+    fn unseen(apart_m: f64, is_there: bool) -> Option<Search> {
+        Some(Search {
+            apart_m,
+            is_seen: false,
+            is_there,
+        })
+    }
 
     #[test]
     fn one_push_earns_a_warning_that_fades() {
@@ -187,40 +394,70 @@ mod tests {
         let mut attention = Attention::default();
         assert_eq!(attention.standing(&rules), Standing::Unnoticed);
         assert_eq!(
-            attention.offend(rules.push_heat, &rules),
+            attention.commit(Offence::Push, 1.0, &rules),
             Some(Standing::Warned)
         );
+        assert_eq!(attention.worst(), Some(Offence::Push));
         assert_eq!(attention.pass(10.0, None, &rules), None);
         assert_eq!(attention.standing(&rules), Standing::Unnoticed);
         for _ in 0..10 {
             attention.pass(10.0, None, &rules);
         }
-        assert_eq!(attention.heat(), 0.0);
+        assert_eq!(attention, Attention::default());
     }
 
     #[test]
-    fn enough_harm_sends_an_officer_who_stops_the_player() {
+    fn enough_harm_sends_an_officer_and_the_penalty_is_for_what_was_done() {
         let rules = LawRules::default();
         let mut attention = Attention::default();
         assert_eq!(
-            attention.offend(rules.knock_heat, &rules),
+            attention.commit(Offence::KnockDown, 1.0, &rules),
             Some(Standing::Warned)
         );
         assert_eq!(
-            attention.offend(rules.push_heat, &rules),
-            Some(Standing::Sought)
+            attention.commit(Offence::Push, 1.0, &rules),
+            Some(Standing::Sought(1))
         );
-        assert_eq!(attention.offend(rules.push_heat, &rules), None);
+        assert_eq!(attention.commit(Offence::Push, 1.0, &rules), None);
         // Attention does not fade while the officer is coming.
-        assert_eq!(attention.pass(100.0, Some(80.0), &rules), None);
-        assert_eq!(attention.standing(&rules), Standing::Sought);
+        assert_eq!(attention.pass(100.0, seen(80.0), &rules), None);
+        assert_eq!(attention.standing(&rules), Standing::Sought(1));
         assert_eq!(
-            attention.pass(0.1, Some(2.0), &rules),
+            attention.pass(0.1, seen(2.0), &rules),
             Some(SearchEnd::Stopped {
-                penalty_cents: 25_000
+                penalty_cents: 35_000,
+                worst: Some(Offence::KnockDown),
+                to_station: false,
             })
         );
         assert_eq!(attention, Attention::default());
+    }
+
+    #[test]
+    fn worse_harm_brings_more_of_them_and_ends_at_the_station() {
+        let rules = LawRules::default();
+        let mut attention = Attention::default();
+        let raised: Vec<Option<Standing>> = (0..5)
+            .map(|_| attention.commit(Offence::TakeCar, 1.0, &rules))
+            .collect();
+        assert_eq!(
+            raised,
+            [
+                Some(Standing::Warned),
+                Some(Standing::Sought(1)),
+                Some(Standing::Sought(2)),
+                None,
+                Some(Standing::Sought(3)),
+            ]
+        );
+        assert!(matches!(
+            attention.pass(0.1, seen(1.0), &rules),
+            Some(SearchEnd::Stopped {
+                to_station: true,
+                penalty_cents: 160_000,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -228,20 +465,50 @@ mod tests {
         let rules = LawRules::default();
         let mut attention = Attention::default();
         attention.offend(rules.sought_at, &rules);
-        assert_eq!(attention.pass(50.0, Some(400.0), &rules), None);
+        assert_eq!(attention.pass(50.0, unseen(400.0, false), &rules), None);
+        assert!(attention.is_out_of_sight());
         // Coming back into sight starts the count again.
-        assert_eq!(attention.pass(1.0, Some(100.0), &rules), None);
-        assert_eq!(attention.pass(50.0, Some(400.0), &rules), None);
+        assert_eq!(attention.pass(1.0, seen(100.0), &rules), None);
+        assert!(!attention.is_out_of_sight());
+        // Nobody gives up before they have looked where the player was.
+        assert_eq!(attention.pass(50.0, unseen(50.0, false), &rules), None);
+        assert_eq!(attention.pass(50.0, unseen(30.0, true), &rules), None);
         assert_eq!(
-            attention.pass(10.0, Some(400.0), &rules),
+            attention.pass(10.0, unseen(30.0, true), &rules),
             Some(SearchEnd::Lost)
         );
         assert_eq!(attention.standing(&rules), Standing::Unnoticed);
         // The next push is a warning at once.
         assert_eq!(
-            attention.offend(rules.push_heat, &rules),
+            attention.commit(Offence::Push, 1.0, &rules),
             Some(Standing::Warned)
         );
+    }
+
+    #[test]
+    fn officers_who_cannot_come_near_give_up_in_the_end() {
+        let rules = LawRules::default();
+        let mut attention = Attention::default();
+        attention.offend(rules.sought_at, &rules);
+        let mut waited_s = 0.0;
+        while attention.pass(1.0, unseen(100.0, false), &rules).is_none() {
+            waited_s += 1.0;
+            assert!(waited_s < 1_000.0);
+        }
+        assert!(waited_s > rules.search_seconds * 2.0);
+    }
+
+    #[test]
+    fn they_look_all_round_and_not_too_far() {
+        let places: Vec<(f64, f64)> = (0..12).map(|step| looks_at(step, 45.0)).collect();
+        assert!(places.iter().all(|(e, n)| e.hypot(*n) <= 45.01));
+        for quarter in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            assert!(
+                places
+                    .iter()
+                    .any(|(e, n)| e * quarter.0 > 0.0 && n * quarter.1 > 0.0)
+            );
+        }
     }
 
     #[test]
@@ -251,8 +518,8 @@ mod tests {
             ..LawRules::default()
         };
         let mut attention = Attention::default();
-        assert_eq!(attention.offend(10.0, &rules), None);
+        assert_eq!(attention.commit(Offence::TakeCar, 5.0, &rules), None);
         assert_eq!(attention.standing(&rules), Standing::Unnoticed);
-        assert_eq!(attention.heat(), 0.0);
+        assert_eq!(attention, Attention::default());
     }
 }

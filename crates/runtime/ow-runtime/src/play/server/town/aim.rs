@@ -205,7 +205,7 @@ impl PlayServer {
         let (id, entity) = (person.id, person.entity);
         let mut dealt = Dealt {
             heading_rad: arrival.heading_rad,
-            heat: self.town.law.strike_heat,
+            times: 1.0,
             did: "hit",
         };
         match arrival.strike {
@@ -227,7 +227,7 @@ impl PlayServer {
                 self.equipment.watch.painted += 1;
                 if strikes {
                     dealt.did = "painted";
-                    dealt.heat *= PAINT_HEAT;
+                    dealt.times *= PAINT_HEAT;
                     self.person_answers(shooter, index, &hit, &dealt, context);
                 }
                 None
@@ -241,7 +241,7 @@ impl PlayServer {
                 self.equipment.watch.netted += 1;
                 self.town
                     .frighten(at, self.town.conflict.push_seen_within_m);
-                let follows = self.offend_by(shooter, id, self.town.law.push_heat, context);
+                let follows = self.offend_by(shooter, id, ow_agents::Offence::Push, context);
                 if let Some(player) = self.players.get_mut(&shooter) {
                     player.said = Some((
                         format!("The net has caught {name}.{follows}"),

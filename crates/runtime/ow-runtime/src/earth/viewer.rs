@@ -28,15 +28,17 @@ use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
+use crate::earth::hidden::{Hidden, may_be_short_m};
 use crate::earth::hints::{Hints, go_on_line, saved_line, whereabouts};
 use crate::earth::holidays::{self, HolidayLayer};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
 use crate::earth::kerb_bins::{self, BinLayer, Comer};
 use crate::earth::kites::KiteLayer;
-use crate::earth::labels::{LabelReach, put_before};
+use crate::earth::labels::{LabelReach, SIGN_REACH_M, floats_at, project, put_before};
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
+use crate::earth::litter::LitterLayer;
 use crate::earth::low_deck::LowDeck;
 use crate::earth::maker_layer::MakerLayer;
 use crate::earth::marks::MarkLayer;
@@ -90,7 +92,7 @@ use crate::{
 };
 use ow_agents::Holiday;
 use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
-use ow_built::{Building, PavedArea, Road};
+use ow_built::{Building, LabelKind, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope, white_share};
@@ -109,6 +111,7 @@ use ow_viewer::MapStyle;
 use ow_weather::Weather;
 use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualitySettings, QualityTier, Resolution};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 /// Where the engine of a car steams, in shares of its height above its balance point and
@@ -156,8 +159,8 @@ const MAP_LABEL_REACH: f64 = 4.0;
 /// returns to its starting height.
 const FRAMES_HELD_AFTER_LOADING: u64 = 3;
 /// How many layers lie on the ground and grow a patch at a time: docks, graves, drives, the foot
-/// of walls and lawns.
-const GROUND_LAYERS: u64 = 5;
+/// of walls, lawns, and petals and leaves.
+const GROUND_LAYERS: u64 = 6;
 /// The terrain may use the whole tile budget and the built layer half as
 /// much again.
 const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
@@ -365,6 +368,8 @@ pub struct EarthViewer {
     tile_memory_bytes: u64,
     /// What of it the terrain lends the built layer now, in steps of [`LENT_STEPS`].
     lent_steps: f64,
+    /// Which names walls hide.
+    hidden: RefCell<Hidden>,
     /// The heading and pitch to return to when the map view closes.
     before_map: Option<(f64, f64)>,
     sky: SkyLayer,
@@ -378,6 +383,7 @@ pub struct EarthViewer {
     flora: FloraLayer,
     drives: DriveLayer,
     skirting: SkirtingLayer,
+    litter: LitterLayer,
     burials: BurialLayer,
     docks: DockLayer,
     lawn: LawnLayer,
@@ -812,6 +818,7 @@ impl EarthViewer {
             settled_at: None,
             tile_memory_bytes: 0,
             lent_steps: 0.0,
+            hidden: RefCell::default(),
             before_map: None,
             sky: SkyLayer::new(config.start_time, config.time_rate),
             sea_seconds: 0.0,
@@ -820,6 +827,7 @@ impl EarthViewer {
             flora: FloraLayer::new().keeping_clear(config.beach_kept_clear.clone()),
             drives: DriveLayer::default(),
             skirting: SkirtingLayer::default(),
+            litter: LitterLayer::default(),
             burials: BurialLayer::default(),
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
@@ -947,6 +955,7 @@ impl EarthViewer {
         self.lawn.is_settled()
             && self.drives.is_settled()
             && self.skirting.is_settled()
+            && self.litter.is_settled()
             && self.burials.is_settled()
             && self.docks.is_settled()
             && self.terrain.as_ref().is_some_and(|terrain| {
@@ -1130,14 +1139,33 @@ impl EarthViewer {
             } else {
                 LabelReach::from_height(above_ground_m)
             };
+            // In a street a name is not read through the walls before it.
+            let sees = |at: Geodetic, kind: Option<LabelKind>| {
+                if self.map_on || !reach.is_in_streets() {
+                    return true;
+                }
+                let place = at.to_ecef();
+                let most_m = kind.map_or(SIGN_REACH_M, |_| reach.most_m);
+                let is_near = view.position.distance(place) <= most_m;
+                if !is_near || project(view, viewport, place).is_none() {
+                    return false;
+                }
+                let between = (Geodetic::from_ecef(view.position), at);
+                let wall_m = |from, to| built.wall_between(from, to);
+                let mut hidden = self.hidden.borrow_mut();
+                hidden.sees(between, may_be_short_m(kind), &wall_m)
+            };
+            self.hidden.borrow_mut().next_frame();
+            let labels = built.labels();
             placed.extend(place_labels(
-                built.labels(),
+                labels.filter(|label| sees(floats_at(label), Some(label.kind))),
                 view,
                 viewport,
                 (reach, covered.clone()),
             ));
             if self.play.is_some() && !self.map_on {
-                put_before(&mut placed, place_signs(built.signs(), view, viewport));
+                let signs = built.signs().filter(|sign| sees(sign.at, None));
+                put_before(&mut placed, place_signs(signs, view, viewport));
             }
         }
         if self.labels_on && !list_open && !in_room && (self.play.is_none() || self.map_on) {
@@ -2023,6 +2051,9 @@ impl EarthViewer {
         let density = told.map_or(1.0, |status| f64::from(status.plants));
         self.flora
             .set_density(context.ports.render.as_mut(), density);
+        if let Some(built) = &mut self.built {
+            built.show_day(context.ports.render.as_mut(), self.flora.day_of_year());
+        }
         if let (Some(terrain), Some(growth)) = (&mut self.terrain, self.flora.growth()) {
             terrain.set_growth(growth);
             // Creeks run on what the soil gives back, and rise while it rains.
@@ -2074,6 +2105,11 @@ impl EarthViewer {
                     let render = context.ports.render.as_mut();
                     self.skirting.update(render, eye, terrain, built);
                 }
+                if looks(turn, 5) || !self.litter.is_settled() {
+                    let render = context.ports.render.as_mut();
+                    let day = self.flora.day_of_year();
+                    self.litter.update(render, (eye, day), terrain, built);
+                }
                 if looks(turn, 4) || !self.lawn.is_settled() {
                     let layers = (terrain, built, &self.drives);
                     self.lawn.update(context.ports, eye, growth, layers);
@@ -2084,6 +2120,7 @@ impl EarthViewer {
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("flora.plants", stats.plants as f64);
         telemetry.gauge("flora.triangles", stats.triangles as f64);
+        telemetry.gauge("litter.trees", self.litter.count() as f64);
         telemetry.gauge("lawn.triangles", self.lawn.triangles() as f64);
         telemetry.gauge("flora.megabytes", stats.bytes as f64 / 1_048_576.0);
         if !self.flora_told && self.settled_at.is_some() && self.are_plants_settled() {

@@ -1,13 +1,14 @@
 //! The built tile and its file format.
 
 use crate::fittings::FittingKind;
+use crate::species::TreeSpecies;
 use crate::style::Style;
 use ow_geo::TileId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 16;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 17;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -19,7 +20,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 16;
 /// versions before 12 no docks or boats, versions before 13 no running
 /// tracks or cemeteries, versions before 14 no flagpoles, and versions before 15 no bollards,
 /// vending machines, information boards or picnic tables, and do not say how footpaths lean, and versions
-/// before 16 do not say in which style buildings are.
+/// before 16 do not say in which style buildings are, and versions before 17 only the general
+/// shape of trees.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -274,8 +276,15 @@ pub struct Tree {
     pub height_m: f32,
     /// The radius of the crown, in metres.
     pub crown_radius_m: f32,
-    /// The general shape.
-    pub kind: TreeKind,
+    /// What it is.
+    pub species: TreeSpecies,
+}
+
+impl Tree {
+    /// Its general shape.
+    pub fn kind(&self) -> TreeKind {
+        self.species.kind()
+    }
 }
 
 /// What a label names.
@@ -652,7 +661,13 @@ coded!(FittingKind {
 });
 coded!(BarrierKind { Wall = 0, RetainingWall = 1, Fence = 2, Hedge = 3, GuardRail = 4 });
 coded!(PoleKind { Timber = 0, Tower = 1 });
-coded!(TreeKind { Broadleaf = 0, Conifer = 1, Palm = 2 });
+// The first three are all that versions before 17 have.
+coded!(TreeSpecies {
+    Broadleaf = 0, Conifer = 1, Palm = 2, FanPalm = 3, DatePalm = 4, QueenPalm = 5, LaurelFig = 6,
+    Magnolia = 7, Jacaranda = 8, CoralTree = 9, Bottlebrush = 10, FloweringGum = 11, BlueGum = 12,
+    Sweetgum = 13, Camphor = 14, Sycamore = 15, CanaryPine = 16, Deodar = 17, YewPine = 18,
+    MoretonFig = 19, OrchidTree = 20, Olive = 21, Cypress = 22, Citrus = 23, LiveOak = 24,
+});
 coded!(LabelKind { City = 0, Neighbourhood = 1, Landmark = 2, Road = 3, Water = 4, Peak = 5 });
 
 /// Writes points as steps from the tile's south-west corner, each as its
@@ -949,7 +964,7 @@ impl BuiltTile {
             write_height(&mut w, tree.base_m);
             write_height(&mut w, tree.height_m);
             write_height(&mut w, tree.crown_radius_m);
-            w.u8(tree.kind.code());
+            w.u8(tree.species.code());
         }
 
         w.varint(self.labels.len() as u64);
@@ -1166,7 +1181,7 @@ impl BuiltTile {
                 base_m: read_height(&mut r)?,
                 height_m: read_height(&mut r)?,
                 crown_radius_m: read_height(&mut r)?,
-                kind: TreeKind::from_code(r.u8()?)?,
+                species: TreeSpecies::from_code(r.u8()?)?,
             });
         }
 
@@ -1402,7 +1417,7 @@ pub(crate) mod tests {
                 base_m: 12.8,
                 height_m: 14.0,
                 crown_radius_m: 1.8,
-                kind: TreeKind::Palm,
+                species: TreeSpecies::Palm,
             }],
             labels: vec![Label {
                 point: at(0.0, -40.0),
@@ -1558,17 +1573,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 16 says 16.
-        assert_eq!(bytes[4], 16);
+        // poles and wires, and says 1 where version 17 says 17.
+        assert_eq!(bytes[4], 17);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 17;
+        bytes[4] = 18;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(17)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(18)))
         ));
     }
 
@@ -1665,10 +1680,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 17;
+        wrong_version[4] = 18;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(17)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(18)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

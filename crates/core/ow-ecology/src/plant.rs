@@ -2,6 +2,7 @@
 
 use crate::{Community, Season};
 use ow_math::lerp;
+use ow_math::season::shedding;
 
 /// The general shape of a plant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -348,21 +349,8 @@ impl PlantKind {
         // is down, and when it is back in full, as days of the year.
         let sheds_in_winter =
             |green: [u8; 3], turned: [u8; 3], turns: f64, bare: f64, back: f64| {
-                let past = |day: f64| (season.day_of_year - day).rem_euclid(365.25);
-                let into = past(turns);
-                let falls_for = (bare - turns).rem_euclid(365.25);
-                let until_back = (back - turns).rem_euclid(365.25);
-                if into < falls_for {
-                    let share = into / falls_for;
-                    let color = mix(linear(green), linear(turned), share * 2.0);
-                    (color, 1.0 - (share * 2.0 - 1.0).max(0.0))
-                } else if into < until_back {
-                    // Buds open over the last weeks.
-                    let opening = 1.0 - ((until_back - into) / 35.0).min(1.0);
-                    (linear(green), opening)
-                } else {
-                    (linear(green), 1.0)
-                }
+                let (into, leafiness) = shedding(season.day_of_year, turns, bare, back);
+                (mix(linear(green), linear(turned), into), leafiness)
             };
         let annual = |green: [u8; 3]| {
             (
