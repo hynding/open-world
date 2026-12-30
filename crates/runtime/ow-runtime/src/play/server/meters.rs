@@ -197,6 +197,7 @@ impl PlayServer {
 
     /// One tick of `dt` seconds of the cars at meters.
     pub(super) fn step_meters(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        context.world.insert_resource(self.meters.watch);
         self.meters.looks_in_s -= dt;
         if self.meters.looks_in_s > 0.0 {
             return;
@@ -217,7 +218,6 @@ impl PlayServer {
             self.find_parked(seconds);
             self.write_tickets(seconds, context);
         }
-        context.world.insert_resource(self.meters.watch);
     }
 
     /// Notes the cars that players have just left at meters, and tells them.
