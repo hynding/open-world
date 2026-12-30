@@ -166,6 +166,8 @@ fn figure_of(species: Species) -> StandIn {
         Species::Raccoon => StandIn::Raccoon,
         Species::Bobcat => StandIn::Bobcat,
         Species::MountainLion => StandIn::MountainLion,
+        Species::Skunk => StandIn::Skunk,
+        Species::Opossum => StandIn::Opossum,
         Species::GrayWhale => StandIn::Whale,
         Species::SeaLion => StandIn::SeaLion,
         Species::WhiteShark => StandIn::Shark,
@@ -282,6 +284,18 @@ impl Wildlife {
             }
         }
         fled
+    }
+
+    /// How far the nearest animal of a species that is on its feet is from a place in the
+    /// world, in metres.
+    pub(super) fn nearest_m(&self, species: Species, at: DVec3) -> f64 {
+        self.groups
+            .iter()
+            .filter(|unit| unit.group.species == species)
+            .flat_map(|unit| &unit.beasts)
+            .filter(|beast| beast.down.is_none())
+            .map(|beast| beast.place.to_ecef().distance(at))
+            .fold(f64::MAX, f64::min)
     }
 
     /// Where every animal is, with its species.
@@ -507,7 +521,9 @@ impl PlayServer {
             };
             // A draw of its own, so that all else stays where it was.
             let drawn = cell_rng(cell).fork(1).next_f64();
-            let species = species.gives_way_to(drawn).unwrap_or(species);
+            let species = species
+                .gives_way_to(drawn, &self.wildlife.rules)
+                .unwrap_or(species);
             if !out(species, share) {
                 continue;
             }
@@ -529,6 +545,18 @@ impl PlayServer {
                 continue;
             }
             let home = Geodetic::new(spot.latitude_rad, spot.longitude_rad, surface_m);
+            if species == Species::Skunk {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a skunk is about {:.0} m from a player, at {:.6}, {:.6}",
+                        nearest(home.to_ecef()),
+                        home.latitude_deg(),
+                        home.longitude_deg()
+                    ),
+                );
+            }
             let frame = LocalFrame::at(home);
             if species.flies() {
                 // Not inside a building: over whatever roof is there.

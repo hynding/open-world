@@ -13,7 +13,7 @@ use ow_rules::rule_struct;
 use ow_sky::WorldTime;
 
 use crate::calendar::{civil_date, days_in_month};
-use crate::{Climate, Month, Weather, WeatherKind};
+use crate::{Climate, LowCloud, Month, Weather, WeatherKind};
 
 /// The number of seconds in an hour.
 const SECONDS_PER_HOUR: f64 = 3_600.0;
@@ -61,6 +61,36 @@ const WETNESS_AGES_HOURS: [f64; 8] = [0.0, 0.25, 0.5, 1.0, 2.0, 3.0, 4.5, 6.0];
 const GUST_SLOW_SECONDS: f64 = 9.0;
 /// The length of the quick flutter of a gust, in seconds.
 const GUST_QUICK_SECONDS: f64 = 2.3;
+/// How far inland low cloud off the sea lies at its farthest, and where its
+/// edge is when the coast is clear of it, in metres.
+const LOW_CLOUD_REACH_M: f64 = 14_000.0;
+const LOW_CLOUD_AT_SEA_M: f64 = -5_000.0;
+/// How long it takes between the two, in hours, and how much of that is
+/// left once the hour has come that the day's plan has the coast clear or
+/// covered.
+const LOW_CLOUD_MOVES_HOURS: f64 = 4.5;
+const LOW_CLOUD_LATE_HOURS: f64 = 1.2;
+/// How high its top is on average, by how much that varies, and how long
+/// it takes to become another, in metres and hours.
+const LOW_CLOUD_TOP_M: f64 = 340.0;
+const LOW_CLOUD_TOP_VARIES_M: f64 = 90.0;
+const LOW_CLOUD_TOP_HOURS: f64 = 9.0;
+/// How high its underside is as a share of the top, where it is not fog.
+const LOW_CLOUD_BASE_SHARE: f64 = 0.45;
+/// The top of fog that lies on the ground, as a share of the same.
+const FOG_TOP_SHARE: f64 = 0.45;
+/// How far one sees within low cloud and under it, in metres.
+const WITHIN_CLOUD_M: f64 = 220.0;
+const UNDER_CLOUD_M: f64 = 8_000.0;
+/// How much warmer the air is over the deck than under it, in degrees
+/// Celsius, how much cooler low cloud keeps the ground, and how much more
+/// humid it makes the air as a share.
+const ABOVE_CLOUD_WARMER_C: f64 = 5.0;
+const LOW_CLOUD_COOLER_C: f64 = 2.0;
+const LOW_CLOUD_HUMID: f64 = 0.2;
+/// The most that a change of the weather is early or late at a place, in
+/// hours.
+const FRONT_LATEST_HOURS: f64 = 3.0;
 /// Rain below this rate is drizzle, in millimetres per hour.
 const DRIZZLE_BELOW_MM_H: f64 = 1.5;
 /// Rain at or above this rate is a storm, in millimetres per hour.
@@ -85,6 +115,12 @@ rule_struct! {
         offshore_frequency: 1.0,
         /// The chance of a heat wave is multiplied by this.
         heat_wave_frequency: 1.0,
+        /// How much the weather differs from place to place: 1 as the
+        /// real coast has it, 0 the same everywhere.
+        place_scale: 1.0,
+        /// The chance that a stroke of lightning near the players puts the
+        /// power out for a while.
+        strike_cuts_power: 0.08,
     }
 }
 
@@ -96,6 +132,9 @@ pub struct Site {
     pub coast_m: f64,
     /// The height of the ground above sea level, in metres.
     pub height_m: f64,
+    /// How much later than elsewhere changes of the weather come here, in
+    /// seconds; less than 0 is earlier.
+    pub late_s: f64,
 }
 
 /// One span of a day's plan.
@@ -115,8 +154,11 @@ struct Span {
 /// laid on. Every field blends linearly from one span to the next.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Conditions {
-    /// The share of the sky covered, 0 to 1.
+    /// The share of the sky covered by all but the low cloud off the sea,
+    /// 0 to 1.
     cloud: f64,
+    /// How much of the low cloud there may be lies on the ground, 0 to 1.
+    fogged: f64,
     /// The rain rate, in millimetres per hour.
     rain_mm_h: f64,
     /// The sight distance, in metres.
@@ -142,6 +184,7 @@ impl Conditions {
         let mix = |a: f64, b: f64| a + (b - a) * t;
         Conditions {
             cloud: mix(self.cloud, to.cloud),
+            fogged: mix(self.fogged, to.fogged),
             rain_mm_h: mix(self.rain_mm_h, to.rain_mm_h),
             // Sight distance spans three orders of magnitude, so it is
             // blended by its logarithm: fog thickens evenly.
@@ -364,6 +407,7 @@ impl WeatherModel {
         };
         let calm = Conditions {
             cloud: 0.05,
+            fogged: 0.0,
             rain_mm_h: 0.0,
             visibility_m: 40_000.0,
             wind_east_m_s: 0.0,
@@ -391,18 +435,14 @@ impl WeatherModel {
                 ..calm
             },
             WeatherKind::MarineLayer => Conditions {
-                cloud: 0.95,
-                visibility_m: 8_000.0,
-                warmer_c: -2.0,
-                more_humid: 0.15,
+                // The deck itself is worked out by place.
+                visibility_m: 40_000.0,
                 breeze_share: 0.5,
                 ..calm
             },
             WeatherKind::Fog => Conditions {
-                cloud: 1.0,
-                visibility_m: 300.0 / s,
-                warmer_c: -2.5,
-                more_humid: 0.25,
+                fogged: 1.0,
+                visibility_m: 40_000.0,
                 breeze_share: 0.3,
                 gustiness: 0.05,
                 ..calm
@@ -447,6 +487,7 @@ impl WeatherModel {
                     wind_north_m_s: north,
                     breeze_share: 0.0,
                     gustiness: 0.5,
+                    fogged: 0.0,
                     warmer_c: -3.0,
                     more_humid: 0.3,
                     lightning_per_min: 1.5 * s,
@@ -553,13 +594,96 @@ impl WeatherModel {
         self.conditions_at(self.local_seconds(time)).1
     }
 
+    /// What the weather needs to know of a place: its latitude and longitude
+    /// in radians and its height above the sea in metres.
+    pub fn site(&self, latitude_rad: f64, longitude_rad: f64, height_m: f64) -> Site {
+        let scale = self.rules.place_scale.clamp(0.0, 1.0);
+        let climate = &self.climate;
+        // A front from the west is in the east later.
+        let away_m = -climate
+            .coast
+            .toward_m(latitude_rad, longitude_rad, climate.fronts_from_rad);
+        let latest_s = FRONT_LATEST_HOURS * SECONDS_PER_HOUR;
+        let late_s = away_m / climate.fronts_m_s.max(1.0);
+        Site {
+            coast_m: climate.coast.inland_m(latitude_rad, longitude_rad) * scale,
+            height_m,
+            late_s: late_s.clamp(-latest_s, latest_s) * scale,
+        }
+    }
+
+    /// The low cloud off the sea over the region at a local time.
+    fn low_cloud(&self, local_seconds: f64, fogged: f64) -> LowCloud {
+        let reach_m = match self.fixed_kind() {
+            Some(WeatherKind::MarineLayer | WeatherKind::Fog) => Some(LOW_CLOUD_REACH_M),
+            Some(_) => None,
+            None => self.low_cloud_reach_m(local_seconds),
+        };
+        let Some(reach_m) = reach_m else {
+            return LowCloud::NONE;
+        };
+        let varies = self.noise(local_seconds / SECONDS_PER_HOUR / LOW_CLOUD_TOP_HOURS, 3);
+        let top_m = LOW_CLOUD_TOP_M + LOW_CLOUD_TOP_VARIES_M * varies;
+        LowCloud {
+            reach_m,
+            base_m: top_m * LOW_CLOUD_BASE_SHARE * (1.0 - fogged),
+            top_m: top_m * (1.0 + (FOG_TOP_SHARE - 1.0) * fogged),
+        }
+    }
+
+    /// How far inland low cloud lies at a local time, in metres, or `None`
+    /// where it is not even near the coast. It comes in from the sea for
+    /// every span of the plan that has it, and goes back out: what lies
+    /// farthest inland is the last to be covered and the first to clear.
+    fn low_cloud_reach_m(&self, local_seconds: f64) -> Option<f64> {
+        let today = (local_seconds / SECONDS_PER_DAY).floor() as i64;
+        let hour = local_seconds.rem_euclid(SECONDS_PER_DAY) / SECONDS_PER_HOUR;
+        // The spans that have low cloud, in hours of today, joined where one
+        // goes on into the next.
+        let mut covered: Vec<(f64, f64)> = Vec::new();
+        for day in today - 1..=today + 1 {
+            let plan = self.plan(day);
+            let midnight = (day - today) as f64 * 24.0;
+            for (index, span) in plan.iter().enumerate() {
+                if !matches!(span.kind, WeatherKind::MarineLayer | WeatherKind::Fog) {
+                    continue;
+                }
+                let from = midnight + span.start_hour;
+                let to = midnight + plan.get(index + 1).map_or(24.0, |next| next.start_hour);
+                match covered.last_mut() {
+                    Some(last) if from - last.1 < 1e-6 => last.1 = to,
+                    _ => covered.push((from, to)),
+                }
+            }
+        }
+        let out = covered
+            .into_iter()
+            .map(|(from, to)| {
+                let ends = to + LOW_CLOUD_LATE_HOURS;
+                let begins = from - LOW_CLOUD_LATE_HOURS;
+                ((hour - begins).min(ends - hour) / LOW_CLOUD_MOVES_HOURS).min(1.0)
+            })
+            .fold(0.0, f64::max);
+        (out > 0.0).then(|| {
+            let eased = out * out * (3.0 - 2.0 * out);
+            LOW_CLOUD_AT_SEA_M + (LOW_CLOUD_REACH_M - LOW_CLOUD_AT_SEA_M) * eased
+        })
+    }
+
     /// The weather at a moment and a place.
     pub fn at(&self, time: WorldTime, site: Site) -> Weather {
         let local = self.local_seconds(time);
         let day = (local / SECONDS_PER_DAY).floor() as i64;
         let hour = local.rem_euclid(SECONDS_PER_DAY) / SECONDS_PER_HOUR;
         let month = self.averages(day);
-        let (conditions, kind) = self.conditions_at(local);
+        let (conditions, kind) = self.conditions_at(local - site.late_s);
+        let low_cloud = self.low_cloud(local, conditions.fogged);
+        let over_place = low_cloud.cover(site.coast_m);
+        let above = low_cloud.above(site.height_m);
+        // What there is of the deck overhead, and round whoever is in it.
+        let overhead = over_place * (1.0 - above);
+        let within = over_place * low_cloud.within(site.height_m);
+        let kind = name_with_low_cloud(kind, overhead, within);
         let rain_mm_h = conditions.rain_mm_h * self.rules.rain_scale.max(0.0);
 
         // Wind: the large-scale wind plus the sea breeze, which peaks in
@@ -589,7 +713,9 @@ impl WeatherModel {
         let inland = self.climate.inland_warming_c_per_km * inland_km * swing.max(0.0)
             - INLAND_NIGHT_COOLING_C_PER_KM * inland_km * (-swing).max(0.0);
         let temperature_c = middle + half_range * swing + conditions.warmer_c + inland
-            - LAPSE_C_PER_M * site.height_m.max(0.0);
+            - LAPSE_C_PER_M * site.height_m.max(0.0)
+            + ABOVE_CLOUD_WARMER_C * over_place * above
+            - LOW_CLOUD_COOLER_C * overhead;
 
         let humidity = if rain_mm_h > 0.1 {
             0.95
@@ -597,23 +723,34 @@ impl WeatherModel {
             (COAST_NIGHT_HUMIDITY
                 - AFTERNOON_DRYING * swing.max(0.0)
                 - INLAND_DRYING_PER_KM * inland_km
-                + conditions.more_humid)
+                + conditions.more_humid
+                + LOW_CLOUD_HUMID * overhead
+                - LOW_CLOUD_HUMID * over_place * above)
                 .clamp(0.05, 1.0)
         };
 
         Weather {
             kind,
-            cloud_cover: conditions.cloud.clamp(0.0, 1.0),
+            cloud_cover: 1.0
+                - (1.0 - conditions.cloud.clamp(0.0, 1.0))
+                    * (1.0 - low_cloud.over(site.coast_m, site.height_m)),
             rain_mm_h,
-            visibility_m: conditions.visibility_m,
+            visibility_m: {
+                // By its logarithm, as from one span to the next.
+                let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
+                let open = conditions.visibility_m;
+                let under = mix(open.ln(), open.min(UNDER_CLOUD_M).ln(), overhead);
+                mix(under, open.min(WITHIN_CLOUD_M).ln(), within).exp()
+            },
             wind_east_m_s: steady_east * gust,
             wind_north_m_s: steady_north * gust,
             gust_m_s: steady * (1.0 + conditions.gustiness),
             temperature_c,
             humidity,
-            wetness: self.wetness(local),
+            wetness: self.wetness(local - site.late_s),
             lightning_per_min: conditions.lightning_per_min,
             sea_c: month.sea_c,
+            low_cloud,
         }
     }
 
@@ -674,6 +811,18 @@ impl WeatherModel {
             ahead += step;
         }
         out
+    }
+}
+
+/// What someone at a place calls the weather, whose region has `kind`, with
+/// so much low cloud over them and round them, 0 to 1.
+fn name_with_low_cloud(kind: WeatherKind, overhead: f64, within: f64) -> WeatherKind {
+    match kind {
+        _ if kind.is_wet() => kind,
+        _ if within > 0.5 => WeatherKind::Fog,
+        _ if overhead > 0.5 => WeatherKind::MarineLayer,
+        WeatherKind::MarineLayer | WeatherKind::Fog => WeatherKind::Clear,
+        _ => kind,
     }
 }
 
@@ -909,6 +1058,7 @@ mod tests {
             Site {
                 coast_m: 8_000.0,
                 height_m: 0.0,
+                late_s: 0.0,
             },
         );
         let ridge = a.at(
@@ -916,6 +1066,7 @@ mod tests {
             Site {
                 coast_m: 0.0,
                 height_m: 600.0,
+                late_s: 0.0,
             },
         );
         assert!(inland.temperature_c > shore.temperature_c + 3.0);
@@ -931,6 +1082,90 @@ mod tests {
             "{}",
             dawn.temperature_c
         );
+    }
+
+    /// Santa Monica Pier, the San Fernando Valley and downtown.
+    const PIER: (f64, f64) = (34.010, -118.497);
+    const VALLEY: (f64, f64) = (34.18, -118.50);
+    const DOWNTOWN: (f64, f64) = (34.0522, -118.2437);
+
+    fn site(a: &WeatherModel, (latitude, longitude): (f64, f64), height_m: f64) -> Site {
+        a.site(
+            f64::to_radians(latitude),
+            f64::to_radians(longitude),
+            height_m,
+        )
+    }
+
+    #[test]
+    fn low_cloud_burns_off_from_inland_out_to_sea() {
+        let a = model(5);
+        let (pier, inland) = (site(&a, PIER, 5.0), site(&a, DOWNTOWN, 5.0));
+        let half = Site {
+            coast_m: 6_000.0,
+            ..pier
+        };
+        let mut mornings = 0;
+        for day in 0..30 {
+            let clears = |site: Site| {
+                (24..80).find(|quarter| {
+                    let hour = f64::from(*quarter) / 4.0;
+                    a.at(local(2024, 6, 1 + day, hour), site).cloud_cover < 0.6
+                })
+            };
+            let dawn = a.at(local(2024, 6, 1 + day, 6.0), pier);
+            if dawn.low_cloud.is_there() && dawn.cloud_cover > 0.9 {
+                mornings += 1;
+                assert!(clears(half) < clears(pier), "June {}", day + 1);
+                assert!(a.at(local(2024, 6, 1 + day, 6.0), inland).cloud_cover < 0.9);
+            }
+        }
+        assert!(mornings > 10, "{mornings}");
+    }
+
+    #[test]
+    fn hills_stand_out_of_the_low_cloud_into_warm_sun() {
+        let a = held(WeatherKind::MarineLayer);
+        let time = local(2024, 6, 10, 9.0);
+        let shore = a.at(time, site(&a, PIER, 5.0));
+        let deck = shore.low_cloud;
+        let within = a.at(time, site(&a, PIER, (deck.base_m + deck.top_m) / 2.0));
+        let hill = a.at(time, site(&a, PIER, deck.top_m + 150.0));
+        assert_eq!(shore.kind, WeatherKind::MarineLayer);
+        assert_eq!(within.kind, WeatherKind::Fog);
+        assert_eq!(hill.kind, WeatherKind::Clear);
+        assert!(within.visibility_m < 400.0, "{}", within.visibility_m);
+        assert!(hill.visibility_m > 30_000.0 && hill.cloud_cover < 0.1);
+        assert!(hill.temperature_c > shore.temperature_c + 2.0);
+        assert_eq!(hill.low_cloud, deck);
+        let fog = held(WeatherKind::Fog).at(time, site(&a, PIER, 5.0));
+        assert!(fog.visibility_m < 400.0 && fog.low_cloud.base_m == 0.0);
+    }
+
+    #[test]
+    fn fronts_cross_from_the_west() {
+        let a = model(2024);
+        let (west, east) = (site(&a, (34.04, -118.75), 0.0), site(&a, DOWNTOWN, 0.0));
+        assert!(east.late_s - west.late_s > 1_800.0);
+        let start = local(2024, 1, 1, 0.0);
+        let first_rain = |site: Site| {
+            (0..60 * 24 * 60).find(|minute| {
+                let time = start.plus_seconds(f64::from(*minute) * 60.0);
+                a.at(time, site).rain_mm_h > 0.5
+            })
+        };
+        let (in_west, in_east) = (first_rain(west), first_rain(east));
+        assert!(in_west.is_some() && in_west < in_east);
+        // The rules can have it the same everywhere.
+        let even = WeatherModel::new(
+            Climate::santa_monica(),
+            1,
+            WeatherRules {
+                place_scale: 0.0,
+                ..WeatherRules::default()
+            },
+        );
+        assert_eq!(site(&even, VALLEY, 0.0), Site::default());
     }
 
     #[test]

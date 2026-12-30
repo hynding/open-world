@@ -1625,3 +1625,41 @@ Your mark = علامتك
 Your game is open: the list of friends has the invitation = لعبتك مفتوحة: الدعوة في قائمة الأصدقاء
 Press {} to see your friends = اضغط {} لترى أصدقاءك
 Mark the place you look at = ضع علامة على المكان الذي تنظر إليه
+
+## A metal detector
+Metal detector = كاشف المعادن
+The detector is silent = الكاشف صامت
+Walk on over the sand = واصل السير فوق الرمل
+The detector hums: dig here = الكاشف يطن: احفر هنا
+The detector beeps: {} m ahead = الكاشف يصفر: على بعد {} م أمامك
+The detector beeps: {} m behind you = الكاشف يصفر: على بعد {} م خلفك
+The detector beeps: {} m to the right = الكاشف يصفر: على بعد {} م إلى اليمين
+The detector beeps: {} m to the left = الكاشف يصفر: على بعد {} م إلى اليسار
+{}: walk over sand and grass with it, and dig where it says = {}: امش به فوق الرمل والعشب واحفر حيث يدلك
+a rusty nail = مسمار صدئ
+a house key = مفتاح بيت
+a pair of sunglasses = نظارة شمسية
+a wristwatch = ساعة يد
+a gold ring = خاتم ذهب
+
+## Thieves
+Stop, thief! = أوقفوا اللص!
+My bag! = حقيبتي!
+Stop the thief: {} {} = أوقف اللص: {} {}
+The bag of {} lies there: {} {} = حقيبة {} ملقاة هناك: {} {}
+Press {} to pick up the bag of {} = اضغط {} لتلتقط حقيبة {}
+Bring {} the bag: {} {} = أعد الحقيبة إلى {}: {} {}
+The thief has got away with the bag of {} = هرب اللص بحقيبة {}
+{} has given the bag up = لم يعد {} ينتظر الحقيبة
+
+## Skunks and owls
+skunk = ظربان
+opossum = أبوسوم
+owl = بومة
+owl hooting = نعيب بومة
+A skunk sprayed you! = رشّك ظربان!
+You smell of it now = رائحته عالقة بك الآن
+You smell of skunk = تفوح منك رائحة الظربان
+A swim would wash it off = السباحة تزيل الرائحة
+The smell of skunk is gone = زالت رائحة الظربان
+Not in here! = ليس هنا!

@@ -241,7 +241,7 @@ impl PlayServer {
                 self.equipment.watch.netted += 1;
                 self.town
                     .frighten(at, self.town.conflict.push_seen_within_m);
-                let follows = self.offend(shooter, self.town.law.push_heat, context);
+                let follows = self.offend_by(shooter, id, self.town.law.push_heat, context);
                 if let Some(player) = self.players.get_mut(&shooter) {
                     player.said = Some((
                         format!("The net has caught {name}.{follows}"),

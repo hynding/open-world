@@ -229,6 +229,7 @@ fn shape_of_look(look: &Look) -> PrimitiveShape {
         LookShape::Box => PrimitiveShape::Cuboid,
         LookShape::Round => PrimitiveShape::Sphere,
         LookShape::Spade => PrimitiveShape::Spade,
+        LookShape::Detector => PrimitiveShape::Detector,
     }
 }
 
@@ -974,8 +975,14 @@ impl PlayServer {
             let eats = self.equipment.eating_s.contains_key(peer);
             let held = player.inventory.held(catalogue).filter(|_| !eats);
             let shown = self.equipment.shown.entry(*peer).or_default();
+            // A metal detector is held down to the ground, and all else up.
+            let (down, up) = match held.map(Drawn::of) {
+                Some(thing) if thing.shape == PrimitiveShape::Detector => (Some(thing), None),
+                other => (None, other),
+            };
             for (at, item) in [
-                (CarriedAt::Hand, held.map(Drawn::of)),
+                (CarriedAt::Hand, up),
+                (CarriedAt::Down, down),
                 (
                     CarriedAt::Raised,
                     eats.then(|| Drawn::ice_cream(player.net_id.0)),

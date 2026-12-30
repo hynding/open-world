@@ -247,6 +247,11 @@ pub(super) fn whistle() -> Tape {
     .with(&Tape::noise(0.75, 1_041).band(3_000.0, 1.0), 0.08)
 }
 
+pub(super) fn beep() -> Tape {
+    Tape::tone(0.16, |_| 780.0, &[1.0, 0.25, 0.08])
+        .shaped(|t| (t / 0.01).min(1.0) * ((0.16 - t) / 0.03).min(1.0))
+}
+
 pub(super) fn tick() -> Tape {
     Tape::ring(0.05, &[(1_700.0, 0.006, 1.0), (2_600.0, 0.004, 0.5)])
 }

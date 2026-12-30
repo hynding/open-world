@@ -5,17 +5,27 @@
 //! [`Weather`] of that moment: cloud, rain, sight distance, wind,
 //! temperature and humidity. The weather is a pure function of the seed
 //! and the clock, so skipping time, replaying a recording and every player
-//! in a shared world all see the same sky. Nothing here reads a system
+//! in a shared world all see the same sky. How it differs from place to
+//! place follows from where the coast is: changes cross the region like
+//! fronts, and [`LowCloud`] off the sea reaches only so far and so high. Nothing here reads a system
 //! clock or a system random source.
 
 mod calendar;
 mod climate;
+mod coast;
+mod high_cloud;
 mod kind;
+mod lightning;
+mod low_cloud;
 mod model;
 mod state;
 
 pub use calendar::{CivilDate, civil_date, days_in_month};
 pub use climate::{Climate, Month};
+pub use coast::Coast;
+pub use high_cloud::high_cloud;
 pub use kind::WeatherKind;
+pub use lightning::{Strike, strikes};
+pub use low_cloud::LowCloud;
 pub use model::{DayWeather, Site, WeatherModel, WeatherRules};
 pub use state::Weather;

@@ -10,7 +10,9 @@ use crate::primitives::figure_mesh_of;
 use crate::sail_mesh::{mast_foot, rig_mesh};
 use crate::seats::sits_on;
 use crate::wind_board_mesh::{board_mast_foot, board_rig_mesh, board_rig_turned};
-use crate::{club_mesh, cuboid_mesh, plane_mesh, racket_mesh, spade_mesh, sphere_mesh};
+use crate::{
+    club_mesh, cuboid_mesh, detector_mesh, plane_mesh, racket_mesh, spade_mesh, sphere_mesh,
+};
 use ow_built::Escalator;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
@@ -337,6 +339,7 @@ impl Presenter {
             (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
             (Shape::Solid(PrimitiveShape::Spade), _) => spade_mesh(),
             (Shape::Solid(PrimitiveShape::Racket), _) => racket_mesh(),
+            (Shape::Solid(PrimitiveShape::Detector), _) => detector_mesh(),
             (Shape::Solid(PrimitiveShape::Club), _) => club_mesh(),
             (Shape::Solid(PrimitiveShape::IceCream), _) => crate::cone_mesh::ice_cream_mesh(),
             (Shape::Solid(PrimitiveShape::Cuboid), _) | (Shape::Figure { .. }, _) => cuboid_mesh(),

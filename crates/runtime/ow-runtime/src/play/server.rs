@@ -89,11 +89,13 @@ mod pads;
 mod parts;
 mod scooters;
 mod skateboard;
+mod skunks;
 mod slide;
 mod snakes;
 mod trains;
 mod trams;
 pub(crate) use traffic::{road_marks, round_of_tile};
+mod detector;
 mod dig;
 mod gas;
 mod golf;
@@ -118,6 +120,7 @@ pub use collapse::CollapseWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
+pub use detector::DetectorWatch;
 pub use dig::DigWatch;
 pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
@@ -151,6 +154,7 @@ pub use rescue::{GetIntoTrouble, RescueWatch};
 pub use rides::WheelWatch;
 pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
+pub use skunks::SkunkWatch;
 pub use slide::{SlideWatch, Slip};
 pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
@@ -161,7 +165,7 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HouseWatch, LawWatch,
-    RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch,
+    RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch, TheftWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -448,6 +452,8 @@ struct Player {
     character: Character,
     /// Where the feet are: latitude, longitude and height.
     place: Geodetic,
+    /// The weather there.
+    weather: Weather,
     body: Option<BodyId>,
     /// The index of the car being driven.
     driving: Option<usize>,
@@ -1022,6 +1028,7 @@ pub struct PlayServer {
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
     holes: dig::Holes,
+    detectors: detector::Detectors,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
     /// The boats out at sea that are solid.
@@ -1029,6 +1036,7 @@ pub struct PlayServer {
     telescopes: telescopes::Telescopes,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
+    skunks: skunks::Skunks,
     rescues: rescue::Rescues,
     pets: pet::Pets,
     fishing: fishing::Fishing,
@@ -1202,6 +1210,7 @@ impl PlayServer {
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
         let mut fare_rules = ow_economy::FareRules::default();
+        let mut theft_rules = ow_agents::TheftRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
@@ -1223,6 +1232,7 @@ impl PlayServer {
         let mut structure_rules = ow_destruction::StructureRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
+        let mut buried_rules = ow_destruction::BuriedRules::default();
         let mut main_rules = ow_destruction::MainRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
@@ -1234,6 +1244,7 @@ impl PlayServer {
         let mut emergency_rules = ow_traffic::EmergencyRules::default();
         let mut haulout_rules = ow_wildlife::HauloutRules::default();
         let mut snake_rules = ow_wildlife::SnakeRules::default();
+        let mut skunk_rules = ow_wildlife::SkunkRules::default();
         let mut rescue_rules = ow_ocean::RescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
@@ -1285,6 +1296,7 @@ impl PlayServer {
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
             .and_then(|()| fare_rules.apply(&rules))
+            .and_then(|()| theft_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
@@ -1317,8 +1329,10 @@ impl PlayServer {
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
+            .and_then(|()| buried_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
+            .and_then(|()| skunk_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
@@ -1392,7 +1406,7 @@ impl PlayServer {
                 mods::catalogue_with(&config_at_start.mods),
                 economy,
                 (work_rules, hire_rules, fare_rules, regard_rules),
-                (street_rules, run_rules, daily_rules),
+                (street_rules, run_rules, daily_rules, theft_rules),
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.
@@ -1415,12 +1429,14 @@ impl PlayServer {
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
+            detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
+            skunks: skunks::Skunks::new(skunk_rules),
             rescues: rescue::Rescues::new(rescue_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
@@ -1525,6 +1541,7 @@ impl PlayServer {
             self.town.work.rule_set(),
             self.town.hire.rule_set(),
             self.town.fares.rule_set(),
+            self.theft_rules(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
@@ -1548,9 +1565,11 @@ impl PlayServer {
             self.gas.rules.rule_set(),
             self.collapses.rules().rule_set(),
             self.holes.rules.rule_set(),
+            self.detectors.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
+            self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
@@ -1889,6 +1908,7 @@ impl PlayServer {
                 net_id,
                 character,
                 place,
+                weather: Weather::fair(),
                 body: None,
                 driving: None,
                 riding: None,
@@ -2985,6 +3005,7 @@ impl PlayServer {
                 .or_else(|| self.golf_prompt(player, peer))
                 .or_else(|| self.golf_offer(player))
                 .or_else(|| self.telescope_prompt(player))
+                .or_else(|| self.detector_prompt(peer))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
                 .or_else(|| self.drink_prompt(player))
@@ -2993,6 +3014,8 @@ impl PlayServer {
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.hand_prompt(player))
+                .or_else(|| self.theft_prompt(peer, player))
+                .or_else(|| self.smell_prompt(peer))
                 .or_else(|| Self::errand_prompt(player))
                 .unwrap_or_default()
         }
@@ -3549,7 +3572,7 @@ impl PlayServer {
                     let blast_m_s = self.blasts.shaking_m_s(at, seconds);
                     self.quakes.shaking_m_s().max(blast_m_s) as f32
                 },
-                weather: self.weather,
+                weather: player.weather,
                 wheels: self.rides.states(),
                 wave_height_m: self.wave_height_m() as f32,
                 sea_level_m: self.tide_level_m() as f32,
@@ -3862,6 +3885,7 @@ impl ServerModule for PlayServer {
             self.step_quake(context);
             self.step_slides(dt, context);
             self.step_holes(context);
+            self.step_detectors(context);
             self.step_surge(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });
@@ -3883,6 +3907,7 @@ impl ServerModule for PlayServer {
             self.step_haulouts(dt, context);
             self.step_voyages(context.clock.simulated_seconds(), context);
             self.step_snakes(dt, context);
+            self.step_skunks(dt, context);
             self.step_rescues(dt, context);
             self.step_phones(dt, context);
             self.step_cabs(dt, context);

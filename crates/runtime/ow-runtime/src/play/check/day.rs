@@ -208,7 +208,11 @@ pub fn check_day(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DayReport
             // The weather told is the weather the model gives for the
             // moment told, to the precision it travels at.
             let time = WorldTime::from_unix_seconds(status.world_seconds);
-            let expected = model.at(time, Site::default());
+            let place = session.coast.start;
+            let expected = model.at(
+                time,
+                model.site(place.latitude_rad, place.longitude_rad, place.height_m),
+            );
             expect(
                 status.weather.kind == expected.kind
                     && (status.weather.cloud_cover - expected.cloud_cover).abs() < 0.02,

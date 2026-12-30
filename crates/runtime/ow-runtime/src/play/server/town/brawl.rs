@@ -505,7 +505,7 @@ impl PlayServer {
         self.note_deed(peer, id, Deed::Harmed);
         // Whoever does not strike back runs, and so do those who saw it.
         self.town.frighten(at, conflict.push_seen_within_m);
-        let follows = self.offend(peer, dealt.heat, context);
+        let follows = self.offend_by(peer, id, dealt.heat, context);
         let watch = &mut self.town.strike_watch;
         watch.landed += 1;
         watch.blocked += u32::from(hit.blocked);

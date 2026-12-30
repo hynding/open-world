@@ -75,6 +75,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Songbird => life::songbird(),
         Bark => life::bark(),
         Howl => life::howl(),
+        Hoot => life::hoot(),
         Snort => life::snort(),
         DolphinWhistle => life::dolphin_whistle(),
         DolphinBlow => life::dolphin_blow(),
@@ -91,6 +92,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Punch => blows::punch(),
         Ball => blows::ball(),
         Whistle => fair::whistle(),
+        Beep => fair::beep(),
         Hook => blows::hook(),
         Canopy => blows::canopy(),
 
