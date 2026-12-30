@@ -3,7 +3,7 @@
 //! The map says where each runs and, now and then, how high it is. The rest is
 //! put as one of its kind would have it.
 
-use crate::bridge::{Bar, add_bar, between};
+use crate::bridge::{Bar, add_bar, beside, between};
 use crate::cladding::{Cladding, add_clad_bar, plain_from_here};
 use crate::docks::FIRST_BOAT;
 use crate::mesh::{BuiltMesh, linear};
@@ -363,10 +363,33 @@ fn add_post(
 ) {
     let total_m = laid.points.last().map_or(0.0, |last| last.along_m);
     let from_m = (at_m - POST_M * 0.5).clamp(0.0, (total_m - POST_M).max(0.0));
-    let along = between(laid, from_m, from_m + POST_M);
-    let bar = middle_bar(POST_M, -SUNK_M, high_m);
-    let world = |at: Plan, height_m: f64| ground.world(at, height_m);
-    add_bar(mesh, &world, &along, &bar, linear(color, 1.0));
+    let (Some(from), Some(to)) = (laid.at(from_m), laid.at(from_m + POST_M)) else {
+        return;
+    };
+    // A street has hundreds: the sides share their corners, and nobody sees the foot.
+    let half_m = POST_M * 0.5;
+    let middle = ground.world(beside(&from, 0.0), from.height_m);
+    let rings = [-SUNK_M, high_m].map(|up_m| {
+        [
+            (&from, -half_m),
+            (&to, -half_m),
+            (&to, half_m),
+            (&from, half_m),
+        ]
+        .map(|(end, out_m)| {
+            let at = ground.world(beside(end, out_m), from.height_m);
+            let top = ground.world(beside(end, out_m), from.height_m + up_m);
+            mesh.vertex(top, at - middle, linear(color, 1.0))
+        })
+    });
+    let [foot, top] = rings;
+    for side in 0..4 {
+        let next = (side + 1) % 4;
+        mesh.join([foot[side], foot[next], top[next]]);
+        mesh.join([foot[side], top[next], top[side]]);
+    }
+    mesh.join([top[0], top[1], top[2]]);
+    mesh.join([top[0], top[2], top[3]]);
 }
 
 /// Adds the panels for whose numbers `stands` says so.
