@@ -1614,6 +1614,9 @@ mod figure_tests {
             (StandIn::Car, Vec3::new(1.8, 1.54, 4.09), 0.52, 1.0),
             (StandIn::Car, Vec3::new(1.8, 1.74, 4.58), 0.52, 1.0),
             (StandIn::Car, Vec3::new(1.84, 1.72, 4.93), 0.52, 1.0),
+            (StandIn::Car, Vec3::new(1.89, 1.22, 4.4), 0.46, 1.0),
+            (StandIn::Car, Vec3::new(2.03, 2.49, 5.59), 0.78, 1.0),
+            (StandIn::Car, Vec3::new(2.27, 3.19, 7.04), 1.01, 1.0),
             (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
             (
                 StandIn::GarbageTruck,

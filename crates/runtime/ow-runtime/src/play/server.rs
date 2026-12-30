@@ -1,7 +1,6 @@
 //! The server side of play.
 
 use super::{GroundPorts, GroundTiles, MakeTiles};
-use crate::car_mesh::{drawn_size, is_electric};
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
 use ow_built::{Building, Roof};
@@ -20,7 +19,7 @@ use ow_session::{
     Appearance, CarLook, Neighbour, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame,
     ServerArea, StandIn,
 };
-use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
+use ow_vehicles::{Car, CarControls, CarKind, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
 mod aboard;
@@ -620,6 +619,9 @@ impl Player {
 
 struct CarUnit {
     car: Car,
+    /// What kind of car it is, and the rules it goes by as it was made.
+    kind: CarKind,
+    made: CarRules,
     body: BodyId,
     entity: Entity,
     net_id: NetId,
@@ -653,6 +655,36 @@ struct CarUnit {
     /// known by stay good, and the next car to arrive takes it.
     gone: bool,
 }
+
+/// The two solids of a car, a floor and a cabin: half the size of each, and how far over the
+/// balance point its middle is, in metres.
+fn car_solids(kind: CarKind, rules: &CarRules) -> (Vec3, f32, Vec3, f32) {
+    let (wide, long) = (rules.width_m as f32, rules.length_m as f32);
+    let balance_m = rules.balance_height_m as f32;
+    // From as far over the road as its wheels let it go to a little over the balance point.
+    let foot_m = CAR_CLEAR_M * (rules.wheel_radius_m / CarRules::default().wheel_radius_m) as f32;
+    let floor_half_m = ((balance_m + FLOOR_OVER_M - foot_m) * 0.5).max(0.1);
+    let floor_y = FLOOR_OVER_M - floor_half_m;
+    // The edges of a roof are lower than its middle; a box has none.
+    let (roof_m, cabin_long) = if kind.is_large() {
+        (0.05, 0.48)
+    } else {
+        (0.2, 0.3)
+    };
+    let top_m = (rules.height_m as f32 - balance_m - roof_m).max(FLOOR_OVER_M + 0.3);
+    let cabin_low_m = FLOOR_OVER_M + 0.02;
+    (
+        Vec3::new(wide * 0.5, floor_half_m, long * 0.5),
+        floor_y,
+        Vec3::new(wide * 0.45, (top_m - cabin_low_m) * 0.5, long * cabin_long),
+        (top_m + cabin_low_m) * 0.5,
+    )
+}
+
+/// How far over the road the floor of a car is, and how far over its balance point that floor
+/// reaches, in metres.
+const CAR_CLEAR_M: f32 = 0.27;
+const FLOOR_OVER_M: f32 = 0.05;
 
 struct Prop {
     body: BodyId,
@@ -2115,10 +2147,11 @@ impl PlayServer {
             .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
             .or_else(|| low_deck_over((physics, &self.ground), at, terrain, None))
             .unwrap_or(terrain);
-        let electric = is_electric(color);
-        let mut car = Car::new(self.car_rules);
+        let kind = CarKind::of_paint([color[0], color[1], color[2]]);
+        let electric = kind.is_electric();
+        let rules = kind.rules(&self.car_rules);
+        let mut car = Car::new(rules);
         car.electric = electric;
-        let rules = self.car_rules;
         let place = Geodetic::new(
             at.latitude_rad,
             at.longitude_rad,
@@ -2134,9 +2167,7 @@ impl PlayServer {
         // A heavy floor and a light cabin, sized so the body balances
         // at its origin and weighs what the rules say.
         let (w, l) = (rules.width_m as f32, rules.length_m as f32);
-        let floor_half = Vec3::new(w * 0.5, 0.15, l * 0.5);
-        let cabin_half = Vec3::new(w * 0.45, 0.33, l * 0.3);
-        let (floor_y, cabin_y) = (-0.1_f32, 0.4_f32);
+        let (floor_half, floor_y, cabin_half, cabin_y) = car_solids(kind, &rules);
         let mass = rules.mass_kg as f32;
         // Balance: floor mass times its drop equals cabin mass times its lift.
         let cabin_mass = mass * (-floor_y) / (cabin_y - floor_y);
@@ -2159,7 +2190,7 @@ impl PlayServer {
             transform,
             Appearance::Figure {
                 kind: StandIn::Car,
-                size: drawn_size(Vec3::new(w, rules.height_m as f32, l), color),
+                size: Vec3::new(w, rules.height_m as f32, l),
                 color,
                 ground_drop: car.rest_height_m(),
                 dents: ow_session::Dents::of(1.0 - health, [0.0; 4]),
@@ -2167,6 +2198,8 @@ impl PlayServer {
         );
         let unit = CarUnit {
             car,
+            kind,
+            made: rules,
             body,
             entity,
             net_id,
@@ -2682,11 +2715,9 @@ impl PlayServer {
             .is_some_and(|player| player.driving.is_some());
         let car_in_reach = self.players.get(&peer).is_some_and(|player| {
             let here = player.place.to_ecef();
-            self.cars.iter().any(|unit| {
-                !unit.gone
-                    && unit.driver.is_none()
-                    && unit.place.to_ecef().distance(here) <= CAR_REACH_M
-            })
+            self.cars
+                .iter()
+                .any(|unit| !unit.gone && unit.driver.is_none() && unit.away_m(here) <= CAR_REACH_M)
         });
         let panel_open = self
             .players
@@ -2890,7 +2921,7 @@ impl PlayServer {
             .filter(|(_, unit)| {
                 !unit.gone && unit.driver.is_none() && !is_sunk(ground, sea_m, unit.place)
             })
-            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .map(|(index, unit)| (index, unit.away_m(here)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((index, distance)) = nearest_car
             && distance <= CAR_REACH_M
@@ -3060,7 +3091,7 @@ impl PlayServer {
         if self.cars.iter().any(|unit| {
             !unit.gone
                 && unit.driver.is_none()
-                && unit.place.to_ecef().distance(here) <= CAR_REACH_M
+                && unit.away_m(here) <= CAR_REACH_M
                 && !is_sunk(ground, sea_m, unit.place)
         }) {
             if self.car_tow_near(player).is_some() {

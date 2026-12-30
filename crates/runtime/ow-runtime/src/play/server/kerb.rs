@@ -8,9 +8,8 @@
 //! everyone is taken away.
 
 use super::town::CLEAR_OF_CARS_M;
-use super::traffic::{car_body, car_paint, car_transform, tile_seed};
+use super::traffic::{car_body, car_paint, car_transform, plain_paint, shape_of, tile_seed};
 use super::{CAR_REACH_M, Panel, PlayServer};
-use crate::car_mesh::drawn_size;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{ParkingPlace, ParkingRoom, parking_places};
 use ow_entity::Entity;
@@ -20,7 +19,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId, StandIn};
-use ow_vehicles::Car;
+use ow_vehicles::CarKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -69,6 +68,12 @@ const SHOVED_FROM_M_S: f32 = 0.6;
 const SHOVED_WITHIN_S: f64 = 1.5;
 /// How long a player is told what they did, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
+/// How far from the middle of a car its length counts for how near somebody is, in metres.
+const LONG_M: f64 = 2.5;
+/// A truck needs this much of the kerb to itself, in metres from middle to middle. Where cars
+/// stand side by side, this near, there is room for neither a truck nor a van.
+const TRUCK_ROOM_M: f64 = 7.4;
+const SIDE_BY_SIDE_M: f64 = 3.6;
 /// Mixed into a tile's seed so that parked cars differ from traffic.
 const PARKED_SALT: u64 = 0x7061_726b_6564;
 
@@ -97,6 +102,7 @@ pub(super) type PlaceKey = (TileId, u32);
 
 /// A place with a car in it, whether or not the car is out.
 struct Kept {
+    kind: CarKind,
     place: ParkingPlace,
     /// Its place in Earth-centred metres.
     at: DVec3,
@@ -105,6 +111,9 @@ struct Kept {
 
 /// A parked car that is out.
 struct Out {
+    /// Its width, height and length, in metres.
+    size: Vec3,
+    ground_drop: f32,
     entity: Entity,
     body: Option<BodyId>,
     /// The middle of the car.
@@ -146,7 +155,10 @@ impl Kerb {
     pub(super) fn in_reach(&self, here: DVec3) -> Option<(PlaceKey, f64)> {
         self.out
             .iter()
-            .map(|(key, car)| (*key, car.at.distance(here)))
+            .map(|(key, car)| {
+                let longer_m = (f64::from(car.size.z) * 0.5 - LONG_M).max(0.0);
+                (*key, car.at.distance(here) - longer_m)
+            })
             .filter(|(_, away)| *away <= CAR_REACH_M)
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -180,6 +192,35 @@ impl Kerb {
             awake: self.awake.len(),
         }
     }
+}
+
+/// Clears the places before and behind each box truck, and puts a smaller car where one would
+/// stand side by side with others, in the bays of a car park.
+fn make_room_for_trucks(kept: &mut Vec<Kept>) {
+    let places: Vec<DVec3> = kept.iter().map(|kept| kept.at).collect();
+    let is_beside = |at: DVec3| {
+        places
+            .iter()
+            .any(|other| (0.1..SIDE_BY_SIDE_M).contains(&other.distance(at)))
+    };
+    for car in kept.iter_mut().filter(|car| car.kind.is_large()) {
+        if is_beside(car.at) {
+            car.color = plain_paint(u64::from(car.place.number));
+            let [r, g, b, _] = car.color;
+            car.kind = CarKind::of_paint([r, g, b]);
+        }
+    }
+    let mut trucks: Vec<DVec3> = Vec::new();
+    for car in kept.iter().filter(|car| car.kind == CarKind::BoxTruck) {
+        if trucks.iter().all(|at| at.distance(car.at) > TRUCK_ROOM_M) {
+            trucks.push(car.at);
+        }
+    }
+    kept.retain(|car| {
+        trucks
+            .iter()
+            .all(|at| *at == car.at || at.distance(car.at) > TRUCK_ROOM_M)
+    });
 }
 
 impl PlayServer {
@@ -230,7 +271,7 @@ impl PlayServer {
             }
             let draw = |number: u32| SeededRng::new(seed).fork(u64::from(number) + 1);
             let filled = |number: u32| draw(number).next_f64() < share;
-            let kept = parking_places(tile, &room, filled)
+            let mut kept: Vec<Kept> = parking_places(tile, &room, filled)
                 .into_iter()
                 .filter(|place| {
                     next.iter()
@@ -248,12 +289,14 @@ impl PlayServer {
                         place.base_m.into(),
                     );
                     Kept {
+                        kind: CarKind::of_paint([color[0], color[1], color[2]]),
                         place,
                         at: at.to_ecef(),
                         color,
                     }
                 })
                 .collect();
+            make_room_for_trucks(&mut kept);
             self.kerb.kept.insert(tile.id, (room, kept));
         }
 
@@ -331,13 +374,7 @@ impl PlayServer {
             .map(|(_, key, _)| *key)
             .collect();
         wanted.retain(|(_, key, _)| !stood_in.contains(key));
-        let shape = self.car_rules;
-        let ground_drop = Car::new(shape).rest_height_m();
-        let size = Vec3::new(
-            shape.width_m as f32,
-            shape.height_m as f32,
-            shape.length_m as f32,
-        );
+        let made = self.car_rules;
         let room = MOST_OUT.saturating_sub(self.kerb.out.len());
         let mut arrived = Vec::new();
         for (_, key, kept) in wanted.into_iter().take(room) {
@@ -350,6 +387,8 @@ impl PlayServer {
             let Some(height_m) = height_m else {
                 continue;
             };
+            let shape = shape_of(kept.kind, &made);
+            let (size, ground_drop) = (shape.size, shape.ground_drop);
             let place = Geodetic::new(
                 latitude_rad,
                 longitude_rad,
@@ -361,7 +400,7 @@ impl PlayServer {
                 transform,
                 Appearance::Figure {
                     kind: StandIn::Car,
-                    size: drawn_size(size, kept.color),
+                    size,
                     color: kept.color,
                     ground_drop,
                     dents: ow_session::Dents::NONE,
@@ -370,6 +409,8 @@ impl PlayServer {
             arrived.push((
                 key,
                 Out {
+                    size,
+                    ground_drop,
                     entity,
                     body: None,
                     place,
@@ -389,7 +430,7 @@ impl PlayServer {
                 let away = nearest(&near, car.at);
                 match car.body {
                     None if away <= SOLID_WITHIN_M => {
-                        car.body = car_body(physics, car.transform, size, ground_drop);
+                        car.body = car_body(physics, car.transform, car.size, car.ground_drop);
                     }
                     Some(body) if away > SOLID_BEYOND_M => {
                         let _ = physics.remove_body(body);
@@ -467,9 +508,6 @@ impl PlayServer {
 
     /// Wakes the parked cars that a moving car is about to touch.
     fn wake_struck(&mut self, dt: f64, context: &mut ServerContext<'_>) {
-        let half_wide = self.car_rules.width_m as f32 * 0.5;
-        let half_long = self.car_rules.length_m as f32 * 0.5;
-        let ends_m = (half_long - half_wide).max(0.0);
         let mut struck: Vec<(PlaceKey, Option<PeerId>)> = Vec::new();
         for unit in self.cars.iter().filter(|unit| !unit.gone) {
             let Ok(state) = context.ports.physics.body_state(unit.body) else {
@@ -480,16 +518,22 @@ impl PlayServer {
             }
             let to_car = state.transform.rotation.inverse();
             let ahead = to_car.rotate(state.linear_velocity) * (dt as f32 * WAKE_TICKS_AHEAD);
+            let half_wide = unit.made.width_m as f32 * 0.5;
+            let half_long = unit.made.length_m as f32 * 0.5;
             for (key, car) in &self.kerb.out {
-                if car.at.distance(state.transform.translation) > f64::from(half_long) * 3.0 {
+                let (its_wide, its_long) = (car.size.x * 0.5, car.size.z * 0.5);
+                let ends_m = (its_long - its_wide).max(0.0);
+                if car.at.distance(state.transform.translation)
+                    > f64::from(half_long + its_long * 2.0)
+                {
                     continue;
                 }
                 let middle = to_car.rotate((car.at - state.transform.translation).as_vec3());
                 let along = to_car.rotate(car.transform.rotation.rotate(Vec3::new(0.0, 0.0, -1.0)));
                 let touches = [-ends_m, 0.0, ends_m].into_iter().any(|end| {
                     let offset = middle + along * end;
-                    offset.x.abs() < half_wide * 2.0 + WAKE_MARGIN_M + ahead.x.abs()
-                        && offset.z.abs() < half_long + half_wide + WAKE_MARGIN_M + ahead.z.abs()
+                    offset.x.abs() < half_wide + its_wide + WAKE_MARGIN_M + ahead.x.abs()
+                        && offset.z.abs() < half_long + its_wide + WAKE_MARGIN_M + ahead.z.abs()
                         && offset.y.abs() < WAKE_UP_DOWN_M
                 });
                 if touches && !struck.iter().any(|(other, _)| other == key) {
@@ -553,7 +597,8 @@ impl PlayServer {
     pub(super) fn kerb_prompt(&self, here: DVec3) -> Option<String> {
         self.kerb
             .in_reach(here)
-            .map(|_| "Press E to take this car".to_owned())
+            .and_then(|(key, _)| self.kerb.out.get(&key))
+            .map(|car| format!("Press E to take {}", CarKind::of_size(car.size).name()))
     }
 
     /// Has a player on foot drive off in the parked car within reach.

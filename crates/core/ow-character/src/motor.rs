@@ -324,12 +324,13 @@ impl Character {
 
     /// Takes up how the floor moves now, in metres per second. Feet hold on
     /// to a floor that speeds up, slows down or turns gently; what is more
-    /// than they can hold becomes a slide over it.
-    fn take_floor(&mut self, dt: f64, floor: DVec3, rules: &CharacterRules) {
+    /// than they can hold becomes a slide over it. Returns whether they slip.
+    fn take_floor(&mut self, dt: f64, floor: DVec3, rules: &CharacterRules) -> bool {
         let jerk = self.carried - floor;
         let slip = approach(jerk, DVec3::ZERO, rules.grip_m_s2.max(0.0) * dt);
         self.velocity += slip;
         self.carried = floor;
+        slip != DVec3::ZERO
     }
 
     /// Whether they hang on a ladder, going up or down it or holding on.
@@ -620,7 +621,7 @@ impl Character {
             return;
         }
         let floor = flat(world.floor_m_s(self.position));
-        self.take_floor(dt, floor, rules);
+        let slips = self.take_floor(dt, floor, rules);
         self.position.y = self.position.y.max(ground.height_m);
 
         let stick = wish.length();
@@ -637,11 +638,13 @@ impl Character {
             top *= 1.0 - rules.wading_drag.clamp(0.0, 1.0) * share;
         }
         let target = wish * top;
-        let sideways = approach(
-            flat(self.velocity),
-            target,
-            rules.ground_acceleration_m_s2 * dt,
-        );
+        // Feet that slip have nothing left to push with.
+        let pushes = if slips {
+            0.0
+        } else {
+            rules.ground_acceleration_m_s2 * dt
+        };
+        let sideways = approach(flat(self.velocity), target, pushes);
         self.velocity = DVec3::new(sideways.x, 0.0, sideways.z);
 
         let before = self.position;

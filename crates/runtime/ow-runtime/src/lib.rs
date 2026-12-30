@@ -75,6 +75,7 @@ mod swimmer_mesh;
 mod telescope_mesh;
 pub mod test_scene;
 mod truck_mesh;
+mod van_mesh;
 mod voice_relay;
 mod voyages;
 mod wild;

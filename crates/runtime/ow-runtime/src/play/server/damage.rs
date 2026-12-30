@@ -1343,15 +1343,15 @@ impl PlayServer {
                 .map(|(tile, worked)| (tile.id, tile.trees.as_slice(), worked.posts.as_slice()))
                 .chain(wild)
                 .collect();
-            let half_m = (self.car_rules.width_m * 0.5, self.car_rules.length_m * 0.5);
             let standing: Vec<(DVec3, Quat, (f64, f64))> = self
                 .cars
                 .iter()
                 .filter(|unit| !unit.gone)
-                .filter_map(|unit| context.ports.physics.body_state(unit.body).ok())
-                .map(|state| {
+                .filter_map(|unit| {
+                    let state = context.ports.physics.body_state(unit.body).ok()?;
                     let turned = state.transform.rotation;
-                    (state.transform.translation, turned.inverse(), half_m)
+                    let half_m = (unit.made.width_m * 0.5, unit.made.length_m * 0.5);
+                    Some((state.transform.translation, turned.inverse(), half_m))
                 })
                 .collect();
             self.damage
@@ -1363,9 +1363,6 @@ impl PlayServer {
 
         // Blows from the cars.
         let poles_down = self.damage.poles_down;
-        let half_wide = self.car_rules.width_m * 0.5;
-        let half_long = self.car_rules.length_m * 0.5;
-        let car_mass_kg = self.car_rules.mass_kg;
         self.damage.car_velocity.resize(self.cars.len(), Vec3::ZERO);
         // Each car's loss of speed this tick and the speed it had, in
         // metres per second.
@@ -1380,6 +1377,8 @@ impl PlayServer {
             let Ok(state) = context.ports.physics.body_state(unit.body) else {
                 continue;
             };
+            let (half_wide, half_long) = (unit.made.width_m * 0.5, unit.made.length_m * 0.5);
+            let car_mass_kg = unit.made.mass_kg;
             let before = self
                 .damage
                 .car_velocity
@@ -1547,7 +1546,7 @@ impl PlayServer {
             self.noise.make(
                 NoiseKind::Broke(Material::Steel),
                 unit.place.to_ecef(),
-                impact_energy_j(car_mass_kg, lost_m_s),
+                impact_energy_j(unit.made.mass_kg, lost_m_s),
             );
             let was = unit.health;
             unit.health = (unit.health - share).max(0.0);

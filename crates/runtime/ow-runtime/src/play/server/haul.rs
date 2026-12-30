@@ -33,8 +33,6 @@ const HELD_BETWEEN_M: (f64, f64) = (0.4, 1.9);
 const SLIPS_AT_M: f64 = 1.6;
 /// The share of its turning something carried keeps from tick to tick.
 const TURNS_ON: f32 = 0.85;
-/// How far ahead of or behind the middle of a car a rope is tied, in metres.
-const CAR_HOOK_M: f32 = 2.2;
 /// The brake a car in tow is held with while its rope hangs slack, 0 to 1, so
 /// that it does not roll into the car ahead.
 const SLACK_BRAKE: f32 = 0.35;
@@ -370,10 +368,16 @@ impl PlayServer {
         let state = physics.body_state(body).ok()?;
         let ahead = state.transform.rotation.rotate(-Vec3::Z).as_dvec3();
         let is_ahead = (here - state.transform.translation).dot(ahead) > 0.0;
+        let made = self
+            .cars
+            .iter()
+            .find(|unit| !unit.gone && unit.body == body)
+            .map_or(self.car_rules, |unit| unit.made);
+        let hook_m = made.length_m as f32 * 0.5;
         Some(End {
             body,
-            at_m: Vec3::new(0.0, 0.0, if is_ahead { -CAR_HOOK_M } else { CAR_HOOK_M }),
-            mass_kg: self.car_rules.mass_kg,
+            at_m: Vec3::new(0.0, 0.0, if is_ahead { -hook_m } else { hook_m }),
+            mass_kg: made.mass_kg,
         })
     }
 

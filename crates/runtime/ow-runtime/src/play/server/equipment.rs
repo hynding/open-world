@@ -1175,7 +1175,7 @@ impl PlayServer {
     /// Returns what to say about it.
     pub(super) fn mend_by_hand(&mut self, peer: PeerId, item: &Item, share: f64) -> String {
         let name = &item.name;
-        let (made, tune) = (self.car_rules, self.garage.tune);
+        let tune = self.garage.tune;
         let Some(player) = self.players.get_mut(&peer) else {
             return String::new();
         };
@@ -1190,7 +1190,7 @@ impl PlayServer {
                     || has_flat_tyres(unit.stages)
                     || unit.fixings.parts().that_are(Held::Loose).next().is_some()
             })
-            .map(|unit| (unit.place.to_ecef().distance(here), unit))
+            .map(|unit| (unit.away_m(here), unit))
             .filter(|(far, _)| *far <= CAR_REACH_M)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((_, unit)) = near.filter(|_| Self::has_hands_free(player)) else {
@@ -1206,7 +1206,7 @@ impl PlayServer {
         unit.health = (unit.health + share.max(0.0)).min(1.0);
         unit.fixings.fasten_loose();
         unit.stages = with_tyres_flat(unit.stages, false);
-        unit.car.rules = tune.tuned(&made, unit.stages);
+        unit.car.rules = tune.tuned(&unit.made, unit.stages);
         self.equipment.watch.mended += 1;
         format!(
             "{name}: used. The car has {:.0}% of its strength.",

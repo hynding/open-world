@@ -338,3 +338,6 @@ core crate, and any exception to the engineering standards.
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
 | [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
+| [0590](0590-a-kind-of-car-drives-as-it-is.md) | The paint a car was made in says its kind, and each kind has rules of its own |
+| [0591](0591-tyres-let-go-and-the-car-helps.md) | Tyres hold less once they slide, the engine drives one axle or both, and the car helps its driver |
+| [0592](0592-sports-cars-vans-and-box-trucks.md) | Sports cars, delivery vans and box trucks stand and drive in the streets |

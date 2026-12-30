@@ -5,7 +5,6 @@
 //! can get it going, and else the driver does after a while. Everybody else goes round it.
 
 use super::{Ride, RoadClass, Traffic, TrafficCar, moved_aside};
-use crate::car_mesh::is_electric;
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
@@ -123,9 +122,10 @@ impl Traffic {
     fn to_break_down(&self, players: &[DVec3]) -> Option<u64> {
         let mut best: Option<(f64, u64)> = None;
         for car in &self.cars {
-            // An electric one has no engine to steam.
+            // An electric one has no engine to steam, and that of a van is not looked into.
             let is_ordinary = car.ride == Ride::Car
-                && !is_electric(car.ride.paint(car.id))
+                && !car.kind.is_electric()
+                && !car.kind.is_large()
                 && car.errand.is_none()
                 && car.wreck_s.is_none()
                 && car.turn.is_none()
