@@ -19,6 +19,7 @@ mod running;
 mod shows;
 mod speech;
 mod street;
+mod theft;
 mod walker;
 
 pub use composure::{Composure, ConflictRules, Thrown};
@@ -32,4 +33,5 @@ pub use running::{RaceResult, RunRules};
 pub use shows::{ShowRules, month_and_day};
 pub use speech::{Topic, compass_words, say};
 pub use street::StreetRules;
+pub use theft::TheftRules;
 pub use walker::{Walker, WalkerStep, going_round};

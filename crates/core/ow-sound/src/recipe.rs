@@ -126,6 +126,8 @@ pub enum Recipe {
     Bark,
     /// A coyote howling.
     Howl,
+    /// A great horned owl hooting: one long, two short, two long.
+    Hoot,
     /// A deer that has been startled.
     Snort,
     /// A dolphin whistling.
@@ -158,6 +160,8 @@ pub enum Recipe {
     Ball,
     /// A referee's whistle.
     Whistle,
+    /// A metal detector that has found something.
+    Beep,
     /// A grappling hook being fired.
     Hook,
     /// A parachute opening.
@@ -218,7 +222,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 86] = [
+        const PLAIN: [Recipe; 88] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -276,6 +280,7 @@ impl Recipe {
             Songbird,
             Bark,
             Howl,
+            Hoot,
             Snort,
             DolphinWhistle,
             DolphinBlow,
@@ -289,6 +294,7 @@ impl Recipe {
             Punch,
             Ball,
             Whistle,
+            Beep,
             Hook,
             Canopy,
             Fire,
@@ -424,6 +430,7 @@ impl Recipe {
             Songbird => 82.0,
             Bark => 96.0,
             Howl => 100.0,
+            Hoot => 80.0,
             Snort => 84.0,
             DolphinWhistle => 82.0,
             DolphinBlow => 84.0,
@@ -446,6 +453,7 @@ impl Recipe {
             Punch => 74.0,
             Ball => 78.0,
             Whistle => 96.0,
+            Beep => 62.0,
             Hook => 90.0,
             Canopy => 92.0,
             Fire => 72.0,
@@ -601,6 +609,7 @@ impl Recipe {
             ),
             Bark => like((0.3, 1.4), (400.0, 1_800.0), (0.0, 0.4)),
             Howl => pitched((2.0, 7.0), (350.0, 1_500.0), (300.0, 1_500.0), (0.0, 0.1)),
+            Hoot => pitched((1.5, 5.0), (200.0, 600.0), (200.0, 500.0), (0.0, 0.1)),
             Snort => like((0.2, 1.0), (800.0, 4_000.0), (0.1, 1.0)),
             DolphinWhistle => pitched(
                 (0.4, 2.0),
@@ -643,6 +652,7 @@ impl Recipe {
             }
             Punch => like((0.08, 0.5), (70.0, 900.0), (0.0, 0.5)),
             Ball => like((0.08, 0.5), (150.0, 1_200.0), (0.0, 0.4)),
+            Beep => pitched((0.08, 0.3), (600.0, 1_100.0), (600.0, 1_000.0), (0.0, 0.3)),
             Whistle => pitched(
                 (0.4, 1.5),
                 (2_400.0, 4_200.0),
@@ -702,6 +712,7 @@ impl Recipe {
             Firework => "fireworks",
             Bark => "dog barking",
             Howl => "coyote howling",
+            Hoot => "owl hooting",
             Snort => "deer snorting",
             SeaLionBark => "sea lion barking",
             Rattle => "rattlesnake rattling",
@@ -710,6 +721,7 @@ impl Recipe {
             Screams => "screams from the ride",
             Cheer => "cheering",
             Whistle => "whistle",
+            Beep => "beep",
             Punch => "a blow",
             Broken(Material::Glass) => "glass breaking",
             Broken(Material::Steel | Material::Aluminium) => "metal crashing",
@@ -837,6 +849,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 83 + 25);
+        assert_eq!(Recipe::all().count(), 85 + 25);
     }
 }

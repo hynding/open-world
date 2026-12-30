@@ -27,6 +27,9 @@ pub enum PrimitiveShape {
     /// A golf club with its head towards -Z. Its size is how wide the head is, how thick the
     /// shaft is and how long it is altogether; the head has its colour.
     Club,
+    /// A metal detector with its coil towards -Z. Its size is how wide the coil is, how high
+    /// all of it is and how long it is altogether; the box on its shaft has its colour.
+    Detector,
 }
 
 /// A simple figure the client builds from a few solids, standing in for a
@@ -319,11 +322,15 @@ pub enum StandIn {
     SeaplanePart,
     /// A part that has come off a helicopter, given as one of a car is.
     HelicopterPart,
+    /// A striped skunk with its tail up, measured as a deer is.
+    Skunk,
+    /// An opossum, measured as a deer is, with its tail in its length.
+    Opossum,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 105] = [
+    pub const ALL: [Self; 107] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -429,6 +436,8 @@ impl StandIn {
         Self::PlanePart,
         Self::SeaplanePart,
         Self::HelicopterPart,
+        Self::Skunk,
+        Self::Opossum,
     ];
 
     /// What this figure is put together from, if parts can come off it.
@@ -626,7 +635,7 @@ pub enum Appearance {
 
 impl PrimitiveShape {
     /// Every solid, in the order of their codes on the wire.
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Cuboid,
         Self::Sphere,
         Self::Plane,
@@ -634,6 +643,7 @@ impl PrimitiveShape {
         Self::Racket,
         Self::IceCream,
         Self::Club,
+        Self::Detector,
     ];
 
     fn code(self) -> u8 {

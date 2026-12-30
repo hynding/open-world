@@ -195,7 +195,50 @@ impl Person {
     }
 }
 
+impl Person {
+    /// Has them face away from a place along their road. Returns whether they turned.
+    pub(super) fn runs_away_from(&mut self, at: Geodetic) -> bool {
+        // Whichever way along the road leads away.
+        let Some((_, facing)) = self.walker.place(&self.line) else {
+            return false;
+        };
+        // Someone in the middle of the road runs on across it.
+        if self.crossing.is_some_and(|crossing| crossing.walking) {
+            return false;
+        }
+        self.crossing = None;
+        let trouble = self.frame.to_local(at.to_ecef());
+        let (east, north) = self.local();
+        let away = (east - trouble.x, north + trouble.z);
+        let turns = away.0 * facing.sin() + away.1 * facing.cos() < 0.0;
+        if turns {
+            self.walker.turn_back();
+        }
+        turns
+    }
+}
+
 impl Town {
+    /// Has everybody who walks towards a place within `within_m` metres of it turn round.
+    /// Returns how many did.
+    pub(in crate::play::server) fn shun(&mut self, at: Geodetic, within_m: f64) -> u32 {
+        let mut turned = 0;
+        for person in &mut self.people {
+            let is_near = apart(person.place, at).0 < within_m;
+            if is_near && person.is_free() && person.crossing.is_none() {
+                turned += u32::from(person.runs_away_from(at));
+            }
+        }
+        turned
+    }
+
+    /// Has somebody run away from a place.
+    pub(super) fn runs_from(&mut self, id: u64, at: Geodetic) {
+        for person in self.people.iter_mut().filter(|person| person.id == id) {
+            person.runs_away_from(at);
+        }
+    }
+
     /// Notes that a driver was fined so many cents.
     pub(in crate::play::server) fn fined(&mut self, cents: i64) {
         self.fines_cents += cents;
@@ -261,21 +304,7 @@ impl Town {
                 continue;
             }
             ran += usize::from(started);
-            // Whichever way along the road leads away.
-            let Some((_, facing)) = person.walker.place(&person.line) else {
-                continue;
-            };
-            // Someone in the middle of the road runs on across it.
-            if person.crossing.is_some_and(|crossing| crossing.walking) {
-                continue;
-            }
-            person.crossing = None;
-            let trouble = person.frame.to_local(at.to_ecef());
-            let (east, north) = person.local();
-            let away = (east - trouble.x, north + trouble.z);
-            if away.0 * facing.sin() + away.1 * facing.cos() < 0.0 {
-                person.walker.turn_back();
-            }
+            person.runs_away_from(at);
         }
         ran
     }

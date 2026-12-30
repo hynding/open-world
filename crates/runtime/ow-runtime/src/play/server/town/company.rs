@@ -65,8 +65,18 @@ pub(super) struct Hired {
     until_s: f64,
     /// Where the player walked, the oldest first.
     steps: VecDeque<Geodetic>,
-    /// Whether they only want a ride: they wait where they are until the car stands by them.
-    rides: bool,
+    wants: Wants,
+}
+
+/// What somebody wants of the player they have to do with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wants {
+    /// To go along with them for a wage.
+    Company,
+    /// Only a ride: they wait where they are until the car stands by them.
+    Ride,
+    /// The bag that was snatched from them: they wait where they are.
+    Bag,
 }
 
 /// Someone who sits in what whoever hired them drives or rides.
@@ -189,6 +199,13 @@ impl Town {
         self.people
             .iter()
             .filter(|person| person.is_with(peer) && !person.composure.is_down())
+            // Whoever waits for a car, or for their bag, has not come along.
+            .filter(|person| {
+                person
+                    .hired
+                    .as_ref()
+                    .is_some_and(|it| it.wants == Wants::Company)
+            })
             .map(|person| (person, apart(place, person.place)))
             .filter(|(_, (flat, up))| *flat <= TOLD_WITHIN_M && up.abs() <= TOLD_WITHIN_M)
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
@@ -199,12 +216,21 @@ impl Town {
 impl Person {
     /// Has them wait where they are for a ride with a player.
     pub(super) fn waits_for(&mut self, peer: PeerId) {
+        self.waits(peer, Wants::Ride);
+    }
+
+    /// Has them wait where they are for a player to bring back what was snatched from them.
+    pub(super) fn waits_robbed(&mut self, peer: PeerId) {
+        self.waits(peer, Wants::Bag);
+    }
+
+    fn waits(&mut self, peer: PeerId, wants: Wants) {
         self.music = None;
         self.hired = Some(Hired {
             by: peer,
             until_s: f64::INFINITY,
             steps: VecDeque::new(),
-            rides: true,
+            wants,
         });
     }
 
@@ -362,6 +388,9 @@ impl PlayServer {
     /// Has someone remember what a player did to them. Nobody goes on with
     /// a player who does them harm.
     pub(in crate::play::server) fn note_deed(&mut self, peer: PeerId, id: u64, deed: Deed) {
+        if self.town.is_thief(id) {
+            return;
+        }
         if let Some(player) = self.players.get_mut(&peer) {
             player.regard.note(id, deed, &self.town.regard);
         }
@@ -430,7 +459,7 @@ impl PlayServer {
             by: peer,
             until_s: context.clock.simulated_seconds() + rules.minutes.max(0.0) * 60.0,
             steps: VecDeque::new(),
-            rides: false,
+            wants: Wants::Company,
         });
         self.town.company_watch.hired += 1;
         context.ports.telemetry.log(
@@ -523,7 +552,7 @@ impl PlayServer {
                 person.is_let_go();
                 continue;
             }
-            let rides = hired.rides;
+            let rides = hired.wants != Wants::Company;
             if !rides && away_m > rules.loses_beyond_m.max(KEEPS_BEHIND_M) {
                 told.push((by, format!("You left {name} behind.")));
                 person.is_let_go();
@@ -670,7 +699,7 @@ impl PlayServer {
     ) -> Vec<KeptCompanion> {
         let kept = |person: &Person| {
             let hired = person.hired.as_ref()?;
-            if hired.by != peer || hired.rides {
+            if hired.by != peer || hired.wants != Wants::Company {
                 return None;
             }
             Some(KeptCompanion {
@@ -755,7 +784,7 @@ impl PlayServer {
                     by: *peer,
                     until_s: now + f64::from(companion.left_s),
                     steps: VecDeque::new(),
-                    rides: false,
+                    wants: Wants::Company,
                 };
                 let facing_rad = player.character.facing_rad;
                 self.town.comes_along(
@@ -869,7 +898,7 @@ mod tests {
             by: PeerId(1),
             until_s: 60.0,
             steps: VecDeque::new(),
-            rides: false,
+            wants: Wants::Company,
         };
         // Ten metres east, up a step, then ten metres north.
         for step in 0..=20 {

@@ -31,6 +31,7 @@ mod race;
 mod riders;
 mod shelves;
 mod sitters;
+mod thieves;
 mod treats;
 mod trucks;
 mod visits;
@@ -55,6 +56,7 @@ pub(super) use property::{AtHome, House, Houses};
 pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
+pub use thieves::TheftWatch;
 pub(super) use work::Errand;
 
 use super::open_ground::from_side_m;
@@ -70,6 +72,7 @@ use concert::Concert;
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use market::Market;
 use onward::Onward;
+use ow_agents::TheftRules;
 use ow_agents::{
     Composure, ConflictRules, Crossing, DailyRules, Deed, Identity, LawRules, RegardRules,
     RunRules, Stance, StreetRules, Thrown, Topic, Walker, going_round, identity, say,
@@ -95,6 +98,8 @@ pub(super) use trucks::CLEAR_OF_CARS_M;
 use trucks::FoodTruck;
 use yard_sales::YardSale;
 
+/// How long a player is told that a shop does not serve them, in seconds.
+const REFUSED_FOR_S: f64 = 4.0;
 /// How near a player must be to a shopkeeper to be served, in metres.
 const KEEPER_REACH_M: f64 = 3.0;
 /// How near a player must be to someone on the street to talk, in metres.
@@ -449,6 +454,7 @@ pub(super) struct Town {
     /// What people ask to come along.
     pub(super) hire: HireRules,
     pub(super) fares: FareRules,
+    thieves: thieves::Thieves,
     /// How people remember what was done to them.
     regard: RegardRules,
     /// How music is played on the streets.
@@ -662,7 +668,7 @@ impl Town {
         catalogue: Catalogue,
         economy: EconomyRules,
         (work, hire, fares, regard): (WorkRules, HireRules, FareRules, RegardRules),
-        (street, running, daily): (StreetRules, RunRules, DailyRules),
+        (street, running, daily, theft): (StreetRules, RunRules, DailyRules, TheftRules),
         conflict: ConflictRules,
         law: LawRules,
         strike: StrikeRules,
@@ -673,6 +679,7 @@ impl Town {
             work,
             hire,
             fares,
+            thieves: thieves::Thieves::new(theft),
             regard,
             street,
             street_watch: StreetWatch::default(),
@@ -1589,7 +1596,10 @@ impl PlayServer {
                 .town
                 .catalogue
                 .items()
-                .filter(|item| matches!(item.effect, Effect::Gear(_)))
+                .filter(|item| {
+                    // A metal detector is for whoever cares to buy one.
+                    matches!(item.effect, Effect::Gear(gear) if gear != GearKind::Detector)
+                })
                 .map(|item| item.id.clone())
                 .collect();
             for id in gear {
@@ -1832,6 +1842,7 @@ impl PlayServer {
         self.step_law(dt, context);
         self.step_company(dt, context);
         self.step_fares(dt, context);
+        self.step_thieves(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
         in_the_way.extend(self.car_spots());
@@ -1994,6 +2005,14 @@ impl PlayServer {
                 // The prompt says it is closed; the press goes no further.
                 return true;
             }
+            if self.smells(peer) {
+                let words = format!("{}: Not in here! You smell of skunk.", unit.shop.name);
+                let until_s = context.clock.simulated_seconds() + REFUSED_FOR_S;
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.said = Some((words, until_s));
+                }
+                return true;
+            }
             let thanked = self.hand_over_parcel(peer, index, context);
             let unit = &self.town.shops[index];
             let (keeper, name) = (unit.keeper.clone(), unit.shop.name.clone());
@@ -2014,7 +2033,7 @@ impl PlayServer {
             }
             return true;
         }
-        if self.help_up(peer, context) {
+        if self.pick_up_bag(peer) || self.help_up(peer, context) {
             return true;
         }
         if let Some(person) = self.town.person_near(place, TALK_REACH_M) {
@@ -2338,7 +2357,7 @@ impl PlayServer {
                 )
             });
         }
-        if let Some(prompt) = self.help_prompt(player) {
+        if let Some(prompt) = self.bag_prompt(player).or_else(|| self.help_prompt(player)) {
             return Some(prompt);
         }
         self.town
@@ -2414,6 +2433,11 @@ impl PlayServer {
             .map(|player| player.inventory.money_cents)
     }
 
+    /// The rules of thieves.
+    pub(super) fn theft_rules(&self) -> ow_rules::RuleSet {
+        self.town.thieves.rules.rule_set()
+    }
+
     /// How many of an item a player carries.
     pub fn player_carries(&self, peer: PeerId, item: &str) -> Option<u32> {
         self.players
@@ -2430,6 +2454,7 @@ fn gear_hint(gear: GearKind) -> &'static str {
         GearKind::Jetpack => "press F on the ground to start it",
         GearKind::Grapple => "press G to fire it where you look",
         GearKind::Rod => "press E facing the water to cast",
+        GearKind::Detector => "walk over sand and grass with it, and dig where it says",
         GearKind::Board => "paddle for the beach as a wave reaches you",
     }
 }

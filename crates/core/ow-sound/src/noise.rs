@@ -66,12 +66,14 @@ pub enum NoiseKind {
     Splash,
     /// Gas that had gathered went off. Its energy says how large it was.
     Blast,
+    /// A metal detector found something.
+    Beep,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 15] = [
+    const PLAIN: [(Self, Recipe); 16] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -87,6 +89,7 @@ impl NoiseKind {
         (Self::Yelp, Recipe::Yelp),
         (Self::Splash, Recipe::Splash),
         (Self::Blast, Recipe::Blast),
+        (Self::Beep, Recipe::Beep),
     ];
 
     fn numbers(self) -> [u8; 3] {
