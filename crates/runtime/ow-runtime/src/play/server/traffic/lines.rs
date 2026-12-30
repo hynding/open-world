@@ -477,6 +477,7 @@ impl Traffic {
             lane,
             (along_m, place, heading_rad),
             &self.rules,
+            None,
             world,
             physics,
         );

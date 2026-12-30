@@ -26,7 +26,7 @@ mod works;
 pub use breakdown::BreakdownRules;
 pub use bus_line::{Along, BusLine, corner_name};
 pub use collection::{CollectionRules, ROUNDS, round_of};
-pub use driver::{Ahead, Driver, DriverStep};
+pub use driver::{Ahead, Driver, DriverStep, Manner};
 pub use emergency::EmergencyRules;
 pub use flow::{RoadClass, TrafficRules, TramRules, share_on_road, weather_speed_factor};
 pub use ice_cream::IceCreamRules;

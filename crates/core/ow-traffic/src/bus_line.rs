@@ -175,6 +175,9 @@ mod tests {
             corner_name("Wilshire Boulevard", "14th Street"),
             "Wilshire & 14th"
         );
-        assert_eq!(corner_name("Broadway", "The Strand"), "Broadway & The Strand");
+        assert_eq!(
+            corner_name("Broadway", "The Strand"),
+            "Broadway & The Strand"
+        );
     }
 }

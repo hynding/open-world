@@ -461,6 +461,7 @@ impl Traffic {
             lane,
             (along_m, moved_aside(place, heading_rad, 0.0), heading_rad),
             &self.rules,
+            None,
             world,
             physics,
         );

@@ -10,6 +10,12 @@ rule_struct! {
         /// The share of the places at the kerb of a residential street that
         /// have a car parked in them, 0 to 1.
         parked_share: 0.35,
+        /// The share of the drivers coming into a residential street who park at its kerb
+        /// if there is a free place, 0 to 1.
+        parks_share: 0.2,
+        /// How long it is between one person getting into a car parked at the kerb near the
+        /// players and driving off and the next, in seconds, about; 0 for nobody.
+        sets_off_every_s: 45.0,
         /// The spacing of the places along a lane where a car may appear,
         /// in metres.
         car_every_m: 60.0,
@@ -19,6 +25,15 @@ rule_struct! {
         /// The time a driver keeps between their car and the one ahead,
         /// in seconds.
         headway_s: 1.5,
+        /// How much drivers differ in how fast they go, how close they keep and how hard they
+        /// set off, as a multiple of the usual; 0 has them all drive alike.
+        manners: 1.0,
+        /// Drivers turn right at a red light once they have stopped and nobody comes, as they
+        /// may in California: 1 for yes, 0 for no.
+        right_on_red: 1.0,
+        /// Drivers wait before a junction while there is no room beyond it: 1 for yes, 0 for
+        /// no.
+        keeps_clear: 1.0,
         /// The gap a driver leaves to a stopped car ahead, in metres.
         standstill_gap_m: 2.5,
         /// The hardest a driver speeds up, in metres per second squared.

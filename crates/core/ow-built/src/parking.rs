@@ -143,10 +143,54 @@ pub fn parking_places(
     room: &ParkingRoom,
     wanted: impl Fn(u32) -> bool,
 ) -> Vec<ParkingPlace> {
-    if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
-        return Vec::new();
-    }
     let mut places = Vec::new();
+    let asked = |_: (usize, bool), number: u32, _: f64| wanted(number);
+    kerb_places(tile, room, asked, |place, _| places.push(place));
+    if tile.id.level >= STREET_LIGHTS_FROM_LEVEL {
+        places.extend(bays_to_park_in(tile, &room.clear, &wanted));
+    }
+    places
+}
+
+/// The places to park at one kerb: beside the road with the number `road` in its tile, on
+/// the right of the way its line runs if `forward`, else on the left. Only those whose
+/// middle is from `from_m` to `to_m` metres along that line are worked out. Each comes with
+/// how far along it is, in metres.
+pub fn parking_places_beside(
+    tile: &BuiltTile,
+    room: &ParkingRoom,
+    (road, forward): (usize, bool),
+    (from_m, to_m): (f64, f64),
+) -> Vec<(ParkingPlace, f64)> {
+    let mut places = Vec::new();
+    let is_there = |(of, runs_on): (usize, bool), _: u32, along_m: f64| {
+        (of, runs_on) == (road, forward) && (from_m..=to_m).contains(&along_m)
+    };
+    kerb_places(tile, room, is_there, |place, along_m| {
+        places.push((place, along_m));
+    });
+    places
+}
+
+/// How far from the middle of a road `width_m` metres wide the middle of a car parked at its
+/// kerb is, in metres.
+pub fn parked_out_m(width_m: f64) -> f64 {
+    width_m * 0.5 + BESIDE_ROAD_M
+}
+
+/// Works out the places at the kerbs of a tile's streets that are `wanted`, which is asked
+/// with the road and whether the place is on the right of the way its line runs, the place's
+/// number, and how far along the line it is, in metres. Each that has room is given to
+/// `found` with how far along it is.
+fn kerb_places(
+    tile: &BuiltTile,
+    room: &ParkingRoom,
+    wanted: impl Fn((usize, bool), u32, f64) -> bool,
+    mut found: impl FnMut(ParkingPlace, f64),
+) {
+    if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
+        return;
+    }
     let mut number = 0;
     for (road_number, road) in tile.roads.iter().enumerate() {
         if road.kind != RoadKind::Residential {
@@ -162,7 +206,7 @@ pub fn parking_places(
             _ => 0.0,
         };
         let length_m: f64 = line.windows(2).map(stretch_m).sum();
-        let out_m = f64::from(road.width_m) * 0.5 + BESIDE_ROAD_M;
+        let out_m = parked_out_m(f64::from(road.width_m));
         let mut next_m = CLEAR_OF_ENDS_M + PARKED_CAR_M.0 * 0.5;
         let last_m = length_m - next_m;
         let mut passed_m = 0.0;
@@ -186,13 +230,15 @@ pub fn parking_places(
                     let this = number;
                     number += 1;
                     let heading_rad = faces.0.atan2(faces.1);
-                    if !wanted(this) || !room.fits(at, heading_rad, Some(road_number)) {
+                    if !wanted((road_number, side > 0.0), this, next_m)
+                        || !room.fits(at, heading_rad, Some(road_number))
+                    {
                         continue;
                     }
                     let point = Geodetic::from_ecef(
                         room.frame.to_world(ow_math::DVec3::new(at.0, 0.0, -at.1)),
                     );
-                    places.push(ParkingPlace {
+                    let place = ParkingPlace {
                         number: this,
                         point: GeoPoint::new(
                             point.longitude_rad.to_degrees(),
@@ -201,15 +247,14 @@ pub fn parking_places(
                         base_m: (from_m + (to_m - from_m) * along_m / this_m) as f32,
                         heading_rad,
                         climb: (to_m - from_m) / this_m * side,
-                    });
+                    };
+                    found(place, next_m);
                 }
                 next_m += EVERY_M;
             }
             passed_m += this_m;
         }
     }
-    places.extend(bays_to_park_in(tile, &room.clear, &wanted));
-    places
 }
 
 #[cfg(test)]

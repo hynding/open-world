@@ -15,6 +15,7 @@ mod company;
 mod concert;
 mod crossing;
 mod doings;
+mod drivers;
 mod fares;
 pub(super) mod festive;
 mod film;

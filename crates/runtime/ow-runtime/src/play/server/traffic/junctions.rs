@@ -1,7 +1,7 @@
 //! Where roads meet: the lights and stop lines there, who may go, and the
 //! way a car takes round a corner.
 
-use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar};
+use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar, Way};
 use crate::play::GroundTiles;
 use crate::play::lamps::{Shows, lamp_color};
 use crate::spawn_replicated;
@@ -35,6 +35,8 @@ const SETTING_OFF_M_S: f64 = 1.0;
 /// How long a driver giving way waits before they settle for the smallest
 /// gap, in seconds.
 const EAGER_AFTER_S: f64 = 30.0;
+/// How long a driver stands at a red light before they turn right there, in seconds.
+const STOPS_FOR_RED_S: f64 = 1.2;
 /// The smallest gap on the main road a waiting driver takes, in seconds.
 const GAP_LEAST_S: f64 = 2.5;
 /// How far apart the places are at which a way round a corner is looked
@@ -590,30 +592,48 @@ impl Junctions {
             })
     }
 
-    /// Whether a car that has stopped at a sign may go. `players` are the
-    /// places of what players are driving, in Earth-centred metres, with
-    /// how fast each goes in metres per second.
+    /// Whether a player drives up to a junction who will be there within `gap_s` seconds.
+    fn player_comes(stop: &Stop, gap_s: f64, players: &[(DVec3, f64)]) -> bool {
+        // A player is minded wherever they are going.
+        let frame = LocalFrame::at_ecef(stop.middle);
+        players.iter().any(|(at, speed_m_s)| {
+            let from_middle = frame.to_local(*at);
+            let away_m = (hypot(from_middle.x, from_middle.z) - stop.back_m).max(0.0);
+            *speed_m_s > STANDING_M_S && away_m < speed_m_s * gap_s
+        })
+    }
+
+    /// Whether a car that has stopped at a red light may turn right: nobody is in the
+    /// junction, and nobody comes along the road across.
+    fn may_turn_right(&self, stop: &Stop, id: u64, gap_s: f64, players: &[(DVec3, f64)]) -> bool {
+        let coming = self.coming.get(&stop.junction).into_iter().flatten();
+        let mut across = coming.filter(|other| other.control != stop.control);
+        !self.is_taken(stop.junction, id)
+            && !Self::player_comes(stop, gap_s, players)
+            && !across.any(|other| {
+                other.speed_m_s > STANDING_M_S
+                    && other.front_m < (other.speed_m_s * gap_s).max(DECIDES_AT_M)
+            })
+    }
+
+    /// Whether a car that has stopped at a sign may go when its driver wants `gap_s` seconds
+    /// clear on the main road. `players` are the places of what players are driving, in
+    /// Earth-centred metres, with how fast each goes in metres per second.
     pub(super) fn may_go(
         &self,
         stop: &Stop,
         id: u64,
         waited_s: f64,
-        rules: &TrafficRules,
+        gap_s: f64,
         players: &[(DVec3, f64)],
     ) -> bool {
         if self.is_taken(stop.junction, id) {
             return false;
         }
         let eager = (waited_s / EAGER_AFTER_S).clamp(0.0, 1.0);
-        let wanted_s = rules.gap_wanted_s.max(GAP_LEAST_S);
+        let wanted_s = gap_s.max(GAP_LEAST_S);
         let gap_s = wanted_s + (GAP_LEAST_S - wanted_s) * eager;
-        // A player is minded wherever they are going.
-        let frame = LocalFrame::at_ecef(stop.middle);
-        if players.iter().any(|(at, speed_m_s)| {
-            let from_middle = frame.to_local(*at);
-            let away_m = (hypot(from_middle.x, from_middle.z) - stop.back_m).max(0.0);
-            *speed_m_s > STANDING_M_S && away_m < speed_m_s * gap_s
-        }) {
+        if Self::player_comes(stop, gap_s, players) {
             return false;
         }
         let coming = self
@@ -652,13 +672,13 @@ pub(super) enum Order {
 }
 
 /// What the driver of a car does whose bumper is `front_m` from a stop
-/// line, and who turns `left` there or not.
+/// line, and who goes on that `way` from there.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn order(
     car: &TrafficCar,
     stop: &Stop,
     front_m: f64,
-    left: bool,
+    way: Way,
     rules: &TrafficRules,
     seconds: f64,
     junctions: &Junctions,
@@ -667,11 +687,14 @@ pub(super) fn order(
     if rules.junctions <= 0.0 || car.let_go || front_m > MINDS_WITHIN_M {
         return Order::Go;
     }
+    let left = way == Way::Left;
+    // The careful wait for more room than others.
+    let gap_s = rules.gap_wanted_s * car.driver.manner.headway;
     // Someone turning left lets those who come the other way go first.
     let blocked = |ending: bool| {
         left && front_m > 0.0
             && front_m < DECIDES_AT_M
-            && !junctions.may_turn_left(stop, car.heading_rad, rules.gap_wanted_s, ending)
+            && !junctions.may_turn_left(stop, car.heading_rad, gap_s, ending)
     };
     match stop.control {
         Control::Free if blocked(false) => Order::Stop,
@@ -686,14 +709,22 @@ pub(super) fn order(
                 && front_m > 0.0
                 && speed_m_s < SETTING_OFF_M_S
                 && junctions.is_not_clear(stop);
-            if stops || waits || (lamp == Lamp::Green && blocked(false)) {
+            let turns_on_red = way == Way::Right
+                && lamp == Lamp::Red
+                && rules.right_on_red > 0.5
+                && car.waited_s >= STOPS_FOR_RED_S
+                && is_first(car, front_m)
+                && junctions.may_turn_right(stop, car.id, gap_s, players);
+            if turns_on_red {
+                Order::LetGo
+            } else if stops || waits || (lamp == Lamp::Green && blocked(false)) {
                 Order::Stop
             } else {
                 Order::Go
             }
         }
         Control::GiveWay | Control::AllStop => {
-            if car.waited_s > 0.0 && junctions.may_go(stop, car.id, car.waited_s, rules, players) {
+            if car.waited_s > 0.0 && junctions.may_go(stop, car.id, car.waited_s, gap_s, players) {
                 Order::LetGo
             } else {
                 Order::Stop

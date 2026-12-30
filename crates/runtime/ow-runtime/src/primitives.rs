@@ -526,9 +526,25 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     if let Some(number) = number {
         for ((x, y), (wide, high)) in lit_number(number, h * 0.08) {
             let front_x = -x;
-            part(front_x, sign_y + y, -l * 0.5 - 0.035, wide, high, 0.02, SIGN);
+            part(
+                front_x,
+                sign_y + y,
+                -l * 0.5 - 0.035,
+                wide,
+                high,
+                0.02,
+                SIGN,
+            );
             // Read from the right side of the bus, on is to the front.
-            part(w * 0.5 + 0.035, sign_y + y, side_z - x, 0.02, high, wide, SIGN);
+            part(
+                w * 0.5 + 0.035,
+                sign_y + y,
+                side_z - x,
+                0.02,
+                high,
+                wide,
+                SIGN,
+            );
         }
     }
     for z in BUS_DOORS.0 {

@@ -369,3 +369,7 @@ core crate, and any exception to the engineering standards.
 | [0621](0621-broken-pieces-look-broken.md) | A broken piece looks like the material it is of, and what is knocked off whole keeps its shape |
 | [0622](0622-street-furniture-from-near-by.md) | Street furniture is drawn with all there is to it within 55 m |
 | [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |
+| [0730](0730-bus-lines.md) | Buses run on lines that the game that uses them names |
+| [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
+| [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
+| [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
