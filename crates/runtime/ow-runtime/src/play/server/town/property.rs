@@ -431,6 +431,25 @@ impl PlayServer {
         self.ground.stand_open(open);
     }
 
+    /// The front door of a house and the compass direction out of it, in radians.
+    pub(in crate::play::server) fn house_door(
+        &self,
+        (tile, building): (TileId, u32),
+    ) -> Option<(Geodetic, f64)> {
+        let houses = self.houses.found.get(&tile)?;
+        let house = houses.iter().find(|house| house.building == building)?;
+        Some((house.door, house.outward_rad))
+    }
+
+    /// Whether somebody who plays here, or will be back soon, owns the house with this door.
+    pub(in crate::play::server) fn is_owned(&self, door: Geodetic) -> bool {
+        self.players
+            .values()
+            .flat_map(|player| &player.homes)
+            .chain(self.parked.values().flat_map(|parked| &parked.homes))
+            .any(|home| is_at(home, door))
+    }
+
     /// Whether a place, in Earth-centred metres, is by the house of someone
     /// who plays here or will be back soon.
     pub(in crate::play::server) fn is_by_a_home(&self, at: ow_math::DVec3) -> bool {

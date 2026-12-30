@@ -114,6 +114,12 @@ impl GasMains {
         self.leaks.iter().map(|leak| (leak.number, leak.place))
     }
 
+    /// Where it burns.
+    pub(super) fn flames(&self) -> impl Iterator<Item = Geodetic> + '_ {
+        let burning = self.leaks.iter().filter(|leak| leak.is_burning);
+        burning.map(|leak| leak.place)
+    }
+
     /// Where gas comes up that the fire brigade knows of, each with its number.
     pub(super) fn reported(&self) -> impl Iterator<Item = (u32, Geodetic)> {
         let after_s = self.rules.reported_after_s;

@@ -682,7 +682,7 @@ pub(crate) fn inside(corners: &[(f64, f64)], point: (f64, f64)) -> bool {
 }
 
 /// The place a distance east and north of a frame's origin, at a height.
-fn offset(frame: &LocalFrame, east_m: f64, north_m: f64, height_m: f64) -> Geodetic {
+pub(super) fn offset(frame: &LocalFrame, east_m: f64, north_m: f64, height_m: f64) -> Geodetic {
     let at = Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, -north_m)));
     Geodetic::new(at.latitude_rad, at.longitude_rad, height_m)
 }

@@ -27,6 +27,7 @@ use std::collections::BTreeMap;
 mod aboard;
 mod adrift;
 mod beast;
+mod bells;
 mod bench;
 mod berths;
 mod blast;
@@ -159,6 +160,7 @@ pub(crate) use looks::{is_own_color, own_color};
 pub use sleep::SleepWatch;
 /// The colours of the tops of uniforms that are not dark: of fire crews and lifeguards.
 pub(crate) const UNIFORM_COLORS: [[f32; 4]; 2] = [brigade::CREW_COLOR, rescue::GUARD_COLOR];
+pub use bells::{BellKind, BellWatch};
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
 pub use mods::{
@@ -1245,6 +1247,8 @@ pub struct PlayServer {
     /// The boats on the berths of harbours.
     berths: berths::Berths,
     power: power::Power,
+    /// The burglar and fire alarms of buildings.
+    bells: bells::Bells,
     surges: surge::Surges,
     /// The sea's waves and what raises them.
     swell: swell::Swell,
@@ -1515,6 +1519,7 @@ impl PlayServer {
         let mut lap_rules = ow_games::LapRules::default();
         let mut basketball_rules = ow_games::BasketballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
+        let mut bell_rules = ow_assembly::BellRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut tsunami_rules = ow_ocean::TsunamiRules::default();
         let mut current_rules = ow_ocean::CurrentRules::default();
@@ -1617,6 +1622,7 @@ impl PlayServer {
             .and_then(|()| lap_rules.apply(&rules))
             .and_then(|()| basketball_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
+            .and_then(|()| bell_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| current_rules.apply(&rules))
             .and_then(|()| rip_rules.apply(&rules))
@@ -1761,6 +1767,7 @@ impl PlayServer {
             occasions,
             berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
+            bells: bells::Bells::new(bell_rules),
             surges: surge::Surges::new(
                 surge_rules,
                 tsunami_rules,
@@ -4479,6 +4486,7 @@ impl ServerModule for PlayServer {
             self.step_kerb(dt, context);
             self.step_houses(context);
             self.step_fixtures(dt, context);
+            self.step_bells(dt, context);
         });
         context.timed("play.animals", |context| {
             self.step_thicket(context);

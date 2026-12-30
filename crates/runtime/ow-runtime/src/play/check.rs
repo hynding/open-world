@@ -30,6 +30,8 @@ mod animals;
 mod apart;
 mod attempt;
 mod attempt_mission;
+#[cfg(test)]
+mod bells;
 mod bench;
 mod berth;
 mod blackout;

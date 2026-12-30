@@ -282,6 +282,17 @@ impl Prop {
     }
 }
 
+/// The colour of the lamp of a burglar alarm and of that of a fire alarm, as linear red, green,
+/// blue and alpha. It tells which of the two an [`Prop::AlarmBox`] is.
+pub const BURGLAR_ALARM: [f32; 4] = [0.12, 0.3, 1.0, 1.0];
+/// See [`BURGLAR_ALARM`].
+pub const FIRE_ALARM: [f32; 4] = [1.0, 0.04, 0.02, 1.0];
+
+/// Whether an [`Prop::AlarmBox`] with a lamp of this colour is a fire alarm.
+pub fn is_fire_alarm(color: [f32; 4]) -> bool {
+    color[0] > color[2]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

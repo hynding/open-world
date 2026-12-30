@@ -217,7 +217,7 @@ impl PlayServer {
         if let Some(player) = self.players.get_mut(&peer) {
             player.character.stamina_s -= BLOWS_TAKE_S;
         }
-        let _ = self.offend_if_seen(peer, ow_agents::Offence::Damage, context);
+        let _ = self.offend_at_building(peer, key, context);
         let line = "a player knocked through a wall";
         context.ports.telemetry.log(Severity::Info, "play", line);
         format!("{name}: you knocked through the wall.")

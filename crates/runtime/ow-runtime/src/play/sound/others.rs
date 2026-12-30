@@ -11,7 +11,8 @@ use crate::horse_mesh::horse_stride_m;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::AudioBus;
-use ow_session::{Appearance, NetId, PlayerActivity, ReplicatedEntity, StandIn};
+use ow_props::{Prop, is_fire_alarm};
+use ow_session::{Appearance, NetId, PlayerActivity, PrimitiveShape, ReplicatedEntity, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
 use ow_vehicles::CarKind;
@@ -81,6 +82,9 @@ const GALLOPS_FROM_M_S: f32 = 5.7;
 /// heard at all.
 const STRIDE_M: f64 = 0.76;
 const STEPS_WITHIN_M: f64 = 25.0;
+/// How far off running water and the alarm of a building are heard, in metres.
+const WATER_WITHIN_M: f64 = 25.0;
+const ALARM_WITHIN_M: f64 = 500.0;
 /// How near people have to be to be heard talking, in metres, and how many
 /// of them it takes.
 const TALK_WITHIN_M: f64 = 30.0;
@@ -327,6 +331,7 @@ impl Others {
                 kind, size, color, ..
             } = &entity.appearance
             else {
+                fitting(entity, ear, mixer);
                 continue;
             };
             let at = entity.transform.translation;
@@ -505,6 +510,28 @@ impl Others {
                 }
             }
         }
+    }
+}
+
+/// The water that runs in a house, and the alarm of a building that rings.
+fn fitting(entity: &ReplicatedEntity, ear: DVec3, mixer: &mut Mixer) {
+    let Appearance::Primitive {
+        shape: PrimitiveShape::Prop(prop),
+        color,
+        ..
+    } = entity.appearance
+    else {
+        return;
+    };
+    let (recipe, within_m) = match prop {
+        Prop::RunningWater => (Recipe::RunningTap, WATER_WITHIN_M),
+        Prop::AlarmBox if is_fire_alarm(color) => (Recipe::FireHorn, ALARM_WITHIN_M),
+        Prop::AlarmBox => (Recipe::AlarmBell, ALARM_WITHIN_M),
+        _ => return,
+    };
+    let at = entity.transform.translation;
+    if at.distance(ear) < within_m {
+        mixer.hold(("fitting", entity.id.0), Sounding::at(recipe, at));
     }
 }
 
