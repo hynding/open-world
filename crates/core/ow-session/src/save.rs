@@ -6,19 +6,20 @@ use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{
-    KeptBearing, KeptDog, KeptMark, KeptPlayer, read_bearing, read_dog, read_marks, read_players,
-    write_bearing, write_dog, write_marks, write_players,
+    KeptBearing, KeptDog, KeptMark, KeptPlayer, MAX_KEPT_PLAYERS, read_bearing, read_dog,
+    read_marks, read_players, write_bearing, write_dog, write_marks, write_players,
 };
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
 use crate::structure::{KeptStructure, read_structures, write_structures};
+use crate::trade::{KeptWork, read_work, write_work};
 use ow_destruction::{DamageBook, DamageError};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 13;
+pub const SAVE_FORMAT_VERSION: u32 = 14;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -135,6 +136,9 @@ pub struct SaveGame {
     /// What is known of the things that are not as built. Empty in a save from before that
     /// was kept.
     pub marks: Vec<KeptMark>,
+    /// The orders they take round and the shops they own. None in a save from before those were
+    /// kept.
+    pub work: KeptWork,
 }
 
 /// Why a save could not be read.
@@ -238,6 +242,10 @@ impl SaveGame {
         write_players(&mut to, &self.players);
         write_dog(&mut to, self.dog.as_ref());
         write_marks(&mut to, &self.marks);
+        write_work(&mut to, &self.work);
+        for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
+            write_work(&mut to, &player.work);
+        }
         to.into_bytes()
     }
 
@@ -395,6 +403,14 @@ impl SaveGame {
             marks = read_marks(&mut from)?
                 .ok_or(SaveError::BadValue("something broken that cannot be"))?;
         }
+        let mut work = KeptWork::default();
+        if version >= 14 {
+            const CANNOT_BE: SaveError = SaveError::BadValue("work that cannot be");
+            work = read_work(&mut from)?.ok_or(CANNOT_BE)?;
+            for player in &mut players {
+                player.work = read_work(&mut from)?.ok_or(CANNOT_BE)?;
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -433,6 +449,7 @@ impl SaveGame {
             players,
             dog,
             marks,
+            work,
         })
     }
 }
@@ -610,6 +627,7 @@ mod tests {
             players: Vec::new(),
             dog: None,
             marks: Vec::new(),
+            work: KeptWork::default(),
             crafts: vec![KeptCraft {
                 kind: RideKind::Motorcycle,
                 latitude_rad: 0.5937,
@@ -702,6 +720,7 @@ mod tests {
             },
         ];
         save.is_a_servers = true;
+        save.work = crate::trade::example();
         save.bearing.heat = 1.5;
         save.dog = Some(KeptDog {
             owner: 99,
@@ -729,6 +748,7 @@ mod tests {
             homes: save.homes.clone(),
             company: save.company.clone(),
             missions: crate::mission::example(),
+            work: crate::trade::example(),
             last_here_s: 1_707_110_000.0,
         }];
         save
@@ -749,12 +769,19 @@ mod tests {
             |save: &mut SaveGame| save.bearing.heat = f32::NAN,
             |save: &mut SaveGame| save.dog.as_mut().unwrap().longitude_rad = 4.0,
             |save: &mut SaveGame| save.marks[0].since_s = f64::INFINITY,
+            |save: &mut SaveGame| save.players[0].work.shops[0].paid_cents = -1,
             |save: &mut SaveGame| save.marks[0].stands = Some((9.0, 0.0)),
         ] {
             let mut odd = save.clone();
             spoil(&mut odd);
             assert!(SaveGame::decode(&odd.encode()).is_err(), "{odd:?}");
         }
+        // One of version 13 says nothing of anybody's work.
+        let before = sample();
+        let mut bytes = before.encode();
+        bytes.truncate(bytes.len() - WORK_BYTES);
+        bytes[4..8].copy_from_slice(&13_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // Without all that, it is one of version 12.
         let before = sample();
         let mut bytes = before.encode();
@@ -787,9 +814,11 @@ mod tests {
         assert!(SaveGame::decode(&ill.encode()).is_err());
     }
 
+    /// The bytes no work takes, which came with version 14.
+    const WORK_BYTES: usize = 2;
     /// The bytes that nobody else, no dog and nothing known of what is broken take, which came
-    /// with version 13.
-    const LASTING_BYTES: usize = 1 + 5 * 4 + 1 + 1 + 1;
+    /// with version 13, and all that has come since.
+    const LASTING_BYTES: usize = 1 + 5 * 4 + 1 + 1 + 1 + WORK_BYTES;
     /// What nothing built leaves, which came with version 12: how many structures there are.
     const BUILT_BYTES: usize = 1;
     /// The bytes no missions take, which came with version 11, and all that has come since.

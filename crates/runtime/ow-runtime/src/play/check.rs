@@ -11,7 +11,7 @@ use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
     Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, PavedArea, PavedKind, Place,
-    Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
+    Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeSpecies,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -91,10 +91,12 @@ mod haulout;
 mod helicopter;
 mod home;
 mod horse;
+mod hurt;
 mod hydrant;
 mod ice_cream;
 mod indoors;
 mod jet_ski;
+mod jobs;
 mod junctions;
 mod kerb;
 mod kinds;
@@ -106,6 +108,8 @@ mod laps;
 mod lasting;
 mod law;
 mod lift;
+#[cfg(test)]
+mod looks;
 mod low;
 mod mail;
 mod manners;
@@ -143,6 +147,7 @@ mod sail;
 mod sandcastle;
 mod scooter;
 mod seaplane;
+mod search;
 mod session;
 mod shared;
 mod shove;
@@ -185,6 +190,7 @@ mod wheel;
 #[cfg(test)]
 mod window_cleaners;
 mod windsurfer;
+mod wishes;
 mod works;
 mod yard_sale;
 
@@ -253,10 +259,12 @@ pub use haulout::{HauloutReport, check_haulout};
 pub use helicopter::{HelicopterReport, check_helicopter};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
+pub use hurt::{HurtReport, check_hurt};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
 pub use indoors::{IndoorsReport, check_indoors};
 pub use jet_ski::{JetSkiReport, check_jet_ski};
+pub use jobs::{JobsReport, check_jobs};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
 pub use kinds::{KindDrive, KindsReport, check_car_kinds};
@@ -303,6 +311,7 @@ pub use sail::{SailReport, check_sail};
 pub use sandcastle::{SandcastleReport, check_sandcastle};
 pub use scooter::{ScooterReport, check_scooter};
 pub use seaplane::{SeaplaneReport, check_seaplane};
+pub use search::{SearchReport, check_search};
 pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
@@ -339,6 +348,7 @@ pub use water_main::{WaterMainReport, check_water_main};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
 pub use windsurfer::{WindsurferReport, check_windsurfer};
+pub use wishes::{WishReport, check_wishes};
 pub use works::{WorksReport, check_works};
 pub use yard_sale::{YardSaleReport, check_yard_sale};
 
@@ -749,6 +759,11 @@ impl Coast {
     /// Digs a swimming pool, `size_m` metres from west to east and from south to north,
     /// whose near side is `north_m` metres north of the start.
     fn dig_pool(&mut self, north_m: f64, size_m: (f64, f64), depth_m: f64) {
+        self.dig_basin(BasinKind::Pool, north_m, size_m, depth_m);
+    }
+
+    /// Digs a basin of some sort in the same way.
+    fn dig_basin(&mut self, kind: BasinKind, north_m: f64, size_m: (f64, f64), depth_m: f64) {
         let (half, far_m) = (size_m.0 * 0.5, north_m + size_m.1);
         let places = [
             (-half, north_m),
@@ -765,7 +780,7 @@ impl Coast {
                 ground_m,
             });
             let basin = Basin {
-                kind: BasinKind::Pool,
+                kind,
                 corners: corners.to_vec(),
                 level_m: pool_level_m(north_m, far_m),
                 depth_m,
@@ -1319,7 +1334,7 @@ impl Coast {
                     base_m: coast_height_m(north_m) as f32,
                     height_m,
                     crown_radius_m: 1.2,
-                    kind: TreeKind::Broadleaf,
+                    species: TreeSpecies::Broadleaf,
                 }
             })
             .collect()
@@ -1333,7 +1348,7 @@ impl Coast {
             base_m: coast_height_m(north_m) as f32,
             height_m: GROVE_TREE_HEIGHT_M,
             crown_radius_m: GROVE_CROWN_M,
-            kind: TreeKind::Broadleaf,
+            species: TreeSpecies::Broadleaf,
         }
     }
 
@@ -1386,7 +1401,7 @@ impl Coast {
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                 things.trees.push(Tree {
                     height_m: PALM_M,
-                    kind: TreeKind::Palm,
+                    species: TreeSpecies::Palm,
                     ..self.grove_tree(east_m, north_m)
                 });
             }

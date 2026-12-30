@@ -445,7 +445,7 @@ impl PlayServer {
                     .wake(key, context)
                     .and_then(|index| self.cars.get(index))
                     .map(|unit| unit.body);
-                law = self.offend(peer, self.town.law.take_car_heat, context);
+                law = self.offend_if_seen(peer, ow_agents::Offence::TakeCar, context);
                 body.and_then(|body| self.hook(body, toward, context.ports.physics.as_ref()))
             }
             None => None,

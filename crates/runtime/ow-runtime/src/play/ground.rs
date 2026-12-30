@@ -24,7 +24,7 @@ use ow_port_geodata::{GeodataError, GeodataPort, TileAddress, TileRequestId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
 use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
-use ow_terrain::{Footing, TerrainTile, build_basin_mesh, build_mesh};
+use ow_terrain::{Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
 use ow_world::TilesetIndex;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -951,6 +951,15 @@ impl GroundTiles {
             )
     }
 
+    /// Whether a body is the ground or a tile of the town: what does not move.
+    pub(super) fn is_fixed(&self, body: BodyId) -> bool {
+        let is_ground =
+            self.terrain.tiles.values().any(
+                |(slot, _)| matches!(slot, Slot::Ready { body: Some(own), .. } if *own == body),
+            );
+        is_ground || self.is_town(body)
+    }
+
     /// The height of the terrain at a place in metres above the ellipsoid,
     /// or `None` while the finest tile there has not arrived. In a pool or a pond it is
     /// the height of its floor, and where the end of a tunnel is open above that of the
@@ -998,6 +1007,12 @@ impl GroundTiles {
     pub fn basin_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<Footing> {
         let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
         tile.basin_at(u, v)
+    }
+
+    /// The fountain whose water has an edge within `within_m` metres of a place beside it.
+    pub fn fountain_beside(&self, at: Geodetic, within_m: f64) -> Option<Fountain> {
+        let (tile, u, v) = self.in_tile(at.latitude_rad, at.longitude_rad)?;
+        tile.fountain_beside(u, v, within_m)
     }
 
     /// The height of what there is to stand on at a place, in metres above

@@ -32,6 +32,10 @@ const STOPS_SHORT_M: f64 = 7.0;
 const THERE_M: f64 = 8.0;
 /// The slowest speed that counts as moving, in metres per second.
 const STANDS_BELOW_M_S: f64 = 0.3;
+/// One that stops within so many metres pulls up already.
+const PULLS_UP_IN_M: f64 = 20.0;
+/// How hard a police car that comes past somebody brakes, in metres per second squared.
+const PULLS_UP_M_S2: f64 = 4.0;
 /// How far from the middle of a road someone may lie for an ambulance to come
 /// to them along it, in metres.
 pub(in crate::play::server) const BESIDE_ROAD_M: f64 = 16.0;
@@ -303,7 +307,7 @@ impl Traffic {
     fn lane_beside(
         &self,
         (to, beside_m): (DVec3, f64),
-        will_do: impl Fn(LaneKey, &BTreeMap<LaneKey, f64>) -> bool,
+        mut will_do: impl FnMut(LaneKey, &BTreeMap<LaneKey, f64>) -> bool,
     ) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
         let mut beside: Vec<(f64, LaneKey, f64)> = self
             .lanes
@@ -361,13 +365,74 @@ impl Traffic {
         }) else {
             return false;
         };
-        let Some((goal, gone_m, ways)) =
+        let hurries = |car: &TrafficCar| car.id == id && car.ride != Ride::Cab;
+        let found = if let Some(car) = self.cars.iter().find(|car| hurries(car)) {
+            self.soonest_beside(car, from, (to.to_ecef(), beside_m))
+        } else {
             self.lane_beside((to.to_ecef(), beside_m), |_, ways| ways.contains_key(&from))
-        else {
+        };
+        let Some((goal, gone_m, ways)) = found else {
             return false;
         };
         self.set_goal(id, (goal, gone_m), &ways);
         true
+    }
+
+    /// The same as [`Self::lane_beside`] for one that hurries there from the lane `from`: on
+    /// whichever side of the road it is there the soonest, and never behind it.
+    fn soonest_beside(
+        &self,
+        car: &TrafficCar,
+        from: LaneKey,
+        (to, beside_m): (DVec3, f64),
+    ) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
+        let front_m = self
+            .lanes
+            .get(&from.0)
+            .and_then(|list| list.get(from.1))
+            .filter(|_| (car.tile, car.lane) == from && car.turn.is_none())
+            .map_or(0.0, |lane| lane.gone_m(car.driver.along_m) + car.half_m.1);
+        let mut soonest: Option<(f64, LaneKey, f64)> = None;
+        self.lane_beside((to, beside_m), |goal, ways| {
+            // Every one is looked at, and none taken yet.
+            let gone_m = ways.get(&goal).copied().unwrap_or(0.0);
+            let is_behind = goal == from && gone_m < front_m;
+            if let Some(way_m) = ways.get(&from).filter(|_| !is_behind)
+                && soonest.is_none_or(|(least_m, ..)| *way_m < least_m)
+            {
+                soonest = Some((*way_m, goal, gone_m));
+            }
+            false
+        });
+        let (_, goal, gone_m) = soonest?;
+        Some((goal, gone_m, self.ways_to(goal, gone_m)))
+    }
+
+    /// Has the responder of a number pull up where it is, on its way past somebody.
+    pub(in crate::play::server) fn pull_up(&mut self, id: u64) {
+        let Some(car) = self
+            .cars
+            .iter()
+            .find(|car| car.id == id && car.turn.is_none())
+        else {
+            return;
+        };
+        let here = (car.tile, car.lane);
+        let Some(lane) = self.lanes.get(&here.0).and_then(|list| list.get(here.1)) else {
+            return;
+        };
+        let front_m = lane.gone_m(car.driver.along_m) + car.half_m.1;
+        let pulls_up = car.errand.as_ref().is_some_and(|errand| {
+            errand.goal.0 == here && (errand.goal.1 - front_m).abs() < PULLS_UP_IN_M
+        });
+        if pulls_up {
+            return;
+        }
+        let speed_m_s = car.driver.speed_m_s;
+        let stops_in_m = speed_m_s * speed_m_s / (2.0 * PULLS_UP_M_S2) + 1.0;
+        let gone_m = front_m + stops_in_m;
+        let ways = self.ways_to(here, gone_m);
+        self.set_goal(id, (here, gone_m), &ways);
     }
 
     /// Has the car of a number go to a place on a lane, so many metres along it, by `ways`.
@@ -488,6 +553,12 @@ impl Traffic {
             stood_s: car.errand.as_ref().map_or(0.0, |errand| errand.stood_s),
             half_m: car.half_m,
         })
+    }
+
+    /// Where those are who drive by.
+    pub(in crate::play::server) fn drivers(&self) -> impl Iterator<Item = Geodetic> {
+        let drive = self.cars.iter().filter(|car| car.wreck_s.is_none());
+        drive.map(|car| car.place)
     }
 
     /// Those who have come to help and stand where they are wanted: the number of each and

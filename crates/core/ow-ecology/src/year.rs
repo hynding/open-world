@@ -1,6 +1,7 @@
 //! The water in the soil, and what grows on it, day by day.
 
 use crate::food::Numbers;
+use ow_math::season::{self, YEAR_DAYS};
 use ow_math::smoothstep;
 use ow_rules::rule_struct;
 use ow_sky::WorldTime;
@@ -31,8 +32,6 @@ const SCRUB_TURNS_DAYS: f64 = 30.0;
 const GRASS_DRINKS: (f64, f64) = (0.12, 0.42);
 /// The same for the leaves of scrub, of the soil as a whole.
 const SCRUB_DRINKS: (f64, f64) = (0.08, 0.4);
-/// The days in a year.
-const YEAR_DAYS: f64 = 365.25;
 /// The day of the year with the most sun, north of the equator.
 const MIDSUMMER_DAY: f64 = 172.0;
 /// The strength of sunlight above the air at latitude 34 north, as the
@@ -161,13 +160,7 @@ impl Season {
     /// middle, for a spell that starts and ends on the days given. One that
     /// ends before it starts runs over the new year.
     pub fn during(&self, starts: f64, ends: f64) -> f64 {
-        let length = (ends - starts).rem_euclid(YEAR_DAYS);
-        let into = (self.day_of_year - starts).rem_euclid(YEAR_DAYS);
-        if length <= 0.0 || into > length {
-            return 0.0;
-        }
-        let edge = (length * 0.3).max(1.0);
-        smoothstep(0.0, edge, into) * smoothstep(0.0, edge, length - into)
+        season::during(self.day_of_year, starts, ends)
     }
 }
 

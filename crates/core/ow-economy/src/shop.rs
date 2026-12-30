@@ -254,6 +254,11 @@ rule_struct! {
         /// 1 when a player starts with a parachute, a wingsuit, a jetpack
         /// and a grappling line, 0 when each has to be bought.
         starter_gear: 1.0,
+        /// How much less a shop asks for its offer of the day, as a share of
+        /// its price. 0 has no offers.
+        offer_share: 0.3,
+        /// How much less it asks of somebody its keeper knows well.
+        regular_share: 0.1,
         /// What a coin telescope takes, in dollars.
         telescope_price: 1.0,
         /// How long a telescope stays open for that, in seconds.
@@ -352,6 +357,20 @@ pub struct Shop {
     pub name: String,
     /// What it has, in order of item identifier.
     pub stock: Vec<Stock>,
+    /// The line of its stock that is the offer of the day, if there is one.
+    pub offer: Option<usize>,
+}
+
+/// Who asks for something at a counter.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Customer {
+    /// Anybody.
+    #[default]
+    Anybody,
+    /// Somebody the keeper knows well.
+    Regular,
+    /// The owner, who pays this share of the price.
+    Owner(f64),
 }
 
 impl Shop {
@@ -382,6 +401,7 @@ impl Shop {
             kind,
             name: shop_name(kind, seed),
             stock,
+            offer: None,
         }
     }
 
@@ -420,12 +440,45 @@ impl Shop {
             kind,
             name: shop_name(kind, seed),
             stock,
+            offer: None,
         }
     }
 
     /// True when the shop is open at this hour of the local day.
     pub fn is_open(&self, hour: f64, rules: &EconomyRules) -> bool {
         rules.keep_hours < 0.5 || self.kind.is_open(hour)
+    }
+
+    /// Puts up the offer of a day, by the day's number and that of the shop: always the same
+    /// for the same two. A yard sale has none.
+    pub fn put_up_offer(&mut self, seed: u64, day: i64, rules: &EconomyRules) {
+        let has_one = rules.offer_share > 0.0 && self.kind != ShopKind::YardSale;
+        self.offer = (has_one && !self.stock.is_empty()).then(|| {
+            SeededRng::new(seed)
+                .fork(day as u64 ^ 0x006f_6666_6572)
+                .index(self.stock.len())
+        });
+    }
+
+    /// What the shop asks somebody for a pack of the stock line `line`, in cents: the least
+    /// of what the offer of the day and who they are make of its price.
+    pub fn asks_cents(&self, line: usize, of: Customer, rules: &EconomyRules) -> Option<i64> {
+        let stock = self.stock.get(line)?;
+        let offer = if self.offer == Some(line) {
+            1.0 - rules.offer_share
+        } else {
+            1.0
+        };
+        let theirs = match of {
+            Customer::Anybody => 1.0,
+            Customer::Regular => 1.0 - rules.regular_share,
+            Customer::Owner(share) => share,
+        };
+        // Never less than what the shop itself gives for it, or it could be sold back at once
+        // for more.
+        let least = rules.buy_back.clamp(0.0, 1.0);
+        let share = offer.min(theirs).clamp(least, 1.0);
+        Some(((stock.price_cents as f64 * share).round() as i64).max(1))
     }
 
     /// Sells a pack of the stock line `line`, counted from 0, to `customer`.
@@ -438,18 +491,31 @@ impl Shop {
         catalogue: &Catalogue,
         rules: &EconomyRules,
     ) -> Result<Receipt, TradeError> {
+        self.sell_as_to((line, Customer::Anybody), customer, catalogue, rules)
+    }
+
+    /// The same for what the shop asks of whoever the customer is to it.
+    pub fn sell_as_to(
+        &mut self,
+        (line, of): (usize, Customer),
+        customer: &mut Inventory,
+        catalogue: &Catalogue,
+        rules: &EconomyRules,
+    ) -> Result<Receipt, TradeError> {
+        let asks = self.asks_cents(line, of, rules);
+        let price_cents = asks.ok_or(TradeError::NoSuchLine(line))?;
         let stock = self.stock.get(line).ok_or(TradeError::NoSuchLine(line))?;
         if stock.count == 0 {
             return Err(TradeError::SoldOut(stock.item.clone()));
         }
-        if stock.price_cents > customer.money_cents {
+        if price_cents > customer.money_cents {
             return Err(InventoryError::CannotAfford {
-                price_cents: stock.price_cents,
+                price_cents,
                 money_cents: customer.money_cents,
             }
             .into());
         }
-        let (item, price_cents) = (stock.item.clone(), stock.price_cents);
+        let item = stock.item.clone();
         customer.add(&item, stock.pack, catalogue)?;
         customer.pay(price_cents)?;
         if let Some(stock) = self.stock.get_mut(line) {
@@ -763,5 +829,44 @@ mod tests {
         };
         assert!(cafe.is_open(21.0, &always));
         assert!(ShopKind::Fuel.is_open(3.0));
+    }
+
+    #[test]
+    fn a_day_has_its_offer_and_regulars_pay_less_but_nobody_gains_by_selling_back() {
+        let (catalogue, rules) = (Catalogue::built_in(), EconomyRules::default());
+        let mut shop = Shop::stocked(ShopKind::Grocery, 5, &catalogue, &rules);
+        let offers: std::collections::BTreeSet<Option<usize>> = (0..30)
+            .map(|day| {
+                shop.put_up_offer(5, day, &rules);
+                shop.offer
+            })
+            .collect();
+        assert!(offers.len() > 2 && !offers.contains(&None), "{offers:?}");
+        let line = shop.offer.unwrap();
+        let usual = shop.stock[line].price_cents;
+        let asks = |of| shop.asks_cents(line, of, &rules).unwrap();
+        assert!(asks(Customer::Anybody) < usual * 3 / 4);
+        assert_eq!(asks(Customer::Regular), asks(Customer::Anybody));
+        assert!(asks(Customer::Owner(0.6)) < asks(Customer::Regular));
+        let other = (line + 1) % shop.stock.len();
+        let full = shop.stock[other].price_cents;
+        assert_eq!(
+            shop.asks_cents(other, Customer::Anybody, &rules),
+            Some(full)
+        );
+        assert!(shop.asks_cents(other, Customer::Regular, &rules) < Some(full));
+        // Not even an owner who pays nothing.
+        for line in 0..shop.stock.len() {
+            let item = shop.stock[line].item.clone();
+            let pack = i64::from(shop.stock[line].pack);
+            let back = shop.offers_for(&item, &rules).unwrap() * pack;
+            assert!(shop.asks_cents(line, Customer::Owner(0.0), &rules).unwrap() >= back);
+        }
+        let mut bag = Inventory::new(100_000, 60.0);
+        let paid = shop.sell_as_to((line, Customer::Anybody), &mut bag, &catalogue, &rules);
+        assert_eq!(paid.unwrap().paid_cents, 100_000 - bag.money_cents);
+        let mut sale = Shop::yard_sale(3, &catalogue, &rules);
+        sale.put_up_offer(3, 1, &rules);
+        assert_eq!(sale.offer, None);
     }
 }

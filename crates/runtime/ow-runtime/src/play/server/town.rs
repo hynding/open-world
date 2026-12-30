@@ -20,9 +20,11 @@ mod fares;
 pub(super) mod festive;
 mod film;
 mod grip;
+pub(super) mod guises;
 mod homes;
 mod knock;
 mod law;
+mod lookout;
 mod mail;
 mod mail_trucks;
 pub(super) mod market;
@@ -32,9 +34,12 @@ mod onward;
 mod property;
 mod race;
 mod riders;
+mod rounds;
 mod shelves;
 mod sitters;
 mod thieves;
+mod till;
+mod trade;
 mod treats;
 mod trucks;
 mod visits;
@@ -61,7 +66,10 @@ pub(super) use property::{AtHome, House, Houses};
 pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
+pub use rounds::RoundWatch;
 pub use thieves::TheftWatch;
+pub use till::TillWatch;
+pub(super) use trade::Work;
 pub(super) use work::Errand;
 
 use super::open_ground::from_side_m;
@@ -86,7 +94,10 @@ use ow_agents::{
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
-use ow_economy::{EconomyRules, FareRules, HireRules, Shop, ShopKind, TradeError, WorkRules};
+use ow_economy::{
+    Customer, EconomyRules, FareRules, HireRules, RoundRules, Shop, ShopKind, TillRules,
+    TradeError, TradeRules, WorkRules,
+};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Catalogue, Effect, GearKind, Inventory, InventoryError, money_text};
@@ -214,8 +225,13 @@ pub(super) enum Panel {
         said: String,
         /// Which page of the shelves, or of what the shop would buy.
         page: usize,
-        /// Whether the player is selling rather than buying.
-        selling: bool,
+        /// What the player does there.
+        doing: AtCounter,
+    },
+    /// Serving the customers of a shop.
+    Till {
+        shop: usize,
+        stint: Box<till::Stint>,
     },
     /// What the player carries, and what happened to the last thing used.
     Bag {
@@ -244,6 +260,28 @@ pub(super) enum Panel {
         page: super::phone::Page,
         said: String,
     },
+}
+
+/// What a player does at a counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AtCounter {
+    /// They look at what there is to buy.
+    Buying,
+    /// They look at what they carry that could be sold.
+    Selling,
+    /// They ask about work, and about the shop itself.
+    Asking,
+}
+
+impl AtCounter {
+    /// What comes next when they turn to something else. A stall has nothing more to ask about.
+    fn next(self, has_more: bool) -> Self {
+        match self {
+            Self::Buying => Self::Selling,
+            Self::Selling if has_more => Self::Asking,
+            Self::Selling | Self::Asking => Self::Buying,
+        }
+    }
 }
 
 struct ShopUnit {
@@ -278,6 +316,12 @@ enum Premises {
 }
 
 impl ShopUnit {
+    /// The number its keeper is made from, in a building: what they are known by to whoever
+    /// they remember.
+    fn keeper_number(&self) -> u64 {
+        u64::from(self.seed) ^ KEEPER_SALT
+    }
+
     /// Whether it is in a building, rather than out in the street.
     fn is_indoors(&self) -> bool {
         self.premises == Premises::Room
@@ -480,6 +524,13 @@ pub(super) struct Town {
     /// What people ask to come along.
     pub(super) hire: HireRules,
     pub(super) fares: FareRules,
+    /// How orders are taken from shops to houses, how customers are served, and how shops are
+    /// owned.
+    pub(super) rounds: RoundRules,
+    pub(super) till: TillRules,
+    pub(super) trade: TradeRules,
+    /// The numbers of the people who are in a shop to be served by a player.
+    customers: Vec<u64>,
     thieves: thieves::Thieves,
     /// How people remember what was done to them.
     regard: RegardRules,
@@ -568,6 +619,10 @@ pub(super) struct Town {
     blows: u64,
     /// The officers out looking for players.
     officers: Vec<law::Officer>,
+    /// Where the police saw each player last whom they look for.
+    last_seen: BTreeMap<PeerId, Geodetic>,
+    /// Their helicopters.
+    eyes: Vec<lookout::Eye>,
     /// What the law has done in this session.
     law_watch: LawWatch,
     /// What people have done about the roads in this session.
@@ -641,12 +696,13 @@ pub(super) fn given(person: &Identity) -> &str {
     person.name.split(' ').next().unwrap_or(&person.name)
 }
 
-/// How someone on the street with a number looks, at a size in metres.
+/// How someone on the street with a number looks, at the size of most people in metres.
 fn on_the_street(id: u64, size: Vec3) -> Appearance {
+    let guise = guises::guise_of(&identity(id));
     Appearance::Figure {
         kind: StandIn::Person,
-        size,
-        color: STREET_COLORS[(id % STREET_COLORS.len() as u64) as usize],
+        size: guises::sized(size, &guise),
+        color: guises::top_of(&guise),
         ground_drop: 0.0,
         dents: ow_session::Dents::NONE,
     }
@@ -708,10 +764,9 @@ impl Town {
         catalogue: Catalogue,
         economy: EconomyRules,
         (work, hire, fares, regard): (WorkRules, HireRules, FareRules, RegardRules),
+        (rounds, till, trade): (RoundRules, TillRules, TradeRules),
         (street, running, daily, theft): (StreetRules, RunRules, DailyRules, TheftRules),
-        conflict: ConflictRules,
-        law: LawRules,
-        strike: StrikeRules,
+        (conflict, law, strike): (ConflictRules, LawRules, StrikeRules),
     ) -> Self {
         Self {
             catalogue,
@@ -719,6 +774,10 @@ impl Town {
             work,
             hire,
             fares,
+            rounds,
+            till,
+            trade,
+            customers: Vec::new(),
             thieves: thieves::Thieves::new(theft),
             regard,
             street,
@@ -765,6 +824,8 @@ impl Town {
             strike_watch: StrikeWatch::default(),
             blows: 0,
             officers: Vec::new(),
+            last_seen: BTreeMap::new(),
+            eyes: Vec::new(),
             law_watch: LawWatch::default(),
             boarded: Vec::new(),
             crossing_watch: CrossingWatch::default(),
@@ -1756,7 +1817,12 @@ impl PlayServer {
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;
             let passed_s = dt * POPULATE_EVERY_TICKS as f64;
+            let day = (self.local_hours(context.clock.simulated_seconds()) / 24.0).floor() as i64;
             for unit in &mut self.town.shops {
+                if unit.is_indoors() {
+                    let seed = u64::from(unit.seed);
+                    unit.shop.put_up_offer(seed, day, &self.town.economy);
+                }
                 unit.shop.pass(passed_s, &self.town.economy);
             }
             self.town.person_size = size;
@@ -1947,6 +2013,8 @@ impl PlayServer {
         self.step_law(dt, context);
         self.step_company(dt, context);
         self.step_fares(dt, context);
+        self.step_rounds(context);
+        self.step_tills(dt, context);
         self.step_thieves(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
@@ -2019,6 +2087,7 @@ impl PlayServer {
         context.world.insert_resource(self.town.rider_watch);
         context.world.insert_resource(self.town.crossing_watch);
         self.town.mark_trails(context.clock.tick().0);
+        self.town.dress(context.world);
 
         let talking: Vec<PeerId> = (self.players.iter())
             .filter(|(_, player)| player.panel == Panel::Job && self.is_in_talk(player))
@@ -2034,7 +2103,7 @@ impl PlayServer {
                     player.driving.is_none()
                         && apart(player.place, unit.place).0 <= super::CAR_REACH_M + 1.0
                 }),
-                Panel::Shop { shop, .. } => self
+                Panel::Shop { shop, .. } | Panel::Till { shop, .. } => self
                     .town
                     .shops
                     .get(*shop)
@@ -2140,12 +2209,15 @@ impl PlayServer {
                     shop: index,
                     said: thanked.unwrap_or(said),
                     page: 0,
-                    selling: false,
+                    doing: AtCounter::Buying,
                 };
             }
             return true;
         }
-        if self.pick_up_bag(peer) || self.help_up(peer, context) {
+        if self.pick_up_bag(peer)
+            || self.help_up(peer, context)
+            || self.hand_over_order(peer, context)
+        {
             return true;
         }
         if let Some(person) = self.town.person_near(place, TALK_REACH_M) {
@@ -2206,6 +2278,7 @@ impl PlayServer {
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Job => self.answer_job(peer, line, context),
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
+            Panel::Till { .. } => self.choose_at_till(peer, line),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
@@ -2225,6 +2298,10 @@ impl PlayServer {
         line: usize,
         context: &mut ServerContext<'_>,
     ) {
+        let of = self
+            .players
+            .get(&peer)
+            .map_or(Customer::Anybody, |player| self.customer_of(player, shop));
         let (Some(unit), Some(player)) =
             (self.town.shops.get_mut(shop), self.players.get_mut(&peer))
         else {
@@ -2232,8 +2309,8 @@ impl PlayServer {
         };
         let keeper = unit.keeper.clone();
         let name = unit.shop.name.clone();
-        let outcome = unit.shop.sell_to(
-            line,
+        let outcome = unit.shop.sell_as_to(
+            (line, of),
             &mut player.inventory,
             &self.town.catalogue,
             &self.town.economy,
@@ -2277,7 +2354,7 @@ impl PlayServer {
                 shop,
                 said,
                 page,
-                selling: false,
+                doing: AtCounter::Buying,
             };
         }
     }
@@ -2475,7 +2552,8 @@ impl PlayServer {
                 )
             });
         }
-        if let Some(prompt) = self.bag_prompt(player).or_else(|| self.help_prompt(player)) {
+        let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
+        if let Some(prompt) = at_feet.or_else(|| self.order_prompt(player)) {
             return Some(prompt);
         }
         self.town
@@ -2498,8 +2576,9 @@ impl PlayServer {
                 shop,
                 said,
                 page,
-                selling,
-            } => self.counter_lines(player, *shop, said, *page, *selling),
+                doing,
+            } => self.counter_lines(player, *shop, said, (*page, *doing), seconds),
+            Panel::Till { shop, stint } => self.till_lines(*shop, stint),
             Panel::Bag {
                 said,
                 page,

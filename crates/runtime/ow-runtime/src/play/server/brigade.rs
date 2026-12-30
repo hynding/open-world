@@ -17,7 +17,7 @@ use ow_port_telemetry::Severity;
 use ow_session::StandIn;
 
 /// What the crew wears.
-const CREW_COLOR: [f32; 4] = [0.42, 0.3, 0.07, 1.0];
+pub(super) const CREW_COLOR: [f32; 4] = [0.42, 0.3, 0.07, 1.0];
 /// How far from a tree they stand to hose it, in metres.
 const STANDS_OFF_M: f64 = 7.0;
 /// How often it is looked for fires, in ticks.

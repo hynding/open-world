@@ -17,9 +17,10 @@ use crate::roof::{Wings, add_slopes};
 use crate::room::{Behind, DEEP_M};
 use crate::ruin::{add_bays, add_fallen, clear_ruins, is_fallen};
 use crate::shopfront::{add_shopfronts, broken_windows};
+use crate::species::Habit;
 use crate::tree::add_near_tree;
 use crate::trim::add_balconies;
-use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
+use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
 use ow_math::{DVec3, Vec3, hypot, length_2d};
@@ -109,6 +110,8 @@ const AS_LONG_M: f64 = 0.2;
 const PILE_SHADE: f32 = 0.5;
 /// The number of sides of a tree's crown.
 const CROWN_SIDES: usize = 6;
+/// A day of the year on which every tree is in leaf.
+const MIDSUMMER_DAY: f64 = 200.0;
 /// The number of sides of a tree's trunk.
 const TRUNK_SIDES: usize = 3;
 /// A trunk's radius at the foot as a share of the tree's height.
@@ -383,8 +386,8 @@ fn positive(value: f64) -> bool {
     value.is_finite() && value > 0.0
 }
 
-/// An sRGB colour as the linear colour a renderer lights.
-pub(crate) fn linear(color: [u8; 3], brightness: f32) -> [f32; 4] {
+/// An sRGB colour as the linear colour a renderer lights, so many times as bright.
+pub fn linear(color: [u8; 3], brightness: f32) -> [f32; 4] {
     let channel = |value: u8| {
         let v = f32::from(value) / 255.0;
         let linear = if v <= 0.040_45 {
@@ -1618,12 +1621,15 @@ pub(crate) fn ring<const N: usize>(
     vertices
 }
 
-/// The share of a tree's height that is bare trunk, by kind.
-fn trunk_share(kind: TreeKind) -> f64 {
-    match kind {
-        TreeKind::Broadleaf => 0.35,
-        TreeKind::Conifer => 0.2,
-        TreeKind::Palm => 0.9,
+/// The share of a tree's height that is bare trunk, by how it grows.
+fn trunk_share(habit: Habit) -> f64 {
+    match habit {
+        Habit::Round | Habit::Dome => 0.35,
+        Habit::Umbrella => 0.45,
+        Habit::Upright => 0.22,
+        Habit::Column => 0.05,
+        Habit::Boughs(from, _) => from + 0.03,
+        Habit::Fronds(..) => 0.9,
     }
 }
 
@@ -1636,8 +1642,8 @@ pub fn trunk_of(tree: &Tree) -> Option<(f64, f64)> {
         return None;
     }
     Some((
-        (height * TRUNK_RADIUS_SHARE).max(LEAST_TRUNK_RADIUS_M),
-        height * trunk_share(tree.kind),
+        (height * TRUNK_RADIUS_SHARE * tree.species.stout()).max(LEAST_TRUNK_RADIUS_M),
+        height * trunk_share(tree.species.habit()),
     ))
 }
 
@@ -1696,7 +1702,7 @@ fn add_trunk_only(mesh: &mut BuiltMesh, tree: &Tree, charred: bool) {
 }
 
 /// A tree as it looks from far off.
-fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool) {
+fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool, day_of_year: f64) {
     let height = f64::from(tree.height_m);
     let radius = f64::from(tree.crown_radius_m);
     if !positive(height) || !positive(radius) {
@@ -1706,13 +1712,22 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool) {
     let chance = variation(tree.point);
     let turn = f64::from(chance) * std::f64::consts::TAU;
     let tone = 0.8 + 0.4 * chance;
-    let trunk_top = trunk_share(tree.kind);
-    let (crown_low, crown_wide, crown_high, leaf) = match tree.kind {
-        TreeKind::Broadleaf => (0.3, 0.62, 1.0, [58, 92, 44]),
-        TreeKind::Conifer => (0.18, 0.18, 1.0, [38, 72, 46]),
-        TreeKind::Palm => (0.84, 0.9, 1.0, [70, 104, 52]),
+    let (habit, dress) = (tree.species.habit(), tree.species.dress(day_of_year));
+    let trunk_top = trunk_share(habit);
+    let (crown_low, crown_wide, crown_high) = match habit {
+        Habit::Round | Habit::Dome => (0.3, 0.62, 1.0),
+        Habit::Umbrella => (0.45, 0.78, 0.96),
+        Habit::Upright => (0.16, 0.42, 1.0),
+        Habit::Column => (0.02, 0.4, 1.0),
+        Habit::Boughs(from, _) => (from, from, 1.0),
+        Habit::Fronds(..) => (0.84, 0.9, 1.0),
     };
-    let bark = linear(if burning { CHARRED_COLOR } else { [92, 72, 54] }, tone);
+    let green = tree.species.leaves().first().copied().unwrap_or_default();
+    let leaf = dress.crown(green, tree.species.bark());
+    // Bare twigs hide less of what is behind them.
+    let radius = radius * (0.55 + 0.45 * dress.fullness());
+    let bark = tree.species.bark();
+    let bark = linear(if burning { CHARRED_COLOR } else { bark }, tone);
     let leaf = if burning {
         // Brighter than anything lit by the sun, so it glows at night too.
         let flame = linear(FLAME_COLOR, tone);
@@ -1728,7 +1743,7 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool) {
     let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
 
     // The trunk: a thin three-sided column that tapers a little.
-    let trunk_radius = (height * TRUNK_RADIUS_SHARE).max(LEAST_TRUNK_RADIUS_M);
+    let trunk_radius = trunk_of(tree).map_or(LEAST_TRUNK_RADIUS_M, |(radius, _)| radius);
     let foot: [Option<u32>; TRUNK_SIDES] = ring(mesh, &site, (0.0, trunk_radius, turn, 0.0), bark);
     let neck: [Option<u32>; TRUNK_SIDES] = ring(
         mesh,
@@ -1755,16 +1770,21 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool) {
     }
 }
 
-/// The mesh of every tree in a tile.
+/// The mesh of every tree in a tile, as they are in summer.
 pub fn trees_mesh(tile: &BuiltTile) -> BuiltMesh {
-    trees_mesh_as(tile, &|_| TreeLook::Standing)
+    trees_mesh_as(tile, &|_| TreeLook::Standing, MIDSUMMER_DAY)
 }
 
 /// The mesh of the trees in a tile, each drawn the way `look` says when
 /// asked with the tree's place in the tile's list. For trees seen from near
-/// there is [`trees_look_as`].
-pub fn trees_mesh_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
-    trees_grown_as(tile, look, add_tree)
+/// there is [`trees_look_as`]. They are in the leaf and flower of a day, counted from the turn
+/// of the year.
+pub fn trees_mesh_as(
+    tile: &BuiltTile,
+    look: &dyn Fn(u32) -> TreeLook,
+    day_of_year: f64,
+) -> BuiltMesh {
+    trees_grown_as(tile, look, day_of_year, add_tree)
 }
 
 /// The mesh of the trees in a tile as they look to someone among them: as
@@ -1772,8 +1792,12 @@ pub fn trees_mesh_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltM
 /// some ten times as many vertices.
 ///
 /// Its texture coordinates are those of [`leaf_picture`](crate::leaf_picture).
-pub fn trees_look_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
-    let mut mesh = trees_grown_as(tile, look, add_near_tree);
+pub fn trees_look_as(
+    tile: &BuiltTile,
+    look: &dyn Fn(u32) -> TreeLook,
+    day_of_year: f64,
+) -> BuiltMesh {
+    let mut mesh = trees_grown_as(tile, look, day_of_year, add_near_tree);
     mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
     mesh
 }
@@ -1781,15 +1805,16 @@ pub fn trees_look_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltM
 fn trees_grown_as(
     tile: &BuiltTile,
     look: &dyn Fn(u32) -> TreeLook,
-    grow: fn(&mut BuiltMesh, &Tree, bool),
+    day_of_year: f64,
+    grow: fn(&mut BuiltMesh, &Tree, bool, f64),
 ) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, tree) in tile.trees.iter().enumerate() {
         let first = mesh.positions.len();
         let look = look(index as u32);
         match look {
-            TreeLook::Standing => grow(&mut mesh, tree, false),
-            TreeLook::Burning => grow(&mut mesh, tree, true),
+            TreeLook::Standing => grow(&mut mesh, tree, false, day_of_year),
+            TreeLook::Burning => grow(&mut mesh, tree, true, day_of_year),
             TreeLook::Charred => add_trunk_only(&mut mesh, tree, true),
             TreeLook::Stump => add_trunk_only(&mut mesh, tree, false),
         }
@@ -1884,16 +1909,16 @@ mod tests {
         let tile = sample();
         for mesh in [
             trees_mesh(&tile),
-            trees_look_as(&tile, &|_| TreeLook::Standing),
+            trees_look_as(&tile, &|_| TreeLook::Standing, MIDSUMMER_DAY),
         ] {
             let sways = |color: &&[f32; 4]| color[3] > 0.05;
             assert!(mesh.colors.iter().all(|color| color[3] <= 1.0));
             assert!(mesh.colors.iter().filter(sways).count() > 0);
             assert!(mesh.colors.iter().any(|color| color[3] < 1e-3), "a foot");
         }
-        let stumps = trees_mesh_as(&tile, &|_| TreeLook::Stump);
+        let stumps = trees_mesh_as(&tile, &|_| TreeLook::Stump, MIDSUMMER_DAY);
         assert!(stumps.colors.iter().all(|color| color[3] == 0.0));
-        let hedges = crate::hedges_mesh(&tile);
+        let hedges = crate::hedges_mesh(&tile, MIDSUMMER_DAY);
         assert!(hedges.colors.iter().all(|color| color[3] == 0.0));
     }
 
@@ -2138,7 +2163,7 @@ mod tests {
     #[test]
     fn a_felled_tree_leaves_a_stump_the_width_of_its_trunk() {
         let tile = sample();
-        let mesh = trees_mesh_as(&tile, &|_| TreeLook::Stump);
+        let mesh = trees_mesh_as(&tile, &|_| TreeLook::Stump, MIDSUMMER_DAY);
         check_sound(&mesh);
         assert_eq!(mesh.triangle_count(), TRUNK_SIDES * 3);
         let (low, high) = heights(&mesh);
@@ -2153,7 +2178,7 @@ mod tests {
         );
         // Asking about every tree gives the plain mesh.
         assert_eq!(
-            trees_mesh_as(&tile, &|_| TreeLook::Standing),
+            trees_mesh_as(&tile, &|_| TreeLook::Standing, MIDSUMMER_DAY),
             trees_mesh(&tile)
         );
     }
@@ -2162,12 +2187,12 @@ mod tests {
     fn a_burning_tree_keeps_its_shape_and_a_burnt_one_is_a_bare_black_trunk() {
         let tile = sample();
         let whole = trees_mesh(&tile);
-        let alight = trees_mesh_as(&tile, &|_| TreeLook::Burning);
+        let alight = trees_mesh_as(&tile, &|_| TreeLook::Burning, MIDSUMMER_DAY);
         check_sound(&alight);
         assert_eq!(alight.positions, whole.positions);
         assert_ne!(alight.colors, whole.colors);
         assert!(alight.colors.iter().any(|color| color[0] > 1.0));
-        let burnt = trees_mesh_as(&tile, &|_| TreeLook::Charred);
+        let burnt = trees_mesh_as(&tile, &|_| TreeLook::Charred, MIDSUMMER_DAY);
         check_sound(&burnt);
         assert_eq!(burnt.triangle_count(), TRUNK_SIDES);
         let (low, high) = heights(&burnt);

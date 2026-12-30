@@ -124,10 +124,13 @@ impl Town {
         world: &mut World,
     ) {
         let rules = self.daily;
+        let has_orders = self.rounds.enabled >= 0.5;
+        if rules.homes >= 0.5 || has_orders {
+            self.know_doors(ground);
+        }
         if rules.homes < 0.5 {
             return;
         }
-        self.know_doors(ground);
         let nearest_m = |at: DVec3| {
             let away = players.iter().map(|eye| eye.distance(at));
             away.fold(f64::MAX, f64::min)

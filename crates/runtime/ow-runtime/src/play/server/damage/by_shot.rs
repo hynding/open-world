@@ -157,7 +157,7 @@ impl PlayServer {
             .make(NoiseKind::Broke(Material::Glass), lamp, energy_j);
         let seed = u64::from(key.1.index) ^ u64::from(key.0.x) << 32;
         self.shatter(lamp, (SHARDS, 0.2), seed, context);
-        let _ = self.offend(by, self.town.law.push_heat, context);
+        let _ = self.offend_if_seen(by, ow_agents::Offence::Damage, context);
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -350,7 +350,7 @@ impl PlayServer {
             return false;
         }
         self.let_through_broken_windows();
-        let _ = self.offend(by, self.town.law.push_heat, context);
+        let _ = self.offend_if_seen(by, ow_agents::Offence::Damage, context);
         context.ports.telemetry.log(
             Severity::Info,
             "play",

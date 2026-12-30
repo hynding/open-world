@@ -389,6 +389,20 @@ core crate, and any exception to the engineering standards.
 | [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |
 | [0680](0680-the-client-hears-what-it-sees.md) | Sounds of the newest features follow from what is shown, and the server says only four new kinds of noise |
 | [0681](0681-voices-without-words.md) | People who talk have voices without words, each their own |
+| [0690](0690-how-a-person-looks-is-one-number.md) | How a person looks is one number that follows from who they are |
+| [0691](0691-bodies-faces-and-clothes-of-parts.md) | Bodies, faces, hair and clothes are put together from parts |
+| [0692](0692-people-stand-look-and-walk-in-their-own-way.md) | People stand, look about, greet and walk in their own way |
+| [0693](0693-players-choose-how-they-look.md) | Players choose how they look, and keep it with their settings |
+| [0700](0700-orders-go-to-peoples-doors.md) | Orders go to people's doors |
+| [0701](0701-players-serve-customers.md) | A player serves at a counter by choosing what was asked for |
+| [0702](0702-offers-and-regulars.md) | A shop has an offer of the day and a price for regulars |
+| [0703](0703-a-shop-can-be-owned.md) | A shop can be bought, and earns while it is open |
+| [0710](0710-the-police-go-by-what-is-seen.md) | The police go by what somebody has seen, and look where they saw a player last |
+| [0711](0711-worse-harm-brings-more-police.md) | Worse harm brings more police and a helicopter, and a penalty is for what was done |
+| [0712](0712-the-badly-hurt-are-fetched.md) | The badly hurt, players too, are fetched by an ambulance and brought to a hospital |
+| [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |
+| [0720](0720-town-trees-have-a-species-and-seasons.md) | A tree of the town has a species from its tile, and a table says how it looks through the year |
+| [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |
 | [0730](0730-bus-lines.md) | Buses run on lines that the game that uses them names |
 | [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
 | [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |

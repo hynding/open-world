@@ -102,6 +102,7 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
     Whereabouts {
         plays,
         door: context.door(),
+        look: context.own_look,
         in_browser: context.ports.platform.capabilities().browser,
         doable: doable(activity, &name),
         names,

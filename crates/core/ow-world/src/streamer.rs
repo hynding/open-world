@@ -82,6 +82,7 @@ pub struct TileStreamer {
     pressure: f64,
     /// True while the pressure is still rising to fit the budget.
     squeezing: bool,
+    in_use_bytes: u64,
 }
 
 /// The camera of one frame, with what every tile is measured against worked
@@ -115,6 +116,7 @@ impl TileStreamer {
             frame: 0,
             pressure: 1.0,
             squeezing: false,
+            in_use_bytes: 0,
         }
     }
 
@@ -328,6 +330,12 @@ impl TileStreamer {
         self.pressure
     }
 
+    /// How many bytes the tiles take that were needed at the last update, without those that
+    /// are only kept for later.
+    pub fn in_use_bytes(&self) -> u64 {
+        self.in_use_bytes
+    }
+
     /// True while detail is still being reduced to fit the memory budget, so
     /// the picture is about to change.
     pub fn is_squeezing(&self) -> bool {
@@ -347,6 +355,7 @@ impl TileStreamer {
                 _ => None,
             })
             .sum();
+        self.in_use_bytes = in_use;
         let budget = self.settings.tile_memory_bytes;
         self.squeezing = in_use > budget && self.pressure < PRESSURE_LIMIT;
         if in_use > budget {

@@ -3274,7 +3274,6 @@ impl PlayServer {
         }
         self.traffic.touching = touching;
         self.throw_parts(shed, context);
-        let heat = self.town.law.collision_heat;
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
         for collision in collisions {
             let state = if collision.wreck {
@@ -3307,14 +3306,18 @@ impl PlayServer {
             let Some(peer) = collision.driver else {
                 continue;
             };
-            let (heat, fine_cents, did) = if collision.threw.is_some() {
+            let (offence, fine_cents, did) = if collision.threw.is_some() {
                 let fine = self.town.conflict.fine_dollars.max(0.0) * 100.0;
                 let did = format!("You ran into {name} and its rider fell off.");
-                (self.town.law.knock_heat, fine.round() as i64, did)
+                (ow_agents::Offence::KnockDown, fine.round() as i64, did)
             } else {
-                (heat, 0, format!("You ran into {name}."))
+                (
+                    ow_agents::Offence::Collision,
+                    0,
+                    format!("You ran into {name}."),
+                )
             };
-            let law = self.offend(peer, heat, context);
+            let law = self.offend(peer, offence, context);
             self.town.fined(fine_cents);
             if let Some(player) = self.players.get_mut(&peer) {
                 // A fine is owed whether or not it can be paid.

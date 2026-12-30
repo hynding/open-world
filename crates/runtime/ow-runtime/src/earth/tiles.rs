@@ -213,6 +213,8 @@ pub struct LayerStats {
     pub finest_level_shown: u8,
     /// Bytes of meshes, pictures and tile data held.
     pub bytes: u64,
+    /// The part of them that this frame needs; the rest is kept for later.
+    pub in_use_bytes: u64,
     /// How much coarser than the tier asks the layer is drawn so that it
     /// fits its memory, in percent: 100 when it fits as it is.
     pub coarsened_percent: u32,
@@ -691,6 +693,7 @@ impl<C: TileContent> TileLayer<C> {
         };
         let update = streamer.update(view, error_scale);
         let ready_bytes = streamer.stats().ready_bytes;
+        let in_use_bytes = streamer.in_use_bytes();
         let coarsened_percent = (streamer.memory_pressure() * 100.0).round() as u32;
 
         for id in &update.cancellations {
@@ -740,6 +743,7 @@ impl<C: TileContent> TileLayer<C> {
                 .max()
                 .unwrap_or(0),
             bytes: ready_bytes,
+            in_use_bytes,
             coarsened_percent,
         };
     }

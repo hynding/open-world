@@ -1537,6 +1537,7 @@ pub(crate) fn figure_mesh_of(
 #[cfg(test)]
 mod figure_tests {
     use super::*;
+    use ow_session::{Feature, Guise, Hair};
 
     #[test]
     fn figures_fill_their_size_and_stand_on_their_floor() {
@@ -1667,7 +1668,15 @@ mod figure_tests {
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
             (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),
         ] {
-            let mesh = figure_mesh(kind, size, [0.2, 0.4, 0.8, 1.0], drop);
+            let color = [0.2, 0.4, 0.8, 1.0];
+            let mesh = if kind == StandIn::Head {
+                // Long hair hangs over the edge of what a head lies on.
+                let short = Guise::invented(0).with(Feature::Hair, Hair::Short as u8);
+                let looks = (Looks::with_guise(0, Some(short)), Fineness::Whole);
+                figure_mesh_of(kind, size, color, drop, looks, Dents::NONE)
+            } else {
+                figure_mesh(kind, size, color, drop)
+            };
             assert_eq!(mesh.positions.len(), mesh.normals.len());
             assert_eq!(mesh.positions.len(), mesh.colors.len());
             assert!(
@@ -1693,7 +1702,7 @@ mod figure_tests {
                 let normal = Vec3::from_array(mesh.normals[triangle[0] as usize]);
                 assert!(
                     face.dot(normal) > 0.0,
-                    "{kind:?} has a triangle wound backwards"
+                    "{kind:?} has a triangle wound backwards at {a:?}: {face:?} for {normal:?}"
                 );
             }
         }

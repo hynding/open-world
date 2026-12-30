@@ -1,15 +1,15 @@
 //! The state of every replicated entity at one tick, and its wire format.
 
-use crate::{Appearance, NetId};
+use crate::{Appearance, Guise, NetId};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The version written at the start of every encoded snapshot.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 1;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 
 const MAGIC: [u8; 4] = *b"OWSN";
-/// The fewest bytes one entity can take: id, transform and an appearance tag.
-const MIN_ENTITY_BYTES: usize = 1 + 24 + 16 + 12 + 1;
+/// The fewest bytes one entity can take: id, transform, an appearance tag and no guise.
+const MIN_ENTITY_BYTES: usize = 1 + 24 + 16 + 12 + 1 + 1;
 
 /// One entity as a client needs to know it.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +20,8 @@ pub struct ReplicatedEntity {
     pub transform: Transform,
     /// What to draw for it.
     pub appearance: Appearance,
+    /// How they look, of a person whose looks do not just follow from who they are.
+    pub guise: Option<Guise>,
 }
 
 /// Every replicated entity at one simulation tick.
@@ -51,6 +53,7 @@ impl Snapshot {
                 w.f32(v);
             }
             entity.appearance.write(&mut w);
+            Guise::write(entity.guise, &mut w);
         }
         w.into_bytes()
     }
@@ -78,6 +81,7 @@ impl Snapshot {
             let rotation = Quat::from_xyzw(r.f32()?, r.f32()?, r.f32()?, r.f32()?);
             let scale = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
             let appearance = Appearance::read(&mut r)?;
+            let guise = Guise::read(&mut r)?;
             entities.push(ReplicatedEntity {
                 id,
                 transform: Transform {
@@ -86,6 +90,7 @@ impl Snapshot {
                     scale,
                 },
                 appearance,
+                guise,
             });
         }
         Ok(Self { tick, entities })
@@ -122,6 +127,7 @@ mod tests {
                         asset: format!("props/item-{i}.glb"),
                     },
                 },
+                guise: None,
             })
             .collect();
         Snapshot {
@@ -161,7 +167,7 @@ mod tests {
             Err(WireError::UnsupportedVersion(9))
         );
         assert!(matches!(
-            Snapshot::decode(b"OWSN\x01\x00\xFF\xFF\xFF\x7F"),
+            Snapshot::decode(b"OWSN\x02\x00\xFF\xFF\xFF\x7F"),
             Err(WireError::BlockTooLarge(_))
         ));
     }

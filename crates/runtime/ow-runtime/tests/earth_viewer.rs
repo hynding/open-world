@@ -4,7 +4,7 @@
 
 use ow_built::{
     Building, BuiltTile, GeoPoint, Label, LabelKind, Road, RoadKind, RoadPoint, Roof, Tree,
-    TreeKind,
+    TreeSpecies,
 };
 use ow_geo::{Geodetic, TileId, great_circle_distance_m};
 use ow_null::NullGeodata;
@@ -335,7 +335,7 @@ fn city_block(id: TileId) -> BuiltTile {
             base_m: ground,
             height_m: 12.0,
             crown_radius_m: 2.0,
-            kind: TreeKind::Palm,
+            species: TreeSpecies::Palm,
         }],
         labels: vec![Label {
             point: point(0.0002, 0.00015),

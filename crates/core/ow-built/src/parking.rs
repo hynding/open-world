@@ -261,7 +261,7 @@ fn kerb_places(
 mod tests {
     use super::*;
     use crate::lights::tests::street;
-    use crate::{Road, RoadPoint, Tree, TreeKind};
+    use crate::{Road, RoadPoint, Tree, TreeSpecies};
 
     /// How far north of the middle of the test street a place is, in metres.
     fn north_m(place: &ParkingPlace) -> f64 {
@@ -315,7 +315,7 @@ mod tests {
             base_m: 12.0,
             height_m: 8.0,
             crown_radius_m: 2.0,
-            kind: TreeKind::Palm,
+            species: TreeSpecies::Palm,
         });
         let at = |north_m: f64| RoadPoint {
             point: GeoPoint::new(-118.4986 + 200.0 / 92_300.0, 34.0086 + north_m / 110_900.0),

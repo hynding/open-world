@@ -1,10 +1,11 @@
-//! What grows along the fronts of houses: clipped hedges and round shrubs, for whoever is
-//! near enough to see them.
+//! What grows along the fronts of houses: clipped hedges, round shrubs and beds of flowers or
+//! succulents, for whoever is near enough to see them.
 //!
 //! The map knows only the few hedges somebody has drawn, so these are ours. They are not
 //! solid, and everybody who holds the same tile sees the same ones.
 
-use crate::entrance::{Streets, corners_of, front_of};
+use crate::entrance::{Streets, Wall, corners_of, front_of};
+use crate::garden::{CLIMBER_FOOT_M, DRY, FLOWERS, Small};
 use crate::leaves::{SOLID_UV, leaf_uv};
 use crate::mesh::{BuiltMesh, Site, linear, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
@@ -13,37 +14,51 @@ use ow_math::{DVec3, SeededRng};
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-/// The shares of buildings that have a hedge and that have shrubs; the rest have neither.
-const WITH_HEDGE: f64 = 0.3;
-const WITH_SHRUBS: f64 = 0.45;
 /// How much room is left beside a door and at the end of a wall, in metres.
-const CLEAR_M: f64 = 0.6;
+const FROM_DOOR_M: f64 = 0.6;
+const FROM_END_M: f64 = 0.3;
+/// The walls of a front beside the one with the door: the shortest that counts and how far back
+/// or forward one may be, in metres, how nearly it looks the same way, as the cosine of what is
+/// between, and the most walls planted before one house.
+const SHORTEST_M: f64 = 2.0;
+const SET_BACK_M: f64 = 7.0;
+const SAME_WAY: f64 = 0.95;
+const MOST_WALLS: usize = 4;
 /// The shortest hedge, how long one bush of it is and how thick it is, in metres.
 const LEAST_M: f64 = 1.2;
 const BUSH_M: f64 = 1.1;
 const THICK_M: f64 = 0.55;
-/// How far from the wall anything stands, how far the street has to be from the wall, and the
-/// most the ground may rise or fall to there, in metres.
+/// How far from the wall anything stands and how far the street has to be from the wall, in
+/// metres.
 const FROM_WALL_M: f64 = 0.25;
 const STREET_BEYOND_M: f64 = 8.0;
-const LEVEL_WITHIN_M: f64 = 1.6;
+/// The most the ground may rise or fall along the wall, in metres to a metre.
+const STEEPEST: f64 = 0.2;
+/// How far over its base a building has the ground where its tile says nothing of it, in metres:
+/// what is under the ground there is its foundation.
+const LEVEL_GROUND_M: f64 = 0.65;
 /// The least and the most a hedge and a shrub are high, in metres, and how deep each goes
 /// into the ground for where that falls away.
 const HEDGE_HIGH_M: (f64, f64) = (0.6, 1.2);
 const SHRUB_HIGH_M: (f64, f64) = (0.45, 1.1);
-const SUNK_M: f64 = 0.8;
+pub(crate) const SUNK_M: f64 = 0.8;
 /// The most plants before one building.
 const MOST: usize = 14;
+const MOST_SMALL: usize = 16;
+/// By how much a bed is made longer until it meets something, and the longest one is without a
+/// gap, in metres.
+const BED_STEP_M: f64 = 0.4;
+const LONGEST_BED_M: f64 = 7.0;
 /// How many sides a shrub has, and how much a corner is moved in or out at most, as a share.
 const SIDES: usize = 6;
 const LUMPY: f64 = 0.2;
 /// How much brighter leaves are than their colour, for their picture takes as much away, and
 /// how dark they are at the foot.
-const LEAF_LIFT: f64 = 1.7;
+pub(crate) const LEAF_LIFT: f64 = 1.7;
 const FOOT_TONE: f64 = 0.6;
 /// Colours of leaves, and of shrubs in flower, as sRGB.
 const LEAVES: [[u8; 3]; 4] = [[58, 92, 44], [76, 104, 50], [48, 80, 46], [92, 106, 66]];
-const FLOWERS: [[u8; 3]; 4] = [
+const IN_FLOWER: [[u8; 3]; 4] = [
     [176, 54, 108],
     [206, 120, 60],
     [150, 112, 176],
@@ -53,8 +68,9 @@ const FLOWERS_ONE_IN: usize = 5;
 
 /// The hedges and shrubs along the fronts of a tile's buildings that nobody trades in. Its
 /// texture coordinates are those of [`leaf_picture`](crate::leaf_picture). A tile that is only
-/// seen from far off has none.
-pub fn hedges_mesh(tile: &BuiltTile) -> BuiltMesh {
+/// seen from far off has none. What flowers does so as it is on a day,
+/// counted from the turn of the year.
+pub fn hedges_mesh(tile: &BuiltTile, day_of_year: f64) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     if tile.id.level < PAINT_FROM_LEVEL {
         return mesh;
@@ -65,7 +81,7 @@ pub fn hedges_mesh(tile: &BuiltTile) -> BuiltMesh {
     let trades: BTreeSet<u32> = tile.places.iter().map(|place| place.building).collect();
     for (index, building) in (0_u32..).zip(&tile.buildings) {
         if building.roof != Roof::Deck && !trades.contains(&index) {
-            plant(&mut mesh, &streets, building);
+            plant(&mut mesh, &streets, building, day_of_year);
         }
     }
     mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
@@ -77,93 +93,274 @@ pub fn hedges_mesh(tile: &BuiltTile) -> BuiltMesh {
 }
 
 /// Something that grows before a wall.
-struct Bed<'a> {
-    mesh: &'a mut BuiltMesh,
+pub(crate) struct Bed<'a> {
+    pub(crate) mesh: &'a mut BuiltMesh,
     site: Site,
     from: Plan,
     along: Plan,
     out: Plan,
+    /// How high the ground is where the wall begins, in metres above the base of the building,
+    /// and how much higher it is with each metre along the wall.
+    ground_m: f64,
+    climb: f64,
 }
 
-fn plant(mesh: &mut BuiltMesh, streets: &Streets, building: &Building) {
+/// How high the ground is at a corner of a building, in metres above its base. What a tile says
+/// nothing of is level.
+fn ground_at(building: &Building, site: &Site, corner: Plan) -> f64 {
+    let base_m = f64::from(building.base_m);
+    let off_m = |point| {
+        let (east, north, _) = site.local(point, base_m);
+        (east - corner.0).hypot(north - corner.1)
+    };
+    building
+        .footprint
+        .iter()
+        .zip(&building.ground_m)
+        .map(|(point, ground_m)| (off_m(*point), f64::from(*ground_m)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(LEVEL_GROUND_M, |(_, ground_m)| ground_m)
+}
+
+fn plant(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, day_of_year: f64) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
     let mut rng = SeededRng::new((f64::from(variation(first)) * 7e9) as u64);
     let draw = rng.next_f64();
-    if draw >= WITH_HEDGE + WITH_SHRUBS {
+    let garden = building.style.garden();
+    let climbs = rng.next_f64() < garden.climber;
+    let (with_shrubs, with_flowers) = (
+        garden.hedge + garden.shrubs,
+        garden.hedge + garden.shrubs + garden.flowers,
+    );
+    if draw >= with_flowers + garden.dry && !climbs {
         return;
     }
-    let base_m = f64::from(building.base_m);
-    let site = Site::at(first, base_m);
-    let Some((wall, taken)) = front_of(streets, building, &corners_of(building, &site)) else {
-        return;
-    };
-    let (street_m, height_m) = wall.road_m;
-    if street_m < STREET_BEYOND_M || (height_m - base_m).abs() > LEVEL_WITHIN_M {
-        return;
-    }
-    let mut bed = Bed {
-        mesh,
-        site,
-        from: wall.from,
-        along: wall.along,
-        out: wall.out,
-    };
-    let is_free = |from: f64, to: f64| {
-        from >= CLEAR_M
-            && to <= wall.length_m - CLEAR_M
-            && taken
-                .iter()
-                .all(|(start, end)| to < start - CLEAR_M || from > end + CLEAR_M)
-    };
-    let color = LEAVES[rng.index(LEAVES.len())];
-    if draw < WITH_HEDGE {
+    let grows = if draw < garden.hedge {
         let high_m = rng.range(HEDGE_HIGH_M.0, HEDGE_HIGH_M.1);
-        let mut from = CLEAR_M;
+        Some(Grows::Hedge(high_m, LEAVES[rng.index(LEAVES.len())]))
+    } else if draw < with_shrubs {
+        Some(Grows::Shrubs(LEAVES[rng.index(LEAVES.len())]))
+    } else if draw < with_flowers + garden.dry {
+        let is_dry = draw >= with_flowers;
+        let kinds = if is_dry { DRY } else { FLOWERS };
+        let kinds = [rng.index(kinds.len()), rng.index(kinds.len())].map(|kind| &kinds[kind]);
+        Some(Grows::Small { is_dry, kinds })
+    } else {
+        None
+    };
+    let site = Site::at(first, f64::from(building.base_m));
+    let corners = corners_of(building, &site);
+    let Some((front, taken)) = front_of(streets, building, &corners) else {
+        return;
+    };
+    if front.road_m.0 < STREET_BEYOND_M {
+        return;
+    }
+    let mut waits = climbs;
+    for (from, length_m, taken) in fronts(&front, taken, &corners) {
+        let end = (
+            from.0 + front.along.0 * length_m,
+            from.1 + front.along.1 * length_m,
+        );
+        let ground_m = [from, end].map(|corner| ground_at(building, &site, corner));
+        let climb = (ground_m[1] - ground_m[0]) / length_m;
+        if climb.abs() > STEEPEST {
+            continue;
+        }
+        let mut bed = Bed {
+            mesh,
+            site: Site::at(first, f64::from(building.base_m)),
+            from,
+            along: front.along,
+            out: front.out,
+            ground_m: ground_m[0],
+            climb,
+        };
+        if waits {
+            let high_m = f64::from(building.height_m) - ground_m[0].max(ground_m[1]);
+            let mut own = rng.fork(1);
+            waits = !bed.climbs((length_m, high_m), &taken, day_of_year, &mut own);
+        }
+        match &grows {
+            Some(Grows::Hedge(high_m, color)) => bed.hedges(length_m, &taken, *high_m, *color),
+            Some(Grows::Shrubs(color)) => bed.shrubs(length_m, &taken, *color, &mut rng),
+            Some(Grows::Small { is_dry, kinds }) => {
+                bed.beds(length_m, &taken, (*is_dry, kinds), day_of_year, &mut rng);
+            }
+            None => {}
+        }
+    }
+}
+
+/// What grows along the front of one house.
+enum Grows {
+    /// A hedge so high, in metres, of a colour.
+    Hedge(f64, [u8; 3]),
+    Shrubs([u8; 3]),
+    /// Two kinds of small plants by turns, in bark or in stones.
+    Small {
+        is_dry: bool,
+        kinds: [&'static Small; 2],
+    },
+}
+
+/// Where along a wall doors are, from and to, in metres from its beginning.
+type Doors = Vec<(f64, f64)>;
+
+/// The walls along the front of a house: where each begins, how long it is and where its doors
+/// are. First the one with the front door, then those beside it that look the same way, since
+/// few houses have a front in one piece.
+fn fronts(front: &Wall, doors: Doors, corners: &[Plan]) -> Vec<(Plan, f64, Doors)> {
+    let mut walls = vec![(front.from, front.length_m, doors)];
+    for (from, to) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+        let way = (to.0 - from.0, to.1 - from.1);
+        let length_m = way.0.hypot(way.1);
+        let off = (from.0 - front.from.0, from.1 - front.from.1);
+        let behind_m = -(off.0 * front.out.0 + off.1 * front.out.1);
+        let is_along = way.0 * front.along.0 + way.1 * front.along.1 > SAME_WAY * length_m;
+        if from != &front.from
+            && length_m > SHORTEST_M
+            && is_along
+            && (-SET_BACK_M..SET_BACK_M).contains(&behind_m)
+        {
+            walls.push((*from, length_m, Vec::new()));
+        }
+    }
+    walls.truncate(MOST_WALLS);
+    walls
+}
+
+/// Whether a stretch of a wall so long is clear of its ends and its doors, all in metres.
+fn is_free(length_m: f64, doors: &Doors, from: f64, to: f64) -> bool {
+    let is_off = |(start, end): &(f64, f64)| to < start - FROM_DOOR_M || from > end + FROM_DOOR_M;
+    from >= FROM_END_M && to <= length_m - FROM_END_M && doors.iter().all(is_off)
+}
+
+impl Bed<'_> {
+    /// Bougainvillea from one end of the wall or the other, where no door is. False if there is
+    /// no room at either.
+    fn climbs(
+        &mut self,
+        (length_m, high_m): (f64, f64),
+        doors: &Doors,
+        day_of_year: f64,
+        rng: &mut SeededRng,
+    ) -> bool {
+        if length_m < CLIMBER_FOOT_M * 2.0 {
+            return false;
+        }
+        let ends = [
+            (CLIMBER_FOOT_M * 0.6, 1.0),
+            (length_m - CLIMBER_FOOT_M * 0.6, -1.0),
+        ];
+        let free = |at: &(f64, f64)| {
+            let half_m = CLIMBER_FOOT_M * 0.5;
+            let is_off = |(start, end): &(f64, f64)| at.0 + half_m < *start || at.0 - half_m > *end;
+            doors.iter().all(is_off)
+        };
+        let first = rng.index(2);
+        let mut either = [ends[first], ends[1 - first]].into_iter();
+        let Some(from) = either.find(free) else {
+            return false;
+        };
+        self.climber(from, (length_m, high_m), day_of_year, rng);
+        true
+    }
+
+    fn beds(
+        &mut self,
+        length_m: f64,
+        doors: &Doors,
+        (is_dry, kinds): (bool, &[&Small; 2]),
+        day_of_year: f64,
+        rng: &mut SeededRng,
+    ) {
+        let mut from = FROM_END_M;
         let mut planted = 0;
-        while from < wall.length_m && planted < MOST {
+        while from + LEAST_M < length_m && planted < MOST_SMALL {
+            let mut to = from;
+            while is_free(length_m, doors, from, to + BED_STEP_M) && to - from < LONGEST_BED_M {
+                to += BED_STEP_M;
+            }
+            if to - from >= LEAST_M {
+                self.earth((from, to), is_dry);
+                let mut at = from;
+                while planted < MOST_SMALL {
+                    let kind = kinds[planted % kinds.len()];
+                    let high_m = rng.range(kind.high_m.0, kind.high_m.1);
+                    let wide_m = high_m * kind.wide * rng.range(0.9, 1.1);
+                    if at + wide_m > to {
+                        break;
+                    }
+                    let out_m = 0.55 + rng.range(-0.1, 0.12);
+                    let place = (at + wide_m * 0.5, out_m);
+                    self.small(place, kind, (wide_m, high_m), day_of_year, rng);
+                    at += wide_m + rng.range(0.0, 0.15);
+                    planted += 1;
+                }
+            }
+            from = to + BED_STEP_M;
+        }
+    }
+
+    fn hedges(&mut self, length_m: f64, doors: &Doors, high_m: f64, color: [u8; 3]) {
+        let mut from = FROM_END_M;
+        let mut planted = 0;
+        while from < length_m && planted < MOST {
             // As far as it goes to the next door.
             let mut to = from;
-            while is_free(from, to + BUSH_M) && planted < MOST {
+            while is_free(length_m, doors, from, to + BUSH_M) && planted < MOST {
                 to += BUSH_M;
                 planted += 1;
             }
             if to - from >= LEAST_M {
-                bed.hedge((from, to), high_m, color);
+                self.hedge((from, to), high_m, color);
             }
             from = to + BUSH_M * 0.5;
         }
-        return;
     }
-    let mut at = CLEAR_M;
-    for _ in 0..MOST {
-        let high_m = rng.range(SHRUB_HIGH_M.0, SHRUB_HIGH_M.1);
-        let wide_m = high_m * rng.range(0.9, 1.3);
-        at += wide_m * 0.5 + rng.range(0.0, 0.9);
-        if is_free(at - wide_m * 0.5, at + wide_m * 0.5) {
-            let color = if rng.index(FLOWERS_ONE_IN) == 0 {
-                FLOWERS[rng.index(FLOWERS.len())]
-            } else {
-                color
-            };
-            bed.shrub(at, (wide_m, high_m), color, &mut rng);
-        }
-        at += wide_m * 0.5;
-    }
-}
 
-impl Bed<'_> {
-    /// A place so far along the wall, out from it and above its foot, in metres.
-    fn at(&self, along_m: f64, out_m: f64, up_m: f64) -> DVec3 {
+    fn shrubs(&mut self, length_m: f64, doors: &Doors, color: [u8; 3], rng: &mut SeededRng) {
+        let mut at = FROM_END_M;
+        for _ in 0..MOST {
+            let high_m = rng.range(SHRUB_HIGH_M.0, SHRUB_HIGH_M.1);
+            let wide_m = high_m * rng.range(0.9, 1.3);
+            at += wide_m * 0.5 + rng.range(0.0, 0.9);
+            if is_free(length_m, doors, at - wide_m * 0.5, at + wide_m * 0.5) {
+                let color = if rng.index(FLOWERS_ONE_IN) == 0 {
+                    IN_FLOWER[rng.index(IN_FLOWER.len())]
+                } else {
+                    color
+                };
+                self.shrub(at, (wide_m, high_m), color, rng);
+            }
+            at += wide_m * 0.5;
+        }
+    }
+
+    /// A place so far along the wall, out from it and above the ground, in metres.
+    pub(crate) fn at(&self, along_m: f64, out_m: f64, up_m: f64) -> DVec3 {
         self.site.world(
             self.from.0 + self.along.0 * along_m + self.out.0 * out_m,
             self.from.1 + self.along.1 * along_m + self.out.1 * out_m,
-            up_m,
+            self.ground_m + self.climb * along_m + up_m,
         )
     }
 
-    fn vertex(&mut self, at: DVec3, normal: DVec3, color: [f32; 4], uv: [f32; 2]) -> Option<u32> {
+    /// A way given along the wall, out from it and up, in the world.
+    pub(crate) fn way(&self, (along, out, up): (f64, f64, f64)) -> DVec3 {
+        self.at(along, out, up) - self.at(0.0, 0.0, 0.0)
+    }
+
+    pub(crate) fn vertex(
+        &mut self,
+        at: DVec3,
+        normal: DVec3,
+        color: [f32; 4],
+        uv: [f32; 2],
+    ) -> Option<u32> {
         let vertex = self.mesh.vertex(at, normal, color)?;
         self.mesh.uvs.resize(vertex as usize, SOLID_UV);
         self.mesh.uvs.push(uv);
@@ -239,8 +436,19 @@ impl Bed<'_> {
         color: [u8; 3],
         rng: &mut SeededRng,
     ) {
+        let out_m = FROM_WALL_M + wide_m * 0.5;
+        self.shrub_at((along_m, out_m), (wide_m, high_m), color, rng);
+    }
+
+    /// The same, with its middle so far along the wall and out from it.
+    pub(crate) fn shrub_at(
+        &mut self,
+        (along_m, out_m): (f64, f64),
+        (wide_m, high_m): (f64, f64),
+        color: [u8; 3],
+        rng: &mut SeededRng,
+    ) {
         let half = wide_m * 0.5;
-        let out_m = FROM_WALL_M + half;
         let turn = rng.range(0.0, TAU);
         let middle = self.at(along_m, out_m, 0.0);
         // Two rings and a top; what is under the ground is left out.
@@ -311,7 +519,7 @@ mod tests {
                         corner.longitude_deg += f64::from(index) * 1e-6;
                     }
                 }
-                hedges_mesh(&tile)
+                hedges_mesh(&tile, 200.0)
             })
             .collect()
     }
@@ -323,7 +531,7 @@ mod tests {
         assert!((3..25).contains(&bare), "{bare} of 40 have none");
         assert_eq!(all, plants());
         for mesh in all.iter().filter(|mesh| !mesh.is_empty()) {
-            assert!(mesh.triangle_count() < 400, "{}", mesh.triangle_count());
+            assert!(mesh.triangle_count() < 600, "{}", mesh.triangle_count());
             assert_eq!(mesh.uvs.len(), mesh.positions.len());
             let at = |i: u32| Vec3::from_array(mesh.positions[i as usize]);
             for face in mesh.indices.as_chunks::<3>().0 {
@@ -336,11 +544,31 @@ mod tests {
     }
 
     #[test]
+    fn a_bed_follows_the_ground_the_tile_knows() {
+        let mut tile = sample();
+        let building = &mut tile.buildings[0];
+        let first = building.footprint[0];
+        let site = Site::at(first, f64::from(building.base_m));
+        let corner = |building: &Building, index: usize| {
+            let (east, north, _) =
+                site.local(building.footprint[index], f64::from(building.base_m));
+            (east, north)
+        };
+        let second = corner(building, 1);
+        building.ground_m.clear();
+        assert_eq!(ground_at(building, &site, second), LEVEL_GROUND_M);
+        building.ground_m = (0..building.footprint.len())
+            .map(|i| 1.0 + i as f32)
+            .collect();
+        assert_eq!(ground_at(building, &site, second), 2.0);
+    }
+
+    #[test]
     fn a_shop_and_a_tile_far_off_have_none() {
-        assert!(hedges_mesh(&sample()).is_empty());
+        assert!(hedges_mesh(&sample(), 200.0).is_empty());
         let mut far = sample();
         far.places.clear();
         far.id.level = PAINT_FROM_LEVEL - 1;
-        assert!(hedges_mesh(&far).is_empty());
+        assert!(hedges_mesh(&far, 200.0).is_empty());
     }
 }

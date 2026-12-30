@@ -168,6 +168,12 @@ impl PlayServer {
         player.said = Some((words, seconds + TOLD_FOR_S));
     }
 
+    /// Where a player at the wheel has to go for their work, if they have any.
+    pub(in crate::play::server) fn way_to_go(&self, player: &Player) -> Option<String> {
+        self.fare_prompt(player)
+            .or_else(|| Self::round_prompt(player))
+    }
+
     /// What a player who drives people is told on the way.
     pub(in crate::play::server) fn fare_prompt(&self, player: &Player) -> Option<String> {
         let fare = player.shift.as_ref()?.fare.as_ref()?;

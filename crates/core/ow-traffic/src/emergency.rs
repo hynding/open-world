@@ -36,6 +36,24 @@ rule_struct! {
         /// How long someone lies before they feel better by themselves when
         /// nobody can come, in seconds.
         better_after_s: 150.0,
+        /// How many people can wait for an ambulance or be looked after at once.
+        most_calls: 3.0,
+        /// A vehicle that knocks somebody down at this speed or faster leaves
+        /// them lying there until an ambulance has come, in metres per
+        /// second.
+        hurt_from_m_s: 11.0,
+        /// How long the crew looks after a player who has no health left
+        /// before they bring them to a hospital, in seconds.
+        treats_player_s: 8.0,
+        /// How long a player lies there before they are brought to a
+        /// hospital whether an ambulance got through or not, in seconds.
+        player_waits_s: 75.0,
+        /// What a hospital charges, in dollars. It never takes more than
+        /// somebody has.
+        hospital_dollars: 400.0,
+        /// The share of their health a player has whom somebody else had on
+        /// their feet again, or who comes round by themselves, 0 to 1.
+        revived_health: 0.35,
     }
 }
 

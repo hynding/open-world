@@ -1,5 +1,6 @@
 //! The settings as lists to choose from, like every other list in the game.
 
+use super::look::{self, Chosen};
 use super::{
     ACTIONS, BUTTONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, PACE_PERCENT, STICK_REST_PERCENT,
     Settings, TEXT_PERCENT, Units, VIEW_DEG, VOLUME_PERCENT, after, button_name, percent,
@@ -8,6 +9,7 @@ use crate::devices::{Learner, Learns, Rig, Rigs};
 use crate::doable::Doable;
 use crate::{DoorStands, SaveSlot, SaveWish, Spelling, StoredGame};
 use ow_port_platform::{GamepadButton, InputEvent, Key};
+use ow_session::Guise;
 
 /// How many keys are on a page of them.
 const KEYS_A_PAGE: usize = 5;
@@ -27,6 +29,8 @@ enum Page {
     Saves,
     /// One of them, by its place in the list.
     Save(usize),
+    /// How the player looks, by the page of what there is to choose.
+    Look(usize),
     /// What the player can do just now, from a number on.
     Here(usize),
     /// The settings.
@@ -86,6 +90,8 @@ pub(crate) struct Whereabouts {
     pub(crate) in_browser: bool,
     /// What going about as they do is called, and what they can do there.
     pub(crate) doable: (&'static str, Vec<Doable>),
+    /// How the player looks who has not chosen it.
+    pub(crate) look: Option<Guise>,
     /// The keys that open things without this list, with what the player calls them.
     pub(crate) names: Vec<(Key, String)>,
     /// The saved games to go back to, with the words for each.
@@ -198,7 +204,7 @@ impl Menu {
                 press("Challenges", Key::U),
                 press("Friends", Key::Y),
                 page("Settings", Page::Main),
-                page("Pictures, saving and leaving", Page::More),
+                page("Your look, pictures, saving and leaving", Page::More),
             ]),
             (Page::Game, false) => {
                 ways.extend([
@@ -218,6 +224,9 @@ impl Menu {
                 }
             }
             (Page::More, _) => {
+                if at.plays {
+                    ways.push(page("Your look", Page::Look(0)));
+                }
                 ways.extend([press("Photo mode", Key::P), press("Save the game", Key::F9)]);
                 if at.door == DoorStands::Inside {
                     ways.push(page("Saved games", Page::Saves));
@@ -274,8 +283,20 @@ impl Menu {
             Page::Save(_) => Some(Page::Saves),
             Page::Saves if self.whereabouts.plays => Some(Page::More),
             Page::Here(_) | Page::More | Page::Main | Page::Saves => Some(self.root),
+            Page::Look(_) => Some(Page::More),
             _ => Some(Page::Main),
         }
+    }
+
+    /// Whether the player is choosing how they look, and wants to see it.
+    pub(crate) fn shows_look(&self) -> bool {
+        matches!(self.page, Page::Look(_))
+    }
+
+    /// How the player looks now.
+    fn look(&self, settings: &Settings) -> Guise {
+        let look = settings.look.or(self.whereabouts.look);
+        look.unwrap_or_else(|| Guise::invented(0).of_usual_height())
     }
 
     /// Whether the next key is one the player is choosing, whatever it does.
@@ -341,6 +362,11 @@ impl Menu {
                 lines.push(self.way_back().to_owned());
                 return lines;
             }
+            Page::Look(page) => (
+                "Your look",
+                "Others see you like this",
+                look::lines(page, &self.look(settings)),
+            ),
             Page::Main => (
                 "Settings",
                 "Choose by number",
@@ -731,13 +757,22 @@ impl Menu {
             (Page::Main, 3) => self.page = Page::Controls,
             (Page::Main, 4) => self.page = Page::Keys(0),
             (Page::Main, 5) => {
-                *settings = Settings::default();
+                // How they look is not something to be put right.
+                *settings = Settings {
+                    look: settings.look,
+                    ..Settings::default()
+                };
                 "Everything is as it was at first".clone_into(&mut self.said);
             }
             (Page::Main, 6) => {
                 settings.narration_percent = after(&NARRATOR_PERCENT, settings.narration_percent);
             }
             (Page::Main, 7) => self.page = Page::Told(0),
+            (Page::Look(page), number) => match look::choose(page, number, &self.look(settings)) {
+                Chosen::Look(look) => settings.look = Some(look),
+                Chosen::Page(page) => self.page = Page::Look(page),
+                Chosen::Nothing => {}
+            },
             (Page::Told(from), 1) if self.told.len() > from + SAID_A_PAGE => {
                 self.page = Page::Told(from + SAID_A_PAGE);
             }
@@ -834,6 +869,7 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_session::Feature;
 
     fn press(menu: &mut Menu, settings: &mut Settings, keys: &[Key]) -> Pressed {
         let mut pressed = Pressed::Open;
@@ -1017,6 +1053,7 @@ mod tests {
             plays,
             door,
             in_browser,
+            look: None,
             doable: crate::doable::doable(ow_session::PlayerActivity::OnFoot, &name),
             names: vec![(Key::M, "M".to_owned())],
             saved: Vec::new(),
@@ -1045,21 +1082,22 @@ mod tests {
         assert_eq!(
             lines[4..],
             [
-                "3 Saved games",
-                "4 Step out of the world",
-                "5 Leave the game",
+                "3 Save the game",
+                "4 Saved games",
+                "5 Step out of the world",
+                "6 Leave the game",
                 "0 Back"
             ]
         );
-        let left = press(&mut menu, &mut settings, &[Key::Digit5]);
+        let left = press(&mut menu, &mut settings, &[Key::Digit6]);
         assert_eq!(left, Pressed::Leave);
         let closed = press(&mut menu, &mut settings, &[Key::Escape, Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
         // Whoever plays in a page closes the page.
         let mut menu = open(DoorStands::Shut, true);
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let nothing = press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit4]);
-        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 5));
+        let nothing = press(&mut menu, &mut settings, &[Key::Digit4, Key::Digit5]);
+        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 6));
         // Opened by themselves the settings close at once.
         let closed = press(&mut Menu::new(), &mut settings, &[Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
@@ -1091,7 +1129,7 @@ mod tests {
             Menu::new().at_game(at)
         };
         let mut menu = open(true);
-        press(&mut menu, &mut settings, &[Key::Digit9, Key::Digit3]);
+        press(&mut menu, &mut settings, &[Key::Digit9, Key::Digit4]);
         let lines = menu.lines(&settings);
         assert_eq!(lines[0], "Saved games");
         assert_eq!(lines[3..], ["2 Saved by you", "3 Kept apart", "0 Back"]);
@@ -1115,6 +1153,33 @@ mod tests {
         assert_eq!(menu.lines(&settings)[2], "1 Saved by you");
         press(&mut menu, &mut settings, &[Key::Digit0]);
         assert_eq!(menu.lines(&settings)[0], "Menu");
+    }
+
+    #[test]
+    fn a_player_chooses_how_they_look_and_keeps_it() {
+        let mut settings = Settings::default();
+        let own = Guise::invented(77).of_usual_height();
+        let mut menu = Menu::new().at_game(Whereabouts {
+            look: Some(own),
+            ..whereabouts(true, DoorStands::Shut, false)
+        });
+        assert!(!menu.shows_look());
+        press(&mut menu, &mut settings, &[Key::Digit9, Key::Digit1]);
+        assert!(menu.shows_look());
+        assert_eq!(menu.lines(&settings)[0], "Your look");
+        assert_eq!(settings.look, None, "only looked at so far");
+        press(&mut menu, &mut settings, &[Key::Digit4]);
+        let chosen = settings.look.unwrap();
+        assert_ne!(chosen, own, "other hair");
+        let hair = Feature::Hair;
+        assert_eq!(chosen.with(hair, own.kind(hair)), own, "and nothing else");
+        // It is still theirs after everything else is put back.
+        let keys = [Key::Escape, Key::Escape, Key::Digit8, Key::Digit5];
+        press(&mut menu, &mut settings, &keys);
+        assert_eq!(settings.look, Some(chosen));
+        let mut again = Settings::default();
+        again.read(&settings.to_text());
+        assert_eq!(again.look, Some(chosen));
     }
 
     #[test]

@@ -37,7 +37,7 @@ const PADDING_PX: f32 = 6.0;
 /// How far above its place a name floats, in metres, so it clears roofs.
 const LIFT_M: f64 = 30.0;
 /// How far away a shop's name is shown from, in metres.
-const SIGN_REACH_M: f64 = 45.0;
+pub(super) const SIGN_REACH_M: f64 = 45.0;
 /// The most shop names shown at once.
 const MAX_SIGNS: usize = 12;
 /// The height of a shop's name, in logical pixels.
@@ -215,9 +215,14 @@ impl LabelReach {
         Self { share, most_m }
     }
 
-    /// For an eye so many metres above the ground. Names are not hidden by what stands in
-    /// front of them, so in a street, where walls fill the view, only those of what is close by
-    /// are shown, and not those of the districts and cities behind the walls.
+    /// Whether it is that of an eye among the houses.
+    pub(super) fn is_in_streets(&self) -> bool {
+        self.most_m.is_finite()
+    }
+
+    /// For an eye so many metres above the ground. In a street, where walls fill the view,
+    /// only names of what is close by are shown, and not those of the districts and cities
+    /// behind the walls.
     pub fn from_height(above_ground_m: f64) -> Self {
         let most_m = if above_ground_m < FULL_REACH_HEIGHT_M {
             (above_ground_m * FARTHER_PER_M).max(IN_STREETS_M)
@@ -227,6 +232,15 @@ impl LabelReach {
         let share = (above_ground_m / FULL_REACH_HEIGHT_M).clamp(GROUND_REACH, 1.0);
         Self { share, most_m }
     }
+}
+
+/// Where the name of a place floats.
+pub(super) fn floats_at(label: &Label) -> Geodetic {
+    Geodetic::from_degrees(
+        label.point.latitude_deg,
+        label.point.longitude_deg,
+        f64::from(label.height_m) + LIFT_M,
+    )
 }
 
 /// Picks the names to show for a view and places them as text widgets.
@@ -243,12 +257,7 @@ pub fn place_labels<'a>(
 ) -> Vec<PlacedWidget> {
     let mut candidates: Vec<(&Label, [f32; 2], f64)> = labels
         .filter_map(|label| {
-            let point = Geodetic::from_degrees(
-                label.point.latitude_deg,
-                label.point.longitude_deg,
-                f64::from(label.height_m) + LIFT_M,
-            )
-            .to_ecef();
+            let point = floats_at(label).to_ecef();
             let (screen, distance) = project(view, viewport, point)?;
             (distance <= (visible_distance_m(label.rank) * reach.share).min(reach.most_m))
                 .then_some((label, screen, distance))

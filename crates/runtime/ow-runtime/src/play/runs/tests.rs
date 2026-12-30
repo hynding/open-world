@@ -28,6 +28,7 @@ fn walker_at(east_m: f64) -> Snapshot {
                 ground_drop: 0.0,
                 dents: Dents::NONE,
             },
+            guise: None,
         }],
     }
 }

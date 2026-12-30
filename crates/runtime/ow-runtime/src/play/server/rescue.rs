@@ -4,7 +4,8 @@
 //! make it back and calls for help. A lifeguard comes running along the sand, swims
 //! out, brings them in and looks after them until they are on their feet. A player
 //! who swims out first can take hold of them and bring them in instead. Nobody
-//! drowns.
+//! drowns. By day lifeguards stand at their posts and look out to sea, and the one who
+//! comes is the one of the nearest post, which is empty until they are back.
 
 use super::PlayServer;
 use super::town::apart;
@@ -19,10 +20,11 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_sky::sun_elevation_rad;
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 /// The red of a lifeguard, and what the swimmer wears.
-const GUARD_COLOR: [f32; 4] = [0.72, 0.05, 0.04, 1.0];
+pub(super) const GUARD_COLOR: [f32; 4] = [0.72, 0.05, 0.04, 1.0];
 const SWIMMER_COLOR: [f32; 4] = [0.08, 0.3, 0.55, 1.0];
 /// How deep the water is where a swimmer gets into trouble, in metres.
 const TROUBLE_DEPTH_M: (f64, f64) = (1.9, 7.0);
@@ -68,6 +70,10 @@ const TOLD_WITHIN_M: f64 = 200.0;
 const TOLD_FOR_S: f64 = 7.0;
 /// How high the sun has to be, in radians: there are no lifeguards at night.
 const SUN_RAD: f64 = 0.05;
+/// How near a player has to be for the lifeguards at their posts to be there, in metres.
+const POSTS_WITHIN_M: f64 = 350.0;
+/// How fast a lifeguard goes back to their post, in metres per second.
+const JOGS_M_S: f64 = 2.6;
 /// How often the dice are thrown, in ticks.
 const EVERY_TICKS: u64 = 60;
 /// Mixed into the seed of who gets into trouble.
@@ -96,6 +102,10 @@ pub struct RescueWatch {
     pub is_ashore: bool,
     /// Where the lifeguard is, once they have set out.
     pub lifeguard: Option<Geodetic>,
+    /// How many lifeguards stand at their posts near players.
+    pub at_posts: u32,
+    /// How many set out from a post.
+    pub from_posts: u32,
 }
 
 /// Someone who is shown and moves over the beach and through the water.
@@ -129,6 +139,8 @@ struct Rescue {
     along: DVec3,
     swimmer: Walker,
     guard: Option<Walker>,
+    /// The number of the post the lifeguard came from, and where it is.
+    post: Option<(usize, DVec3)>,
     /// Whether the lifeguard has come to the landing, from where it is straight on.
     at_landing: bool,
     since_s: f64,
@@ -140,6 +152,8 @@ pub(super) struct Rescues {
     pub(super) rules: RescueRules,
     /// One at a time.
     now: Option<Rescue>,
+    /// The lifeguards at their posts, by the number of the post.
+    posts: BTreeMap<usize, Entity>,
     watch: RescueWatch,
 }
 
@@ -148,6 +162,7 @@ impl Rescues {
         Self {
             rules,
             now: None,
+            posts: BTreeMap::new(),
             watch: RescueWatch::default(),
         }
     }
@@ -202,6 +217,9 @@ impl PlayServer {
         }
         if let Some(rescue) = self.rescues.now.take() {
             self.rescues.now = self.go_on_with_rescue(rescue, dt, context);
+        }
+        if tick.is_multiple_of(EVERY_TICKS) {
+            self.man_posts(context);
         }
         let now = self.rescues.now.as_ref();
         let place = |walker: &Walker| {
@@ -298,6 +316,7 @@ impl PlayServer {
             along,
             swimmer,
             guard: None,
+            post: None,
             at_landing: false,
             since_s: 0.0,
             stage: Stage::Out { held_by: None },
@@ -424,7 +443,16 @@ impl PlayServer {
         }
 
         if rescue.guard.is_none() && rescue.since_s >= rules.sets_out_after_s {
-            let from = self.dry_along(&frame, rescue.along, rules.comes_from_m);
+            rescue.post = self.nearest_post(&frame);
+            let from = if let Some((number, at)) = rescue.post {
+                self.rescues.watch.from_posts += 1;
+                if let Some(entity) = self.rescues.posts.remove(&number) {
+                    context.world.despawn(entity);
+                }
+                at
+            } else {
+                self.dry_along(&frame, rescue.along, rules.comes_from_m)
+            };
             rescue.guard = Some(self.appears(&frame, from, GUARD_COLOR, context));
             context.ports.telemetry.log(
                 Severity::Info,
@@ -527,7 +555,13 @@ impl PlayServer {
                 afloat = StandIn::Swimming;
                 let step_m = WALKS_M_S * dt;
                 let ways = [rescue.along * -1.0, rescue.along];
-                let walkers = [Some(&mut rescue.swimmer), rescue.guard.as_mut()];
+                let mut guard = rescue.guard.as_mut();
+                if let Some((_, post)) = rescue.post
+                    && let Some(guard) = guard.take()
+                {
+                    guard.goes(post, JOGS_M_S * dt);
+                }
+                let walkers = [Some(&mut rescue.swimmer), guard];
                 for (walker, way) in walkers.into_iter().zip(ways) {
                     let Some(walker) = walker else { continue };
                     let next = walker.at + (way * 2.0 - rescue.out * 0.3) * step_m;
@@ -558,6 +592,56 @@ impl PlayServer {
             self.show_walker(&frame, guard, shown, seconds, context.world);
         }
         Some(rescue)
+    }
+
+    /// The nearest post of a lifeguard to a landing that is near enough: its number and where
+    /// it is from there.
+    fn nearest_post(&self, frame: &LocalFrame) -> Option<(usize, DVec3)> {
+        let posts = self.config.lifeguard_posts.iter().enumerate();
+        posts
+            .map(|(number, post)| {
+                let at = frame.to_local(post.place.to_ecef());
+                (number, DVec3::new(at.x, 0.0, at.z))
+            })
+            .filter(|(_, at)| at.length() <= self.rescues.rules.post_within_m)
+            .min_by(|a, b| a.1.length().total_cmp(&b.1.length()))
+    }
+
+    /// Has lifeguards stand at the posts near players by day, but for the one who is out.
+    fn man_posts(&mut self, context: &mut ServerContext<'_>) {
+        if self.config.lifeguard_posts.is_empty() {
+            return;
+        }
+        let is_day = self.rescues.rules.enabled >= 0.5 && self.is_daylight(context);
+        let is_out = self.rescues.now.as_ref().and_then(|rescue| rescue.post);
+        for number in 0..self.config.lifeguard_posts.len() {
+            let Some(post) = self.config.lifeguard_posts.get(number) else {
+                continue;
+            };
+            let (at, heading_rad) = (post.place, post.heading_rad);
+            let mut players = self.players.values();
+            let wanted = is_day
+                && is_out.is_none_or(|(out, _)| out != number)
+                && players.any(|player| apart(player.place, at).0 <= POSTS_WITHIN_M);
+            let ground_m = self.ground.height_m(at.latitude_rad, at.longitude_rad);
+            match (self.rescues.posts.get(&number).copied(), ground_m) {
+                (Some(entity), _) if !wanted => {
+                    context.world.despawn(entity);
+                    self.rescues.posts.remove(&number);
+                }
+                (None, Some(ground_m)) if wanted => {
+                    let stands = Geodetic::new(at.latitude_rad, at.longitude_rad, ground_m);
+                    let frame = LocalFrame::at(stands);
+                    let guard = self.appears(&frame, DVec3::ZERO, GUARD_COLOR, context);
+                    if let Some(transform) = context.world.get_mut::<Transform>(guard.entity) {
+                        *transform = Self::person_transform(stands, heading_rad);
+                    }
+                    self.rescues.posts.insert(number, guard.entity);
+                }
+                _ => {}
+            }
+        }
+        self.rescues.watch.at_posts = self.rescues.posts.len() as u32;
     }
 
     /// The farthest place along the beach from a landing, up to so many metres,

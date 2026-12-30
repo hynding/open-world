@@ -15,6 +15,7 @@ mod craft;
 mod errand;
 mod fit;
 mod group;
+mod guise;
 mod handover;
 mod home;
 mod lasting;
@@ -30,6 +31,7 @@ mod replication;
 mod save;
 mod snapshot;
 mod structure;
+mod trade;
 mod view;
 mod voice;
 
@@ -48,6 +50,10 @@ pub use fit::CarFit;
 pub use group::{
     GROUP_ASK_MAGIC, GROUP_MAGIC, GroupAsk, GroupMark, GroupMember, GroupNews, GroupPlace,
     INVITATION_LETTERS, MAX_GROUP, clean_invitation, invitation_of,
+};
+pub use guise::{
+    Age, Bag, Beard, Bottom, Feature, Frame, GUISE_ASK_MAGIC, Glasses, Guise, GuiseAsk, Hair, Hat,
+    Print, Top,
 };
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,
@@ -70,12 +76,13 @@ pub use modded::{
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
     HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, Planned,
-    PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Signal, Throws, message_kind,
+    PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Police, Signal, Throws, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
 pub use structure::KeptStructure;
+pub use trade::{KeptOrder, KeptRound, KeptShop, KeptWork};
 pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
 };

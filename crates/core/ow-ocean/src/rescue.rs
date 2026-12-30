@@ -16,6 +16,9 @@ rule_struct! {
         sets_out_after_s: 5.0,
         /// How far along the beach they come from, in metres.
         comes_from_m: 70.0,
+        /// How far off the post of a lifeguard who comes can be, in metres. Where there is
+        /// none so near, one comes from along the beach.
+        post_within_m: 260.0,
         /// How fast a lifeguard runs over the sand, in metres per second.
         runs_m_s: 5.0,
         /// How fast they wade, in metres per second.
