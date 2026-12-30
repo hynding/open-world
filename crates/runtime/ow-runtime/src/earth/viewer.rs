@@ -1325,6 +1325,14 @@ impl EarthViewer {
         )
     }
 
+    /// Keeps the words over a bare view within the window and clear of the credits.
+    fn break_words(&self, widgets: &mut [PlacedWidget], viewport: ow_port_platform::Viewport) {
+        let credits = self.credits(viewport);
+        let credits_px = credits.map_or(0.0, |credits| credits_high_px(&credits, viewport));
+        let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
+        Hud::break_words(widgets, wide_px, credits_px);
+    }
+
     /// Whom the map is owed to, which every picture of it shows.
     fn credits(&self, viewport: ow_port_platform::Viewport) -> Option<PlacedWidget> {
         if self.credits_aside {
@@ -3695,6 +3703,7 @@ impl ClientModule for EarthViewer {
                 widgets.extend_from_slice(context.on_screen);
             }
             self.interpreter.reword(widgets.iter_mut());
+            self.break_words(&mut widgets, context.viewport);
             UiFrame {
                 widgets,
                 ..UiFrame::default()
@@ -3704,6 +3713,7 @@ impl ClientModule for EarthViewer {
                 self.credits(context.viewport).into_iter().collect();
             widgets.extend(self.studio.bare_widgets(context));
             self.interpreter.reword(widgets.iter_mut());
+            self.break_words(&mut widgets, context.viewport);
             UiFrame {
                 widgets,
                 ..UiFrame::default()
