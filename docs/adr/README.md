@@ -369,3 +369,7 @@ core crate, and any exception to the engineering standards.
 | [0621](0621-broken-pieces-look-broken.md) | A broken piece looks like the material it is of, and what is knocked off whole keeps its shape |
 | [0622](0622-street-furniture-from-near-by.md) | Street furniture is drawn with all there is to it within 55 m |
 | [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |
+| [0710](0710-the-police-go-by-what-is-seen.md) | The police go by what somebody has seen, and look where they saw a player last |
+| [0711](0711-worse-harm-brings-more-police.md) | Worse harm brings more police and a helicopter, and a penalty is for what was done |
+| [0712](0712-the-badly-hurt-are-fetched.md) | The badly hurt, players too, are fetched by an ambulance and brought to a hospital |
+| [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |

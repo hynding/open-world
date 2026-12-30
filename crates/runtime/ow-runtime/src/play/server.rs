@@ -52,6 +52,7 @@ mod grunion;
 mod handover;
 mod haul;
 mod haulout;
+mod hurt;
 mod hydrants;
 mod kept;
 mod kerb;
@@ -138,6 +139,7 @@ pub use golf::GolfWatch;
 pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
 pub use horses::{HorseWatch, Stable};
+pub use hurt::{HurtWatch, Refuge};
 pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
 pub use landmarks::LandmarkWatch;
@@ -390,6 +392,12 @@ pub struct PlayConfig {
     pub missions: Vec<Scenario>,
     /// Where cabs that are called go.
     pub cab_stops: Vec<CabStop>,
+    /// The hospitals of the world, and where whoever leaves one stands.
+    pub hospitals: Vec<Refuge>,
+    /// The police stations of the world, in the same way.
+    pub police_stations: Vec<Refuge>,
+    /// Where the lifeguards of the world keep watch, and the way the sea is from there.
+    pub lifeguard_posts: Vec<Refuge>,
     /// The stables of the world, where horses wait to be ridden.
     pub stables: Vec<Stable>,
     /// The ways boats take over the sea.
@@ -442,6 +450,9 @@ impl PlayConfig {
             courts: Vec::new(),
             missions: Vec::new(),
             cab_stops: Vec::new(),
+            hospitals: Vec::new(),
+            police_stations: Vec::new(),
+            lifeguard_posts: Vec::new(),
             stables: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
@@ -515,6 +526,8 @@ struct Player {
     brings: Vec<ow_session::KeptCompanion>,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
+    /// How they lie there with no health left, while they do.
+    hurt: Option<hurt::Hurt>,
     /// The attention of the law the player has drawn.
     attention: ow_agents::Attention,
     /// What the player carries, and their money.
@@ -1124,6 +1137,8 @@ pub struct PlayServer {
     holes: dig::Holes,
     detectors: detector::Detectors,
     medics: medics::Medics,
+    /// What has come of players who were badly hurt.
+    hurt_watch: hurt::HurtWatch,
     haulouts: haulout::Haulouts,
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
@@ -1568,6 +1583,7 @@ impl PlayServer {
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
+            hurt_watch: hurt::HurtWatch::default(),
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
@@ -2093,6 +2109,7 @@ impl PlayServer {
                 brings,
                 painted: None,
                 attention: ow_agents::Attention::default(),
+                hurt: None,
                 inventory,
                 panel: Panel::Closed,
                 tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
@@ -2827,6 +2844,10 @@ impl PlayServer {
 
     /// Acts on a press of the use control: into or out of a car, or a kick.
     fn use_pressed(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        if self.is_hurt(peer) {
+            self.wakes_in_hospital(peer, context);
+            return;
+        }
         let in_a_car = self
             .players
             .get(&peer)
@@ -3129,6 +3150,9 @@ impl PlayServer {
         hour: f64,
         seconds: f64,
     ) -> String {
+        if let Some(prompt) = hurt::prompt(player) {
+            return prompt;
+        }
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
             if let Some(words) = unit.water_words() {
@@ -3855,6 +3879,7 @@ impl PlayServer {
                 has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
+                police: self.police_status(*peer, player),
                 slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))
                     as f32,
                 stages: player
@@ -3933,7 +3958,8 @@ impl ServerModule for PlayServer {
 
     fn tick(&mut self, context: &mut ServerContext<'_>) {
         let dt = context.clock.scaled_step_seconds();
-        let (inputs, peers, gone) = self.take_inputs(context);
+        let (mut inputs, peers, gone) = self.take_inputs(context);
+        self.still_the_hurt(&mut inputs);
         for peer in gone {
             self.leave(peer, context);
         }
@@ -4190,6 +4216,7 @@ impl ServerModule for PlayServer {
             self.step_blasts(context);
             self.step_hydrants(dt, context);
             self.step_buckets(dt, context);
+            self.step_hurt(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);
             self.step_voyages(context.clock.simulated_seconds(), context);

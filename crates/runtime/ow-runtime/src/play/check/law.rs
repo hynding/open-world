@@ -202,8 +202,11 @@ pub fn check_law(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LawReport
     )?;
     session.run("being told", 0.2)?;
     let status = session.status();
+    // So much for being stopped at all, and so much for each push.
+    let owed = rules.penalty_dollars + rules.push_dollars * f64::from(pushes_until_sought);
+    let owed_cents = (owed * 100.0) as i64;
     expect(
-        arrived.penalties_cents == 25_000 && status.money_cents == money - 25_000,
+        arrived.penalties_cents == owed_cents && status.money_cents == money - owed_cents,
         || {
             format!(
                 "the player had {money} cents and has {} after a penalty of {}",
@@ -211,12 +214,15 @@ pub fn check_law(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LawReport
             )
         },
     )?;
-    expect(status.prompt.contains("Penalty"), || {
-        format!(
-            "the player was not told of the penalty: {:?}",
-            status.prompt
-        )
-    })?;
+    expect(
+        status.prompt.contains("for pushing people. Penalty"),
+        || {
+            format!(
+                "the player was not told of the penalty: {:?}",
+                status.prompt
+            )
+        },
+    )?;
     session.run("the officer going", 12.0)?;
     let (after, after_people) = (law(&session), people(&session));
     expect(after.officers.is_empty() && after.searches == 1, || {

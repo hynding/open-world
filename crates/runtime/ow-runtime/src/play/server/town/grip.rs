@@ -97,7 +97,7 @@ impl PlayServer {
         self.note_deed(peer, id, Deed::Held);
         let within_m = self.town.conflict.push_seen_within_m;
         self.town.frighten(at, within_m);
-        let follows = self.offend_by(peer, id, self.town.law.push_heat, context);
+        let follows = self.offend_by(peer, id, ow_agents::Offence::Push, context);
         let now = context.clock.simulated_seconds();
         if let Some(player) = self.players.get_mut(&peer) {
             player.holds = Some(id);

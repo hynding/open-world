@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning and the low cloud off the sea.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 6] = [1, 8, 9, 11, 12, 13];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 82;
+pub const PLAY_FORMAT_VERSION: u32 = 86;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -462,6 +462,50 @@ impl PlayerActivity {
     }
 }
 
+/// What the police make of a player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Police {
+    /// Nothing.
+    #[default]
+    Calm,
+    /// Somebody has called them: more of the same and they come.
+    Warned,
+    /// They look for the player.
+    Sought {
+        /// How many officers are wanted for it, 1 to 3.
+        wanted: u8,
+        /// Whether one of them, or their helicopter, sees the player.
+        is_seen: bool,
+    },
+}
+
+impl Police {
+    /// The most officers wanted for one player.
+    pub const MOST_WANTED: u8 = 3;
+
+    fn to_byte(self) -> u8 {
+        match self {
+            Self::Calm => 0,
+            Self::Warned => 1,
+            Self::Sought { wanted, is_seen } => {
+                wanted.clamp(1, Self::MOST_WANTED) << 1 | u8::from(is_seen)
+            }
+        }
+    }
+
+    fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Calm),
+            1 => Some(Self::Warned),
+            2..=7 => Some(Self::Sought {
+                wanted: byte >> 1,
+                is_seen: byte & 1 != 0,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// What the server tells one player about themselves, every tick.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PlayerStatus {
@@ -566,6 +610,8 @@ pub struct PlayerStatus {
     /// How sore the player's head, chest, arms and legs are, each from 0
     /// for sound to 255.
     pub injuries: [u8; 4],
+    /// What the police make of the player.
+    pub police: Police,
     /// The share of their usual speed on foot that sore legs or a raised
     /// guard cost the player, 0 to 1.
     pub slowed: f32,
@@ -716,6 +762,7 @@ impl PlayerStatus {
         for sore in self.injuries {
             w.u8(sore);
         }
+        w.u8(self.police.to_byte());
         w.short_f32(self.slowed);
         for stage in self.stages {
             w.u8(stage);
@@ -806,6 +853,7 @@ impl PlayerStatus {
             looks_through: false,
             line: None,
             injuries: [0; 4],
+            police: Police::Calm,
             slowed: 0.0,
             stages: [0; 3],
             growth: Growth::SPRING,
@@ -916,6 +964,8 @@ impl PlayerStatus {
         for sore in &mut status.injuries {
             *sore = r.u8()?;
         }
+        let police = r.u8()?;
+        status.police = Police::from_byte(police).ok_or(WireError::UnknownTag(police))?;
         let slowed = r.short_f32()?;
         if slowed.is_finite() {
             status.slowed = slowed.clamp(0.0, 1.0);
@@ -1064,6 +1114,10 @@ mod tests {
                 length_m: 24.5,
             }),
             injuries: [0, 128, 3, 255],
+            police: Police::Sought {
+                wanted: 2,
+                is_seen: true,
+            },
             slowed: 0.25,
             stages: [1, 0, 3],
             growth: Growth {

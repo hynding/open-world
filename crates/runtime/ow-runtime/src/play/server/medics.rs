@@ -5,6 +5,9 @@
 //! pull over, and stops beside them. Its crew of two looks after them until
 //! they are on their feet again, and drives off. A player who gives first aid
 //! first saves the crew most of its work. Nobody dies of any of it.
+//!
+//! The same ambulances come for whoever a vehicle has hit hard, and for a player who has
+//! no health left: see [`super::hurt`]. A few calls can go on at once.
 
 use super::PlayServer;
 use super::town::apart;
@@ -28,6 +31,8 @@ pub(super) const CREW_WALKS_M_S: f64 = 1.5;
 const THERE_M: f64 = 0.15;
 /// How far from the middle of someone lying they kneel, in metres.
 const KNEELS_BESIDE_M: f64 = 0.75;
+/// The same for whoever sits hurt in a car.
+const KNEELS_BESIDE_CAR_M: f64 = 1.7;
 /// How far behind their ambulance and how far apart they get out, in metres.
 const GETS_OUT_BEHIND_M: f64 = 0.7;
 const GETS_OUT_APART_M: f64 = 0.6;
@@ -71,6 +76,10 @@ pub struct MedicsWatch {
     pub lies_at: Option<Geodetic>,
     /// Where the ambulance is, while it is wanted.
     pub ambulance: Option<Geodetic>,
+    /// How many of them were run down by something fast.
+    pub run_down: u32,
+    /// How many calls there are now.
+    pub calls: usize,
     /// How many of the crew kneel beside them.
     pub kneeling: usize,
     /// The time the last ambulance took to come, in seconds.
@@ -101,10 +110,18 @@ enum Stage {
     },
 }
 
-/// Someone who has been taken ill.
+/// Who lies there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Patient {
+    /// Somebody of the town, by their number.
+    Person(u64),
+    /// A player with no health left.
+    Player(PeerId),
+}
+
+/// Someone who has been taken ill or badly hurt.
 struct Call {
-    /// The number of the person.
-    who: u64,
+    who: Patient,
     /// Where they lie.
     place: Geodetic,
     /// Where they were taken ill, which a road leads to: they may have come to lie
@@ -119,8 +136,10 @@ struct Call {
 /// The calls there are and what has come of them.
 pub(super) struct Medics {
     pub(super) rules: EmergencyRules,
-    /// One at a time.
-    call: Option<Call>,
+    /// The oldest first.
+    calls: Vec<Call>,
+    /// How many ambulances have been given a number.
+    numbered: u64,
     watch: MedicsWatch,
 }
 
@@ -128,16 +147,34 @@ impl Medics {
     pub(super) fn new(rules: EmergencyRules) -> Self {
         Self {
             rules,
-            call: None,
+            calls: Vec::new(),
+            numbered: 0,
             watch: MedicsWatch::default(),
         }
     }
 }
 
 impl Medics {
-    /// Whoever lies there and waits for help: their number, and where.
+    /// Whoever lies there and waits for help: a number for each, and where.
     pub(super) fn lies(&self) -> impl Iterator<Item = (u64, Geodetic)> {
-        self.call.iter().map(|call| (call.who, call.place))
+        self.calls.iter().map(|call| {
+            let number = match call.who {
+                Patient::Person(id) => id,
+                // No person has so low a number but by chance.
+                Patient::Player(peer) => peer.0,
+            };
+            (number, call.place)
+        })
+    }
+
+    /// Whether there is a call for somebody.
+    pub(super) fn is_called_for(&self, who: Patient) -> bool {
+        self.calls.iter().any(|call| call.who == who)
+    }
+
+    /// Whether another call can be answered.
+    fn has_room(&self) -> bool {
+        self.calls.len() < self.rules.most_calls.max(0.0) as usize
     }
 }
 
@@ -204,7 +241,7 @@ impl PlayServer {
     pub(super) fn step_medics(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let tick = context.clock.tick().0;
         let asked = context.world.remove_resource::<TakeIll>().is_some();
-        if self.medics.call.is_none() {
+        if self.medics.has_room() {
             let mut rng = SeededRng::new(self.config.weather_seed ^ ILL_SALT).fork(tick);
             let is_due = tick.is_multiple_of(EVERY_TICKS)
                 && rng.chance(self.medics.rules.chance(dt * EVERY_TICKS as f64));
@@ -212,10 +249,15 @@ impl PlayServer {
                 self.take_ill(&mut rng, context);
             }
         }
-        if let Some(call) = self.medics.call.take() {
-            self.medics.call = self.go_on(call, dt, context);
+        let calls = std::mem::take(&mut self.medics.calls);
+        for call in calls {
+            if let Some(call) = self.go_on(call, dt, context) {
+                self.medics.calls.push(call);
+            }
         }
-        self.medics.watch.lies_at = self.medics.call.as_ref().map(|call| call.place);
+        let first = self.medics.calls.first();
+        self.medics.watch.lies_at = first.map(|call| call.place);
+        self.medics.watch.calls = self.medics.calls.len();
         context.world.insert_resource(self.medics.watch);
     }
 
@@ -231,14 +273,7 @@ impl PlayServer {
             return;
         };
         self.medics.watch.taken_ill += 1;
-        self.medics.call = Some(Call {
-            who,
-            place,
-            fell_at: place,
-            since_s: 0.0,
-            first_aid: false,
-            stage: Stage::Rung,
-        });
+        self.call_for(Patient::Person(who), place);
         self.tell_near(
             place,
             "Someone has collapsed. An ambulance has been called.",
@@ -256,6 +291,48 @@ impl PlayServer {
         );
     }
 
+    /// Has an ambulance be called for somebody who lies at a place.
+    pub(super) fn call_for(&mut self, who: Patient, place: Geodetic) {
+        self.medics.calls.push(Call {
+            who,
+            place,
+            fell_at: place,
+            since_s: 0.0,
+            first_aid: false,
+            stage: Stage::Rung,
+        });
+    }
+
+    /// Has somebody whom a vehicle knocked down at a speed lie there until an ambulance
+    /// comes, if it was fast enough and one can. Returns whether they do.
+    pub(super) fn run_down(&mut self, id: u64, at: Geodetic, speed_m_s: f64) -> bool {
+        let rules = self.medics.rules;
+        let is_bad = rules.enabled >= 0.5 && speed_m_s >= rules.hurt_from_m_s;
+        if !is_bad
+            || !self.medics.has_room()
+            || self.medics.is_called_for(Patient::Person(id))
+            || !self.traffic.can_reach(at)
+            || !self.town.lies_hurt(id)
+        {
+            return false;
+        }
+        self.medics.watch.run_down += 1;
+        self.call_for(Patient::Person(id), at);
+        true
+    }
+
+    /// Where somebody who was called for lies, while they do.
+    fn lies_there(&self, who: Patient) -> Option<Geodetic> {
+        match who {
+            Patient::Person(id) => self.town.lies_ill(id),
+            Patient::Player(peer) => self
+                .players
+                .get(&peer)
+                .filter(|player| player.hurt.is_some())
+                .map(|player| player.place),
+        }
+    }
+
     /// Tells the players near a place something.
     pub(super) fn tell_near(&mut self, place: Geodetic, words: &str, context: &ServerContext<'_>) {
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
@@ -271,13 +348,16 @@ impl PlayServer {
         let rules = self.medics.rules;
         call.since_s += dt;
         // They may have been carried off, or left behind out of sight.
-        let lies = self.town.lies_ill(call.who);
+        let lies = self.lies_there(call.who);
         if let Some(place) = lies {
             call.place = place;
         }
-        let better = |server: &mut Self, context: &mut ServerContext<'_>| {
-            server.town.feels_better(call.who);
-            server.tell_near(call.place, "They are on their feet again.", context);
+        let better = |server: &mut Self, context: &mut ServerContext<'_>| match call.who {
+            Patient::Person(id) => {
+                server.town.feels_better(id);
+                server.tell_near(call.place, "They are on their feet again.", context);
+            }
+            Patient::Player(peer) => server.wakes_in_hospital(peer, context),
         };
         match call.stage {
             _ if lies.is_none() && !matches!(call.stage, Stage::Out { done: true, .. }) => {
@@ -290,7 +370,8 @@ impl PlayServer {
                 return None;
             }
             Stage::Rung => {
-                if call.since_s >= better_after_s(&rules, call.first_aid) {
+                let is_player = matches!(call.who, Patient::Player(_));
+                if !is_player && call.since_s >= better_after_s(&rules, call.first_aid) {
                     better(self, context);
                     context.ports.telemetry.log(
                         Severity::Info,
@@ -333,7 +414,14 @@ impl PlayServer {
                             done: false,
                         };
                     }
-                    Some(_) if call.since_s < rules.better_after_s => {}
+                    Some(_) if call.since_s < rules.better_after_s => {
+                        // On after somebody who was thrown on, or who sat in what rolled on.
+                        let is_due = context.clock.tick().0.is_multiple_of(EVERY_TICKS * 2);
+                        if is_due && apart(call.fell_at, call.place).0 > BESIDE_ROAD_M {
+                            self.traffic.redirect(number, call.place);
+                            call.fell_at = call.place;
+                        }
+                    }
                     _ => {
                         // It ran into something, or cannot get through.
                         context.ports.telemetry.log(
@@ -356,12 +444,16 @@ impl PlayServer {
             } => {
                 let car = self.traffic.responder(number);
                 let mut are_there = 0;
+                let (kneels_m, treats_s) = match call.who {
+                    Patient::Player(peer) => (self.lies_wide_m(peer), rules.treats_player_s),
+                    Patient::Person(_) => (KNEELS_BESIDE_M, rules.treats_for_s(call.first_aid)),
+                };
                 for (medic, side) in crew.iter_mut().zip([1.0, -1.0]) {
                     // Beside them, or back where they got out.
                     let to = match (&car, *done) {
                         (Some(car), true) => gets_out_at(car, side),
                         (None, true) => medic.place,
-                        (_, false) => from_here(call.place, 0.0, side * KNEELS_BESIDE_M),
+                        (_, false) => from_here(call.place, 0.0, side * kneels_m),
                     };
                     let speed_m_s = if *done { CREW_WALKS_M_S } else { CREW_RUNS_M_S };
                     let is_there = medic.goes(to, speed_m_s, dt, &self.ground);
@@ -389,7 +481,7 @@ impl PlayServer {
                 }
                 if !*done && are_there > 0 {
                     *treated_s += dt;
-                    if *treated_s >= rules.treats_for_s(call.first_aid) {
+                    if *treated_s >= treats_s {
                         *done = true;
                         self.medics.watch.helped += 1;
                         better(self, context);
@@ -410,7 +502,8 @@ impl PlayServer {
     fn send_for(&mut self, call: &Call, context: &mut ServerContext<'_>) -> Option<Stage> {
         let players = self.watchers();
         let shapes = self.traffic_shapes();
-        let number = AMBULANCE_IDS + u64::from(self.medics.watch.taken_ill);
+        self.medics.numbered += 1;
+        let number = AMBULANCE_IDS + self.medics.numbered;
         let sent = [call.place, call.fell_at].into_iter().find_map(|to| {
             self.traffic.send_responder(
                 Service::Ambulance,
@@ -480,8 +573,21 @@ impl PlayServer {
         self.medics.watch.kneeling = 0;
     }
 
-    /// Whether a player on foot at a place may give first aid.
-    fn may_give_aid(&self, player: &super::Player) -> bool {
+    /// How far from the middle of a player who lies there the crew kneels, in metres: beside
+    /// the car, for one who sits in it.
+    fn lies_wide_m(&self, peer: PeerId) -> f64 {
+        let player = self.players.get(&peer);
+        let is_inside =
+            player.is_some_and(|player| player.driving.is_some() || player.riding.is_some());
+        if is_inside {
+            KNEELS_BESIDE_CAR_M
+        } else {
+            KNEELS_BESIDE_M
+        }
+    }
+
+    /// The call whose patient a player on foot may give first aid, by its place among them.
+    fn may_give_aid(&self, player: &super::Player) -> Option<usize> {
         let on_foot = player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
@@ -490,39 +596,45 @@ impl PlayServer {
             && player.surf.is_none()
             && !player.is_carried()
             && !player.composure.is_down();
-        on_foot
-            && self.medics.call.as_ref().is_some_and(|call| {
-                !call.first_aid
-                    && !matches!(call.stage, Stage::Out { .. })
-                    && apart(player.place, call.place).0 <= AID_WITHIN_M
-            })
+        self.medics.calls.iter().position(|call| {
+            on_foot
+                && !call.first_aid
+                && !matches!(call.stage, Stage::Out { .. })
+                && apart(player.place, call.place).0 <= AID_WITHIN_M
+        })
     }
 
     /// What a player beside someone taken ill is told.
     pub(super) fn aid_prompt(&self, player: &super::Player) -> Option<String> {
         self.may_give_aid(player)
-            .then(|| "Press E to give first aid".to_owned())
+            .map(|_| "Press E to give first aid".to_owned())
     }
 
     /// The use key beside someone taken ill. Returns whether it was for that.
     pub(super) fn give_aid(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
-        if !self
-            .players
-            .get(&peer)
-            .is_some_and(|player| self.may_give_aid(player))
-        {
+        let player = self.players.get(&peer);
+        let Some(index) = player.and_then(|player| self.may_give_aid(player)) else {
             return false;
-        }
-        let Some(call) = self.medics.call.as_mut() else {
+        };
+        let Some(call) = self.medics.calls.get_mut(index) else {
             return false;
         };
         call.first_aid = true;
         let who = call.who;
         self.medics.watch.first_aid += 1;
-        self.note_deed(peer, who, ow_agents::Deed::Helped);
+        let said = match who {
+            Patient::Person(id) => {
+                self.note_deed(peer, id, ow_agents::Deed::Helped);
+                "You laid them on their side and they breathe easily."
+            }
+            Patient::Player(other) => {
+                self.helped_by_player(other, context);
+                "You had them on their feet again."
+            }
+        };
         if let Some(player) = self.players.get_mut(&peer) {
             player.said = Some((
-                "You laid them on their side and they breathe easily.".to_owned(),
+                said.to_owned(),
                 context.clock.simulated_seconds() + TOLD_FOR_S,
             ));
         }

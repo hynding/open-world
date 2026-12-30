@@ -377,6 +377,20 @@ impl Town {
         Some((person.id, person.place))
     }
 
+    /// Has somebody who has just been knocked down stay down until they feel better. Returns
+    /// whether they lie there.
+    pub(in crate::play::server) fn lies_hurt(&mut self, id: u64) -> bool {
+        let mut people = self.people.iter_mut();
+        let person = people.find(|person| person.id == id && person.composure.is_down());
+        // Whoever has a part to play is up again as soon as before.
+        let person = person.filter(|person| person.hired.is_none() && !person.stays_in_part());
+        if let Some(person) = person {
+            person.is_ill = true;
+            return true;
+        }
+        false
+    }
+
     /// Where somebody taken ill lies, while they do.
     pub(in crate::play::server) fn lies_ill(&self, who: u64) -> Option<Geodetic> {
         self.people
@@ -534,8 +548,11 @@ impl PlayServer {
             if let (Some(peer), Some(id)) = (peer, blow.id) {
                 self.note_deed(peer, id, Deed::Harmed);
             }
+            let is_hurt = blow
+                .id
+                .is_some_and(|id| self.run_down(id, blow.at, blow.speed_m_s));
             let follows = match peer {
-                Some(peer) => self.offend(peer, self.town.law.knock_heat, context),
+                Some(peer) => self.offend(peer, ow_agents::Offence::KnockDown, context),
                 None => "",
             };
             let driver = peer.and_then(|peer| self.players.get_mut(&peer));
@@ -544,7 +561,8 @@ impl PlayServer {
                 player.inventory.money_cents -= fine_cents;
                 player.said = Some((
                     format!(
-                        "You knocked someone down. Fine: {}.{follows}",
+                        "You knocked someone down{}. Fine: {}.{follows}",
+                        if is_hurt { ", and they are hurt" } else { "" },
                         money_text(fine_cents)
                     ),
                     now + TOLD_FOR_S,
@@ -559,8 +577,15 @@ impl PlayServer {
                 "play",
                 &format!(
                     "{} at {:.0} m/s knocked someone down; {ran} people ran{fined}; \
-                     {} knocked down in this session",
-                    blow.name, blow.speed_m_s, self.town.knocked
+                     {} knocked down in this session{}",
+                    blow.name,
+                    blow.speed_m_s,
+                    self.town.knocked,
+                    if is_hurt {
+                        "; they are hurt, and an ambulance has been called"
+                    } else {
+                        ""
+                    }
                 ),
             );
         }

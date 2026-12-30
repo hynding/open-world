@@ -22,6 +22,7 @@ mod grip;
 mod homes;
 mod knock;
 mod law;
+mod lookout;
 mod mail;
 mod mail_trucks;
 pub(super) mod market;
@@ -552,6 +553,10 @@ pub(super) struct Town {
     blows: u64,
     /// The officers out looking for players.
     officers: Vec<law::Officer>,
+    /// Where the police saw each player last whom they look for.
+    last_seen: BTreeMap<PeerId, Geodetic>,
+    /// Their helicopters.
+    eyes: Vec<lookout::Eye>,
     /// What the law has done in this session.
     law_watch: LawWatch,
     /// What people have done about the roads in this session.
@@ -739,6 +744,8 @@ impl Town {
             strike_watch: StrikeWatch::default(),
             blows: 0,
             officers: Vec::new(),
+            last_seen: BTreeMap::new(),
+            eyes: Vec::new(),
             law_watch: LawWatch::default(),
             crossing_watch: CrossingWatch::default(),
             knocked: 0,

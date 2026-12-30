@@ -65,6 +65,15 @@ pub(super) fn hunt(
     session: &mut Session,
     done: impl Fn(&ConflictWatch) -> bool,
 ) -> Result<usize, String> {
+    hunt_south_of(session, SHOP_NORTH_M - HOUSE_HALF_DEPTH_M - 1.0, done)
+}
+
+/// The same for whoever is less than `north_m` metres north of the start.
+pub(super) fn hunt_south_of(
+    session: &mut Session,
+    north_m: f64,
+    done: impl Fn(&ConflictWatch) -> bool,
+) -> Result<usize, String> {
     use PlayerActivity::{Driving, OnFoot};
     let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the town settling", 1.0)?;
@@ -97,7 +106,7 @@ pub(super) fn hunt(
         let nearest = session
             .people()
             .into_iter()
-            .filter(|(_, north)| *north < SHOP_NORTH_M - HOUSE_HALF_DEPTH_M - 1.0)
+            .filter(|(_, north)| *north < north_m)
             .map(|(east, north)| (east - moment.east_m, north - moment.north_m))
             .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
         let Some((east, north)) = nearest else {

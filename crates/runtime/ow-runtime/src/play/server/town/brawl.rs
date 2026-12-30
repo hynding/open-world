@@ -15,7 +15,7 @@ use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::Fall;
-use ow_agents::{Composure, ConflictRules, Deed, Thrown};
+use ow_agents::{Composure, ConflictRules, Deed, Offence, Thrown};
 use ow_bodies::{Bout, Injuries, Region, StrikeRules, landed};
 use ow_character::Mode;
 use ow_entity::World;
@@ -125,8 +125,8 @@ pub(super) struct Hit {
 pub(super) struct Dealt {
     /// The compass direction it went, in radians.
     pub(super) heading_rad: f64,
-    /// The attention it draws.
-    pub(super) heat: f64,
+    /// How many times as bad as a plain blow it is to the law.
+    pub(super) times: f64,
     pub(super) did: &'static str,
 }
 
@@ -464,7 +464,7 @@ impl PlayServer {
         self.noise.make(NoiseKind::Punch, at.to_ecef(), 0.0);
         let dealt = Dealt {
             heading_rad: blow.heading_rad,
-            heat: self.town.law.strike_heat * swing.harm_times.max(1.0),
+            times: swing.harm_times.max(1.0),
             did: "struck",
         };
         self.person_answers(peer, index, &hit, &dealt, context);
@@ -505,7 +505,11 @@ impl PlayServer {
         self.note_deed(peer, id, Deed::Harmed);
         // Whoever does not strike back runs, and so do those who saw it.
         self.town.frighten(at, conflict.push_seen_within_m);
-        let follows = self.offend_by(peer, id, dealt.heat, context);
+        let follows = if self.town.is_thief(id) {
+            ""
+        } else {
+            self.offend_times(peer, Offence::Strike, dealt.times, context)
+        };
         let watch = &mut self.town.strike_watch;
         watch.landed += 1;
         watch.blocked += u32::from(hit.blocked);

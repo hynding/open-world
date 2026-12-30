@@ -586,7 +586,7 @@ impl PlayServer {
                 .telemetry
                 .log(Severity::Info, "play", "a car ran into a parked car");
             let Some(peer) = driver else { continue };
-            let law = self.offend(peer, self.town.law.collision_heat, context);
+            let law = self.offend_if_seen(peer, ow_agents::Offence::Collision, context);
             if let Some(player) = self.players.get_mut(&peer) {
                 player.said = Some((format!("You ran into a parked car.{law}"), now + TOLD_FOR_S));
             }
@@ -623,7 +623,7 @@ impl PlayServer {
             "play",
             "a player drove off in someone's parked car",
         );
-        let law = self.offend(peer, self.town.law.take_car_heat, context);
+        let law = self.offend_if_seen(peer, ow_agents::Offence::TakeCar, context);
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
         if let Some(player) = self.players.get_mut(&peer) {
             player.said = Some((format!("This is someone's car.{law}"), until));

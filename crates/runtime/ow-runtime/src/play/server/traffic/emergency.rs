@@ -489,6 +489,12 @@ impl Traffic {
         })
     }
 
+    /// Where those are who drive by.
+    pub(in crate::play::server) fn drivers(&self) -> impl Iterator<Item = Geodetic> {
+        let drive = self.cars.iter().filter(|car| car.wreck_s.is_none());
+        drive.map(|car| car.place)
+    }
+
     /// Those who have come to help and stand where they are wanted: the number of each and
     /// its place.
     pub(in crate::play::server) fn at_errands(&self) -> impl Iterator<Item = (u64, Geodetic)> {
