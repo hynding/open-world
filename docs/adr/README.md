@@ -371,16 +371,12 @@ core crate, and any exception to the engineering standards.
 | [0621](0621-broken-pieces-look-broken.md) | A broken piece looks like the material it is of, and what is knocked off whole keeps its shape |
 | [0622](0622-street-furniture-from-near-by.md) | Street furniture is drawn with all there is to it within 55 m |
 | [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |
-| [0730](0730-bus-lines.md) | Buses run on lines that the game that uses them names |
-| [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
-| [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
-| [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
+| [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
+| [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |
 | [0640](0640-a-menu-that-leads-to-everything.md) | Escape, Start and a Menu button open a menu that leads to everything, by pressing the keys for it |
 | [0641](0641-lists-are-pointed-at.md) | Lists are chosen from with a mouse, or with the arrows and Enter |
 | [0642](0642-hints-and-what-can-be-done.md) | One table says what can be done at each activity, for a list and for first-time hints |
 | [0643](0643-the-mouse-looks-around-by-itself.md) | The mouse looks around from a click on, and a device says when it lets go of the pointer |
-| [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
-| [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |
 | [0650](0650-animals-move-their-bodies.md) | Animals move their legs, heads and wings, worked out where they are drawn |
 | [0651](0651-fish-in-the-bay.md) | Fish and jellies follow from the clock, on the client alone |
 | [0652](0652-more-kinds-of-animals.md) | Parakeets, vultures, quail, cats, hummingbirds and bats |
@@ -393,3 +389,7 @@ core crate, and any exception to the engineering standards.
 | [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |
 | [0680](0680-the-client-hears-what-it-sees.md) | Sounds of the newest features follow from what is shown, and the server says only four new kinds of noise |
 | [0681](0681-voices-without-words.md) | People who talk have voices without words, each their own |
+| [0730](0730-bus-lines.md) | Buses run on lines that the game that uses them names |
+| [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
+| [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
+| [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
