@@ -16,6 +16,7 @@ mod concert;
 mod crossing;
 mod doings;
 mod fares;
+pub(super) mod festive;
 mod film;
 mod grip;
 mod homes;
@@ -289,6 +290,8 @@ struct Slot {
 /// A road people walk beside.
 struct Stretch {
     kind: RoadKind,
+    /// Whether it is the middle of a street for people on foot.
+    is_on_foot: bool,
     /// The frame the line is measured in.
     frame: LocalFrame,
     /// The road's centre line, in metres east and north.
@@ -927,6 +930,7 @@ impl Town {
                 })
                 .collect();
             stretches.push(Stretch {
+                is_on_foot: ow_built::is_street_on_foot(road),
                 kind: road.kind,
                 frame,
                 bounds: Stretch::bounds_of(&line),

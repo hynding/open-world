@@ -41,6 +41,7 @@ mod mail_truck_mesh;
 mod mods;
 mod narrator;
 mod night_mesh;
+mod occasion_mesh;
 mod origin;
 mod paraglider_mesh;
 mod paving;

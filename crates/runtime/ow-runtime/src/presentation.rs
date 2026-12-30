@@ -615,6 +615,11 @@ impl Presenter {
                     | StandIn::Riding
                     | StandIn::Paddling
                     | StandIn::Windsurfing
+                    | StandIn::Drumming
+                    | StandIn::BearingFlag
+                    | StandIn::Gowned
+                    | StandIn::Ghost
+                    | StandIn::Witch
                     | StandIn::Strumming
                     | StandIn::Dancing
                     | StandIn::Filming
@@ -877,6 +882,11 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
         | StandIn::Riding
         | StandIn::Paddling
         | StandIn::Windsurfing
+        | StandIn::Drumming
+        | StandIn::BearingFlag
+        | StandIn::Gowned
+        | StandIn::Ghost
+        | StandIn::Witch
         | StandIn::Strumming
         | StandIn::Dancing
         | StandIn::Filming

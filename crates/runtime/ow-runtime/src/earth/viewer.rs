@@ -26,6 +26,7 @@ use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
+use crate::earth::holidays::{self, HolidayLayer};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
 use crate::earth::kerb_bins::{self, BinLayer, Comer};
@@ -80,6 +81,7 @@ use crate::{
     ClientContext, ClientModule, DoorRequest, DoorStands, Entry, Menu, PlacedLandmark, PlacedWheel,
     Pressed, Settings, Spelling,
 };
+use ow_agents::Holiday;
 use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
@@ -391,6 +393,7 @@ pub struct EarthViewer {
     wrack: WrackLayer,
     squirrels: Squirrels,
     kerb_bins: BinLayer,
+    holidays: HolidayLayer,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -794,6 +797,7 @@ impl EarthViewer {
             wrack: WrackLayer::default(),
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
+            holidays: HolidayLayer::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -2100,6 +2104,7 @@ impl EarthViewer {
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
         telemetry.gauge("wildlife.sanderlings", self.waders.count() as f64);
         self.show_kerb_bins(context, eye);
+        self.show_holidays(context, eye, sun_rad);
     }
 
     /// Finds the posts by the water round the eye that a bird may rest on, if it is time to.
@@ -2118,6 +2123,35 @@ impl EarthViewer {
             }
         }
         self.perchers.look(eye, seconds, &posts);
+    }
+
+    /// Shows what the houses and trees round the eye are dressed up with near a holiday.
+    fn show_holidays(&mut self, context: &mut ClientContext<'_>, eye: DVec3, sun_rad: f64) {
+        let (Some(built), Some(terrain)) = (&self.built, &self.terrain) else {
+            return;
+        };
+        let status = context.status;
+        let holiday = status.and_then(|status| Holiday::of_number(status.holiday));
+        let tiles = built.tiles_shown();
+        if self.holidays.wants_a_look(eye, holiday, tiles) {
+            let near = if holiday.is_some() {
+                (
+                    built.facades_near(eye, holidays::HOUSES_WITHIN_M),
+                    built.crowned_trees_near(eye, holidays::TREES_WITHIN_M),
+                )
+            } else {
+                Default::default()
+            };
+            let share = status.map_or(0.0, |status| f64::from(status.dressed_share));
+            let ground_m =
+                |at: Geodetic| terrain.ground_height_m(at.latitude_rad, at.longitude_rad);
+            self.holidays
+                .look(eye, (holiday, share), tiles, near, &ground_m);
+        }
+        let power_on = status.is_none_or(|status| status.power_on);
+        self.holidays.update(context.ports, sun_rad, power_on);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("street.dressed", self.holidays.count() as f64);
     }
 
     /// Shows the bins at the kerb round the eye where they are to be emptied today.
@@ -3203,6 +3237,7 @@ impl ClientModule for EarthViewer {
                         terrain.level_at(latitude, longitude) >= Some(bathers::GROUND_FROM_LEVEL);
                     is_fine.then(|| ground_m(latitude, longitude)).flatten()
                 };
+                self.bathers.make_room(context.snapshot);
                 self.bathers.update(context.ports, eye, day, built, &fine_m);
                 self.kites.update(
                     context.ports,

@@ -8,6 +8,7 @@
 use super::coarse::Fineness;
 use super::form::{Own, PLAIN, Place, Ring, eased, push_form, push_form_of, shade, smooth};
 use super::pose::{Frames, Joint, Pose};
+use super::worn::Costume;
 use crate::primitives::push_box;
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
@@ -122,6 +123,7 @@ pub(crate) struct Looks {
     guitar: bool,
     paddle: bool,
     phone: bool,
+    costume: Option<Costume>,
     /// Which umbrella they own, and whether it is up.
     umbrella: u8,
     is_under_umbrella: bool,
@@ -165,6 +167,7 @@ impl Looks {
             guitar: false,
             paddle: false,
             phone: false,
+            costume: None,
             umbrella: pick(UMBRELLAS.len() as u64 * u64::from(GOES_WITHOUT_ONE_IN)) as u8,
             is_under_umbrella: false,
             shorts: pick(SHORTS_ONE_IN) == 0,
@@ -228,6 +231,21 @@ impl Looks {
     /// The same person with a phone held up, or without.
     pub(crate) fn with_phone(self, phone: bool) -> Self {
         Self { phone, ..self }
+    }
+
+    /// The same person with what they wear or carry on some day, or without.
+    pub(crate) fn in_costume(self, costume: Option<Costume>) -> Self {
+        let own_hat = !matches!(
+            costume,
+            Some(Costume::Sheet | Costume::Witch | Costume::Gown)
+        );
+        Self {
+            costume,
+            cap: self.cap && own_hat,
+            shades: self.shades && own_hat,
+            beard: self.beard && own_hat,
+            ..self
+        }
     }
 
     /// Whether they have an umbrella with them.
@@ -321,6 +339,8 @@ pub(crate) enum Part {
     Phone,
     Umbrella,
     Paddle,
+    /// What somebody wears or carries on some day.
+    Worn(Costume),
 }
 
 impl Part {
@@ -333,7 +353,7 @@ impl Part {
             Self::Head | Self::Forearm | Self::Hand | Self::Knee | Self::BareShin => Cloth::Skin,
             Self::Hair | Self::LongHair | Self::Beard => Cloth::Hair,
             Self::Helmet | Self::Cap => Cloth::Helmet,
-            Self::Guitar | Self::Phone | Self::Shades | Self::Paddle => Cloth::Own,
+            Self::Guitar | Self::Phone | Self::Shades | Self::Paddle | Self::Worn(_) => Cloth::Own,
             Self::Umbrella => Cloth::Umbrella,
         }
     }
@@ -385,6 +405,11 @@ impl Part {
         .chain(looks.guitar.then_some((Self::Guitar, Joint::Chest)))
         .chain(looks.phone.then_some((Self::Phone, Joint::Chest)))
         .chain(looks.paddle.then_some((Self::Paddle, Joint::Paddle)))
+        .chain(
+            looks
+                .costume
+                .map(|costume| (Self::Worn(costume), Joint::Chest)),
+        )
         .chain(
             looks
                 .is_under_umbrella
@@ -573,6 +598,7 @@ impl Part {
             Self::Phone => push_phone(&mut mesh),
             Self::Umbrella => push_umbrella(&mut mesh),
             Self::Paddle => push_paddle(&mut mesh),
+            Self::Worn(costume) => costume.mesh(&mut mesh),
             Self::Shin => push_form(
                 &mut mesh,
                 CLOTH_FINE,
@@ -1512,7 +1538,9 @@ mod tests {
                 Part::Beard,
             ]
             .map(|part| (part, Joint::Neck)),
-        ) {
+        )
+        .chain(Costume::ALL.map(|costume| (Part::Worn(costume), Joint::Chest)))
+        {
             let mesh = part.mesh();
             mesh.validate().unwrap();
             // What it encloses is positive where its faces look out.

@@ -102,6 +102,7 @@ mod mail;
 mod market;
 mod medics;
 mod mods;
+mod occasions;
 mod off_road;
 mod onlookers;
 mod paddleboard;
@@ -251,6 +252,7 @@ pub use mail::{MailReport, check_mail};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
 pub use mods::{ModsReport, check_mods};
+pub use occasions::{OccasionReport, check_occasions};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use onlookers::{OnlookersReport, check_onlookers};
 pub use paddleboard::{PaddleboardReport, check_paddleboard};
@@ -1745,6 +1747,11 @@ impl ClientModule for Scripted {
                                 | StandIn::Strumming
                                 | StandIn::Dancing
                                 | StandIn::Filming
+                                | StandIn::Drumming
+                                | StandIn::BearingFlag
+                                | StandIn::Gowned
+                                | StandIn::Ghost
+                                | StandIn::Witch
                                 | StandIn::Swimming
                                 | StandIn::Torso,
                             ..
