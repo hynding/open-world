@@ -338,3 +338,5 @@ core crate, and any exception to the engineering standards.
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
 | [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
+| [0550](0550-buildings-come-down.md) | Walls bear weight, so that small buildings fall into heaps and large ones lose a bay when too much of them is gone |
+| [0551](0551-street-things-and-walls-by-hand.md) | Street things come apart into their pieces, a wrench unbolts them and a sledgehammer breaks walls |

@@ -46,6 +46,7 @@ mod parking;
 mod piles;
 mod roof;
 mod room;
+mod ruin;
 mod shopfront;
 mod stock;
 mod street_sign;
@@ -76,7 +77,9 @@ pub use entrance::{
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
-pub use fittings::{FLAGPOLE_M, Fitting, FittingKind, TABLE_SEAT_OUT_M, add_fittings, fittings};
+pub use fittings::{
+    FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fittings, fittings,
+};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
@@ -107,6 +110,7 @@ pub use paint::{
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use room::{home_places, room_places};
+pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};

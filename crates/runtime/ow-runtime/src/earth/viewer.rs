@@ -3378,6 +3378,7 @@ impl ClientModule for EarthViewer {
             let puddles = self.puddles.count() as f64;
             context.ports.telemetry.gauge("puddles", puddles);
         }
+        self.dust.comes_down(context.noises);
         self.dust.update(
             context.ports,
             (context.status, context.snapshot),
