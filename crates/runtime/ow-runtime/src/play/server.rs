@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 
 mod aboard;
 mod adrift;
+mod balls;
 mod beast;
 mod bench;
 mod berths;
@@ -785,6 +786,8 @@ struct Prop {
     mass_kg: f32,
     /// How it sits in the water.
     loose: Option<ow_nature::Loose>,
+    /// Whether it bursts under a vehicle.
+    bursts: bool,
 }
 
 /// What is kept of a player who left, for when they come back.
@@ -2922,6 +2925,7 @@ impl PlayServer {
                 entity,
                 mass_kg,
                 loose: adrift::sits_as(&shape, body, physics),
+                bursts: look == PrimitiveShape::Prop(Model::BeachBall),
             });
         }
     }
@@ -4575,6 +4579,7 @@ impl ServerModule for PlayServer {
             }
         }
 
+        self.step_balls(context);
         for prop in &self.props {
             if let (Ok(state), Some(transform)) = (
                 context.ports.physics.body_state(prop.body),

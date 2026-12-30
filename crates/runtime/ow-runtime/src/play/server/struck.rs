@@ -99,6 +99,16 @@ impl Oncoming {
         f64::from(self.velocity.length())
     }
 
+    /// Half its own width and half its length, in metres.
+    pub(super) fn outline_m(&self) -> (f32, f32) {
+        let reach_m = if self.in_traffic {
+            TRAFFIC_REACH_M
+        } else {
+            BODY_REACH_M
+        };
+        (self.half_m.0 - reach_m, self.half_m.1 - reach_m)
+    }
+
     /// Whether it strikes someone whose feet are at a place now or in the
     /// next `dt` seconds.
     pub(super) fn strikes(&self, feet: DVec3, dt: f64) -> bool {
