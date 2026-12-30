@@ -411,10 +411,10 @@ core crate, and any exception to the engineering standards.
 | [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
 | [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
 | [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
-| [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
-| [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
 | [0740](0740-first-steps-are-done-by-doing.md) | First steps are the player's own, and done by doing them |
 | [0741](0741-the-game-opens-with-ways-to-begin.md) | The game opens with the ways to begin, and the menu says what there is to do |
+| [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
+| [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
 | [0770](0770-friends-ride-along.md) | Friends ride along in what one of them drives |
 | [0771](0771-friends-do-a-mission-together.md) | Friends near whoever took a mission on do it with them, and each is paid |
 | [0772](0772-friends-bring-orders-together.md) | Friends bring a shop's orders together and share what is paid |
@@ -424,6 +424,9 @@ core crate, and any exception to the engineering standards.
 | [0781](0781-trees-are-felled-by-hand.md) | An axe takes a share of a trunk with each blow, by how thick it is, and leaves lumber |
 | [0782](0782-binoculars-are-a-telescope-in-the-hand.md) | Binoculars are looked through as a telescope is, for as long as one stands still |
 | [0783](0783-the-dog-fetches-a-ball.md) | The dog runs after a tennis ball its owner throws, and brings it back into their bag |
+| [0790](0790-what-takes-long-about-a-tile-is-done-beside-the-tick.md) | What takes long about a tile is worked out beside the tick, or in counted turns |
+| [0791](0791-first-on-the-map-then-in-metres.md) | Searches pass over what cannot be near by degrees first, and measure in metres second |
+| [0792](0792-first-uses-do-not-hold-up-a-frame.md) | Sounds and bodies are made beside the frame that first needs them |
 | [0810](0810-light-patterns-on-the-sea-floor.md) | The sun throws a net of light on the shallow sea floor |
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |

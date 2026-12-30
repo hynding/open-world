@@ -3,7 +3,7 @@
 
 use super::PlayServer;
 use super::town::inside;
-use ow_built::{GeoPoint, RoadKind};
+use ow_built::{Building, GeoPoint, Nearby, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, hypot};
 use std::f64::consts::TAU;
@@ -79,11 +79,29 @@ impl Taken {
     }
 }
 
+/// The level frame at the sea under or over a place.
+fn level(at: Geodetic) -> LocalFrame {
+    LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0))
+}
+
+/// A point of the map in metres east and north in a frame.
+fn flat(frame: &LocalFrame, point: GeoPoint) -> (f64, f64) {
+    let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+    let local = frame.to_local(at.to_ecef());
+    (local.x, -local.z)
+}
+
+/// The corners of a building in metres east and north in a frame.
+fn outline(building: &Building, frame: &LocalFrame) -> Vec<(f64, f64)> {
+    let corners = building.footprint.iter();
+    corners.map(|corner| flat(frame, *corner)).collect()
+}
+
 impl PlayServer {
     /// The first place with nothing within `clear_m` metres of it: `first`,
     /// or else the nearest to it that is found by looking round.
     pub(super) fn room_near(&self, first: Geodetic, clear_m: f64) -> Room {
-        let frame = LocalFrame::at(Geodetic::new(first.latitude_rad, first.longitude_rad, 0.0));
+        let frame = level(first);
         let place = |(east, north): (f64, f64)| {
             Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)))
         };
@@ -125,7 +143,8 @@ impl PlayServer {
             if !level {
                 continue;
             }
-            let taken = taken.get_or_insert_with(|| self.taken_around(&frame));
+            let taken =
+                taken.get_or_insert_with(|| self.taken_around(first, LOOKED_WITHIN_M + clear_m));
             if taken.is_free(spot, clear_m) {
                 let at = place(spot);
                 return Room::At(Geodetic::new(at.latitude_rad, at.longitude_rad, height_m));
@@ -136,38 +155,48 @@ impl PlayServer {
 
     /// Whether no building or pier is within `clear_m` metres of a place.
     pub(super) fn is_clear_of_buildings(&self, at: Geodetic, clear_m: f64) -> bool {
-        let level = Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0);
-        let mut taken = self.taken_around(&LocalFrame::at(level));
-        taken.roads.clear();
-        taken.trees.clear();
+        let nearby = Nearby::new(at, clear_m);
+        let buildings = self.ground.built_tiles().flat_map(|tile| &tile.buildings);
+        // Hardly any is near enough to be looked at closely.
+        let mut near = buildings
+            .filter(|building| nearby.may_meet(&building.footprint))
+            .peekable();
+        if near.peek().is_none() {
+            return true;
+        }
+        let taken = Taken {
+            outlines: near.map(|building| outline(building, &level(at))).collect(),
+            ..Taken::default()
+        };
         taken.is_free((0.0, 0.0), clear_m)
     }
 
-    /// Everything that takes up room within reach of a frame's origin.
-    fn taken_around(&self, frame: &LocalFrame) -> Taken {
-        let flat = |point: &GeoPoint| {
-            let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
-            let local = frame.to_local(at.to_ecef());
-            (local.x, -local.z)
-        };
+    /// Everything that takes up room within `within_m` metres of a place, in a level frame
+    /// there. More may be in it.
+    fn taken_around(&self, at: Geodetic, within_m: f64) -> Taken {
+        let frame = level(at);
+        let flat = |point: &GeoPoint| flat(&frame, *point);
+        let nearby = Nearby::new(at, within_m);
         let mut taken = Taken::default();
         for tile in self.ground.built_tiles() {
-            for building in &tile.buildings {
-                taken
-                    .outlines
-                    .push(building.footprint.iter().map(flat).collect());
-            }
+            let buildings = tile.buildings.iter();
+            let near = buildings.filter(|building| nearby.may_meet(&building.footprint));
+            taken
+                .outlines
+                .extend(near.map(|building| outline(building, &frame)));
             for road in tile.roads.iter().filter(|road| road.kind != RoadKind::Path) {
                 let half_m = f64::from(road.width_m) / 2.0;
+                let nearby = Nearby::new(at, within_m + half_m);
                 for pair in road.points.windows(2) {
-                    if let [a, b] = pair {
+                    if let [a, b] = pair
+                        && nearby.may_meet([&a.point, &b.point])
+                    {
                         taken.roads.push((flat(&a.point), flat(&b.point), half_m));
                     }
                 }
             }
-            taken
-                .trees
-                .extend(tile.trees.iter().map(|tree| flat(&tree.point)));
+            let trees = tile.trees.iter().filter(|tree| nearby.has(tree.point));
+            taken.trees.extend(trees.map(|tree| flat(&tree.point)));
         }
         taken
     }

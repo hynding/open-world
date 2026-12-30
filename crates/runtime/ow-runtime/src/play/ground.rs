@@ -8,15 +8,15 @@
 //! the ground is known even on an adapter with no collisions.
 
 use super::road_marks;
-use super::server::{Post, posts_beside, posts_of};
+use super::server::{Post, mail_on_foot, posts_beside, posts_of};
 use crate::again::Again;
 use crate::earth::street_things;
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, Fitting, FittingKind, GeoPoint, HallDoor, HouseDoor, KerbBins, Lift, ParkingRoom,
-    ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid,
-    door_steps, halls, has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of,
-    shop_windows, solid_as, street_lights,
+    BuiltTile, Fitting, FittingKind, GeoPoint, HallDoor, HouseDoor, KerbBins, Lift, MailStop,
+    ParkingRoom, ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh, deck_height_m,
+    docks_solid, door_steps, front_paths_of_houses, halls, has_docks, house_doors, is_fallen,
+    kerb_bins_before, lifts, reach_of, shop_windows, solid_as, street_lights,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -128,6 +128,11 @@ pub(super) struct BuiltWork {
     pub(super) lifts: Vec<Lift>,
     /// The buildings people walk into to do something there.
     pub(super) halls: Vec<HallDoor>,
+    /// The ways from the front doors of its houses to the street, each after the place of its
+    /// house among the buildings.
+    pub(super) paths: Vec<(u32, GeoPoint, GeoPoint)>,
+    /// Where whoever brings the mail on foot stops, one road after another.
+    pub(super) mail: Vec<MailStop>,
 }
 
 impl Collidable for BuiltTile {
@@ -148,6 +153,8 @@ impl Collidable for BuiltTile {
         |tile, work| work.parking = Some(Arc::new(ParkingRoom::new(tile))),
         |tile, work| work.doors = house_doors(tile),
         |tile, work| work.bins = kerb_bins_before(tile, &work.doors),
+        |tile, work| work.mail = mail_on_foot(tile, &work.doors, &work.bins),
+        |tile, work| work.paths = front_paths_of_houses(tile),
         |tile, work| {
             work.windows = shop_windows(tile);
             work.lifts = lifts(tile);

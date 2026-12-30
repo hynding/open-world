@@ -75,7 +75,11 @@ pub(super) struct Waves {
 const FEW_FROM_HZ: f32 = 620.0;
 
 fn look_up(wave: &[f32], turns: f32) -> f32 {
-    let at = turns.rem_euclid(1.0) * TURN as f32;
+    // What is over a whole turn, as `rem_euclid` has it, which is slow. No song lasts for more
+    // turns than an `i32` counts.
+    let part = turns - turns as i32 as f32;
+    let part = if part < 0.0 { part + 1.0 } else { part };
+    let at = part * TURN as f32;
     let index = at as usize;
     let along = at - index as f32;
     let a = wave.get(index % TURN).copied().unwrap_or(0.0);

@@ -44,6 +44,7 @@ mod lettering;
 mod lights;
 mod mesh;
 mod mural;
+mod nearby;
 mod own_walls;
 mod pads;
 mod paint;
@@ -106,7 +107,7 @@ pub use hall::{
 };
 pub use hedge::hedges_mesh;
 pub use home::{HomeRoom, home_rooms};
-pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops};
+pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
 pub use ladder::{Ladder, ladders};
 pub use leaves::{LeafPicture, leaf_picture};
 pub use lettering::add_shop_names;
@@ -122,6 +123,7 @@ pub use mesh::{
     buildings_mesh_as, buildings_solid, door_of, roads_mesh, solid_as, trees_look_as, trees_mesh,
     trees_mesh_as, trunk_of, wall_section_near,
 };
+pub use nearby::Nearby;
 pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use own_walls::bells;
 pub use pads::PAD_RADIUS_M;

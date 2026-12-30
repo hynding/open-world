@@ -1,9 +1,12 @@
 //! Coarser copies of a mesh, for what is too far off for its small parts to be seen.
 
-use super::Part;
+use super::{Looks, Part};
+use crate::errands::SOUNDS_PRIORITY;
 use ow_math::{DVec3, Vec3};
 use ow_port_render::MeshData;
-use std::collections::{BTreeMap, BTreeSet};
+use ow_port_task::{TaskOutput, TaskPort};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// How wide the cells are in which the details of somebody seen from some way off are drawn as
@@ -17,6 +20,10 @@ const ON_HEAD: f32 = 0.6;
 const MIDDLE_FROM_M: f64 = 18.0;
 const FAR_FROM_M: f64 = 50.0;
 const FINER_BEFORE: f64 = 0.9;
+/// Of how many people the parts are made before anybody is seen, and how urgent that is: as
+/// the sounds, for the first people are seen with the first street.
+const MADE_BESIDE: u64 = 200;
+const BESIDE_PRIORITY: f32 = SOUNDS_PRIORITY;
 
 /// How fine somebody is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -65,26 +72,52 @@ impl Fineness {
             let made = own.iter().find(|(of, _)| *of == (part, fineness));
             made.map(|(_, mesh)| Arc::clone(mesh))
         };
-        // What was held by one that stopped half way is whole all the same.
-        let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(mesh) = known(&mut made, self) {
+        // What was held by one that stopped half way is whole all the same. Nothing is made
+        // while it is held, so that whoever draws a frame does not wait for one made beside it.
+        let held = || MADE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(mesh) = known(&mut held(), self) {
             return mesh;
         }
+        let keep = |fineness: Self, mesh: MeshData| {
+            let mut made = held();
+            known(&mut made, fineness).unwrap_or_else(|| {
+                let mesh = Arc::new(mesh);
+                made.push(((part, fineness), Arc::clone(&mesh)));
+                mesh
+            })
+        };
         // The coarser ones are made out of the whole one, which whoever comes nearer needs.
-        let whole = known(&mut made, Self::Whole).unwrap_or_else(|| {
-            let mesh = Arc::new(part.mesh());
-            made.push(((part, Self::Whole), Arc::clone(&mesh)));
-            mesh
-        });
+        let whole = known(&mut held(), Self::Whole);
+        let whole = whole.unwrap_or_else(|| keep(Self::Whole, part.mesh()));
         let by = if part.is_on_head() { ON_HEAD } else { 1.0 };
         let cell_m = match self {
             Self::Whole => return whole,
             Self::Middle => MIDDLE_CELL_M,
             Self::Far => FAR_CELL_M,
         };
-        let mesh = Arc::new(coarser(&whole, cell_m * by));
-        made.push(((part, self), Arc::clone(&mesh)));
-        mesh
+        keep(self, coarser(&whole, cell_m * by))
+    }
+
+    /// Has what most people are made of made beside the frames, where there is another thread
+    /// for it, before the first of them come into sight. Asking again does nothing.
+    pub(crate) fn make_beside(task: &mut dyn TaskPort) {
+        let able = task.capabilities();
+        if able.runs_inline || able.parallelism < 2 {
+            return;
+        }
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        if ASKED.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let make = || -> TaskOutput {
+            for fineness in [Self::Far, Self::Middle] {
+                for (part, _) in (0..MADE_BESIDE).flat_map(|id| Part::all(Looks::of(id))) {
+                    let _ = fineness.of(part);
+                }
+            }
+            Box::new(())
+        };
+        task.spawn(BESIDE_PRIORITY, Box::new(make));
     }
 
     /// A part without what nobody can make out on somebody who is drawn this fine, so that as
@@ -115,8 +148,6 @@ struct Sum {
 /// together are mixed: a mesh of something with another thing over it is better made of the two
 /// done one by one. It has no places of a texture but one.
 fn coarser(mesh: &MeshData, cell_m: f32) -> MeshData {
-    let mut places: BTreeMap<[i32; 3], (Vec3, f32)> = BTreeMap::new();
-    let mut sums: BTreeMap<Spot, Sum> = BTreeMap::new();
     let mut spots: Vec<Spot> = Vec::with_capacity(mesh.positions.len());
     for (index, position) in mesh.positions.iter().enumerate() {
         let cell = position.map(|at| (at / cell_m).floor() as i32);
@@ -124,53 +155,68 @@ fn coarser(mesh: &MeshData, cell_m: f32) -> MeshData {
         let looks = normal
             .iter()
             .fold(0, |bits, along| bits << 1 | u8::from(*along < 0.0));
-        let place = places.entry(cell).or_insert((Vec3::ZERO, 0.0));
-        *place = (place.0 + Vec3::from_array(*position), place.1 + 1.0);
-        let sum = sums.entry((cell, looks)).or_default();
-        sum.normal += Vec3::from_array(normal);
+        spots.push((cell, looks));
+    }
+    // The spots get numbers in their order, and so do the cells, which hold a few each.
+    let mut order: Vec<u32> = (0..spots.len() as u32).collect();
+    order.sort_unstable_by_key(|index| spots[*index as usize]);
+    let mut numbered = vec![(0, 0); spots.len()];
+    let (mut spot_count, mut cell_count) = (0, 0);
+    let mut last: Option<Spot> = None;
+    for index in order {
+        let spot = spots[index as usize];
+        spot_count += usize::from(last != Some(spot));
+        cell_count += usize::from(last.is_none_or(|last| last.0 != spot.0));
+        last = Some(spot);
+        numbered[index as usize] = (spot_count - 1, cell_count - 1);
+    }
+    let mut places = vec![(Vec3::ZERO, 0.0); cell_count];
+    let mut sums = vec![Sum::default(); spot_count];
+    for (index, (spot, cell)) in numbered.iter().enumerate() {
+        let position = Vec3::from_array(mesh.positions[index]);
+        let place: &mut (Vec3, f32) = &mut places[*cell];
+        *place = (place.0 + position, place.1 + 1.0);
+        let sum = &mut sums[*spot];
+        sum.normal += Vec3::from_array(mesh.normals.get(index).copied().unwrap_or_default());
         let color = mesh.colors.get(index).copied().unwrap_or([1.0; 4]);
         for (into, own) in sum.color.iter_mut().zip(color) {
             *into += own;
         }
         sum.of += 1.0;
-        spots.push((cell, looks));
     }
+    let middle_of = |cell: usize| {
+        let (sum, of) = places[cell];
+        sum * (1.0 / of)
+    };
     let mut out = MeshData::default();
-    let mut numbers: BTreeMap<Spot, u32> = BTreeMap::new();
+    let mut numbers: Vec<Option<u32>> = vec![None; spot_count];
     let mut known: BTreeSet<[u32; 3]> = BTreeSet::new();
     for corners in mesh.indices.as_chunks::<3>().0 {
-        let mut three = [([0; 3], 0); 3];
-        for (spot, corner) in three.iter_mut().zip(corners) {
-            if let Some(own) = spots.get(*corner as usize) {
-                *spot = *own;
-            }
-        }
-        let [a, b, c] = three;
-        if a.0 == b.0 || b.0 == c.0 || c.0 == a.0 {
+        let [Some(a), Some(b), Some(c)] =
+            corners.map(|corner| numbered.get(corner as usize).copied())
+        else {
+            continue;
+        };
+        if a.1 == b.1 || b.1 == c.1 || c.1 == a.1 {
             continue;
         }
+        let three = [a, b, c];
         // One that was folded over by that looks into the body, and others cover it.
-        let at = three.map(|(cell, _)| {
-            let (sum, of) = places.get(&cell).copied().unwrap_or((Vec3::ZERO, 1.0));
-            sum * (1.0 / of)
-        });
+        let at = three.map(|(_, cell)| middle_of(cell));
         let faces = (at[1] - at[0]).cross(at[2] - at[0]);
-        let is_folded = three.iter().any(|spot| {
-            let looks = sums.get(spot).map_or(Vec3::ZERO, |sum| sum.normal);
-            faces.dot(looks) <= 0.0
-        });
+        let is_folded = three
+            .iter()
+            .any(|(spot, _)| faces.dot(sums[*spot].normal) <= 0.0);
         if is_folded {
             continue;
         }
-        let triangle = three.map(|spot| {
-            *numbers.entry(spot).or_insert_with(|| {
-                let (at, of) = places.get(&spot.0).copied().unwrap_or((Vec3::ZERO, 1.0));
-                out.positions.push((at * (1.0 / of)).to_array());
-                if let Some(sum) = sums.get(&spot) {
-                    let normal = sum.normal.normalize_or(Vec3::Y);
-                    out.normals.push(normal.to_array());
-                    out.colors.push(sum.color.map(|own| own / sum.of));
-                }
+        let triangle = three.map(|(spot, cell)| {
+            *numbers[spot].get_or_insert_with(|| {
+                let sum = sums[spot];
+                out.positions.push(middle_of(cell).to_array());
+                let normal = sum.normal.normalize_or(Vec3::Y);
+                out.normals.push(normal.to_array());
+                out.colors.push(sum.color.map(|own| own / sum.of));
                 out.positions.len() as u32 - 1
             })
         });

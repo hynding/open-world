@@ -1,9 +1,11 @@
 use super::*;
 use crate::airliners::AirSort;
-use crate::{ModSound, ModsHere};
+use crate::earth::TileInbox;
+use crate::{ClientPorts, ModSound, ModsHere};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_null::NullAudio;
+use ow_port_task::{Job, TaskCapabilities, TaskId, TaskOutput, TaskPort};
 use ow_session::{Appearance, NetId, PlayerStatus, ReplicatedEntity, Snapshot, StandIn};
 use ow_sound::{Noise, Recipe};
 use std::collections::BTreeSet;
@@ -143,6 +145,65 @@ impl Listener {
 }
 
 const CAR: Vec3 = Vec3::new(1.8, 1.4, 4.5);
+
+/// Jobs that are done when they are next asked for, as by another thread.
+#[derive(Default)]
+struct Beside(Vec<Job>, u64);
+
+impl TaskPort for Beside {
+    fn capabilities(&self) -> TaskCapabilities {
+        TaskCapabilities {
+            adapter_name: "beside".to_owned(),
+            parallelism: 2,
+            runs_inline: false,
+        }
+    }
+
+    fn spawn(&mut self, _priority: f32, job: Job) -> TaskId {
+        self.0.push(job);
+        TaskId(self.1 + self.0.len() as u64)
+    }
+
+    fn poll(&mut self) -> Vec<(TaskId, TaskOutput)> {
+        let first = self.1 + 1;
+        let jobs = std::mem::take(&mut self.0);
+        self.1 += jobs.len() as u64;
+        let numbered = (first..).map(TaskId).zip(jobs);
+        numbered.map(|(id, job)| (id, job())).collect()
+    }
+
+    fn pending(&self) -> usize {
+        self.0.len()
+    }
+}
+
+#[test]
+fn a_sound_that_is_not_made_yet_is_made_beside_the_frame_and_played_a_moment_later() {
+    let mut ports = ClientPorts::null();
+    ports.task = Box::new(Beside::default());
+    let mut inbox = TileInbox::new();
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let mut frame = |listener: &mut Listener| {
+        inbox.collect(&mut ports, FRAME_S);
+        listener.sound.make_beside(&mut ports, &mut inbox);
+        listener.frame();
+    };
+    // Those made ahead are asked for, and come.
+    frame(&mut listener);
+    frame(&mut listener);
+    assert!(listener.sound.mixer.is_ready(Recipe::Door));
+    let rare = Recipe::Starter;
+    assert!(!listener.sound.mixer.is_ready(rare));
+    listener.sound.mixer.exactly_once(Sounding::here(rare));
+    frame(&mut listener);
+    assert_eq!(listener.sound.mixer.still_made(), 1);
+    assert_eq!(listener.times(rare), 1);
+    // Asked for in the next frame and there in the one after.
+    frame(&mut listener);
+    frame(&mut listener);
+    assert!(listener.sound.mixer.is_ready(rare));
+    assert_eq!(listener.sound.mixer.still_made(), 0);
+}
 
 #[test]
 fn nothing_is_heard_while_the_world_has_not_come() {

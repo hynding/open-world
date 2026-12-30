@@ -642,11 +642,7 @@ fn piles_in(tile: &BuiltTile, laid: &Laid<'_>, frame: &LocalFrame) -> Vec<Plan> 
 
 /// The bays of a tile's car parks as places to park. Only those whose numbers are `wanted`
 /// are given.
-pub(crate) fn bays_to_park_in(
-    tile: &BuiltTile,
-    clear: &Clear,
-    wanted: &dyn Fn(u32) -> bool,
-) -> Vec<ParkingPlace> {
+pub(crate) fn bays_to_park_in(tile: &BuiltTile, clear: &Clear) -> Vec<ParkingPlace> {
     let mut places = Vec::new();
     each_area(tile, &mut |index, laid, frame| {
         if !laid.area.kind.has_bays() {
@@ -654,9 +650,6 @@ pub(crate) fn bays_to_park_in(
         }
         let (height_m, rise) = laid.plane();
         for bay in laid.bays(first_number(index), &has_room_in(tile, laid, frame, clear)) {
-            if !wanted(bay.number) {
-                continue;
-            }
             // Most drive in forward, and some back in.
             let backs_in = SeededRng::new(u64::from(bay.number)).next_f64() < 0.2;
             let turn = if backs_in { -1.0 } else { 1.0 };
@@ -898,7 +891,7 @@ mod tests {
             let at = frame.to_local(at.to_ecef());
             (at.x, -at.z)
         });
-        bays_to_park_in(tile, &clear, &|_| true)
+        bays_to_park_in(tile, &clear)
     }
 
     #[test]
