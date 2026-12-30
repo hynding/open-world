@@ -69,7 +69,9 @@ fn seated(physics: Box<dyn PhysicsPort>, more: &[(&str, f64)]) -> Result<Session
             ("emergency.comes_from_m", 100.0),
             ("emergency.out_of_sight_m", 60.0),
             ("time.fixed_hour", 17.0),
+            // The player drives along the kerb.
             ("traffic.parked_share", 0.0),
+            ("traffic.parks_share", 0.0),
             ("ecology.plants", 0.0),
         ] {
             let _ = config.rules.set(rule, value);
@@ -206,7 +208,9 @@ fn drive_past(session: &mut Session, for_s: f64) -> Result<(LawWatch, f64), Stri
         driven_s += 0.25;
     }
     session.set(|input| input.forward = -1.0);
-    let at_m = session.until("stopping", 10.0, |m| m.speed_m_s < 0.5)?.east_m;
+    let at_m = session
+        .until("stopping", 10.0, |m| m.speed_m_s < 0.5)?
+        .east_m;
     session.set(|input| input.forward = 0.0);
     Ok((resource(session), at_m))
 }

@@ -253,6 +253,8 @@ const CAR_ROOM_M: f64 = 2.6;
 /// from the walls of buildings that is, in metres.
 const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
 const LOOSE_ROOM_M: f64 = 2.2;
+/// How far from the side of a car a loose object is put at least, in metres.
+const LOOSE_FROM_CAR_M: f64 = 0.3;
 /// How far from the lines of a volleyball court both are, in metres, and how
 /// far off and in what steps a place clear of the courts is looked for.
 const COURT_ROOM_M: f64 = 3.0;
@@ -2962,6 +2964,19 @@ impl PlayServer {
             loose.into_iter().enumerate()
         {
             let at = spot(forward_m * side.0, right_m * side.1);
+            // A car that was left there in a game that goes on stays as it stands.
+            let room_m = f64::from(size.x.max(size.z)) * 0.5 + LOOSE_FROM_CAR_M;
+            let made = |unit: &CarUnit| unit.kind.rules(&self.car_rules);
+            let is_under = |unit: &CarUnit| {
+                let off = LocalFrame::at(unit.place).to_local(at.to_ecef());
+                let (sin, cos) = unit.heading_rad.sin_cos();
+                let (ahead_m, right_m) = (off.x * sin - off.z * cos, off.x * cos + off.z * sin);
+                ahead_m.abs() < made(unit).length_m * 0.5 + room_m
+                    && right_m.abs() < made(unit).width_m * 0.5 + room_m
+            };
+            if self.cars.iter().any(is_under) {
+                continue;
+            }
             let Some(terrain) = self.ground.height_m(at.latitude_rad, at.longitude_rad) else {
                 continue;
             };
