@@ -71,7 +71,8 @@ const HUB_REACHES: f32 = 0.45;
 const HUB_SCRAPES: f32 = 0.42;
 const HUB_HOLDS: f32 = 0.3;
 /// The share of its usual push that a driven wheel still gives while the one on the other
-/// side is gone: most of it goes where there is nothing to turn.
+/// side is gone: most of it goes where there is nothing to turn, unless the car's helps brake
+/// that side.
 const DRIVES_ALONE: f32 = 0.55;
 /// What a wheel that hangs loose keeps of its grip, what it drags, as a share of the weight
 /// on it, and how far it points outwards, in radians.
@@ -593,7 +594,9 @@ impl Car {
 
             let drives = !is_gone && axle > 0.0;
             let mut f_along = match (drives, wheels.get(i ^ 1)) {
-                (true, Some(Held::Off)) => drive_n * axle * DRIVES_ALONE,
+                (true, Some(Held::Off)) => {
+                    drive_n * axle * (DRIVES_ALONE + (1.0 - DRIVES_ALONE) * stability)
+                }
                 (true, _) => drive_n * axle,
                 (false, _) => 0.0,
             };
