@@ -26,6 +26,15 @@ const RUNS_DOWN_SHARE: f64 = 0.24;
 /// when it is out, in metres.
 const WAVE_IN_M: f64 = 3.4;
 const WAVE_OUT_M: f64 = 0.5;
+/// How far from the edge of the water they stand where it is known, how fast they run from
+/// one that comes, in metres and metres per second, and how long before it they set off, in
+/// seconds, looked at in so many steps.
+const KEEPS_OFF_M: f64 = 0.35;
+const RUNS_M_S: f64 = 2.8;
+const SEES_COMING_S: f64 = 3.5;
+const SEEN_IN_STEPS: u32 = 14;
+/// One that goes slower than this up or down the sand does not run, in metres per second.
+const STANDS_M_S: f64 = 0.35;
 /// How uneven their line is, in metres, and how much later the last runs, in
 /// seconds.
 const UNEVEN_M: f64 = 0.8;
@@ -85,9 +94,29 @@ pub fn sanderlings_along_m(seed: u64, seconds: f64) -> f64 {
     ((seconds / WANDERS_S + from) * TAU).sin() * WANDERS_M
 }
 
+/// How far up the sand the edge of the water is at some second, in metres from where it
+/// would be without waves.
+pub type EdgeM<'a> = &'a dyn Fn(f64) -> f64;
+
+/// How far up from the edge of the still water the flock stands at `seconds`, in metres: far
+/// enough for no wave to catch them, who run no faster than they can.
+fn ahead_of(edge_m: EdgeM<'_>, seconds: f64) -> f64 {
+    (0..=SEEN_IN_STEPS)
+        .map(|step| {
+            let later_s = f64::from(step) * SEES_COMING_S / f64::from(SEEN_IN_STEPS);
+            edge_m(seconds + later_s) - later_s * RUNS_M_S
+        })
+        .fold(0.0, f64::max)
+}
+
 /// Where one bird is on the sand at `seconds`: how far along the shore and how far up from
 /// the edge of the water, in metres, and whether it runs.
-fn on_the_sand(seed: u64, number: u32, seconds: f64) -> ((f64, f64), bool) {
+fn on_the_sand(
+    seed: u64,
+    number: u32,
+    seconds: f64,
+    edge_m: Option<EdgeM<'_>>,
+) -> ((f64, f64), bool) {
     let mut flock = SeededRng::new(seed).fork(2);
     let wave_s = flock.range(WAVE_S.0, WAVE_S.1);
     let from = flock.next_f64();
@@ -103,6 +132,13 @@ fn on_the_sand(seed: u64, number: u32, seconds: f64) -> ((f64, f64), bool) {
     let is_in = smoothstep(0.0, RUNS_UP_SHARE, into) * (1.0 - smoothstep(down_from, down_to, into));
     let runs = into < RUNS_UP_SHARE || (down_from..down_to).contains(&into);
     let along_m = sanderlings_along_m(seed, seconds) + aside_m;
+    if let Some(edge_m) = edge_m {
+        const STEP_S: f64 = 0.1;
+        let now_m = ahead_of(edge_m, seconds);
+        let went_m = ahead_of(edge_m, seconds + STEP_S) - now_m;
+        let runs = went_m.abs() > STANDS_M_S * STEP_S;
+        return ((along_m, KEEPS_OFF_M + up_m + now_m), runs);
+    }
     let up_m = WAVE_OUT_M + up_m + (WAVE_IN_M - WAVE_OUT_M) * is_in;
     ((along_m, up_m), runs)
 }
@@ -110,14 +146,16 @@ fn on_the_sand(seed: u64, number: u32, seconds: f64) -> ((f64, f64), bool) {
 /// How the bird `number` of the flock with a seed is at `seconds` of the world's
 /// clock, from the edge of the water in the middle of its stretch of shore. The
 /// sea is the way `to_sea_rad`, a compass direction in radians. `ago_s` is how
-/// long ago the flock was frightened, if it still flies. How high the sand is
-/// where it stands is left to the caller.
+/// long ago the flock was frightened, if it still flies. `edge_m` says where the waves have
+/// the edge of the water, where that is known: they keep just ahead of it. How high the
+/// sand is where it stands is left to the caller.
 pub fn sanderling(
     seed: u64,
     number: u32,
     seconds: f64,
     to_sea_rad: f64,
     ago_s: Option<f64>,
+    edge_m: Option<EdgeM<'_>>,
 ) -> Pigeon {
     let (sin, cos) = to_sea_rad.sin_cos();
     // Along the shore is to the left of the sea, and up the beach away from it.
@@ -137,7 +175,7 @@ pub fn sanderling(
         // Out over the water in a loop and back to where they would be by then.
         let place = |later_s: f64| {
             let flown_s = flown_s + later_s;
-            let ((along_m, up_m), _) = on_the_sand(seed, number, seconds + later_s);
+            let ((along_m, up_m), _) = on_the_sand(seed, number, seconds + later_s, edge_m);
             let turn = smoothstep(0.0, lasts_s, flown_s) * TAU;
             let up =
                 smoothstep(0.0, 1.2, flown_s) * (1.0 - smoothstep(-1.4, 0.0, flown_s - lasts_s));
@@ -159,8 +197,8 @@ pub fn sanderling(
             wings: PigeonWings::Spread(0.05 + beat * BEAT_RAD),
         };
     }
-    let (at, runs) = on_the_sand(seed, number, seconds);
-    let (next, _) = on_the_sand(seed, number, seconds + 0.1);
+    let (at, runs) = on_the_sand(seed, number, seconds, edge_m);
+    let (next, _) = on_the_sand(seed, number, seconds + 0.1, edge_m);
     let (here, soon) = (compass(at), compass(next));
     // One that stands and picks faces the water and a little to where it wanders.
     let faces_rad = to_sea_rad + own.range(-0.9, 0.9);
@@ -202,7 +240,7 @@ mod tests {
         for tick in 0..800 {
             let seconds = 500.0 + f64::from(tick) * 0.05;
             let birds: Vec<_> = (0..6)
-                .map(|number| sanderling(4, number, seconds, TO_SEA_RAD, None))
+                .map(|number| sanderling(4, number, seconds, TO_SEA_RAD, None, None))
                 .collect();
             let bird = birds[2];
             assert_eq!((bird.wings, bird.at_m.1), (PigeonWings::Folded, 0.0));
@@ -226,13 +264,38 @@ mod tests {
     }
 
     #[test]
+    fn they_keep_ahead_of_the_waves_that_are_drawn() {
+        // Ten metres up the sand in three seconds, and back in seven.
+        let edge_m = |seconds: f64| {
+            let into = seconds.rem_euclid(12.0);
+            let far = if into < 3.0 {
+                1.0 - (1.0 - into / 3.0).powi(2)
+            } else {
+                1.0 - ((into - 3.0) / 7.0).min(1.0).powi(2)
+            };
+            10.0 * far
+        };
+        let mut last_m = None::<f64>;
+        for tick in 0..600 {
+            let seconds = 90.0 + f64::from(tick) * 0.1;
+            let bird = sanderling(4, 2, seconds, TO_SEA_RAD, None, Some(&edge_m));
+            let up_m = up_m(&bird);
+            assert!(up_m > edge_m(seconds), "{up_m} m at {seconds} s");
+            if let Some(last_m) = last_m {
+                assert!((up_m - last_m).abs() < 0.35, "{last_m} to {up_m}");
+            }
+            last_m = Some(up_m);
+        }
+    }
+
+    #[test]
     fn a_frightened_flock_goes_out_over_the_water_and_comes_back() {
         for number in 0..7 {
             let mut last = None::<Pigeon>;
             let mut out_m: f64 = 0.0;
             for tick in 0..=220 {
                 let ago_s = f64::from(tick) * 0.05;
-                let bird = sanderling(7, number, 60.0 + ago_s, TO_SEA_RAD, Some(ago_s));
+                let bird = sanderling(7, number, 60.0 + ago_s, TO_SEA_RAD, Some(ago_s), None);
                 out_m = out_m.max(-up_m(&bird));
                 if let Some(last) = last {
                     let went_m = (bird.at_m.0 - last.at_m.0)

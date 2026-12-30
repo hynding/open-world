@@ -328,3 +328,7 @@ core crate, and any exception to the engineering standards.
 | [0511](0511-low-cloud-off-the-sea.md) | Low cloud off the sea is a deck with an edge and a top, which hills stand out of |
 | [0512](0512-lightning-is-seen.md) | Lightning is dealt out by time and place, so that it is seen, heard and strikes the same for all |
 | [0513](0513-high-thin-cloud.md) | High thin cloud takes the colours of the sun after it has set on the ground |
+| [0530](0530-waves-run-up-the-sand.md) | Waves run up the sand by a published formula, on the client alone, and leave it wet |
+| [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
+| [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
+| [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |

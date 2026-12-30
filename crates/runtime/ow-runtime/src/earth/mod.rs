@@ -70,6 +70,7 @@ mod spouts;
 mod sprinklers;
 mod squirrels;
 mod standing;
+mod swash;
 mod terrain;
 mod tiles;
 mod tour;
@@ -79,6 +80,7 @@ mod waders;
 mod wakes;
 mod wheels;
 mod wisps;
+mod wrack;
 
 /// The name of the state every tileset has: the world as surveyed. Other
 /// states, such as a scenario's aftermath, hold only the layers that differ
