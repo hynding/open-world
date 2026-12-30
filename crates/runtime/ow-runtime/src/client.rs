@@ -11,7 +11,7 @@ use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_port_net::{Delivery, NetEvent};
-use ow_port_platform::{FilePort, InputEvent, TakenFile, Viewport};
+use ow_port_platform::{FilePort, InputEvent, Key, TakenFile, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
@@ -151,6 +151,7 @@ pub struct ClientContext<'a> {
     pub on_screen: &'a [PlacedWidget],
     /// What the player last used to play.
     pub device: Device,
+    devices: &'a Devices,
     /// What the player has chosen for themselves. What a module changes is
     /// kept.
     pub settings: &'a mut Settings,
@@ -314,9 +315,25 @@ impl ClientContext<'_> {
         files.map(|files| files.poll()).unwrap_or_default()
     }
 
-    /// Says for this frame whether there are friends to play with, or can be.
-    pub(crate) fn offer_friends(&mut self, offers: bool) {
-        self.aside.friends = offers;
+    /// Presses a key for the player in the next frame, by what it usually means: what they
+    /// chose from a list is done as if they had used the control for it.
+    pub(crate) fn press_for_them(&mut self, key: Key) {
+        self.aside.presses.push(key);
+    }
+
+    /// Tells the player something in the next frame, as [`Client::tell`] does.
+    pub(crate) fn tell(&mut self, words: String) {
+        self.aside.tells.push(words);
+    }
+
+    /// What the player calls the control that does what a key usually does, going about as
+    /// they do. `None` when their device has none for it.
+    pub(crate) fn name_of(&self, key: Key) -> Option<String> {
+        let activity = self
+            .status
+            .map_or(PlayerActivity::OnFoot, |status| status.activity);
+        self.devices
+            .name_of(key, activity, self.viewport, self.settings)
     }
 
     /// Says for this frame that the player is laying out a challenge.
@@ -1258,15 +1275,24 @@ impl Client {
         let viewport = self.ports.platform.viewport();
         let mut aside = std::mem::take(&mut self.aside);
         aside.door = self.door.stands;
+        for words in std::mem::take(&mut aside.tells) {
+            self.tell(&words);
+        }
+        let presses = std::mem::take(&mut aside.presses);
         let moment = Moment::of(self.status.as_ref(), viewport, &aside)
             .scaled(self.settings.text_scale(viewport));
-        let (input, steering) = self.devices.read(
+        let (mut input, steering) = self.devices.read(
             &input,
             &moment,
             real_seconds,
             &self.settings,
             (aside.raw_keys, aside.raw_buttons),
         );
+        for key in presses {
+            for pressed in [true, false] {
+                input.push(InputEvent::Key { key, pressed });
+            }
+        }
         // It is read whatever is used, so that nothing old is felt on the first press
         // of a gamepad.
         let rumbles = self
@@ -1357,6 +1383,7 @@ impl Client {
             files,
             can_wait: *can_wait,
             device: devices.using(),
+            devices,
             settings,
             told: narrator.told(),
             at_line,

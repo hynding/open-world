@@ -109,6 +109,8 @@ const SAY_SHOWN: usize = 48;
 const VOICE_ABOVE_PX: f32 = 38.0;
 /// How many things said are shown at once.
 const TALK_LINES: usize = 5;
+/// The line of a list the mark is at, which has a sign before it as well.
+const MARKED_LINE: [f32; 4] = [1.0, 0.82, 0.3, 1.0];
 const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
 
 /// How far down the screen the small map is where the bottom right corner is
@@ -154,10 +156,15 @@ fn cut_to(line: &str, room_px: f32, size_px: f32) -> String {
     format!("{kept}{DOTS}")
 }
 
-/// Which line of an open list on a touch screen is at a distance from the top
-/// of the screen in logical pixels, counted from 0.
-pub(crate) fn panel_line_at_px(y_px: f32) -> Option<usize> {
-    let line = (y_px - HIGH_PANEL_TOP_PX) / PANEL_LINE_PX;
+/// Which line of an open list is at a distance from the top of the screen in
+/// logical pixels, counted from 0. `crowded` is as in [`Hud::set_crowded`].
+pub(crate) fn panel_line_at_px(y_px: f32, crowded: bool) -> Option<usize> {
+    let top_px = if crowded {
+        HIGH_PANEL_TOP_PX
+    } else {
+        PANEL_TOP_PX
+    };
+    let line = (y_px - top_px) / PANEL_LINE_PX;
     (line >= 0.0).then_some(line as usize)
 }
 
@@ -960,7 +967,11 @@ impl Hud {
                 widget: Widget::Text {
                     text: line.clone(),
                     size_px: if number == 0 { TEXT_PX + 4.0 } else { TEXT_PX },
-                    color: if number == 1 { SOFT } else { WHITE },
+                    color: match number {
+                        _ if line.starts_with("> ") => MARKED_LINE,
+                        1 => SOFT,
+                        _ => WHITE,
+                    },
                 },
             })
             .collect()

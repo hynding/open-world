@@ -4,18 +4,28 @@ use super::{
     ACTIONS, BUTTONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, PACE_PERCENT, STICK_REST_PERCENT,
     Settings, TEXT_PERCENT, Units, VIEW_DEG, VOLUME_PERCENT, after, button_name, percent,
 };
-use crate::Spelling;
 use crate::devices::{Learner, Learns, Rig, Rigs};
+use crate::doable::Doable;
+use crate::{DoorStands, Spelling};
 use ow_port_platform::{GamepadButton, InputEvent, Key};
 
 /// How many keys are on a page of them.
 const KEYS_A_PAGE: usize = 5;
+/// How many things that can be done are on a page.
+const DOABLE_A_PAGE: usize = 6;
 /// How many lines of what was said are on a page.
 const SAID_A_PAGE: usize = 6;
 
 /// A list of settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
+    /// The way to everything the game has.
+    Game,
+    /// What is seldom wanted there.
+    More,
+    /// What the player can do just now, from a number on.
+    Here(usize),
+    /// The settings.
     Main,
     Screen,
     Sound,
@@ -30,7 +40,7 @@ enum Page {
     Rigs,
     /// Waiting for the key for an action, by its place in [`ACTIONS`].
     Key(usize),
-    /// How a gamepad and a touch screen are held.
+    /// How a mouse, a gamepad and a touch screen are held.
     Held,
     /// The buttons of a gamepad, from a number on.
     Buttons(usize),
@@ -51,12 +61,44 @@ pub enum Pressed {
     Friends,
     /// They were closed to spell something out.
     Spell(Spelling),
+    /// They were closed to do what a key does.
+    Press(Key),
+    /// They were closed to leave the game.
+    Leave,
+}
+
+/// What the way to everything in the game depends on, when it is opened.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Whereabouts {
+    /// Whether the player is in the world, rather than looking at it from outside.
+    pub(crate) plays: bool,
+    /// Whether they can step into the world or out of it.
+    pub(crate) door: DoorStands,
+    /// Whether they leave by closing the page of a browser.
+    pub(crate) in_browser: bool,
+    /// What going about as they do is called, and what they can do there.
+    pub(crate) doable: (&'static str, Vec<Doable>),
+    /// The keys that open things without this list, with what the player calls them.
+    pub(crate) names: Vec<(Key, String)>,
+}
+
+/// What a line of the way to everything does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// Opens a page of this menu.
+    Page(Page),
+    /// Closes it.
+    Out(Pressed),
 }
 
 /// The settings, open.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu {
     page: Page,
+    /// The page it was opened at, which closes it.
+    root: Page,
+    /// What the way to everything depends on.
+    whereabouts: Whereabouts,
     /// A wheel or a stick that is being shown to the game.
     learner: Option<Learner>,
     /// What the player was told, a line to a sentence, the last first.
@@ -81,6 +123,8 @@ impl Menu {
     pub fn new() -> Self {
         Self {
             page: Page::Main,
+            root: Page::Main,
+            whereabouts: Whereabouts::default(),
             learner: None,
             told: Vec::new(),
             said: String::new(),
@@ -96,6 +140,100 @@ impl Menu {
                 .flat_map(|text| crate::play::prompt_lines(text))
                 .collect(),
             ..Self::new()
+        }
+    }
+
+    /// The same, opened at the way to everything in the game.
+    pub(crate) fn at_game(self, whereabouts: Whereabouts) -> Self {
+        Self {
+            page: Page::Game,
+            root: Page::Game,
+            whereabouts,
+            ..self
+        }
+    }
+
+    /// The same, opened at what the player can do just now.
+    pub(crate) fn at_doable(self, whereabouts: Whereabouts) -> Self {
+        Self {
+            page: Page::Here(0),
+            root: Page::Here(0),
+            whereabouts,
+            ..self
+        }
+    }
+
+    /// The lines of the way to everything, with what each does.
+    fn ways(&self) -> Vec<(String, Way)> {
+        let at = &self.whereabouts;
+        // With the key that does it as well, to be learned by the way.
+        let press = |words: &str, key: Key| {
+            let name = at.names.iter().find(|(known, _)| *known == key);
+            let words = match name {
+                Some((_, name)) => format!("{words}: {name}"),
+                None => words.to_owned(),
+            };
+            (words, Way::Out(Pressed::Press(key)))
+        };
+        let page = |words: &str, page: Page| (words.to_owned(), Way::Page(page));
+        let out = |words: &str, pressed: Pressed| (words.to_owned(), Way::Out(pressed));
+        let mut ways = Vec::new();
+        match (self.page, at.plays) {
+            (Page::Game, true) => ways.extend([
+                page("What you can do here", Page::Here(0)),
+                press("Belongings", Key::I),
+                press("Phone", Key::N),
+                press("Map", Key::M),
+                press("Find a place", Key::T),
+                press("Challenges", Key::U),
+                press("Friends", Key::Y),
+                page("Settings", Page::Main),
+                page("Pictures, saving and leaving", Page::More),
+            ]),
+            (Page::Game, false) => {
+                ways.extend([
+                    press("How to look around", Key::H),
+                    press("Find a place", Key::T),
+                    press("Map", Key::M),
+                ]);
+                if at.door == DoorStands::Outside {
+                    ways.push(press("Step into the world here", Key::Enter));
+                }
+                ways.push(page("Settings", Page::Main));
+                if !at.in_browser {
+                    ways.push(out("Leave the game", Pressed::Leave));
+                }
+            }
+            (Page::More, _) => {
+                ways.extend([press("Photo mode", Key::P), press("Save the game", Key::F9)]);
+                if at.door == DoorStands::Inside {
+                    ways.push(press("Step out of the world", Key::Z));
+                }
+                if !at.in_browser {
+                    ways.push(out("Leave the game", Pressed::Leave));
+                }
+            }
+            _ => {}
+        }
+        ways
+    }
+
+    /// The lines about what the player can do just now, from a number on, with the key that
+    /// each presses, and whether there are more after them.
+    fn doable(&self, from: usize) -> (&[Doable], bool) {
+        let (_, all) = &self.whereabouts.doable;
+        let shown = all.get(from..).unwrap_or_default();
+        let shown = shown.get(..DOABLE_A_PAGE).unwrap_or(shown);
+        (shown, from + shown.len() < all.len())
+    }
+
+    /// The page before the open one, or `None` when that is the first.
+    fn before(&self) -> Option<Page> {
+        match self.page {
+            page if page == self.root => None,
+            Page::Here(from) if from > 0 => Some(Page::Here(from.saturating_sub(DOABLE_A_PAGE))),
+            Page::Here(_) | Page::More | Page::Main => Some(self.root),
+            _ => Some(Page::Main),
         }
     }
 
@@ -115,6 +253,32 @@ impl Menu {
         let hearing = &settings.hearing;
         let volumes = &hearing.volumes;
         let (heading, hint, choices): (&str, &str, Vec<String>) = match self.page {
+            Page::Game | Page::More => (
+                "Menu",
+                "Choose by number",
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
+            Page::Here(from) => {
+                let (shown, goes_on) = self.doable(from);
+                let mut lines = vec![
+                    self.whereabouts.doable.0.to_owned(),
+                    "Choose one to do it".to_owned(),
+                ];
+                let mut number = 0;
+                let mut count = |words: &str| {
+                    number += 1;
+                    format!("{number} {words}")
+                };
+                lines.extend(shown.iter().map(|one| match one.press {
+                    Some(_) => count(&one.words),
+                    None => one.words.clone(),
+                }));
+                if goes_on {
+                    lines.push(count("More"));
+                }
+                lines.push(self.way_back().to_owned());
+                return lines;
+            }
             Page::Main => (
                 "Settings",
                 "Choose by number",
@@ -175,7 +339,7 @@ impl Menu {
                     format!("Looking around: {}%", settings.look_percent),
                     format!("Up looks down: {}", on(settings.inverted)),
                     format!("Press once to run: {}", on(settings.run_toggles)),
-                    "Gamepad and touch screen".to_owned(),
+                    "Mouse, gamepad and touch screen".to_owned(),
                     format!(
                         "Press once to crouch, guard and speak: {}",
                         on(settings.holds_toggle)
@@ -208,10 +372,11 @@ impl Menu {
                     "Challenges".to_owned(),
                     format!("Speed of a world of your own: {}%", settings.pace_percent),
                     "Friends".to_owned(),
+                    format!("Hints for what is new to you: {}", on(settings.hints)),
                 ],
             ),
             Page::Held => (
-                "Settings: gamepad and touch screen",
+                "Settings: mouse, gamepad and touch",
                 "Choose a line again for its next value",
                 vec![
                     "What the buttons do".to_owned(),
@@ -222,6 +387,14 @@ impl Menu {
                     ),
                     format!("Right stick moves you: {}", on(settings.sticks_swapped)),
                     format!("Touch buttons at the left: {}", on(settings.left_handed)),
+                    format!(
+                        "The mouse looks around: {}",
+                        if settings.mouse_looks {
+                            "after a click"
+                        } else {
+                            "while a button is held"
+                        }
+                    ),
                 ],
             ),
             Page::Buttons(from) => (
@@ -328,12 +501,16 @@ impl Menu {
                 .enumerate()
                 .map(|(place, words)| format!("{} {words}", place + 1)),
         );
-        lines.push(if self.page == Page::Main {
-            "0 Back to the game".to_owned()
-        } else {
-            "0 Back".to_owned()
-        });
+        lines.push(self.way_back().to_owned());
         lines
+    }
+
+    fn way_back(&self) -> &'static str {
+        if self.before().is_none() {
+            "0 Back to the game"
+        } else {
+            "0 Back"
+        }
     }
 
     /// Takes what was done with a wheel or a stick that is being shown to the game,
@@ -408,11 +585,38 @@ impl Menu {
             return Pressed::Open;
         }
         if number == 0 {
-            if self.page == Page::Main {
+            let Some(before) = self.before() else {
                 return Pressed::Closed;
-            }
-            self.page = Page::Main;
+            };
+            self.page = before;
             return Pressed::Open;
+        }
+        match self.page {
+            Page::Game | Page::More => {
+                return match self.ways().get(number - 1) {
+                    Some((_, Way::Out(pressed))) => *pressed,
+                    Some((_, Way::Page(page))) => {
+                        self.page = *page;
+                        Pressed::Open
+                    }
+                    None => Pressed::Open,
+                };
+            }
+            Page::Here(from) => {
+                let (shown, goes_on) = self.doable(from);
+                let mut keys = shown.iter().filter_map(|one| one.press);
+                let count = keys.clone().count();
+                return match keys.nth(number - 1) {
+                    Some(key) => Pressed::Press(key),
+                    None => {
+                        if goes_on && number == count + 1 {
+                            self.page = Page::Here(from + DOABLE_A_PAGE);
+                        }
+                        Pressed::Open
+                    }
+                };
+            }
+            _ => {}
         }
         match (self.page, number) {
             (Page::Main, 8) => return Pressed::Spell(Spelling::Finding),
@@ -509,6 +713,11 @@ impl Menu {
             (Page::Help, 3) => settings.aim_help = !settings.aim_help,
             (Page::Help, 4) => settings.race = settings.race.next(),
             (Page::Help, 6) => settings.pace_percent = after(&PACE_PERCENT, settings.pace_percent),
+            (Page::Help, 8) => {
+                settings.hints = !settings.hints;
+                // Whoever wants them again gets all of them.
+                settings.hints_seen.clear();
+            }
             (Page::Held, 1) => self.page = Page::Buttons(0),
             (Page::Held, 2) => settings.rumble = !settings.rumble,
             (Page::Held, 3) => {
@@ -517,6 +726,7 @@ impl Menu {
             }
             (Page::Held, 4) => settings.sticks_swapped = !settings.sticks_swapped,
             (Page::Held, 5) => settings.left_handed = !settings.left_handed,
+            (Page::Held, 6) => settings.mouse_looks = !settings.mouse_looks,
             (Page::Controls, 7) => settings.set_hands(match settings.hands() {
                 Hands::Both => Hands::Left,
                 Hands::Left => Hands::Right,
@@ -729,5 +939,85 @@ mod tests {
         assert_eq!(menu.lines(&settings)[8], "7 Friends");
         let pressed = press(&mut menu, &mut settings, &[Key::Digit7]);
         assert_eq!(pressed, Pressed::Friends);
+    }
+
+    fn whereabouts(plays: bool, door: DoorStands, in_browser: bool) -> Whereabouts {
+        let name = |key: Key| Some(key.words().to_owned());
+        Whereabouts {
+            plays,
+            door,
+            in_browser,
+            doable: crate::doable::doable(ow_session::PlayerActivity::OnFoot, &name),
+            names: vec![(Key::M, "M".to_owned())],
+        }
+    }
+
+    #[test]
+    fn the_menu_leads_to_everything_and_back() {
+        let mut settings = Settings::default();
+        let open = |door, in_browser| Menu::new().at_game(whereabouts(true, door, in_browser));
+        let mut menu = open(DoorStands::Inside, false);
+        let lines = menu.lines(&settings);
+        assert_eq!((lines[0].as_str(), lines.len()), ("Menu", 12));
+        assert_eq!(lines[5], "4 Map: M");
+        assert_eq!(lines[11], "0 Back to the game");
+        let map = press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(map, Pressed::Press(Key::M));
+        // The settings are a step further in.
+        press(&mut menu, &mut settings, &[Key::Digit8, Key::Digit2]);
+        assert_eq!(menu.lines(&settings)[0], "Settings: sound");
+        let back = [Key::Escape, Key::Escape];
+        assert_eq!(press(&mut menu, &mut settings, &back), Pressed::Open);
+        assert_eq!(menu.lines(&settings)[0], "Menu");
+        press(&mut menu, &mut settings, &[Key::Digit9]);
+        let lines = menu.lines(&settings);
+        assert_eq!(
+            lines[4..],
+            ["3 Step out of the world", "4 Leave the game", "0 Back"]
+        );
+        let left = press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(left, Pressed::Leave);
+        let closed = press(&mut menu, &mut settings, &[Key::Escape, Key::Escape]);
+        assert_eq!(closed, Pressed::Closed);
+        // Whoever plays in a page closes the page.
+        let mut menu = open(DoorStands::Shut, true);
+        press(&mut menu, &mut settings, &[Key::Digit9]);
+        let nothing = press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit4]);
+        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 5));
+        // Opened by themselves the settings close at once.
+        let closed = press(&mut Menu::new(), &mut settings, &[Key::Escape]);
+        assert_eq!(closed, Pressed::Closed);
+    }
+
+    #[test]
+    fn what_can_be_done_is_done_from_the_list() {
+        let mut settings = Settings::default();
+        let mut menu = Menu::new().at_doable(whereabouts(true, DoorStands::Shut, false));
+        let lines = menu.lines(&settings);
+        assert_eq!(lines[0], "On foot");
+        assert_eq!(lines[2], "Walk: W A S D", "that is for the hands");
+        assert_eq!(lines[5], "1 Use what is near: E");
+        let used = press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(used, Pressed::Press(Key::E));
+        // Every page fits a low screen and every line of the last can be left again.
+        let mut pages = 1;
+        while let Some(more) = menu
+            .lines(&settings)
+            .iter()
+            .find_map(|line| line.strip_suffix(" More")?.parse::<usize>().ok())
+        {
+            let digits = [Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4];
+            let digits = [&digits[..], &[Key::Digit5, Key::Digit6, Key::Digit7]].concat();
+            press(&mut menu, &mut settings, &[digits[more - 1]]);
+            assert!(menu.lines(&settings).len() <= 10);
+            pages += 1;
+        }
+        assert!(pages > 1);
+        for _ in 1..pages {
+            let back = press(&mut menu, &mut settings, &[Key::Digit0]);
+            assert_eq!(back, Pressed::Open);
+        }
+        let closed = press(&mut menu, &mut settings, &[Key::Digit0]);
+        assert_eq!(closed, Pressed::Closed);
     }
 }
