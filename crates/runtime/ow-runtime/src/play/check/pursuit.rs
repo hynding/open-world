@@ -69,7 +69,9 @@ fn seated(physics: Box<dyn PhysicsPort>, more: &[(&str, f64)]) -> Result<Session
             ("emergency.comes_from_m", 100.0),
             ("emergency.out_of_sight_m", 60.0),
             ("time.fixed_hour", 17.0),
+            // The player drives along the kerb.
             ("traffic.parked_share", 0.0),
+            ("traffic.parks_share", 0.0),
             ("ecology.plants", 0.0),
         ] {
             let _ = config.rules.set(rule, value);
