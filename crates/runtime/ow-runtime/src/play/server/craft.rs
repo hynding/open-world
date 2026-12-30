@@ -49,7 +49,7 @@ use ow_weather::Weather;
 const CRAFT_REACH_M: f64 = 5.0;
 /// How far above the deck whoever leaves the helm of a boat comes down onto it, in metres:
 /// clear of a deck that the sea tilts.
-const LANDS_FROM_M: f64 = 0.15;
+pub(super) const LANDS_FROM_M: f64 = 0.15;
 /// The height above the ground the wind is read at for an aeroplane over
 /// ground that has not loaded, in metres.
 const UNKNOWN_GROUND_WIND_HEIGHT_M: f64 = 100.0;

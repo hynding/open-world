@@ -48,6 +48,7 @@ mod fetch;
 mod fire;
 mod fishing;
 mod footing;
+mod friends;
 mod garage;
 mod grunion;
 mod handover;
@@ -97,6 +98,7 @@ mod horses;
 mod open_ground;
 mod pads;
 mod parts;
+mod passengers;
 mod scooters;
 mod skateboard;
 mod skunks;
@@ -512,6 +514,13 @@ struct Player {
     driving: Option<usize>,
     /// The index of the aeroplane, boat or motorcycle being ridden.
     riding: Option<usize>,
+    /// The place they have in what a friend drives or rides.
+    along: Option<passengers::Along>,
+    /// The friend whose orders they help to bring.
+    helps: Option<PeerId>,
+    /// The private number of the friend they were handed over beside, and the second of play
+    /// until which they wait for them.
+    awaits_friend: Option<(u64, f64)>,
     /// How the player is in the air, when it is more than a jump.
     air: Option<Air>,
     gear_presses: u32,
@@ -803,6 +812,9 @@ struct Parked {
     /// What a neighbouring server handed over with them that they were
     /// riding, to be put under them.
     rode: Option<ow_session::HandedRide>,
+    /// The private number of the friend they rode along with as a neighbouring server
+    /// handed them over; 0 for nobody.
+    rides_with: u64,
     /// The second of play at which they left.
     left_s: f64,
     /// The moment of the world's clock when they were last here, in seconds since 1970 UTC.
@@ -1157,6 +1169,7 @@ pub struct PlayServer {
     /// How players asked to look who have not been given it yet.
     guises: BTreeMap<PeerId, Option<ow_session::Guise>>,
     players: BTreeMap<PeerId, Player>,
+    friends: friends::Friends,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
     /// Whether the aeroplane, the motorcycle, the boat, the submersible, the
@@ -1655,6 +1668,7 @@ impl PlayServer {
             car_rules: here.car,
             laws,
             players: BTreeMap::new(),
+            friends: friends::Friends::default(),
             cars: Vec::new(),
             crafts: Vec::new(),
             craft_spawned: [false; 6],
@@ -1955,6 +1969,8 @@ impl PlayServer {
             activity
         } else if player.driving.is_some() {
             PlayerActivity::Driving
+        } else if player.along.is_some() {
+            PlayerActivity::Passenger
         } else if !player.world_known || player.awaits_vehicle {
             PlayerActivity::Waiting
         } else if player.composure.is_down() {
@@ -2161,9 +2177,11 @@ impl PlayServer {
         let mut wheel = None;
         let mut brought = None;
         let mut rode = None;
+        let mut rides_with = 0;
         if let Some(parked) = self.parked.remove(&token) {
             brought = parked.brought;
             rode = parked.rode;
+            rides_with = parked.rides_with;
             // Somebody may have it by now, or have left it elsewhere.
             let rejoin_s = self.lobby_rules.rejoin_seconds;
             wheel = parked.car.filter(|_| seconds - parked.left_s <= rejoin_s);
@@ -2263,7 +2281,11 @@ impl PlayServer {
                 world_known: false,
                 deck_m,
                 deck_waited: 0,
-                awaits_vehicle: false,
+                awaits_vehicle: rides_with != 0,
+                along: None,
+                helps: None,
+                awaits_friend: (rides_with != 0)
+                    .then_some((rides_with, seconds + passengers::WAITS_FOR_DRIVER_S)),
                 news: Vec::new(),
                 kept: BTreeMap::new(),
                 script_done: false,
@@ -2334,7 +2356,12 @@ impl PlayServer {
         let missions = (self.players.get(&peer))
             .map(|player| self.kept_missions(player, true))
             .unwrap_or_default();
-        self.free_mission(peer, context);
+        // Whoever goes over to a neighbouring server takes it along.
+        if keep {
+            self.leave_mission(peer, context);
+        } else {
+            self.free_mission(peer, context);
+        }
         let Some(mut player) = self.players.remove(&peer) else {
             return;
         };
@@ -2384,6 +2411,7 @@ impl PlayServer {
                     car: player.driving,
                     brought: None,
                     rode: None,
+                    rides_with: 0,
                     until_s: if is_lasting {
                         f64::INFINITY
                     } else {
@@ -3006,16 +3034,17 @@ impl PlayServer {
             self.wakes_in_hospital(peer, context);
             return;
         }
+        if self.leave_friend(peer, context) {
+            return;
+        }
         let in_a_car = self
             .players
             .get(&peer)
             .is_some_and(|player| player.driving.is_some());
-        let car_in_reach = self.players.get(&peer).is_some_and(|player| {
-            let here = player.place.to_ecef();
-            self.cars
-                .iter()
-                .any(|unit| !unit.gone && unit.driver.is_none() && unit.away_m(here) <= CAR_REACH_M)
-        });
+        let car_in_reach = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| self.has_car_near(player));
         let panel_open = self
             .players
             .get(&peer)
@@ -3086,6 +3115,9 @@ impl PlayServer {
         if !panel_open && (self.give_aid(peer, context) || self.treat(peer, context)) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.get_in_with_friend(peer, context) {
+            return;
+        }
         if !in_a_car && self.use_craft(peer, context) {
             return;
         }
@@ -3153,6 +3185,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.toss_coin(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.use_friend(peer) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.let_go_along(peer, context) {
             return;
         }
@@ -3163,59 +3198,15 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.untie_near(peer, context) {
             return;
         }
+        let driven = self.players.get(&peer).and_then(|player| player.driving);
+        if let Some(index) = driven {
+            self.leave_car(peer, index, context);
+            return;
+        }
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
         let physics = context.ports.physics.as_mut();
-        if let Some(index) = player.driving {
-            let Some(unit) = self.cars.get_mut(index) else {
-                player.driving = None;
-                return;
-            };
-            let Ok(state) = physics.body_state(unit.body) else {
-                return;
-            };
-            if state.linear_velocity.length() > EXIT_SPEED_M_S {
-                return;
-            }
-            let left = state.transform.rotation.rotate(-Vec3::X);
-            let has_room = |out: Vec3| {
-                let radius_m = self.character_rules.radius_m;
-                let standing = Shape::Capsule {
-                    half_height_m: EXIT_HALF_M,
-                    radius_m: radius_m as f32,
-                };
-                let mut from = state.transform;
-                from.translation += (from.rotation.rotate(Vec3::Y) * EXIT_ABOVE_M).as_dvec3();
-                let reach_m = f64::from(EXIT_SIDE_M);
-                let hit = physics.cast_shape(&standing, from, out, reach_m, Some(unit.body));
-                hit.is_none_or(|hit| player.body == Some(hit.body))
-            };
-            // On the driver's side, or on the other when something is close by there.
-            let out = if !has_room(left) && has_room(-left) {
-                -left
-            } else {
-                left
-            };
-            let beside = state.transform.translation + (out * EXIT_SIDE_M).as_dvec3();
-            let mut place = Geodetic::from_ecef(beside);
-            place.height_m = self
-                .ground
-                .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
-                .unwrap_or(place.height_m);
-            let facing = player.character.facing_rad;
-            let (health, stamina_s) = (player.character.health, player.character.stamina_s);
-            player.character = Character::new(DVec3::ZERO, facing, &self.character_rules);
-            player.character.health = health;
-            player.character.stamina_s = stamina_s;
-            player.place = place;
-            player.driving = None;
-            unit.driver = None;
-            if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
-                *appearance = Appearance::Hidden;
-            }
-            return;
-        }
         if !player.character.is_alive() {
             return;
         }
@@ -3268,6 +3259,68 @@ impl PlayServer {
         }
     }
 
+    /// Where somebody stands who gets out of a car, in the Earth's frame in metres: on its left
+    /// or its right as asked for, or on the other side when something is close by there.
+    /// Nothing while it goes too fast.
+    fn way_out_of(&self, car: BodyId, by_left: bool, physics: &dyn PhysicsPort) -> Option<DVec3> {
+        let state = physics.body_state(car).ok()?;
+        if state.linear_velocity.length() > EXIT_SPEED_M_S {
+            return None;
+        }
+        let left = state.transform.rotation.rotate(-Vec3::X);
+        let side = if by_left { left } else { -left };
+        let has_room = |out: Vec3| {
+            let standing = Shape::Capsule {
+                half_height_m: EXIT_HALF_M,
+                radius_m: self.character_rules.radius_m as f32,
+            };
+            let mut from = state.transform;
+            from.translation += (from.rotation.rotate(Vec3::Y) * EXIT_ABOVE_M).as_dvec3();
+            let reach_m = f64::from(EXIT_SIDE_M);
+            let hit = physics.cast_shape(&standing, from, out, reach_m, Some(car));
+            hit.is_none()
+        };
+        let out = if !has_room(side) && has_room(-side) {
+            -side
+        } else {
+            side
+        };
+        Some(state.transform.translation + (out * EXIT_SIDE_M).as_dvec3())
+    }
+
+    /// Has a player get out of the car they drive, if it goes slowly enough.
+    fn leave_car(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
+        let Some(body) = self.cars.get(index).map(|unit| unit.body) else {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.driving = None;
+            }
+            return;
+        };
+        let Some(beside) = self.way_out_of(body, true, context.ports.physics.as_ref()) else {
+            return;
+        };
+        let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
+        else {
+            return;
+        };
+        let mut place = Geodetic::from_ecef(beside);
+        place.height_m = self
+            .ground
+            .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
+            .unwrap_or(place.height_m);
+        let facing = player.character.facing_rad;
+        let (health, stamina_s) = (player.character.health, player.character.stamina_s);
+        player.character = Character::new(DVec3::ZERO, facing, &self.character_rules);
+        player.character.health = health;
+        player.character.stamina_s = stamina_s;
+        player.place = place;
+        player.driving = None;
+        unit.driver = None;
+        if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
+            *appearance = Appearance::Hidden;
+        }
+    }
+
     /// Puts a player on foot into a car nobody is driving.
     fn enter_car(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
         let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
@@ -3304,6 +3357,13 @@ impl PlayServer {
                 .pulls_out(player.place, &self.ground, level_m)
     }
 
+    /// Whether a car that nobody drives stands within a player's reach.
+    fn has_car_near(&self, player: &Player) -> bool {
+        let here = player.place.to_ecef();
+        let mut cars = self.cars.iter();
+        cars.any(|unit| !unit.gone && unit.driver.is_none() && unit.away_m(here) <= CAR_REACH_M)
+    }
+
     fn prompt(
         &self,
         physics: &dyn PhysicsPort,
@@ -3329,13 +3389,20 @@ impl PlayServer {
                     "The tank is empty. Press E to get out".to_owned()
                 }
                 true if flat => "The tyres are flat. Press E to get out".to_owned(),
-                true => match self.way_to_go(player) {
+                true => match self.way_to_go(peer, player) {
                     Some(fare) => format!("{fare}. Press E to get out"),
                     None => "Press E to get out".to_owned(),
                 },
                 false if flat => "The tyres are flat".to_owned(),
-                false => self.way_to_go(player).unwrap_or_default(),
+                false => self.way_to_go(peer, player).unwrap_or_default(),
             };
+        }
+        if player.along.is_some() {
+            let prompt = self.along_prompt(peer, player);
+            return prompt
+                .filter(|prompt| !prompt.is_empty())
+                .or_else(|| self.round_prompt(peer, player))
+                .unwrap_or_default();
         }
         // With full hands E sets the load down, whatever else is near.
         if let Some(prompt) = Self::load_prompt(player) {
@@ -3396,10 +3463,15 @@ impl PlayServer {
         if let Some(prompt) = aid.filter(|_| plays.is_none()) {
             return prompt;
         }
+        if !self.has_car_near(player)
+            && let Some(prompt) = self.along_prompt(peer, player)
+        {
+            return prompt;
+        }
         if let Some(prompt) = self.craft_prompt(player) {
             // Whoever rides with orders is told the way when there is nothing else to say.
             let rides = player.riding.is_some();
-            return match Self::round_prompt(player).filter(|_| rides) {
+            return match self.round_prompt(peer, player).filter(|_| rides) {
                 Some(way) if prompt.is_empty() => way,
                 Some(way) if prompt.starts_with("Press E to ") => format!("{way}. {prompt}"),
                 _ => prompt,
@@ -3438,7 +3510,7 @@ impl PlayServer {
                 .or_else(|| self.mod_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
-                .or_else(|| self.town_prompt(player, hour))
+                .or_else(|| self.town_prompt(peer, player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
@@ -3453,13 +3525,14 @@ impl PlayServer {
                 .or_else(|| self.drink_prompt(player))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.wish_prompt(player))
+                .or_else(|| self.friend_prompt(peer, player))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.hand_prompt(player))
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
-                .or_else(|| Self::round_prompt(player))
+                .or_else(|| self.round_prompt(peer, player))
                 .or_else(|| Self::errand_prompt(player))
                 .unwrap_or_default()
         }
@@ -3794,6 +3867,7 @@ impl PlayServer {
             }
             // The body others collide with, and the figure clients see.
             let standing = player.driving.is_none()
+                && player.along.is_none()
                 && player.bus.is_none()
                 && player.hoist.is_none()
                 && player.world_known
@@ -3899,12 +3973,12 @@ impl PlayServer {
                     .with_rotation(LocalFrame::at(player.place).orientation().as_quat());
                 let _ = physics.set_body_transform(body, upright);
             }
-            if player.ragdoll.is_none()
-                && let Some(held) = context.world.get_mut::<Transform>(player.entity)
-            {
+            // Whoever is seen on what a friend rides is put there already.
+            let is_placed = player.ragdoll.is_some() || player.along.is_some_and(|it| it.is_shown);
+            if !is_placed && let Some(held) = context.world.get_mut::<Transform>(player.entity) {
                 *held = transform;
             }
-            if player.ragdoll.is_none()
+            if !is_placed
                 && let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
             {
                 let wanted = if standing { look } else { Appearance::Hidden };
@@ -3914,7 +3988,8 @@ impl PlayServer {
             }
 
             let moved_m = before.to_ecef().distance(player.place.to_ecef());
-            let activity = match (player.driving.is_some(), player.character.mode) {
+            let in_vehicle = player.driving.is_some() || player.along.is_some();
+            let activity = match (in_vehicle, player.character.mode) {
                 (true, _) => Activity::Driving,
                 (false, Mode::Swimming) => Activity::Swimming,
                 (false, _) => Activity::OnFoot,
@@ -3988,15 +4063,16 @@ impl PlayServer {
             let breath_s =
                 self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
             let unit = player.driving.and_then(|index| self.cars.get(index));
-            let task = player.task(seconds);
+            let task = player.task(self.on_mission(player), seconds);
             let craft = self.ridden(player);
+            let along = player.along.map(|along| along.vehicle);
             let dressed_for = self.dressed_for(seconds);
             let status = PlayerStatus {
                 tick,
-                follow: Some(craft.map_or_else(
+                follow: along.or(Some(craft.map_or_else(
                     || unit.map_or(player.net_id, |unit| unit.net_id),
                     |craft| craft.net_id,
-                )),
+                ))),
                 activity: self.activity(player),
                 speed_m_s: unit.map_or(player.speed_m_s, |unit| unit.car.speed_m_s),
                 health: (player.character.health / self.character_rules.health.max(1.0)) as f32,
@@ -4152,6 +4228,7 @@ impl ServerModule for PlayServer {
         for peer in gone {
             self.leave(peer, context);
         }
+        self.note_friends(context);
         self.take_handovers(context);
         self.keep_time(context);
         self.take_across(context);
@@ -4357,6 +4434,7 @@ impl ServerModule for PlayServer {
             self.ram_piles(dt, context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
+            self.step_along(&inputs, context);
             self.show_aboard(context.clock.simulated_seconds(), context);
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);

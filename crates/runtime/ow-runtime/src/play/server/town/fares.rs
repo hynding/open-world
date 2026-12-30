@@ -169,9 +169,13 @@ impl PlayServer {
     }
 
     /// Where a player at the wheel has to go for their work, if they have any.
-    pub(in crate::play::server) fn way_to_go(&self, player: &Player) -> Option<String> {
+    pub(in crate::play::server) fn way_to_go(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Option<String> {
         self.fare_prompt(player)
-            .or_else(|| Self::round_prompt(player))
+            .or_else(|| self.round_prompt(peer, player))
     }
 
     /// What a player who drives people is told on the way.

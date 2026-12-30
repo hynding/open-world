@@ -317,6 +317,9 @@ pub struct Handover {
     /// The group they are in, so that friends who cross one after the other are
     /// together again.
     pub group: Option<HandedGroup>,
+    /// The private number of whoever drives, steers or flies what they ride along in and
+    /// crosses with them; 0 for nobody.
+    pub rides_with: u64,
 }
 
 /// A player's place in a group, as one server hands it to another.
@@ -357,6 +360,7 @@ impl Handover {
         write_company(&mut w, &self.company);
         write_missions(&mut w, &self.missions);
         write_work(&mut w, &self.work);
+        w.u64(self.rides_with);
         w.bool(self.group.is_some());
         if let Some(group) = &self.group {
             w.u64((group.number >> 64) as u64);
@@ -436,6 +440,7 @@ impl Handover {
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let missions = read_missions(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let work = read_work(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let rides_with = r.u64()?;
         let group = if r.bool()? {
             let number = u128::from(r.u64()?) << 64 | u128::from(r.u64()?);
             Some(HandedGroup {
@@ -531,6 +536,7 @@ impl Handover {
                 car,
                 ride,
                 group,
+                rides_with,
             },
         ))
     }
@@ -707,6 +713,7 @@ mod tests {
                 invitation: "abcdefghjkmnpqrs".to_owned(),
                 hides: true,
             }),
+            rides_with: 77,
         }
     }
 

@@ -403,3 +403,8 @@ core crate, and any exception to the engineering standards.
 | [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |
 | [0720](0720-town-trees-have-a-species-and-seasons.md) | A tree of the town has a species from its tile, and a table says how it looks through the year |
 | [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |
+| [0770](0770-friends-ride-along.md) | Friends ride along in what one of them drives |
+| [0771](0771-friends-do-a-mission-together.md) | Friends near whoever took a mission on do it with them, and each is paid |
+| [0772](0772-friends-bring-orders-together.md) | Friends bring a shop's orders together and share what is paid |
+| [0773](0773-the-police-and-a-friend-at-the-wheel.md) | The police follow a friend's car, and whoever drives on is sought too |
+| [0774](0774-friends-hand-each-other-things.md) | Friends hand each other money and things |

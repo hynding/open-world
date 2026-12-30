@@ -77,6 +77,8 @@ pub struct Groups {
     beside: BTreeMap<PeerId, PeerId>,
     /// Who asked to be taken to whom.
     going: Vec<(PeerId, PeerId)>,
+    /// Those in a member's group whom nobody keeps away, by the name they go by.
+    friends: BTreeMap<PeerId, Vec<(PeerId, String)>>,
     told: BTreeMap<PeerId, GroupNews>,
     told_s: Option<f64>,
     asked: BTreeMap<PeerId, VecDeque<f64>>,
@@ -243,6 +245,12 @@ impl Groups {
             .map(|(other, _)| *other)
     }
 
+    /// The others in each member's group, but for those who keep each other away, by the
+    /// name they go by. It is as new as what members were last told.
+    pub fn friends(&self) -> &BTreeMap<PeerId, Vec<(PeerId, String)>> {
+        &self.friends
+    }
+
     /// What a neighbouring server is told of a member's group as it takes them over.
     pub fn handed(&self, peer: PeerId) -> Option<HandedGroup> {
         self.of
@@ -384,6 +392,7 @@ impl Groups {
             own.asked_by.retain(|(_, until_s)| *until_s > now_s);
         }
         let mut news = Vec::new();
+        let mut friends = BTreeMap::new();
         for (peer, own) in &self.of {
             let name_of = |peer: PeerId| members.of(peer).map(|member| member.name.clone());
             // Whoever has blocked someone is neither seen by them nor sees them.
@@ -392,6 +401,12 @@ impl Groups {
                 .filter(|other| !blocks(*peer, *other))
                 .filter_map(|other| Some((other, self.of.get(&other)?)))
                 .collect();
+            if !shown.is_empty() {
+                let named = shown
+                    .iter()
+                    .filter_map(|(other, _)| Some((*other, name_of(*other)?)));
+                friends.insert(*peer, named.collect());
+            }
             let told = GroupNews {
                 invitation: own.invitation.clone(),
                 hides: own.hides,
@@ -426,6 +441,7 @@ impl Groups {
                 news.push((*peer, told));
             }
         }
+        self.friends = friends;
         for (peer, told) in &news {
             self.told.insert(*peer, told.clone());
         }

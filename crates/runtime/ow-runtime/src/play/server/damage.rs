@@ -1649,8 +1649,14 @@ impl PlayServer {
                         + state.transform.rotation.rotate(ahead) * GOES_ON,
                 });
             }
-            if let Some(player) = unit.driver.and_then(|peer| self.players.get_mut(&peer)) {
-                player.character.health = (player.character.health - harm).max(0.0);
+            // Whoever rides along is shaken as much as whoever drives.
+            let id = unit.net_id;
+            for (peer, player) in &mut self.players {
+                let is_inside = unit.driver == Some(*peer)
+                    || player.along.is_some_and(|along| along.vehicle == id);
+                if is_inside {
+                    player.character.health = (player.character.health - harm).max(0.0);
+                }
             }
             // Scrapes are not worth a line; a real crash is.
             if was - unit.health >= 0.02 {
