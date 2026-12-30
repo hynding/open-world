@@ -1,10 +1,9 @@
-//! Checks for the audio, animation, model and interface ports.
+//! Checks for the audio, animation and interface ports.
 
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_animation::{AnimationPort, ClipHandle, PlaybackDesc};
 use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, Space, VoiceHandle};
-use ow_port_models::{ModelLimits, ModelPort};
 use ow_port_render::InstanceHandle;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, UiPort, Widget};
 
@@ -158,6 +157,16 @@ pub fn check_audio(port: &mut dyn AudioPort) -> Report {
     });
 
     if port.capabilities().audible {
+        report.check("a sound longer than was allowed is refused", || {
+            let wav = silent_wav();
+            ensure_err(
+                port.load_sound_within(&wav, 0.05),
+                "a tenth of a second where half of that is allowed",
+            )?;
+            let sound = must(port.load_sound_within(&wav, 0.2), "load_sound_within")?;
+            must(port.unload_sound(sound), "unload_sound")
+        });
+
         report.check("bytes that are not audio are refused", || {
             ensure_err(port.load_sound(b"this is not audio"), "load_sound on text")
         });
@@ -196,42 +205,6 @@ pub fn check_animation(port: &mut dyn AnimationPort) -> Report {
         port.advance(0.0);
         port.advance(f32::NAN);
         Ok(())
-    });
-
-    report
-}
-
-/// Runs the model checks against an adapter.
-pub fn check_models(port: &dyn ModelPort) -> Report {
-    let mut report = Report::new("models");
-
-    report.check("extensions are lower case without a dot", || {
-        let extensions = port.supported_extensions();
-        ensure(
-            extensions
-                .iter()
-                .all(|e| !e.starts_with('.') && *e == e.to_lowercase()),
-            || format!("got {extensions:?}"),
-        )
-    });
-
-    report.check("bytes that are not a model are refused", || {
-        ensure_err(
-            port.decode(b"this is not a model", ModelLimits::default()),
-            "decode on text",
-        )?;
-        ensure_err(
-            port.decode(&[], ModelLimits::default()),
-            "decode on nothing",
-        )?;
-        // A header that claims to be binary glTF and then stops.
-        ensure_err(
-            port.decode(
-                b"glTF\x02\x00\x00\x00\xff\xff\xff\xff",
-                ModelLimits::default(),
-            ),
-            "a truncated binary glTF",
-        )
     });
 
     report

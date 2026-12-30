@@ -130,6 +130,8 @@ pub struct FloraLayer {
     /// damage records they were read from.
     felled: BTreeMap<TileId, BTreeSet<u32>>,
     damage_seen: Option<u64>,
+    /// Where people rake the sand, each with how far round it in metres.
+    kept_clear: Vec<(Geodetic, f64)>,
     waiting: usize,
 }
 
@@ -184,8 +186,16 @@ impl FloraLayer {
             checked: None,
             felled: BTreeMap::new(),
             damage_seen: None,
+            kept_clear: Vec::new(),
             waiting: 0,
         }
+    }
+
+    /// The same layer with nothing growing at some places, such as the courts on the beach,
+    /// each with how far round it in metres.
+    pub fn keeping_clear(mut self, places: Vec<(Geodetic, f64)>) -> Self {
+        self.kept_clear = places;
+        self
     }
 
     /// Sets how far plants reach for a quality tier.
@@ -424,6 +434,7 @@ impl FloraLayer {
                 });
                 land.paved_in(&around(cell), &mut |areas| bars.add_paved(cell, areas));
                 land.ground_in(&around(cell), &mut |tile| bars.add_waters(cell, tile));
+                bars.add_places(cell, &self.kept_clear);
                 let height = |latitude: f64, longitude: f64| land.height_m(latitude, longitude);
                 survey = Some((cell, LandSurvey::of(cell, &bars, &height)));
             }

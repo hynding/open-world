@@ -336,11 +336,47 @@ pub enum StandIn {
     Skunk,
     /// An opossum, measured as a deer is, with its tail in its length.
     Opossum,
+    /// A person bent low on their feet, measured as they are standing. The client
+    /// has them step as they go.
+    Crouching,
+    /// A person sliding along the ground feet first, measured as they are
+    /// standing.
+    Sliding,
+    /// A person rolling over forwards on the ground, measured as they are
+    /// standing. The client turns them over.
+    Rolling,
+    /// A person who hangs by their hands from an edge before them, measured as
+    /// they are standing.
+    Hanging,
+    /// A person with a drum on a strap before them who beats it as they walk, measured as one
+    /// who stands is.
+    Drumming,
+    /// A person who bears a flag on a pole, measured in the same way: the pole goes higher.
+    BearingFlag,
+    /// A person in a white gown with a veil, measured in the same way.
+    Gowned,
+    /// A person under a sheet with holes for the eyes, measured in the same way.
+    Ghost,
+    /// A person in a pointed hat and a cloak, measured in the same way: the hat goes higher.
+    Witch,
+    /// A float of a parade, which faces -Z. One whose colour is more red than blue carries a
+    /// tall hat, and another a cake.
+    Float,
+    /// The tent of those who clean a beach, with its open side towards -Z.
+    CleanUpTent,
+    /// A piece of litter. One whose colour is more red than blue is a cup, and another a
+    /// bottle.
+    Litter,
+    /// A wallet somebody has dropped.
+    Wallet,
+    /// What is put out for a wedding: rows of chairs with a way between them, and an arch
+    /// towards -Z.
+    Wedding,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 111] = [
+    pub const ALL: [Self; 125] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -452,6 +488,20 @@ impl StandIn {
         Self::OnRings,
         Self::Skunk,
         Self::Opossum,
+        Self::Crouching,
+        Self::Sliding,
+        Self::Rolling,
+        Self::Hanging,
+        Self::Drumming,
+        Self::BearingFlag,
+        Self::Gowned,
+        Self::Ghost,
+        Self::Witch,
+        Self::Float,
+        Self::CleanUpTent,
+        Self::Litter,
+        Self::Wallet,
+        Self::Wedding,
     ];
 
     /// What this figure is put together from, if parts can come off it.

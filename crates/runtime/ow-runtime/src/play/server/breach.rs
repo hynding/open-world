@@ -6,7 +6,8 @@
 //! and takes a good deal more. A section that gives way is written in
 //! the [`DamageBook`](ow_destruction::DamageBook) and comes down as
 //! rubble outside the hole. The wall stays solid to whatever runs into
-//! it afterwards: the rubble is taken to block the gap.
+//! it afterwards: the rubble is taken to block the gap, until so much of the
+//! wall is gone that what stood on it comes down too (see `collapse`).
 
 use super::PlayServer;
 use super::damage::Damage;
@@ -46,6 +47,9 @@ const RUBBLE_THROW_M_S: (f32, f32) = (1.5, 1.5);
 /// A blow that takes less than this share of a section's strength is
 /// not worth a line in the log.
 const WORTH_TELLING: f64 = 0.25;
+/// The share of its strength that a building with no wall left still has while it stands, 0
+/// to 1.
+const HOLED_KEEPS: f32 = 0.05;
 /// Mixed into a section's place to seed how it breaks.
 const BREACH_SALT: u64 = 0x0062_7265_6163_6865;
 
@@ -252,8 +256,25 @@ impl PlayServer {
     /// Brings a section of a building's wall down: writes it in the
     /// book and, when `rubble` is set, throws the pieces out in front of
     /// the hole. Returns false when the section was down already or the
-    /// building has no such wall.
+    /// building has no such wall. What stood on it is seen to a moment later.
     pub(super) fn bring_down(
+        &mut self,
+        context: &mut ServerContext<'_>,
+        key: BuildingKey,
+        building: &Building,
+        section: u32,
+        rubble: bool,
+    ) -> bool {
+        let is_new = self.lose_section(context, key, building, section, rubble);
+        if is_new {
+            self.damage.walls.breached += 1;
+            self.strain(key, context.clock.simulated_seconds());
+        }
+        is_new
+    }
+
+    /// Takes a section out of a wall, whatever took it.
+    pub(super) fn lose_section(
         &mut self,
         context: &mut ServerContext<'_>,
         key: BuildingKey,
@@ -266,18 +287,47 @@ impl PlayServer {
         };
         let object = ObjectKey::new(ObjectKind::Building, key.1);
         let mut condition: Condition = self.damage.book.condition(key.0, object);
-        if condition.wall_is_lost(section) {
+        if condition.wall_is_lost(section) || condition.is_destroyed() {
             return false;
         }
         condition.lose_wall(section);
         condition.hit(1.0 / f64::from(WALL_SECTIONS));
+        // Holes alone do not make a heap of it.
+        condition.integrity = condition.integrity.max(HOLED_KEEPS);
         self.damage.book.set(key.0, object, condition);
-        self.damage.walls.breached += 1;
-        if !rubble {
-            return true;
+        if rubble {
+            // What it falls with, from half its height.
+            let (material, thickness_m) = wall_of(building);
+            let mass_kg = hole.width_m * hole.height_m * thickness_m * material.density_kg_m3();
+            let foot = Geodetic::from_degrees(
+                hole.point.latitude_deg,
+                hole.point.longitude_deg,
+                f64::from(hole.base_m),
+            );
+            self.noise.make(
+                NoiseKind::Broke(material),
+                foot.to_ecef(),
+                mass_kg * super::GRAVITY_M_S2 * hole.height_m * 0.5,
+            );
+            let from = (RUBBLE_OUT_M, MOST_RUBBLE);
+            self.throw_rubble(context, key, building, section, from);
         }
+        true
+    }
 
-        // The section comes down as rubble outside the hole.
+    /// Throws a section of a building's wall out as rubble that starts so many metres before it,
+    /// in so many pieces at most.
+    pub(super) fn throw_rubble(
+        &mut self,
+        context: &mut ServerContext<'_>,
+        key: BuildingKey,
+        building: &Building,
+        section: u32,
+        (out_m, most): (f64, usize),
+    ) {
+        let Some(hole) = breach_of(building, section) else {
+            return;
+        };
         let (in_east, in_north) = (hole.inward_rad.sin(), hole.inward_rad.cos());
         let (material, thickness_m) = wall_of(building);
         let foot = Geodetic::from_degrees(
@@ -286,13 +336,6 @@ impl PlayServer {
             f64::from(hole.base_m),
         );
         let wall_frame = LocalFrame::at(foot);
-        // What it falls with, from half its height.
-        let mass_kg = hole.width_m * hole.height_m * thickness_m * material.density_kg_m3();
-        self.noise.make(
-            NoiseKind::Broke(material),
-            wall_frame.origin,
-            mass_kg * super::GRAVITY_M_S2 * hole.height_m * 0.5,
-        );
         // Turned so that the pieces' width runs along the wall.
         let turn = Quat::from_rotation_y(-hole.inward_rad as f32);
         let rotation = wall_frame.orientation().as_quat() * turn;
@@ -309,14 +352,14 @@ impl PlayServer {
             ^ u64::from(key.1).wrapping_mul(0x9e37_79b9_7f4a_7c15)
             ^ u64::from(section);
         let color = lit(building.wall_color);
-        for piece in fracture(size, material, seed, MOST_RUBBLE) {
+        for piece in fracture(size, material, seed, most) {
             let offset = turn * piece.centre;
             let middle = wall_frame.to_world(
                 DVec3::new(
                     f64::from(offset.x),
                     hole.height_m * 0.5 + f64::from(offset.y),
                     f64::from(offset.z),
-                ) + outward * RUBBLE_OUT_M,
+                ) + outward * out_m,
             );
             self.damage.throw(
                 context,
@@ -330,7 +373,6 @@ impl PlayServer {
                 Vec3::ZERO,
             );
         }
-        true
     }
 }
 

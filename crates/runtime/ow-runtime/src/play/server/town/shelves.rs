@@ -336,6 +336,12 @@ impl PlayServer {
         if item.effect == Effect::Cut {
             return Some(self.cut_by_hand(peer, &item, context));
         }
+        if item.effect == Effect::Unbolt {
+            return Some(self.unbolt_by_hand(peer, &item, context));
+        }
+        if item.effect == Effect::Demolish {
+            return Some(self.knock_through_by_hand(peer, &item, context));
+        }
         let inventory = &mut self.players.get_mut(&peer)?.inventory;
         let name = &item.name;
         if item.held {

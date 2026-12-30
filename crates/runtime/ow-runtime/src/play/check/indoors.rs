@@ -64,8 +64,10 @@ fn up_and_down(session: &mut Session, room: &HomeRoom) -> Result<(f64, SaveGame)
         0.3,
         15.0,
     )?;
-    let above = walk_to(session, "climbing the stairs", (head.0, head.1), 0.3, 15.0)?;
-    session.run("the game being kept", 2.0)?;
+    walk_to(session, "climbing the stairs", (head.0, head.1), 0.3, 15.0)?;
+    // The client draws whoever comes up steps a moment behind, so it is where they
+    // stand that counts.
+    let above = session.run("the game being kept", 2.0)?;
     let kept = resource(session);
     let climbed_m = above.height_m - below.height_m;
     walk_to(

@@ -2,7 +2,9 @@
 
 use crate::CharacterRules;
 use crate::climb::Climb;
+use crate::hang::Hang;
 use crate::ladder::Ladder;
+use crate::stance::Stance;
 use ow_math::{DVec3, Vec3};
 use ow_ocean::{float_acceleration_m_s2, submerged_fraction};
 
@@ -36,7 +38,8 @@ pub struct Intent {
     /// Jump. Held down, the character jumps again each time it lands.
     /// Under water it swims up.
     pub jump: bool,
-    /// Swim down. Only means something in water.
+    /// Swim down in water. On foot, keep low: crouch, slide at a sprint, roll
+    /// out of a landing, and hang from an edge rather than fall over it.
     pub dive: bool,
 }
 
@@ -137,6 +140,18 @@ pub trait Surroundings {
     /// move and reports the first thing in the way.
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked>;
 
+    /// The same for someone who keeps low, and reaches only `height_m` up from
+    /// their feet.
+    fn sweep_low(&self, feet: DVec3, motion: DVec3, _height_m: f64) -> Option<Blocked> {
+        self.sweep(feet, motion)
+    }
+
+    /// Whether a body that reaches `from_m` up from its feet can reach up to
+    /// `to_m` there, both in metres.
+    fn has_room(&self, _feet: DVec3, _from_m: f64, _to_m: f64) -> bool {
+        true
+    }
+
     /// The nearest ladder within a few metres of a place, if there is one.
     fn ladder(&self, _at: DVec3) -> Option<Ladder> {
         None
@@ -183,6 +198,14 @@ pub enum Gait {
     Ladder,
     /// Vaulting over something low.
     Vault,
+    /// Bent low, going or staying.
+    Crouch,
+    /// Sliding along the ground.
+    Slide,
+    /// Rolling out of a landing.
+    Roll,
+    /// Hanging from an edge by the hands.
+    Hang,
 }
 
 /// What happened during one step.
@@ -195,6 +218,8 @@ pub struct StepReport {
     /// The downward speed at which the character landed or hit the water
     /// during this step, in metres per second.
     pub landed_m_s: Option<f64>,
+    /// How much of that speed a roll took the harm out of, in metres per second.
+    pub softened_m_s: f64,
     /// True when the character went into the water during this step.
     pub splashed: bool,
     /// False when the world under the character is not known yet, so it was
@@ -233,6 +258,12 @@ pub struct Character {
     pub(crate) climb: Option<Climb>,
     /// Whether they are on a ladder, or will be once that is done.
     pub(crate) on_ladder: bool,
+    /// The edge they hang from, or will once what is climbed is done.
+    pub(crate) hang: Option<Hang>,
+    /// How they hold themselves on their feet.
+    pub(crate) stance: Stance,
+    /// True while the control that keeps low has been held since the last step.
+    pub(crate) low_held: bool,
     /// How what they stand on carried them at the last step, in metres per
     /// second. On foot, `velocity` is over that.
     carried: DVec3,
@@ -300,6 +331,9 @@ impl Character {
             winded: false,
             climb: None,
             on_ladder: false,
+            hang: None,
+            stance: Stance::Upright,
+            low_held: false,
             carried: DVec3::ZERO,
         }
     }
@@ -352,7 +386,7 @@ impl Character {
         let height = match self.mode {
             // Afloat, only the head is above the water.
             Mode::Swimming => rules.height_m - 0.1,
-            _ => rules.eye_height_m,
+            _ => rules.eye_height_m - (rules.height_m - self.body_height_m(rules)),
         };
         self.position + DVec3::new(0.0, height, 0.0)
     }
@@ -377,9 +411,10 @@ impl Character {
         if !self.is_alive() {
             self.mode = Mode::Falling;
             self.on_ladder = false;
+            self.hang = None;
             return;
         }
-        if !self.on_ladder {
+        if !self.on_ladder && self.hang.is_none() {
             self.position.y += climb.follows(self.position, rules.step_height_m, world);
         }
         let went = climb.step(dt);
@@ -390,7 +425,7 @@ impl Character {
             self.climb = Some(climb);
             return;
         }
-        if self.on_ladder {
+        if self.on_ladder || self.hang.is_some() {
             self.velocity = DVec3::ZERO;
             return;
         }
@@ -410,7 +445,7 @@ impl Character {
 
     /// Moves sideways by the current velocity, stopping at and sliding along
     /// whatever is in the way.
-    fn slide(&mut self, dt: f64, world: &dyn Surroundings) {
+    fn slide(&mut self, dt: f64, rules: &CharacterRules, world: &dyn Surroundings) {
         let mut motion = flat(self.velocity) * dt;
         // Two passes: up to the obstacle, then along it.
         for _ in 0..2 {
@@ -418,7 +453,12 @@ impl Character {
             if distance <= f64::EPSILON {
                 return;
             }
-            match world.sweep(self.position, motion) {
+            let hit = if self.is_low() {
+                world.sweep_low(self.position, motion, self.body_height_m(rules))
+            } else {
+                world.sweep(self.position, motion)
+            };
+            match hit {
                 None => {
                     self.position += motion;
                     return;
@@ -461,6 +501,7 @@ impl Character {
             gait: Gait::Idle,
             footstep: false,
             landed_m_s: None,
+            softened_m_s: 0.0,
             splashed: false,
             world_known: true,
             head_under: self.head_under,
@@ -488,10 +529,13 @@ impl Character {
         } else if self.stamina_s >= rules.second_wind_s.min(rules.stamina_s) {
             self.winded = false;
         }
-        let sprinting = intent.sprint && !self.winded && wish.length() > WALK_STICK;
+        self.take_stance(dt_seconds, (intent, wish), rules, world, water);
+        let sprinting =
+            intent.sprint && !self.winded && wish.length() > WALK_STICK && !self.is_low();
         let was = self.mode;
-        // Whoever was knocked off or taken away holds no ladder any more.
+        // Whoever was knocked off or taken away holds on to nothing any more.
         self.on_ladder &= self.mode == Mode::Climbing;
+        self.hang = self.hang.filter(|_| self.mode == Mode::Climbing);
 
         // Deep enough in the water, the character floats whatever it was doing.
         if let Some(surface) = water {
@@ -522,7 +566,17 @@ impl Character {
                 Mode::Swimming => !self.head_under,
                 Mode::Climbing => false,
             };
-            if may && let Some(climb) = Climb::begin(self, wish, rules, world, self.winded) {
+            let climb = if may {
+                Climb::begin(self, wish, rules, world, self.winded)
+            } else {
+                None
+            };
+            let catches = climb.is_some_and(|climb| {
+                self.mode == Mode::Falling
+                    && intent.dive
+                    && self.catches(climb.rise_m(), climb.way, rules, world)
+            });
+            if let Some(climb) = climb.filter(|_| !catches) {
                 if !climb.is_vault {
                     let effort_s = climb.rise_m() * rules.climb_stamina_s_per_m;
                     self.stamina_s = (self.stamina_s - effort_s).max(0.0);
@@ -540,11 +594,14 @@ impl Character {
             Mode::Climbing if self.is_on_ladder() => {
                 self.go_on_ladder(dt_seconds, (intent, wish), rules, world, was_held);
             }
+            Mode::Climbing if self.is_hanging() => {
+                self.hang_on(dt_seconds, (intent, wish), rules, world, was_held);
+            }
             Mode::Climbing => self.climb_on(dt_seconds, wish, rules, world),
             Mode::OnFoot => self.walk(
                 dt_seconds, intent, wish, sprinting, rules, world, ground, water,
             ),
-            Mode::Falling => self.fall(dt_seconds, wish, rules, world, &mut report),
+            Mode::Falling => self.fall(dt_seconds, (intent, wish), rules, world, &mut report),
             Mode::Swimming => {
                 self.swim(dt_seconds, intent, wish, sprinting, rules, world, water);
             }
@@ -585,7 +642,9 @@ impl Character {
         }
 
         let speed = flat(self.velocity).length();
-        if self.mode == Mode::OnFoot && was == Mode::OnFoot && speed > MOVING_M_S {
+        self.low_held = intent.dive;
+        let steps = !self.is_sliding() && !self.is_rolling();
+        if self.mode == Mode::OnFoot && was == Mode::OnFoot && speed > MOVING_M_S && steps {
             self.stride_m += speed * dt_seconds;
             if self.stride_m >= STRIDE_M {
                 self.stride_m = 0.0;
@@ -624,7 +683,9 @@ impl Character {
         self.position.y = self.position.y.max(ground.height_m);
 
         let stick = wish.length();
-        let mut top = if sprinting {
+        let mut top = if self.is_low() {
+            rules.crouch_speed_m_s
+        } else if sprinting {
             rules.sprint_speed_m_s
         } else if stick > WALK_STICK {
             rules.run_speed_m_s
@@ -637,21 +698,20 @@ impl Character {
             top *= 1.0 - rules.wading_drag.clamp(0.0, 1.0) * share;
         }
         let target = wish * top;
-        let sideways = approach(
-            flat(self.velocity),
-            target,
-            rules.ground_acceleration_m_s2 * dt,
-        );
+        let sideways = self.carried_on(dt, wish, ground, rules).unwrap_or_else(|| {
+            let step = rules.ground_acceleration_m_s2 * dt;
+            approach(flat(self.velocity), target, step)
+        });
         self.velocity = DVec3::new(sideways.x, 0.0, sideways.z);
 
         let before = self.position;
-        self.slide(dt, world);
+        self.slide(dt, rules, world);
         self.turn_toward(self.velocity, dt);
         // What carries them is no speed of their own.
         if floor != DVec3::ZERO {
             let own = self.velocity;
             self.velocity = floor;
-            self.slide(dt, world);
+            self.slide(dt, rules, world);
             self.velocity = own;
         }
 
@@ -675,6 +735,12 @@ impl Character {
                     self.position = before;
                     self.velocity = DVec3::ZERO;
                 } else if next.height_m < before.y - rules.ground_snap_m {
+                    if self.is_crouched()
+                        && self.lets_down(before.y, self.position - before, rules, world)
+                    {
+                        self.carried = DVec3::ZERO;
+                        return;
+                    }
                     self.mode = Mode::Falling;
                     self.leave_floor();
                 } else {
@@ -683,7 +749,8 @@ impl Character {
             }
         }
 
-        if intent.jump && !self.jump_held && self.mode == Mode::OnFoot && self.is_alive() {
+        let may_jump = self.mode == Mode::OnFoot && self.is_alive() && !self.is_rolling();
+        if intent.jump && !self.jump_held && may_jump && self.may_stand(rules, world) {
             self.velocity.y = rules.jump_speed_m_s();
             self.mode = Mode::Falling;
             self.leave_floor();
@@ -694,7 +761,7 @@ impl Character {
     fn fall(
         &mut self,
         dt: f64,
-        wish: DVec3,
+        (intent, wish): (&Intent, DVec3),
         rules: &CharacterRules,
         world: &dyn Surroundings,
         report: &mut StepReport,
@@ -710,7 +777,7 @@ impl Character {
         };
         self.velocity.x = sideways.x;
         self.velocity.z = sideways.z;
-        self.slide(dt, world);
+        self.slide(dt, rules, world);
         self.position.y += self.velocity.y * dt;
 
         // Landing: ask for the ground from where the feet were, so a roof
@@ -725,7 +792,8 @@ impl Character {
             self.velocity.y = 0.0;
             self.mode = Mode::OnFoot;
             report.landed_m_s = Some(speed);
-            let excess = speed - rules.safe_landing_speed_m_s;
+            report.softened_m_s = self.rolls_out(speed, intent.dive, rules);
+            let excess = speed - report.softened_m_s - rules.safe_landing_speed_m_s;
             if excess > 0.0 {
                 self.health = (self.health - excess * rules.fall_damage_per_m_s).max(0.0);
             }
@@ -791,7 +859,7 @@ impl Character {
                 self.velocity.y += (lift - rules.water_drag_per_s * self.velocity.y) * dt;
             }
         }
-        self.slide(dt, world);
+        self.slide(dt, rules, world);
         self.turn_toward(self.velocity - current, dt);
         self.position.y += self.velocity.y * dt;
 
@@ -817,6 +885,7 @@ impl Character {
         let speed = flat(self.velocity).length();
         match self.mode {
             Mode::Climbing if self.is_on_ladder() => Gait::Ladder,
+            Mode::Climbing if self.is_hanging() => Gait::Hang,
             Mode::Climbing if self.is_vaulting() => Gait::Vault,
             Mode::Climbing => Gait::Climb,
             Mode::Falling if self.velocity.y > 0.0 => Gait::Jump,
@@ -824,6 +893,9 @@ impl Character {
             Mode::Swimming if self.head_under => Gait::Dive,
             Mode::Swimming if speed > MOVING_M_S => Gait::Swim,
             Mode::Swimming => Gait::Tread,
+            Mode::OnFoot if self.is_sliding() => Gait::Slide,
+            Mode::OnFoot if self.is_rolling() => Gait::Roll,
+            Mode::OnFoot if self.is_low() => Gait::Crouch,
             Mode::OnFoot if speed <= MOVING_M_S => Gait::Idle,
             Mode::OnFoot if sprinting => Gait::Sprint,
             Mode::OnFoot if speed > (rules.walk_speed_m_s + rules.run_speed_m_s) * 0.5 => Gait::Run,

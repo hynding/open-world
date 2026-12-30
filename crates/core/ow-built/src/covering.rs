@@ -27,6 +27,11 @@ const EDGE: f64 = -0.32;
 const VALLEY: f64 = -0.34;
 /// How much brighter the crown of a tile is, as a share.
 const CROWN: f64 = 0.12;
+/// How much further out the foot of a shingle is than its top, the crown of a tile than the
+/// valley beside it, and the foot of a tile than its top, in centimetres.
+const SHINGLE_OUT_CM: f64 = 1.2;
+const CROWN_OUT_CM: f64 = 3.0;
+const TILE_FOOT_OUT_CM: f64 = 1.0;
 /// How much brighter a roof's own colour is under the picture, so that it is as bright from far
 /// away, where it has none.
 const MADE_UP: f32 = 1.3;
@@ -63,18 +68,22 @@ impl Covering {
         let own = |column: u32, course: u32| {
             (f64::from(column) * 0.754_877 + f64::from(course) * 0.569_84 + 0.31).fract()
         };
-        let brighter = match self {
+        let (brighter, out_cm) = match self {
             Self::Shingles => {
                 let course = y / COURSE_PX;
                 // No two courses have their joints in line.
                 let shifted = x + (course * 7) % SHINGLE_PX;
                 let column = shifted / SHINGLE_PX % (ALL_CELLS * CELL_PX / SHINGLE_PX);
                 let is_joint = shifted.is_multiple_of(SHINGLE_PX);
-                match y % COURSE_PX {
+                let brighter = match y % COURSE_PX {
                     7 => EDGE,
                     _ if is_joint => EDGE * 0.6,
                     _ => (own(column, course) - 0.5) * APART,
-                }
+                };
+                let leans = f64::from(y % COURSE_PX) / f64::from(COURSE_PX - 1);
+                let thick = 0.6 + 0.8 * own(column, course);
+                let out_cm = SHINGLE_OUT_CM * leans * thick;
+                (brighter, if is_joint { 0.0 } else { out_cm })
             }
             Self::Clay => {
                 let (column, course) = (x / TILE_PX, y / TILE_COURSE_PX);
@@ -85,10 +94,14 @@ impl Covering {
                 } else {
                     0.0
                 };
-                round + foot + (own(column, course) - 0.5) * APART
+                let leans = f64::from(y % TILE_COURSE_PX) / f64::from(TILE_COURSE_PX - 1);
+                (
+                    round + foot + (own(column, course) - 0.5) * APART,
+                    CROWN_OUT_CM * (0.5 - across * across) + TILE_FOOT_OUT_CM * leans,
+                )
             }
         };
-        shaded([KEEPS; 3], brighter + grain)
+        shaded([KEEPS; 3], brighter + grain).out(out_cm)
     }
 
     /// The texture coordinates of a place `across` the picture and `up` from its foot, each a

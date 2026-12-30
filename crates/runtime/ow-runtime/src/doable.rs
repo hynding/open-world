@@ -68,7 +68,8 @@ fn ways(activity: PlayerActivity) -> Ways {
                     ("Run", &[Key::ShiftLeft], Use::Hold),
                     ("Jump or climb", UP, Use::Hold),
                     ("Use what is near", USE, Use::Press),
-                    ("Crouch", DOWN, Use::Hold),
+                    ("Crouch, or slide from a run", DOWN, Use::Hold),
+                    ("Roll on landing, or hang off an edge", DOWN, Use::Hold),
                 ],
                 on_foot: true,
             };
@@ -265,8 +266,13 @@ pub(crate) fn doable(
 }
 
 /// The hint for somebody who does something for the first time: the controls it needs most.
-/// Empty for what needs none.
-pub(crate) fn hint(activity: PlayerActivity, name: &dyn Fn(Key) -> Option<String>) -> String {
+/// Empty for what needs none. The last ones are left out until `fits` says the line fits the
+/// screen, down to one.
+pub(crate) fn hint(
+    activity: PlayerActivity,
+    name: &dyn Fn(Key) -> Option<String>,
+    fits: &dyn Fn(&str) -> bool,
+) -> String {
     let ways = ways(activity);
     if ways.own.len() < 2 {
         return String::new();
@@ -281,7 +287,13 @@ pub(crate) fn hint(activity: PlayerActivity, name: &dyn Fn(Key) -> Option<String
     if said.len() == 1 {
         return String::new();
     }
-    said.join(". ")
+    loop {
+        let line = said.join(". ");
+        if said.len() <= 2 || fits(&line) {
+            return line;
+        }
+        said.pop();
+    }
 }
 
 /// The word a way of going about is remembered by once its hint was seen. Those that need
@@ -318,11 +330,19 @@ mod tests {
         // It has no button for the handbrake here, but whatever a press does can be chosen.
         assert!(all.iter().all(|one| !one.words.starts_with("Handbrake")));
         assert!(all.iter().any(|one| one.words == "Get out"));
-        let hint = hint(PlayerActivity::Driving, &keyboard);
+        let whole = hint(PlayerActivity::Driving, &keyboard, &|_| true);
         assert_eq!(
-            hint,
+            whole,
             "Driving. Go and brake: W and S. Steer: A and D. Handbrake: Space. Get out: E"
         );
+        // A narrow screen has room for less, and still for one.
+        let short = |most| {
+            hint(PlayerActivity::Driving, &keyboard, &|line| {
+                line.len() <= most
+            })
+        };
+        assert_eq!(short(55), "Driving. Go and brake: W and S. Steer: A and D");
+        assert_eq!(short(5), "Driving. Go and brake: W and S");
     }
 
     #[test]
@@ -336,6 +356,6 @@ mod tests {
         assert_eq!(word(PlayerActivity::Swimming), word(PlayerActivity::Diving));
         assert_ne!(word(PlayerActivity::Flying), word(PlayerActivity::OnFoot));
         // Nobody is told how to sit in a bus.
-        assert_eq!(hint(PlayerActivity::OnBus, &keyboard), "");
+        assert_eq!(hint(PlayerActivity::OnBus, &keyboard, &|_| true), "");
     }
 }

@@ -1,6 +1,6 @@
 //! Several mods together.
 
-use crate::{MOST_STANDING, Mod};
+use crate::{MOST_STANDING, MOST_WORLD_FILE_BYTES, Mod};
 use std::collections::BTreeMap;
 
 /// The most mods in one world. What they have to draw then fits in one
@@ -14,7 +14,9 @@ pub fn arrange(mods: Vec<Mod>) -> (Vec<Mod>, Vec<String>) {
     let mut problems = Vec::new();
     let mut waiting: Vec<Mod> = Vec::new();
     for it in mods {
-        if waiting.iter().any(|other| other.id == it.id) {
+        if !it.has_files() {
+            problems.push(format!("{} is left out: its files are not here", it.id));
+        } else if waiting.iter().any(|other| other.id == it.id) {
             problems.push(format!(
                 "{} is left out: there is another mod with that name",
                 it.id
@@ -30,6 +32,7 @@ pub fn arrange(mods: Vec<Mod>) -> (Vec<Mod>, Vec<String>) {
     }
     let mut placed: Vec<Mod> = Vec::new();
     let mut standing = 0;
+    let mut file_bytes = 0;
     while let Some(next) = waiting.iter().position(|it| unmet(it, &placed).is_none()) {
         let it = waiting.remove(next);
         if standing + it.things.standing() > MOST_STANDING {
@@ -39,6 +42,16 @@ pub fn arrange(mods: Vec<Mod>) -> (Vec<Mod>, Vec<String>) {
             ));
             continue;
         }
+        let its_bytes: usize = it.files.values().map(|bytes| bytes.len()).sum();
+        if file_bytes + its_bytes > MOST_WORLD_FILE_BYTES {
+            problems.push(format!(
+                "{} is left out: with it the files of the mods take more than \
+                 {MOST_WORLD_FILE_BYTES} bytes",
+                it.id
+            ));
+            continue;
+        }
+        file_bytes += its_bytes;
         standing += it.things.standing();
         placed.push(it);
     }
@@ -137,6 +150,30 @@ mod tests {
         let (placed, problems) = arrange(vec![a_mod("a", &full), a_mod("b", &full)]);
         assert_eq!(ids(&placed), ["a"]);
         assert!(problems[0].contains("pieces"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_mod_without_its_files_or_with_too_much_of_them_is_left_out() {
+        let with = |id: &str, bytes: usize| {
+            let mut it = a_mod(id, "file a.wav\nfile b.wav");
+            let mut wav = b"RIFF....WAVE".to_vec();
+            wav.resize(bytes, 0);
+            let wav: std::sync::Arc<[u8]> = wav.into();
+            let files = ["a.wav", "b.wav"].map(|name| (name.to_owned(), wav.clone()));
+            it.bring(files.into()).unwrap();
+            it
+        };
+        let large = crate::MOST_FILE_BYTES;
+        let (placed, problems) = arrange(vec![
+            a_mod("none", "file a.wav"),
+            with("a", large),
+            with("b", large),
+            with("c", 12),
+        ]);
+        assert_eq!(ids(&placed), ["a", "b"]);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].contains("not here"), "{problems:?}");
+        assert!(problems[1].contains("bytes"), "{problems:?}");
     }
 
     #[test]

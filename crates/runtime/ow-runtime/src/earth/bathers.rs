@@ -16,6 +16,7 @@ use ow_built::GeoPoint;
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M};
 use ow_math::{DQuat, DVec3, Quat, SeededRng, Transform, Vec3, hypot};
 use ow_port_render::{InstanceDesc, MaterialDesc, MaterialHandle, MeshData, RenderPort};
+use ow_session::{Appearance, Snapshot, StandIn};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -147,6 +148,9 @@ struct Pitch {
     from_share: f64,
 }
 
+/// How far from a wedding or a clean-up they keep, in metres.
+const FROM_HELD_M: f64 = 17.0;
+
 /// A square that has been looked over.
 #[derive(Debug)]
 struct Square {
@@ -166,6 +170,8 @@ pub(crate) struct Bathers {
     material: Option<MaterialHandle>,
     /// Places to keep clear, each with how far round it, in metres.
     clear: Vec<(Geodetic, f64)>,
+    /// Where a wedding or a clean-up is held now, in Earth-centred metres.
+    held: Vec<DVec3>,
     frame: i64,
 }
 
@@ -489,6 +495,19 @@ impl Bathers {
         }
     }
 
+    /// Leaves the room to those who hold something on the beach now, as `snapshot` shows it.
+    pub(crate) fn make_room(&mut self, snapshot: &Snapshot) {
+        let held = snapshot.entities.iter().filter(|entity| {
+            let Appearance::Figure { kind, .. } = entity.appearance else {
+                return false;
+            };
+            matches!(kind, StandIn::CleanUpTent | StandIn::Wedding)
+        });
+        self.held.clear();
+        self.held
+            .extend(held.map(|entity| entity.transform.translation));
+    }
+
     /// How many groups are drawn.
     pub(crate) fn count(&self) -> usize {
         self.squares
@@ -626,7 +645,9 @@ impl Bathers {
             if far_m > SETTLED_WITHIN_M || share <= 0.0 {
                 square.is_taken = pitch.from_share < share;
             }
-            if !square.is_taken {
+            let at = pitch.at.to_ecef();
+            let has_room = self.held.iter().all(|held| held.distance(at) > FROM_HELD_M);
+            if !square.is_taken || !has_room {
                 erase_square(render, square);
                 continue;
             }
@@ -780,6 +801,25 @@ mod tests {
             );
         }
         assert!(found > 5, "{found}");
+    }
+
+    #[test]
+    fn they_leave_the_room_to_a_wedding() {
+        let mut ports = ClientPorts::null();
+        let mut bathers = Bathers::default();
+        let mut count = |bathers: &mut Bathers| {
+            for _ in 0..90 {
+                bathers.update(&mut ports, eye(80.0), FINE, None, &shore);
+            }
+            bathers.count()
+        };
+        let all = count(&mut bathers);
+        let mut drawn = bathers.squares.values().filter(|it| it.drawn.is_some());
+        let at = drawn.find_map(|square| square.pitch).unwrap().at;
+        bathers.held = vec![at.to_ecef()];
+        assert!(count(&mut bathers) < all);
+        bathers.make_room(&Snapshot::default());
+        assert_eq!(count(&mut bathers), all);
     }
 
     #[test]

@@ -350,6 +350,34 @@ impl Host<'_> {
                 let peer = self.peer;
                 Bool(peer.is_some_and(|peer| self.server.send_player(peer, latitude, longitude)))
             }
+            "play_sound" => {
+                let file = text(arguments, 0)?;
+                let sound = loaded.sound(&file, None, 1.0)?;
+                let sound = self.peer.zip(sound);
+                let is_played = sound.is_some();
+                self.server.mods.sounds.extend(sound);
+                Bool(is_played)
+            }
+            "play_sound_at" => {
+                let (wanted, file) = (text(arguments, 0)?, text(arguments, 1)?);
+                let within_m = number(arguments, 2)?;
+                let places = &loaded.it.things.places;
+                let place = places.iter().position(|place| place.name == wanted);
+                let place =
+                    place.ok_or_else(|| format!("the mod has no place called {wanted:?}"))?;
+                let at_deg = places.get(place).map_or((0.0, 0.0), |place| place.at_deg);
+                let Some(sound) = loaded.sound(&file, Some(place), within_m)? else {
+                    return Ok(Some(Bool(false)));
+                };
+                for (peer, player) in &self.server.players {
+                    let here = player.place;
+                    let there = Geodetic::from_degrees(at_deg.0, at_deg.1, here.height_m);
+                    if here.to_ecef().distance(there.to_ecef()) <= within_m {
+                        self.server.mods.sounds.push((*peer, sound.clone()));
+                    }
+                }
+                Bool(true)
+            }
             "random" => Float(self.server.mods.random.next_f64()),
             "keep" => {
                 let kept = loaded

@@ -5,7 +5,7 @@ use super::buskers::{Music, Stage, StageKind, is_in_building};
 use super::{Person, Town, apart, is_by_a_car, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
-use ow_built::{Building, BuiltTile, GeoPoint, front_paths};
+use ow_built::{Building, BuiltTile, GeoPoint, front_paths, front_paths_of_houses};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, hypot};
@@ -48,6 +48,8 @@ enum Way {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct House {
     pub(super) number: u64,
+    /// The number of its building, which players' own programs know it by too.
+    pub(super) building: u64,
     pub(super) home: Home,
     /// Where its path comes to the street, in Earth-centred metres.
     pub(super) gate: DVec3,
@@ -93,8 +95,9 @@ fn is_round(tile: &BuiltTile, at: Geodetic) -> bool {
         && east < bounds.east_rad + within
 }
 
-/// How high the building with a corner nearest a place stands, in metres.
-fn nearest_base_m(tile: &BuiltTile, at: GeoPoint) -> Option<f64> {
+/// The building with a corner nearest a place, by its number in its tile, and how high it
+/// stands, in metres.
+fn nearest_building(tile: &BuiltTile, at: GeoPoint) -> Option<(u32, f64)> {
     let away = |point: &GeoPoint| {
         hypot(
             point.latitude_deg - at.latitude_deg,
@@ -105,12 +108,20 @@ fn nearest_base_m(tile: &BuiltTile, at: GeoPoint) -> Option<f64> {
         let corner = building.footprint.first();
         corner.is_some_and(|corner| away(corner) < CORNER_WITHIN_DEG)
     };
-    let near = tile.buildings.iter().filter(is_near).map(|building| {
-        let corners = building.footprint.iter().map(away);
-        (corners.fold(f64::MAX, f64::min), building.base_m)
-    });
+    let all = (0_u32..).zip(&tile.buildings);
+    let near = all
+        .filter(|(_, building)| is_near(building))
+        .map(|(number, building)| {
+            let corners = building.footprint.iter().map(away);
+            (corners.fold(f64::MAX, f64::min), number, building.base_m)
+        });
     near.min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, base_m)| f64::from(base_m))
+        .map(|(_, number, base_m)| (number, f64::from(base_m)))
+}
+
+/// Whether the house with a front door at a place still stands.
+fn stands(ground: &GroundTiles, tile: &BuiltTile, door: GeoPoint) -> bool {
+    nearest_building(tile, door).is_none_or(|(number, _)| !ground.has_fallen(tile.id, number))
 }
 
 impl Person {
@@ -161,8 +172,12 @@ impl Town {
             return;
         };
         // How high the ground is there is seen to when somebody comes or goes.
-        let houses = front_paths(tile).into_iter().filter_map(|(door, gate)| {
-            let base_m = nearest_base_m(tile, door)?;
+        let houses = front_paths_of_houses(tile).into_iter();
+        let houses = houses.filter_map(|(index, door, gate)| {
+            if ground.has_fallen(tile.id, index) {
+                return None;
+            }
+            let (_, base_m) = nearest_building(tile, door)?;
             let place_of = |point: GeoPoint| {
                 Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, base_m)
             };
@@ -177,6 +192,7 @@ impl Town {
             let before = offset(&frame, way.x * share, -way.z * share, base_m);
             Some(House {
                 number: number_of(door),
+                building: tile.buildings.get(index as usize)?.number(),
                 home: Home {
                     door: before,
                     gate: at_street,
@@ -223,7 +239,10 @@ impl Town {
         let mut houses: Vec<(f64, u64, Geodetic, Geodetic)> = ground
             .built_tiles()
             .filter(|tile| is_round(tile, window.at))
-            .flat_map(front_paths)
+            .flat_map(|tile| {
+                let paths = front_paths(tile).into_iter();
+                paths.filter(|(door, _)| stands(ground, tile, *door))
+            })
             .filter(|(door, _)| rules.comes_out(number_of(*door), window.id))
             .map(|(door, gate)| {
                 let (at, gate) = (place_of(door), place_of(gate));

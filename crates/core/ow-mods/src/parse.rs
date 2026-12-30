@@ -1,5 +1,6 @@
 //! Reading a mod from text.
 
+use crate::files::{Files, check};
 use crate::permission::Permission;
 use crate::things::{MOST_THINGS_BYTES, Things, ThingsReader};
 use crate::words::{ends, id, shown};
@@ -120,6 +121,9 @@ pub struct Mod {
     pub script: String,
     /// The whole text it was read from.
     pub text: String,
+    /// The contents of the files it brings. A mod read from text has none
+    /// until [`Mod::bring`] gives it them.
+    pub files: Files,
 }
 
 /// The lines between a word and its `end` line.
@@ -326,6 +330,20 @@ impl Mod {
         read.things = things.finish()?;
         Ok(read)
     }
+
+    /// Gives it the files it names, all of them and no other, or says what is
+    /// wrong with them. What is in each is not looked at further than its
+    /// first bytes.
+    pub fn bring(&mut self, files: Files) -> Result<(), ModError> {
+        check(&self.things, &files).map_err(ModError::whole)?;
+        self.files = files;
+        Ok(())
+    }
+
+    /// Whether the files it names have been given to it.
+    pub fn has_files(&self) -> bool {
+        (self.things.files.iter()).all(|note| self.files.contains_key(&note.name))
+    }
 }
 
 #[cfg(test)]
@@ -385,7 +403,7 @@ end script
     #[test]
     fn mistakes_name_their_line_in_the_file() {
         for (more, line, word) in [
-            ("sound loud", 5, "unknown line"),
+            ("smell loud", 5, "unknown line"),
             ("title B", 5, "twice"),
             ("rules\na 1\nb\nend rules", 7, "name and a number"),
             ("items\nitem a\nname A\nmass x\nend items", 8, "mass"),

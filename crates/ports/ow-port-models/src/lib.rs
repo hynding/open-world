@@ -32,12 +32,17 @@ impl fmt::Display for ModelError {
 impl std::error::Error for ModelError {}
 
 /// A material as stored in a model, with textures named by index.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModelMaterial {
-    /// The surface description, with `base_color_texture` left empty.
+    /// The surface description, with its textures left empty.
     pub desc: MaterialDesc,
     /// The index into [`ModelData::textures`] of the base colour image.
     pub base_color_texture: Option<usize>,
+    /// The index of the image whose green channel is multiplied into the
+    /// roughness, whose values are linear.
+    pub roughness_texture: Option<usize>,
+    /// The index of the image multiplied into the light given off.
+    pub emissive_texture: Option<usize>,
 }
 
 /// One drawable piece of a model.
@@ -73,13 +78,29 @@ pub struct ModelData {
     pub textures: Vec<TextureData>,
 }
 
-/// Limits that keep a hostile file from exhausting memory.
+/// Limits that keep a hostile file from exhausting memory. They count what
+/// comes out: a mesh that three nodes draw counts three times. An adapter
+/// checks each before it makes room for what the file says it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelLimits {
-    /// The most vertices across the whole model.
+    /// The most vertices across the whole model. There may be six times as
+    /// many indices.
     pub max_vertices: usize,
     /// The largest texture side in pixels.
     pub max_texture_size: u32,
+    /// The most textures.
+    pub max_textures: usize,
+    /// The most materials.
+    pub max_materials: usize,
+    /// The most nodes.
+    pub max_nodes: usize,
+}
+
+impl ModelLimits {
+    /// The most indices across the whole model.
+    pub fn max_indices(&self) -> usize {
+        self.max_vertices.saturating_mul(6)
+    }
 }
 
 impl Default for ModelLimits {
@@ -87,12 +108,21 @@ impl Default for ModelLimits {
         Self {
             max_vertices: 4_000_000,
             max_texture_size: 8192,
+            max_textures: 256,
+            max_materials: 256,
+            max_nodes: 16_384,
         }
     }
 }
 
 /// What the core needs from a model decoder.
-pub trait ModelPort: Send {
+///
+/// Several jobs may decode at the same time, so an adapter is shared between
+/// threads. It treats every file as hostile: whatever the bytes are it gives a
+/// model within the limits or an error, and does not panic. Every mesh it
+/// gives passes [`MeshData::validate`] and every texture
+/// [`TextureData::validate`].
+pub trait ModelPort: Send + Sync {
     /// The file extensions this adapter decodes, lower case without the dot.
     fn supported_extensions(&self) -> Vec<String>;
     /// Decodes one self-contained model file.

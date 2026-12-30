@@ -3,19 +3,21 @@
 //! A mod puts a wall across the way north with something to use at it, and
 //! brings an item and a rule of its own. Whoever joins is greeted by its
 //! script, is held up by the wall once the ground under it is known, and
-//! gets the item by using the place. A second mod asks for nothing: what it
+//! gets the item by using the place, with a sound that comes in a file. The
+//! files have come by then, as they were. A second mod asks for nothing: what it
 //! tries to change is refused, and it is stopped when it runs without end,
 //! while the first goes on. Then the recording is played back and must come
 //! to the same world.
 
 use super::replay::replay;
 use super::{Coast, Session, expect, lock};
-use crate::ServerPorts;
 use crate::play::{ModWatch, Recording};
-use ow_mods::Mod;
+use crate::{ModSound, ServerPorts};
+use ow_mods::{Files, Mod};
 use ow_port_physics::PhysicsPort;
 use ow_port_script::ScriptPort;
 use ow_session::PlayerActivity;
+use std::sync::Arc;
 
 /// How far north of the start the wall stands, and how thick it is, in
 /// metres.
@@ -24,6 +26,8 @@ const WALL_THICK_M: f64 = 0.6;
 /// How near the wall the middle of whoever is stopped by it may be, in
 /// metres.
 const HELD_OFF_M: std::ops::Range<f64> = 0.1..1.0;
+/// How large its model is, in bytes: enough for some parts.
+const MODEL_BYTES: usize = 20_000;
 /// What the wall's mod pays whoever uses it, in cents.
 const PAYS_CENTS: i64 = 1_234;
 
@@ -47,7 +51,11 @@ mass 0.1
 price 1
 end items
 
+file wall.glb
+file gong.wav a gong
+
 model wall
+mesh wall.glb 0 0 0 1
 piece box 0 1.5 0 30 3 0.6 0.8 0.5 0.3
 end model
 ";
@@ -59,6 +67,7 @@ fn joined() {
 }
 
 fn used(place) {
+    play_sound_at(place, \"gong.wav\", 20);
     keep(\"uses\", kept(\"uses\") + 1);
     if metres_to(place) < 3.0 && give(\"token\") {
         give_money(1234);
@@ -110,10 +119,25 @@ fn mods(coast: &Coast) -> Result<Vec<Mod>, String> {
     let wall = format!(
         "{WALL}place wall wall {lat:.8} {lon:.8} 0\nuse wall 2 touch the wall\n{WALL_SCRIPT}"
     );
-    [wall.as_str(), ROGUE]
-        .iter()
-        .map(|text| Mod::parse(text).map_err(|error| error.to_string()))
-        .collect()
+    let mut mods = Vec::new();
+    for (text, files) in [(wall.as_str(), files()), (ROGUE, Files::new())] {
+        let it = Mod::parse(text).and_then(|mut it| it.bring(files).map(|()| it));
+        mods.push(it.map_err(|error| error.to_string())?);
+    }
+    Ok(mods)
+}
+
+/// The files of the wall. They only begin as what they are called: a server
+/// looks no further into one.
+fn files() -> Files {
+    let noise = (0..MODEL_BYTES).map(|at| (at % 251) as u8);
+    let model = b"glTF".iter().copied().chain(noise).collect();
+    let sound = Arc::from(&b"RIFF\0\0\0\0WAVE"[..]);
+    [
+        ("wall.glb".to_owned(), model),
+        ("gong.wav".to_owned(), sound),
+    ]
+    .into()
 }
 
 /// Plays with the two mods on the adapters given and reports what was
@@ -149,12 +173,19 @@ pub fn check_mods(
         let shared = lock(&session.shared);
         let here = &shared.mods;
         expect(here.mods.len() == 2 && here.feet.len() == 1, || {
-            format!("the client was not told of the mods: {here:?}")
+            format!("the client was told of {} mods", here.mods.len())
         })?;
         let things = here.mods.first().map(|it| &it.things);
         expect(things.is_some_and(|it| it.places.len() == 1), || {
             "the client was not told of the wall".to_owned()
         })?;
+        // They are numbered as the mod names them, and kept by name.
+        let sent = files();
+        for (number, name) in (0..).zip(["wall.glb", "gong.wav"]) {
+            expect(here.files.get(number) == sent.get(name), || {
+                format!("{name} did not come as it was: {:?}", here.files.here())
+            })?;
+        }
     }
 
     session.set(|input| {
@@ -198,6 +229,15 @@ pub fn check_mods(
             )
         },
     )?;
+    let heard = lock(&session.shared).mod_sounds.clone();
+    let gong = ModSound {
+        file: 1,
+        place: Some(0),
+        within_m: 20.0,
+    };
+    expect(heard == [gong], || {
+        format!("the sound of the script is not heard once: {heard:?}")
+    })?;
     let server = session.simulation.server().ok_or("no server half")?;
     let watch = server.world().resource::<ModWatch>().cloned();
     let watch = watch.ok_or("the server keeps no account of its mods")?;

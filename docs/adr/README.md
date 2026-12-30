@@ -290,6 +290,8 @@ core crate, and any exception to the engineering standards.
 | [0333](0333-chess-tables-outdoors.md) | People play chess at tables outdoors, and a player may sit down with them |
 | [0334](0334-rings-to-swing-along.md) | Rows of rings hang on the beach, and anybody may swing along them by hand |
 | [0335](0335-paving-up-to-the-walls-of-shops.md) | The ground before shops and offices is paved up to their walls |
+| [0336](0336-tables-before-cafes.md) | Cafes put tables out, and streets for people on foot are furnished |
+| [0337](0337-murals-on-side-walls.md) | Murals of our own are painted on the side walls of low shops |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -338,6 +340,21 @@ core crate, and any exception to the engineering standards.
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
 | [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
+| [0540](0540-walls-have-relief.md) | Walls and roofs have relief when seen from near, from the picture that says how rough they are |
+| [0541](0541-soft-shade-where-things-meet-the-ground.md) | Strips and patches of soft shade lie where walls and things meet the ground |
+| [0542](0542-fewer-dots-when-the-device-is-behind.md) | The scene is drawn with fewer dots than the screen has, on fine screens and when the device is behind |
+| [0550](0550-buildings-come-down.md) | Walls bear weight, so that small buildings fall into heaps and large ones lose a bay when too much of them is gone |
+| [0551](0551-street-things-and-walls-by-hand.md) | Street things come apart into their pieces, a wrench unbolts them and a sledgehammer breaks walls |
+| [0560](0560-keeping-low.md) | Keeping low |
+| [0561](0561-hanging-from-edges.md) | Hanging from edges |
+| [0562](0562-smoother-steps-turns-and-jumps.md) | Smoother steps, turns and jumps |
+| [0570](0570-streets-are-dressed-for-holidays.md) | The server says in one byte which holiday it is, and the client dresses the houses for it |
+| [0571](0571-people-on-a-round.md) | Trick-or-treaters and the parade go by the clock along a line with stops |
+| [0572](0572-beach-clean-ups-and-weddings.md) | On weekends people clean the beach and marry there, by turns along the coast |
+| [0573](0573-wallets-and-lost-dogs.md) | People drop wallets and dogs run off, and the player chooses what to do |
+| [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
+| [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
+| [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |
 | [0640](0640-a-menu-that-leads-to-everything.md) | Escape, Start and a Menu button open a menu that leads to everything, by pressing the keys for it |
 | [0641](0641-lists-are-pointed-at.md) | Lists are chosen from with a mouse, or with the arrows and Enter |
 | [0642](0642-hints-and-what-can-be-done.md) | One table says what can be done at each activity, for a list and for first-time hints |

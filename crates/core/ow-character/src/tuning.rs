@@ -18,6 +18,23 @@ rule_struct! {
         run_speed_m_s: 3.6,
         /// Sprinting speed in metres per second.
         sprint_speed_m_s: 7.0,
+        /// How far up from the feet someone who keeps low reaches, in metres.
+        crouch_height_m: 1.15,
+        /// Speed of someone crouched, in metres per second.
+        crouch_speed_m_s: 1.3,
+        /// The least speed that crouching turns into a slide, in metres per second.
+        slide_from_m_s: 5.5,
+        /// The fastest anybody slides, in metres per second.
+        slide_most_m_s: 9.0,
+        /// How strongly the ground slows a slide, as a share of the weight on it.
+        slide_friction: 0.55,
+        /// The slowest landing that is rolled out of, in metres per second.
+        roll_from_m_s: 4.5,
+        /// How much faster a landing does no harm to someone who rolls, in metres
+        /// per second.
+        roll_saves_m_s: 2.5,
+        /// How long a roll takes, in seconds.
+        roll_s: 0.75,
         /// How quickly speed changes on the ground, in metres per second squared.
         ground_acceleration_m_s2: 14.0,
         /// How hard what someone stands on, such as the roof of a car, may speed
@@ -46,6 +63,12 @@ rule_struct! {
         /// The seconds of sprinting that a metre of climbing takes out of
         /// someone. Vaulting takes nothing.
         climb_stamina_s_per_m: 1.0,
+        /// How far under an edge the feet are of someone who hangs from it, in metres.
+        hang_m: 2.1,
+        /// How fast someone who hangs goes along an edge, in metres per second.
+        shimmy_speed_m_s: 0.7,
+        /// Seconds of stamina that a second of hanging takes.
+        hang_stamina_per_s: 0.25,
         /// The steepest slope that can be walked up, in radians.
         max_slope_rad: 0.87,
         /// How far the ground may drop under the feet in one step before the
@@ -102,6 +125,12 @@ impl CharacterRules {
         Self {
             run_speed_m_s: 5.0,
             sprint_speed_m_s: 10.0,
+            crouch_speed_m_s: 2.2,
+            slide_from_m_s: 7.0,
+            slide_most_m_s: 14.0,
+            slide_friction: 0.4,
+            roll_saves_m_s: 6.0,
+            shimmy_speed_m_s: 1.4,
             ground_acceleration_m_s2: 30.0,
             air_acceleration_m_s2: 8.0,
             jump_height_m: 1.2,
@@ -126,6 +155,7 @@ impl CharacterRules {
             walk_speed_m_s: self.walk_speed_m_s * share,
             run_speed_m_s: self.run_speed_m_s * share,
             sprint_speed_m_s: self.sprint_speed_m_s * share,
+            crouch_speed_m_s: self.crouch_speed_m_s * share,
             swim_speed_m_s: self.swim_speed_m_s * share,
             swim_sprint_speed_m_s: self.swim_sprint_speed_m_s * share,
             ..*self

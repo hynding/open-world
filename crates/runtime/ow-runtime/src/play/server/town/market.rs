@@ -569,7 +569,11 @@ pub(super) fn before((at, faces_rad): Pitch) -> Geodetic {
 }
 
 /// Whether a tree stands this near a place, in metres.
-pub(super) fn is_by_tree(ground: &GroundTiles, at: Geodetic, within_m: f64) -> bool {
+pub(in crate::play::server) fn is_by_tree(
+    ground: &GroundTiles,
+    at: Geodetic,
+    within_m: f64,
+) -> bool {
     ground.built_tiles().any(|tile| {
         tile.trees.iter().any(|tree| {
             let point = tree.point;
@@ -604,6 +608,7 @@ mod tests {
     fn a_road_is_near_exactly_where_its_line_is() {
         let line = vec![(-30.0, -12.0), (4.0, 9.0), (6.0, 41.0)];
         let mut road = Stretch {
+            is_on_foot: false,
             kind: RoadKind::Residential,
             frame: LocalFrame::at(start()),
             bounds: Stretch::bounds_of(&line),
