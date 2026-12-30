@@ -17,6 +17,7 @@ mod fit;
 mod group;
 mod handover;
 mod home;
+mod lasting;
 mod lobby;
 mod look;
 mod mission;
@@ -51,6 +52,7 @@ pub use handover::{
     HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
 };
 pub use home::KeptHome;
+pub use lasting::{KeptBearing, KeptDog, KeptMark, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PLAYERS};
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,
     REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, StartPlace, WELCOME_MAGIC,

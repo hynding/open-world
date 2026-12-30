@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ow-geo.workspace = true
 ow-math.workspace = true
 ow-terrain.workspace = true
 ow-wire.workspace = true
@@ -21,9 +22,6 @@ ow-destruction.workspace = true
 ow-sound.workspace = true
 ow-scenario.workspace = true
 ow-mods.workspace = true
-
-[dev-dependencies]
-ow-geo.workspace = true
 
 [lints]
 workspace = true

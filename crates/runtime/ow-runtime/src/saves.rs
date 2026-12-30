@@ -389,7 +389,7 @@ fn read_now(store: &mut dyn StoragePort, path: &str) -> Result<Vec<u8>, StorageE
 fn why_unreadable(error: &SaveError) -> Unreadable {
     match error {
         SaveError::Wire(WireError::UnsupportedVersion(version))
-            if (SAVE_FORMAT_VERSION + 1..=LAST_BELIEVED_VERSION).contains(version) =>
+            if (1..=LAST_BELIEVED_VERSION).contains(version) =>
         {
             Unreadable::Newer
         }
