@@ -10,11 +10,12 @@
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
-use super::{Coast, Moment, Session, expect};
+use super::{Coast, Moment, Session, expect, lock};
 use crate::play::{MissionState, MissionWatch};
 use ow_port_physics::PhysicsPort;
 use ow_scenario::Scenario;
 use ow_session::{PlayerActivity, PlayerStatus, SaveGame};
+use ow_sound::NoiseKind;
 
 /// Where whoever offers the mission stands, where the bag lies, where her
 /// friend is and where a third waits, in metres east and north of the start.
@@ -184,6 +185,13 @@ pub fn check_missions(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Miss
     expect(asked.panel == lines, || {
         format!("she says {:?}", asked.panel)
     })?;
+    session.run("listening", 1.0)?;
+    let noises = lock(&session.shared).noises.clone();
+    for kind in [NoiseKind::Says, NoiseKind::Asks] {
+        expect(noises.iter().any(|noise| noise.kind == kind), || {
+            format!("nothing was heard of what she says: {kind:?}")
+        })?;
+    }
     // No is an answer, and she asks again.
     let refused = says(&mut session, "No, sorry")?;
     expect(

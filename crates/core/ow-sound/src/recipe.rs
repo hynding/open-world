@@ -128,6 +128,12 @@ pub enum Recipe {
     Howl,
     /// A great horned owl hooting: one long, two short, two long.
     Hoot,
+    /// A flock of parakeets screeching.
+    Parakeets,
+    /// A quail calling: three notes, the middle one the highest.
+    Quail,
+    /// A cat mewing.
+    Mew,
     /// A deer that has been startled.
     Snort,
     /// A dolphin whistling.
@@ -189,6 +195,41 @@ pub enum Recipe {
     /// A flock of pigeons that claps up from the ground.
     WingClaps,
 
+    /// A building coming down whole.
+    Collapse,
+    /// Timber and steel that bear more than they can for long.
+    Creak,
+    /// A wrench that takes a bolt out.
+    Ratchet,
+    /// A part of a car dragged along the road, or a wheel's rim on it, at
+    /// [`Recipe::made_at`] metres a second.
+    Scrape,
+    /// Panels of a car that hang loose and knock.
+    Clatter,
+    /// Somebody sliding along the ground.
+    Scuff,
+    /// Somebody's clothes and bag as they roll or pull themselves up.
+    Rustle,
+    /// An arm, a bat or a club swung through the air.
+    Whoosh,
+    /// A skateboard's wheels, at [`Recipe::made_at`] metres a second.
+    Rolling,
+    /// The last of a wave on the sand: a thin sheet of water and foam, at
+    /// [`Recipe::made_at`] metres a second.
+    Swash,
+    /// A gale whistling round roofs and wires.
+    Gale,
+    /// Air leaving something that sinks.
+    Bubbles,
+    /// Somebody saying a few words that cannot be made out.
+    Talk,
+    /// Somebody asking something.
+    Ask,
+    /// The engine of a sports car, at [`Recipe::made_at`] turns a minute.
+    Sporty,
+    /// The beeps of a truck that goes backwards.
+    Backing,
+
     /// A choice made.
     Tick,
     /// A list opening.
@@ -222,7 +263,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 88] = [
+        const PLAIN: [Recipe; 107] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -281,6 +322,9 @@ impl Recipe {
             Bark,
             Howl,
             Hoot,
+            Parakeets,
+            Quail,
+            Mew,
             Snort,
             DolphinWhistle,
             DolphinBlow,
@@ -307,6 +351,22 @@ impl Recipe {
             Hydraulics,
             Sweeping,
             WingClaps,
+            Collapse,
+            Creak,
+            Ratchet,
+            Scrape,
+            Clatter,
+            Scuff,
+            Rustle,
+            Whoosh,
+            Rolling,
+            Swash,
+            Gale,
+            Bubbles,
+            Talk,
+            Ask,
+            Sporty,
+            Backing,
             Tick,
             Open,
             Coins,
@@ -365,6 +425,15 @@ impl Recipe {
                 | Chimes
                 | Hydraulics
                 | Sweeping
+                | Scrape
+                | Clatter
+                | Scuff
+                | Rolling
+                | Swash
+                | Gale
+                | Bubbles
+                | Sporty
+                | Backing
         )
     }
 
@@ -431,6 +500,9 @@ impl Recipe {
             Bark => 96.0,
             Howl => 100.0,
             Hoot => 80.0,
+            Parakeets => 90.0,
+            Quail => 82.0,
+            Mew => 74.0,
             Snort => 84.0,
             DolphinWhistle => 82.0,
             DolphinBlow => 84.0,
@@ -468,6 +540,22 @@ impl Recipe {
             Sweeping => 84.0,
             WingClaps => 70.0,
 
+            Collapse => 128.0,
+            Creak => 92.0,
+            Ratchet => 72.0,
+            Scrape => 98.0,
+            Clatter => 84.0,
+            Scuff => 66.0,
+            Rustle => 54.0,
+            Whoosh => 64.0,
+            Rolling => 74.0,
+            Swash => 72.0,
+            Gale => 62.0,
+            Bubbles => 70.0,
+            Talk | Ask => 66.0,
+            Sporty => 87.0,
+            Backing => 97.0,
+
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
         }
@@ -492,6 +580,10 @@ impl Recipe {
             Coaster => 14.0,
             HullWash => 8.0,
             AirRush => 25.0,
+            Sporty => 3_000.0,
+            Scrape => 10.0,
+            Rolling => 4.0,
+            Swash => 1.5,
             _ => 1.0,
         }
     }
@@ -504,7 +596,7 @@ impl Recipe {
         // each turn.
         let each_turn = match self {
             Motorcycle => 1.0,
-            Diesel | Outboard => 3.0,
+            Diesel | Outboard | Sporty => 3.0,
             _ => 2.0,
         };
         self.made_at() / 60.0 * each_turn
@@ -610,6 +702,9 @@ impl Recipe {
             Bark => like((0.3, 1.4), (400.0, 1_800.0), (0.0, 0.4)),
             Howl => pitched((2.0, 7.0), (350.0, 1_500.0), (300.0, 1_500.0), (0.0, 0.1)),
             Hoot => pitched((1.5, 5.0), (200.0, 600.0), (200.0, 500.0), (0.0, 0.1)),
+            Parakeets => like((1.0, 3.0), (1_800.0, 5_500.0), (0.0, 0.6)),
+            Quail => pitched((0.6, 2.0), (700.0, 2_600.0), (700.0, 2_400.0), (0.0, 0.3)),
+            Mew => pitched((0.4, 1.4), (600.0, 2_400.0), (500.0, 2_200.0), (0.0, 0.2)),
             Snort => like((0.2, 1.0), (800.0, 4_000.0), (0.1, 1.0)),
             DolphinWhistle => pitched(
                 (0.4, 2.0),
@@ -673,6 +768,28 @@ impl Recipe {
             WingClaps => like((0.6, 3.0), (300.0, 4_000.0), (0.1, 1.0)),
             Chimes => like((10.0, 60.0), (700.0, 3_000.0), (0.0, 0.1)),
 
+            Collapse => like((4.0, 9.0), (70.0, 900.0), (0.0, 0.5)),
+            Creak => like((0.8, 2.5), (250.0, 1_800.0), (0.0, 0.5)),
+            Ratchet => like((0.6, 2.0), (1_500.0, 5_000.0), (0.0, 0.7)),
+            Scrape => like((1.5, 6.0), (1_200.0, 4_000.0), (0.0, 0.8)),
+            Clatter => like((1.5, 6.0), (300.0, 2_200.0), (0.0, 0.6)),
+            Scuff => like((1.0, 5.0), (300.0, 2_500.0), (0.05, 1.0)),
+            Rustle => like((0.2, 1.0), (900.0, 4_500.0), (0.05, 1.0)),
+            Whoosh => like((0.15, 0.7), (500.0, 2_500.0), (0.0, 0.7)),
+            Rolling => like((1.5, 6.0), (250.0, 1_600.0), (0.0, 0.8)),
+            Swash => like((3.0, 12.0), (1_800.0, 6_000.0), (0.1, 1.0)),
+            Gale => like((6.0, 30.0), (200.0, 1_000.0), (0.0, 0.4)),
+            Bubbles => like((1.5, 8.0), (300.0, 1_500.0), (0.0, 0.5)),
+            // The pitch of people who speak, and what their mouths make of it.
+            Talk | Ask => like((0.6, 2.0), (180.0, 1_200.0), (0.0, 0.3)),
+            Sporty => engine((150.0, 1_400.0)),
+            Backing => pitched(
+                (0.8, 2.0),
+                (1_000.0, 1_600.0),
+                (1_100.0, 1_400.0),
+                (0.0, 0.2),
+            ),
+
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
             Coins => like((0.2, 1.2), (2_500.0, 9_000.0), (0.0, 0.4)),
@@ -713,6 +830,9 @@ impl Recipe {
             Bark => "dog barking",
             Howl => "coyote howling",
             Hoot => "owl hooting",
+            Parakeets => "parakeets screeching",
+            Quail => "quail calling",
+            Mew => "cat mewing",
             Snort => "deer snorting",
             SeaLionBark => "sea lion barking",
             Rattle => "rattlesnake rattling",
@@ -729,6 +849,12 @@ impl Recipe {
             Broken(Material::Wood | Material::Plant) => "wood splintering",
             Broken(_) => "something breaking",
             Struck(_) => "a thud",
+            Collapse => "something large coming down",
+            Creak => "creaking",
+            Scrape => "metal scraping",
+            Backing => "a truck backing up",
+            Gale => "the wind howling",
+            Bubbles => "bubbles",
             Fire => "fire crackling",
             Quake => "the ground rumbling",
             Jet => "a jetpack",
@@ -849,6 +975,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 85 + 25);
+        assert_eq!(Recipe::all().count(), 101 + 28);
     }
 }

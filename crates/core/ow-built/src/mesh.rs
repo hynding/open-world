@@ -297,7 +297,7 @@ impl BuiltMesh {
         let middle = at([0.0; 3]);
         let sides = model.positions.iter().zip(&model.normals);
         for ((place, normal), color) in sides.zip(&model.colors) {
-            self.vertex(at(*place), at(*normal) - middle, *color);
+            let _ = self.vertex(at(*place), at(*normal) - middle, *color);
         }
         self.indices
             .extend(model.indices.iter().map(|index| base + index));

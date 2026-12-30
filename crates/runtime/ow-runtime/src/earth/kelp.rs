@@ -118,6 +118,15 @@ fn is_in_a_patch(row: f64, column: f64) -> bool {
     mix(low, high, up) > 0.5 + (0.5 - PATCHES_SHARE) * 0.6
 }
 
+/// Whether a place, at a latitude and longitude in radians, is in a patch of kelp, where the
+/// sea is neither too shallow nor too deep for it.
+pub(super) fn is_kelp_at(latitude_rad: f64, longitude_rad: f64) -> bool {
+    let band = (latitude_rad.to_degrees() * 10.0).round() / 10.0;
+    let narrow = band.to_radians().cos().max(0.01);
+    let patches = |radians: f64| radians * ow_geo::MEAN_RADIUS_M / PATCH_M;
+    is_in_a_patch(patches(latitude_rad), patches(longitude_rad * narrow))
+}
+
 /// The plants around `eye` where the sea stands at `level_m`.
 fn growing(eye: Geodetic, level_m: f64, ground_m: GroundM<'_>) -> Vec<Plant> {
     let radius_m = ow_geo::MEAN_RADIUS_M;

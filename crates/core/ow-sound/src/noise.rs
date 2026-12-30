@@ -17,6 +17,11 @@ const KNOCK_J: f32 = 10.0;
 /// plank, in joules.
 const CRASH_J: f32 = 100_000.0;
 const SNAP_J: f32 = 2_000.0;
+/// The energy at which a building's own sound is as loud as [`Recipe::level_db`] says, in
+/// joules: a house of two storeys. What breaks timber or walls with less than the second
+/// number is part of a building, and more is one that comes down whole.
+const FALL_J: f32 = 5.0e6;
+const WHOLE_FROM_J: f32 = 3.0e5;
 /// How far from its usual loudness a noise can go, down and up, in decibels.
 const SOFTER_DB: f32 = 30.0;
 const LOUDER_DB: f32 = 15.0;
@@ -68,12 +73,20 @@ pub enum NoiseKind {
     Blast,
     /// A metal detector found something.
     Beep,
+    /// What is left of a building's walls bears more than it can for long.
+    Creak,
+    /// Somebody took a bolt out or put one in.
+    Ratchet,
+    /// Somebody said something to a player.
+    Says,
+    /// Somebody asked a player something.
+    Asks,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 16] = [
+    const PLAIN: [(Self, Recipe); 20] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -90,6 +103,10 @@ impl NoiseKind {
         (Self::Splash, Recipe::Splash),
         (Self::Blast, Recipe::Blast),
         (Self::Beep, Recipe::Beep),
+        (Self::Creak, Recipe::Creak),
+        (Self::Ratchet, Recipe::Ratchet),
+        (Self::Says, Recipe::Talk),
+        (Self::Asks, Recipe::Ask),
     ];
 
     fn numbers(self) -> [u8; 3] {
@@ -194,6 +211,12 @@ impl Noise {
                     }
                 });
                 (knock(more), lesser)
+            }
+            NoiseKind::Broke(Material::Wood | Material::Concrete | Material::Masonry)
+                if energy_j >= WHOLE_FROM_J =>
+            {
+                let falls = Voicing::with_energy(Recipe::Collapse, energy_j, FALL_J);
+                (falls, None)
             }
             NoiseKind::Broke(material) => {
                 let usual_j = match material {
@@ -349,6 +372,27 @@ mod tests {
         // However hard, it stays a sound that can be.
         let wild = struck(Material::Steel, Material::Soil, f32::MAX);
         assert!(wild.level_db() < 130.0);
+    }
+
+    #[test]
+    fn a_house_that_falls_sounds_like_one_and_a_wall_like_a_wall() {
+        let first = |material: Material, energy_j: f32| {
+            let kind = NoiseKind::Broke(material);
+            let noise = Noise {
+                kind,
+                ..struck(material, material, energy_j)
+            };
+            noise.voicings().next().unwrap()
+        };
+        // One section of its wall falls out.
+        let wall = first(Material::Masonry, 75_000.0);
+        assert_eq!(wall.recipe, Recipe::Broken(Material::Masonry));
+        let house = first(Material::Wood, 3.0e6);
+        assert_eq!(house.recipe, Recipe::Collapse);
+        let hall = first(Material::Concrete, 3.0e7);
+        assert_eq!(hall.recipe, Recipe::Collapse);
+        assert!(hall.level_db > house.level_db && hall.pitch < house.pitch);
+        assert!(house.level_db > wall.level_db);
     }
 
     #[test]

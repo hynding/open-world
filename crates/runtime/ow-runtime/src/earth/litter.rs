@@ -19,9 +19,9 @@ use std::f64::consts::TAU;
 const REACH_M: f64 = 42.0;
 const KEEPS: f64 = 1.3;
 /// It is looked again which trees are near once the eye has gone this far, in metres, or after
-/// so many frames.
+/// so many turns, which come every few frames.
 const LOOKED_AFTER_M: f64 = 4.0;
-const LOOKED_EVERY: u32 = 90;
+const LOOKED_EVERY: u32 = 15;
 /// Below which share of all that ever lies there nothing is drawn.
 const LEAST: f64 = 0.04;
 /// How many petals lie on a square metre at the most, and under one tree.
@@ -56,7 +56,7 @@ struct Lying {
 /// The petals and leaves on the ground round the camera.
 #[derive(Default)]
 pub(crate) struct LitterLayer {
-    /// Where the eye was when it was last looked, on which day, and how many frames ago.
+    /// Where the eye was when it was last looked, on which day, and how many turns ago.
     looked: Option<(DVec3, f64, u32)>,
     trees: Vec<(Key, Tree)>,
     lying: BTreeMap<Key, Lying>,

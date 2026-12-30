@@ -2,12 +2,13 @@
 //! their ears, and the lists they open.
 
 use super::mixer::{Mixer, Sounding};
-use super::others::{diesel, engine, hoof_beat, hoof_beat_m, motor};
+use super::others::{beeps, begins, board, diesel, engine, hoof_beat, hoof_beat_m, motor, slide};
 use super::scene::{SoundScene, Underfoot};
-use crate::bike_mesh::MOTORCYCLE_FROM_M;
+use super::worn::worn;
+use crate::bike_mesh::{MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
 use ow_math::{DVec3, Vec3};
 use ow_port_audio::AudioBus;
-use ow_session::{Appearance, PlayerActivity, PlayerStatus, StandIn};
+use ow_session::{Appearance, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
 use ow_vehicles::CarKind;
@@ -17,6 +18,8 @@ use ow_vehicles::CarKind;
 /// it.
 const IN_CAR_DB: f32 = -8.0;
 const IN_PLANE_DB: f32 = -18.0;
+/// The same of the beeps of a truck that backs, which come from its far end.
+const BEHIND_CAB_DB: f32 = -20.0;
 /// The slowest a car's engine turns, in turns a minute, and the share of its
 /// strength a car has lost when it does not turn any more.
 const IDLES_AT_RPM: f32 = 700.0;
@@ -27,6 +30,11 @@ const HELMET_DB: f32 = -22.0;
 /// their steps are louder by so many decibels.
 const RUNS_FROM_M_S: f32 = 3.5;
 const RUNNING_DB: f32 = 7.0;
+/// How much softer the steps of someone who keeps low are, in decibels.
+const LOW_DB: f32 = -9.0;
+/// How often a diver breathes out, and for how long, in seconds.
+const BREATHES_EVERY_S: f64 = 4.6;
+const BREATHES_FOR_S: f64 = 1.3;
 /// Ground wetter than this splashes underfoot, 0 to 1.
 const SPLASHES_FROM: f64 = 0.55;
 /// A car that loses speed faster than this slides, in metres per second
@@ -53,6 +61,8 @@ const TWO_WHEELS_DB: f32 = -5.0;
 #[derive(Default)]
 pub(super) struct Own {
     before: Option<PlayerStatus>,
+    /// What the player was last drawn as.
+    was: Option<StandIn>,
     /// How long tyres go on sliding, in seconds.
     sliding_s: f64,
     /// The tick its car was last seen at and where it was, in Earth-centred metres.
@@ -115,9 +125,42 @@ impl Own {
             self.what_changed(&before, scene, mixer);
             self.slides(&before, scene, mixer);
         }
+        self.moves(scene, mixer);
         self.hooves(scene, mixer);
         self.goes_on(scene, mixer);
         self.before = Some(status.clone());
+    }
+
+    /// What the player does with their body, and what is loose on what they drive.
+    fn moves(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+        let Some((entity, kind, size)) = own_figure(scene) else {
+            self.was = None;
+            return;
+        };
+        let was = self.was.replace(kind);
+        if let Some(begins) = was.and_then(|was| begins(was, kind)) {
+            mixer.once(begins);
+        }
+        let status = scene.status;
+        let speed = status.speed_m_s.abs();
+        if kind == StandIn::Sliding {
+            mixer.hold(("own slide", 0), slide(scene.around.underfoot, speed));
+        }
+        for (what, sounding) in worn(entity, speed) {
+            let sounding = match status.activity {
+                PlayerActivity::Driving => sounding.louder(IN_CAR_DB),
+                _ => sounding,
+            };
+            mixer.hold((what, scene.own.0), sounding);
+        }
+        if status.activity == PlayerActivity::Driving
+            && status.gear < 0
+            && speed > 0.2
+            && beeps(kind, size)
+        {
+            let backs = Sounding::here(Recipe::Backing).louder(BEHIND_CAB_DB);
+            mixer.hold(("own backs", 0), backs);
+        }
     }
 
     /// The hooves of the horse under the player.
@@ -146,7 +189,9 @@ impl Own {
             } else {
                 0.0
             };
-            mixer.once(Sounding::here(recipe).louder(run_db));
+            let is_low = self.was == Some(StandIn::Crouching);
+            let low_db = if is_low { LOW_DB } else { 0.0 };
+            mixer.once(Sounding::here(recipe).louder(run_db + low_db));
         }
         if status.landings != before.landings {
             mixer.once(Sounding::here(Recipe::Land));
@@ -231,9 +276,10 @@ impl Own {
                         hold("own engine", turns.louder(IN_CAR_DB));
                     }
                 } else {
-                    for (sounding, _) in
-                        engine(status.engine_rpm.max(IDLES_AT_RPM), None).filter(|_| runs)
-                    {
+                    let kind = own_figure(scene)
+                        .map_or(CarKind::Saloon, |(_, _, size)| CarKind::of_size(size));
+                    let rpm = status.engine_rpm.max(IDLES_AT_RPM);
+                    for (sounding, _) in engine(kind, rpm, None).filter(|_| runs) {
                         hold("own engine", sounding.louder(IN_CAR_DB));
                     }
                 }
@@ -252,6 +298,12 @@ impl Own {
                             .louder((speed / 30.0).min(1.0) * 4.0 - 4.0)
                             .pitched(rpm / recipe.made_at()),
                     );
+                } else if rides_a(scene, |kind, size| {
+                    kind == StandIn::Bike && size.x < SKATEBOARD_BELOW_M
+                }) {
+                    if let Some(wheels) = board(speed) {
+                        hold("own engine", wheels);
+                    }
                 } else if speed > 0.8 && rides_a(scene, |kind, _| kind == StandIn::Bike) {
                     let recipe = Recipe::Freewheel;
                     hold(
@@ -348,9 +400,13 @@ impl Own {
                     mixer.once(Sounding::here(Recipe::Stroke));
                 }
             }
+            PlayerActivity::Diving => {
+                if scene.seconds.rem_euclid(BREATHES_EVERY_S) < BREATHES_FOR_S {
+                    hold("own breath", Sounding::here(Recipe::Bubbles));
+                }
+            }
             PlayerActivity::OnFoot
             | PlayerActivity::Climbing
-            | PlayerActivity::Diving
             | PlayerActivity::Waiting
             | PlayerActivity::OnWheel
             | PlayerActivity::OnRings
@@ -380,16 +436,18 @@ pub(super) fn wash(speed_m_s: f32) -> Sounding {
         .pitched((speed_m_s / recipe.made_at()).powf(0.2).clamp(0.6, 1.4))
 }
 
+/// What the player is drawn as, which is what they ride: the thing, its kind and its size.
+fn own_figure<'a>(scene: &SoundScene<'a>) -> Option<(&'a ReplicatedEntity, StandIn, Vec3)> {
+    let mut entities = scene.snapshot.entities.iter();
+    let entity = entities.find(|entity| entity.id == scene.own)?;
+    match &entity.appearance {
+        Appearance::Figure { kind, size, .. } => Some((entity, *kind, *size)),
+        _ => None,
+    }
+}
+
 /// Whether what the player is drawn as, which is what they ride, is of a kind and a size
 /// that `is` says yes to.
 fn rides_a(scene: &SoundScene<'_>, is: impl Fn(StandIn, Vec3) -> bool) -> bool {
-    scene
-        .snapshot
-        .entities
-        .iter()
-        .find(|entity| entity.id == scene.own)
-        .is_some_and(|entity| match &entity.appearance {
-            Appearance::Figure { kind, size, .. } => is(*kind, *size),
-            _ => false,
-        })
+    own_figure(scene).is_some_and(|(_, kind, size)| is(kind, size))
 }

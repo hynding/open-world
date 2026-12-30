@@ -84,6 +84,12 @@ const BENT: [(usize, f32); 3] = [(5, 0.1), (14, 0.045), (37, 0.018)];
 /// How bright the thinnest foam is, as a share of the thickest.
 const THIN_FOAM: f32 = 0.72;
 const FOAM_SEED: u64 = 0xF0A3;
+/// How far from the ear the edge of the water is listened for, in metres, how near a corner
+/// has to be to it to be on it, in metres of height, and how steep the sand is taken to be
+/// there, in metres up for each metre along.
+const HEARD_WITHIN_M: f32 = 40.0;
+const AT_EDGE_M: f64 = 0.07;
+const HEARD_SLOPE: f64 = 0.06;
 /// What is less opaque than this is left out, and the picture is never less than this.
 const FOAM_CUTOFF: f32 = 0.5;
 /// Foam goes up and down with the water, by so many metres a metre of its height.
@@ -433,6 +439,22 @@ impl SwashLayer {
     /// The waves of the sea, whether or not they run up any sand near.
     pub(crate) fn at_sea(&self) -> Option<Swash> {
         self.waves
+    }
+
+    /// Where the edge of the water is nearest to `ear`, in Earth-centred metres, and how fast it
+    /// goes `seconds` into the clock, in metres per second, up the beach above 0.
+    pub(crate) fn run_up(&self, ear: DVec3, seconds: f64) -> Option<(DVec3, f64)> {
+        let (waves, frame) = (self.waves()?, self.frame?);
+        let ear = frame.to_local(ear).as_vec3();
+        let near = self.corners.iter().filter_map(|corner| {
+            let away_m = (corner.at - ear).length();
+            let is_edge = away_m < HEARD_WITHIN_M
+                && (waves.at(&corner.strand, seconds).edge_m - corner.over_m).abs() < AT_EDGE_M;
+            is_edge.then_some((away_m, corner))
+        });
+        let (_, corner) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let speed_m_s = waves.speed_m_s(&corner.strand, seconds, HEARD_SLOPE);
+        Some((frame.to_world(corner.at.as_dvec3()), speed_m_s))
     }
 
     /// How many squares of sand it is drawn on.

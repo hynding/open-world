@@ -14,6 +14,14 @@ use ow_world::View;
 const RANK_ZERO_DISTANCE_M: f64 = 400_000.0;
 /// Each rank is shown from this many times nearer than the rank before.
 const DISTANCE_STEP_PER_RANK: f64 = 3.0;
+/// From this height above the ground, in metres, names are shown from their full distance.
+const FULL_REACH_HEIGHT_M: f64 = 150.0;
+/// The share of their full distance names are shown from at eye height.
+const GROUND_REACH: f64 = 0.12;
+/// The farthest name shown to somebody in a street, in metres, and how many metres farther each
+/// metre above the ground lets one see.
+const IN_STREETS_M: f64 = 600.0;
+const FARTHER_PER_M: f64 = 100.0;
 /// The most names on screen at once.
 pub const MAX_LABELS: usize = 48;
 /// The height of the largest names, in logical pixels.
@@ -191,17 +199,47 @@ pub(super) fn put_before(placed: &mut Vec<PlacedWidget>, first: Vec<PlacedWidget
     placed.extend(first);
 }
 
+/// From how far away names of places are shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LabelReach {
+    /// The share of their full distance: 1 is normal and a map uses more.
+    pub share: f64,
+    /// No name is shown from farther than this, however important, in metres.
+    pub most_m: f64,
+}
+
+impl LabelReach {
+    /// On a map drawn from so many times as far.
+    pub fn on_map(share: f64) -> Self {
+        let most_m = f64::INFINITY;
+        Self { share, most_m }
+    }
+
+    /// For an eye so many metres above the ground. Names are not hidden by what stands in
+    /// front of them, so in a street, where walls fill the view, only those of what is close by
+    /// are shown, and not those of the districts and cities behind the walls.
+    pub fn from_height(above_ground_m: f64) -> Self {
+        let most_m = if above_ground_m < FULL_REACH_HEIGHT_M {
+            (above_ground_m * FARTHER_PER_M).max(IN_STREETS_M)
+        } else {
+            f64::INFINITY
+        };
+        let share = (above_ground_m / FULL_REACH_HEIGHT_M).clamp(GROUND_REACH, 1.0);
+        Self { share, most_m }
+    }
+}
+
 /// Picks the names to show for a view and places them as text widgets.
 ///
 /// Names are taken most important first and nearest first among equals; a
-/// name that would overlap one already placed is left out. `reach` scales
-/// how far away names are shown: 1 is normal and a map view uses more. None is over what is
-/// `covered`, as left, top, right and bottom edges in logical pixels.
+/// name that would overlap one already placed is left out. `reach` says how far away names are
+/// shown. None is over what is `covered`, as left, top, right and bottom edges in logical
+/// pixels.
 pub fn place_labels<'a>(
     labels: impl Iterator<Item = &'a Label>,
     view: &View,
     viewport: Viewport,
-    (reach, covered): (f64, Vec<[f32; 4]>),
+    (reach, covered): (LabelReach, Vec<[f32; 4]>),
 ) -> Vec<PlacedWidget> {
     let mut candidates: Vec<(&Label, [f32; 2], f64)> = labels
         .filter_map(|label| {
@@ -212,7 +250,7 @@ pub fn place_labels<'a>(
             )
             .to_ecef();
             let (screen, distance) = project(view, viewport, point)?;
-            (distance <= visible_distance_m(label.rank) * reach)
+            (distance <= (visible_distance_m(label.rank) * reach.share).min(reach.most_m))
                 .then_some((label, screen, distance))
         })
         .collect();
@@ -323,6 +361,31 @@ mod tests {
     }
 
     #[test]
+    fn a_far_city_has_no_name_in_a_street_and_one_from_a_hill() {
+        let from = |up_m: f64| {
+            let eye = Geodetic::from_degrees(34.0, -118.48, up_m).to_ecef();
+            let city = Geodetic::from_degrees(34.04, -118.48, LIFT_M).to_ecef();
+            let view = View {
+                position: eye,
+                forward: (city - eye).normalize_or(DVec3::X),
+                up: eye.normalize_or(DVec3::Z),
+                fov_y_rad: 1.0,
+                aspect_ratio: 1.5,
+                viewport_height_px: 600.0,
+            };
+            let names = [
+                label("Far", 34.04, -118.48, 0),
+                label("Near", 34.003, -118.48, 0),
+            ];
+            let reach = (LabelReach::from_height(up_m), Vec::new());
+            place_labels(names.iter(), &view, viewport(), reach).len()
+        };
+        assert_eq!(from(2.0), 1);
+        assert_eq!(from(60.0), 2);
+        assert_eq!(LabelReach::from_height(200.0), LabelReach::on_map(1.0));
+    }
+
+    #[test]
     fn players_names_are_written_over_those_close_by() {
         let view = view_down_at(34.0, -118.48, 40.0);
         let feet = |latitude_deg: f64, height_m: f64| {
@@ -381,7 +444,7 @@ mod tests {
             labels.iter(),
             &view_down_at(34.0, -118.48, 2_000.0),
             viewport(),
-            (1.0, Vec::new()),
+            (LabelReach::on_map(1.0), Vec::new()),
         );
         assert_eq!(widgets.len(), 1);
         let Widget::Text { size_px, text, .. } = &widgets[0].widget else {
@@ -401,13 +464,24 @@ mod tests {
             label("Side Street", 34.0, -118.48, 6),
             label("Santa Monica", 34.0, -118.48, 1),
         ];
-        let widgets = place_labels(labels.iter(), &view, viewport(), (1.0, Vec::new()));
+        let widgets = place_labels(
+            labels.iter(),
+            &view,
+            viewport(),
+            (LabelReach::on_map(1.0), Vec::new()),
+        );
         assert_eq!(widgets.len(), 1);
         assert!(matches!(&widgets[0].widget, Widget::Text { text, .. } if text == "Santa Monica"));
         // A map view reaches further, so the minor name appears, but it
         // overlaps the important one and is still left out.
         assert_eq!(
-            place_labels(labels.iter(), &view, viewport(), (100.0, Vec::new())).len(),
+            place_labels(
+                labels.iter(),
+                &view,
+                viewport(),
+                (LabelReach::on_map(100.0), Vec::new())
+            )
+            .len(),
             1
         );
     }
@@ -419,7 +493,12 @@ mod tests {
             label("Minor", 34.0, -118.48, 3),
             label("Major", 34.0, -118.48001, 1),
         ];
-        let widgets = place_labels(near.iter(), &view, viewport(), (1.0, Vec::new()));
+        let widgets = place_labels(
+            near.iter(),
+            &view,
+            viewport(),
+            (LabelReach::on_map(1.0), Vec::new()),
+        );
         assert_eq!(widgets.len(), 1);
         assert!(matches!(&widgets[0].widget, Widget::Text { text, .. } if text == "Major"));
 
@@ -436,7 +515,13 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            place_labels(many.iter(), &view, viewport(), (1.0, Vec::new())).len(),
+            place_labels(
+                many.iter(),
+                &view,
+                viewport(),
+                (LabelReach::on_map(1.0), Vec::new())
+            )
+            .len(),
             MAX_LABELS
         );
     }

@@ -127,6 +127,14 @@ impl Dog {
         }
     }
 
+    /// Somebody's dog that has been told to stay, facing a compass direction, in radians.
+    pub fn staying(heading_rad: f64) -> Self {
+        Self {
+            mood: DogMood::Staying,
+            ..Self::stray(heading_rad)
+        }
+    }
+
     /// True once it has an owner.
     pub fn is_owned(&self) -> bool {
         self.mood != DogMood::Stray

@@ -232,10 +232,22 @@ pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
         let corners = corners_of(building, &site);
         let is_house = || doors_of(&streets, building, &corners).is_none_or(|doors| doors.house);
         let has_garden = !trades.contains(&index) && is_house();
+        let offset = streets.plan(first);
+        // Of a town's streets only those right before the building are asked about, for each
+        // piece of its walls.
+        let start = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        let around = corners.iter().fold(start, |(least, most), corner| {
+            let (east, north) = (corner.0 + offset.0, corner.1 + offset.1);
+            (
+                (least.0.min(east), least.1.min(north)),
+                (most.0.max(east), most.1.max(north)),
+            )
+        });
+        let near = |streets: &Streets| streets.within(around, FRONTAGE_M.1);
         let front = Front {
-            offset: streets.plan(first),
-            streets: (!has_garden).then_some(&streets),
-            on_foot: &on_foot,
+            offset,
+            streets: (!has_garden).then(|| near(&streets)),
+            on_foot: near(&on_foot),
             site: &site,
         };
         let mut rng = SeededRng::new((f64::from(variation(first)) * 7e9) as u64);
@@ -249,9 +261,9 @@ struct Front<'a> {
     /// Where the building's first corner is among the streets.
     offset: Plan,
     /// The streets for cars, unless there is a garden before the building.
-    streets: Option<&'a Streets>,
+    streets: Option<Streets>,
     /// Those for people on foot, which are paved to the walls of all buildings.
-    on_foot: &'a Streets,
+    on_foot: Streets,
     site: &'a Site,
 }
 
@@ -266,7 +278,7 @@ impl Front<'_> {
         {
             return Some((deep_m.max(0.0) + ON_FOOT_UNDER_M, PATH_COLOR));
         }
-        let (deep_m, ..) = self.streets?.ahead(from, out, false)?;
+        let (deep_m, ..) = self.streets.as_ref()?.ahead(from, out, false)?;
         (least_m..most_m)
             .contains(&deep_m)
             .then_some((deep_m + FRONTAGE_UNDER_M, PAVEMENT_COLOR))
@@ -310,7 +322,8 @@ impl Front<'_> {
                 // Not quite at the ends, where the street next to it might be met.
                 let along_m = (edge as f64 * piece_m).clamp(inset_m, long_m - inset_m);
                 let at = ahead(*from, along, along_m);
-                let deep = self.deep_m(at, out).filter(|_| long_m >= FRONTAGE_WALL_M);
+                let is_long = long_m >= FRONTAGE_WALL_M;
+                let deep = is_long.then(|| self.deep_m(at, out)).flatten();
                 let deep_m = deep.map(|(deep_m, _)| deep_m);
                 let end = deep_m.map(|deep_m| (at, out, deep_m));
                 if edge == 0 {

@@ -1,8 +1,8 @@
 //! The whole application as a host sees it: one call per frame.
 
 use crate::{
-    Client, ClientPorts, DoorRequest, DoorStands, Entry, Moderators, SaveKeeper, SaveNews, Server,
-    ServerPorts,
+    Client, ClientPorts, DoorRequest, DoorStands, Entry, Moderators, SaveKeeper, SaveNews,
+    SaveSlot, SaveWish, Server, ServerPorts,
 };
 use ow_null::{LoopbackNet, NullNet};
 use ow_port_net::NetPort;
@@ -185,14 +185,43 @@ impl Simulation {
 
     /// Passes on the player's wish to save and tells them what came of it.
     fn step_saves(&mut self, elapsed_seconds: f64) {
-        let asked = self.client.as_mut().is_some_and(Client::take_save_request);
+        let wish = self.client.as_mut().and_then(Client::take_save_wish);
+        if let Some(SaveWish::Back(slot)) = wish {
+            let news = match self.go_back(slot) {
+                Ok(()) => SaveNews {
+                    words: "You are back in the game as it was saved".to_owned(),
+                    failed: false,
+                },
+                Err(words) => SaveNews {
+                    words,
+                    failed: true,
+                },
+            };
+            self.tell_save(&news);
+            return;
+        }
+        let asked = wish.is_some();
         let news = match (&mut self.saves, &self.server) {
             (Some(keeper), Some(_)) => {
-                if asked {
-                    keeper.ask();
-                }
+                let refused = match wish {
+                    Some(SaveWish::Apart) => keeper.ask_apart().err(),
+                    Some(SaveWish::Over(slot)) => {
+                        keeper.ask_over(slot);
+                        None
+                    }
+                    Some(_) => {
+                        keeper.ask();
+                        None
+                    }
+                    None => None,
+                };
                 let server = self.server.as_ref();
-                keeper.step(elapsed_seconds, || Self::game_now(server))
+                let news = keeper.step(elapsed_seconds, || Self::game_now(server));
+                let refused = refused.map(|words| SaveNews {
+                    words,
+                    failed: true,
+                });
+                refused.or(news)
             }
             (_, None) if asked => Some(SaveNews {
                 words: "The server keeps this game".to_owned(),
@@ -205,11 +234,67 @@ impl Simulation {
             _ => None,
         };
         if let Some(news) = news {
-            self.log_save(&news);
-            if let Some(client) = &mut self.client {
-                client.tell(&news.words);
+            self.tell_save(&news);
+        }
+        // What can be gone back to is of use only where there is a way back.
+        if let (Some(keeper), Some(client), Some(_)) =
+            (&mut self.saves, &mut self.client, &self.way)
+            && let Some(games) = keeper.changed_games()
+        {
+            client.set_saved_games(games);
+        }
+    }
+
+    fn tell_save(&mut self, news: &SaveNews) {
+        self.log_save(news);
+        if let Some(client) = &mut self.client {
+            client.tell(&news.words);
+        }
+    }
+
+    /// Ends the game that is being played, once it is saved, and goes on from one that was
+    /// kept, or gives the words for why it does not.
+    fn go_back(&mut self, slot: SaveSlot) -> Result<(), String> {
+        let (Some(way), Some(client), Some(saves)) =
+            (&mut self.way, &mut self.client, &mut self.saves)
+        else {
+            return Err("There is no way back to a saved game from here".to_owned());
+        };
+        // It is read first, as the save of this game may take its place.
+        let game = saves.read(slot)?;
+        let state = |save: Option<SaveGame>| save.map(|save| save.state);
+        let here = state(Self::game_now(self.server.as_ref())).or(state(way.left.clone()));
+        if here.is_some_and(|here| here != game.state) {
+            return Err("That game was played on another state of the world".to_owned());
+        }
+        if let Some(server) = self.server.take() {
+            let left = Self::game_now(Some(&server));
+            way.ports = Some(server.into_ports());
+            if let Some(news) = saves.finish(left).filter(|news| news.failed)
+                && let Some(ports) = &mut way.ports
+            {
+                let words = format!("play: {}", news.words);
+                ports.telemetry.log(Severity::Warning, "saves", &words);
             }
         }
+        let Some(mut ports) = way.ports.take() else {
+            return Err("There is no way back to a saved game from here".to_owned());
+        };
+        let (server_net, client_net) = LoopbackNet::pair();
+        ports.net = Box::new(server_net);
+        let entry = Entry {
+            latitude_rad: game.latitude_rad,
+            longitude_rad: game.longitude_rad,
+            heading_rad: game.facing_rad,
+            world_seconds: game.world_seconds,
+            weather: None,
+            as_left: true,
+        };
+        way.left = None;
+        self.server = Some((way.maker)(ports, entry, Some(game)));
+        client.join_server(Box::new(client_net));
+        client.set_door(DoorStands::Inside);
+        Ok(())
     }
 
     /// Lets the player in or out, if they asked for it.
@@ -312,6 +397,7 @@ mod tests {
     use super::*;
     use crate::{ClientContext, ClientModule, ServerContext, ServerModule};
     use ow_null::MemoryStorage;
+    use ow_port_storage::StoragePort;
     use std::sync::{Arc, Mutex};
 
     /// A server whose game says how long it has been played.
@@ -329,21 +415,8 @@ mod tests {
                 state: "as-built".to_owned(),
                 latitude_rad: 0.6,
                 longitude_rad: -2.0,
-                height_m: None,
-                facing_rad: 0.0,
                 health: 1.0,
-                money_cents: 0,
-                belongings: Vec::new(),
-                in_use: Vec::new(),
-                errand: None,
-                regard: Vec::new(),
-                homes: Vec::new(),
-                company: Vec::new(),
-                missions: ow_session::KeptMissions::default(),
-                damage: ow_destruction::DamageBook::new(),
-                car: None,
-                other_cars: Vec::new(),
-                crafts: Vec::new(),
+                ..SaveGame::default()
             });
         }
     }
@@ -388,6 +461,7 @@ mod tests {
                 heading_rad: 0.0,
                 world_seconds: 1.0e9,
                 weather: None,
+                as_left: false,
             };
             match self.frames {
                 3 | 9 => context.ask_door(DoorRequest::Enter(entry)),
@@ -432,6 +506,94 @@ mod tests {
         assert_eq!(seen[4].0, DoorStands::Inside);
         assert_eq!(seen[7], (DoorStands::Outside, false));
         assert_eq!(seen[10].0, DoorStands::Inside);
+        assert!(simulation.server().is_some());
+    }
+
+    /// Has the game kept apart on the third frame and goes back to it on the ninth.
+    struct GoesBack {
+        frames: u32,
+        heard: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl ClientModule for GoesBack {
+        fn name(&self) -> &str {
+            "goes_back"
+        }
+        fn frame(&mut self, context: &mut ClientContext<'_>) {
+            self.frames += 1;
+            let heard = &context.session.notice;
+            if !heard.is_empty() && self.heard.lock().unwrap().last() != Some(heard) {
+                self.heard.lock().unwrap().push(heard.clone());
+            }
+            match self.frames {
+                3 => context.wish_save(crate::SaveWish::Apart),
+                9 => {
+                    let games = context.saved_games();
+                    assert_eq!(games.len(), 1, "{games:?}");
+                    assert_eq!(games[0].slot, SaveSlot::Apart(1));
+                    context.wish_save(crate::SaveWish::Back(games[0].slot));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_player_goes_back_to_a_game_they_had_kept_and_the_one_they_leave_is_saved() {
+        let made = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&made);
+        let maker: WorldMaker = Box::new(move |ports, entry, save| {
+            let save = save.map(|save| save.world_seconds);
+            told.lock()
+                .unwrap()
+                .push((entry.as_left, save == Some(entry.world_seconds)));
+            let mut server = Server::new(ports, 60.0);
+            server.add_module(Box::new(Game));
+            server
+        });
+        let mut simulation =
+            Simulation::single_player(ServerPorts::null(), ClientPorts::null(), 60.0);
+        simulation.open_door(maker);
+        let store = MemoryStorage::new();
+        simulation.keep_saves(SaveKeeper::new(Box::new(store), 0.0));
+        simulation.server_mut().unwrap().add_module(Box::new(Game));
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        simulation
+            .client_mut()
+            .unwrap()
+            .add_module(Box::new(GoesBack {
+                frames: 0,
+                heard: Arc::clone(&heard),
+            }));
+        for _ in 0..12 {
+            simulation.advance(0.05);
+        }
+        assert_eq!(*made.lock().unwrap(), [(true, true)]);
+        let heard = heard.lock().unwrap();
+        assert!(heard[0].starts_with("Kept apart"), "{heard:?}");
+        assert!(heard[1].starts_with("You are back"), "{heard:?}");
+        let games = simulation.saves.as_mut().unwrap();
+        let slots: Vec<SaveSlot> = games.stored().iter().map(|game| game.slot).collect();
+        assert_eq!(slots, [SaveSlot::ByItself(1), SaveSlot::Apart(1)]);
+    }
+
+    #[test]
+    fn a_game_played_on_another_state_of_the_world_is_not_gone_back_to() {
+        let mut store = MemoryStorage::new();
+        let other = SaveGame {
+            state: "after the storm".to_owned(),
+            ..SaveGame::default()
+        };
+        store.write("apart-1.owsv", other.encode());
+        let maker: WorldMaker = Box::new(|ports, _, _| Server::new(ports, 60.0));
+        let mut simulation =
+            Simulation::single_player(ServerPorts::null(), ClientPorts::null(), 60.0);
+        simulation.open_door(maker);
+        simulation.keep_saves(SaveKeeper::new(Box::new(store), 0.0));
+        simulation.server_mut().unwrap().add_module(Box::new(Game));
+        simulation.advance(0.05);
+        let refused = simulation.go_back(SaveSlot::Apart(1)).unwrap_err();
+        assert!(refused.contains("another state"), "{refused}");
         assert!(simulation.server().is_some());
     }
 

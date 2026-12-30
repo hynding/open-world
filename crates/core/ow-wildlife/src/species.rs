@@ -23,6 +23,12 @@ rule_struct! {
         /// The share, 0 to 1, of the places on the hills a hawk might be that an owl has
         /// instead, to hunt over by night.
         owl_share: 0.45,
+        /// The share, 0 to 1, of those places that a turkey vulture has by day.
+        vulture_share: 0.3,
+        /// The share, 0 to 1, of the places in town crows might be that parakeets have.
+        parakeet_share: 0.3,
+        /// The share, 0 to 1, of the places on the hills rabbits might be that quail have.
+        quail_share: 0.4,
         /// The share of the usual distance at which animals run from someone
         /// who keeps low, 0 to 1.
         crouched_share: 0.45,
@@ -83,6 +89,14 @@ pub enum Species {
     Opossum,
     /// A great horned owl: low and silent over the hills at night, but for its hooting.
     Owl,
+    /// A turkey vulture: one or two that rock on raised wings over the hills all day.
+    Vulture,
+    /// A red-masked parakeet: green flocks that rush screeching over the town.
+    Parakeet,
+    /// A California quail: a covey that runs about under the scrub.
+    Quail,
+    /// A house cat: on its own about the gardens of the town by day.
+    Cat,
 }
 
 /// How a species leaps out of the water.
@@ -106,10 +120,23 @@ pub(crate) struct Leaps {
 const YEAR_DAYS: f64 = 365.2425;
 /// How long a species takes to arrive or to leave, in days.
 const COMES_DAYS: f64 = 14.0;
+/// The days of the year from which to which there are fawns with spots, and how large they are
+/// against a doe on the first and on the last of them.
+const FAWNS_DAYS: (f64, f64) = (155.0, 285.0);
+const FAWN_SIZE: (f64, f64) = (0.45, 0.7);
+/// The coats of cats: brown and grey tabby, ginger, black, black with a white breast, white.
+const CATS: [[f32; 4]; 6] = [
+    [0.2, 0.15, 0.1, 1.0],
+    [0.2, 0.2, 0.2, 1.0],
+    [0.5, 0.22, 0.06, 1.0],
+    [0.016, 0.014, 0.012, 1.0],
+    [0.014, 0.014, 0.02, 1.0],
+    [0.72, 0.7, 0.66, 1.0],
+];
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 17] = [
+    pub const ALL: [Species; 21] = [
         Species::Gull,
         Species::Pelican,
         Species::Crow,
@@ -127,6 +154,10 @@ impl Species {
         Species::Skunk,
         Species::Opossum,
         Species::Owl,
+        Species::Vulture,
+        Species::Parakeet,
+        Species::Quail,
+        Species::Cat,
     ];
 
     /// The species' name.
@@ -148,6 +179,10 @@ impl Species {
             Species::MountainLion => "mountain lion",
             Species::Skunk => "skunk",
             Species::Opossum => "opossum",
+            Species::Vulture => "turkey vulture",
+            Species::Parakeet => "parakeet",
+            Species::Quail => "quail",
+            Species::Cat => "cat",
             Species::Owl => "owl",
         }
     }
@@ -161,14 +196,21 @@ impl Species {
             | Species::GrayWhale
             | Species::SeaLion
             | Species::WhiteShark => Habitat::Sea,
-            Species::Crow | Species::Raccoon | Species::Skunk | Species::Opossum => Habitat::Town,
+            Species::Crow
+            | Species::Raccoon
+            | Species::Skunk
+            | Species::Opossum
+            | Species::Parakeet
+            | Species::Cat => Habitat::Town,
             Species::Hawk
             | Species::Deer
             | Species::Coyote
             | Species::Rabbit
             | Species::Bobcat
             | Species::MountainLion
-            | Species::Owl => Habitat::Hills,
+            | Species::Owl
+            | Species::Vulture
+            | Species::Quail => Habitat::Hills,
         }
     }
 
@@ -193,6 +235,8 @@ impl Species {
                 | Species::MountainLion
                 | Species::Skunk
                 | Species::Opossum
+                | Species::Quail
+                | Species::Cat
         )
     }
 
@@ -213,6 +257,8 @@ impl Species {
             // It has no need to hurry.
             Species::Skunk => 2.6,
             Species::Opossum => 3.2,
+            Species::Quail => 4.2,
+            Species::Cat => 8.5,
             other => other.cruise_m_s() * 1.3,
         }
     }
@@ -232,6 +278,9 @@ impl Species {
             // It lets people come nearer than is good for them.
             Species::Skunk => 1.6,
             Species::Opossum => 3.5,
+            Species::Quail => 8.0,
+            // Some let people come quite near.
+            Species::Cat => 2.2,
             _ => 0.0,
         }
     }
@@ -255,6 +304,10 @@ impl Species {
             Species::MountainLion => 50.0,
             Species::Skunk => 3.0,
             Species::Opossum => 3.5,
+            Species::Vulture => 1.8,
+            Species::Parakeet => 0.12,
+            Species::Quail => 0.18,
+            Species::Cat => 4.3,
             Species::Owl => 1.4,
         }
     }
@@ -276,7 +329,10 @@ impl Species {
             Species::Raccoon => (1, 4),
             Species::Bobcat => (1, 1),
             Species::MountainLion => (1, 1),
-            Species::Skunk | Species::Opossum | Species::Owl => (1, 1),
+            Species::Skunk | Species::Opossum | Species::Owl | Species::Cat => (1, 1),
+            Species::Vulture => (1, 3),
+            Species::Parakeet => (7, 14),
+            Species::Quail => (5, 10),
         }
     }
 
@@ -299,6 +355,10 @@ impl Species {
             Species::MountainLion => 1.4,
             Species::Skunk => 0.5,
             Species::Opossum => 0.45,
+            Species::Vulture => 9.5,
+            Species::Parakeet => 13.0,
+            Species::Quail => 0.5,
+            Species::Cat => 0.7,
             Species::Owl => 6.0,
         }
     }
@@ -322,7 +382,11 @@ impl Species {
             | Species::Bobcat
             | Species::MountainLion
             | Species::Skunk
-            | Species::Opossum => (0.0, 0.1),
+            | Species::Opossum
+            | Species::Quail
+            | Species::Cat => (0.0, 0.1),
+            Species::Vulture => (35.0, 120.0),
+            Species::Parakeet => (6.0, 18.0),
             Species::Owl => (5.0, 16.0),
         }
     }
@@ -347,6 +411,10 @@ impl Species {
             Species::MountainLion => (0.36, 0.95, 2.1),
             Species::Skunk => (0.2, 0.34, 0.68),
             Species::Opossum => (0.2, 0.27, 0.78),
+            Species::Vulture => (1.75, 0.24, 0.7),
+            Species::Parakeet => (0.42, 0.09, 0.3),
+            Species::Quail => (0.12, 0.25, 0.26),
+            Species::Cat => (0.12, 0.3, 0.55),
             Species::Owl => (1.2, 0.26, 0.52),
         }
     }
@@ -370,6 +438,10 @@ impl Species {
             Species::MountainLion => [0.42, 0.29, 0.17, 1.0],
             Species::Skunk => [0.02, 0.02, 0.022, 1.0],
             Species::Opossum => [0.4, 0.39, 0.37, 1.0],
+            Species::Vulture => [0.03, 0.022, 0.018, 1.0],
+            Species::Parakeet => [0.1, 0.36, 0.035, 1.0],
+            Species::Quail => [0.17, 0.17, 0.18, 1.0],
+            Species::Cat => [0.2, 0.15, 0.1, 1.0],
             Species::Owl => [0.2, 0.15, 0.1, 1.0],
         }
     }
@@ -394,6 +466,10 @@ impl Species {
             Species::MountainLion => 160.0,
             Species::Skunk => 20.0,
             Species::Opossum => 14.0,
+            Species::Vulture => 240.0,
+            Species::Parakeet => 170.0,
+            Species::Quail => 24.0,
+            Species::Cat => 16.0,
             Species::Owl => 110.0,
         }
     }
@@ -432,6 +508,11 @@ impl Species {
             Species::Raccoon => 0.5 * (1.0 - day),
             Species::Skunk | Species::Opossum => 0.55 * (1.0 - day),
             Species::Owl => 0.8 * (1.0 - day),
+            Species::Vulture => 0.8 * bump(13.0, 4.5),
+            // Off to feed in the morning, and all together to roost before dark.
+            Species::Parakeet => (0.5 * day + 0.5 * (bump(8.0, 1.5) + bump(17.0, 1.5))).min(1.0),
+            Species::Quail => day * (0.4 + 0.6 * (bump(8.0, 2.0) + bump(17.0, 2.0)).min(1.0)),
+            Species::Cat => 0.65 * day,
             Species::Bobcat => (0.15 + 0.6 * (bump(6.0, 2.0) + bump(19.5, 2.5))).min(1.0),
             // It keeps out of sight as long as it is light.
             Species::MountainLion => 0.05 + 0.75 * (1.0 - day),
@@ -521,7 +602,11 @@ impl Species {
             | Species::MountainLion
             | Species::Skunk
             | Species::Opossum
-            | Species::Owl => 0,
+            | Species::Owl
+            | Species::Vulture
+            | Species::Parakeet
+            | Species::Quail
+            | Species::Cat => 0,
             _ => 1,
         }
     }
@@ -536,8 +621,50 @@ impl Species {
             Species::Raccoon if drawn < rules.skunk_share => Some(Species::Skunk),
             Species::Raccoon if drawn >= 1.0 - rules.opossum_share => Some(Species::Opossum),
             Species::Hawk if drawn < rules.owl_share => Some(Species::Owl),
+            Species::Hawk if drawn >= 1.0 - rules.vulture_share => Some(Species::Vulture),
+            Species::Crow if drawn < rules.parakeet_share => Some(Species::Parakeet),
+            Species::Rabbit if drawn < rules.quail_share => Some(Species::Quail),
             _ => None,
         }
+    }
+
+    /// Whether it runs after animals of another species. What it is after gets away.
+    pub fn hunts(self, other: Species) -> bool {
+        matches!(self, Species::Coyote | Species::Bobcat)
+            && matches!(other, Species::Rabbit | Species::Quail)
+    }
+
+    /// The species that is about by day where this one is about by night.
+    pub fn by_day(self) -> Option<Species> {
+        matches!(self, Species::Raccoon | Species::Skunk | Species::Opossum).then_some(Species::Cat)
+    }
+
+    /// The colour of one of the species for a number drawn evenly from 0 to 1 for it, as
+    /// linear red, green, blue and alpha. No two cats need look alike.
+    pub fn color_of_one(self, drawn: f64) -> [f32; 4] {
+        if self != Species::Cat {
+            return self.color();
+        }
+        let which = (drawn.clamp(0.0, 1.0) * CATS.len() as f64) as usize;
+        CATS.get(which).copied().unwrap_or(self.color())
+    }
+
+    /// How near one of a group on foot lets another come, and how far from the middle of
+    /// their group they go, in metres.
+    pub(crate) fn keeps_apart_m(self) -> (f64, f64) {
+        match self {
+            Species::Quail => (0.45, 4.0),
+            _ => (1.6, 14.0),
+        }
+    }
+
+    /// How large the young that go with their mothers are, against her, on a day of the
+    /// year, or nothing while there are none so small. Deer are born in early summer and have
+    /// lost their spots by the middle of the autumn.
+    pub fn young(self, day_of_year: f64) -> Option<f64> {
+        let into = (day_of_year - FAWNS_DAYS.0) / (FAWNS_DAYS.1 - FAWNS_DAYS.0);
+        let has_some = self == Species::Deer && (0.0..1.0).contains(&into);
+        has_some.then_some(FAWN_SIZE.0 + (FAWN_SIZE.1 - FAWN_SIZE.0) * into)
     }
 
     /// True for a small animal that keeps to a patch of its own, so that
@@ -545,7 +672,12 @@ impl Species {
     pub fn is_underfoot(self) -> bool {
         matches!(
             self,
-            Species::Rabbit | Species::Raccoon | Species::Skunk | Species::Opossum
+            Species::Rabbit
+                | Species::Raccoon
+                | Species::Skunk
+                | Species::Opossum
+                | Species::Quail
+                | Species::Cat
         )
     }
 
@@ -670,5 +802,28 @@ mod tests {
             assert!(few >= 1 && few <= many);
             assert_eq!(species.swims(), high < 0.0);
         }
+    }
+    #[test]
+    fn cats_are_about_by_day_where_others_are_by_night() {
+        for night in [Species::Raccoon, Species::Skunk, Species::Opossum] {
+            assert_eq!(night.by_day(), Some(Species::Cat));
+        }
+        assert_eq!(Species::Crow.by_day(), None);
+        assert!(Species::Cat.presence(13.0, 0.0, 2.0) > 0.5);
+        assert_eq!(Species::Cat.presence(1.0, 0.0, 2.0), 0.0);
+        let coats = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(|drawn| Species::Cat.color_of_one(drawn));
+        for (index, coat) in coats.iter().enumerate().take(5) {
+            assert!(!coats[index + 1..5].contains(coat));
+        }
+        let crow = Species::Crow;
+        assert_eq!(crow.color_of_one(0.7), crow.color());
+    }
+
+    #[test]
+    fn there_are_fawns_in_summer_and_they_grow() {
+        assert_eq!(Species::Deer.young(20.0), None);
+        assert_eq!(Species::Rabbit.young(200.0), None);
+        let (june, september) = (Species::Deer.young(165.0), Species::Deer.young(260.0));
+        assert!(june.is_some_and(|june| september.is_some_and(|later| later > june)));
     }
 }

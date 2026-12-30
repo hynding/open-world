@@ -8,7 +8,7 @@ use crate::body::{Fineness, Looks, Pose, body_mesh};
 use crate::sea::{swell_trains, waves};
 use crate::ship_mesh::{ship_lights_mesh, ship_mesh};
 use crate::surfboard_mesh::push_paddleboard;
-use crate::voyages::{SeaRoute, SeaSort, Voyage, deck_m, lies, long_m, voyages, wide_m};
+use crate::voyages::{SeaRoute, SeaSort, SeaWays, Voyage, deck_m, lies, long_m, wide_m};
 use crate::wind_board_mesh::{Trim, kitesurfer_mesh, windsurfer_mesh};
 use ow_built::boat_under_way;
 use ow_math::{DVec3, Transform, Vec3};
@@ -80,6 +80,8 @@ impl Out {
 /// The boats there are.
 #[derive(Default)]
 pub(crate) struct VoyageLayer {
+    /// The ways they take, once there are any.
+    ways: Option<SeaWays>,
     drawn: BTreeMap<u64, Out>,
     meshes: BTreeMap<(Look, bool), MeshHandle>,
     material: Option<MaterialHandle>,
@@ -251,7 +253,13 @@ impl VoyageLayer {
     ) {
         let render = ports.render.as_mut();
         let blows_m_s = wind.0.hypot(wind.1);
-        let mut near: Vec<(f64, Voyage)> = voyages(routes, seconds, hour, gusts_m_s)
+        if self.ways.is_none() && !routes.is_empty() {
+            self.ways = Some(SeaWays::of(routes));
+        }
+        let ways = self.ways.as_ref().filter(|_| !routes.is_empty());
+        let out = ways.map(|ways| ways.out((seconds, hour, gusts_m_s), &[eye], seen_within_m));
+        let mut near: Vec<(f64, Voyage)> = out
+            .unwrap_or_default()
             .into_iter()
             .map(|boat| (boat.at.distance(eye), boat))
             .filter(|(away_m, boat)| *away_m < seen_within_m(boat.sort))

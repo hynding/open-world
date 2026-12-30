@@ -141,6 +141,7 @@ impl PlayServer {
             self.damage.book.set(key.0, key.1, condition);
             let physics = context.ports.physics.as_mut();
             if let Some(trunk) = self.damage.drop_trunk(key, physics) {
+                self.noise.make(NoiseKind::Ratchet, here, 0.0);
                 self.noise.make(
                     NoiseKind::Broke(trunk.top.material()),
                     trunk.foot_ecef,
@@ -172,6 +173,7 @@ impl PlayServer {
         }
         self.damage.book.set(key.0, key.1, Condition::AS_BUILT);
         self.damage.sweep(key, context);
+        self.noise.make(NoiseKind::Ratchet, here, 0.0);
         let line = format!("a player put a {kind} together again");
         context.ports.telemetry.log(Severity::Info, "play", &line);
         format!("{name}: the {kind} is together again.")
@@ -193,6 +195,14 @@ impl PlayServer {
             .filter(|player| Self::has_hands_free(player))
             .and_then(|_| self.wall_by(place));
         let Some((key, section)) = found else {
+            let facing_rad = player.character.facing_rad;
+            if let Some(is_broken) = self.beat_panel(peer, (facing_rad, true), context) {
+                return if is_broken {
+                    format!("{name}: you knocked it to pieces.")
+                } else {
+                    format!("{name}: one more blow and it is down.")
+                };
+            }
             return format!("{name}: for a wall. Stand by one.");
         };
         if player.character.stamina_s < BLOWS_TAKE_S {
@@ -350,7 +360,11 @@ impl PlayServer {
 
 impl Damage {
     /// Takes away what lies about of something that is put together again.
-    fn sweep(&mut self, key: StandingKey, context: &mut ServerContext<'_>) {
+    pub(in crate::play::server) fn sweep(
+        &mut self,
+        key: StandingKey,
+        context: &mut ServerContext<'_>,
+    ) {
         let is_of_it = |piece: &super::PieceUnit| piece.of == Some(key);
         for piece in self.pieces.iter().filter(|piece| is_of_it(piece)) {
             if let Some(body) = piece.body {

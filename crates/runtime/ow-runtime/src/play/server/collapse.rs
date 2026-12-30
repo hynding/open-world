@@ -128,6 +128,27 @@ impl PlayServer {
         straining.entry(key).or_insert(now_s + after_s);
     }
 
+    /// Has a building be heard whose walls bear more than they can for long.
+    pub(super) fn creak(&mut self, key: BuildingKey) {
+        let rules = self.collapses.rules;
+        let Some(building) = self.building(key).filter(|it| may_fall(it, &rules)) else {
+            return;
+        };
+        let object = ObjectKey::new(ObjectKind::Building, key.1);
+        let condition = self.damage.book.condition(key.0, object);
+        let lost = (condition.lost_walls & WALLS) as u32;
+        let gives = rules.is_down(lost) || overborne(lost, rules.bears(wall_of(building).0)) != 0;
+        if condition.is_destroyed() || condition.door_steps().is_some() || !gives {
+            return;
+        }
+        let Some(corner) = building.footprint.first() else {
+            return;
+        };
+        let height_m = f64::from(building.base_m + building.height_m * 0.5);
+        let at = Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, height_m);
+        self.noise.make(NoiseKind::Creak, at.to_ecef(), 0.0);
+    }
+
     /// One tick of buildings coming down.
     pub(super) fn step_collapses(&mut self, context: &mut ServerContext<'_>) {
         let now_s = context.clock.simulated_seconds();

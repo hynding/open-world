@@ -37,6 +37,7 @@ ow-wildlife.workspace = true
 ow-destruction.workspace = true
 ow-sound.workspace = true
 ow-bodies.workspace = true
+ow-carpentry.workspace = true
 ow-games.workspace = true
 ow-entity.workspace = true
 ow-time.workspace = true

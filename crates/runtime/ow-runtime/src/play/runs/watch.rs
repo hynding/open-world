@@ -143,6 +143,7 @@ impl Watch {
             scenario_progress: (self.at_s / self.run.seconds.max(f64::EPSILON)) as f32,
             scenario_step: (step, steps),
             throws: None,
+            planned: None,
             looks_through: false,
             shaking_m_s: 0.0,
             line: None,

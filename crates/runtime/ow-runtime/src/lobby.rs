@@ -8,7 +8,7 @@
 //! of members is sent to all whenever it changes.
 
 use crate::voice_relay::{Speaker, VoiceRelay};
-use crate::{Eyes, Groups, HouseInvitation, Secrets, VoiceRules};
+use crate::{Eyes, Groups, HouseInvitation, KnownDevices, Secrets, VoiceRules};
 use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
@@ -874,6 +874,9 @@ impl Lobby {
         let mut members = world.resource::<Members>().cloned().unwrap_or_default();
         members.left.clear();
         let mut groups = world.remove_resource::<Groups>().unwrap_or_default();
+        if let Some(devices) = world.remove_resource::<KnownDevices>() {
+            groups.know(devices);
+        }
         let mut secrets = world.remove_resource::<Secrets>().unwrap_or_default();
         let house = world
             .resource::<HouseInvitation>()

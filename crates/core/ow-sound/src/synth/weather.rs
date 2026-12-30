@@ -248,3 +248,66 @@ pub(super) fn quake() -> Tape {
         .shaped(|t| (TAU * 9.0 * t).sin().max(0.0).powi(2) * wander(t, seconds, 7.0, 453));
     rumble.with(&rattle, 0.5)
 }
+
+pub(super) fn swash() -> Tape {
+    // The thin sheet of a spent wave: foam whose bubbles burst by the thousand.
+    let seconds = 5.0;
+    let sheet = Tape::noise(seconds + 0.5, 1_501)
+        .band(3_300.0, 0.4)
+        .with(&Tape::noise(seconds + 0.5, 1_502).band(900.0, 0.5), 0.35)
+        .seamless(0.5)
+        .shaped(|t| 0.75 + 0.35 * wander(t, seconds, 6.0, 1_501));
+    let bubbles: Vec<Tape> = (0..5)
+        .map(|size| {
+            let hz = 2_200.0 + 1_100.0 * size as f32;
+            Tape::ring(0.01, &[(hz, 0.0018, 1.0)])
+        })
+        .collect();
+    let mut out = sheet;
+    for (at_s, size) in scattered(seconds, 260.0, 1_503) {
+        out = out.round(&bubbles[(size * 4.99) as usize], at_s, 0.25 + 0.6 * size);
+    }
+    out
+}
+
+pub(super) fn gale() -> Tape {
+    // Wind that whistles round eaves and wires: three of them, each of which finds its pitch
+    // as a gust comes and lets it go again.
+    let seconds = 12.0;
+    let mut out = Tape::noise(seconds + 1.0, 1_511)
+        .band(260.0, 0.5)
+        .seamless(1.0)
+        .shaped(|t| 0.25 + 0.6 * wander(t, seconds, 3.0, 1_512));
+    for (at, hz) in [(0_u64, 390.0), (1, 610.0), (2, 940.0)] {
+        let gust = move |t: f32| wander(t, seconds, 4.0 + at as f32, 1_512 + 11 * at);
+        let howl = Tape::noise(seconds + 1.0, 1_520 + at)
+            .sweeping(move |t| hz * (0.8 + 0.45 * gust(t)), 14.0)
+            .seamless(1.0)
+            .shaped(move |t| (gust(t) - 0.35).max(0.0) * 4.0);
+        out = out.with(&howl, 1.0 - 0.2 * at as f32);
+    }
+    out
+}
+
+pub(super) fn bubbles() -> Tape {
+    // Air that leaves something under water: each bubble rings lower the larger it is, and
+    // higher as it comes away.
+    let seconds = 3.0;
+    let sizes: Vec<Tape> = (0..7)
+        .map(|size| {
+            let hz = 290.0 + 150.0 * size as f32;
+            Tape::of(0.09, |t| {
+                let turn = TAU * (hz * t + hz * 2.4 * t * t);
+                turn.sin() * (t / 0.004).min(1.0) * (-t / 0.018).exp()
+            })
+        })
+        .collect();
+    let mut out = Tape::noise(seconds + 0.3, 1_531)
+        .band(480.0, 0.6)
+        .seamless(0.3)
+        .shaped(|t| 0.04 + 0.1 * wander(t, seconds, 5.0, 1_531));
+    for (at_s, size) in scattered(seconds, 34.0, 1_532) {
+        out = out.round(&sizes[(size * 6.99) as usize], at_s, 1.0 - 0.6 * size);
+    }
+    out
+}
