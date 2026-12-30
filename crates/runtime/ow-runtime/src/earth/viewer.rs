@@ -2186,6 +2186,7 @@ impl EarthViewer {
             elapsed_s: context.elapsed_seconds,
             looks_past: false,
             low_m: 0.0,
+            towed_m: 0.0,
         };
         if let Some(sight) = self.studio.sight(&room) {
             self.camera.set_pose(CameraPose {
