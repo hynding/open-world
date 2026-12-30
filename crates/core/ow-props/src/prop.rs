@@ -217,9 +217,12 @@ impl Prop {
         Self::ALL.get(usize::from(number)).copied()
     }
 
-    /// Whether it stands on the ground, which is then at zero in its model.
-    pub fn stands(self) -> bool {
-        self.number() >= Self::Bench.number() && self.number() <= Self::StallTable.number()
+    /// Whether it is a ball, which rolls away from whoever walks into it.
+    pub fn is_ball(self) -> bool {
+        matches!(
+            self,
+            Self::TennisBall | Self::Basketball | Self::Volleyball | Self::BeachBall
+        )
     }
 }
 

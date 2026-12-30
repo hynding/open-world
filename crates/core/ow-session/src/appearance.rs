@@ -665,6 +665,17 @@ pub enum Appearance {
 }
 
 impl PrimitiveShape {
+    /// Whether something that looks so holds up whoever walks into it as a box of its size
+    /// does. A ball rolls away, and leaves give way.
+    pub fn is_like_a_box(self) -> bool {
+        match self {
+            Self::Cuboid => true,
+            Self::Prop(prop) => !prop.is_ball(),
+            Self::Broken(broken) => !matches!(broken, Broken::Leaves | Broken::Fronds),
+            _ => false,
+        }
+    }
+
     /// Every plain solid, in the order of their codes on the wire.
     const ALL: [Self; 8] = [
         Self::Cuboid,

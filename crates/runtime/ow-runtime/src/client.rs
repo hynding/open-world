@@ -18,9 +18,8 @@ use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Hello, MessageKind, ModShown,
-    Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus,
-    PrimitiveShape, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Welcome,
-    message_kind,
+    Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, Refusal,
+    ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Welcome, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::CarRules;
@@ -1457,11 +1456,7 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                 (1.0, 0.0)
             };
             match &entity.appearance {
-                Appearance::Primitive {
-                    shape: PrimitiveShape::Cuboid,
-                    size,
-                    ..
-                } => {
+                Appearance::Primitive { shape, size, .. } if shape.is_like_a_box() => {
                     let half = (
                         f64::from(size.x * scale.x) * 0.5,
                         f64::from(size.y * scale.y) * 0.5,
@@ -1628,5 +1623,41 @@ mod tests {
         assert!((half_m.0 - 0.9).abs() < 0.01 && (half_m.1 - 2.2).abs() < 0.01);
         assert!(reach_m.0.abs() < 0.01 && (reach_m.1 - 1.4).abs() < 0.01);
         assert!(car(std::f32::consts::FRAC_PI_2).is_empty());
+    }
+
+    #[test]
+    fn a_crate_is_in_the_way_whatever_it_looks_like_and_a_ball_is_not() {
+        use ow_props::{Broken, Prop};
+        use ow_session::PrimitiveShape;
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.01, -118.49, 5.0));
+        let is_seen = |shape: PrimitiveShape| {
+            let own = Appearance::Primitive {
+                shape: PrimitiveShape::Sphere,
+                size: Vec3::ONE,
+                color: [1.0; 4],
+            };
+            let thing = Appearance::Primitive {
+                shape,
+                size: Vec3::splat(0.6),
+                color: [1.0; 4],
+            };
+            let at = |number, ahead_m: f64, appearance| ReplicatedEntity {
+                id: NetId(number),
+                transform: Transform::from_translation(
+                    frame.to_world(DVec3::new(0.0, 0.3, -ahead_m)),
+                ),
+                appearance,
+            };
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![at(1, 0.0, own), at(2, 2.0, thing)],
+            };
+            !seen_around(&snapshot, NetId(1)).is_empty()
+        };
+        assert!(is_seen(PrimitiveShape::Cuboid));
+        assert!(is_seen(PrimitiveShape::Prop(Prop::Crate)));
+        assert!(is_seen(PrimitiveShape::Broken(Broken::Brick)));
+        assert!(!is_seen(PrimitiveShape::Prop(Prop::BeachBall)));
+        assert!(!is_seen(PrimitiveShape::Broken(Broken::Leaves)));
     }
 }

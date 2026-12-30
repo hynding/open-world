@@ -31,4 +31,6 @@ licence that is known, usable by the world, by items and by mods alike.
 
 - Play messages go to version 82.
 - The server knows a model's word and size only. What things collide with is as it was.
+- A client goes round what it is shown before the server answers. `PrimitiveShape::is_like_a_box`
+  says which looks count: every model but balls, and every broken piece but leaves.
 - A model from a file stays possible (ADRs 0580 to 0582) for mods; these need none.
