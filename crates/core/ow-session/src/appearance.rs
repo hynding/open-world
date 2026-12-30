@@ -326,11 +326,23 @@ pub enum StandIn {
     Skunk,
     /// An opossum, measured as a deer is, with its tail in its length.
     Opossum,
+    /// A person bent low on their feet, measured as they are standing. The client
+    /// has them step as they go.
+    Crouching,
+    /// A person sliding along the ground feet first, measured as they are
+    /// standing.
+    Sliding,
+    /// A person rolling over forwards on the ground, measured as they are
+    /// standing. The client turns them over.
+    Rolling,
+    /// A person who hangs by their hands from an edge before them, measured as
+    /// they are standing.
+    Hanging,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 107] = [
+    pub const ALL: [Self; 111] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -438,6 +450,10 @@ impl StandIn {
         Self::HelicopterPart,
         Self::Skunk,
         Self::Opossum,
+        Self::Crouching,
+        Self::Sliding,
+        Self::Rolling,
+        Self::Hanging,
     ];
 
     /// What this figure is put together from, if parts can come off it.

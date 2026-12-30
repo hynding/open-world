@@ -1450,6 +1450,7 @@ impl EarthViewer {
             wall_m: &first_m,
             elapsed_s: context.elapsed_seconds,
             looks_past: status.throws.is_some() || !status.panel.is_empty(),
+            low_m: low_m(&followed.appearance),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,
@@ -1869,6 +1870,7 @@ impl EarthViewer {
             wall_m: &|from, to| built?.wall_between(from, to),
             elapsed_s,
             looks_past: false,
+            low_m: 0.0,
         };
         if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
             self.camera.set_pose(CameraPose {
@@ -3480,6 +3482,19 @@ fn credits_once<'a>(credits: impl IntoIterator<Item = Option<&'a str>>) -> Vec<&
         }
     }
     kept
+}
+
+/// How much lower than usual somebody holds their head, in metres.
+fn low_m(appearance: &ow_session::Appearance) -> f64 {
+    let ow_session::Appearance::Figure { kind, .. } = appearance else {
+        return 0.0;
+    };
+    match kind {
+        ow_session::StandIn::Crouching => 0.55,
+        ow_session::StandIn::Rolling => 0.65,
+        ow_session::StandIn::Sliding => 0.75,
+        _ => 0.0,
+    }
 }
 
 #[cfg(test)]
