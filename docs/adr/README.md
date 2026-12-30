@@ -326,3 +326,6 @@ core crate, and any exception to the engineering standards.
 | [0511](0511-low-cloud-off-the-sea.md) | Low cloud off the sea is a deck with an edge and a top, which hills stand out of |
 | [0512](0512-lightning-is-seen.md) | Lightning is dealt out by time and place, so that it is seen, heard and strikes the same for all |
 | [0513](0513-high-thin-cloud.md) | High thin cloud takes the colours of the sun after it has set on the ground |
+| [0560](0560-keeping-low.md) | Keeping low |
+| [0561](0561-hanging-from-edges.md) | Hanging from edges |
+| [0562](0562-smoother-steps-turns-and-jumps.md) | Smoother steps, turns and jumps |

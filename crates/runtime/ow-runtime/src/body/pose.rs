@@ -97,7 +97,21 @@ pub(crate) struct Pose {
     pub(crate) twists_rad: f32,
     /// How high the hips are, in metres, where the feet do not say.
     pub(crate) hips_up_m: Option<f32>,
+    /// How far the whole body is tipped over forwards, about a point as high as
+    /// a rolled up body's middle, and how far it leans to the right from the feet.
+    pub(crate) tips_rad: f32,
+    pub(crate) banks_rad: f32,
 }
+
+/// How high the middle of somebody rolled up is, in metres.
+const ROLLS_UP_M: f32 = 0.5;
+/// How far that is ahead of the hips.
+const ROLLS_AHEAD_M: f32 = 0.22;
+/// How high the hips are of someone who slides on them.
+const SLIDES_UP_M: f32 = 0.2;
+/// How far someone who hangs goes along an edge from one hand's move to its next,
+/// in metres.
+pub(crate) const SHIMMIES_M: f32 = 0.55;
 
 /// The right arm of someone under an umbrella.
 const UNDER_UMBRELLA: Arm = (0.3, 0.1, 1.9, 0.0);
@@ -304,6 +318,7 @@ impl Pose {
             leans_rad: reach.leans_rad,
             twists_rad: 0.0,
             hips_up_m: Some(reach.hips_up_m),
+            ..Self::default()
         }
     }
 
@@ -362,6 +377,7 @@ impl Pose {
             leans_rad: -0.5,
             twists_rad: 0.0,
             hips_up_m: Some(LOUNGES_UP_M),
+            ..Self::default()
         }
     }
 
@@ -414,6 +430,7 @@ impl Pose {
             leans_rad: mix(0.02, 0.16, runs) * moves,
             twists_rad: 0.12 * turns_rad.cos() * moves,
             hips_up_m: None,
+            ..Self::default()
         }
     }
 
@@ -438,6 +455,7 @@ impl Pose {
                     leans_rad: if rides { 0.18 } else { 0.0 },
                     twists_rad: 0.0,
                     hips_up_m: Some(SITS_UP_M),
+                    ..Self::default()
                 }
             }
             StandIn::Striking => {
@@ -477,6 +495,10 @@ impl Pose {
             StandIn::OnLadder => Self::on_ladder(0.0),
             StandIn::Vaulting => Self::vaulting(),
             StandIn::Kneeling => Self::kneeling(),
+            StandIn::Crouching => stands.crouching(),
+            StandIn::Sliding => Self::sliding(),
+            StandIn::Rolling => Self::rolling(PI),
+            StandIn::Hanging => Self::hanging(0.0),
             StandIn::Hosing => Self::hosing(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Paddling => Self::paddling(0.0),
@@ -592,6 +614,7 @@ impl Pose {
             leans_rad: LIES_RAD,
             twists_rad: 0.35 * turns_rad.sin(),
             hips_up_m: Some(LIES_UP_M),
+            ..Self::default()
         };
         let (from, to) = LIES_FROM_M_S;
         let lies = ((speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
@@ -627,6 +650,7 @@ impl Pose {
             leans_rad: held.leans_rad,
             twists_rad: held.twists_rad,
             hips_up_m: None,
+            ..Self::default()
         };
         pose(from).toward(&pose(to), share)
     }
@@ -673,6 +697,7 @@ impl Pose {
             leans_rad: -0.12,
             twists_rad: 0.12 * wave,
             hips_up_m: Some(TREADS_UP_M),
+            ..Self::default()
         }
     }
 
@@ -768,7 +793,108 @@ impl Pose {
             leans_rad: 0.45,
             twists_rad: -0.25,
             hips_up_m: Some(HIPS_UP_M),
+            ..Self::default()
         }
+    }
+
+    /// The same legs with the knees bent and the back low, as someone goes who
+    /// keeps down.
+    pub(crate) fn crouching(mut self) -> Self {
+        for side in &mut self.sides {
+            // A step is smaller with bent knees.
+            side.hip_rad = 1.2 + 0.7 * side.hip_rad;
+            side.knee_rad = 2.0 + 0.45 * side.knee_rad;
+            side.spread_rad = 0.16;
+            side.shoulder_rad = 0.75 + 0.5 * side.shoulder_rad;
+            side.out_rad = 0.2;
+            side.elbow_rad = 1.1;
+            side.in_rad = 0.25;
+        }
+        self.leans_rad = 0.72;
+        self
+    }
+
+    /// Someone sliding on a hip: a leg stretched out ahead, the other folded under
+    /// it, and a hand on the ground behind.
+    pub(crate) fn sliding() -> Self {
+        let ahead = Side {
+            hip_rad: 1.62,
+            knee_rad: 0.12,
+            spread_rad: 0.05,
+            foot_rad: 0.9,
+            shoulder_rad: 0.9,
+            out_rad: 0.5,
+            elbow_rad: 0.6,
+            in_rad: 0.2,
+        };
+        let folded = Side {
+            hip_rad: 2.0,
+            knee_rad: 2.6,
+            spread_rad: 0.3,
+            foot_rad: -0.3,
+            shoulder_rad: -0.55,
+            out_rad: 0.45,
+            elbow_rad: 0.25,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [ahead, folded],
+            leans_rad: -0.62,
+            hips_up_m: Some(SLIDES_UP_M),
+            ..Self::default()
+        }
+    }
+
+    /// Someone rolled up who has tipped `turns_rad` over forwards.
+    pub(crate) fn rolling(turns_rad: f32) -> Self {
+        let side = Side {
+            hip_rad: 2.1,
+            knee_rad: 2.3,
+            spread_rad: 0.1,
+            foot_rad: 0.0,
+            shoulder_rad: 1.2,
+            out_rad: 0.15,
+            elbow_rad: 1.5,
+            in_rad: 0.4,
+        };
+        Self {
+            sides: [side; 2],
+            leans_rad: 1.0,
+            hips_up_m: Some(ROLLS_UP_M - 0.12),
+            tips_rad: turns_rad,
+            ..Self::default()
+        }
+    }
+
+    /// Someone who hangs by their hands and is `turns_rad` through moving one and
+    /// then the other along.
+    pub(crate) fn hanging(turns_rad: f32) -> Self {
+        let step = turns_rad.sin();
+        let side = |step: f32, hip_rad: f32| Side {
+            hip_rad: hip_rad + 0.08 * step,
+            knee_rad: hip_rad + 0.3,
+            spread_rad: 0.04 + 0.08 * step.abs(),
+            foot_rad: -0.6,
+            // The wall is before them, an arm's width away.
+            shoulder_rad: 2.6,
+            out_rad: 0.12 + 0.12 * step,
+            elbow_rad: 0.04 + 0.2 * step.max(0.0),
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side(step, 0.22), side(-step, 0.12)],
+            leans_rad: 0.04,
+            hips_up_m: Some(HIPS_UP_M + 0.14),
+            ..Self::default()
+        }
+    }
+
+    /// The same body `tips_rad` farther forward from the hips and leaning
+    /// `banks_rad` to the right from the feet, as runners do who speed up or turn.
+    pub(crate) fn swayed(mut self, tips_rad: f32, banks_rad: f32) -> Self {
+        self.leans_rad += tips_rad;
+        self.banks_rad += banks_rad;
+        self
     }
 
     /// On the right knee, bent forward with both hands low in front.
@@ -787,6 +913,7 @@ impl Pose {
             leans_rad: 0.5,
             twists_rad: 0.0,
             hips_up_m: Some(SITS_UP_M),
+            ..Self::default()
         }
     }
 
@@ -805,6 +932,7 @@ impl Pose {
             leans_rad: 0.16,
             twists_rad: 0.0,
             hips_up_m: None,
+            ..Self::default()
         }
     }
 
@@ -921,6 +1049,8 @@ impl Pose {
                 (None, None) => None,
                 _ => Some(mix(self.hips_m(), to.hips_m(), share)),
             },
+            tips_rad: mix(self.tips_rad, to.tips_rad, share),
+            banks_rad: mix(self.banks_rad, to.banks_rad, share),
         }
     }
 
@@ -957,6 +1087,8 @@ impl Pose {
             .max((self.leans_rad - other.leans_rad).abs())
             .max((self.twists_rad - other.twists_rad).abs())
             .max((self.hips_m() - other.hips_m()).abs())
+            .max((self.tips_rad - other.tips_rad).abs())
+            .max((self.banks_rad - other.banks_rad).abs())
     }
 }
 
@@ -1037,7 +1169,7 @@ impl Frames {
             ((from, turned), (knee, shin), (ankle, foot))
         };
         let (arms, legs) = ([arm(0), arm(1)], [leg(0), leg(1)]);
-        Self {
+        let frames = Self {
             hips: (hips, Quat::from_rotation_x(-pose.leans_rad * 0.5)),
             chest: (hips, trunk),
             neck,
@@ -1046,6 +1178,30 @@ impl Frames {
             thighs: legs.map(|(thigh, _, _)| thigh),
             knees: legs.map(|(_, knee, _)| knee),
             ankles: legs.map(|(_, _, ankle)| ankle),
+        };
+        if pose.tips_rad == 0.0 && pose.banks_rad == 0.0 {
+            return frames;
+        }
+        let tips = Quat::from_rotation_x(-pose.tips_rad);
+        let banks = Quat::from_rotation_z(-pose.banks_rad);
+        let middle = Vec3::new(0.0, ROLLS_UP_M, -ROLLS_AHEAD_M);
+        frames.each(|(at, turned)| {
+            let tipped = middle + tips.rotate(at - middle);
+            (banks.rotate(tipped), banks * tips * turned)
+        })
+    }
+
+    /// Every joint put somewhere else.
+    fn each(self, put: impl Fn((Vec3, Quat)) -> (Vec3, Quat)) -> Self {
+        Self {
+            hips: put(self.hips),
+            chest: put(self.chest),
+            neck: put(self.neck),
+            shoulders: self.shoulders.map(&put),
+            elbows: self.elbows.map(&put),
+            thighs: self.thighs.map(&put),
+            knees: self.knees.map(&put),
+            ankles: self.ankles.map(&put),
         }
     }
 
@@ -1155,6 +1311,48 @@ mod tests {
         assert!(returns.y > -0.02 && returns.x > comes_out.x, "{returns:?}");
         // The stroke closes on itself.
         assert!((tip(0.999) - goes_in).length() < 0.02);
+    }
+
+    #[test]
+    fn whoever_keeps_low_is_lower_and_a_roll_goes_all_the_way_over() {
+        let head_m = |pose: &Pose| Frames::of(pose).neck.0.y + 0.25;
+        let crouched = Pose::standing().crouching();
+        assert!(
+            (1.0..1.3).contains(&head_m(&crouched)),
+            "{}",
+            head_m(&crouched)
+        );
+        // A step is seen in the legs and stays on the ground.
+        let steps = [0.0, 1.5, 3.0, 4.5].map(|at| Pose::walking(1.3, at).crouching());
+        assert!(steps[0].apart_rad(&steps[2]) > 0.2);
+        assert!(steps.iter().all(|pose| (0.9..1.35).contains(&head_m(pose))));
+        let slides = Frames::of(&Pose::sliding());
+        assert!(slides.ankles[0].0.z < -0.7 && slides.neck.0.z > 0.2);
+        for (at, _) in [slides.ankles[0], slides.ankles[1], slides.knees[1]] {
+            assert!(at.y > 0.02, "{at:?}");
+        }
+        for step in 0..12 {
+            let rolls = Frames::of(&Pose::rolling(step as f32 / 12.0 * TAU));
+            for (at, _) in [rolls.hips, rolls.neck, rolls.knees[0], rolls.ankles[1]] {
+                assert!((0.0..1.0).contains(&at.y), "{at:?} at {step}");
+            }
+        }
+        let over = Frames::of(&Pose::rolling(PI));
+        assert!(over.neck.0.y < over.hips.0.y);
+        // Hands are where the edge is that somebody hangs from.
+        let hands = [0, 1].map(|side| Frames::of(&Pose::hanging(0.0)).hand_on(side));
+        assert!(
+            hands.iter().all(|at| (at.y - 2.1).abs() < 0.12),
+            "{hands:?}"
+        );
+    }
+
+    #[test]
+    fn a_body_that_leans_does_so_from_its_feet() {
+        let upright = Frames::of(&Pose::standing());
+        let leans = Frames::of(&Pose::standing().swayed(0.0, 0.2));
+        assert!(leans.neck.0.x > upright.neck.0.x + 0.2);
+        assert!((leans.ankles[0].0 - upright.ankles[0].0).length() < 0.05);
     }
 
     #[test]

@@ -629,12 +629,17 @@ impl PlayServer {
         let rules = self.wildlife.rules;
         let conflict = self.town.conflict;
         let vehicles = self.oncoming(context.ports.physics.as_ref());
-        let players: Vec<(DVec3, bool)> = self
+        let players: Vec<(DVec3, bool, f64)> = self
             .players
             .values()
             .map(|player| {
                 let on_foot = player.driving.is_none() && player.riding.is_none();
-                (player.place.to_ecef(), on_foot)
+                let shy = if player.character.is_crouched() {
+                    rules.crouched_share.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                (player.place.to_ecef(), on_foot, shy)
             })
             .collect();
         let mut room = self.may_go_limp();
@@ -655,8 +660,8 @@ impl PlayServer {
                     .map(|vehicle| (vehicle.middle, rules.shuns_vehicles_m));
                 let from_people = players
                     .iter()
-                    .filter(|(_, on_foot)| *on_foot)
-                    .map(|(at, _)| (*at, species.shy_m()));
+                    .filter(|(_, on_foot, _)| *on_foot)
+                    .map(|(at, _, shy)| (*at, species.shy_m() * shy));
                 let nearest = from_vehicle
                     .chain(from_people)
                     .filter(|(at, within_m)| at.distance(here) < *within_m)
@@ -673,7 +678,7 @@ impl PlayServer {
                 if animal.is_leaping() && !was.is_leaping() && species == Species::GrayWhale {
                     let away_m = players
                         .iter()
-                        .map(|(player, _)| player.distance(at))
+                        .map(|(player, ..)| player.distance(at))
                         .fold(f64::MAX, f64::min);
                     context.ports.telemetry.log(
                         Severity::Info,
@@ -744,7 +749,7 @@ impl PlayServer {
                 };
                 let near = players
                     .iter()
-                    .any(|(at, _)| at.distance(place.to_ecef()) < SOLID_WITHIN_M);
+                    .any(|(at, ..)| at.distance(place.to_ecef()) < SOLID_WITHIN_M);
 
                 // What is solid is gone round, and nobody walks into the sea.
                 let middle = unit.frame.up * middle_m(species);
