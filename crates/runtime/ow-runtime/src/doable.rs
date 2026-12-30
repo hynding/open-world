@@ -34,6 +34,8 @@ const SIDES: &[Key] = &[Key::A, Key::D];
 const AHEAD: &[Key] = &[Key::W, Key::S];
 const UP: &[Key] = &[Key::Space];
 const DOWN: &[Key] = &[Key::C];
+const COVER: &[Key] = &[Key::C, Key::W, Key::A, Key::D];
+const LEAP: &[Key] = &[Key::Space, Key::A, Key::D, Key::S];
 const USE: &[Key] = &[Key::E];
 
 const GET_OUT: Doing = ("Get out", USE, Use::Press);
@@ -70,6 +72,8 @@ fn ways(activity: PlayerActivity) -> Ways {
                     ("Use what is near", USE, Use::Press),
                     ("Crouch or slide from a run", DOWN, Use::Hold),
                     ("Roll on landing or hang off an edge", DOWN, Use::Hold),
+                    ("Take cover by a wall and look out", COVER, Use::Hold),
+                    ("Leap to another edge while hanging", LEAP, Use::Hold),
                 ],
                 on_foot: true,
             };

@@ -93,6 +93,15 @@ const PUSH_HEIGHT_M: f64 = 1.5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seek;
 
+/// Asks whether somebody at a place would see the first player there is, put in the server's
+/// world as a resource by a tool or a check. The next tick answers with [`SeenFrom`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LookFrom(pub Geodetic);
+
+/// Whether the player was seen from the place of the last [`LookFrom`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SeenFrom(pub bool);
+
 /// What the law has done in a session, kept as a resource of the
 /// server's world for checks and tools to read.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1044,6 +1053,12 @@ impl PlayServer {
             let raised = player.attention.offend(rules.sought_at, &rules);
             self.answers(peer, raised, context);
         }
+        if let Some(LookFrom(eyes)) = context.world.remove_resource()
+            && let Some(player) = self.players.values().next()
+        {
+            let sees = self.sees(eyes, player, context.ports.physics.as_ref());
+            context.world.insert_resource(SeenFrom(sees));
+        }
         self.reinforce(context);
         // Those who are done, and those whose player has gone.
         let mut officers = std::mem::take(&mut self.town.officers);
@@ -1121,7 +1136,7 @@ impl PlayServer {
             let turn = context.clock.tick().0 + officer.set_out_m.to_bits();
             if turn.is_multiple_of(SEES_EVERY_TICKS) {
                 officer.sees = apart(officer.place, now.0).0 <= within_m
-                    && self.sees(officer.eyes(), now.0, now.1.is_some(), physics);
+                    && self.sees(officer.eyes(), player, physics);
             }
             is_seen |= officer.sees;
         }

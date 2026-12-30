@@ -252,9 +252,13 @@ pub(super) fn begins(was: StandIn, now: StandIn) -> Option<Sounding> {
     match now {
         StandIn::Striking => Some(Sounding::here(Recipe::Whoosh)),
         StandIn::Rolling => Some(Sounding::here(Recipe::Rustle).louder(ROLLS_DB)),
-        StandIn::Hanging | StandIn::Climbing | StandIn::Vaulting => {
-            Some(Sounding::here(Recipe::Rustle))
-        }
+        // Not as they come back in from looking out.
+        StandIn::InCover if was.looks_out() => None,
+        StandIn::Hanging
+        | StandIn::Climbing
+        | StandIn::Vaulting
+        | StandIn::Leaping
+        | StandIn::InCover => Some(Sounding::here(Recipe::Rustle)),
         _ => None,
     }
 }

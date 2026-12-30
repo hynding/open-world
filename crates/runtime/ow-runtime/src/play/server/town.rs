@@ -67,7 +67,7 @@ pub(super) use fixtures::Fixtures;
 pub use halls::HallWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
-pub use law::{LawWatch, Seek};
+pub use law::{LawWatch, LookFrom, Seek, SeenFrom};
 pub(in crate::play) use mail::mail_on_foot;
 pub(super) use missions::{Jobs, Missions};
 pub use missions::{MissionState, MissionWatch};

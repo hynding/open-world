@@ -40,8 +40,12 @@ fn count(session: &Session, of: StandIn) -> usize {
     super::medics::count(session, of)
 }
 
-/// Starts the player beside a car by the kerb and has them get in.
-fn seated(physics: Box<dyn PhysicsPort>, more: &[(&str, f64)]) -> Result<Session, String> {
+/// Starts the player beside a car by the kerb, which stands to the north of them, with
+/// `more` rules.
+pub(super) fn beside_a_car(
+    physics: Box<dyn PhysicsPort>,
+    more: &[(&str, f64)],
+) -> Result<Session, String> {
     let coast = Coast::with_crossroads()?;
     let here = coast.place(PLAYER_AT_M.0, PLAYER_AT_M.1);
     let car = coast.place(CAR_AT_M.0, CAR_AT_M.1);
@@ -84,6 +88,12 @@ fn seated(physics: Box<dyn PhysicsPort>, more: &[(&str, f64)]) -> Result<Session
         m.activity == PlayerActivity::OnFoot
     })?;
     session.run("the roads filling", 3.0)?;
+    Ok(session)
+}
+
+/// Starts the player beside that car and has them get in.
+fn seated(physics: Box<dyn PhysicsPort>, more: &[(&str, f64)]) -> Result<Session, String> {
+    let mut session = beside_a_car(physics, more)?;
     session.set(|input| input.use_presses += 1);
     session.until("getting in", 3.0, |m| m.activity == PlayerActivity::Driving)?;
     Ok(session)

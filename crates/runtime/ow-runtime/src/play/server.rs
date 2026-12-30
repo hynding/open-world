@@ -5,7 +5,9 @@ use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
 use lasting::PUT_OUT_WITHIN_M;
 use ow_built::{Building, Roof};
-use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
+use ow_character::{
+    Blocked, Character, CharacterRules, Gait, Ground, Intent, LooksOut, Mode, Surroundings,
+};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
@@ -209,8 +211,8 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch, HallWatch,
-    HouseWatch, LawWatch, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch, Seek,
-    SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch,
+    HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch,
+    Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -950,6 +952,8 @@ struct Around<'a> {
     carried_m_s: DVec3,
     /// The bodies of the cars in traffic and of trams, which come up to people of themselves.
     traffic: &'a [BodyId],
+    /// The bodies of the players, behind whom nobody hides.
+    others: &'a [BodyId],
 }
 
 /// What is nearer than this to where a look begins has that in it, in metres.
@@ -1031,6 +1035,17 @@ impl Around<'_> {
 
     fn geodetic(&self, east_m: f64, south_m: f64) -> Geodetic {
         Geodetic::from_ecef(self.frame.to_world(DVec3::new(east_m, 0.0, south_m)))
+    }
+}
+
+/// The figure of somebody who keeps low on their feet.
+fn crouches_as(character: &Character) -> StandIn {
+    match character.looks_out() {
+        Some(LooksOut::Left) => StandIn::LookingLeft,
+        Some(LooksOut::Right) => StandIn::LookingRight,
+        Some(LooksOut::Over) => StandIn::LookingOver,
+        None if character.is_in_cover() => StandIn::InCover,
+        None => StandIn::Crouching,
     }
 }
 
@@ -1217,6 +1232,12 @@ impl Surroundings for Around<'_> {
         let up = DVec3::new(0.0, (to_m - from_m).max(0.0), 0.0);
         self.sweep_shape(&ball, middle, self.frame.orientation(), up)
             .is_none()
+    }
+
+    fn shelter(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<Blocked> {
+        self.sweep_tall(feet, motion, height_m)
+            .filter(|(_, body)| !self.traffic.contains(body) && !self.others.contains(body))
+            .map(|(blocked, _)| blocked)
     }
 
     fn sweep_low(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<Blocked> {
@@ -3808,6 +3829,7 @@ impl PlayServer {
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         let traffic: Vec<BodyId> = self.traffic.bodies().chain(self.trams.bodies()).collect();
+        let others_bodies: Vec<BodyId> = self.players.values().filter_map(|p| p.body).collect();
         let nudging = self.nudging();
         let stems: Vec<ladders::Stem> = self.damage.stems().collect();
         let conflict = self.town.conflict;
@@ -3894,6 +3916,9 @@ impl PlayServer {
                 if player.holds.is_some() || player.lifts.is_some() || is_by_someone {
                     rules.climb_reach_m = 0.0;
                 }
+                if player.holds.is_some() || player.lifts.is_some() {
+                    rules.cover_reach_m = 0.0;
+                }
                 if player.stands.is_new_at(tick) {
                     player.character.forget_floor();
                 }
@@ -3922,6 +3947,7 @@ impl PlayServer {
                     escalators: (self.ladders.escalators(), escalators_m_s),
                     carried_m_s: frame.direction_to_local(carried) + off_m_s,
                     traffic: &traffic,
+                    others: &others_bodies,
                 };
                 // Nobody moves until everything solid around them is there.
                 let mut ready = self
@@ -4180,6 +4206,8 @@ impl PlayServer {
                     } else if player.character.mode == Mode::Climbing {
                         if player.character.is_on_ladder() {
                             StandIn::OnLadder
+                        } else if player.character.is_leaping() {
+                            StandIn::Leaping
                         } else if player.character.is_hanging() {
                             StandIn::Hanging
                         } else if player.character.is_vaulting() {
@@ -4196,7 +4224,7 @@ impl PlayServer {
                     } else if player.character.is_crouched()
                         && player.fighter.figure(&strike) == StandIn::Person
                     {
-                        StandIn::Crouching
+                        crouches_as(&player.character)
                     } else {
                         if self.golf.is_striking(peer) {
                             StandIn::Striking

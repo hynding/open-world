@@ -191,7 +191,9 @@ impl Own {
             } else {
                 0.0
             };
-            let is_low = self.was == Some(StandIn::Crouching);
+            let is_low = self
+                .was
+                .is_some_and(|was| matches!(was, StandIn::Crouching | StandIn::InCover));
             let low_db = if is_low { LOW_DB } else { 0.0 };
             mixer.once(Sounding::here(recipe).louder(run_db + low_db));
         }

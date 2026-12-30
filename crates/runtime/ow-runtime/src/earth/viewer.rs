@@ -1664,10 +1664,12 @@ impl EarthViewer {
                 || !status.panel.is_empty(),
             low_m: low_m(&followed.appearance),
             towed_m: crate::client::towed_m(things, followed.id),
+            leans: leans_out(followed).dot(heads_right(place, play.controls.rig().heading_rad)),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,
             place,
+            leans_m: leans_out(followed),
             throws,
             is_helped: context.settings.aim_help,
         });
@@ -2129,6 +2131,7 @@ impl EarthViewer {
             looks_past: false,
             low_m: 0.0,
             towed_m: 0.0,
+            leans: 0.0,
         };
         if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
             self.camera.set_pose(CameraPose {
@@ -2194,6 +2197,7 @@ impl EarthViewer {
             looks_past: false,
             low_m: 0.0,
             towed_m: 0.0,
+            leans: 0.0,
         };
         if let Some(sight) = self.studio.sight(&room) {
             self.camera.set_pose(CameraPose {
@@ -4346,13 +4350,37 @@ fn credits_once<'a>(credits: impl IntoIterator<Item = Option<&'a str>>) -> Vec<&
     kept
 }
 
+/// How far from over their feet the head and the hands of somebody are who leans out from
+/// behind something, in Earth-centred metres.
+fn leans_out(entity: &ow_session::ReplicatedEntity) -> DVec3 {
+    let side = match entity.appearance {
+        ow_session::Appearance::Figure { kind, .. } => match kind {
+            ow_session::StandIn::LookingLeft => -1.0,
+            ow_session::StandIn::LookingRight => 1.0,
+            _ => return DVec3::ZERO,
+        },
+        _ => return DVec3::ZERO,
+    };
+    (entity.transform.rotation * Vec3::X).as_dvec3() * (side * ow_character::LEANS_OUT_M)
+}
+
+/// The unit direction to the right of a view along a compass heading, Earth-centred.
+fn heads_right(place: Geodetic, heading_rad: f64) -> DVec3 {
+    let (sin, cos) = heading_rad.sin_cos();
+    LocalFrame::at(place).direction_to_world(DVec3::new(cos, 0.0, sin))
+}
+
 /// How much lower than usual somebody holds their head, in metres.
 fn low_m(appearance: &ow_session::Appearance) -> f64 {
     let ow_session::Appearance::Figure { kind, .. } = appearance else {
         return 0.0;
     };
     match kind {
-        ow_session::StandIn::Crouching => 0.55,
+        ow_session::StandIn::Crouching
+        | ow_session::StandIn::InCover
+        | ow_session::StandIn::LookingLeft
+        | ow_session::StandIn::LookingRight => 0.55,
+        ow_session::StandIn::LookingOver => 0.15,
         ow_session::StandIn::Rolling => 0.65,
         ow_session::StandIn::Sliding => 0.75,
         _ => 0.0,

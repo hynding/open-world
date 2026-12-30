@@ -451,3 +451,5 @@ core crate, and any exception to the engineering standards.
 | [0850](0850-crews-fetch-whoever-is-stuck.md) | A helicopter, a boat or a lifeguard fetches whoever is stuck on a cliff or out at sea, players too |
 | [0851](0851-players-bring-others-to-safety.md) | Players can bring them to safety first, on foot, swimming, with a boat or with a helicopter and a line |
 | [0852](0852-engines-set-out-from-stations.md) | Ambulances and fire engines set out from the station nearest to the call |
+| [0860](0860-cover-behind-whatever-is-solid.md) | Whoever crouches before something solid keeps behind it, looks out from it and is hidden by it |
+| [0861](0861-round-corners-and-from-edge-to-edge.md) | Whoever hangs goes round corners and leaps to an edge beside, behind or over them |

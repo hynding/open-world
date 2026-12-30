@@ -9,6 +9,7 @@ use super::{apart, offset};
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::Standing;
+use ow_character::LooksOut;
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, hypot, wrap_angle};
@@ -24,7 +25,9 @@ const POLICE_HELICOPTER_COLOR: [f32; 4] = [0.02, 0.035, 0.11, 1.0];
 /// stands, one who keeps low and one in a car.
 const SEEN_AT_M: f64 = 1.3;
 const SEEN_LOW_M: f64 = 0.6;
-const SEEN_IN_CAR_M: f64 = 1.1;
+pub(super) const SEEN_IN_CAR_M: f64 = 1.1;
+/// How near to somebody who keeps low the thing is that hides them, in metres.
+const HIDES_WITHIN_M: f64 = 1.2;
 /// How low the sun is when it is dark, in radians.
 const DARK_RAD: f64 = -0.05;
 /// How far off a helicopter sets out and is gone again, in metres.
@@ -61,20 +64,47 @@ pub(super) struct Eye {
 }
 
 impl PlayServer {
-    /// Whether nothing that stands stands between somebody's eyes and a player's place.
-    pub(super) fn sees(
+    /// Whether nothing that stands stands between somebody's eyes and a player. Whoever
+    /// keeps low is hidden as well by whatever solid thing is right before them, such as
+    /// a parked car.
+    pub(in crate::play::server) fn sees(
         &self,
         eyes: Geodetic,
-        place: Geodetic,
-        drives: bool,
+        player: &Player,
         physics: &dyn PhysicsPort,
     ) -> bool {
-        let up_m = if drives { SEEN_IN_CAR_M } else { SEEN_AT_M };
-        self.is_in_line(eyes, place, up_m, physics)
+        let up_m = seen_at_m(player);
+        // A head that is out round a corner is seen there.
+        let feet = LocalFrame::at(player.place);
+        let head = offset(
+            &feet,
+            player.character.leans_out().x,
+            -player.character.leans_out().z,
+            player.place.height_m,
+        );
+        if !self.is_in_line(eyes, head, up_m, physics) {
+            return false;
+        }
+        if !player.character.is_low() || player.driving.is_some() {
+            return true;
+        }
+        let head = Geodetic::new(head.latitude_rad, head.longitude_rad, head.height_m + up_m);
+        let way = eyes.to_ecef() - head.to_ecef();
+        let far_m = way.length();
+        far_m < HIDES_WITHIN_M
+            || physics
+                .raycast(
+                    head.to_ecef(),
+                    (way / far_m).as_vec3(),
+                    HIDES_WITHIN_M,
+                    player.body,
+                )
+                .is_none()
     }
 
-    /// The same for something `up_m` metres over a place.
-    fn is_in_line(
+    /// Whether nothing that stands stands between somebody's eyes and what is `up_m` metres
+    /// over a place.
+    pub(in crate::play::server) fn is_in_line(
         &self,
         eyes: Geodetic,
         place: Geodetic,
@@ -203,15 +233,10 @@ impl PlayServer {
             }
             if tick.is_multiple_of(LOOKS_EVERY_TICKS) {
                 let player = self.players.get(&eye.peer).filter(|_| !eye.leaves);
+                let physics = context.ports.physics.as_ref();
                 eye.sees = player.is_some_and(|player| {
-                    let up_m = seen_at_m(player);
                     apart(eye.place, player.place).0 <= SEES_WITHIN_M
-                        && self.is_in_line(
-                            eye.place,
-                            player.place,
-                            up_m,
-                            context.ports.physics.as_ref(),
-                        )
+                        && self.sees(eye.place, player, physics)
                 });
             }
             let mut players = self.players.values();
@@ -230,6 +255,8 @@ impl PlayServer {
 fn seen_at_m(player: &Player) -> f64 {
     if player.is_in_car() {
         SEEN_IN_CAR_M
+    } else if player.character.looks_out() == Some(LooksOut::Over) {
+        SEEN_AT_M
     } else if player.character.is_low() {
         SEEN_LOW_M
     } else {

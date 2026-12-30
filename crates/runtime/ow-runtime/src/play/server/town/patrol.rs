@@ -7,6 +7,7 @@
 //! How many there are and what they mind is in the `law` rules.
 
 use super::apart;
+use super::lookout::SEEN_IN_CAR_M;
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use ow_agents::{Offence, Standing};
@@ -113,7 +114,7 @@ impl PlayServer {
         near.into_iter()
             .find(|(_, _, at)| {
                 let eyes = Geodetic::new(at.latitude_rad, at.longitude_rad, at.height_m + EYES_M);
-                self.sees(eyes, place, true, context.ports.physics.as_ref())
+                self.is_in_line(eyes, place, SEEN_IN_CAR_M, context.ports.physics.as_ref())
             })
             .map(|(_, number, _)| number)
     }

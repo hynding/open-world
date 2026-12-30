@@ -2,6 +2,7 @@
 
 use crate::CharacterRules;
 use crate::climb::Climb;
+use crate::cover::Cover;
 use crate::hang::Hang;
 use crate::ladder::Ladder;
 use crate::stance::Stance;
@@ -146,6 +147,12 @@ pub trait Surroundings {
         self.sweep(feet, motion)
     }
 
+    /// The same for what somebody can keep behind: what stands there, and no person
+    /// and nothing that drives by.
+    fn shelter(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<Blocked> {
+        self.sweep_low(feet, motion, height_m)
+    }
+
     /// Whether a body that reaches `from_m` up from its feet can reach up to
     /// `to_m` there, both in metres.
     fn has_room(&self, _feet: DVec3, _from_m: f64, _to_m: f64) -> bool {
@@ -206,6 +213,8 @@ pub enum Gait {
     Roll,
     /// Hanging from an edge by the hands.
     Hang,
+    /// Leaping from one edge to another.
+    Leap,
 }
 
 /// What happened during one step.
@@ -262,6 +271,8 @@ pub struct Character {
     pub(crate) hang: Option<Hang>,
     /// How they hold themselves on their feet.
     pub(crate) stance: Stance,
+    /// What they keep behind, crouched.
+    pub(crate) cover: Option<Cover>,
     /// True while the control that keeps low has been held since the last step.
     pub(crate) low_held: bool,
     /// How what they stand on carried them at the last step, in metres per
@@ -333,6 +344,7 @@ impl Character {
             on_ladder: false,
             hang: None,
             stance: Stance::Upright,
+            cover: None,
             low_held: false,
             carried: DVec3::ZERO,
         }
@@ -531,6 +543,9 @@ impl Character {
             self.winded = false;
         }
         self.take_stance(dt_seconds, (intent, wish), rules, world, water);
+        if !self.is_crouched() {
+            self.cover = None;
+        }
         let sprinting =
             intent.sprint && !self.winded && wish.length() > WALK_STICK && !self.is_low();
         let was = self.mode;
@@ -683,6 +698,9 @@ impl Character {
         let slips = self.take_floor(dt, floor, rules);
         self.position.y = self.position.y.max(ground.height_m);
 
+        let begins = intent.dive && !self.low_held;
+        let behind = self.keeps_behind(dt, wish, begins, rules, world);
+        let wish = behind.unwrap_or(wish);
         let stick = wish.length();
         let mut top = if self.is_low() {
             rules.crouch_speed_m_s
@@ -712,7 +730,8 @@ impl Character {
 
         let before = self.position;
         self.slide(dt, rules, world);
-        self.turn_toward(self.velocity, dt);
+        let faces = behind.and_then(|_| self.faces_in_cover());
+        self.turn_toward(faces.unwrap_or(self.velocity), dt);
         // What carries them is no speed of their own.
         if floor != DVec3::ZERO {
             let own = self.velocity;
@@ -744,6 +763,7 @@ impl Character {
                     if self.is_crouched()
                         && self.lets_down(before.y, self.position - before, rules, world)
                     {
+                        self.keeps_going_away(intent);
                         self.carried = DVec3::ZERO;
                         return;
                     }
@@ -893,6 +913,7 @@ impl Character {
         match self.mode {
             Mode::Climbing if self.is_on_ladder() => Gait::Ladder,
             Mode::Climbing if self.is_hanging() => Gait::Hang,
+            Mode::Climbing if self.is_leaping() => Gait::Leap,
             Mode::Climbing if self.is_vaulting() => Gait::Vault,
             Mode::Climbing => Gait::Climb,
             Mode::Falling if self.velocity.y > 0.0 => Gait::Jump,
