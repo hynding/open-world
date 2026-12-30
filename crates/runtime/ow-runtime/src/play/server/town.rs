@@ -1301,6 +1301,11 @@ impl Town {
         }
     }
 
+    /// Where everybody is.
+    pub(super) fn people_at(&self) -> impl Iterator<Item = DVec3> + '_ {
+        self.people.iter().map(|person| person.place.to_ecef())
+    }
+
     /// Where the people who stand in a walker's way are, in
     /// Earth-centred metres: everyone on their feet, if the rules have
     /// people solid. Whoever is held goes where they are taken.
@@ -2311,6 +2316,7 @@ impl PlayServer {
                 | Effect::Demolish
                 | Effect::Spikes
                 | Effect::Dig
+                | Effect::Build
                 | Effect::Skateboard
                 | Effect::Light { .. }
                 | Effect::Mend { .. }

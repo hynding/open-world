@@ -42,6 +42,7 @@ use crate::earth::perchers::{self, Perchers, Posts, way_to_sea};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pigeons::{self, Pigeons};
 use crate::earth::pins::covers;
+use crate::earth::plans::Plans;
 use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
 use crate::earth::roam::{Roam, World};
@@ -544,6 +545,7 @@ struct Play {
     /// What climbs for them, if they want it.
     climb_help: ClimbHelp,
     aim: Aim,
+    plans: Plans,
     /// Frames since the way was last worked out.
     guide_age: u32,
     /// The line drawn along the way.
@@ -589,6 +591,7 @@ impl Play {
             drive_help: DriveHelp::default(),
             climb_help: ClimbHelp::default(),
             aim: Aim::default(),
+            plans: Plans::default(),
             guide_age: 0,
             guide_drawn: None,
             guide_materials: [None; 2],
@@ -1520,7 +1523,9 @@ impl EarthViewer {
             ground_m: &ground_m,
             wall_m: &first_m,
             elapsed_s: context.elapsed_seconds,
-            looks_past: status.throws.is_some() || !status.panel.is_empty(),
+            looks_past: status.throws.is_some()
+                || status.planned.is_some()
+                || !status.panel.is_empty(),
             low_m: low_m(&followed.appearance),
         };
         let thrower = status.throws.map(|throws| Thrower {
@@ -1548,6 +1553,8 @@ impl EarthViewer {
             &around,
             context.elapsed_seconds,
         );
+        let feet = followed.transform.translation;
+        play.plans.draw(context.ports, feet, status.planned);
         let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &room);

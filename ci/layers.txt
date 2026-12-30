@@ -28,6 +28,7 @@ ow-traffic
 ow-wildlife
 ow-destruction
 ow-sound
+ow-carpentry
 ow-games
 ow-scenario
 ow-mods

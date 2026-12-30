@@ -193,6 +193,14 @@ impl PlayServer {
             .filter(|player| Self::has_hands_free(player))
             .and_then(|_| self.wall_by(place));
         let Some((key, section)) = found else {
+            let facing_rad = player.character.facing_rad;
+            if let Some(is_broken) = self.beat_panel(peer, (facing_rad, true), context) {
+                return if is_broken {
+                    format!("{name}: you knocked it to pieces.")
+                } else {
+                    format!("{name}: one more blow and it is down.")
+                };
+            }
             return format!("{name}: for a wall. Stand by one.");
         };
         if player.character.stamina_s < BLOWS_TAKE_S {

@@ -288,6 +288,33 @@ pub(crate) fn carton(it: &mut Solid, color: Color) {
     }
 }
 
+/// A panel of boards across a frame of beams, about its middle.
+pub(crate) fn panel(it: &mut Solid, color: Color) {
+    const BOARDS: u8 = 12;
+    let (half, wide) = (1.2, 2.4 / f32::from(BOARDS));
+    for board in 0..BOARDS {
+        let z = (f32::from(board) + 0.5) * wide - half;
+        // Each board has a shade of its own, and a gap to the next.
+        let tone = 0.84 + 0.07 * f32::from((board * 5 + 2) % 4);
+        it.bevelled(
+            at(0.0, 0.034, z),
+            at(half * 2.0, 0.032, wide - 0.008),
+            0.004,
+            shade(color, tone),
+        );
+    }
+    let beam = shade(color, 0.7);
+    for x in [-1.0_f32, -0.34, 0.34, 1.0] {
+        let x = x * (half - 0.03);
+        it.block(at(x, -0.016, 0.0), at(0.06, 0.068, half * 2.0), beam);
+        for board in 0..BOARDS {
+            let z = (f32::from(board) + 0.5) * wide - half;
+            let nail = at(x, 0.0499, z);
+            it.band((nail, Vec3::Y), ((0.0, 0.007), (0.0001, 0.0)), 5, IRON);
+        }
+    }
+}
+
 pub(crate) fn crate_of_slats(it: &mut Solid, color: Color) {
     let half = 0.3;
     let inner = half - 0.035;

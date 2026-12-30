@@ -1,0 +1,15 @@
+[package]
+name = "ow-carpentry"
+description = "Building by hand: panels of lumber that lock into one another as floors, walls and ramps, and which of them stand."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true

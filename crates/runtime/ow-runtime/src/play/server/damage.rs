@@ -1409,6 +1409,7 @@ impl PlayServer {
             regard: super::handover::kept_regard(&player.regard),
             homes: player.homes.clone(),
             missions: self.kept_missions(player, false),
+            built: self.carpentry.kept(),
             company: self.company_of(*peer, simulated_seconds),
             damage: self.damage.book.clone(),
             car: self
@@ -1641,6 +1642,7 @@ impl PlayServer {
         }
         self.strike_landmarks(&moving, &mut crashes, &mut from, context);
         self.step_walls(dt, &moving, context);
+        self.strike_panels(dt, &moving, context);
 
         let mut shed: Vec<Shed> = Vec::new();
         for (index, lost_m_s, from_m_s) in crashes {

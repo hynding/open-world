@@ -116,6 +116,7 @@ Detailed in [structures and the built environment](structures-and-the-built-envi
 | STR-10 | Utilities | Eight networks that can be cut and repaired | 5 |
 | STR-11 | Street furniture | Benches, lights, shelters, courts, towers and more | 2 |
 | STR-12 | Building states | Before fire, burning, burnt, cleared, rebuilt, under construction | 5 |
+| STR-13 | Building by hand | Floors, walls and ramps of lumber that hold one another, break and are saved | 7 |
 
 ## Objects and deconstruction
 

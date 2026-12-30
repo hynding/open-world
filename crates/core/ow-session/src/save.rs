@@ -8,12 +8,13 @@ use crate::home::{KeptHome, read_homes, write_homes};
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
+use crate::structure::{KeptStructure, read_structures, write_structures};
 use ow_destruction::{DamageBook, DamageError};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 11;
+pub const SAVE_FORMAT_VERSION: u32 = 12;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -114,6 +115,8 @@ pub struct SaveGame {
     /// The missions they have been through and the one they are on. Empty in
     /// a save from before those were kept.
     pub missions: KeptMissions,
+    /// What the players have built by hand. Empty in a save from before that was kept.
+    pub built: Vec<KeptStructure>,
 }
 
 /// Why a save could not be read.
@@ -211,6 +214,7 @@ impl SaveGame {
             write_parts(&mut to, craft.parts);
         }
         write_missions(&mut to, &self.missions);
+        write_structures(&mut to, &self.built);
         to.into_bytes()
     }
 
@@ -349,6 +353,11 @@ impl SaveGame {
         } else {
             KeptMissions::default()
         };
+        let built = if version >= 12 {
+            read_structures(&mut from)?.ok_or(SaveError::BadValue("a structure that cannot be"))?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -381,6 +390,7 @@ impl SaveGame {
             other_cars,
             crafts,
             missions,
+            built,
         })
     }
 }
@@ -552,6 +562,7 @@ mod tests {
             }],
             damage,
             missions: KeptMissions::default(),
+            built: Vec::new(),
             crafts: vec![KeptCraft {
                 kind: RideKind::Motorcycle,
                 latitude_rad: 0.5937,
@@ -597,6 +608,23 @@ mod tests {
     }
 
     #[test]
+    fn what_was_built_is_kept_and_a_save_from_before_still_reads() {
+        let mut save = sample();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - BUILT_BYTES);
+        bytes[4..8].copy_from_slice(&11_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        save.built.push(KeptStructure {
+            latitude_rad: 0.59,
+            longitude_rad: -2.07,
+            height_m: 3.5,
+            heading_rad: 0.4,
+            panels: vec![[4, 0, 1, 0]],
+        });
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
+    }
+
+    #[test]
     fn missions_are_kept_and_a_save_from_before_they_were_still_reads() {
         let mut save = sample();
         let mut bytes = save.encode();
@@ -632,7 +660,9 @@ mod tests {
     }
 
     /// The bytes no missions take, which came with version 11.
-    const MISSION_BYTES: usize = 2;
+    const MISSION_BYTES: usize = 2 + BUILT_BYTES;
+    /// What nothing built leaves: how many structures there are.
+    const BUILT_BYTES: usize = 1;
     /// The byte the parts of one car with nothing off it take, which came with version 10.
     const PARTS_BYTES: usize = 1;
     /// The byte the count of nothing to ride takes, which came with version 8, and all that
@@ -797,13 +827,13 @@ mod tests {
         forget_the_rest(&mut save);
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a newer one without the last eleven bytes,
+        // A version 1 save is a newer one without the last twelve bytes,
         // which say whether there is a car, whether the height is known, what
         // is in use, whether there is an errand, what people think, what
         // houses there are, who is along, what other cars there are, what there is to
-        // ride and what missions there were.
+        // ride, what missions there were and what was built.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 11);
+        bytes.truncate(bytes.len() - 12);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.

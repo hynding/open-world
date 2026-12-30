@@ -1166,6 +1166,13 @@ impl PlayServer {
             return None;
         }
         let name = &held.name;
+        if held.effect == Effect::Build {
+            let left = player.inventory.count(&held.id);
+            let kind = player.builds.name();
+            return Some(format!(
+                "{name}: {left} left. R puts up {kind} or takes it down. Q changes it"
+            ));
+        }
         if let Some(launcher) = &held.launcher {
             return Some(match player.inventory.count(&launcher.shot) {
                 0 => format!("{name}: empty"),

@@ -56,6 +56,7 @@ mod perchers;
 mod photo;
 mod pigeons;
 mod pins;
+mod plans;
 mod puddles;
 mod rain;
 mod rainbow;

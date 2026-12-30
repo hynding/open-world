@@ -28,6 +28,7 @@ mod play;
 mod replication;
 mod save;
 mod snapshot;
+mod structure;
 mod view;
 mod voice;
 
@@ -66,12 +67,13 @@ pub use modded::{
 };
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
-    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION,
-    PlayerActivity, PlayerInput, PlayerStatus, Signal, Throws, message_kind,
+    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, Planned,
+    PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Signal, Throws, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
+pub use structure::KeptStructure;
 pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
 };

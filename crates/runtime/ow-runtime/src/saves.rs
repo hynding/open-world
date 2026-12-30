@@ -558,6 +558,7 @@ mod tests {
             homes: Vec::new(),
             company: Vec::new(),
             missions: ow_session::KeptMissions::default(),
+            built: Vec::new(),
             damage: ow_destruction::DamageBook::new(),
             car: None,
             other_cars: Vec::new(),

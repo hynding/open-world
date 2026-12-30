@@ -45,6 +45,7 @@ mod bus;
 mod buskers;
 mod cab;
 mod carousel;
+mod carpentry;
 mod challenge;
 mod charging;
 #[cfg(test)]
@@ -201,6 +202,7 @@ pub use bus::{BusReport, check_bus};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
 pub use carousel::{CarouselReport, check_carousel};
+pub use carpentry::{CarpentryReport, check_carpentry};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use charging::{ChargingReport, check_charging};
 pub use chosen::{ChosenReport, PassedOnReport, check_chosen, check_passed_on};

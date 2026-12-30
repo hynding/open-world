@@ -454,6 +454,7 @@ impl PlayServer {
             return;
         }
         let Some((index, _)) = person_m else {
+            let _ = self.beat_panel(peer, (blow.heading_rad, false), context);
             return;
         };
         let Some(person) = self.town.people.get_mut(index) else {

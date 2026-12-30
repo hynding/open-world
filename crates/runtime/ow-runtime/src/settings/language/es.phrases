@@ -1916,3 +1916,20 @@ You have left Wes standing = Has dejado solo a Wes
 It takes a while, but Wes walks down on your arm. Nell cries = Lleva un rato, pero Wes baja de tu brazo. Nell llora
 The bandage holds. Wes limps down whistling, on his own feet = La venda aguanta. Wes baja cojeando y silbando, por su propio pie
 The ranger brings him down. Wes had an hour to look at the sea = La guardabosques lo baja. Wes tuvo una hora para mirar el mar
+
+## Building by hand
+Lumber = Madera
+a floor = un suelo
+a ramp = una rampa
+R puts up {} or takes it down = R levanta {} o la quita
+Q changes it = Q lo cambia
+R puts up a floor where you look, or takes it down = R pone un suelo donde miras, o lo quita
+Q makes it a wall or a ramp = Q lo convierte en pared o rampa
+There is one here already = Ya hay uno aquí
+The ground is in the way here = Aquí estorba el suelo
+Nothing would hold it here = Aquí nada lo sostendría
+It gets no larger than this = No puede ser más grande
+Nobody may build here = Aquí no se puede construir
+Somebody or something is in the way = Alguien o algo estorba
+{}: you knocked it to pieces = {}: lo has hecho pedazos
+{}: one more blow and it is down = {}: un golpe más y cae

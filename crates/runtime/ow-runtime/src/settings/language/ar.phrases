@@ -1915,3 +1915,20 @@ You have left Wes standing = لقد تركت ويس واقفا وحده
 It takes a while, but Wes walks down on your arm. Nell cries = استغرق الأمر وقتا، لكن ويس نزل متكئا على ذراعك. نيل تبكي
 The bandage holds. Wes limps down whistling, on his own feet = الضمادة ثابتة. ينزل ويس يعرج ويصفر، على قدميه
 The ranger brings him down. Wes had an hour to look at the sea = تنزله الحارسة. كان لدى ويس ساعة ينظر فيها إلى البحر
+
+## Building by hand
+Lumber = خشب
+a floor = أرضية
+a ramp = منحدر
+R puts up {} or takes it down = R لتركيب {} أو إزالته
+Q changes it = Q لتغييره
+R puts up a floor where you look, or takes it down = R لتركيب أرضية حيث تنظر، أو إزالتها
+Q makes it a wall or a ramp = Q لجعلها جدارا أو منحدرا
+There is one here already = يوجد واحد هنا بالفعل
+The ground is in the way here = الأرض تعيق البناء هنا
+Nothing would hold it here = لا شيء يحمله هنا
+It gets no larger than this = لا يمكن أن يكبر أكثر من هذا
+Nobody may build here = لا يسمح لأحد بالبناء هنا
+Somebody or something is in the way = شخص أو شيء يعيق البناء
+{}: you knocked it to pieces = {}: حطمته تماما
+{}: one more blow and it is down = {}: ضربة أخرى ويسقط

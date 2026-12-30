@@ -185,6 +185,8 @@ props! {
     GuitarCase "guitar-case" (1.04, 0.44, 0.44) trade::guitar_case;
     /// A folding table under a cloth.
     StallTable "stall-table" (2.4, 0.82, 0.6) trade::stall_table;
+    /// A panel of boards on a frame of beams, lying flat with its boards up.
+    Panel "panel" (2.4, 0.1, 2.4) workshop::panel;
 }
 
 impl Prop {

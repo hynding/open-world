@@ -100,6 +100,7 @@ mod snakes;
 mod trains;
 mod trams;
 pub(crate) use traffic::{road_marks, round_of_tile};
+mod carpentry;
 mod detector;
 mod dig;
 mod gas;
@@ -122,6 +123,7 @@ pub use bench::BenchWatch;
 pub use blast::{BlastWatch, GoOff};
 pub use brigade::BrigadeWatch;
 pub use bucket::BucketWatch;
+pub use carpentry::CarpentryWatch;
 pub use charging::ChargingWatch;
 pub use chess::{ChessWatch, PlacedChessTable};
 pub use collapse::CollapseWatch;
@@ -492,6 +494,10 @@ struct Player {
     strike_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
+    /// What their lumber goes up as, and the second of play from which they can put up the
+    /// next panel.
+    builds: ow_carpentry::PieceKind,
+    builds_from_s: f64,
     /// What hurts, and the player's blows and guard.
     fighter: town::Fighter,
     /// Whom they have hold of, by the number the town knows them by.
@@ -1122,6 +1128,7 @@ pub struct PlayServer {
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
     holes: dig::Holes,
+    carpentry: carpentry::Carpentry,
     detectors: detector::Detectors,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
@@ -1353,6 +1360,12 @@ impl PlayServer {
         let mut structure_rules = ow_destruction::StructureRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
+        let mut carpentry_rules = ow_carpentry::CarpentryRules::default();
+        let built_due = config
+            .load
+            .as_ref()
+            .map(|save| save.built.clone())
+            .unwrap_or_default();
         let mut buried_rules = ow_destruction::BuriedRules::default();
         let mut main_rules = ow_destruction::MainRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
@@ -1456,6 +1469,7 @@ impl PlayServer {
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
+            .and_then(|()| carpentry_rules.apply(&rules))
             .and_then(|()| buried_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
@@ -1566,6 +1580,7 @@ impl PlayServer {
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
+            carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
@@ -2082,6 +2097,8 @@ impl PlayServer {
                 stuck: stuck::Stuck::default(),
                 strike_presses: 0,
                 digs_from_s: 0.0,
+                builds: ow_carpentry::PieceKind::Floor,
+                builds_from_s: 0.0,
                 fighter,
                 holds: None,
                 keeps_hold: false,
@@ -3765,6 +3782,18 @@ impl PlayServer {
         {
             return;
         }
+        let looks: BTreeMap<PeerId, (f64, f64)> = context
+            .world
+            .resource::<PlayerInputs>()
+            .map(|inputs| {
+                let look = |peer| {
+                    let input = inputs.of(peer)?;
+                    let looks_rad = (f64::from(input.heading_rad), f64::from(input.pitch_rad));
+                    Some((peer, looks_rad))
+                };
+                inputs.peers().filter_map(look).collect()
+            })
+            .unwrap_or_default();
         let heard: Vec<(PeerId, u32)> = context
             .world
             .resource::<PlayerInputs>()
@@ -3864,6 +3893,9 @@ impl PlayServer {
                 growth: self.year.growth(),
                 signals: self.traffic.signals_near(player.place, context.world),
                 throws: self.throws(player),
+                planned: looks
+                    .get(peer)
+                    .and_then(|looks_rad| self.planned(*peer, *looks_rad)),
                 attempt: self.attempt(player),
                 plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
                 input_sequence: heard
@@ -4096,6 +4128,7 @@ impl ServerModule for PlayServer {
                     && !self.play_ball(peer)
                     && !self.swing_club(peer)
                     && !self.skip_ride(peer)
+                    && !self.change_panel(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
                 {
                     self.push_pressed(peer, input.seen_tick, context);
@@ -4111,6 +4144,7 @@ impl ServerModule for PlayServer {
                     && !self.throw_load(peer, &input, context)
                     && !self.send_off(peer, &input, context)
                     && !self.dig(peer, heading_rad, context)
+                    && !self.build(peer, (heading_rad, f64::from(input.pitch_rad)), context)
                 {
                     self.strike_pressed(peer, heading_rad);
                 }
@@ -4169,6 +4203,7 @@ impl ServerModule for PlayServer {
             self.step_quake(context);
             self.step_slides(dt, context);
             self.step_holes(context);
+            self.step_carpentry(context);
             self.step_detectors(context);
             self.step_surge(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
