@@ -15,6 +15,7 @@ use ow_port_render::{
     MeshData, MeshHandle, RenderPort,
 };
 use ow_session::{Appearance, NetId, Signal, Snapshot, StandIn};
+use ow_vehicles::CarKind;
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
@@ -96,6 +97,8 @@ struct Lamps {
 /// The lamps of something, if it has any.
 fn lamps_of(kind: StandIn, size: Vec3) -> Option<Lamps> {
     let (head, tail) = match kind {
+        StandIn::Car if CarKind::of_size(size) == CarKind::Van => ((0.37, 0.3), (0.46, 0.4)),
+        StandIn::Car if CarKind::of_size(size) == CarKind::BoxTruck => ((0.35, 0.3), (0.42, 0.27)),
         StandIn::Car
         | StandIn::PoliceCar
         | StandIn::PoliceCarHurrying

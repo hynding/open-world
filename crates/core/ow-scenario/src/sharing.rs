@@ -49,6 +49,9 @@ impl Scenario {
         if !self.script.is_empty() || !self.rules.is_empty() {
             return Some("A challenge with a script or rules of its own cannot be shared");
         }
+        if self.is_mission() {
+            return Some("A mission cannot be shared as a challenge");
+        }
         let is_plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-';
         if self.id.len() > MAX_ID_BYTES || !self.id.chars().all(is_plain) {
             return Some("The short name of the challenge is not letters, digits and dashes");

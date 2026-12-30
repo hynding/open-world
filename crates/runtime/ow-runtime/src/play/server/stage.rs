@@ -104,6 +104,16 @@ pub(super) fn course_by(scenario: &Scenario, config: &PlayConfig) -> u32 {
     (whole ^ whole >> 32) as u32
 }
 
+/// What tells a course from itself when the laws of the world changed while it was gone
+/// over: what is timed then is no match for what is timed under the same laws throughout.
+pub(super) fn mixed(course: u32) -> u32 {
+    let mut digest = Digest::new();
+    digest.text("mixed");
+    digest.u64(u64::from(course));
+    let whole = digest.value();
+    (whole ^ whole >> 32) as u32
+}
+
 impl Stage {
     pub(super) fn new(props: &[Prop]) -> Self {
         Self {
@@ -399,7 +409,7 @@ impl PlayServer {
 
     /// Puts the scenario's vehicles that nobody is in back where they
     /// began: the session's own, or those put out for one player.
-    fn put_back_props(
+    pub(super) fn put_back_props(
         &mut self,
         owner: Option<PeerId>,
         sea_m: f64,
@@ -485,7 +495,7 @@ impl PlayServer {
     fn mark_targets(&mut self, sea_m: f64, context: &mut ServerContext<'_>) {
         let mut wanted: Vec<((f64, f64), f64)> = Vec::new();
         for player in self.players.values() {
-            if let Some((latitude, longitude, _)) = player.runner.target()
+            if let Some((latitude, longitude)) = player.marked(&self.missions)
                 && !wanted.iter().any(|(at, _)| *at == (latitude, longitude))
             {
                 wanted.push(((latitude, longitude), player.place.height_m));
@@ -621,7 +631,11 @@ impl PlayServer {
             let owner = player.chosen.is_some().then_some(peer);
             let title = &player.runner.scenario().title;
             let line = match &event {
-                ScenarioEvent::StepDone(_) => continue,
+                // Missions are followed by a runner of their own.
+                ScenarioEvent::StepDone(_)
+                | ScenarioEvent::Does(_)
+                | ScenarioEvent::Ended(_)
+                | ScenarioEvent::Left => continue,
                 ScenarioEvent::Finished(None) => format!("a player finished \"{title}\""),
                 ScenarioEvent::Finished(Some(outcome)) => format!(
                     "a player finished \"{title}\" in {:.1} s: {}",

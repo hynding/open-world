@@ -15,7 +15,7 @@ use crate::play::server::weather::wind_of;
 use ow_character::Rope;
 use ow_flight::{
     Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Helicopter,
-    HelicopterControls, Jetpack, JetpackControls, air_density_kg_m3, heading_of,
+    HelicopterControls, Jetpack, JetpackControls, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat};
@@ -555,8 +555,9 @@ impl Shadow {
 
     /// Acts on controls for `dt` seconds.
     fn step(&mut self, input: &PlayerInput, dt: f64, rules: &GearRules, around: &Surroundings) {
-        let density = air_density_kg_m3(self.position().y);
         let wind = around.wind;
+        let height_m = self.position().y;
+        let aloft = rules.nature.aloft(wind, height_m);
         match self {
             Self::Plane {
                 flyer,
@@ -565,7 +566,7 @@ impl Shadow {
             } => {
                 let mut controls = plane_controls(input, throttle, dt);
                 let grounded = around.rest_m.is_some_and(|rest| flyer.position.y <= rest);
-                let wind = if grounded { DVec3::ZERO } else { wind };
+                let aloft = if grounded { aloft.calm() } else { aloft };
                 let plane = rules.plane_on(*floats);
                 let mut wing = plane.wing();
                 let foot_m = flyer.position.y - plane.gear_height_m;
@@ -573,7 +574,7 @@ impl Shadow {
                     wing = rules.floats.in_water(wing);
                 }
                 rules.wear_wing(&mut wing, &mut controls, grounded);
-                flyer.step(dt, &wing, &controls, wind, density, around.rest_m);
+                flyer.step(dt, &wing, &controls, &aloft, around.rest_m);
             }
             Self::Helicopter(craft) => {
                 let mut controls = helicopter_controls(input);
@@ -581,30 +582,24 @@ impl Shadow {
                 if around.rest_m.is_none() {
                     craft.rotor_share = 1.0;
                 }
-                craft.step(dt, &rules.helicopter, &controls, wind, around.rest_m);
+                craft.step(dt, &rules.helicopter, &controls, &aloft, around.rest_m);
             }
             Self::Wingsuit(suit) => {
                 let controls = wingsuit_controls(input);
-                suit.step(dt, &rules.wingsuit.wing(), &controls, wind, density, None);
+                suit.step(dt, &rules.wingsuit.wing(), &controls, &aloft, None);
                 suit.position.y = suit.position.y.max(around.floor_m);
             }
             Self::Canopy(canopy) => {
-                canopy.step(dt, &rules.canopy, &canopy_controls(input), wind, density);
+                canopy.step(dt, &rules.canopy, &canopy_controls(input), &aloft);
                 canopy.position.y = canopy.position.y.max(around.floor_m);
             }
             Self::Freefall { fall, turned } => {
-                fall.step(
-                    dt,
-                    &rules.freefall,
-                    &freefall_controls(input),
-                    wind,
-                    density,
-                );
+                fall.step(dt, &rules.freefall, &freefall_controls(input), &aloft);
                 fall.position.y = fall.position.y.max(around.floor_m);
                 *turned = (f64::from(input.heading_rad), freefall_pitch_rad(input));
             }
             Self::Jetpack { pack, heading_rad } => {
-                pack.step(dt, &rules.jetpack, &jetpack_controls(input), wind, density);
+                pack.step(dt, &rules.jetpack, &jetpack_controls(input), &aloft);
                 if pack.position.y < around.floor_m {
                     pack.position.y = around.floor_m;
                     stand_on_jets(pack, dt);
@@ -648,10 +643,13 @@ impl Shadow {
                 let (east, south) = if *wheels == Wheels::Hooves {
                     let controls = reins(input);
                     let pace = pace_of(input);
-                    rules.horse.step(bike, dt, &controls, pace, around.slope)
+                    rules
+                        .horse
+                        .step(bike, dt, &controls, pace, around.slope, &rules.nature)
                 } else {
                     let controls = bike_controls(input);
-                    bike.step(dt, &moving.over(around.footing), &controls, around.slope)
+                    let moving = moving.over(around.footing);
+                    bike.step(dt, &moving, &controls, around.slope, &rules.nature)
                 };
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);
             }
@@ -753,7 +751,7 @@ impl CraftLead {
         in_force.apply(rules)?;
         let mut ground = GroundRules::default();
         ground.apply(rules)?;
-        *self = Self::by(in_force, ground);
+        *self = Self::by(in_force.in_world(), ground);
         Ok(())
     }
 
@@ -976,7 +974,7 @@ impl CraftLead {
             footing: self.ground.footing(
                 status.ground,
                 status.weather.wetness,
-                status.weather.grip(),
+                self.rules.grip_in(&status.weather),
             ),
         }
     }

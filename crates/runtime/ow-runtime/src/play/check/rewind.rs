@@ -13,7 +13,7 @@ use crate::play::server::LawWatch;
 use ow_port_physics::PhysicsPort;
 
 /// How long the player pushes people for, in seconds.
-const PUSH_SECONDS: f64 = 240.0;
+const PUSH_SECONDS: f64 = 480.0;
 /// How long the street is given to fill first, in seconds.
 const SETTLE_SECONDS: f64 = 10.0;
 /// How near someone must be on the player's screen for them to press, in
@@ -23,6 +23,9 @@ const PRESS_WITHIN_M: f64 = 1.5;
 const ANSWER_S: f64 = 1.5;
 /// People this near someone just pushed over are left alone, in metres.
 const DOWN_WITHIN_M: f64 = 3.0;
+/// How many of those last pushed over are left alone. One who is down, or just getting up, is
+/// nearest to the pusher and cannot be pushed again, whatever was seen.
+const LEFT_ALONE: usize = 7;
 /// The fewest presses the check must have made to say anything.
 const PRESSES_LEAST: u32 = 10;
 /// The least share of presses that must push someone over.
@@ -104,7 +107,7 @@ pub fn check_rewind(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Rewind
             presses += 1;
             wait = (ANSWER_S * RATE_HZ) as u32;
             pushed_at.push((own.0 + east, own.1 + north));
-            if pushed_at.len() > 2 {
+            if pushed_at.len() > LEFT_ALONE {
                 pushed_at.remove(0);
             }
         }

@@ -23,9 +23,10 @@ use ow_built::{Building, GeoPoint};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
-use ow_math::{DVec3, Vec3, hypot};
+use ow_math::{DVec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 use std::collections::BTreeMap;
 
@@ -84,14 +85,10 @@ const CROWD_ROWS: usize = 5;
 const CROWD_ACROSS: usize = 9;
 const CROWD_FROM_M: f64 = 4.9;
 const CROWD_APART_M: f64 = 1.25;
-/// The case for coins: where its middle is before their feet, in metres, its
-/// size and its colours: the leather and the lining.
+/// The case for coins: where its middle is before their feet, in metres, and the colour of its
+/// leather.
 const CASE_AHEAD_M: f64 = 1.05;
-const CASE_M: Vec3 = Vec3::new(1.05, 0.1, 0.38);
-const LINING_M: Vec3 = Vec3::new(0.95, 0.02, 0.29);
-const LID_M: Vec3 = Vec3::new(1.05, 0.38, 0.05);
 const LEATHER: [f32; 4] = [0.03, 0.025, 0.022, 1.0];
-const LINING: [f32; 4] = [0.35, 0.03, 0.05, 1.0];
 
 /// What someone has to do with music on the street.
 #[derive(Debug, Clone, PartialEq)]
@@ -347,13 +344,15 @@ pub(super) fn is_on_road(stretches: &BTreeMap<TileId, Vec<Stretch>>, at: Geodeti
 }
 
 impl Person {
-    /// Whether they stand in their place before a band.
+    /// Whether they stand in their place before a band, or have it for their
+    /// part in a mission.
     pub(super) fn dances(&self) -> bool {
-        matches!(
-            self.music,
-            Some(Music::Stops { kind: StageKind::Concert, at, .. })
-                if apart(self.place, at).0 < THERE_M
-        )
+        self.poses == ow_scenario::Pose::Dances
+            || matches!(
+                self.music,
+                Some(Music::Stops { kind: StageKind::Concert, at, .. })
+                    if apart(self.place, at).0 < THERE_M
+            )
     }
 
     /// Whether they are at a place, near enough to be in it.
@@ -506,27 +505,20 @@ impl Town {
     ) {
         let mut person = self.someone_at(id, at, faces_rad, world);
         let frame = LocalFrame::at(at);
-        let mut put = |ahead_m: f64, up_m: f32, size: Vec3, color: [f32; 4]| {
-            let middle = offset(
-                &frame,
-                faces_rad.sin() * ahead_m,
-                faces_rad.cos() * ahead_m,
-                at.height_m + f64::from(up_m),
-            );
-            let look = Appearance::Primitive {
-                shape: PrimitiveShape::Cuboid,
-                size,
-                color,
-            };
-            let place = PlayServer::person_transform(middle, faces_rad);
-            spawn_replicated(world, place, look).0
+        let case_m = Prop::GuitarCase.size_m();
+        let middle = offset(
+            &frame,
+            faces_rad.sin() * CASE_AHEAD_M,
+            faces_rad.cos() * CASE_AHEAD_M,
+            at.height_m + f64::from(case_m.y) * 0.5,
+        );
+        let case = Appearance::Primitive {
+            shape: PrimitiveShape::Prop(Prop::GuitarCase),
+            size: case_m,
+            color: LEATHER,
         };
-        let lid_ahead_m = CASE_AHEAD_M - f64::from(CASE_M.z) * 0.5;
-        let things = vec![
-            put(CASE_AHEAD_M, CASE_M.y * 0.5, CASE_M, LEATHER),
-            put(CASE_AHEAD_M, CASE_M.y, LINING_M, LINING),
-            put(lid_ahead_m, CASE_M.y + LID_M.y * 0.4, LID_M, LEATHER),
-        ];
+        let place = PlayServer::person_transform(middle, faces_rad);
+        let things = vec![spawn_replicated(world, place, case).0];
         person.pose(StandIn::Strumming, world);
         person.music = Some(Music::Plays { turn, things });
         self.people.push(person);

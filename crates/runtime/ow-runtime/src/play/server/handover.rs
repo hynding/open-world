@@ -598,6 +598,7 @@ impl PlayServer {
                     errand: handover
                         .errand
                         .map(|kept| super::town::Errand::taken_up(kept, seconds)),
+                    missions: handover.missions,
                     homes: handover.homes,
                     brings: handover.company,
                     regard: ow_agents::Regard::kept(
@@ -853,6 +854,7 @@ impl PlayServer {
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),
                 homes: player.homes.clone(),
+                missions: self.kept_missions(player, true),
                 // Those who are near enough go too, once it is settled that
                 // the player does.
                 company: Vec::new(),
@@ -954,12 +956,12 @@ impl PlayServer {
 /// How somebody looks here, for a neighbour who knows them by another number. A guise says
 /// nothing of what is no person, and is not drawn there.
 fn shown_as(world: &ow_entity::World, entity: Entity, id: NetId) -> Option<Guise> {
-    let is_figure = matches!(
+    let is_person = matches!(
         world.get::<Appearance>(entity),
-        Some(Appearance::Figure { dents, .. }) if *dents == ow_session::Dents::NONE
+        Some(Appearance::Figure { kind, .. }) if kind.is_person()
     );
     let own = world.get::<Guise>(entity).copied();
-    is_figure.then(|| own.unwrap_or_else(|| Guise::invented(id.0)))
+    is_person.then(|| own.unwrap_or_else(|| Guise::invented(id.0)))
 }
 
 fn handed_flyer(
@@ -1260,6 +1262,7 @@ mod tests {
                 regard: Vec::new(),
                 homes: Vec::new(),
                 company: Vec::new(),
+                missions: ow_session::KeptMissions::default(),
                 car: None,
                 ride: Some(ride),
                 group: None,

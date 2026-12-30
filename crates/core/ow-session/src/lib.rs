@@ -18,8 +18,10 @@ mod group;
 mod guise;
 mod handover;
 mod home;
+mod laws;
 mod lobby;
 mod look;
+mod mission;
 mod modded;
 mod moderators;
 mod opinion;
@@ -55,12 +57,14 @@ pub use handover::{
     HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
 };
 pub use home::KeptHome;
+pub use laws::{LAWS_FORMAT_VERSION, LAWS_MAGIC, MOST_ASKED_BYTES, Wanted, WorldLaws};
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,
     REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, StartPlace, WELCOME_MAGIC,
     Welcome, clean_chat, clean_name,
 };
 pub use look::CarLook;
+pub use mission::{KeptMember, KeptMission, KeptMissions, KeptPlace, KeptPose};
 pub use modded::{
     FILE_PART_BYTES, FileShown, MOD_ASK_FORMAT_VERSION, MOD_ASK_MAGIC, MODDED_FORMAT_VERSION,
     MODDED_MAGIC, MOST_WORLD_FILES, ModAsk, ModShown, Modded, ModdedError,

@@ -24,11 +24,12 @@ use ow_entity::Entity;
 use ow_flight::{
     Canopy, CanopyRules, FlightControls, FloatRules, Flyer, Freefall, FreefallRules, Helicopter,
     HelicopterControls, HelicopterRules, Jetpack, JetpackRules, PlaneRules, Wing, WingsuitRules,
-    air_density_kg_m3, heading_of,
+    heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::GearKind;
 use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_nature::NatureRules;
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, Shape};
 use ow_port_telemetry::Severity;
@@ -42,6 +43,7 @@ use ow_vehicles::{
     Leap, Pace, Paddleboard, PaddleboardRules, PartRules, Parts, ScooterRules, SkateboardRules,
     Sub, SubControls, SubRules, Windsurfer, WindsurferRules, helicopter_part, plane_part,
 };
+use ow_weather::Weather;
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
 const CRAFT_REACH_M: f64 = 5.0;
@@ -363,6 +365,8 @@ pub(crate) struct GearRules {
     pub(crate) horse: HorseRules,
     pub(crate) sub: SubRules,
     pub(crate) parts: PartRules,
+    /// What the world is like that all of it is used in.
+    pub(crate) nature: NatureRules,
     /// What a vehicle that has lost parts can still do of what the rules say, where that is
     /// not in the rules themselves.
     pub(crate) left: Handling,
@@ -394,6 +398,7 @@ impl GearRules {
                 horse: HorseRules::default(),
                 sub: SubRules::arcade(),
                 parts: PartRules::default(),
+                nature: NatureRules::default(),
                 left: Handling::default(),
             }
         } else {
@@ -419,9 +424,31 @@ impl GearRules {
                 horse: HorseRules::default(),
                 sub: SubRules::realistic(),
                 parts: PartRules::default(),
+                nature: NatureRules::default(),
                 left: Handling::default(),
             }
         }
+    }
+
+    /// What these come to in the world they are used in, for what does not reckon with it
+    /// each step: lines swing by its gravity, propellers and sails push on its air.
+    #[must_use]
+    pub(crate) fn in_world(&self) -> Self {
+        let mut here = *self;
+        let nature = &self.nature;
+        here.grapple = here.grapple.in_world(nature);
+        // An engine gives no more than it is built for, however thick the air.
+        let breathes = nature.air_share().min(1.0);
+        here.plane.thrust_n *= breathes;
+        here.plane.power_w *= breathes;
+        here.dinghy.sail_m2 *= nature.air_share();
+        here.windsurfer.sail_m2 *= nature.air_share();
+        here
+    }
+
+    /// How the ground holds tyres and hooves in this weather and this world, 0 to 1.
+    pub(crate) fn grip_in(&self, weather: &Weather) -> f64 {
+        weather.grip() * self.nature.grip
     }
 
     /// The rules of an aeroplane on wheels, or of one on floats.
@@ -512,6 +539,7 @@ impl GearRules {
         self.windsurfer.apply(rules)?;
         self.sub.apply(rules)?;
         self.parts.apply(rules)?;
+        self.nature.apply(rules)?;
         self.bicycle.apply(rules)?;
         self.scooter.apply(rules)?;
         self.dock.apply(rules)?;
@@ -543,6 +571,7 @@ impl GearRules {
             self.skateboard.rule_set(),
             self.sub.rule_set(),
             self.parts.rule_set(),
+            self.nature.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -2210,10 +2239,10 @@ impl PlayServer {
                 unit.craft.close_throttle();
             }
             let mut power_w = 0.0;
-            let footing = self
-                .garage
-                .ground
-                .footing(unit.ground, weather.wetness, weather.grip());
+            let footing =
+                self.garage
+                    .ground
+                    .footing(unit.ground, weather.wetness, gear.grip_in(&weather));
             let height = unit.place.height_m;
             let wheels = match unit.craft {
                 Craft::Cycle(_) | Craft::DockCycle(_) => Wheels::Bicycle,
@@ -2225,7 +2254,13 @@ impl PlayServer {
             let mut rose_m = 0.0;
             if let Craft::Horse { horse, leap, .. } = &mut unit.craft {
                 let asked = input.is_some_and(|input| input.jump);
-                rose_m = leap.step(dt, asked, horse.speed_m_s, &gear.horse);
+                rose_m = leap.step(
+                    dt,
+                    asked,
+                    horse.speed_m_s,
+                    &gear.horse,
+                    gear.nature.gravity_m_s2,
+                );
                 if let Some(peer) = unit.rider.filter(|_| leap.is_up()) {
                     self.horses.jumped.insert(peer);
                 }
@@ -2284,8 +2319,9 @@ impl PlayServer {
                         &controls,
                         // A parked aeroplane is held by its brakes; the
                         // wind is felt once it flies.
-                        if *on_ground { DVec3::ZERO } else { wind_aloft },
-                        air_density_kg_m3(height),
+                        &gear
+                            .nature
+                            .aloft(if *on_ground { DVec3::ZERO } else { wind_aloft }, height),
                         rest,
                     );
                     *on_ground = report.on_ground;
@@ -2408,7 +2444,9 @@ impl PlayServer {
                         dt,
                         &rules,
                         &controls,
-                        if *on_ground { DVec3::ZERO } else { wind },
+                        &gear
+                            .nature
+                            .aloft(if *on_ground { DVec3::ZERO } else { wind }, height),
                         rest,
                     );
                     if controls.engine {
@@ -2778,9 +2816,10 @@ impl PlayServer {
                     }
                     let (east, south) = if is_horse {
                         let pace = input.as_ref().map_or(Pace::Walk, pace_of);
-                        gear.horse.step(bike, dt, &controls, pace, slope)
+                        gear.horse
+                            .step(bike, dt, &controls, pace, slope, &gear.nature)
                     } else {
-                        bike.step(dt, &moving, &controls, slope)
+                        bike.step(dt, &moving, &controls, slope, &gear.nature)
                     };
                     let mass_kg = if is_horse {
                         gear.horse.mass_kg
@@ -2970,7 +3009,7 @@ impl PlayServer {
                         (player.place.height_m - self.config.ocean.level_m()).min(0.0) as f32;
                 }
                 let moved_m = before.to_ecef().distance(player.place.to_ecef());
-                let news = player.runner.observe(&Observation {
+                player.did(&Observation {
                     dt_seconds: dt,
                     activity: Activity::Driving,
                     moved_m: if moved_m < 100.0 { moved_m } else { 0.0 },
@@ -2982,7 +3021,6 @@ impl PlayServer {
                     longitude_deg: player.place.longitude_rad.to_degrees(),
                     script_done: player.script_done,
                 });
-                player.news.extend(news);
                 continue;
             }
 
@@ -3008,26 +3046,20 @@ impl PlayServer {
                 traffic: &[],
             };
             let here = DVec3::new(0.0, player.place.height_m, 0.0);
-            let density = air_density_kg_m3(here.y);
+            let aloft = gear.nature.aloft(wind, here.y);
             let heading = f64::from(input.heading_rad);
             let up_down = f64::from(u8::from(input.jump)) - f64::from(u8::from(input.crouch));
             // Where the feet end up, and how the figure is turned.
             let (position, figure, turned) = match &mut air {
                 Air::Freefall(fall) => {
                     fall.position = here;
-                    fall.step(
-                        dt,
-                        &gear.freefall,
-                        &freefall_controls(&input),
-                        wind,
-                        density,
-                    );
+                    fall.step(dt, &gear.freefall, &freefall_controls(&input), &aloft);
                     let pitch = freefall_pitch_rad(&input);
                     (fall.position, StandIn::Flier, (heading, pitch, 0.0))
                 }
                 Air::Wingsuit(suit) => {
                     suit.position = here;
-                    suit.step(dt, &wing, &wingsuit_controls(&input), wind, density, None);
+                    suit.step(dt, &wing, &wingsuit_controls(&input), &aloft, None);
                     (
                         suit.position,
                         StandIn::Wingsuit,
@@ -3036,7 +3068,7 @@ impl PlayServer {
                 }
                 Air::Parachute(canopy) => {
                     canopy.position = here;
-                    canopy.step(dt, &gear.canopy, &canopy_controls(&input), wind, density);
+                    canopy.step(dt, &gear.canopy, &canopy_controls(&input), &aloft);
                     (
                         canopy.position,
                         StandIn::Parachutist,
@@ -3045,7 +3077,7 @@ impl PlayServer {
                 }
                 Air::Jetpack(pack) => {
                     pack.position = here;
-                    pack.step(dt, &gear.jetpack, &jetpack_controls(&input), wind, density);
+                    pack.step(dt, &gear.jetpack, &jetpack_controls(&input), &aloft);
                     (pack.position, StandIn::Jetpacker, (heading, 0.0, 0.0))
                 }
                 Air::Swinging {
@@ -3195,7 +3227,7 @@ impl PlayServer {
                 *appearance = look;
             }
             let moved_m = before.to_ecef().distance(player.place.to_ecef());
-            let news = player.runner.observe(&Observation {
+            player.did(&Observation {
                 dt_seconds: dt,
                 activity: Activity::Airborne,
                 moved_m: if moved_m < 100.0 { moved_m } else { 0.0 },
@@ -3207,7 +3239,6 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
             });
-            player.news.extend(news);
         }
     }
 }

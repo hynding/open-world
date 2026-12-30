@@ -262,14 +262,15 @@ impl Ragdoll {
     }
 
     /// Follows the parts for a tick of `dt` seconds. `ground_m` is the
-    /// height of the terrain under them and `water_m` that of any water, in
-    /// metres above the ellipsoid. Returns how far over the ground they
+    /// height of the terrain under them and `water` that of any water, in
+    /// metres above the ellipsoid, with the pull of gravity in metres per second squared.
+    /// Returns how far over the ground they
     /// were thrown, in metres, in the tick they come to rest.
     pub(super) fn step(
         &mut self,
         dt: f64,
         ground_m: Option<f64>,
-        water_m: Option<f64>,
+        water: Option<(f64, f64)>,
         rules: &RagdollRules,
         physics: &mut dyn PhysicsPort,
         world: &mut World,
@@ -285,11 +286,12 @@ impl Ragdoll {
             if index == 0 {
                 trunk_m_s = f64::from(state.linear_velocity.length());
             }
-            let under = water_m
-                .is_some_and(|water_m| Geodetic::from_ecef(pose.translation).height_m < water_m);
-            if under && let Some(limb) = self.plan.limbs.get(index) {
+            let height_m = Geodetic::from_ecef(pose.translation).height_m;
+            if let Some((_, gravity_m_s2)) = water.filter(|(water_m, _)| height_m < *water_m)
+                && let Some(limb) = self.plan.limbs.get(index)
+            {
                 let mass = (self.plan.mass_kg * limb.mass_share).max(LEAST_PART_KG);
-                let lift = up * (super::GRAVITY_M_S2 as f32 * LIFT_IN_WATER);
+                let lift = up * (gravity_m_s2 as f32 * LIFT_IN_WATER);
                 let drag = state.linear_velocity * -DRAG_IN_WATER_PER_S;
                 let _ = physics.apply_force(*body, (lift + drag) * mass);
             }

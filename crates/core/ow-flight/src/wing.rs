@@ -1,9 +1,13 @@
 //! Anything that flies on a wing.
 
-use crate::air::{GRAVITY_M_S2, ahead, control, heading_of, right_of, substeps};
+use crate::air::{ahead, control, heading_of, right_of, substeps};
 use ow_math::DVec3;
+use ow_nature::Aloft;
 use ow_rules::rule_struct;
 
+/// The density of air that is thick enough to steer in as usual, in kilograms per cubic
+/// metre: that of about 10 km up.
+const STEERS_FROM_KG_M3: f64 = 0.38;
 /// How quickly the nose swings to face the way the wing is going, per second.
 const WEATHERCOCK_PER_S: f64 = 3.0;
 /// How quickly a stalled wing's nose drops, in radians per second.
@@ -370,8 +374,7 @@ impl Flyer {
         }
     }
 
-    /// Advances the flight by `dt_seconds` in air of the given density
-    /// (kilograms per cubic metre) moving with `wind` (metres per second).
+    /// Advances the flight by `dt_seconds` in the `air` around it.
     ///
     /// `ground_m` is the height at which the craft's balance point rests
     /// when its wheels are on the ground under it, or `None` over nothing
@@ -381,8 +384,7 @@ impl Flyer {
         dt_seconds: f64,
         wing: &Wing,
         controls: &FlightControls,
-        wind: DVec3,
-        density_kg_m3: f64,
+        air: &Aloft,
         ground_m: Option<f64>,
     ) -> FlightReport {
         let (count, dt) = substeps(dt_seconds);
@@ -392,13 +394,15 @@ impl Flyer {
         let brake = control(controls.brake, 0.0, 1.0);
         let mass = wing.mass_kg.max(1.0);
         let area = wing.area_m2.max(1e-3);
+        // Air this thin still turns a craft as told; thinner air does less and less.
+        let thickness = (air.density_kg_m3 / STEERS_FROM_KG_M3).clamp(0.0, 1.0);
         let mut report = FlightReport {
             on_ground: ground_m.is_some_and(|ground| self.position.y <= ground + 1e-3),
             ..FlightReport::default()
         };
         for _ in 0..count {
             let (nose, top, right) = self.axes();
-            let through_air = self.velocity - wind;
+            let through_air = self.velocity - air.wind;
             let speed = through_air.length();
             let along = through_air.normalize_or(nose);
             let angle = (-along.dot(top)).atan2(along.dot(nose));
@@ -412,7 +416,7 @@ impl Flyer {
                 } else {
                     0.0
                 };
-            let pressure = 0.5 * density_kg_m3 * speed * speed * area;
+            let pressure = 0.5 * air.density_kg_m3 * speed * speed * area;
             let lift_along = (top - along * top.dot(along)).normalize_or(DVec3::ZERO);
             let slip = along.dot(right);
             let thrust = if speed > 1.0 {
@@ -426,7 +430,7 @@ impl Flyer {
                 - along * (pressure * drag)
                 - right * (pressure * wing.side_force * slip)
                 + nose * thrust
-                + DVec3::new(0.0, -mass * GRAVITY_M_S2, 0.0);
+                + air.pull() * mass;
 
             let on_ground = report.on_ground;
             if on_ground {
@@ -461,7 +465,8 @@ impl Flyer {
             // over them lets it.
             let authority = (speed / wing.control_speed_m_s.max(1.0))
                 .powi(2)
-                .clamp(0.0, 1.0);
+                .clamp(0.0, 1.0)
+                * thickness;
             self.pitch_rad += (pitch * wing.pitch_rate_rad_s
                 - wing.stability_per_s * (angle - wing.trim_rad))
                 * authority
@@ -529,7 +534,13 @@ mod tests {
     ) -> FlightReport {
         let mut report = FlightReport::default();
         for _ in 0..(seconds / DT) as u32 {
-            report = flyer.step(DT, wing, &controls, DVec3::ZERO, AIR, ground);
+            report = flyer.step(
+                DT,
+                wing,
+                &controls,
+                &Aloft::on_earth(DVec3::ZERO, AIR),
+                ground,
+            );
         }
         report
     }
@@ -644,7 +655,13 @@ mod tests {
         let mut seconds = 0.0;
         let mut report = held;
         while report.on_ground && seconds < 60.0 {
-            report = plane.step(DT, &wing, &take_off, DVec3::ZERO, 1.2, ground);
+            report = plane.step(
+                DT,
+                &wing,
+                &take_off,
+                &Aloft::on_earth(DVec3::ZERO, 1.2),
+                ground,
+            );
             seconds += DT;
         }
         let run_m = -plane.position.z;
@@ -696,7 +713,13 @@ mod tests {
         let mut touched = None;
         let mut seconds = 0.0;
         while touched.is_none() && seconds < 300.0 {
-            let report = plane.step(DT, &wing, &glide, DVec3::ZERO, 1.2, ground);
+            let report = plane.step(
+                DT,
+                &wing,
+                &glide,
+                &Aloft::on_earth(DVec3::ZERO, 1.2),
+                ground,
+            );
             touched = report.touchdown_m_s;
             seconds += DT;
         }
@@ -729,7 +752,9 @@ mod tests {
         };
         let mut stalled = false;
         for _ in 0..(20.0 / DT) as u32 {
-            stalled |= plane.step(DT, &wing, &back, DVec3::ZERO, 1.2, None).stalled;
+            stalled |= plane
+                .step(DT, &wing, &back, &Aloft::on_earth(DVec3::ZERO, 1.2), None)
+                .stalled;
         }
         assert!(stalled);
         assert!(plane.position.y < 1_000.0);

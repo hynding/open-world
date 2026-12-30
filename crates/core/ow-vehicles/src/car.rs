@@ -1,6 +1,7 @@
 //! A four-wheeled car.
 
 use crate::parts::Build;
+use crate::tyre::side_hold;
 use crate::{Footing, Held, Parts};
 use ow_math::{Quat, Vec3};
 use ow_rules::rule_struct;
@@ -33,8 +34,39 @@ const REVERSE_RATIO: f32 = 3.2;
 const SHIFT_UP_SHARE: f32 = 0.92;
 /// Engine speed below which the gearbox shifts down, as a share of the red line.
 const SHIFT_DOWN_SHARE: f32 = 0.42;
-/// How much grip is left sideways when the handbrake locks a wheel.
-const LOCKED_SIDE_GRIP: f32 = 0.45;
+/// How long the engine does not pull while the gearbox changes up, in seconds.
+const SHIFT_S: f32 = 0.22;
+/// What a closed throttle holds the car back with at the red line, as a share of the
+/// engine's greatest turning force.
+const ENGINE_BRAKES: f32 = 0.22;
+/// The handbrake throws the car into a slide when the wheel is turned by more than this share
+/// of its way, 0 to 1. With the wheel straight the rear wheels are held just short of locking.
+const THROWN_FROM_STEER: f32 = 0.2;
+/// How much of its grip a rear wheel then brakes with, 0 to 1: the rest keeps the car straight.
+const PULLED_HOLDS: f32 = 0.6;
+/// The slowest a car goes for its helps to look at which way it slides, in metres per second.
+const HELPS_FROM_M_S: f32 = 5.0;
+/// How far from where it points a car may go before the front wheels are turned with the
+/// slide, in radians.
+const SLIDES_FROM_RAD: f32 = 0.06;
+/// A car that slid under the handbrake goes straight again below this, in radians. Until
+/// then its helps let it slide.
+const STRAIGHT_BELOW_RAD: f32 = 0.05;
+/// How long the helps let a slide go on for a driver who holds the wheel straight, in
+/// seconds: one with much power would never come out of it by itself.
+const SLIDES_ON_S: f32 = 1.5;
+/// How far a car may slide before it is kept from spinning, and how much further until all
+/// of the help is used, in radians.
+const SPINS_FROM_RAD: f32 = 0.35;
+const SPINS_OVER_RAD: f32 = 0.3;
+/// How hard a slide that goes too far is caught, as a share of the car's weight at each axle.
+const CATCHES: f32 = 0.3;
+/// How much of the grip that is free along a wheel the traction help lets the engine use.
+const HELPED_PULL: f32 = 0.95;
+/// How far past what the driver asks for a car may turn before a wheel is braked, in
+/// radians per second, and how much more it may turn until all of the help is used.
+const TURNS_OVER_RAD_S: f32 = 0.12;
+const TURNS_FULL_RAD_S: f32 = 0.5;
 /// How far down a hub reaches where its wheel is gone, as a share of the wheel's radius.
 const HUB_REACHES: f32 = 0.45;
 /// What a bare hub scrapes over the road with, and what it holds sideways, both as a share
@@ -42,7 +74,8 @@ const HUB_REACHES: f32 = 0.45;
 const HUB_SCRAPES: f32 = 0.42;
 const HUB_HOLDS: f32 = 0.3;
 /// The share of its usual push that a driven wheel still gives while the one on the other
-/// side is gone: most of it goes where there is nothing to turn.
+/// side is gone: most of it goes where there is nothing to turn, unless the car's helps brake
+/// that side.
 const DRIVES_ALONE: f32 = 0.55;
 /// What a wheel that hangs loose keeps of its grip, what it drags, as a share of the weight
 /// on it, and how far it points outwards, in radians.
@@ -94,6 +127,20 @@ rule_struct! {
         /// Tyre grip: the sideways or braking force a tyre can give as a
         /// share of the weight on it. About 1 on dry tarmac.
         tyre_grip: 1.0,
+        /// The share of the engine's pull that goes to the rear wheels: 0 drives the front
+        /// ones, 1 the rear ones, and between them all four.
+        rear_drive: 0.0,
+        /// How far the wheels have to be turned from the way they go to hold the most, in
+        /// radians.
+        best_slip_rad: 0.12,
+        /// The share of its grip a tyre keeps once it slides, 0 to 1.
+        sliding_grip: 0.78,
+        /// How much of what the engine and the brakes would do to make the car slide its
+        /// helps keep from it, from 0 for none to 1. Pulling the handbrake puts them off until
+        /// the car goes straight again.
+        stability: 0.9,
+        /// How far the front wheels turn with a slide by themselves, as a share of it.
+        steers_into_slide: 0.7,
         /// The most the front wheels turn, in radians.
         max_steer_rad: 0.6,
         /// The speed at which steering has narrowed to half, in metres per second.
@@ -117,6 +164,8 @@ impl CarRules {
             brake_force_n: 24_000.0,
             steer_narrowing_speed_m_s: 24.0,
             steer_rate_rad_s: 5.0,
+            sliding_grip: 0.9,
+            stability: 1.0,
             ..Self::default()
         }
     }
@@ -212,6 +261,15 @@ pub struct Car {
     pub wheel_angle_rad: [f32; WHEELS],
     /// How fast the car is moving forward, in metres per second.
     pub speed_m_s: f32,
+    /// How much of its hold each wheel has let go of, from 0 for none to 1 for one that
+    /// spins or skids.
+    pub sliding: [f32; WHEELS],
+    /// How long the gearbox still takes to change up, in seconds.
+    shift_left_s: f32,
+    /// Whether the driver has thrown the car into a slide with the handbrake.
+    thrown: bool,
+    /// For how long the wheel has been held straight in the slide since, in seconds.
+    straight_s: f32,
     /// What the ground under the car does for it.
     pub footing: Footing,
     /// Which of its parts hang loose or are gone.
@@ -232,6 +290,10 @@ impl Car {
             grounded: [false; WHEELS],
             wheel_angle_rad: [0.0; WHEELS],
             speed_m_s: 0.0,
+            sliding: [0.0; WHEELS],
+            shift_left_s: 0.0,
+            thrown: false,
+            straight_s: 0.0,
             footing: Footing::default(),
             parts: Parts::WHOLE,
         }
@@ -300,6 +362,28 @@ impl Car {
         rules.engine_torque_n_m as f32 * share * throttle * MOTOR_RATIO
     }
 
+    /// How much further in the car turns than its driver steers, from -1 for all the help
+    /// there is against a turn to the left, to 1 for one to the right.
+    fn turns_over(&self, view: &CarView, up: Vec3, asked_rad: f32) -> f32 {
+        let speed = self.speed_m_s;
+        if speed.abs() < HELPS_FROM_M_S {
+            return 0.0;
+        }
+        let rules = &self.rules;
+        let turns_rad_s = -view.angular_velocity.dot(up);
+        let holds = rules.tyre_grip as f32 * self.footing.grip.clamp(0.0, 1.0);
+        let most = holds * GRAVITY_M_S2 / speed.abs();
+        let asked =
+            (speed * asked_rad.tan() / (rules.wheelbase_m as f32).max(0.5)).clamp(-most, most);
+        let over = if turns_rad_s >= 0.0 {
+            turns_rad_s - asked.max(0.0)
+        } else {
+            turns_rad_s - asked.min(0.0)
+        };
+        let past = (over.abs() - TURNS_OVER_RAD_S).max(0.0) / TURNS_FULL_RAD_S;
+        past.min(1.0).copysign(over)
+    }
+
     /// Advances the car's moving parts by `dt_seconds` and returns the
     /// forces to apply to its body for that time.
     ///
@@ -326,7 +410,31 @@ impl Car {
         // does not spin the car.
         let narrowing =
             1.0 / (1.0 + self.speed_m_s.abs() / (rules.steer_narrowing_speed_m_s as f32).max(0.1));
-        let target = controls.steer.clamp(-1.0, 1.0) * rules.max_steer_rad as f32 * narrowing;
+        let most_steer = rules.max_steer_rad as f32;
+        let asked_rad = controls.steer.clamp(-1.0, 1.0) * most_steer * narrowing;
+        // Which way the car goes, seen from which way it points: right is above 0.
+        let slide_rad = if self.speed_m_s > HELPS_FROM_M_S {
+            view.linear_velocity.dot(right).atan2(self.speed_m_s)
+        } else {
+            0.0
+        };
+        let holds_it = controls.handbrake || controls.steer.abs() > THROWN_FROM_STEER;
+        self.straight_s = if holds_it {
+            0.0
+        } else {
+            self.straight_s + dt_seconds
+        };
+        let goes_on = self.straight_s < SLIDES_ON_S;
+        self.thrown = (self.thrown && goes_on && slide_rad.abs() > STRAIGHT_BELOW_RAD)
+            || (controls.handbrake
+                && controls.steer.abs() > THROWN_FROM_STEER
+                && self.speed_m_s > HELPS_FROM_M_S);
+        // As the tilt of the axles has them do, and a driver who lets the wheel run.
+        let into_slide = (slide_rad.abs() - SLIDES_FROM_RAD)
+            .max(0.0)
+            .copysign(slide_rad)
+            * rules.steers_into_slide as f32;
+        let target = (asked_rad + into_slide).clamp(-most_steer, most_steer);
         let step = rules.steer_rate_rad_s as f32 * dt_seconds;
         self.steer_rad += (target - self.steer_rad).clamp(-step, step);
 
@@ -347,6 +455,7 @@ impl Car {
         } else if self.gear > 0 {
             if rpm > red_line * SHIFT_UP_SHARE && (self.gear as usize) < GEAR_RATIOS.len() {
                 self.gear += 1;
+                self.shift_left_s = SHIFT_S;
             } else if rpm < red_line * SHIFT_DOWN_SHARE && self.gear > 1 {
                 self.gear -= 1;
             }
@@ -354,8 +463,14 @@ impl Car {
         }
         self.engine_rpm = rpm.max(800.0 + 1_400.0 * controls.throttle.clamp(0.0, 1.0));
         let throttle = controls.throttle.clamp(0.0, 1.0);
+        self.shift_left_s = (self.shift_left_s - dt_seconds).max(0.0);
+        let pulls = if self.shift_left_s > 0.0 {
+            0.0
+        } else {
+            throttle
+        };
         let engine_torque =
-            rules.engine_torque_n_m as f32 * self.torque_share(self.engine_rpm) * throttle;
+            rules.engine_torque_n_m as f32 * self.torque_share(self.engine_rpm) * pulls;
         self.engine_power_w = engine_torque * self.engine_rpm * std::f32::consts::TAU / 60.0;
         let mut wheel_torque =
             engine_torque * self.ratio() * rules.final_drive as f32 * rules.drive_efficiency as f32;
@@ -374,8 +489,35 @@ impl Car {
             };
             wheel_torque = at_wheels * f32::from(self.gear) * rules.drive_efficiency as f32;
         }
-        // Front-wheel drive: the push is shared by the two front wheels.
-        let drive_per_wheel_n = wheel_torque / radius * 0.5;
+        // What an engine holds a car back with that nobody gives gas.
+        let engine_brakes_n = if self.electric || throttle > 0.0 || self.shift_left_s > 0.0 {
+            0.0
+        } else {
+            ENGINE_BRAKES
+                * rules.engine_torque_n_m as f32
+                * (rpm / red_line).min(1.0)
+                * (self.ratio() * rules.final_drive as f32).abs()
+                / radius
+        };
+        // The two wheels of an axle share what the engine sends there.
+        let rear_drive = rules.rear_drive.clamp(0.0, 1.0) as f32;
+        let axle_share = [1.0 - rear_drive, rear_drive];
+        let drive_n = wheel_torque / radius * 0.5;
+        // A slide is let go only so far: past that all the help there is keeps the car from
+        // spinning round.
+        let stability = rules.stability.clamp(0.0, 1.0) as f32;
+        let far = ((slide_rad.abs() - SPINS_FROM_RAD) / SPINS_OVER_RAD).clamp(0.0, 1.0);
+        let caught = if stability > 0.0 { far } else { 0.0 };
+        let helps = if self.thrown { 0.0 } else { stability }.max(caught);
+        // The further it slides the less of the wheel is listened to.
+        let heard_rad = asked_rad * (1.0 - caught);
+        let turns_over = helps * self.turns_over(view, up, heard_rad);
+        // Going back, a car swings round by itself: the front follows, and runs wide.
+        let caught = if self.speed_m_s < -HELPS_FROM_M_S {
+            stability
+        } else {
+            caught
+        };
         let brake = controls.brake.clamp(0.0, 1.0);
         let corner_mass = rules.mass_kg as f32 / WHEELS as f32;
 
@@ -395,6 +537,7 @@ impl Car {
             let reach = whole_reach - (rules.wheel_radius_m as f32).max(0.05) + radius;
             let Some(contact) = contacts[i].filter(|c| c.distance_m < reach) else {
                 self.grounded[i] = false;
+                self.sliding[i] = 0.0;
                 self.compression_m[i] = 0.0;
                 continue;
             };
@@ -444,7 +587,9 @@ impl Car {
                     % std::f32::consts::TAU;
             }
 
-            let locked = controls.handbrake && !front && !is_gone;
+            let pulled = controls.handbrake && !front && !is_gone;
+            let locked = pulled && (self.thrown || self.speed_m_s.abs() < HELPS_FROM_M_S);
+            let axle = axle_share[usize::from(!front)];
             let holds = match held {
                 Held::Fast => rules.tyre_grip as f32,
                 Held::Loose => rules.tyre_grip as f32 * LOOSE_GRIP,
@@ -460,9 +605,12 @@ impl Car {
             let pull_along = corner_mass * view.gravity.dot(along);
             let pull_across = corner_mass * view.gravity.dot(across);
 
-            let mut f_along = match (front && !is_gone, wheels.get(i ^ 1)) {
-                (true, Some(Held::Off)) => drive_per_wheel_n * DRIVES_ALONE,
-                (true, _) => drive_per_wheel_n,
+            let drives = !is_gone && axle > 0.0;
+            let mut f_along = match (drives, wheels.get(i ^ 1)) {
+                (true, Some(Held::Off)) => {
+                    drive_n * axle * (DRIVES_ALONE + (1.0 - DRIVES_ALONE) * stability)
+                }
+                (true, _) => drive_n * axle,
                 (false, _) => 0.0,
             };
             let (bites, scrapes) = match held {
@@ -472,31 +620,90 @@ impl Car {
             };
             let mut brakes = rules.brake_force_n as f32 / WHEELS as f32 * brake * bites
                 + (rules.rolling_resistance as f32 + self.footing.drags.max(0.0) + scrapes) * load;
-            if locked {
-                brakes = brakes.max(grip);
+            if drives {
+                brakes += engine_brakes_n * axle * 0.5;
             }
+            if pulled {
+                brakes = brakes.max(grip * if locked { 1.0 } else { PULLED_HOLDS });
+            }
+            // The wheel on the outside in front is braked where the car turns further in
+            // than its driver steers.
+            if front && !is_gone && self.speed_m_s > 0.0 && turns_over * outward < 0.0 {
+                brakes += turns_over.abs() * grip;
+            }
+
+            // Across: what would end the slip there, as far as the tyre holds so turned.
+            let sliding = rules.sliding_grip.clamp(0.0, 1.0) as f32;
+            let slip_rad = v_across.abs().atan2(v_along.abs());
+            let side = if is_gone {
+                1.0
+            } else {
+                side_hold(slip_rad, rules.best_slip_rad as f32, sliding)
+            };
+            let ends_slip = -(v_across * stop_per_m_s * SLIP_RELAXATION + pull_across);
+            // Slowly a tyre does not slide, whatever the angle.
+            let slowly = (1.0 - v_along.hypot(v_across) / HELPS_FROM_M_S).clamp(0.0, 1.0);
+            let holds_n = grip * (side + (1.0 - side) * slowly);
+            let mut f_across = ends_slip.clamp(-holds_n, holds_n);
+
+            // The helps leave the engine what the tyre does not need to hold the car.
+            let left_n = (grip * grip - f_across * f_across).max(0.0).sqrt();
+            let free_n = left_n * HELPED_PULL;
+            let too_much = (f_along.abs() - free_n).max(0.0);
+            f_along -= (too_much * helps).copysign(f_along);
+
             // Brakes give whatever stops the wheel, up to their strength,
             // and never push the car backwards.
             let stopping = -(v_along * stop_per_m_s + pull_along);
-            let holding = brake > 0.0 || locked || v_along.abs() > HOLD_SPEED_M_S;
+            let holding = brake > 0.0 || pulled || v_along.abs() > HOLD_SPEED_M_S;
             if holding {
+                // And they let go of a wheel before it locks.
+                let brakes = brakes - (brakes - left_n).max(0.0) * helps;
                 f_along += stopping.clamp(-brakes, brakes);
             }
-            let side_grip = if locked { LOCKED_SIDE_GRIP } else { 1.0 };
-            let mut f_across =
-                -(v_across * stop_per_m_s * SLIP_RELAXATION + pull_across) * side_grip;
 
-            // A tyre gives only so much in total.
-            let asked = (f_along * f_along + f_across * f_across).sqrt();
+            if locked {
+                // It skids: what it gives is against the way it goes, whichever that is.
+                let (stops, turns) = (v_along * stop_per_m_s + pull_along, -ends_slip);
+                let hard = stops.hypot(turns).max(1e-3);
+                let most = grip * (sliding + (1.0 - sliding) * slowly);
+                let given = hard.min(most) / hard;
+                (f_along, f_across) = (-stops * given, -turns * given);
+            }
+
+            // A tyre gives only so much in total, and less once it has let go.
+            let asked = f_along.hypot(f_across);
+            let mut let_go = 0.0;
             if asked > grip && asked > 0.0 {
-                let scale = grip / asked;
+                let_go = ((asked / grip.max(1.0) - 1.0) * 2.0).clamp(0.0, 1.0) * (1.0 - slowly);
+                let scale = grip / asked * (1.0 - (1.0 - sliding) * let_go);
                 f_along *= scale;
                 f_across *= scale;
             }
+            let turned = slip_rad / (rules.best_slip_rad as f32).max(1e-3);
+            let skids = if locked {
+                1.0
+            } else {
+                ((turned - 1.0) * 0.5).clamp(0.0, 1.0)
+            };
+            self.sliding[i] = skids.max(let_go).min(1.0) * (1.0 - slowly);
             forces.push(CarForce {
                 force: normal * load + along * f_along + across * f_across,
                 offset_m: offset,
             });
+        }
+
+        // What a good driver does with the wheel and the pedals at once to catch a slide is more
+        // than keys can: the last of it is a push on either axle, one against the other.
+        if caught > 0.0 && self.grounded.contains(&true) {
+            let push_n = turns_over * caught * CATCHES * rules.mass_kg as f32 * GRAVITY_M_S2;
+            let half = forward * (rules.wheelbase_m * 0.5) as f32;
+            for side in [1.0_f32, -1.0] {
+                forces.push(CarForce {
+                    force: right * (-push_n * side),
+                    offset_m: half * side,
+                });
+            }
         }
 
         // Air.
@@ -516,6 +723,7 @@ impl Car {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CarKind;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -865,5 +1073,215 @@ mod tests {
         assert!(mounts[0].x < 0.0 && mounts[1].x > 0.0);
         assert!(mounts[0].z < 0.0 && mounts[2].z > 0.0);
         assert!((mounts[2].z - mounts[0].z - rules.wheelbase_m as f32).abs() < 1e-5);
+    }
+
+    /// What a kind of car does at its limits.
+    #[derive(Debug, Default)]
+    struct Tried {
+        to_60_s: f32,
+        top_km_h: f32,
+        stops_m: f32,
+        /// The hardest it turned, in metres per second squared.
+        holds_m_s2: f32,
+        /// How far it was from where it pointed, at most, in a turn at full throttle,
+        /// in radians.
+        slides_rad: f32,
+        /// The lowest its upright got in the hard turn.
+        upright: f32,
+    }
+
+    impl Rig {
+        fn slide_rad(&self) -> f32 {
+            let forward = self.forward_speed();
+            self.velocity
+                .dot(self.rotation.rotate(Vec3::X))
+                .atan2(forward)
+        }
+    }
+
+    fn at_speed(kind: CarKind, speed: f32) -> Rig {
+        let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
+        rig.car.electric = kind.is_electric();
+        rig.run(1.0, CarControls::default());
+        while rig.forward_speed() < speed && rig.position.z > -6_000.0 {
+            rig.step(&full_throttle());
+        }
+        rig
+    }
+
+    fn try_out(kind: CarKind) -> Tried {
+        let mut tried = Tried::default();
+        let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
+        rig.car.electric = kind.is_electric();
+        rig.run(1.0, CarControls::default());
+        for step in 0..6_000 {
+            rig.step(&full_throttle());
+            if tried.to_60_s == 0.0 && rig.forward_speed() > 26.8 {
+                tried.to_60_s = step as f32 * DT;
+            }
+        }
+        tried.top_km_h = rig.forward_speed() * 3.6;
+        let mut rig = at_speed(kind, 25.0);
+        let from = rig.position;
+        let brake = CarControls {
+            brake: 1.0,
+            ..CarControls::default()
+        };
+        rig.run(10.0, brake);
+        tried.stops_m = (rig.position - from).length();
+        for throttle in [0.3, 1.0] {
+            let mut rig = at_speed(kind, 16.0);
+            let turn = CarControls {
+                throttle,
+                steer: 1.0,
+                ..CarControls::default()
+            };
+            tried.upright = 1.0;
+            for step in 0..360 {
+                rig.step(&turn);
+                tried.upright = tried.upright.min(rig.rotation.rotate(Vec3::Y).y);
+                if step > 60 {
+                    let turns = rig.spin.y.abs() * rig.velocity.length();
+                    tried.holds_m_s2 = tried.holds_m_s2.max(turns);
+                    tried.slides_rad = tried.slides_rad.max(rig.slide_rad().abs());
+                }
+            }
+        }
+        tried
+    }
+
+    #[test]
+    fn every_kind_of_car_drives_as_what_it_is() {
+        // How long to 60 mph, how fast at most, how far it takes to stop from 25 m/s and how
+        // hard it holds in a turn.
+        for (kind, to_60_s, top_km_h, stops_m) in [
+            (CarKind::Saloon, 7.0..10.0, 180.0..215.0, 33.0..42.0),
+            (CarKind::Hatchback, 7.5..11.0, 170.0..205.0, 33.0..42.0),
+            (CarKind::Estate, 6.5..10.0, 180.0..220.0, 33.0..43.0),
+            (CarKind::Pickup, 6.5..10.0, 180.0..225.0, 36.0..46.0),
+            (CarKind::Electric, 5.5..8.0, 180.0..250.0, 32.0..41.0),
+            (CarKind::Sports, 3.5..5.5, 240.0..300.0, 27.0..34.0),
+            (CarKind::Van, 9.0..15.0, 140.0..180.0, 36.0..47.0),
+            (CarKind::BoxTruck, 17.0..32.0, 100.0..140.0, 44.0..60.0),
+        ] {
+            let tried = try_out(kind);
+            assert!(to_60_s.contains(&tried.to_60_s), "{kind:?} {tried:?}");
+            assert!(top_km_h.contains(&tried.top_km_h), "{kind:?} {tried:?}");
+            assert!(stops_m.contains(&tried.stops_m), "{kind:?} {tried:?}");
+            // None falls over, and none spins round with the wheel held over at full throttle.
+            // Only the sports car slides.
+            assert!(tried.upright > 0.97, "{kind:?} {tried:?}");
+            let slides = 0.25..0.85;
+            assert_eq!(
+                slides.contains(&tried.slides_rad),
+                kind == CarKind::Sports,
+                "{kind:?} {tried:?}"
+            );
+            assert!(tried.slides_rad < 0.85, "{kind:?} {tried:?}");
+        }
+        let held = |kind| try_out(kind).holds_m_s2;
+        assert!(held(CarKind::Saloon) > held(CarKind::Van));
+        assert!(held(CarKind::Van) > held(CarKind::BoxTruck));
+    }
+
+    #[test]
+    fn the_handbrake_throws_a_car_round_and_the_throttle_holds_the_slide() {
+        // How long each slides after the handbrake is let go, in seconds.
+        let slides_for_s = |kind| {
+            let mut rig = at_speed(kind, 18.0);
+            let (mut most_rad, mut slid_s) = (0.0_f32, 0.0);
+            for step in 0..420 {
+                rig.step(&CarControls {
+                    steer: if step < 50 { 1.0 } else { 0.0 },
+                    handbrake: (10..45).contains(&step),
+                    throttle: if step < 45 { 0.0 } else { 0.6 },
+                    ..CarControls::default()
+                });
+                let slide_rad = rig.slide_rad().abs();
+                most_rad = most_rad.max(slide_rad);
+                slid_s += if step > 45 && slide_rad > 0.1 {
+                    DT
+                } else {
+                    0.0
+                };
+            }
+            // It came round by about a quarter turn or more, and goes straight on from there.
+            assert!((0.4..1.1).contains(&most_rad), "{kind:?} {most_rad}");
+            let ahead = rig.rotation.rotate(-Vec3::Z);
+            assert!(ahead.z > -0.75, "{kind:?} {ahead:?}");
+            assert!(rig.slide_rad().abs() < 0.08, "{kind:?} {}", rig.slide_rad());
+            assert!(rig.forward_speed() > 10.0, "{kind:?}");
+            slid_s
+        };
+        let (pulled, pushed) = (slides_for_s(CarKind::Saloon), slides_for_s(CarKind::Sports));
+        assert!(pushed > pulled + 0.5, "{pushed} s against {pulled} s");
+        for kind in CarKind::ALL {
+            let _ = slides_for_s(kind);
+        }
+    }
+
+    #[test]
+    fn the_handbrake_with_the_wheel_straight_stops_a_car_straight() {
+        for kind in CarKind::ALL {
+            let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
+            rig.run(1.0, CarControls::default());
+            rig.velocity = Vec3::new(0.0, 0.0, -45.0);
+            // A gust, or a stone under a wheel.
+            rig.spin = Vec3::new(0.0, 0.1, 0.0);
+            rig.run(
+                20.0,
+                CarControls {
+                    handbrake: true,
+                    ..CarControls::default()
+                },
+            );
+            let ahead = rig.rotation.rotate(-Vec3::Z);
+            assert!(rig.velocity.length() < 0.1, "{kind:?} {:?}", rig.velocity);
+            assert!(ahead.z < -0.9, "{kind:?} {ahead:?}");
+        }
+    }
+
+    #[test]
+    fn a_car_goes_straight_back() {
+        for kind in CarKind::ALL {
+            let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
+            rig.car.electric = kind.is_electric();
+            rig.run(1.0, CarControls::default());
+            // A stone under a wheel turns it a little.
+            rig.spin = Vec3::new(0.0, 0.05, 0.0);
+            let back = CarControls {
+                reverse: true,
+                ..full_throttle()
+            };
+            rig.run(4.0, back);
+            rig.spin += Vec3::new(0.0, 0.1, 0.0);
+            rig.run(16.0, back);
+            assert!(rig.forward_speed() < -5.0, "{kind:?}");
+            assert!(rig.spin.y.abs() < 0.05, "{kind:?} {:?}", rig.spin);
+            let ahead = rig.rotation.rotate(-Vec3::Z);
+            assert!(ahead.z < -0.9, "{kind:?} {ahead:?}");
+        }
+    }
+
+    #[test]
+    fn without_its_helps_a_strong_car_spins_its_wheels_and_goes_round() {
+        let mut rules = CarKind::Sports.rules(&CarRules::realistic());
+        rules.stability = 0.0;
+        let mut rig = Rig::new(rules);
+        rig.run(1.0, CarControls::default());
+        rig.run(1.0, full_throttle());
+        assert!(rig.car.sliding[2] > 0.1, "{:?}", rig.car.sliding);
+        assert_eq!(rig.car.sliding[0], 0.0);
+        let turn = CarControls {
+            steer: 1.0,
+            ..full_throttle()
+        };
+        rig.run(6.0, full_throttle());
+        let mut most_rad = 0.0_f32;
+        for _ in 0..240 {
+            rig.step(&turn);
+            most_rad = most_rad.max(rig.slide_rad().abs());
+        }
+        assert!(most_rad > 1.2, "{most_rad}");
     }
 }

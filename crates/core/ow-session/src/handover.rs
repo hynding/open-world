@@ -17,6 +17,7 @@ use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lobby::{begin, open};
 use crate::look::CarLook;
+use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
 use crate::{NetId, Snapshot};
 use ow_math::DVec3;
@@ -303,6 +304,8 @@ pub struct Handover {
     pub homes: Vec<KeptHome>,
     /// The people they have hired who are with them.
     pub company: Vec<KeptCompanion>,
+    /// The missions they have been through and the one they are on.
+    pub missions: KeptMissions,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
     /// What they are riding, which is where they are. Nobody both
@@ -349,6 +352,7 @@ impl Handover {
         write_regard(&mut w, &self.regard);
         write_homes(&mut w, &self.homes);
         write_company(&mut w, &self.company);
+        write_missions(&mut w, &self.missions);
         w.bool(self.group.is_some());
         if let Some(group) = &self.group {
             w.u64((group.number >> 64) as u64);
@@ -426,6 +430,7 @@ impl Handover {
         let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let missions = read_missions(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let group = if r.bool()? {
             let number = u128::from(r.u64()?) << 64 | u128::from(r.u64()?);
             Some(HandedGroup {
@@ -516,6 +521,7 @@ impl Handover {
                 regard,
                 homes,
                 company,
+                missions,
                 car,
                 ride,
                 group,
@@ -679,6 +685,7 @@ mod tests {
                 id: 5,
                 left_s: 240.0,
             }],
+            missions: crate::mission::example(),
             homes: vec![KeptHome {
                 latitude_rad: 0.59,
                 longitude_rad: -2.07,

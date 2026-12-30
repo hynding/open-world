@@ -102,6 +102,8 @@ pub enum MessageKind {
     ModAsk,
     /// A [`crate::GuiseAsk`].
     GuiseAsk,
+    /// A [`crate::WorldLaws`]: rules asked for or told of while playing.
+    Laws,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -132,6 +134,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::MODDED_MAGIC => Some(MessageKind::Modded),
         magic if magic == crate::MOD_ASK_MAGIC => Some(MessageKind::ModAsk),
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
+        magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
         _ => None,
     }
 }

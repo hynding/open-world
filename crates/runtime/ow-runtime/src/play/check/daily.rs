@@ -10,6 +10,7 @@ use super::strike::resource;
 use super::{Coast, FOOTPATH_NORTH_M, Session, expect};
 use crate::play::DailyWatch;
 use ow_port_physics::PhysicsPort;
+use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, PlayerActivity, PrimitiveShape};
 use ow_weather::WeatherKind;
 
@@ -49,7 +50,7 @@ fn carried(session: &Session) -> usize {
         matches!(
             look,
             Appearance::Carried {
-                shape: PrimitiveShape::Cuboid,
+                shape: PrimitiveShape::Prop(Prop::Cup | Prop::ShoppingBag),
                 at: CarriedAt::Hand | CarriedAt::Raised,
                 ..
             }

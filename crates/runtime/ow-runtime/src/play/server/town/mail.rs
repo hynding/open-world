@@ -13,6 +13,7 @@ use ow_built::{GeoPoint, MailStop, mail_stops};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, SeededRng, Vec3};
+use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, NetId, PrimitiveShape, Replicated, ServerArea};
 
 /// Mixed into the number of a tile and a road for who brings the mail there.
@@ -24,8 +25,8 @@ const SHIRT: [f32; 4] = [0.23, 0.36, 0.55, 1.0];
 const LEATHER: [f32; 4] = [0.17, 0.09, 0.04, 1.0];
 const HAT: [f32; 4] = [0.05, 0.08, 0.17, 1.0];
 /// The sizes of the satchel and of the hat, in metres: width, height and length forwards.
-const SATCHEL_M: Vec3 = Vec3::new(0.14, 0.3, 0.4);
-const HAT_M: Vec3 = Vec3::new(0.34, 0.12, 0.4);
+const SATCHEL_M: Vec3 = Vec3::new(0.14, 0.44, 0.4);
+const HAT_M: Vec3 = Vec3::new(0.24, 0.13, 0.34);
 
 /// The mail of a tile.
 pub(super) struct TileMail {
@@ -233,8 +234,13 @@ pub(super) fn carrier_of(tile: TileId, road: u32) -> u64 {
 fn carried(by: NetId, at: Geodetic, world: &mut World) -> Vec<Entity> {
     let stands = PlayServer::person_transform(at, 0.0);
     [
-        (CarriedAt::Hand, PrimitiveShape::Cuboid, SATCHEL_M, LEATHER),
-        (CarriedAt::Head, PrimitiveShape::Sphere, HAT_M, HAT),
+        (
+            CarriedAt::Hand,
+            PrimitiveShape::Prop(Prop::Satchel),
+            SATCHEL_M,
+            LEATHER,
+        ),
+        (CarriedAt::Head, PrimitiveShape::Prop(Prop::Cap), HAT_M, HAT),
     ]
     .map(|(at, shape, size, color)| {
         let thing = Appearance::Carried {

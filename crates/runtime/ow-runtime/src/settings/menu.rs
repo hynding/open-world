@@ -22,6 +22,8 @@ enum Page {
     Controls,
     /// What is done for the player.
     Help,
+    /// What a world of the player's own is like.
+    World,
     /// The keys, from a number on.
     Keys(usize),
     /// What the player was told, from a line on, the last first.
@@ -208,7 +210,13 @@ impl Menu {
                     "Challenges".to_owned(),
                     format!("Speed of a world of your own: {}%", settings.pace_percent),
                     "Friends".to_owned(),
+                    "Physics of a world of your own".to_owned(),
                 ],
+            ),
+            Page::World => (
+                "Settings: physics",
+                "Holds in your own world, or one you moderate",
+                settings.world.lines(),
             ),
             Page::Held => (
                 "Settings: gamepad and touch screen",
@@ -509,6 +517,8 @@ impl Menu {
             (Page::Help, 3) => settings.aim_help = !settings.aim_help,
             (Page::Help, 4) => settings.race = settings.race.next(),
             (Page::Help, 6) => settings.pace_percent = after(&PACE_PERCENT, settings.pace_percent),
+            (Page::Help, 8) => self.page = Page::World,
+            (Page::World, number) => settings.world.choose(number),
             (Page::Held, 1) => self.page = Page::Buttons(0),
             (Page::Held, 2) => settings.rumble = !settings.rumble,
             (Page::Held, 3) => {

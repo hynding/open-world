@@ -7,6 +7,7 @@
 use crate::mesh::{BuiltMesh, Site, linear};
 use ow_math::hypot;
 use ow_math::polygon::holds_point;
+use ow_props::Prop;
 
 /// A place in metres east and north of a building's first corner.
 type Plan = (f64, f64);
@@ -28,7 +29,10 @@ struct Piece {
     size_m: (f64, f64),
     /// How far its back is from the inside of the wall, in metres.
     off_wall_m: f64,
+    /// What it is to whoever walks into it.
     parts: &'static [Part],
+    /// How it looks, with its main colour as sRGB.
+    model: (Prop, [u8; 3]),
 }
 
 const fn part(across_m: (f64, f64), out_m: (f64, f64), up_m: (f64, f64), color: [u8; 3]) -> Part {
@@ -150,31 +154,37 @@ const PIECES: [Piece; 6] = [
         size_m: (1.5, 2.0),
         off_wall_m: 0.02,
         parts: &BED,
+        model: (Prop::Bed, BLANKET),
     },
     Piece {
         size_m: (1.6, 0.6),
         off_wall_m: 0.02,
         parts: &WARDROBE,
+        model: (Prop::Wardrobe, WALNUT),
     },
     Piece {
         size_m: (2.4, 0.6),
         off_wall_m: 0.02,
         parts: &KITCHEN,
+        model: (Prop::Kitchen, CUPBOARD),
     },
     Piece {
         size_m: (1.4, 0.8),
         off_wall_m: 1.0,
         parts: &TABLE,
+        model: (Prop::DiningTable, PINE),
     },
     Piece {
         size_m: (1.9, 0.85),
         off_wall_m: 0.05,
         parts: &COUCH,
+        model: (Prop::Couch, SOFA),
     },
     Piece {
         size_m: (1.0, 0.3),
         off_wall_m: 0.02,
         parts: &BOOKCASE,
+        model: (Prop::Bookcase, WALNUT),
     },
 ];
 /// How far from the middle of the door the nearest point of anything is, in
@@ -296,18 +306,35 @@ fn places(
 
 /// Adds the furniture of a room of a home to its building's mesh. The room has these corners, the
 /// place people come in by, and floor that is taken. Its floor is `floor_m` above the building's
-/// base.
+/// base. It is drawn with models for whoever `sees` it, and is boxes to what is stopped by it.
 pub(crate) fn furnish(
     mesh: &mut BuiltMesh,
     site: &Site,
     room: (&[Plan], Plan, &[Standing]),
     story: Story,
     (floor_m, thick_m): (f64, f64),
+    sees: bool,
 ) {
-    for (piece, [back, end, _, front]) in places(room, story, thick_m) {
+    for (piece, [back_at, end, _, front]) in places(room, story, thick_m) {
         let (wide, deep) = piece.size_m;
-        let along = ((end.0 - back.0) / wide, (end.1 - back.1) / wide);
-        let into = ((front.0 - back.0) / deep, (front.1 - back.1) / deep);
+        let along = ((end.0 - back_at.0) / wide, (end.1 - back_at.1) / wide);
+        let into = ((front.0 - back_at.0) / deep, (front.1 - back_at.1) / deep);
+        if sees {
+            let (model, color) = piece.model;
+            // From the middle of its foot to the right of whoever stands before it is the way
+            // along the wall, and the way back is the way to the wall.
+            let place = |[right, up, back]: [f32; 3]| {
+                let across = f64::from(right) + wide * 0.5;
+                let out = deep * 0.5 - f64::from(back);
+                site.world(
+                    back_at.0 + along.0 * across + into.0 * out,
+                    back_at.1 + along.1 * across + into.1 * out,
+                    floor_m + f64::from(up),
+                )
+            };
+            mesh.model(&model.solid(linear(color, 1.0)), &place);
+            continue;
+        }
         for part in piece.parts {
             let color = linear(part.color, 1.0);
             let (low, high) = (floor_m + part.up_m.0, floor_m + part.up_m.1);
@@ -320,8 +347,8 @@ pub(crate) fn furnish(
             let at = |index: usize, up: f64| {
                 let (across, out) = foot[index % foot.len()];
                 site.world(
-                    back.0 + along.0 * across + into.0 * out,
-                    back.1 + along.1 * across + into.1 * out,
+                    back_at.0 + along.0 * across + into.0 * out,
+                    back_at.1 + along.1 * across + into.1 * out,
                     up,
                 )
             };
@@ -361,6 +388,63 @@ mod tests {
                     assert!(from >= 0.0 && from < to && to <= most, "{from} to {to}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_piece_looks_as_large_as_it_is_to_walk_into() {
+        for piece in &PIECES {
+            let size = piece.model.0.size_m();
+            let high_m = piece.parts.iter().map(|part| part.up_m.1);
+            let high_m = high_m.fold(0.0, f64::max);
+            let (wide, deep) = piece.size_m;
+            for (is, says) in [(size.x, wide), (size.y, high_m), (size.z, deep)] {
+                assert!(
+                    (f64::from(is) - says).abs() < 0.1,
+                    "{:?}: {is} for {says}",
+                    piece.model
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_room_is_seen_with_models_and_walked_into_as_boxes() {
+        let site = Site::at(crate::tile::GeoPoint::new(-118.4986, 34.0086), 12.0);
+        let room = [(0.0, 0.0), (12.0, 0.0), (12.0, 9.0), (0.0, 9.0)];
+        let furnished = |sees| {
+            let mut mesh = BuiltMesh::new(&crate::lights::tests::street());
+            let room: (&[Plan], Plan, &[Standing]) = (&room, (4.0, 0.0), &[]);
+            furnish(&mut mesh, &site, room, Story::All, (0.2, 0.12), sees);
+            let (mut low, mut high) = ([f64::MAX; 3], [f64::MIN; 3]);
+            let origin = site.world(0.0, 0.0, 0.0);
+            let ways = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)];
+            for position in &mesh.positions {
+                let at = mesh.center + ow_math::Vec3::from_array(*position).as_dvec3() - origin;
+                for (axis, (east, north, up)) in ways.into_iter().enumerate() {
+                    let along = at.dot(site.world(east, north, up) - origin);
+                    low[axis] = low[axis].min(along);
+                    high[axis] = high[axis].max(along);
+                }
+            }
+            (mesh.triangle_count(), low, high)
+        };
+        let (boxes, seen) = (furnished(false), furnished(true));
+        assert!(
+            boxes.0 < 700 && seen.0 > 5_000,
+            "{} and {}",
+            boxes.0,
+            seen.0
+        );
+        for axis in 0..3 {
+            assert!(
+                (boxes.1[axis] - seen.1[axis]).abs() < 1.0,
+                "{boxes:?} {seen:?}"
+            );
+            assert!(
+                (boxes.2[axis] - seen.2[axis]).abs() < 1.0,
+                "{boxes:?} {seen:?}"
+            );
         }
     }
 

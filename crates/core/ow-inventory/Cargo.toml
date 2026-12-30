@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ow-props.workspace = true
 
 [lints]
 workspace = true

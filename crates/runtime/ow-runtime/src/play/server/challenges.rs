@@ -82,7 +82,7 @@ fn say(peer: PeerId, words: &str, context: &mut ServerContext<'_>) {
 }
 
 /// The number of a player's device, and whether it is a moderator's.
-fn device_of(peer: PeerId, context: &ServerContext<'_>) -> (u64, bool) {
+pub(super) fn device_of(peer: PeerId, context: &ServerContext<'_>) -> (u64, bool) {
     let members = context.world.resource::<Members>();
     let token = members
         .and_then(|members| members.of(peer))
@@ -275,6 +275,7 @@ impl PlayServer {
             return Err("The challenge begins too far from here".to_owned());
         }
         let place = self.free_beside(peer, place, start.heading_deg.to_radians());
+        self.drop_mission(peer, context);
         self.let_go_of(peer, context);
         self.leave_props(peer);
         self.stage.add_props(peer, &scenario.props);
@@ -375,7 +376,7 @@ impl PlayServer {
     }
 
     /// Has a player let go of whatever takes them along: a vehicle, a wave or a canopy.
-    fn let_go_of(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+    pub(super) fn let_go_of(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
         self.leave_court(peer, context);
         self.leave_sport(peer, context);
         let Some(player) = self.players.get_mut(&peer) else {

@@ -2,12 +2,9 @@
 
 use crate::Footing;
 use ow_math::DVec3;
+use ow_nature::NatureRules;
 use ow_rules::rule_struct;
 
-/// The density of air at sea level in kilograms per cubic metre.
-const AIR_DENSITY_KG_M3: f64 = 1.225;
-/// The pull of gravity in metres per second squared.
-const GRAVITY_M_S2: f64 = 9.806_65;
 /// How quickly the bike leans into or out of a turn, per second.
 const LEAN_PER_S: f64 = 4.0;
 /// Below this speed the brakes hold the bike still, in metres per second.
@@ -83,10 +80,11 @@ impl BikeRules {
     }
 
     /// The tightest turn the bike can hold at a speed, as one over its
-    /// radius in metres: the bars limit it when slow, the lean when fast.
-    pub fn tightest_turn_per_m(&self, speed_m_s: f64) -> f64 {
+    /// radius in metres, where gravity pulls at `gravity_m_s2`, in metres per second
+    /// squared: the bars limit it when slow, the lean when fast.
+    pub fn tightest_turn_per_m(&self, speed_m_s: f64, gravity_m_s2: f64) -> f64 {
         let bars = self.max_steer_rad.clamp(0.0, 1.4).tan() / self.wheelbase_m.max(0.1);
-        let lean = GRAVITY_M_S2 * self.max_lean_rad.clamp(0.0, 1.4).tan()
+        let lean = gravity_m_s2 * self.max_lean_rad.clamp(0.0, 1.4).tan()
             / (speed_m_s * speed_m_s).max(1e-6);
         bars.min(lean)
     }
@@ -361,13 +359,15 @@ impl Bike {
     /// the ground, in metres east and south.
     ///
     /// `slope` is how much the ground ahead rises for each metre travelled;
-    /// negative is downhill.
+    /// negative is downhill. In a world of less gravity its tyres are pressed less hard
+    /// against the ground, so they push, brake and turn it less.
     pub fn step(
         &mut self,
         dt_seconds: f64,
         rules: &BikeRules,
         controls: &BikeControls,
         slope: f64,
+        nature: &NatureRules,
     ) -> (f64, f64) {
         if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
             return (0.0, 0.0);
@@ -392,29 +392,31 @@ impl Bike {
             0.0
         };
         let mass = rules.mass_kg.max(1.0);
+        let gravity = nature.gravity_m_s2;
+        let pressed = nature.pull_share().min(1.0);
         let count = (dt_seconds * 120.0).ceil().clamp(1.0, 240.0);
         let dt = dt_seconds / count;
         let (mut east, mut south) = (0.0, 0.0);
         for _ in 0..count as u32 {
             let speed = self.speed_m_s;
-            let drive = rules.drive_at(speed) * throttle;
-            let air = 0.5 * AIR_DENSITY_KG_M3 * rules.drag_area_m2 * speed * speed;
+            let drive = rules.drive_at(speed).min(rules.drive_n * pressed) * throttle;
+            let air = 0.5 * nature.air_density_kg_m3 * rules.drag_area_m2 * speed * speed;
             // Along a slope, gravity pulls back by its sine.
-            let hill = mass * GRAVITY_M_S2 * slope / (1.0 + slope * slope).sqrt();
+            let hill = mass * gravity * slope / (1.0 + slope * slope).sqrt();
             let mut acceleration = (drive - air - hill) / mass;
             if speed > HOLD_SPEED_M_S {
-                acceleration -= rules.rolling_drag * GRAVITY_M_S2 + rules.braking_m_s2 * brake;
-            } else if brake > 0.0 || acceleration.abs() < rules.rolling_drag * GRAVITY_M_S2 {
+                acceleration -= rules.rolling_drag * gravity + rules.braking_m_s2 * pressed * brake;
+            } else if brake > 0.0 || acceleration.abs() < rules.rolling_drag * gravity {
                 // Held by the brakes, or by the tyres on level ground.
                 acceleration = 0.0;
                 self.speed_m_s = 0.0;
             }
             self.speed_m_s = (self.speed_m_s + acceleration * dt).max(0.0);
 
-            let turn = steer * rules.tightest_turn_per_m(self.speed_m_s);
+            let turn = steer * rules.tightest_turn_per_m(self.speed_m_s, gravity);
             self.heading_rad = ow_math::wrap_angle(self.heading_rad + turn * self.speed_m_s * dt);
             // A bike leans until gravity balances the turn.
-            let balanced = (self.speed_m_s * self.speed_m_s * turn / GRAVITY_M_S2).atan();
+            let balanced = (self.speed_m_s * self.speed_m_s * turn / gravity).atan();
             self.lean_rad += (balanced - self.lean_rad) * (LEAN_PER_S * dt).min(1.0);
 
             let velocity = self.velocity();
@@ -428,6 +430,7 @@ impl Bike {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_nature::EARTH_GRAVITY_M_S2;
     use ow_terrain::Ground;
 
     const DT: f64 = 1.0 / 60.0;
@@ -436,7 +439,7 @@ mod tests {
         let rules = BikeRules::realistic();
         let mut moved = (0.0, 0.0);
         for _ in 0..(seconds / DT) as u32 {
-            let (east, south) = bike.step(DT, &rules, &controls, slope);
+            let (east, south) = bike.step(DT, &rules, &controls, slope, &NatureRules::default());
             moved = (moved.0 + east, moved.1 + south);
         }
         moved
@@ -478,7 +481,7 @@ mod tests {
             bike.speed_m_s = 3.0;
             let controls = BikeControls { throttle, ..GO };
             for _ in 0..(180.0 / DT) as u32 {
-                bike.step(DT, &moving, &controls, slope);
+                bike.step(DT, &moving, &controls, slope, &NatureRules::default());
             }
             bike.speed_m_s
         };
@@ -500,7 +503,7 @@ mod tests {
             let mut board = Bike::new(0.0);
             for _ in 0..(seconds / DT) as u32 {
                 let moving = rules.moving(board.speed_m_s);
-                board.step(DT, &moving, &GO, slope);
+                board.step(DT, &moving, &GO, slope, &NatureRules::default());
             }
             board.speed_m_s
         };
@@ -518,7 +521,7 @@ mod tests {
             let mut scooter = Bike::new(0.0);
             for _ in 0..(seconds / DT) as u32 {
                 let moving = rules.moving(scooter.speed_m_s);
-                scooter.step(DT, &moving, &GO, slope);
+                scooter.step(DT, &moving, &GO, slope, &NatureRules::default());
             }
             scooter.speed_m_s
         };
@@ -540,7 +543,7 @@ mod tests {
             let mut bike = Bike::new(0.0);
             let rules = rules.over(ground.footing(on, 0.0, 1.0));
             for _ in 0..(15.0 / DT) as u32 {
-                bike.step(DT, &rules, &GO, 0.0);
+                bike.step(DT, &rules, &GO, 0.0, &NatureRules::default());
             }
             bike.speed_m_s
         };
@@ -557,7 +560,10 @@ mod tests {
         }
         let mud = BikeRules::default().over(ground.footing(Ground::Earth, 1.0, 0.7));
         let road = BikeRules::default();
-        assert!(mud.tightest_turn_per_m(15.0) < road.tightest_turn_per_m(15.0) * 0.5);
+        assert!(
+            mud.tightest_turn_per_m(15.0, EARTH_GRAVITY_M_S2)
+                < road.tightest_turn_per_m(15.0, EARTH_GRAVITY_M_S2) * 0.5
+        );
         assert_eq!(road.over(Footing::default()).drive_n, road.drive_n);
     }
 
@@ -597,11 +603,14 @@ mod tests {
         ride(&mut bike, 2.0, right, 0.0);
         assert!(bike.heading_rad > 0.5, "{}", bike.heading_rad);
         assert!((0.5..=0.8).contains(&bike.lean_rad), "{}", bike.lean_rad);
-        assert!(rules.tightest_turn_per_m(3.0) > rules.tightest_turn_per_m(30.0) * 5.0);
+        assert!(
+            rules.tightest_turn_per_m(3.0, EARTH_GRAVITY_M_S2)
+                > rules.tightest_turn_per_m(30.0, EARTH_GRAVITY_M_S2) * 5.0
+        );
         // Never tighter than the lean allows: sideways pull stays under
         // g times the tangent of the lean.
-        let pull = 30.0 * 30.0 * rules.tightest_turn_per_m(30.0);
-        assert!(pull <= GRAVITY_M_S2 * rules.max_lean_rad.tan() + 1e-9);
+        let pull = 30.0 * 30.0 * rules.tightest_turn_per_m(30.0, EARTH_GRAVITY_M_S2);
+        assert!(pull <= EARTH_GRAVITY_M_S2 * rules.max_lean_rad.tan() + 1e-9);
     }
 
     #[test]
@@ -617,5 +626,33 @@ mod tests {
         let mut still = Bike::new(0.0);
         ride(&mut still, 5.0, BikeControls::default(), 0.0);
         assert_eq!(still.speed_m_s, 0.0);
+    }
+
+    #[test]
+    fn on_the_moon_it_gathers_speed_and_stops_slowly_and_nothing_holds_it_back() {
+        let rules = BikeRules::realistic();
+        let (gravity_m_s2, air_density_kg_m3) = ow_nature::Globe::Moon.pull_and_air();
+        let moon = NatureRules {
+            gravity_m_s2,
+            air_density_kg_m3,
+            ..NatureRules::default()
+        };
+        let after = |nature: &NatureRules, speed_m_s: f64, controls: BikeControls| {
+            let mut bike = Bike::new(0.0);
+            bike.speed_m_s = speed_m_s;
+            bike.step(1.0, &rules, &controls, 0.0, nature);
+            (bike.speed_m_s - speed_m_s).abs()
+        };
+        let earth = NatureRules::default();
+        let stop = BikeControls {
+            throttle: 0.0,
+            brake: 1.0,
+            steer: 0.0,
+        };
+        assert!(after(&moon, 0.0, GO) < after(&earth, 0.0, GO) * 0.25);
+        assert!(after(&moon, 20.0, stop) < after(&earth, 20.0, stop) * 0.2);
+        assert!(after(&moon, 50.0, GO) > after(&earth, 50.0, GO) * 2.0);
+        let tight = |gravity| rules.tightest_turn_per_m(20.0, gravity);
+        assert!(tight(gravity_m_s2) < tight(EARTH_GRAVITY_M_S2) * 0.2);
     }
 }
