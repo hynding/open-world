@@ -404,3 +404,7 @@ core crate, and any exception to the engineering standards.
 | [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |
 | [0720](0720-town-trees-have-a-species-and-seasons.md) | A tree of the town has a species from its tile, and a table says how it looks through the year |
 | [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |
+| [0730](0730-bus-lines.md) | Buses run on lines that the game that uses them names |
+| [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
+| [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
+| [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |

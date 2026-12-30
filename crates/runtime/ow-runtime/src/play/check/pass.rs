@@ -57,9 +57,23 @@ fn traffic(session: &Session) -> TrafficWatch {
 /// Has a player drive slowly along a street on the adapter `physics` and
 /// reports how the traffic passed them, or says what went wrong.
 pub fn check_pass(physics: Box<dyn PhysicsPort>) -> Result<PassReport, String> {
+    // Nobody pulls out from the kerb: one car more on so short a street leaves no gap.
+    let report = drive(physics, 0.0)?;
+    expect(report.passed >= 1, || {
+        format!("nobody passed the player: {report:?}")
+    })?;
+    Ok(report)
+}
+
+/// The drive along the street, where somebody drives off from the kerb about every
+/// `sets_off_every_s` seconds; 0 for nobody. Whether anybody passes is only told.
+fn drive(physics: Box<dyn PhysicsPort>, sets_off_every_s: f64) -> Result<PassReport, String> {
     let mut session = Session::start(physics, Coast::with_town()?, |config| {
         config.set_local_hour(12.0);
         let _ = config.rules.set("traffic.density", 3.0);
+        let _ = config
+            .rules
+            .set("traffic.sets_off_every_s", sets_off_every_s);
         let _ = config.rules.set("conflict.enabled", 0.0);
         let _ = config.rules.set("ecology.plants", 0.0);
     })?;
@@ -100,9 +114,6 @@ pub fn check_pass(physics: Box<dyn PhysicsPort>) -> Result<PassReport, String> {
     expect(arrived, || {
         format!("the player did not get to the end of the street: {watch:?}")
     })?;
-    expect(watch.passed >= 1, || {
-        format!("nobody passed the player; the nearest came to {nearest_m:.1} m: {watch:?}")
-    })?;
     expect(watch.struck == 0 && nearest_m >= NEAREST_ALLOWED_M, || {
         format!("a car came {nearest_m:.2} m from the one it passed: {watch:?}")
     })?;
@@ -128,5 +139,11 @@ mod tests {
     fn drivers_pass_someone_slow_when_nobody_comes() {
         let report = check_pass(Box::new(NullPhysics::new())).unwrap();
         assert!(report.passed >= 1, "{report:?}");
+    }
+
+    #[test]
+    fn a_driver_who_drops_back_behind_someone_slow_does_not_run_into_them() {
+        let report = drive(Box::new(NullPhysics::new()), 45.0).unwrap();
+        assert!(report.dropped_back >= 1, "{report:?}");
     }
 }

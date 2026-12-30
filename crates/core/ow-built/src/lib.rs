@@ -124,7 +124,9 @@ pub use paint::{
     BOARD_M, BOARDED_DECK, PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside, is_street_on_foot,
     laid_over_m, streets_mesh,
 };
-pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
+pub use parking::{
+    PARKED_CAR_M, ParkingPlace, ParkingRoom, parked_out_m, parking_places, parking_places_beside,
+};
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use room::{home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};

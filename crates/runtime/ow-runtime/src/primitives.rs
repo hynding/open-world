@@ -516,7 +516,37 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
         );
     }
     let sign_y = (roof_low + top) * 0.5;
-    part(0.0, sign_y, -l * 0.5, w * 0.6, h * 0.1, 0.06, SIGN);
+    // The sign over the screen, and the smaller one by the front door. One with a number is
+    // dark and has the number lit; one without is lit all over.
+    let number = crate::bus_sign::number_of_bus(color);
+    let board = number.map_or(SIGN, |_| DARK);
+    let side_z = l * (BUS_DOORS.0[0] + 0.09);
+    part(0.0, sign_y, -l * 0.5, w * 0.6, h * 0.1, 0.06, board);
+    part(w * 0.5, sign_y, side_z, 0.06, h * 0.09, 0.62, board);
+    if let Some(number) = number {
+        for ((x, y), (wide, high)) in lit_number(number, h * 0.08) {
+            let front_x = -x;
+            part(
+                front_x,
+                sign_y + y,
+                -l * 0.5 - 0.035,
+                wide,
+                high,
+                0.02,
+                SIGN,
+            );
+            // Read from the right side of the bus, on is to the front.
+            part(
+                w * 0.5 + 0.035,
+                sign_y + y,
+                side_z - x,
+                0.02,
+                high,
+                wide,
+                SIGN,
+            );
+        }
+    }
     for z in BUS_DOORS.0 {
         let door_h = roof_low - foot - 0.1;
         let y = foot + door_h * 0.5;
@@ -554,6 +584,52 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
             );
         }
     }
+}
+
+/// The bars of a number `high_m` metres high as a sign of lamps shows it: the middle of each,
+/// to the right of the middle of the number and up from it as somebody reads it, and how wide
+/// and high it is, in metres.
+fn lit_number(number: u8, high_m: f32) -> Vec<((f32, f32), (f32, f32))> {
+    // Which of the seven bars of each digit are lit: top, both upper sides from the left,
+    // middle, both lower sides, bottom.
+    const LIT: [u8; 10] = [
+        0b111_0111, 0b010_0100, 0b101_1101, 0b110_1101, 0b010_1110, 0b110_1011, 0b111_1011,
+        0b010_0101, 0b111_1111, 0b110_1111,
+    ];
+    let (wide, thick) = (high_m * 0.5, high_m * 0.13);
+    let (up, across) = (high_m * 0.5 - thick * 0.5, wide * 0.5 - thick * 0.5);
+    let bars = [
+        ((0.0, up), true),
+        ((-across, up * 0.5), false),
+        ((across, up * 0.5), false),
+        ((0.0, 0.0), true),
+        ((-across, -up * 0.5), false),
+        ((across, -up * 0.5), false),
+        ((0.0, -up), true),
+    ];
+    let digits: Vec<u8> = if number < 10 {
+        vec![number]
+    } else {
+        vec![number / 10 % 10, number % 10]
+    };
+    let step = wide * 1.35;
+    let first = -step * 0.5 * (digits.len() - 1) as f32;
+    let mut lit = Vec::new();
+    for (place, digit) in digits.iter().enumerate() {
+        let x = first + step * place as f32;
+        let mask = LIT.get(usize::from(*digit)).copied().unwrap_or(0);
+        for (bit, ((bar_x, y), is_level)) in bars.iter().enumerate() {
+            if mask >> bit & 1 == 1 {
+                let size = if *is_level {
+                    (wide, thick)
+                } else {
+                    (thick, up)
+                };
+                lit.push(((x + bar_x, *y), size));
+            }
+        }
+    }
+    lit
 }
 
 /// Where the light bar of an ambulance of a size is, from its origin
