@@ -922,12 +922,7 @@ impl Pose {
     /// The same with an arm held so, the left one (0) or the right one (1).
     pub(super) fn with_arm(mut self, side: usize, arm: Arm) -> Self {
         if let Some(side) = self.sides.get_mut(side) {
-            (
-                side.shoulder_rad,
-                side.out_rad,
-                side.elbow_rad,
-                side.in_rad,
-            ) = arm;
+            (side.shoulder_rad, side.out_rad, side.elbow_rad, side.in_rad) = arm;
         }
         self
     }
@@ -1288,7 +1283,12 @@ impl Frames {
         let arm = |index: usize| {
             let side = &pose.sides[index];
             let out = side_of(index);
-            let from = hips + trunk.rotate(Vec3::new(out * SHOULDER_OUT_M * shoulders, SHOULDERS_UP_M, 0.0));
+            let from = hips
+                + trunk.rotate(Vec3::new(
+                    out * SHOULDER_OUT_M * shoulders,
+                    SHOULDERS_UP_M,
+                    0.0,
+                ));
             let turned = trunk
                 * Quat::from_rotation_z(out * side.out_rad)
                 * Quat::from_rotation_x(side.shoulder_rad);

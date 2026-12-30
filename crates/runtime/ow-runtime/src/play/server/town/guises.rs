@@ -62,7 +62,11 @@ impl Town {
                 continue;
             }
             let guise = guise_of(&person.identity);
-            let guise = if person.runs { guise.for_a_run() } else { guise };
+            let guise = if person.runs {
+                guise.for_a_run()
+            } else {
+                guise
+            };
             // Whoever wears what somebody gave them wears it plain.
             let own = top_of(&guise);
             let is_given = matches!(
@@ -121,6 +125,9 @@ mod tests {
         }
         let low = heights.iter().copied().fold(f32::MAX, f32::min);
         let high = heights.iter().copied().fold(0.0, f32::max);
-        assert!(low > 1.5 && high < 1.95 && high - low > 0.25, "{low} {high}");
+        assert!(
+            low > 1.5 && high < 1.95 && high - low > 0.25,
+            "{low} {high}"
+        );
     }
 }

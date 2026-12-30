@@ -6,8 +6,10 @@
 //! white where the material gives the colour, so that people share them.
 
 use super::coarse::Fineness;
-use super::dress::{Trunk, Worn, hanging, push_bag, push_shoulders, push_skirt, push_top, push_under};
-use super::form::{Own, PLAIN, Place, push_form};
+use super::dress::{
+    Trunk, Worn, hanging, push_bag, push_shoulders, push_skirt, push_top, push_under,
+};
+use super::form::{Own, PLAIN, Place, light_from_ahead, push_form};
 use super::head::{
     Face, HAIR_OUT, SKULL, SKULL_M, push_beard, push_eyes, push_glasses, push_hair, push_hat,
     push_head, push_helmet, push_mouth, push_shut_lids,
@@ -198,7 +200,11 @@ impl Part {
             has(top == Top::Jacket, Self::Under(trunk), Joint::Chest),
             has(has_skirt, Self::Skirt, Joint::Skirt),
             has(hat != Hat::Bare, Self::Hat(hat), Joint::Neck),
-            has(glasses != Glasses::Bare, Self::Glasses(glasses), Joint::Neck),
+            has(
+                glasses != Glasses::Bare,
+                Self::Glasses(glasses),
+                Joint::Neck,
+            ),
             has(beard != Beard::Shaved, Self::Beard(beard), Joint::Neck),
             has(bag != Bag::Bare, Self::Bag(bag), Joint::Chest),
             has(looks.has_guitar(), Self::Guitar, Joint::Chest),
@@ -274,7 +280,12 @@ impl Part {
                 &mut mesh,
                 CLOTH_FINE,
                 &[
-                    (0.1, 0.0, if frame == Frame::Curved { 0.142 } else { 0.15 }, 0.1),
+                    (
+                        0.1,
+                        0.0,
+                        if frame == Frame::Curved { 0.142 } else { 0.15 },
+                        0.1,
+                    ),
                     (0.0, 0.006, 0.168, 0.118),
                     (-0.06, 0.01, 0.158, 0.114),
                     (-0.1, 0.004, 0.09, 0.075),
@@ -466,6 +477,7 @@ impl Part {
                 },
             ),
         }
+        light_from_ahead(&mut mesh);
         mesh
     }
 }
@@ -902,7 +914,11 @@ fn add(mesh: &mut MeshData, part: &MeshData, at: (Vec3, Quat), scale: Vec3, colo
         let here = Vec3::new(position[0], position[1], position[2]).mul_elements(scale);
         let placed = from + turned.rotate(here);
         // A stretched face looks more the way it was not stretched.
-        let own = Vec3::new(normal[0] / scale.x, normal[1] / scale.y, normal[2] / scale.z);
+        let own = Vec3::new(
+            normal[0] / scale.x,
+            normal[1] / scale.y,
+            normal[2] / scale.z,
+        );
         let normal = turned.rotate(own.normalize_or(Vec3::Y));
         mesh.positions.push([placed.x, placed.y, placed.z]);
         mesh.normals.push([normal.x, normal.y, normal.z]);
@@ -1019,7 +1035,7 @@ pub(crate) fn head_mesh(size: Vec3, looks: Looks, shirt: [f32; 4]) -> MeshData {
         Some(Part::Head(Face::of(&guise))),
         Some(Part::Eyes(eyes.map(f32::to_bits))),
         looks.hair().map(Part::Hair),
-        Some(Part::Beard(looks.beard())).filter(|_| looks.beard() != Beard::Shaved),
+        (looks.beard() != Beard::Shaved).then(|| Part::Beard(looks.beard())),
     ];
     for part in parts.into_iter().flatten() {
         let color = looks.color(part.cloth(), shirt);
@@ -1108,6 +1124,13 @@ mod tests {
                 .map(|t| at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0)
                 .sum();
             assert!(volume > 5e-6, "{part:?} encloses {volume}");
+            // None is lit from behind.
+            for t in mesh.indices.as_chunks::<3>().0 {
+                let faces = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0]));
+                let normal = Vec3::from_array(mesh.normals[t[0] as usize]);
+                let along = faces.dot(normal);
+                assert!(along > 0.0, "{part:?} at {:?}: {along:e}", at(t[0]));
+            }
         }
     }
 
@@ -1120,16 +1143,19 @@ mod tests {
         assert!(seen.len() > 30, "{} of 40 differ", seen.len());
         // The police wear one cloth.
         let blue = [0.05, 0.07, 0.15, 1.0];
-        let trousers = Looks::of(3)
-            .dressed_in(blue)
-            .color(Cloth::Trousers, blue);
+        let trousers = Looks::of(3).dressed_in(blue).color(Cloth::Trousers, blue);
         assert!(trousers[2] > trousers[0] && trousers[2] < 0.15);
         let wears = |shirt, part| {
             let who = (0..60).map(|id| Looks::of(id).dressed_in(shirt));
             who.filter(|looks| Part::all(*looks).any(|(worn, _)| worn == part))
                 .count()
         };
-        for part in [Part::ShortLeg, Part::Sleeve, Part::Hat(Hat::Cap), Part::Skirt] {
+        for part in [
+            Part::ShortLeg,
+            Part::Sleeve,
+            Part::Hat(Hat::Cap),
+            Part::Skirt,
+        ] {
             assert!((1..40).contains(&wears([0.7, 0.2, 0.2, 1.0], part)));
             assert_eq!(wears(blue, part), 0, "{part:?} with a uniform");
         }

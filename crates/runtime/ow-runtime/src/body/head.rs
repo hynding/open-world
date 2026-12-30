@@ -250,7 +250,11 @@ fn features(right_m: f32, up_m: f32, own: &Features) -> (f32, f32, f32) {
     let tip_m = 0.194 - 0.054 * long;
     let down = ((0.194 - up_m) / (0.194 - tip_m)).clamp(0.0, 1.0);
     let ends = eased((up_m - tip_m + 0.005) / 0.008) * eased((0.204 - up_m) / 0.012);
-    let bridge = hill((at.0, 0.0), (0.0, 0.0), ((0.0065 + 0.0035 * down) * wide, 1.0));
+    let bridge = hill(
+        (at.0, 0.0),
+        (0.0, 0.0),
+        ((0.0065 + 0.0035 * down) * wide, 1.0),
+    );
     let nose = (0.004 + 0.0155 * down) * bridge * ends * out;
     let wings = 0.007 * hill(at, (0.0105 * wide, tip_m + 0.0045), (0.0055 * wide, 0.006));
     let socket = -0.006 * hill(at, EYES_M, (0.017, 0.011));
@@ -262,7 +266,11 @@ fn features(right_m: f32, up_m: f32, own: &Features) -> (f32, f32, f32) {
     let full = own.lips.sqrt();
     let upper = hill((0.0, mouth_up_m), (0.0, 0.1185), (1.0, 0.0036 * full)) * across;
     let lower = hill((0.0, mouth_up_m), (0.0, 0.1085), (1.0, 0.0042 * full)) * across;
-    let shut = hill((at.0, mouth_up_m), (0.0, 0.1135), (0.021 * own.mouth, 0.0019));
+    let shut = hill(
+        (at.0, mouth_up_m),
+        (0.0, 0.1135),
+        (0.021 * own.mouth, 0.0019),
+    );
     let chin = 0.005 * hill(at, (0.0, 0.082), (0.017, 0.011)) * own.chin;
     let under_lip = -0.0025 * hill(at, (0.0, 0.0985), (0.018, 0.005));
     let mouth = (0.0036 * upper + 0.0044 * lower) * own.lips - 0.0034 * shut;
@@ -299,7 +307,11 @@ fn features(right_m: f32, up_m: f32, own: &Features) -> (f32, f32, f32) {
 /// neck.
 pub(super) fn push_head(mesh: &mut MeshData, face: Face) {
     let own = Features::of(face);
-    let thick = if face.frame == Frame::Curved { 0.86 } else { 1.0 };
+    let thick = if face.frame == Frame::Curved {
+        0.86
+    } else {
+        1.0
+    };
     push_tube(
         mesh,
         &[
@@ -354,9 +366,13 @@ pub(super) fn push_eyes(mesh: &mut MeshData, [red, green, blue]: [f32; 3]) {
         push_blob(mesh, ahead, Vec3::new(0.0052, 0.0052, 0.0012), iris, |_| {
             1.0
         });
-        push_blob(mesh, ahead, Vec3::new(0.0027, 0.0027, 0.0016), PUPIL, |_| {
-            1.0
-        });
+        push_blob(
+            mesh,
+            ahead,
+            Vec3::new(0.0027, 0.0027, 0.0016),
+            PUPIL,
+            |_| 1.0,
+        );
     }
 }
 
@@ -410,7 +426,13 @@ pub(super) fn push_mouth(mesh: &mut MeshData) {
     let lips = Vec3::new(0.0195, 0.0125, 0.006);
     push_blob(mesh, Vec3::ZERO, lips, [0.34, 0.12, 0.1, 1.0], |_| 1.0);
     let within = Vec3::new(0.0, 0.0, -0.0022);
-    push_blob(mesh, within, Vec3::new(0.016, 0.0085, 0.0052), IN_MOUTH, |_| 1.0);
+    push_blob(
+        mesh,
+        within,
+        Vec3::new(0.016, 0.0085, 0.0052),
+        IN_MOUTH,
+        |_| 1.0,
+    );
 }
 
 /// What grows on a face, close round the jaw.
@@ -585,13 +607,7 @@ pub(super) fn push_hair(mesh: &mut MeshData, hair: Hair) {
             },
             0.35,
         ),
-        Hair::Curls => push_shell(
-            mesh,
-            &HAIR_ENDS,
-            |way| 1.14 + curl(way) * 0.028,
-            curl,
-            0.32,
-        ),
+        Hair::Curls => push_shell(mesh, &HAIR_ENDS, |way| 1.14 + curl(way) * 0.028, curl, 0.32),
         Hair::Full => push_shell(
             mesh,
             &HAIR_ENDS,
@@ -718,7 +734,7 @@ pub(super) fn push_hat(mesh: &mut MeshData, hat: Hat) {
                 mesh,
                 (32, 3),
                 &[
-                    (0.318, 0.004, 0.05, 0.062),
+                    (0.319, 0.004, 0.05, 0.062),
                     (0.312, 0.004, 0.08, 0.1),
                     (0.29, 0.004, 0.088, 0.109),
                     (0.236, 0.002, 0.092, 0.114),
@@ -739,7 +755,11 @@ pub(super) fn push_hat(mesh: &mut MeshData, hat: Hat) {
         Hat::Knitted => {
             let first_vertex = mesh.positions.len();
             push_blob_of(mesh, (44, 24), (SKULL, SKULL_M), WHITE, |way| {
-                let ends = if way.z > 0.0 { -0.15 } else { 0.4 - 0.55 * (1.0 + way.z).min(1.0) };
+                let ends = if way.z > 0.0 {
+                    -0.15
+                } else {
+                    0.4 - 0.55 * (1.0 + way.z).min(1.0)
+                };
                 let fold = eased((way.y - ends) / 0.08) * eased((ends + 0.42 - way.y) / 0.08);
                 let grows = eased((way.y - ends) / 0.08);
                 let rib = 0.012 * (way.x.atan2(way.z) * 26.0).sin();
@@ -830,9 +850,10 @@ mod tests {
             let mut mesh = MeshData::default();
             push_hair(&mut mesh, *hair);
             // Nothing before the eyes, the nose and the mouth.
-            let over = mesh.positions.iter().filter(|at| {
-                at[0].abs() < 0.045 && (0.08..0.2).contains(&at[1]) && at[2] < -0.1
-            });
+            let over = mesh
+                .positions
+                .iter()
+                .filter(|at| at[0].abs() < 0.045 && (0.08..0.2).contains(&at[1]) && at[2] < -0.1);
             assert_eq!(over.count(), 0, "{hair:?}");
         }
     }

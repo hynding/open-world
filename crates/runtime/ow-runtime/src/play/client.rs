@@ -6,7 +6,7 @@ use crate::{Spelling, Steering};
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, Vec3};
-use ow_port_platform::{InputEvent, Key};
+use ow_port_platform::{InputEvent, Key, PointerButton};
 use ow_session::{PlayerActivity, PlayerInput};
 
 /// How far the camera turns for one logical pixel of pointer movement, in radians.
@@ -41,7 +41,9 @@ const AIRBORNE_DISTANCE: f64 = 1.8;
 /// radians, and from how far, in metres.
 const SELF_FROM_RAD: f64 = std::f64::consts::PI - 0.35;
 const SELF_PITCH_RAD: f64 = -0.04;
-const SELF_M: f64 = 3.1;
+const SELF_M: f64 = 3.4;
+/// How much lower than past them the camera is then, in metres.
+const SELF_LOWER_M: f64 = 0.62;
 /// How far behind a person under a parachute the camera sits compared
 /// with one on the ground, so the canopy overhead is in the picture.
 const PARACHUTE_DISTANCE: f64 = 3.5;
@@ -148,6 +150,8 @@ struct Held {
     look_down: bool,
     talk: bool,
     pointer: bool,
+    /// A button of a mouse that looks around by itself guards.
+    pointer_guard: bool,
 }
 
 /// Turns keys and pointer movement into what the player asks of their
@@ -168,7 +172,9 @@ struct Held {
 /// it down, while W and S open and close the throttle; in a helicopter they
 /// climb and descend, while W and S lean it and A and D turn it. Holding a pointer
 /// button and moving it looks around, as do the arrow keys; the wheel
-/// moves the camera nearer or farther.
+/// moves the camera nearer or farther. Where the mouse is to look around by
+/// itself ([`PlayControls::free_pointer`]) it does from a click on, and then
+/// the first button strikes and the second guards.
 ///
 /// I opens and closes the list of what is carried. The digits choose a
 /// line from whatever list is open, a shop's shelves included, and 0 or
@@ -195,6 +201,10 @@ pub struct PlayControls {
     /// The heading of what carried the player when last told, in radians.
     carried_rad: Option<f64>,
     held: Held,
+    /// Whether the mouse may look around with no button held, in this frame.
+    pointer_free: bool,
+    /// Whether it does, wherever it may.
+    pointer_looks: bool,
     use_presses: u32,
     gear_presses: u32,
     grapple_presses: u32,
@@ -254,6 +264,8 @@ impl PlayControls {
             turns: 1.0,
             carried_rad: None,
             held: Held::default(),
+            pointer_free: false,
+            pointer_looks: false,
             use_presses: 0,
             gear_presses: 0,
             grapple_presses: 0,
@@ -442,9 +454,23 @@ impl PlayControls {
         &self.rig
     }
 
-    /// True while a pointer button is held to look around.
+    /// True while the pointer looks around: a button of it is held, or it needs none.
     pub fn is_looking(&self) -> bool {
-        self.held.pointer
+        self.held.pointer || self.looks_freely()
+    }
+
+    /// Says whether the mouse may look around with no button held, from a click on. While
+    /// there is something to point at it may not, and afterwards it goes on as before.
+    pub fn free_pointer(&mut self, free: bool) {
+        self.pointer_free = free;
+        if !free {
+            self.held.pointer_guard = false;
+        }
+    }
+
+    /// Whether the mouse looks around with no button held.
+    pub fn looks_freely(&self) -> bool {
+        self.pointer_free && self.pointer_looks
     }
 
     /// Tells the controls what sticks and drags ask for in the frame that
@@ -510,8 +536,26 @@ impl PlayControls {
                         _ => {}
                     };
                 }
+                InputEvent::PointerButton { button, pressed } if self.looks_freely() => {
+                    match button {
+                        PointerButton::Primary if pressed => {
+                            self.strike_presses = self.strike_presses.wrapping_add(1);
+                        }
+                        PointerButton::Secondary => self.held.pointer_guard = pressed,
+                        PointerButton::Primary | PointerButton::Middle => {}
+                    }
+                }
+                // The click that takes the mouse up does no more than that.
+                InputEvent::PointerButton { pressed, .. } if self.pointer_free => {
+                    self.pointer_looks |= pressed;
+                }
                 InputEvent::PointerButton { pressed, .. } => self.held.pointer = pressed,
-                InputEvent::PointerMoved { dx, dy } if self.held.pointer => {
+                InputEvent::PointerFreed { .. } | InputEvent::Focus { focused: false } => {
+                    self.pointer_looks = false;
+                    self.held.pointer = false;
+                    self.held.pointer_guard = false;
+                }
+                InputEvent::PointerMoved { dx, dy } if self.is_looking() => {
                     self.rig.look(
                         f64::from(dx) * LOOK_RAD_PER_PX * self.turns,
                         -f64::from(dy) * LOOK_RAD_PER_PX * self.turns,
@@ -561,7 +605,7 @@ impl PlayControls {
             push_presses: self.push_presses,
             phone_presses: self.phone_presses,
             strike_presses: self.strike_presses,
-            guard: self.held.guard,
+            guard: self.held.guard || self.held.pointer_guard,
             // Filled in as it is sent, by what knows it.
             seen_tick: 0,
         }
@@ -640,6 +684,8 @@ impl PlayControls {
             rig.heading_rad = ahead.x.atan2(-ahead.z) + SELF_FROM_RAD;
             rig.pitch_rad = SELF_PITCH_RAD;
             rig.distance_m = SELF_M;
+            // The whole of them is to be seen, not their head in the middle.
+            at.height_m -= SELF_LOWER_M;
         }
         let feet = DVec3::new(0.0, at.height_m, 0.0);
         let place = |local: DVec3| {
@@ -988,5 +1034,32 @@ mod tests {
         };
         let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &open(&hill));
         assert!(eye.height_m >= 40.3);
+    }
+
+    #[test]
+    fn a_mouse_looks_around_from_a_click_on_until_it_is_freed() {
+        let mut controls = PlayControls::new(0.0);
+        let button = |button, pressed| InputEvent::PointerButton { button, pressed };
+        let moved = InputEvent::PointerMoved { dx: 40.0, dy: 0.0 };
+        controls.free_pointer(true);
+        controls.handle(&[moved], 0.016);
+        assert_eq!(controls.rig().heading_rad, 0.0, "it was not taken up yet");
+        let (first, second) = (PointerButton::Primary, PointerButton::Secondary);
+        let asked = controls.handle(&[button(first, true), button(first, false), moved], 0.016);
+        assert!(controls.is_looking() && controls.rig().heading_rad > 0.1);
+        assert_eq!(
+            asked.strike_presses, 0,
+            "the click that takes it up is no blow"
+        );
+        let asked = controls.handle(&[button(first, true), button(second, true)], 0.016);
+        assert_eq!((asked.strike_presses, asked.guard), (1, true));
+        // Over a list it points, and afterwards it goes on.
+        controls.free_pointer(false);
+        assert!(!controls.is_looking());
+        controls.free_pointer(true);
+        assert!(controls.is_looking());
+        assert!(!controls.handle(&[], 0.016).guard, "nothing stays held");
+        controls.handle(&[InputEvent::PointerFreed { by_player: true }], 0.016);
+        assert!(!controls.is_looking());
     }
 }

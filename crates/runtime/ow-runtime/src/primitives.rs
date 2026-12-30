@@ -1786,7 +1786,7 @@ mod figure_tests {
                 let normal = Vec3::from_array(mesh.normals[triangle[0] as usize]);
                 assert!(
                     face.dot(normal) > 0.0,
-                    "{kind:?} has a triangle wound backwards"
+                    "{kind:?} has a triangle wound backwards at {a:?}: {face:?} for {normal:?}"
                 );
             }
         }

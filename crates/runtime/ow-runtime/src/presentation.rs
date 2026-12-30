@@ -956,9 +956,7 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
     let looks = Looks::with_guise(of.id.0, of.guise);
     // A grown person's looks do not go with somebody small. A limb does not say.
     Some(match &entity.appearance {
-        Appearance::Figure { size, .. } if kind.is_person() => {
-            looks.as_tall_as(size.y.max(size.z))
-        }
+        Appearance::Figure { size, .. } if kind.is_person() => looks.as_tall_as(size.y.max(size.z)),
         _ => looks,
     })
 }
@@ -1237,7 +1235,7 @@ mod tests {
                 .people
                 .ids()
                 .iter()
-                .map(|id| Part::all(Looks::of(id.0)).count())
+                .map(|id| Part::all(Looks::of(id.0).seen_close(eye.is_some())).count())
                 .sum();
             let instances = render.stats().instances;
             let far = presenter

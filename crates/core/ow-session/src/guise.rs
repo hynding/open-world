@@ -734,7 +734,11 @@ impl Guise {
     /// The same person dressed for a run.
     pub fn for_a_run(self) -> Self {
         let cools = self.kind(Feature::Shoes).is_multiple_of(2);
-        let hat = if self.hat() == Hat::Cap { Hat::Cap } else { Hat::Bare };
+        let hat = if self.hat() == Hat::Cap {
+            Hat::Cap
+        } else {
+            Hat::Bare
+        };
         self.with(Feature::Top, if cools { Top::Vest } else { Top::Tee } as u8)
             .with(Feature::Bottom, Bottom::Shorts as u8)
             .with(Feature::Print, Print::Plain as u8)
@@ -749,7 +753,11 @@ impl Guise {
             Top::Vest => Top::Vest,
             _ => Top::Tee,
         };
-        let hat = if self.hat() == Hat::Knitted { Hat::Bare } else { self.hat() };
+        let hat = if self.hat() == Hat::Knitted {
+            Hat::Bare
+        } else {
+            self.hat()
+        };
         self.with(Feature::Top, top as u8)
             .with(Feature::Bottom, Bottom::Shorts as u8)
             .with(Feature::Bag, Bag::Bare as u8)

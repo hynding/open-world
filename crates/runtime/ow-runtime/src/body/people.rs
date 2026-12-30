@@ -231,8 +231,7 @@ impl People {
                 continue;
             }
             // From eye to eye.
-            let up_m = to.dot(own_up)
-                + f64::from((other.body.height_m - body.height_m) * EYES_UP)
+            let up_m = to.dot(own_up) + f64::from((other.body.height_m - body.height_m) * EYES_UP)
                 - f64::from(other.body.drop_m - body.drop_m);
             let (on_m, right_m) = (to.dot(own_ahead), to.dot(own_right));
             let turned = (-right_m).atan2(on_m) as f32;
@@ -558,7 +557,11 @@ impl Drawn {
     /// seconds.
     fn lives(&mut self, body: &Body, (dt, seconds): (f32, f64), company: &Company) {
         let runs = self.speed_m_s > PUFFS_FROM_M_S;
-        let puffs = if runs { 1.0 / PUFFED_AFTER_S } else { -1.0 / RESTED_AFTER_S };
+        let puffs = if runs {
+            1.0 / PUFFED_AFTER_S
+        } else {
+            -1.0 / RESTED_AFTER_S
+        };
         self.puffed = (self.puffed + puffs * dt).clamp(0.0, 1.0);
         if self.fineness != Fineness::Whole {
             // From farther off nobody sees it.
@@ -608,9 +611,9 @@ impl Drawn {
 
         // Whoever comes upon somebody may greet them, once.
         let has_time = is_up && !company.talks && !reads && !body.is_own;
-        let met = company.sees.filter(|(_, _, away_m)| {
-            has_time && (GREETS_M.0..GREETS_M.1).contains(away_m)
-        });
+        let met = company
+            .sees
+            .filter(|(_, _, away_m)| has_time && (GREETS_M.0..GREETS_M.1).contains(away_m));
         let greets = met.and_then(|(other, _, _)| self.manner.greets(other));
         if greets.is_some() {
             self.greeted_s += dt;
@@ -619,8 +622,8 @@ impl Drawn {
         }
         let is_at_it = greets.is_some() && self.greeted_s < GREETS_FOR_S;
         if is_at_it {
-            let is_free = body.kind == StandIn::Person
-                && !(body.carries || body.raises || body.umbrella);
+            let is_free =
+                body.kind == StandIn::Person && !(body.carries || body.raises || body.umbrella);
             self.waves = greets == Some(true) && is_free;
         }
         let share = (GREETS_PER_S * dt).min(1.0);
@@ -652,7 +655,11 @@ impl Drawn {
         let full = 0.5 - 0.5 * self.breath_rad.cos();
         pose.breath = full * (0.6 + 1.4 * self.puffed);
         pose.leans_rad += 0.03 * self.puffed * full;
-        pose.lids = if self.manner.blinks(seconds) { 1.0 } else { 0.0 };
+        pose.lids = if self.manner.blinks(seconds) {
+            1.0
+        } else {
+            0.0
+        };
         if self.tells {
             // Two beats that do not go together, as words do not.
             let says = seconds * SAYS_PER_S * f64::from(TAU);
@@ -752,7 +759,11 @@ impl Drawn {
         }
         if changes || shifts || tells != self.tells {
             let is_quick = changes || !shifts;
-            self.settles_per_s = if is_quick { SETTLES_PER_S } else { SHIFTS_PER_S };
+            self.settles_per_s = if is_quick {
+                SETTLES_PER_S
+            } else {
+                SHIFTS_PER_S
+            };
             self.tells = tells;
             self.told_rad = 0.0;
             self.left = self.held;
@@ -769,7 +780,7 @@ impl Drawn {
             &self.manner,
             self.stance,
         )
-            .swayed(self.sways_rad.0, self.sways_rad.1);
+        .swayed(self.sways_rad.0, self.sways_rad.1);
         if tells {
             wanted = wanted.telling(self.told_rad);
         }

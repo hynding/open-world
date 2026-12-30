@@ -369,6 +369,10 @@ core crate, and any exception to the engineering standards.
 | [0621](0621-broken-pieces-look-broken.md) | A broken piece looks like the material it is of, and what is knocked off whole keeps its shape |
 | [0622](0622-street-furniture-from-near-by.md) | Street furniture is drawn with all there is to it within 55 m |
 | [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |
+| [0640](0640-a-menu-that-leads-to-everything.md) | Escape, Start and a Menu button open a menu that leads to everything, by pressing the keys for it |
+| [0641](0641-lists-are-pointed-at.md) | Lists are chosen from with a mouse, or with the arrows and Enter |
+| [0642](0642-hints-and-what-can-be-done.md) | One table says what can be done at each activity, for a list and for first-time hints |
+| [0643](0643-the-mouse-looks-around-by-itself.md) | The mouse looks around from a click on, and a device says when it lets go of the pointer |
 | [0690](0690-how-a-person-looks-is-one-number.md) | How a person looks is one number that follows from who they are |
 | [0691](0691-bodies-faces-and-clothes-of-parts.md) | Bodies, faces, hair and clothes are put together from parts |
 | [0692](0692-people-stand-look-and-walk-in-their-own-way.md) | People stand, look about, greet and walk in their own way |

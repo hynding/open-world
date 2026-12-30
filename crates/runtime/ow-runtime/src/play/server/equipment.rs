@@ -383,7 +383,10 @@ impl PlayServer {
             .inventory
             .worn_at(WornAt::Body, &self.town.catalogue)
             .and_then(|item| item.look.as_ref())
-            .map_or_else(|| super::looks::own_color(player.guise.as_ref()), color_of_look)
+            .map_or_else(
+                || super::looks::own_color(player.guise.as_ref()),
+                color_of_look,
+            )
     }
 
     /// What the strike control would throw or fire for a player now, if anything.

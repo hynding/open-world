@@ -40,7 +40,7 @@ pub(super) fn lines(page: usize, look: &Guise) -> Vec<String> {
             let kind = look.kind(*feature);
             match feature.word(kind) {
                 Some(word) => format!("{words}: {word}"),
-                None => format!("{words}: {} of {}", kind + 1, feature.kinds()),
+                None => format!("{words}: {}/{}", kind + 1, feature.kinds()),
             }
         })
         .collect();
@@ -123,6 +123,9 @@ mod tests {
         let Chosen::Look(other) = choose(2, 4, &look) else {
             panic!("nobody else");
         };
-        assert_ne!(other.with(Feature::Height, 0), look.with(Feature::Height, 0));
+        assert_ne!(
+            other.with(Feature::Height, 0),
+            look.with(Feature::Height, 0)
+        );
     }
 }

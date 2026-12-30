@@ -49,7 +49,6 @@ impl PlayServer {
             }
         }
     }
-
 }
 
 /// The colour of what a player who looks so wears of their own.

@@ -102,6 +102,8 @@ mod landmark;
 mod laps;
 mod law;
 mod lift;
+#[cfg(test)]
+mod looks;
 mod low;
 mod mail;
 mod market;

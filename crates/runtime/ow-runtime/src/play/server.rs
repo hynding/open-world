@@ -58,8 +58,8 @@ mod kerb;
 mod ladders;
 mod landmarks;
 pub(crate) mod laws;
-mod looks;
 mod lifts;
+mod looks;
 mod medics;
 mod mods;
 mod noise;
@@ -144,6 +144,7 @@ pub use kerb::KerbWatch;
 pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lifts::LiftWatch;
+pub(crate) use looks::{is_own_color, own_color};
 pub use medics::{MedicsWatch, TakeIll};
 pub use mods::{
     CALLED as MOD_CALLED, MOD_FUNCTIONS, ModLookedOver, ModWatch, look_over as look_over_mod,
@@ -173,7 +174,6 @@ pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
-pub(crate) use looks::{is_own_color, own_color};
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HouseWatch, LawWatch,

@@ -194,6 +194,41 @@ pub(super) fn smooth(mesh: &mut MeshData, first_vertex: usize, first_index: usiz
     }
 }
 
+/// How much a normal looks the way each face at it does, at least: the cosine of the angle
+/// between them.
+const LEAST_ALONG: f32 = 0.05;
+/// How many times all faces are gone through to have it so.
+const ROUNDS: usize = 4;
+
+/// Has every normal look out of the faces at it. Where a small face stands against large ones,
+/// as at the rim of a collar, what they look like together may be the back of the small one,
+/// which would be lit from behind.
+pub(super) fn light_from_ahead(mesh: &mut MeshData) {
+    for _ in 0..ROUNDS {
+        for corners in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = corners.map(|index| {
+                let own = mesh.positions.get(index as usize).copied();
+                Vec3::from_array(own.unwrap_or_default())
+            });
+            let Some(faces) = (b - a).cross(c - a).try_normalize() else {
+                continue;
+            };
+            for corner in corners {
+                let own = usize::try_from(*corner).unwrap_or(usize::MAX);
+                let Some(normal) = mesh.normals.get_mut(own) else {
+                    continue;
+                };
+                let way = Vec3::from_array(*normal);
+                let along = way.dot(faces);
+                if along < LEAST_ALONG {
+                    let turned = way + faces * (LEAST_ALONG * 1.5 - along);
+                    *normal = turned.normalize_or(faces).to_array();
+                }
+            }
+        }
+    }
+}
+
 /// Makes the vertices from one on brighter or darker, each by the share `bright` gives for its
 /// place in metres.
 pub(super) fn shade(mesh: &mut MeshData, first_vertex: usize, bright: impl Fn(Vec3) -> f32) {

@@ -117,7 +117,11 @@ impl Manner {
         let is_old = guise.age() == Age::Old;
         let girth = f32::from(guise.kind(Feature::Girth));
         let is_curved = guise.frame() == Frame::Curved;
-        let stoops = if is_old { 0.05 + 0.1 * share_of(number, 3) } else { 0.0 };
+        let stoops = if is_old {
+            0.05 + 0.1 * share_of(number, 3)
+        } else {
+            0.0
+        };
         Self {
             number,
             long: mix(0.92, 1.08, share_of(number, 1)) * if is_old { 0.82 } else { 1.0 },
@@ -154,7 +158,11 @@ impl Manner {
     /// How they stand at a time in seconds, with this for their hands to do.
     pub(super) fn stance(&self, seconds: f64, hands: Hands) -> Stance {
         use Arms as A;
-        let long_s = mix(STANCE_S.0 as f32, STANCE_S.1 as f32, share_of(self.number, 7));
+        let long_s = mix(
+            STANCE_S.0 as f32,
+            STANCE_S.1 as f32,
+            share_of(self.number, 7),
+        );
         let begins_s = f64::from(share_of(self.number, 8)) * STANCE_S.1;
         let slot = ((seconds + begins_s) / f64::from(long_s)) as u64;
         let pick = stirred(self.number ^ 0x51ed_270b, slot);
@@ -175,7 +183,14 @@ impl Manner {
         } else if hands.is_own {
             &[A::Hanging, A::Hanging, A::InPockets, A::OnHip, A::Crossed]
         } else if self.is_old {
-            &[A::Hanging, A::Behind, A::Behind, A::InPockets, A::Crossed, A::AtChin]
+            &[
+                A::Hanging,
+                A::Behind,
+                A::Behind,
+                A::InPockets,
+                A::Crossed,
+                A::AtChin,
+            ]
         } else if self.is_young {
             &[
                 A::Hanging,
@@ -198,7 +213,7 @@ impl Manner {
             ]
         };
         let arms = kinds.get((pick % kinds.len() as u64) as usize).copied();
-        let arms = if self.has_bag && !hands.carries && (pick >> 32) % 3 == 0 {
+        let arms = if self.has_bag && !hands.carries && (pick >> 32).is_multiple_of(3) {
             A::AtStrap
         } else {
             arms.unwrap_or(A::Hanging)

@@ -153,7 +153,7 @@ const KEYS: [&str; 14] = [
     "Square brackets: a month earlier or later",
     "C: another weather    Slash: the first moment and weather again",
     "L: names and borders    K: put a pin in",
-    "O: settings    H: this list    Escape: leave",
+    "O: settings    H: this list    Escape: menu",
 ];
 
 /// The parts of the viewer that looking round moves.

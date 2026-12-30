@@ -84,8 +84,12 @@ impl Trunk {
             0.0
         };
         let chest = match self.frame {
-            Frame::Curved => 0.026 * place.between(0.5, 0.4) * place.between(0.27, 0.385) * across(0.72),
-            Frame::Broad => 0.004 * place.between(0.5, 0.42) * place.between(0.3, 0.4) * across(0.8),
+            Frame::Curved => {
+                0.026 * place.between(0.5, 0.4) * place.between(0.27, 0.385) * across(0.72)
+            }
+            Frame::Broad => {
+                0.004 * place.between(0.5, 0.42) * place.between(0.3, 0.4) * across(0.8)
+            }
         };
         (belly + chest) * ahead
     }
@@ -146,7 +150,11 @@ fn cut(worn: Worn, place: Place, right_m: f32) -> (f32, [f32; 3]) {
             let neck_wide_m = 0.074;
             let under_neck_m = place.up_m
                 - neck_m
-                - 0.1 * (1.0 - (1.0 - (aside / neck_wide_m).min(1.0).powi(2)).max(0.0).sqrt());
+                - 0.1
+                    * (1.0
+                        - (1.0 - (aside / neck_wide_m).min(1.0).powi(2))
+                            .max(0.0)
+                            .sqrt());
             let neck = under_neck_m.min(neck_wide_m - aside);
             let arms = (place.up_m - 0.395).min(aside - 0.098 - 0.9 * (0.47 - place.up_m).max(0.0));
             let over = place.up_m - 0.566;
@@ -160,14 +168,16 @@ fn cut(worn: Worn, place: Place, right_m: f32) -> (f32, [f32; 3]) {
             let is_pocket = is_before
                 && (0.045..0.19).contains(&place.up_m)
                 && aside < 0.115 - 0.25 * (place.up_m - 0.1).max(0.0);
-            let edge = is_pocket && (place.up_m > 0.182 || aside > 0.098 - 0.25 * (place.up_m - 0.1).max(0.0));
+            let edge = is_pocket
+                && (place.up_m > 0.182 || aside > 0.098 - 0.25 * (place.up_m - 0.1).max(0.0));
             let hem = place.up_m < 0.022;
             let color = if edge || hem { [0.8; 3] } else { [1.0; 3] };
             (if is_pocket { 0.013 } else { 0.006 }, color)
         }
         Top::Jacket => {
             // Open down the front, wider at the top and at the hem.
-            let open = 0.03 + 0.1 * (place.up_m - 0.33).max(0.0) + 0.09 * (0.2 - place.up_m).max(0.0);
+            let open =
+                0.03 + 0.1 * (place.up_m - 0.33).max(0.0) + 0.09 * (0.2 - place.up_m).max(0.0);
             let aside = right_m.abs();
             let past_m = open - aside;
             if is_before && past_m > 0.0 {
@@ -283,7 +293,12 @@ pub(super) fn push_top(mesh: &mut MeshData, worn: Worn) {
                 for piece in 0..4_u8 {
                     let up_m = 0.53 - f32::from(piece) * 0.028;
                     let at = Vec3::new(side, up_m, ahead_m(up_m) - 0.011);
-                    push_box(mesh, at, Vec3::new(0.005, 0.03, 0.005), [1.9, 1.9, 1.9, 1.0]);
+                    push_box(
+                        mesh,
+                        at,
+                        Vec3::new(0.005, 0.03, 0.005),
+                        [1.9, 1.9, 1.9, 1.0],
+                    );
                 }
             }
             mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
@@ -311,11 +326,15 @@ fn ahead_m(trunk: Trunk, up_m: f32) -> f32 {
 
 /// A collar turned down round the neck, open before the throat.
 fn push_collar(mesh: &mut MeshData, trunk: Trunk) {
-    let narrow = if trunk.frame == Frame::Curved { 0.88 } else { 1.0 };
+    let narrow = if trunk.frame == Frame::Curved {
+        0.88
+    } else {
+        1.0
+    };
     let ring = |up_m: f32, back_m: f32, wide_m: f32| {
         (up_m, back_m, wide_m * narrow, wide_m * narrow * 0.98)
     };
-    push_form(
+    push_form_of(
         mesh,
         (32, 2),
         &[
@@ -326,12 +345,16 @@ fn push_collar(mesh: &mut MeshData, trunk: Trunk) {
             ring(0.585, 0.011, 0.103),
             ring(0.582, 0.011, 0.095),
         ],
-        WHITE,
-        |place| {
-            // It goes down into the shirt where it is open.
+        |corner| corner as f32 / 32.0 * std::f32::consts::TAU,
+        |at, place| {
+            // It goes down into the shirt where it is open, as far as there is room before the
+            // middle.
             let open = eased((-place.behind - 0.86) / 0.1);
+            let wide_m = at.x.hypot(at.z - 0.016);
+            let way = Vec3::new(place.right, 0.0, place.behind);
             let edge = if place.up_m < 0.59 { 0.86 } else { 1.0 };
-            (-0.045 * open, edge)
+            let at = at - way * (0.045_f32.min(wide_m * 0.5) * open);
+            (at, [edge, edge, edge, 1.0])
         },
     );
 }
@@ -342,7 +365,9 @@ pub(super) fn push_shoulders(mesh: &mut MeshData, trunk: Trunk) {
         .rings()
         .iter()
         .take(7)
-        .map(|(up_m, back_m, wide_m, deep_m)| (up_m - 0.004, *back_m, wide_m - 0.007, deep_m - 0.007))
+        .map(|(up_m, back_m, wide_m, deep_m)| {
+            (up_m - 0.004, *back_m, wide_m - 0.007, deep_m - 0.007)
+        })
         .collect();
     push_form_of(
         mesh,
@@ -386,9 +411,11 @@ pub(super) fn push_skirt(mesh: &mut MeshData) {
         mesh,
         (40, 3),
         &[
-            (0.1, 0.004, 0.148, 0.104),
-            (0.09, 0.004, 0.156, 0.112),
-            (0.0, 0.006, 0.18, 0.135),
+            // Well within the hem of the top: it gets deeper with every stride.
+            (0.1, 0.004, 0.13, 0.08),
+            (0.09, 0.004, 0.138, 0.086),
+            (0.0, 0.006, 0.162, 0.106),
+            (-0.045, 0.006, 0.18, 0.134),
             (-0.14, 0.004, 0.192, 0.15),
             (-0.32, 0.0, 0.212, 0.172),
             (-0.5, 0.0, 0.232, 0.194),
@@ -444,7 +471,10 @@ pub(super) fn push_bag(mesh: &mut MeshData, bag: Bag) {
         Bag::Satchel => {
             let sack = (Vec3::new(-0.225, 0.0, 0.03), Vec3::new(0.048, 0.115, 0.145));
             push_blob_of(mesh, (24, 14), sack, WHITE, squared);
-            let flap = (Vec3::new(-0.268, 0.045, 0.03), Vec3::new(0.012, 0.068, 0.14));
+            let flap = (
+                Vec3::new(-0.268, 0.045, 0.03),
+                Vec3::new(0.012, 0.068, 0.14),
+            );
             push_blob_of(mesh, (18, 10), flap, [0.85, 0.85, 0.85, 1.0], squared);
             // One strap from the bag up over the other shoulder and down behind.
             let strap = [
@@ -486,7 +516,11 @@ fn push_strap(
         let out = *at - middle;
         let across = along.cross(out).normalize_or(aside);
         let out = across.cross(along).normalize_or(Vec3::Z);
-        let out = if out.dot(*at - middle) < 0.0 { -out } else { out };
+        let out = if out.dot(*at - middle) < 0.0 {
+            -out
+        } else {
+            out
+        };
         for (way, over) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let corner = *at + across * (way * wide_m * 0.5) + out * (over * thick_m * 0.5);
             mesh.positions.push(corner.to_array());

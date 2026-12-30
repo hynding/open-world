@@ -338,12 +338,13 @@ impl Looks {
     }
 
     pub(super) fn bag(&self) -> Bag {
-        let has_none = self.suit
-            || self.uniform
-            || self.guitar
-            || self.paddle
-            || self.costume.is_some();
-        if has_none { Bag::Bare } else { self.guise.bag() }
+        let has_none =
+            self.suit || self.uniform || self.guitar || self.paddle || self.costume.is_some();
+        if has_none {
+            Bag::Bare
+        } else {
+            self.guise.bag()
+        }
     }
 
     /// The colour of a kind of cloth, or of what is not covered by any, for
