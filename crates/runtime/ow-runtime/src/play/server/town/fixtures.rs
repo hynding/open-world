@@ -5,8 +5,8 @@
 //! own that moves, for the walls of a house are remade only when its record changes. The door of
 //! a garage opens by itself for a car of whoever owns the house, and shuts behind them.
 
-use super::apart;
 use super::property::door_of_home;
+use super::{REACH_HEIGHT_M, apart};
 use crate::dates::clock_text;
 use crate::play::server::{CAR_REACH_M, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
@@ -379,6 +379,17 @@ fn hang(part: DoorPart, swing: Swing, context: &mut ServerContext<'_>) -> Leaf {
     leaf
 }
 
+/// How far the front door is from somebody, in metres, for whether they mean it rather than
+/// what else is near: never, from the floor above it.
+fn front_door_m(place: Geodetic, door: Geodetic) -> f64 {
+    let (flat_m, up_m) = apart(place, door);
+    if up_m.abs() <= REACH_HEIGHT_M {
+        flat_m
+    } else {
+        f64::INFINITY
+    }
+}
+
 impl PlayServer {
     /// Hangs the doors of the houses that have come to stand open and takes down those of the
     /// others, moves the doors, and shuts taps that have run long enough.
@@ -652,7 +663,7 @@ impl PlayServer {
             .fold(f64::INFINITY, f64::min);
         let craft_m = self.craft_in_reach(player).map_or(f64::INFINITY, |it| it.1);
         let house = self.fixtures.houses.get(&key)?;
-        let door_m = apart(player.place, house.door).0;
+        let door_m = front_door_m(player.place, house.door);
         if away_m > car_m || away_m > craft_m || away_m > door_m {
             return None;
         }
@@ -775,5 +786,18 @@ impl PlayServer {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_front_door_is_not_meant_from_the_floor_above_it() {
+        let door = Geodetic::from_degrees(34.03, -118.47, 40.0);
+        let at = |up_m: f64| Geodetic::from_degrees(34.03, -118.470_01, 40.0 + up_m);
+        assert!((0.8..1.1).contains(&front_door_m(at(0.0), door)));
+        assert_eq!(front_door_m(at(2.7), door), f64::INFINITY);
     }
 }
