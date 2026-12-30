@@ -9,7 +9,9 @@
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
-use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, expect};
+use super::{
+    Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, STREET_NORTH_M, Session, expect,
+};
 use crate::play::{CompanyWatch, RoundWatch, TillWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::OnFoot;
@@ -63,6 +65,8 @@ fn at_the_counter(
             ("economy.starting_money", MONEY),
             ("economy.starter_gear", 0.0),
             ("dog.present", 0.0),
+            // Loose things lie before the shop, and what can be done with them is told first.
+            ("handling.enabled", 0.0),
             // Every bottle costs the same, whatever the day's offer is.
             ("economy.offer_share", 0.0),
             // Others who look round the shop would stand in the way.
@@ -129,14 +133,15 @@ fn brings_orders(session: &mut Session) -> Result<(usize, i64), String> {
             .ok_or("no door is left")?;
         let at = session.frame.to_local(door.to_ecef());
         let (east_m, north_m) = (at.x, -at.z);
-        // The houses stand in rows with their doors to the south: along the lane before them.
-        let lane_m = north_m - 5.0;
+        // The houses stand in rows with their doors to the south: along the middle of the street,
+        // since cars and fences stand in the front yards.
+        let street_m = STREET_NORTH_M;
         for (what, to) in [
-            ("walking to the lane", None),
-            ("walking along it", Some((east_m, lane_m))),
+            ("walking to the street", None),
+            ("walking along it", Some((east_m, street_m))),
             ("walking up to the door", Some((east_m, north_m - 1.6))),
         ] {
-            let to = to.unwrap_or((SHOP_EAST_M, 20.0));
+            let to = to.unwrap_or((SHOP_EAST_M, STREET_NORTH_M));
             walk_to(session, what, to, 0.6, WAY_S)?;
         }
         session.run("whoever ordered it standing there", 0.5)?;
@@ -156,11 +161,11 @@ fn brings_orders(session: &mut Session) -> Result<(usize, i64), String> {
         expect(doors == left, || {
             format!("{doors} orders are left and not {left}")
         })?;
-        // Back to the lane, clear of the walls.
+        // Back to the street, clear of the walls.
         walk_to(
             session,
-            "walking back to the lane",
-            (east_m, lane_m),
+            "walking back to the street",
+            (east_m, street_m),
             0.6,
             WAY_S,
         )?;
