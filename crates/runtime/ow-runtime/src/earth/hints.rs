@@ -127,6 +127,14 @@ pub(super) fn saved_line(game: &StoredGame, place: Option<String>) -> String {
     format!("{by}: {when}, {what}")
 }
 
+/// The same line for whoever may go on with that game before anything else.
+pub(super) fn go_on_line(saved: &str) -> String {
+    match saved.split_once(": ") {
+        Some((_, rest)) => format!("Go on: {rest}"),
+        None => saved.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +150,10 @@ mod tests {
         assert_eq!(
             saved_line(&game, Some("Venice, California".to_owned())),
             "Saved by you: 13 May, 18:36, Venice"
+        );
+        assert_eq!(
+            go_on_line(&saved_line(&game, Some("Venice, California".to_owned()))),
+            "Go on: 13 May, 18:36, Venice"
         );
         assert!(saved_line(&game, None).ends_with(&money_text(12_050)));
     }

@@ -567,6 +567,7 @@ fn the_first_hour_is_in_every_book() {
             }
         }
         known("You are in the world. Menu: Escape");
+        known("1 Go on: 14 May, 15:20, Venice");
         known("You know your way now. The menu has things to do");
     }
     let spanish = |line: &str| Language::Spanish.line(line);

@@ -87,6 +87,8 @@ impl Newcomers {
 #[derive(Debug, Default)]
 pub(super) struct Welcome {
     watch: Watch,
+    /// Whether the session has had its first frame.
+    has_begun: bool,
     /// Whether the list of ways to begin was shown.
     is_shown: bool,
     /// How long the player has stood in a world they joined, in seconds.
@@ -114,7 +116,11 @@ impl Welcome {
                 };
                 self.stood_s > ASKED_AFTER_S && !context.settings.first_steps.is_answered()
             }
-            _ => context.door() == DoorStands::Outside,
+            // What was saved is known after the first frame.
+            _ => {
+                context.door() == DoorStands::Outside
+                    && std::mem::replace(&mut self.has_begun, true)
+            }
         };
         self.is_shown = is_due;
         is_due

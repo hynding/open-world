@@ -115,9 +115,10 @@ impl FirstStep {
         left_handed: bool,
         name: &dyn Fn(Key) -> Option<String>,
     ) -> String {
+        // A button on a screen may say what is to be done by itself.
         let with = |words: &str, keys: &[Key]| match named(keys, name) {
-            Some(control) => format!("{words}: {control}"),
-            None => words.to_owned(),
+            Some(control) if control != words => format!("{words}: {control}"),
+            _ => words.to_owned(),
         };
         match self {
             Self::Look => match device {
@@ -317,9 +318,7 @@ impl Watch {
             list_open: !status.panel.is_empty(),
             drove: drives(status.activity),
         };
-        let Some(before) = self.before.replace(now) else {
-            return None;
-        };
+        let before = self.before.replace(now)?;
         for (step, came) in FirstStep::ALL.into_iter().zip(&mut self.came) {
             *came += done_of(step, seen, &before);
         }

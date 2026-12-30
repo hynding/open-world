@@ -317,12 +317,16 @@ impl SaveKeeper {
         }
         self.gather();
         let store = self.store.as_mut();
-        let games = SaveSlot::all()
+        let mut games: Vec<StoredGame> = SaveSlot::all()
             .filter_map(|slot| {
                 let bytes = read_now(store, &slot.name()).ok()?;
                 Some(StoredGame::of(slot, &SaveGame::decode(&bytes).ok()?))
             })
             .collect();
+        // The newest goes before the others: it is the one to go on with.
+        if let Some((newest, _)) = read_note(store) {
+            games.sort_by_key(|game| game.slot.name() != newest);
+        }
         self.stored = Some((games, true));
     }
 
@@ -334,7 +338,7 @@ impl SaveKeeper {
         std::mem::take(is_changed).then(|| games.clone())
     }
 
-    /// The saved games there are.
+    /// The saved games there are, the one that was the newest when this began first.
     pub fn stored(&mut self) -> &[StoredGame] {
         self.look();
         self.stored.as_ref().map_or(&[], |(games, _)| games)
@@ -666,6 +670,23 @@ mod tests {
         fn poll(&mut self) -> Vec<StorageResponse> {
             self.with(StoragePort::poll)
         }
+    }
+
+    #[test]
+    fn the_game_to_go_on_with_is_told_first() {
+        let store = Shared::default();
+        let mut keeper = SaveKeeper::new(Box::new(store.clone()), 30.0);
+        let game = |world_seconds| SaveGame {
+            world_seconds,
+            health: 1.0,
+            ..SaveGame::default()
+        };
+        keeper.ask();
+        keeper.step(0.1, || Some(game(1.0)));
+        keeper.finish(Some(game(61.0)));
+        let mut later = SaveKeeper::new(Box::new(store), 0.0);
+        let slots: Vec<SaveSlot> = later.stored().iter().map(|game| game.slot).collect();
+        assert_eq!(slots, [SaveSlot::ByItself(1), SaveSlot::Asked]);
     }
 
     #[test]

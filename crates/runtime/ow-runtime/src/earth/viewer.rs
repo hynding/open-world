@@ -28,7 +28,7 @@ use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
-use crate::earth::hints::{Hints, saved_line, whereabouts};
+use crate::earth::hints::{Hints, go_on_line, saved_line, whereabouts};
 use crate::earth::holidays::{self, HolidayLayer};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
@@ -2585,6 +2585,9 @@ impl EarthViewer {
         } else if !busy && self.welcome.is_due(context, &self.config.newcomers) {
             let mut at = whereabouts(context, self.play.is_some());
             at.saved = self.saved_words(context);
+            if let Some((_, words)) = at.saved.first_mut() {
+                *words = go_on_line(words);
+            }
             self.menu = Some(Menu::with_told(context.told.iter()).at_welcome(at));
         } else if !busy {
             self.open_menu(context);
@@ -2908,18 +2911,7 @@ impl EarthViewer {
 
     /// Steps into the world as somebody who plays in it.
     fn enter_world(&mut self, context: &mut ClientContext<'_>, entry: Entry) {
-        self.set_map(false);
-        self.touring = false;
-        let mut play = Play::new(&self.config, entry.heading_rad);
-        // The button on a touch screen says by itself what it is.
-        let words = match context.name_of(Key::Escape).filter(|name| name != MENU) {
-            Some(name) => format!("{STEPPED_IN}. {MENU}: {name}"),
-            None => STEPPED_IN.to_owned(),
-        };
-        play.notice = (words, NOTICE_FRAMES);
-        play.notices_seen = context.session.notice_count;
-        play.talk.0 = context.session.chat_count;
-        self.play = Some(play);
+        self.begin_play(context, entry.heading_rad);
         let at = Geodetic::new(entry.latitude_rad, entry.longitude_rad, 0.0);
         context.ports.telemetry.log(
             Severity::Info,
@@ -2931,6 +2923,22 @@ impl EarthViewer {
             ),
         );
         context.ask_door(DoorRequest::Enter(entry));
+    }
+
+    /// Follows the player from here on, who faces a compass direction in radians.
+    fn begin_play(&mut self, context: &ClientContext<'_>, heading_rad: f64) {
+        self.set_map(false);
+        self.touring = false;
+        let mut play = Play::new(&self.config, heading_rad);
+        // The button on a touch screen says by itself what it is.
+        let words = match context.name_of(Key::Escape).filter(|name| name != MENU) {
+            Some(name) => format!("{STEPPED_IN}. {MENU}: {name}"),
+            None => STEPPED_IN.to_owned(),
+        };
+        play.notice = (words, NOTICE_FRAMES);
+        play.notices_seen = context.session.notice_count;
+        play.talk.0 = context.session.chat_count;
+        self.play = Some(play);
     }
 
     /// Steps out of the world to look at it from outside, where that can be done.
@@ -3108,6 +3116,15 @@ impl ClientModule for EarthViewer {
             }
         }
         let typing = typing || self.has_layer_keys();
+        // Whoever goes back to a saved game while they look at the world from outside is in
+        // it without having stepped in.
+        if self.play.is_none() && context.door() == DoorStands::Inside && context.status.is_some() {
+            let heading_rad = self.camera.pose().heading_rad;
+            self.begin_play(context, heading_rad);
+            if let Some(play) = &mut self.play {
+                play.notice = (context.session.notice.clone(), NOTICE_FRAMES);
+            }
+        }
         self.step_welcome(context);
         let list_open = self.play.is_some()
             && context
