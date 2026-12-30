@@ -61,6 +61,8 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
     let mut session = Session::start(physics(), Coast::with_town()?, |config| {
         // An errand may be to a shop across the street.
         let _ = config.rules.set("work.least_m", 0.0);
+        // What a bottle costs on a day without an offer.
+        let _ = config.rules.set("economy.offer_share", 0.0);
     })?;
     let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the town settling", 1.0)?;

@@ -592,6 +592,7 @@ impl PlayServer {
                         .errand
                         .map(|kept| super::town::Errand::taken_up(kept, seconds)),
                     missions: handover.missions,
+                    work: super::town::Work::taken_up(handover.work, seconds),
                     homes: handover.homes,
                     brings: handover.company,
                     regard: ow_agents::Regard::kept(
@@ -848,6 +849,7 @@ impl PlayServer {
                 regard: kept_regard(&player.regard),
                 homes: player.homes.clone(),
                 missions: self.kept_missions(player, true),
+                work: player.work.kept(seconds),
                 // Those who are near enough go too, once it is settled that
                 // the player does.
                 company: Vec::new(),
@@ -1245,6 +1247,7 @@ mod tests {
                 homes: Vec::new(),
                 company: Vec::new(),
                 missions: ow_session::KeptMissions::default(),
+                work: ow_session::KeptWork::default(),
                 car: None,
                 ride: Some(ride),
                 group: None,

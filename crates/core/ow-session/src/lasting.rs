@@ -6,6 +6,7 @@ use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
+use crate::trade::KeptWork;
 use ow_destruction::{ObjectKey, ObjectKind};
 use ow_geo::TileId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -76,6 +77,8 @@ pub struct KeptPlayer {
     pub company: Vec<KeptCompanion>,
     /// The missions they have been through and the one they are on.
     pub missions: KeptMissions,
+    /// The orders they take round and the shops they own.
+    pub work: KeptWork,
     /// The moment in the world they were last in it, in seconds since 1970 UTC.
     pub last_here_s: f64,
 }

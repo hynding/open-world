@@ -117,6 +117,7 @@ impl PlayServer {
             homes: player.homes.clone(),
             company: self.company_of(peer, seconds),
             missions: self.kept_missions(player, false),
+            work: player.work.kept(seconds),
             last_here_s: self.world_time(seconds).unix_seconds,
         }
     }
@@ -139,6 +140,7 @@ impl PlayServer {
             homes: parked.homes.clone(),
             company: parked.brings.clone(),
             missions: parked.missions.clone(),
+            work: parked.work.kept(seconds),
             last_here_s: parked.last_here_s,
         }
     }
@@ -179,6 +181,7 @@ impl PlayServer {
                 homes: kept.homes,
                 brings: kept.company,
                 missions: kept.missions,
+                work: town::Work::taken_up(kept.work, seconds),
                 car: None,
                 brought: None,
                 rode: None,
@@ -282,6 +285,7 @@ impl PlayServer {
             other_cars,
             crafts: self.crafts_as_kept(),
             missions: of.missions,
+            work: of.work,
             is_a_servers,
             bearing: of.bearing,
             players,

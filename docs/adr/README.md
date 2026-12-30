@@ -377,3 +377,7 @@ core crate, and any exception to the engineering standards.
 | [0671](0671-vehicles-stay-where-they-are-left.md) | A vehicle stays where it was left, written down while nobody is near |
 | [0672](0672-the-town-mends-what-was-broken.md) | The town mends broken street things after some days, and records of damage follow their thing |
 | [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |
+| [0700](0700-orders-go-to-peoples-doors.md) | Orders go to people's doors |
+| [0701](0701-players-serve-customers.md) | A player serves at a counter by choosing what was asked for |
+| [0702](0702-offers-and-regulars.md) | A shop has an offer of the day and a price for regulars |
+| [0703](0703-a-shop-can-be-owned.md) | A shop can be bought, and earns while it is open |
