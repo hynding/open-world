@@ -10,7 +10,7 @@ use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
-use crate::play::HouseWatch;
+use crate::play::{HouseWatch, PlayConfig};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{
@@ -55,6 +55,17 @@ pub(super) fn at_the_door(
     load: Option<SaveGame>,
     enabled: f64,
 ) -> Result<(Session, PlayerStatus), String> {
+    at_the_door_as(physics, coast, load, enabled, |_| ())
+}
+
+/// The same with whatever else `adjust` has of the session.
+pub(super) fn at_the_door_as(
+    physics: Box<dyn PhysicsPort>,
+    coast: Coast,
+    load: Option<SaveGame>,
+    enabled: f64,
+    adjust: impl FnOnce(&mut PlayConfig),
+) -> Result<(Session, PlayerStatus), String> {
     // Away from the door, where the vehicles that come with a session are
     // put out.
     let start = coast.place(0.0, 0.0);
@@ -76,6 +87,7 @@ pub(super) fn at_the_door(
         ] {
             let _ = config.rules.set(rule, value);
         }
+        adjust(config);
     })?;
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
@@ -247,7 +259,7 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
     // Another day.
     let (mut session, offered) = at_the_door(physics(), Coast::with_town()?, Some(save), 1.0)?;
     expect(
-        offered.prompt == "Press E to rest, store things or sell the house",
+        offered.prompt == "Press E to rest, sleep, store things or sell the house",
         || format!("the house is no longer the player's: {offered:?}"),
     )?;
     let cars = session.simulation.server().map_or(0, |server| {

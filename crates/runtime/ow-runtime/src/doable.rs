@@ -202,6 +202,7 @@ fn ways(activity: PlayerActivity) -> Ways {
             "On the rings",
             &[("Swing", AHEAD, Use::Hold), ("Let go", USE, Use::Press)],
         ),
+        PlayerActivity::Sleeping => ("Asleep", &[("Get up", USE, Use::Press)]),
         PlayerActivity::OnBus
         | PlayerActivity::OnTrain
         | PlayerActivity::OnCarousel

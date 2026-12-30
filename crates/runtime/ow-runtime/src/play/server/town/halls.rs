@@ -596,7 +596,10 @@ impl PlayServer {
             (None, 1) => self.way_to_a_shop(&who, Geodetic::from_ecef(desk)),
             _ => return,
         };
-        if let Some(player) = self.players.get_mut(&peer) {
+        // Whoever has gone to bed is done at the desk.
+        if let Some(player) = self.players.get_mut(&peer)
+            && player.asleep.is_none()
+        {
             player.panel = Panel::Hall {
                 hall,
                 asks: next,
@@ -635,6 +638,8 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> String {
         let full = self.character_rules;
+        let hour = self.hour(context.clock.simulated_seconds());
+        let until = (kind == Hall::Hotel).then(|| self.sleeps_until(hour));
         let Some(player) = self.players.get_mut(&peer) else {
             return String::new();
         };
@@ -646,6 +651,15 @@ impl PlayServer {
         if player.inventory.money_cents < cents {
             return "You do not have the money for that.".to_owned();
         }
+        if let Some(until) = until
+            && let Some(cannot) = self.falls_asleep(peer, until)
+        {
+            return cannot;
+        }
+        let Some(player) = self.players.get_mut(&peer) else {
+            return String::new();
+        };
+        let character = &mut player.character;
         player.inventory.money_cents -= cents;
         if matches!(kind, Hall::Clinic | Hall::Hotel) {
             character.health = full.health;

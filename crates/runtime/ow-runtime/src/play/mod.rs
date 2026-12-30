@@ -46,7 +46,7 @@ pub use server::{
     MissionState, MissionWatch, ModLookedOver, ModWatch, NoiseWatch, OccasionWatch, PetWatch,
     PlacedChessTable, PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer,
     PowerWatch, QuakeWatch, RefreshWatch, Refuge, RescueWatch, RiderWatch, RingsWatch, RoundWatch,
-    RunWatch, SandcastleWatch, ScooterWatch, Seek, Shake, SkunkWatch, SlideWatch, Slip, SnakeWatch,
+    RunWatch, SandcastleWatch, ScooterWatch, Seek, Shake, SkunkWatch, SleepWatch, SlideWatch, Slip, SnakeWatch,
     SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch,
     TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch,
     TsunamiWave, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch,

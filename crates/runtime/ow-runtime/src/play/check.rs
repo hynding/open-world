@@ -152,6 +152,7 @@ mod shared;
 mod shove;
 mod skateboard;
 mod skunks;
+mod sleep;
 mod slide;
 mod snakes;
 mod solid;

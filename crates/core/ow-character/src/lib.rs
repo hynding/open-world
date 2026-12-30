@@ -28,7 +28,7 @@ pub use ladder::Ladder;
 pub use motor::{
     Blocked, Character, Gait, Ground, Intent, Mode, StepReport, Surroundings, heading_vector,
 };
-pub use rest::{RefreshRules, RestRules};
+pub use rest::{RefreshRules, RestRules, hours_until};
 pub use rope::{GrappleRules, Rope};
 pub use tuning::CharacterRules;
 pub use warmth::{AT_EASE_C, Exposure, Feels, Warmth, WarmthRules};

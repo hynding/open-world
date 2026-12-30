@@ -9,6 +9,8 @@ use super::shelves::{NEXT_PAGE, OTHER_USE, PER_PAGE, page_after, page_of};
 use super::{Panel, REACH_HEIGHT_M, apart};
 use crate::ServerContext;
 use crate::play::ground::{Open, Opened};
+use crate::dates::clock_text;
+use crate::play::server::sleep::Until;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
 use ow_built::{DOOR_STEP_M, GeoPoint, door_treads, home_deep_m, home_places};
@@ -414,7 +416,7 @@ impl PlayServer {
     pub(super) fn house_prompt(&self, player: &Player) -> Option<String> {
         let house = self.houses.near(player.place)?;
         Some(if home_at(player, house.door).is_some() {
-            "Press E to rest, store things or sell the house".to_owned()
+            "Press E to rest, sleep, store things or sell the house".to_owned()
         } else {
             "Press E to look this house over".to_owned()
         })
@@ -511,10 +513,18 @@ impl PlayServer {
                         said.to_owned()
                     },
                     "1 Rest".to_owned(),
-                    "2 Put something away".to_owned(),
-                    "3 Take something out".to_owned(),
                     format!(
-                        "4 Sell the house: {}",
+                        "2 Sleep until {} in the morning",
+                        clock_text(self.wakes_at(Until::Morning))
+                    ),
+                    format!(
+                        "3 Sleep until {} in the evening",
+                        clock_text(self.wakes_at(Until::Evening))
+                    ),
+                    "4 Put something away".to_owned(),
+                    "5 Take something out".to_owned(),
+                    format!(
+                        "6 Sell the house: {}",
                         money_text(rules.sells_for_cents(home.paid_cents))
                     ),
                     "0 Leave".to_owned(),
@@ -577,9 +587,20 @@ impl PlayServer {
             (AtHome::Door, 0) if !owned => (doing, self.buy_house(peer, &house, context)),
             _ if !owned => return,
             (AtHome::Door, 0) => (doing, self.rest_at_home(peer)),
-            (AtHome::Door, 1) => (AtHome::PutAway(0), String::new()),
-            (AtHome::Door, 2) => (AtHome::TakeOut(0), String::new()),
-            (AtHome::Door, 3) => (doing, self.sell_house(peer, &house, context)),
+            (AtHome::Door, 1 | 2) => {
+                let until = if line == 1 {
+                    Until::Morning
+                } else {
+                    Until::Evening
+                };
+                match self.falls_asleep(peer, until) {
+                    Some(cannot) => (doing, cannot),
+                    None => return,
+                }
+            }
+            (AtHome::Door, 3) => (AtHome::PutAway(0), String::new()),
+            (AtHome::Door, 4) => (AtHome::TakeOut(0), String::new()),
+            (AtHome::Door, 5) => (doing, self.sell_house(peer, &house, context)),
             (AtHome::PutAway(page), NEXT_PAGE) if listed > PER_PAGE => {
                 (AtHome::PutAway(page_after(page, listed)), String::new())
             }
@@ -680,13 +701,7 @@ impl PlayServer {
 
     /// A rest at home puts right whatever hurts.
     fn rest_at_home(&mut self, peer: PeerId) -> String {
-        let rules = self.character_rules;
-        if let Some(player) = self.players.get_mut(&peer) {
-            player.character.health = rules.health;
-            player.character.stamina_s = rules.stamina_s;
-            player.warmth = ow_character::Warmth::default();
-            player.fighter.injuries = ow_bodies::Injuries::default();
-        }
+        self.rest_up(peer);
         "You sit down for a while, and feel as good as new.".to_owned()
     }
 

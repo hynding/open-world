@@ -100,6 +100,7 @@ mod parts;
 mod scooters;
 mod skateboard;
 mod skunks;
+mod sleep;
 mod slide;
 mod snakes;
 mod trains;
@@ -148,6 +149,7 @@ pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
 pub use horses::{HorseWatch, Stable};
 pub use hurt::{HurtWatch, Refuge};
+pub use sleep::SleepWatch;
 pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
 pub use landmarks::LandmarkWatch;
@@ -559,6 +561,8 @@ struct Player {
     painted: Option<([f32; 4], f64)>,
     /// How they lie there with no health left, while they do.
     hurt: Option<hurt::Hurt>,
+    /// How they sleep, while they do.
+    asleep: Option<sleep::Asleep>,
     /// The attention of the law the player has drawn.
     attention: ow_agents::Attention,
     /// What the player carries, and their money.
@@ -1200,6 +1204,7 @@ pub struct PlayServer {
     medics: medics::Medics,
     /// What has come of players who were badly hurt.
     hurt_watch: hurt::HurtWatch,
+    sleep_watch: sleep::SleepWatch,
     haulouts: haulout::Haulouts,
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
@@ -1701,6 +1706,7 @@ impl PlayServer {
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             hurt_watch: hurt::HurtWatch::default(),
+            sleep_watch: sleep::SleepWatch::default(),
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
@@ -1963,6 +1969,8 @@ impl PlayServer {
             PlayerActivity::Waiting
         } else if player.composure.is_down() {
             PlayerActivity::Down
+        } else if player.asleep.is_some() {
+            PlayerActivity::Sleeping
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
         } else if player.on_rings.is_some() {
@@ -2249,6 +2257,7 @@ impl PlayServer {
                 painted: None,
                 attention: lasting::attention_of(heat, &self.town.law),
                 hurt: None,
+                asleep: None,
                 inventory,
                 panel: Panel::Closed,
                 tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
@@ -3010,6 +3019,9 @@ impl PlayServer {
             self.wakes_in_hospital(peer, context);
             return;
         }
+        if self.wakes(peer) {
+            return;
+        }
         let in_a_car = self
             .players
             .get(&peer)
@@ -3317,6 +3329,9 @@ impl PlayServer {
         seconds: f64,
     ) -> String {
         if let Some(prompt) = hurt::prompt(player) {
+            return prompt;
+        }
+        if let Some(prompt) = sleep::prompt(player, self.rest_rules.falls_asleep_s) {
             return prompt;
         }
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
@@ -4153,6 +4168,7 @@ impl ServerModule for PlayServer {
         let dt = context.clock.scaled_step_seconds();
         let (mut inputs, peers, gone) = self.take_inputs(context);
         self.still_the_hurt(&mut inputs);
+        self.still_the_sleepers(&mut inputs);
         for peer in gone {
             self.leave(peer, context);
         }
@@ -4279,6 +4295,10 @@ impl ServerModule for PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
+            if player.asleep.is_some() {
+                player.count_from(&input);
+                continue;
+            }
             if input.gear_presses != player.gear_presses {
                 player.gear_presses = input.gear_presses;
                 if !self.bucket_pressed(peer, context) {
@@ -4419,6 +4439,7 @@ impl ServerModule for PlayServer {
             self.step_hydrants(dt, context);
             self.step_buckets(dt, context);
             self.step_hurt(dt, context);
+            self.step_sleep(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);
             self.step_voyages(context.clock.simulated_seconds(), context);
