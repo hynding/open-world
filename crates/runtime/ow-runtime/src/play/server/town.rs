@@ -292,6 +292,11 @@ pub(super) enum Panel {
         said: String,
         page: usize,
     },
+    /// One of the player's pets, and what came of the last thing done with it.
+    Pet {
+        pet: super::pet::AtPet,
+        said: String,
+    },
     /// The player's phone, and what it last said.
     Phone {
         page: super::phone::Page,
@@ -2175,6 +2180,7 @@ impl PlayServer {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
                 Panel::Job => talking.contains(peer),
+                Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
                 Panel::Friend { .. } => by_friend.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
                 Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
@@ -2385,6 +2391,7 @@ impl PlayServer {
             Panel::Till { .. } => self.choose_at_till(peer, line),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
+            Panel::Pet { pet, .. } => self.choose_for_pet(peer, pet, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Ask { whom, page, .. } => {
                 self.choose_asking_of(peer, (whom, page), line, context);
@@ -2568,7 +2575,10 @@ impl PlayServer {
                 | Effect::Mend { .. }
                 | Effect::Paint { .. }
                 | Effect::Petrol { .. }
-                | Effect::Tune(_),
+                | Effect::Tune(_)
+                | Effect::Pet(_)
+                | Effect::Treat
+                | Effect::Whistle,
             ) => {
                 if self.mods.answers_for(&id) {
                     format!("{name}: used.")
@@ -2693,6 +2703,7 @@ impl PlayServer {
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
+            Panel::Pet { pet, said } => self.pet_lines(player, *pet, said),
             Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
             Panel::Shop {
                 shop,

@@ -46,14 +46,15 @@ pub use server::{
     HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch,
     Lasting, LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch,
     MendingWatch, MeterWatch, MissionState, MissionWatch, ModLookedOver, ModWatch, NoiseWatch,
-    OccasionWatch, OrchardWatch, PetWatch, PlacedChessTable, PlacedCourt, PlacedRings,
-    PlacedTelescope, PlayConfig, PlayServer, PowerWatch, QuakeWatch, RefreshWatch, Refuge,
-    RescueStations, RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch,
-    ScooterWatch, Seek, SeenFrom, Shake, SkunkWatch, SleepWatch, SlideWatch, Slip, SnakeWatch,
-    SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch,
-    TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch,
-    TsunamiWave, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch,
-    WishWatch, WorksWatch, Yard, YardKind, YardWatch, look_over_mod, permission_for,
+    OccasionWatch, OrchardWatch, PetSeen, PetWatch, PetsWatch, PlacedChessTable, PlacedCourt,
+    PlacedRings, PlacedTelescope, PlayConfig, PlayServer, PowerWatch, QuakeWatch, RefreshWatch,
+    Refuge, RescueStations, RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch,
+    SandcastleWatch, ScooterWatch, Seek, SeenFrom, Shake, SkunkWatch, SleepWatch, SlideWatch, Slip,
+    SnakeWatch, SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll,
+    TelescopeWatch, TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch,
+    TramWatch, TsunamiWave, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch,
+    WindowCleanerWatch, WishWatch, WorksWatch, Yard, YardKind, YardWatch, look_over_mod,
+    permission_for,
 };
 pub(crate) use server::{CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, own_color};
 pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk};

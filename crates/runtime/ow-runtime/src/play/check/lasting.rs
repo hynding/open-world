@@ -268,12 +268,12 @@ pub fn check_lasting(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Lasti
     // The world is written down, and the server is gone.
     let first = game(&table)?;
     expect(
-        first.is_a_servers && first.players.len() == 2 && first.dog.is_some(),
+        first.is_a_servers && first.players.len() == 2 && first.pets.len() == 1,
         || {
             format!(
                 "both players and the dog should be kept: {} and {:?}",
                 first.players.len(),
-                first.dog
+                first.pets
             )
         },
     )?;

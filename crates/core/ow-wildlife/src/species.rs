@@ -125,7 +125,7 @@ const COMES_DAYS: f64 = 14.0;
 const FAWNS_DAYS: (f64, f64) = (155.0, 285.0);
 const FAWN_SIZE: (f64, f64) = (0.45, 0.7);
 /// The coats of cats: brown and grey tabby, ginger, black, black with a white breast, white.
-const CATS: [[f32; 4]; 6] = [
+pub(crate) const CATS: [[f32; 4]; 6] = [
     [0.2, 0.15, 0.1, 1.0],
     [0.2, 0.2, 0.2, 1.0],
     [0.5, 0.22, 0.06, 1.0],

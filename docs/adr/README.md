@@ -460,3 +460,6 @@ core crate, and any exception to the engineering standards.
 | [0880](0880-asking-people-things.md) | Anybody can be asked the same things, at desks and on seats too, and says what is so |
 | [0881](0881-typed-words-change-only-what-is-said.md) | Words a player types to somebody change what is said and nothing else |
 | [0882](0882-other-words-from-a-dialogue-adapter.md) | A dialogue adapter may reword small talk, never facts |
+| [0890](0890-pets-of-several-kinds.md) | Pets of several kinds, and several at once |
+| [0891](0891-saves-hold-all-pets.md) | Saves hold all pets |
+| [0892](0892-animals-that-sit.md) | Animals that sit |
