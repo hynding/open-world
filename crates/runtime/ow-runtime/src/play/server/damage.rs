@@ -17,6 +17,7 @@ pub(super) use by_shot::{Glass, PaneKey};
 use super::PlayServer;
 use super::bench::{Bench, by_bench};
 use super::ladders::Stem;
+use super::noise::LANDS_IN_S;
 use super::parts::Shed;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
@@ -1651,11 +1652,14 @@ impl PlayServer {
             if share <= 0.0 {
                 continue;
             }
-            self.noise.make(
-                NoiseKind::Broke(Material::Steel),
-                unit.place.to_ecef(),
-                impact_energy_j(unit.made.mass_kg, lost_m_s),
-            );
+            // At the start everything drops into its place.
+            if context.clock.simulated_seconds() >= LANDS_IN_S {
+                self.noise.make(
+                    NoiseKind::Broke(Material::Steel),
+                    unit.place.to_ecef(),
+                    impact_energy_j(unit.made.mass_kg, lost_m_s),
+                );
+            }
             let was = unit.health;
             unit.health = (unit.health - share).max(0.0);
             unit.mending = false;

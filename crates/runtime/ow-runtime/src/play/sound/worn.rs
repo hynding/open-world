@@ -9,7 +9,8 @@ use ow_vehicles::{Build, Held, bike_part, car_part};
 
 /// Slower than this nothing knocks or drags, in metres per second.
 const MOVES_FROM_M_S: f32 = 0.6;
-/// How much louder both are for ten times the speed, in decibels.
+/// How much louder both are for ten times the speed, in decibels. What drags is no louder
+/// past the speed its sound was made for: the driver has to live with it, and hear the road.
 const DRAGS_DB_TENFOLD: f32 = 20.0;
 const KNOCKS_DB_TENFOLD: f32 = 16.0;
 /// The speed panels knock as they do in the sound at, in metres per second.
@@ -62,7 +63,7 @@ pub(super) fn worn(
         _ => Heard::default(),
     };
     let scrape = Recipe::Scrape;
-    let fast = with_speed(scrape, speed_m_s, DRAGS_DB_TENFOLD);
+    let fast = with_speed(scrape, speed_m_s, DRAGS_DB_TENFOLD).min(0.0);
     let pitch = (speed_m_s / scrape.made_at()).powf(0.2).clamp(0.6, 1.25);
     let drags = Sounding::here(scrape).louder(fast).pitched(pitch);
     let rim = drags.louder(RIM_DB).pitched(pitch * RIM_PITCH);

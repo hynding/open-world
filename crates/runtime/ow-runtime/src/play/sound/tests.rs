@@ -209,9 +209,11 @@ fn a_fountain_is_heard_while_it_runs() {
 #[test]
 fn a_car_is_heard_as_it_comes_by_and_a_parked_one_is_not() {
     let mut listener = Listener::new(PlayerActivity::OnFoot);
-    // A parked one drops onto its wheels when it is put there.
-    for step in 0..12 {
-        let up = aside(0.0).normalize_or(DVec3::Y) * (0.4 - f64::from(step) * 0.035);
+    // A parked one drops onto its wheels when it is put there, and is lifted
+    // when the ground comes.
+    for step in 0..24 {
+        let height_m = (0.4 - f64::from(step) * 0.035).max(0.0) + f64::from(step / 12) * 5.0;
+        let up = aside(0.0).normalize_or(DVec3::Y) * height_m;
         listener.put(5, StandIn::Car, CAR, aside(8.0) + up);
         listener.frame();
     }
@@ -693,6 +695,23 @@ fn a_house_creaks_and_then_comes_down() {
     listener.noises = vec![noise(wood, 3.0e6)];
     listener.run(0.5);
     assert_eq!(listener.times(Recipe::Collapse), 1);
+}
+
+#[test]
+fn a_house_is_heard_to_fall_in_the_hardest_earthquake() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.status.shaking_m_s = 6.0;
+    listener.run(3.0);
+    listener.noises = vec![Noise {
+        kind: NoiseKind::Broke(ow_destruction::Material::Wood),
+        at: aside(25.0),
+        energy_j: 6.0e5,
+    }];
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Quake));
+    let mut played = listener.sound.mixer.played.iter();
+    let fell = played.find(|(recipe, _)| *recipe == Recipe::Collapse);
+    assert!(fell.is_some_and(|(_, gain)| *gain > 0.3), "{fell:?}");
 }
 
 #[test]

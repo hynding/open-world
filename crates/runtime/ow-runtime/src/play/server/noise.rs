@@ -32,7 +32,7 @@ const FARTHEST_M: f64 = 2_500.0;
 /// they sound the horn, in seconds.
 const HORN_AFTER_S: f64 = 2.0;
 /// How long something takes to come to rest where it is put, in seconds.
-const LANDS_IN_S: f64 = 1.0;
+pub(super) const LANDS_IN_S: f64 = 1.0;
 /// Of this many drivers, one never sounds it.
 const PATIENT_ONE_IN: u64 = 3;
 

@@ -30,8 +30,8 @@ const TOO_FAST_M_S: f64 = 150.0;
 /// How long a car's engine runs on after it has stopped, in seconds. A
 /// parked one, which has not moved, is silent.
 const RUNS_ON_S: f64 = 60.0;
-/// What has not gone this far from where it was first seen is parked, in
-/// metres. Less than that is settling on its wheels.
+/// What has not gone this far over the ground from where it was first seen is
+/// parked, in metres. Less than that is settling on its wheels.
 const SET_OFF_M: f64 = 3.0;
 /// A driver changes up at these speeds, in metres per second.
 const GEARS_M_S: [f32; 6] = [0.0, 5.0, 10.0, 16.0, 23.0, 40.0];
@@ -295,7 +295,12 @@ impl Others {
         }
         let speed = mover.velocity.length();
         mover.stride_m += speed * elapsed_s;
-        let has_set_off = mover.still_s.is_some() || at.distance(mover.first) > SET_OFF_M;
+        // The ground under what is parked may come later than it does, and lift
+        // it by more than that.
+        let went = at - mover.first;
+        let up = at.normalize_or(DVec3::Y);
+        let over_ground = (went - up * went.dot(up)).length();
+        let has_set_off = mover.still_s.is_some() || over_ground > SET_OFF_M;
         if speed > 0.5 && has_set_off {
             mover.still_s = Some(0.0);
         } else if let Some(still_s) = &mut mover.still_s {

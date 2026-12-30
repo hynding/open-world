@@ -63,6 +63,9 @@ const FROGS_UP_TO_MM_H: f64 = 4.0;
 /// The ground's speed in an earthquake that the rumble was made for, in
 /// metres per second.
 const QUAKE_M_S: f32 = 0.3;
+/// How much louder than that a harder one is at most, in decibels: what falls
+/// down in it is to be heard.
+const QUAKE_LOUDER_DB: f32 = 8.0;
 /// How far the sparks fly of a firework that its sound was made for, in metres.
 const FIREWORK_M: f32 = 62.0;
 /// The most fires that are heard one by one.
@@ -138,6 +141,7 @@ impl Air {
         if scene.status.shaking_m_s > 0.0 {
             let recipe = Recipe::Quake;
             let more_db = 20.0 * (scene.status.shaking_m_s / QUAKE_M_S).log10();
+            let more_db = more_db.min(QUAKE_LOUDER_DB);
             mixer.hold(
                 ("quake", 0),
                 Sounding::around(recipe, recipe.level_db() + more_db),
