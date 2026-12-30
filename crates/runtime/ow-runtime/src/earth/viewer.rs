@@ -1504,11 +1504,13 @@ impl EarthViewer {
             .collect();
         let things = &context.snapshot.entities;
         let wall_m = |from, to| built.and_then(|built| built.wall_between(from, to));
+        let landmarks = &self.landmarks;
         let first_m = |from, to| {
             let thing = clear_view::met_m(things, &signs, followed.id, from, to);
             wall_m(from, to)
                 .into_iter()
                 .chain(thing)
+                .chain(landmarks.met_m(from, to))
                 .min_by(f64::total_cmp)
         };
         let room = CameraRoom {

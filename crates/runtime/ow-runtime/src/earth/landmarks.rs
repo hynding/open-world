@@ -6,12 +6,13 @@
 //! them. The rooms people can walk into are lit whenever there is power. What
 //! is broken of it is left out, and its rides stand still then.
 
+use super::clear_view::enters;
 use crate::landmarks::Kept;
 use crate::mods::added_by;
 use crate::pieces::pieces_mesh;
 use crate::play::STREET_COLORS;
 use crate::{ClientPorts, LandmarkModel, ModsHere, PlacedLandmark, RoomLight};
-use ow_assembly::{Piece, Ride, RideRun, TownspersonAt};
+use ow_assembly::{Piece, PieceShape, Ride, RideRun, Solid, TownspersonAt};
 use ow_destruction::DamageBook;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat, Transform, Vec3};
@@ -54,6 +55,11 @@ const RIDERS_A_RIDE: u64 = 1 << 40;
 const RIDERS_SALT: u64 = 0x0072_6964_6572_7321;
 /// The lamps are lit when the sun is lower than this, in radians.
 const LAMPS_BELOW_RAD: f64 = 0.05;
+/// A piece whose second longest side is at least this long, in metres, hides somebody behind it.
+const HIDES_FROM_M: f32 = 0.9;
+/// A drum fills its box well enough to be taken for one from this width of its top on, as a
+/// share of its bottom.
+const FILLS_FROM: f32 = 0.7;
 /// How rough painted wood, plaster and steel are, 0 to 1.
 const ROUGHNESS: f32 = 0.7;
 
@@ -76,6 +82,30 @@ struct Meshes {
     plain: MeshHandle,
     /// The cars of each ride.
     cars: Vec<Vec<Dressed>>,
+    /// The boxes round the pieces the camera does not look through, each with its number.
+    blocks: Vec<(u32, Solid)>,
+}
+
+/// The pieces of a model that hide whoever is behind them, each with its number: walls, floors
+/// and ramps, and not posts, rails and glass.
+fn blocks_of(pieces: &[Piece]) -> Vec<(u32, Solid)> {
+    pieces
+        .iter()
+        .zip(0..)
+        .filter(|(piece, _)| {
+            let mut sides = piece.size.to_array();
+            sides.sort_by(f32::total_cmp);
+            let [_, _, _, opaque] = piece.color;
+            // A cone or a roof leaves much of its box open.
+            let fills = match piece.shape {
+                PieceShape::Box => true,
+                PieceShape::Drum { top } | PieceShape::Prism { top, .. } => top > FILLS_FROM,
+                PieceShape::Gable { .. } | PieceShape::Dome => false,
+            };
+            fills && opaque >= 1.0 && sides[1] >= HIDES_FROM_M
+        })
+        .map(|(piece, number)| (number, Solid::of(piece)))
+        .collect()
 }
 
 /// How a landmark is drawn at the moment.
@@ -293,6 +323,37 @@ impl LandmarkLayer {
                         Some(landmark.place(at, Quat::IDENTITY).translation)
                     })
             })
+    }
+
+    /// How far from one place towards another the first piece of a landmark is that the camera
+    /// does not look through, in metres.
+    pub(crate) fn met_m(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
+        let (start, end) = (from.to_ecef(), to.to_ecef());
+        let long_m = start.distance(end);
+        let landmarks = self.landmarks.iter().zip(&self.drawn).zip(&self.lost);
+        landmarks
+            .filter_map(|((landmark, drawn), lost)| {
+                let meshes = self.meshes.get(drawn.as_ref()?.meshes)?;
+                let away_m = landmark.foot.to_ecef().distance(start);
+                if away_m > meshes.reach_m + long_m {
+                    return None;
+                }
+                let (from, to) = (landmark.local(start), landmark.local(end));
+                let blocks = meshes.blocks.iter();
+                blocks
+                    .filter(|(number, solid)| {
+                        solid.middle.distance(from) <= solid.half.length() + long_m as f32
+                            && !lost.contains(number)
+                    })
+                    .filter_map(|(_, solid)| {
+                        let back = solid.rotation.inverse();
+                        let own = |at: Vec3| back.rotate(at - solid.middle).as_dvec3();
+                        enters(own(from), own(to), DVec3::ZERO, solid.half.as_dvec3())
+                    })
+                    .min_by(f64::total_cmp)
+            })
+            .min_by(f64::total_cmp)
+            .map(|share| share * long_m)
     }
 
     /// Whether a place in Earth-centred metres is in a room of a landmark.
@@ -597,6 +658,7 @@ fn make_meshes(
         whole,
         plain,
         cars,
+        blocks: blocks_of(&pieces),
     })
 }
 
@@ -909,6 +971,54 @@ mod tests {
         assert_eq!(look(50.0, -0.2, true), Some(Look::Whole(true)));
         assert_eq!(look(50.0, -0.2, false), Some(Look::Whole(false)));
         assert_eq!(look(20_000.0, 1.0, true), Some(Look::Hidden));
+    }
+
+    #[test]
+    fn a_wall_hides_somebody_and_a_rail_or_a_pane_does_not() {
+        let paint = [0.5, 0.5, 0.5, 1.0];
+        let wall = Piece::block(Vec3::Y, Vec3::new(4.0, 2.0, 0.3), paint);
+        let rail = Piece::block(Vec3::Y, Vec3::new(4.0, 0.1, 0.1), paint);
+        let pane = Piece::block(Vec3::Y, Vec3::new(4.0, 2.0, 0.02), [0.5, 0.5, 0.5, 0.3]);
+        let tent = Piece::new(
+            PieceShape::Prism { sides: 4, top: 0.0 },
+            Vec3::Y,
+            Vec3::splat(4.0),
+            paint,
+        );
+        let blocks = blocks_of(&[rail, pane, wall, tent]);
+        let numbers: Vec<u32> = blocks.iter().map(|(number, _)| *number).collect();
+        assert_eq!(numbers, vec![2]);
+    }
+
+    #[test]
+    fn the_camera_meets_a_wall_that_has_not_come_down() {
+        let paint = [0.5, 0.5, 0.5, 1.0];
+        let wall = Piece::block(Vec3::Y, Vec3::new(4.0, 2.0, 0.4), paint);
+        let mut walls = LandmarkModel::clone(&model());
+        walls.assembly = Assembly::new(vec![Part {
+            name: "wall".to_owned(),
+            on: None,
+            at: Vec3::ZERO,
+            connection: Connection::Fixed,
+            pieces: vec![wall],
+        }])
+        .unwrap();
+        let place = placed(&Arc::new(walls), 34.0);
+        let mut layer = LandmarkLayer::new(vec![place.clone()]);
+        let at = |x: f32, z: f32| {
+            Geodetic::from_ecef(
+                place
+                    .place(Vec3::new(x, 1.0, z), Quat::IDENTITY)
+                    .translation,
+            )
+        };
+        let met_m = |layer: &LandmarkLayer, x: f32| layer.met_m(at(x, 3.0), at(x, -3.0));
+        assert_eq!(met_m(&layer, 0.0), None, "it has not been drawn yet");
+        layer.update(&mut ClientPorts::null(), &moment(&place, 20.0, 0.0));
+        assert!((met_m(&layer, 0.0).unwrap() - 2.8).abs() < 0.01);
+        assert_eq!(met_m(&layer, 3.0), None, "past its end");
+        layer.lost[0].insert(0);
+        assert_eq!(met_m(&layer, 0.0), None);
     }
 
     #[test]

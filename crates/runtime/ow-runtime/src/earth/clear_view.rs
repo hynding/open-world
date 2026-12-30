@@ -46,7 +46,7 @@ fn solid_of(kind: StandIn, size: Vec3, ground_drop: f32) -> Option<(Vec3, Vec3)>
 
 /// Which share of the way from one place to another a box about a middle is met, if it is
 /// and the way does not begin in it.
-fn enters(from: DVec3, to: DVec3, middle: DVec3, half: DVec3) -> Option<f64> {
+pub(super) fn enters(from: DVec3, to: DVec3, middle: DVec3, half: DVec3) -> Option<f64> {
     let (start, way) = (from - middle, to - from);
     let (mut enters, mut leaves) = (f64::MIN, f64::MAX);
     for (start, way, half) in [
