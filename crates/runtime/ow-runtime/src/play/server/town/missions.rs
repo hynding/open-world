@@ -461,7 +461,8 @@ impl PlayServer {
 
     /// Has friends who come near somebody on a mission be on it with them, and those who are
     /// friends no more not.
-    fn gather_friends(&mut self, seconds: f64) {
+    fn gather_friends(&mut self, context: &mut ServerContext<'_>) {
+        let seconds = context.clock.simulated_seconds();
         let within_m = self.missions.rules.joins_within_m;
         let mut parted = Vec::new();
         let mut joined = Vec::new();
@@ -495,6 +496,11 @@ impl PlayServer {
         }
         for (peer, lead) in joined {
             self.join_mission(peer, lead, seconds);
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "a player joins the mission of a friend",
+            );
         }
     }
 
@@ -1318,7 +1324,7 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) {
         self.note_places();
-        self.gather_friends(context.clock.simulated_seconds());
+        self.gather_friends(context);
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
             self.look_after_mission(peer, context);
