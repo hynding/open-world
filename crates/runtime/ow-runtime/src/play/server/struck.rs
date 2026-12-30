@@ -99,6 +99,11 @@ impl Oncoming {
         f64::from(self.velocity.length())
     }
 
+    /// Whether it weighs as much as a car, which crushes what it comes over.
+    pub(super) fn is_heavy(&self) -> bool {
+        self.in_traffic || self.name == "a car"
+    }
+
     /// Half its own width and half its length, in metres.
     pub(super) fn outline_m(&self) -> (f32, f32) {
         let reach_m = if self.in_traffic {

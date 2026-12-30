@@ -819,6 +819,20 @@ impl Damage {
             )
     }
 
+    /// Takes away the loose pieces with these bodies, which something heavy has crushed.
+    pub(super) fn crush(&mut self, bodies: &[BodyId], context: &mut ServerContext<'_>) {
+        self.pieces.retain(|piece| {
+            let is_crushed = piece.body.is_some_and(|body| bodies.contains(&body));
+            if is_crushed {
+                context.world.despawn(piece.entity);
+            }
+            !is_crushed
+        });
+        for body in bodies {
+            let _ = context.ports.physics.remove_body(*body);
+        }
+    }
+
     /// The bodies of what lies about.
     pub(super) fn loose(&self) -> impl Iterator<Item = BodyId> {
         self.pieces.iter().filter_map(|piece| piece.body)

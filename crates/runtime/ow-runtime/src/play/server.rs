@@ -4596,6 +4596,7 @@ impl ServerModule for PlayServer {
         }
 
         self.step_balls(context);
+        self.step_crushed(context);
         for prop in &self.props {
             if let (Ok(state), Some(transform)) = (
                 context.ports.physics.body_state(prop.body),

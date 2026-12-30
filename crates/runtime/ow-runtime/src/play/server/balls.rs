@@ -1,8 +1,10 @@
-//! Beach balls that burst under a vehicle.
+//! Beach balls that burst under a vehicle, and pieces of broken things that a car crushes.
 //!
 //! A ball that a car hits rolls and flies off. One that it comes over is another matter: the
 //! physics engine takes it for a solid thing, which lifted a low car off the road and turned
-//! it round. A real one bursts, and so do these.
+//! it round. A real one bursts, and so do these. A length of a felled tree did the same to the
+//! car that had brought it down, and threw it on its side: under the weight of a car it goes to
+//! splinters.
 
 use super::PlayServer;
 use super::struck::Oncoming;
@@ -23,6 +25,29 @@ fn is_over(vehicle: &Oncoming, ball: DVec3) -> bool {
 }
 
 impl PlayServer {
+    /// Crushes the loose pieces of broken things that a moving car has come over.
+    pub(super) fn step_crushed(&mut self, context: &mut ServerContext<'_>) {
+        if self.damage.loose().next().is_none() {
+            return;
+        }
+        let physics = context.ports.physics.as_ref();
+        let mut cars = self.oncoming(physics);
+        cars.retain(Oncoming::is_heavy);
+        let crushed: Vec<_> = self
+            .damage
+            .loose()
+            .filter(|body| {
+                physics.body_state(*body).is_ok_and(|state| {
+                    let at = state.transform.translation;
+                    cars.iter().any(|car| is_over(car, at))
+                })
+            })
+            .collect();
+        if !crushed.is_empty() {
+            self.damage.crush(&crushed, context);
+        }
+    }
+
     /// Bursts the beach balls that a moving vehicle has come over.
     pub(super) fn step_balls(&mut self, context: &mut ServerContext<'_>) {
         if !self.props.iter().any(|prop| prop.bursts) {
