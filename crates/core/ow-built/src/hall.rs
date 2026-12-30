@@ -70,6 +70,12 @@ const SIGN_FROM_END_M: f64 = 0.15;
 const PAINT_OUT_M: f64 = 0.012;
 const SIGN_LETTERS: [u8; 3] = [246, 242, 230];
 
+/// How far from a seat a place to stand is looked for and how far apart those places are, and
+/// how much room somebody who stands there has to every side, in metres.
+const STANDS_WITHIN_M: f64 = 2.6;
+const STANDS_EVERY_M: f64 = 0.25;
+const STANDS_ROOM_M: f64 = 0.3;
+
 /// Sets the colours in a hall apart from its name, which is made from the same number.
 const COLOR_SEED: u64 = 0x4A11_C010;
 
@@ -779,6 +785,8 @@ pub struct HallSeat {
     pub heading_rad: f64,
     /// How high the seat is over the floor, in metres.
     pub height_m: f64,
+    /// The floor beside it where there is room to stand, in Earth-centred metres.
+    pub beside: DVec3,
 }
 
 /// A building of a tile that people walk into, and what they find there.
@@ -812,68 +820,145 @@ pub struct HallDesk {
     pub before: DVec3,
 }
 
+/// The nearest place to a seat with room to stand, among the things in its room.
+fn beside_seat(home: &Home, pieces: &[Piece], stairs: &[Standing], seat: Plan) -> Option<Plan> {
+    let blocks: Vec<Standing> = pieces
+        .iter()
+        .filter(|piece| piece.solid_up_m().is_some())
+        .filter(|piece| hypot(piece.at.0 - seat.0, piece.at.1 - seat.1) < STANDS_WITHIN_M * 2.0)
+        .map(|piece| piece.ring(STANDS_ROOM_M))
+        .collect();
+    let steps = (STANDS_WITHIN_M / STANDS_EVERY_M).round() as i32;
+    let reach_m = STANDS_ROOM_M + WALL_THICKNESS_M;
+    let mut best: Option<(f64, Plan)> = None;
+    for x in -steps..=steps {
+        for y in -steps..=steps {
+            let off = (f64::from(x) * STANDS_EVERY_M, f64::from(y) * STANDS_EVERY_M);
+            let away_m = hypot(off.0, off.1);
+            if away_m > STANDS_WITHIN_M || best.is_some_and(|(best_m, _)| best_m <= away_m) {
+                continue;
+            }
+            let at = (seat.0 + off.0, seat.1 + off.1);
+            let is_inside = [
+                (reach_m, 0.0),
+                (-reach_m, 0.0),
+                (0.0, reach_m),
+                (0.0, -reach_m),
+            ]
+            .into_iter()
+            .all(|(x, y)| holds_point(&home.outline, (at.0 + x, at.1 + y)));
+            let mut taken = blocks.iter().chain(stairs);
+            if is_inside && !taken.any(|block| holds_point(block, at)) {
+                best = Some((away_m, at));
+            }
+        }
+    }
+    best.map(|(_, at)| at)
+}
+
 fn compass_rad(way: Plan) -> f64 {
     way.0.atan2(way.1)
 }
 
+/// The way into a hall.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HallDoor {
+    /// The number of its building in its tile.
+    pub building: u32,
+    /// What it is for.
+    pub hall: Hall,
+    /// The number its name is made from.
+    pub seed: u32,
+    /// The middle of its doorway on the floor, in Earth-centred metres.
+    pub at: DVec3,
+}
+
 /// The halls of a tile that can be walked into, with what `lost_walls` says of each building.
 /// One with a wall knocked in is still open, and one that has fallen is not.
-pub fn halls(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Vec<HallInside> {
+pub fn halls(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Vec<HallDoor> {
     let mut found = Vec::new();
     let mut doors = OpenDoors::of(tile, lost_walls);
     let places = tile.places.iter().filter(|place| !place.is_shop());
     for building in places.map(|place| place.building) {
-        let Some((site, home, within, pieces)) = laid_out(tile, &mut doors, building) else {
+        let Some((site, corners, doorway)) = doors.doorway(building) else {
             continue;
         };
-        let (door, inward) = home.door();
-        let floor_m = home.levels.first().map_or(0.0, |level| level.floor_m);
-        let ground = pieces.first().map_or(&[][..], Vec::as_slice);
-        let works_at = [Prop::Reception, Prop::Altar, Prop::Blackboard];
-        let desk = works_at.iter().find_map(|prop| {
-            let desk = ground.iter().find(|piece| piece.prop == *prop)?;
-            let (stands_m, before_m) = match prop {
-                // Whoever teaches stands before the board.
-                Prop::Blackboard => (0.8, 2.2),
-                _ => (-BEHIND_DESK_M, BEFORE_DESK_M),
-            };
-            let place = |ahead_m: f64| {
-                let at = desk.beside(0.0, ahead_m);
-                site.world(at.0, at.1, floor_m)
-            };
-            Some(HallDesk {
-                floor: place(stands_m),
-                heading_rad: compass_rad(desk.front),
-                before: place(before_m),
-            })
-        });
-        let seats = home.levels.iter().zip(&pieces).flat_map(|(level, pieces)| {
-            pieces.iter().flat_map(|piece| {
-                piece
-                    .seats()
-                    .iter()
-                    .map(|((right_m, ahead_m), look, height_m)| {
-                        let at = piece.beside(*right_m, *ahead_m);
-                        let to = piece.beside(look.0, look.1);
-                        HallSeat {
-                            floor: site.world(at.0, at.1, level.floor_m),
-                            heading_rad: compass_rad((to.0 - piece.at.0, to.1 - piece.at.1)),
-                            height_m: *height_m,
-                        }
-                    })
-            })
-        });
-        found.push(HallInside {
+        let wall = sides(&corners).find(|(index, ..)| *index == doorway.wall);
+        let (Some(within), Some((_, from, along, _))) = (doorway.hall, wall) else {
+            continue;
+        };
+        let middle_m = f64::midpoint(doorway.hole.0, doorway.hole.1);
+        found.push(HallDoor {
             building,
             hall: within.hall,
             seed: within.seed,
-            door: site.world(door.0, door.1, floor_m),
-            inward_rad: compass_rad(inward),
-            desk,
-            seats: seats.collect(),
+            at: site.world(
+                from.0 + along.0 * middle_m,
+                from.1 + along.1 * middle_m,
+                doorway.hole.2 + FLOOR_LIFT_M,
+            ),
         });
     }
     found
+}
+
+/// What there is inside one of the [`halls`] of a tile.
+pub fn hall_inside(
+    tile: &BuiltTile,
+    building: u32,
+    lost_walls: &dyn Fn(u32) -> u64,
+) -> Option<HallInside> {
+    let mut doors = OpenDoors::of(tile, lost_walls);
+    let (site, home, within, pieces) = laid_out(tile, &mut doors, building)?;
+    let (door, inward) = home.door();
+    let floor_m = home.levels.first().map_or(0.0, |level| level.floor_m);
+    let ground = pieces.first().map_or(&[][..], Vec::as_slice);
+    let works_at = [Prop::Reception, Prop::Altar, Prop::Blackboard];
+    let desk = works_at.iter().find_map(|prop| {
+        let desk = ground.iter().find(|piece| piece.prop == *prop)?;
+        let (stands_m, before_m) = match prop {
+            // Whoever teaches stands before the board.
+            Prop::Blackboard => (0.8, 2.2),
+            _ => (-BEHIND_DESK_M, BEFORE_DESK_M),
+        };
+        let place = |ahead_m: f64| {
+            let at = desk.beside(0.0, ahead_m);
+            site.world(at.0, at.1, floor_m)
+        };
+        Some(HallDesk {
+            floor: place(stands_m),
+            heading_rad: compass_rad(desk.front),
+            before: place(before_m),
+        })
+    });
+    let stairs = home.stairs_taken();
+    let seats = home.levels.iter().zip(&pieces).flat_map(|(level, pieces)| {
+        pieces.iter().flat_map(|piece| {
+            piece
+                .seats()
+                .iter()
+                .filter_map(|((right_m, ahead_m), look, height_m)| {
+                    let at = piece.beside(*right_m, *ahead_m);
+                    let to = piece.beside(look.0, look.1);
+                    let beside = beside_seat(&home, pieces, &stairs, at)?;
+                    Some(HallSeat {
+                        floor: site.world(at.0, at.1, level.floor_m),
+                        heading_rad: compass_rad((to.0 - piece.at.0, to.1 - piece.at.1)),
+                        height_m: *height_m,
+                        beside: site.world(beside.0, beside.1, level.floor_m),
+                    })
+                })
+        })
+    });
+    Some(HallInside {
+        building,
+        hall: within.hall,
+        seed: within.seed,
+        door: site.world(door.0, door.1, floor_m),
+        inward_rad: compass_rad(inward),
+        desk,
+        seats: seats.collect(),
+    })
 }
 
 /// The rooms of a hall and what is in them.
@@ -1118,7 +1203,7 @@ mod tests {
                 let tile = town(hall, size, walls);
                 let (home, pieces) = rooms(&tile);
                 assert!(pieces[0].len() >= 4, "{hall:?} {size}: {}", pieces[0].len());
-                let inside = &halls(&tile, &|_| 0)[0];
+                let inside = hall_inside(&tile, 0, &|_| 0).unwrap();
                 let site = Site::at(tile.buildings[0].footprint[0], 0.0);
                 let desk = inside.desk.unwrap_or_else(|| panic!("{hall:?} {size}"));
                 let plan = |at: DVec3| {
@@ -1210,7 +1295,7 @@ mod tests {
         // Whoever breaks its windows leaves the door alone.
         let panes = crate::window_panes(&tile, 0);
         assert!(!panes.is_empty());
-        let door = halls(&tile, &|_| 0)[0].door;
+        let door = halls(&tile, &|_| 0)[0].at;
         assert!(panes.iter().all(|pane| pane.middle.distance(door) > 1.2));
     }
 

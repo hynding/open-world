@@ -98,7 +98,8 @@ pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
 pub use hall::{
-    HALL_FLOOR_LIFT_M, Hall, HallDesk, HallInside, HallSeat, hall_looks, hall_room_m, halls,
+    HALL_FLOOR_LIFT_M, Hall, HallDesk, HallDoor, HallInside, HallSeat, hall_inside, hall_looks,
+    hall_room_m, halls,
 };
 pub use hedge::hedges_mesh;
 pub use home::{HomeRoom, home_rooms};
