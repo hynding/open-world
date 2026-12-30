@@ -371,12 +371,12 @@ core crate, and any exception to the engineering standards.
 | [0621](0621-broken-pieces-look-broken.md) | A broken piece looks like the material it is of, and what is knocked off whole keeps its shape |
 | [0622](0622-street-furniture-from-near-by.md) | Street furniture is drawn with all there is to it within 55 m |
 | [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |
+| [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
+| [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |
 | [0640](0640-a-menu-that-leads-to-everything.md) | Escape, Start and a Menu button open a menu that leads to everything, by pressing the keys for it |
 | [0641](0641-lists-are-pointed-at.md) | Lists are chosen from with a mouse, or with the arrows and Enter |
 | [0642](0642-hints-and-what-can-be-done.md) | One table says what can be done at each activity, for a list and for first-time hints |
 | [0643](0643-the-mouse-looks-around-by-itself.md) | The mouse looks around from a click on, and a device says when it lets go of the pointer |
-| [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
-| [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |
 | [0650](0650-animals-move-their-bodies.md) | Animals move their legs, heads and wings, worked out where they are drawn |
 | [0651](0651-fish-in-the-bay.md) | Fish and jellies follow from the clock, on the client alone |
 | [0652](0652-more-kinds-of-animals.md) | Parakeets, vultures, quail, cats, hummingbirds and bats |
@@ -401,3 +401,5 @@ core crate, and any exception to the engineering standards.
 | [0711](0711-worse-harm-brings-more-police.md) | Worse harm brings more police and a helicopter, and a penalty is for what was done |
 | [0712](0712-the-badly-hurt-are-fetched.md) | The badly hurt, players too, are fetched by an ambulance and brought to a hospital |
 | [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |
+| [0720](0720-town-trees-have-a-species-and-seasons.md) | A tree of the town has a species from its tile, and a table says how it looks through the year |
+| [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |

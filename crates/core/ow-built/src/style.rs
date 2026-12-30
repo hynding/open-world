@@ -8,6 +8,7 @@
 
 use crate::covering::Covering;
 use crate::facade::Front;
+use crate::garden::Garden;
 
 /// The way of building that a building looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -242,6 +243,27 @@ impl Style {
         Self::ALL.get(usize::from(code)).copied()
     }
 
+    /// How often the front of a house in it has a garden of which sort.
+    pub(crate) fn garden(self) -> Garden {
+        let (hedge, shrubs, flowers, dry, climber) = match self {
+            Self::Plain => (0.24, 0.32, 0.14, 0.1, 0.08),
+            Self::Spanish => (0.16, 0.2, 0.18, 0.28, 0.42),
+            Self::Craftsman => (0.08, 0.3, 0.4, 0.12, 0.06),
+            Self::Ranch => (0.2, 0.36, 0.2, 0.14, 0.06),
+            Self::Cottage => (0.12, 0.18, 0.52, 0.08, 0.16),
+            Self::Traditional => (0.42, 0.18, 0.32, 0.02, 0.04),
+            Self::Contemporary => (0.3, 0.06, 0.04, 0.5, 0.05),
+            Self::Deco | Self::MidCentury => (0.24, 0.22, 0.12, 0.28, 0.14),
+        };
+        Garden {
+            hedge,
+            shrubs,
+            flowers,
+            dry,
+            climber,
+        }
+    }
+
     /// What a building in it looks like. `None` for a plain one.
     pub(crate) fn look(self) -> Option<&'static Look> {
         match self {
@@ -276,6 +298,9 @@ mod tests {
             assert_eq!(Style::named(style.name()), Some(style));
             assert_eq!(Style::from_code(style.code()), Some(style));
             assert_eq!(style.look().is_none(), style == Style::Plain);
+            let garden = style.garden();
+            let all = garden.hedge + garden.shrubs + garden.flowers + garden.dry;
+            assert!((0.5..=1.0).contains(&all), "{style:?} {all}");
         }
         assert_eq!(Style::named("gothic"), None);
         assert_eq!(Style::from_code(200), None);

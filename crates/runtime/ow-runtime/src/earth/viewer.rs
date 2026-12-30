@@ -38,6 +38,7 @@ use crate::earth::kites::KiteLayer;
 use crate::earth::labels::{LabelReach, SIGN_REACH_M, floats_at, project, put_before};
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
+use crate::earth::litter::LitterLayer;
 use crate::earth::low_deck::LowDeck;
 use crate::earth::maker_layer::MakerLayer;
 use crate::earth::marks::MarkLayer;
@@ -157,8 +158,8 @@ const MAP_LABEL_REACH: f64 = 4.0;
 /// returns to its starting height.
 const FRAMES_HELD_AFTER_LOADING: u64 = 3;
 /// How many layers lie on the ground and grow a patch at a time: docks, graves, drives, the foot
-/// of walls and lawns.
-const GROUND_LAYERS: u64 = 5;
+/// of walls, lawns, and petals and leaves.
+const GROUND_LAYERS: u64 = 6;
 /// The terrain may use the whole tile budget and the built layer half as
 /// much again.
 const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
@@ -373,6 +374,7 @@ pub struct EarthViewer {
     flora: FloraLayer,
     drives: DriveLayer,
     skirting: SkirtingLayer,
+    litter: LitterLayer,
     burials: BurialLayer,
     docks: DockLayer,
     lawn: LawnLayer,
@@ -801,6 +803,7 @@ impl EarthViewer {
             flora: FloraLayer::new().keeping_clear(config.beach_kept_clear.clone()),
             drives: DriveLayer::default(),
             skirting: SkirtingLayer::default(),
+            litter: LitterLayer::default(),
             burials: BurialLayer::default(),
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
@@ -928,6 +931,7 @@ impl EarthViewer {
         self.lawn.is_settled()
             && self.drives.is_settled()
             && self.skirting.is_settled()
+            && self.litter.is_settled()
             && self.burials.is_settled()
             && self.docks.is_settled()
             && self.terrain.as_ref().is_some_and(|terrain| {
@@ -2023,6 +2027,9 @@ impl EarthViewer {
         let density = told.map_or(1.0, |status| f64::from(status.plants));
         self.flora
             .set_density(context.ports.render.as_mut(), density);
+        if let Some(built) = &mut self.built {
+            built.show_day(context.ports.render.as_mut(), self.flora.day_of_year());
+        }
         if let (Some(terrain), Some(growth)) = (&mut self.terrain, self.flora.growth()) {
             terrain.set_growth(growth);
             // Creeks run on what the soil gives back, and rise while it rains.
@@ -2074,6 +2081,11 @@ impl EarthViewer {
                     let render = context.ports.render.as_mut();
                     self.skirting.update(render, eye, terrain, built);
                 }
+                if looks(turn, 5) || !self.litter.is_settled() {
+                    let render = context.ports.render.as_mut();
+                    let day = self.flora.day_of_year();
+                    self.litter.update(render, (eye, day), terrain, built);
+                }
                 if looks(turn, 4) || !self.lawn.is_settled() {
                     let layers = (terrain, built, &self.drives);
                     self.lawn.update(context.ports, eye, growth, layers);
@@ -2084,6 +2096,7 @@ impl EarthViewer {
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("flora.plants", stats.plants as f64);
         telemetry.gauge("flora.triangles", stats.triangles as f64);
+        telemetry.gauge("litter.trees", self.litter.count() as f64);
         telemetry.gauge("lawn.triangles", self.lawn.triangles() as f64);
         telemetry.gauge("flora.megabytes", stats.bytes as f64 / 1_048_576.0);
         if !self.flora_told && self.settled_at.is_some() && self.are_plants_settled() {
