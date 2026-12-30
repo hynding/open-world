@@ -2904,6 +2904,9 @@ impl ClientModule for EarthViewer {
                 && !play.controls.is_typing()
                 && play.photo.is_none();
             play.controls.free_pointer(free);
+            if self.hints.is_past(&play.notice.0, context.status) {
+                play.notice = (String::new(), 0);
+            }
             let quiet = play.notice.1 > 0 || play.guide.is_some() || points;
             self.hints.step(context, quiet);
         }

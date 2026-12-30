@@ -6,7 +6,7 @@ use crate::devices::Device;
 use crate::doable::{doable, hint, way_word};
 use crate::settings::Whereabouts;
 use ow_port_platform::Key;
-use ow_session::PlayerActivity;
+use ow_session::{PlayerActivity, PlayerStatus};
 
 /// How long somebody has to be at something before they are told how it goes, in seconds:
 /// longer than a hop off a kerb takes.
@@ -18,9 +18,17 @@ const LESSONS: &str = "Controls:";
 #[derive(Debug, Default)]
 pub(super) struct Hints {
     at: Option<(PlayerActivity, f64)>,
+    told: String,
 }
 
 impl Hints {
+    /// Whether `words` are a hint for something the player is no longer at.
+    pub(super) fn is_past(&self, words: &str, status: Option<&PlayerStatus>) -> bool {
+        !self.told.is_empty()
+            && self.told == words
+            && self.at.map(|(at, _)| at) != status.map(|status| status.activity)
+    }
+
     /// Tells the player the controls for what they are at, if that is new to them. `quiet`
     /// is whether something else is being told, which goes before.
     pub(super) fn step(&mut self, context: &mut ClientContext<'_>, quiet: bool) {
@@ -47,6 +55,7 @@ impl Hints {
         let words = hint(activity, &|key| context.name_of(key));
         context.settings.hints_seen.insert(word);
         if !words.is_empty() {
+            self.told.clone_from(&words);
             context.tell(words);
         }
     }
@@ -87,5 +96,26 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
         in_browser: context.ports.platform.capabilities().browser,
         doable: doable(activity, &name),
         names,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hint_is_past_once_the_player_is_at_something_else() {
+        let hints = Hints {
+            at: Some((PlayerActivity::OnFoot, 2.0)),
+            told: "On foot. Walk: W".to_owned(),
+        };
+        let at = |activity| PlayerStatus {
+            activity,
+            ..PlayerStatus::default()
+        };
+        let past = |words, activity| hints.is_past(words, Some(&at(activity)));
+        assert!(!past("On foot. Walk: W", PlayerActivity::OnFoot));
+        assert!(past("On foot. Walk: W", PlayerActivity::Driving));
+        assert!(!past("You found a shell", PlayerActivity::Driving));
     }
 }
