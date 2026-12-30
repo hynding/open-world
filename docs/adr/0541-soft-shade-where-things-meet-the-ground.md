@@ -12,9 +12,11 @@ four samples a dot away, and Bevy does not have it in browsers.
 
 ## Decision
 
-- Within 180 m the built tiles have one more mesh: dark strips that end in nothing, along the foot
-  of each building on the wall and on the ground, and on the wall under a cornice. It is made with
-  the other things that are only drawn near by, away from the frame.
+- Within 110 m of the camera dark strips that end in nothing lie along the foot of each building, on
+  the wall and on the ground. They are laid on the ground as it is drawn, in pieces of 2.5 m, for the
+  tiles of the town do not know how high it is. The land is cut into patches of 76 m, and one is made
+  in a frame.
+- The built tiles have one more mesh when near by, with the shade under cornices.
 - What the server sends within 60 m of the eye has a dark patch under it: wide and square under a
   vehicle, small and round under feet. It goes when the thing leaves the ground. All patches are
   one mesh.
@@ -22,8 +24,8 @@ four samples a dot away, and Bevy does not have it in browsers.
 
 ## Consequences
 
-- It works the same on every device and in both renderers, for one or two draws a tile and one for
-  the patches.
+- It works the same on every device and in both renderers, for one draw a tile, one a
+  patch of land and one for all that moves.
 - It takes light from sunlit ground too, where it is meant to take only the light from all around,
   so it is kept faint.
 - Corners between a wall and a roof, and the insides of rooms, have none.

@@ -64,6 +64,7 @@ mod scope;
 mod seabed;
 mod shade;
 mod signals;
+mod skirting;
 mod sky;
 mod small;
 mod sparks;
