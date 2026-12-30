@@ -719,6 +719,19 @@ mod tests {
         assert!((high - f64::from(wires_at)).abs() < 0.05, "{high}");
     }
 
+    /// How many bars there are in a mesh, and how many posts, by their corners and triangles.
+    fn bars_and_posts(mesh: &BuiltMesh) -> (usize, usize) {
+        let (corners, triangles) = (mesh.positions.len(), mesh.indices.len() / 3);
+        // 24 corners and 12 triangles a bar, 8 and 10 a post.
+        let posts = (triangles - corners / 2) / 6;
+        let bars = (corners - posts * 8) / 24;
+        assert_eq!(
+            (bars * 24 + posts * 8, bars * 12 + posts * 10),
+            (corners, triangles)
+        );
+        (bars, posts)
+    }
+
     #[test]
     fn a_fence_is_panels_and_a_gap_is_left_where_one_is_down() {
         let mut tile = BuiltTile::empty(sample_id());
@@ -737,19 +750,21 @@ mod tests {
         assert!((second.ends.0.height_m - 10.5).abs() < 0.02, "{second:?}");
         assert!((second.ends.1.height_m - 11.0).abs() < 0.02, "{second:?}");
         assert_eq!(all[2].ends.0, second.ends.1);
-        let boxes = |mesh: &BuiltMesh| mesh.indices.len() / 36;
         // One run of panels and five posts of fence, and one of hedge.
-        assert_eq!(boxes(&barriers_mesh_as(&tile, &|_| true)), 7);
+        assert_eq!(bars_and_posts(&barriers_mesh_as(&tile, &|_| true)), (2, 5));
         // A panel that is down leaves the posts of those beside it.
         let gap = barriers_mesh_as(&tile, &|number| number != second.number);
         let mut without = tile.clone();
         assert_eq!(without.leave_out_fences(at(0.0, 0.0), 0.1), 0);
         assert!(without.leave_out_fences(at(0.0, 0.0), 1_000.0) > 0);
         assert!(panels(&without).is_empty());
-        assert_eq!(boxes(&barriers_mesh_as(&without, &|_| true)), 0);
-        assert_eq!(boxes(&gap), 8);
+        assert_eq!(
+            bars_and_posts(&barriers_mesh_as(&without, &|_| true)),
+            (0, 0)
+        );
+        assert_eq!(bars_and_posts(&gap), (3, 5));
         let end = barriers_mesh_as(&tile, &|number| number != FIRST_PANEL);
-        assert_eq!(boxes(&end), 6);
+        assert_eq!(bars_and_posts(&end), (2, 4));
     }
 
     #[test]
@@ -780,12 +795,11 @@ mod tests {
             numbers(BarrierKind::GuardRail),
             from(FIRST_STRONG_PANEL + 4, 3)
         );
-        let boxes = |mesh: &BuiltMesh| mesh.indices.len() / 36;
         // Wall and stone, fence as before, and a rail on four posts. A gap leaves two runs.
         let all = barriers_mesh_as(&tile, &|_| true);
-        assert_eq!(boxes(&all), 2 + 6 + 5);
+        assert_eq!(bars_and_posts(&all), (4, 9));
         let gap = barriers_mesh_as(&tile, &|number| number != FIRST_STRONG_PANEL + 1);
-        assert_eq!(boxes(&gap), 4 + 6 + 5);
+        assert_eq!(bars_and_posts(&gap), (6, 9));
     }
 
     #[test]
