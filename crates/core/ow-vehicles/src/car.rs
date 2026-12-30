@@ -52,6 +52,9 @@ const SLIDES_FROM_RAD: f32 = 0.06;
 /// A car that slid under the handbrake goes straight again below this, in radians. Until
 /// then its helps let it slide.
 const STRAIGHT_BELOW_RAD: f32 = 0.05;
+/// How long the helps let a slide go on for a driver who holds the wheel straight, in
+/// seconds: one with much power would never come out of it by itself.
+const SLIDES_ON_S: f32 = 1.5;
 /// How far a car may slide before it is kept from spinning, and how much further until all
 /// of the help is used, in radians.
 const SPINS_FROM_RAD: f32 = 0.35;
@@ -265,6 +268,8 @@ pub struct Car {
     shift_left_s: f32,
     /// Whether the driver has thrown the car into a slide with the handbrake.
     thrown: bool,
+    /// For how long the wheel has been held straight in the slide since, in seconds.
+    straight_s: f32,
     /// What the ground under the car does for it.
     pub footing: Footing,
     /// Which of its parts hang loose or are gone.
@@ -288,6 +293,7 @@ impl Car {
             sliding: [0.0; WHEELS],
             shift_left_s: 0.0,
             thrown: false,
+            straight_s: 0.0,
             footing: Footing::default(),
             parts: Parts::WHOLE,
         }
@@ -412,7 +418,14 @@ impl Car {
         } else {
             0.0
         };
-        self.thrown = (self.thrown && slide_rad.abs() > STRAIGHT_BELOW_RAD)
+        let holds_it = controls.handbrake || controls.steer.abs() > THROWN_FROM_STEER;
+        self.straight_s = if holds_it {
+            0.0
+        } else {
+            self.straight_s + dt_seconds
+        };
+        let goes_on = self.straight_s < SLIDES_ON_S;
+        self.thrown = (self.thrown && goes_on && slide_rad.abs() > STRAIGHT_BELOW_RAD)
             || (controls.handbrake
                 && controls.steer.abs() > THROWN_FROM_STEER
                 && self.speed_m_s > HELPS_FROM_M_S);
