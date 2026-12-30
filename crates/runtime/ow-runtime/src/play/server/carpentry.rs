@@ -62,6 +62,9 @@ const BLOW_REACH_M: f64 = 1.5;
 const BLOW_THICK_M: f64 = 0.15;
 /// How hard a panel is hammered on, in joules.
 const HAMMER_J: f64 = 15.0;
+/// Where the places are that stand for a wall or a ramp to people on foot, as shares of its
+/// width and height from its middle: 0.8 m from one to the next.
+const BOARD_SHARES: [f32; 4] = [-0.5, -0.167, 0.167, 0.5];
 /// How many pieces a panel breaks into at most.
 const MOST_PIECES: usize = 6;
 /// The share of a car's speed that the pieces take with them.
@@ -810,6 +813,27 @@ impl PlayServer {
             .telemetry
             .log(Severity::Info, "play", "a player knocked a panel to pieces");
         Some(true)
+    }
+
+    /// Places along every wall and ramp that somebody on foot would walk into, close enough
+    /// to one another that nobody fits between.
+    pub(super) fn boards(&self) -> Vec<Geodetic> {
+        let structures = self.carpentry.structures.iter();
+        let upright = structures
+            .flat_map(|structure| &structure.panels)
+            .filter(|panel| panel.piece.kind != PieceKind::Floor);
+        let mut places = Vec::new();
+        for panel in upright {
+            for across in BOARD_SHARES {
+                for along in BOARD_SHARES {
+                    let on_panel = Vec3::new(panel.size_m.x * across, 0.0, panel.size_m.z * along);
+                    let at =
+                        panel.lies.translation + panel.lies.rotation.rotate(on_panel).as_dvec3();
+                    places.push(Geodetic::from_ecef(at));
+                }
+            }
+        }
+        places
     }
 
     /// One tick of what is built: puts up what a save has, and tells how much there is.
