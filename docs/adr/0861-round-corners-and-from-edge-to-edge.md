@@ -12,6 +12,8 @@ Whoever hung from an edge stopped at its end.
   meets it from the side it is on, and on along the other wall where two meet.
 - Which way along the edge a stick or key means is settled as it is first pushed, and
   holds until it is let go. The view may follow round a corner or not.
+  The key by which somebody came over the edge counts as away from the wall until it is
+  let go, since the view comes round behind them while they hold it.
 - Jump leaps where the edge ends, toward the side that is pushed: to another edge up to
   2.2 m off, half a metre higher to a metre lower. With the stick pulled back it leaps to
   a wall behind, up to 2.8 m from the one they are at. With no way up over the edge it

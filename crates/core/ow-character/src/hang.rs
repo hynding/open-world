@@ -75,15 +75,24 @@ const LEAPS_FOR_S: f64 = 0.35;
 /// How high over the straight way a leap goes, as a share of how far it is.
 const LEAP_ARC: f64 = 0.1;
 
+/// Where somebody who hangs goes as long as they hold the stick the same way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Goes {
+    /// Along the edge, to their right (1) or left (-1).
+    Along(f64),
+    /// Away from the wall, which is nowhere unless they leap.
+    Away,
+}
+
 /// What someone hangs from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Hang {
     /// The level unit direction to the wall.
     way: DVec3,
-    /// How the stick was held when they began to go along it, ahead and to the right,
-    /// and whether that was to their right (1) or left (-1). As long as it is held
-    /// like that they go on, also round a corner, where the view may not have followed.
-    goes: Option<((f32, f32), f64)>,
+    /// How the stick was held when they began to go that way, ahead and to the right.
+    /// As long as it is held like that they go on, also round a corner, where the view
+    /// may not have followed, and while the view comes round behind them.
+    goes: Option<((f32, f32), Goes)>,
 }
 
 impl Hang {
@@ -248,6 +257,14 @@ impl Character {
         self.jump_held = true;
     }
 
+    /// Takes how the stick is held as going away from the wall, by which they came over
+    /// the edge. Only pushing anew has them go anywhere from there.
+    pub(crate) fn keeps_going_away(&mut self, intent: &Intent) {
+        if let Some(hang) = self.hang.as_mut() {
+            hang.goes = Some(((intent.forward, intent.right), Goes::Away));
+        }
+    }
+
     /// Goes on hanging for one step. `was_held` is whether the jump control was
     /// held already.
     pub(crate) fn hang_on(
@@ -278,15 +295,25 @@ impl Character {
         };
         let goes = hang.goes.filter(|(held, _)| is_same(*held)).or_else(|| {
             let along = wish.dot(hang.right());
-            (along.abs() >= PUSHES_FROM).then_some((stick, along.signum()))
+            let goes = if along.abs() >= PUSHES_FROM {
+                Goes::Along(along.signum())
+            } else if wish.dot(hang.way) < -SQUARELY {
+                Goes::Away
+            } else {
+                return None;
+            };
+            Some((stick, goes))
         });
         let hang = Hang { goes, ..hang };
 
         // Off to another edge, if they jump toward one.
         let jumps = intent.jump && !was_held;
         let pushes = wish.dot(hang.way);
-        let is_away = pushes < -SQUARELY && goes.is_none();
-        let to_side = goes.map(|(_, side)| side);
+        let is_away = matches!(goes, Some((_, Goes::Away)));
+        let to_side = goes.and_then(|(_, goes)| match goes {
+            Goes::Along(side) => Some(side),
+            Goes::Away => None,
+        });
         if jumps && self.leaps(&hang, (to_side, is_away), rules, world) {
             return;
         }
@@ -306,7 +333,7 @@ impl Character {
 
         // Along it, hand over hand, as far as it goes, and round its corners.
         let speed_m_s = rules.shimmy_speed_m_s.max(0.0) * wish.length();
-        let motion = goes.map(|(_, side)| hang.right() * (side * speed_m_s * dt));
+        let motion = to_side.map(|side| hang.right() * (side * speed_m_s * dt));
         let next = motion.and_then(|motion| match world.sweep(self.position, motion) {
             None => look(self.position + motion).map(|edge| (self.position + motion, edge)),
             Some(_) => self
@@ -671,6 +698,36 @@ mod tests {
         };
         goes(&mut who, 4.0, north, &world);
         assert!(who.is_hanging() && who.position.z < -0.3, "{who:?}");
+    }
+
+    #[test]
+    fn whoever_still_holds_the_way_they_came_stays_while_the_view_comes_round() {
+        let world = Blocks(vec![Block::on_the_ground((-4.0, 4.0), (0.0, 6.0), ROOF_M)]);
+        let rules = CharacterRules::realistic();
+        let mut who = Character::new(DVec3::new(0.0, ROOF_M, 0.5), 0.0, &rules);
+        let low = Intent {
+            forward: 1.0,
+            dive: true,
+            ..Intent::default()
+        };
+        while who.mode != Mode::Climbing {
+            goes(&mut who, DT, low, &world);
+        }
+        // The view goes from north, away from the wall, round to south, while they still
+        // let themselves down.
+        for step in 0..=60_u8 {
+            let ahead = Intent {
+                forward: 1.0,
+                heading_rad: f32::from(step) / 60.0 * std::f32::consts::PI,
+                ..Intent::default()
+            };
+            goes(&mut who, 0.05, ahead, &world);
+        }
+        assert!(who.is_hanging() && who.position.x.abs() < 0.01, "{who:?}");
+        // Pushed anew it is toward the wall, and up.
+        goes(&mut who, 0.1, Intent::default(), &world);
+        goes(&mut who, 2.5, looks_south(1.0, 0.0, false), &world);
+        assert!(!who.is_hanging() && (who.position.y - ROOF_M).abs() < 0.01);
     }
 
     #[test]

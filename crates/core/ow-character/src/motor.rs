@@ -763,6 +763,7 @@ impl Character {
                     if self.is_crouched()
                         && self.lets_down(before.y, self.position - before, rules, world)
                     {
+                        self.keeps_going_away(intent);
                         self.carried = DVec3::ZERO;
                         return;
                     }
