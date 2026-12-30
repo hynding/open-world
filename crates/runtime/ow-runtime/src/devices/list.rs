@@ -42,7 +42,7 @@ impl Marker {
             return None;
         }
         let crowded = Hud::is_crowded(false, moment.viewport);
-        let line = panel_line_at_px(y / moment.text_scale, crowded)?;
+        let line = panel_line_at_px(y / moment.text_scale, crowded, moment.panel.len())?;
         moment.choices().iter().position(|(on, _)| *on == line)
     }
 

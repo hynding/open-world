@@ -1085,7 +1085,7 @@ mod tests {
             "",
             &["Cafe", "Welcome", "1 Coffee", "2 Pie", "0 Leave"],
         );
-        let at = crate::play::panel_line_middle_px(3);
+        let at = crate::play::panel_line_middle_px(3, shop.panel.len());
         let (keys, _) = read(
             &mut devices,
             &shop,

@@ -68,8 +68,8 @@ fn ways(activity: PlayerActivity) -> Ways {
                     ("Run", &[Key::ShiftLeft], Use::Hold),
                     ("Jump or climb", UP, Use::Hold),
                     ("Use what is near", USE, Use::Press),
-                    ("Crouch, or slide from a run", DOWN, Use::Hold),
-                    ("Roll on landing, or hang off an edge", DOWN, Use::Hold),
+                    ("Crouch or slide from a run", DOWN, Use::Hold),
+                    ("Roll on landing or hang off an edge", DOWN, Use::Hold),
                 ],
                 on_foot: true,
             };
