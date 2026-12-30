@@ -148,7 +148,7 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
         | PlayerActivity::OnTrain
         | PlayerActivity::OnCarousel
         | PlayerActivity::OnWheel => &[("Out", Key::E)],
-        PlayerActivity::Waiting | PlayerActivity::OnLift => &[],
+        PlayerActivity::Waiting | PlayerActivity::OnLift | PlayerActivity::Rescued => &[],
         PlayerActivity::OnFoot | PlayerActivity::Down | PlayerActivity::Climbing => &[
             ("Jump", Key::Space),
             ("Use", Key::E),

@@ -135,7 +135,11 @@ impl PlayServer {
     }
 
     /// How a police helicopter stands in the air.
-    fn helicopter_at(place: Geodetic, heading_rad: f64, speed_m_s: f64) -> Transform {
+    pub(in crate::play::server) fn helicopter_at(
+        place: Geodetic,
+        heading_rad: f64,
+        speed_m_s: f64,
+    ) -> Transform {
         let mut transform = Self::person_transform(place, heading_rad);
         // Nose down as it goes.
         let lean = (speed_m_s / FLIES_M_S * 0.16) as f32;

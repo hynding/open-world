@@ -515,6 +515,12 @@ impl PlayServer {
             )
         })?;
         self.medics.watch.sent += 1;
+        let station = self.traffic.station_for(call.place);
+        if let Some(words) =
+            station.map(|(name, _)| format!("An ambulance has set out from {name}."))
+        {
+            self.tell_near(call.place, &words, context);
+        }
         let from_m = self
             .traffic
             .responder(sent)

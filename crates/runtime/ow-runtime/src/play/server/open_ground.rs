@@ -98,7 +98,24 @@ fn outline(building: &Building, frame: &LocalFrame) -> Vec<(f64, f64)> {
     corners.map(|corner| flat(frame, *corner)).collect()
 }
 
+/// What takes up room around a frame, looked up once for many places.
+pub(super) struct Clear(Taken);
+
+impl Clear {
+    /// Whether no building, pier, road or tree is within `clear_m` metres of a place.
+    pub(super) fn is_free(&self, frame: &LocalFrame, at: Geodetic, clear_m: f64) -> bool {
+        let local = frame.to_local(at.to_ecef());
+        self.0.is_free((local.x, -local.z), clear_m)
+    }
+}
+
 impl PlayServer {
+    /// Everything that takes up room within `reach_m` metres of the origin of a level frame.
+    pub(super) fn clear_around(&self, frame: &LocalFrame, reach_m: f64) -> Clear {
+        let at = Geodetic::from_ecef(frame.to_world(DVec3::ZERO));
+        Clear(self.taken_around(at, reach_m))
+    }
+
     /// The first place with nothing within `clear_m` metres of it: `first`,
     /// or else the nearest to it that is found by looking round.
     pub(super) fn room_near(&self, first: Geodetic, clear_m: f64) -> Room {

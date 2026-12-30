@@ -1292,6 +1292,7 @@ impl Hud {
             | PlayerActivity::OnBus
             | PlayerActivity::Passenger
             | PlayerActivity::OnTrain
+            | PlayerActivity::Rescued
             | PlayerActivity::OnCarousel => {
                 let mut line = format!("{:.0} km/h", status.speed_m_s.abs() * 3.6);
                 if status.fuel >= 0.0 {

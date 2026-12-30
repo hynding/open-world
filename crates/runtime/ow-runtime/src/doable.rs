@@ -211,6 +211,7 @@ fn ways(activity: PlayerActivity) -> Ways {
         | PlayerActivity::OnCarousel
         | PlayerActivity::OnWheel
         | PlayerActivity::OnLift
+        | PlayerActivity::Rescued
         | PlayerActivity::Waiting => ("Along for the ride", &[GET_OUT]),
     };
     Ways {

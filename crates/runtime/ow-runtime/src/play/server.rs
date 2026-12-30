@@ -46,6 +46,7 @@ mod decks;
 mod eclipses;
 mod equipment;
 mod escalators;
+mod far_rescue;
 mod fetch;
 mod fire;
 mod fishing;
@@ -170,6 +171,7 @@ pub(crate) use looks::{is_own_color, own_color};
 pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews and lifeguards.
 pub(crate) const UNIFORM_COLORS: [[f32; 4]; 2] = [brigade::CREW_COLOR, rescue::GUARD_COLOR];
+pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
 pub use mods::{
@@ -439,6 +441,8 @@ pub struct PlayConfig {
     pub bus_lines: Vec<ow_traffic::BusLine>,
     /// What the stops of the trams are called, and where they are.
     pub tram_stations: Vec<(String, Geodetic)>,
+    /// Where fire engines, ambulances, rescue helicopters and rescue boats set out from.
+    pub stations: RescueStations,
     /// The stables of the world, where horses wait to be ridden.
     pub stables: Vec<Stable>,
     /// The yards of the world, where dirt bikes, kayaks and golf carts wait.
@@ -500,6 +504,7 @@ impl PlayConfig {
             lifeguard_posts: Vec::new(),
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),
+            stations: RescueStations::default(),
             stables: Vec::new(),
             yards: Vec::new(),
             sea_routes: Vec::new(),
@@ -661,6 +666,8 @@ struct Player {
     bus: Option<traffic::BusSeat>,
     /// The lift they ride, if they ride one.
     hoist: Option<lifts::LiftRide>,
+    /// The rescue crew that has them, if one does.
+    fetched: Option<far_rescue::Fetched>,
     /// The film they are or were in last.
     extra: Option<town::Extra>,
     /// The race they are in, or the last they were in.
@@ -1309,6 +1316,7 @@ pub struct PlayServer {
     snakes: snakes::Snakes,
     skunks: skunks::Skunks,
     rescues: rescue::Rescues,
+    far: far_rescue::FarRescues,
     pets: pet::Pets,
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
@@ -1587,6 +1595,7 @@ impl PlayServer {
         let mut snake_rules = ow_wildlife::SnakeRules::default();
         let mut skunk_rules = ow_wildlife::SkunkRules::default();
         let mut rescue_rules = ow_ocean::RescueRules::default();
+        let mut far_rescue_rules = ow_traffic::FarRescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
@@ -1694,6 +1703,7 @@ impl PlayServer {
             .and_then(|()| snake_rules.apply(&rules))
             .and_then(|()| skunk_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
+            .and_then(|()| far_rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
@@ -1794,13 +1804,18 @@ impl PlayServer {
                 ),
             )
             .with_halls(hall_rules),
-            traffic: traffic::Traffic::new(
-                traffic_rules,
-                emergency_rules,
-                collection_rules,
-                ice_cream_rules,
-                bus_lines,
-            ),
+            traffic: {
+                let mut traffic = traffic::Traffic::new(
+                    traffic_rules,
+                    emergency_rules,
+                    collection_rules,
+                    ice_cream_rules,
+                    bus_lines,
+                );
+                let stations = config_at_start.stations.fire.iter();
+                traffic.set_stations(stations.map(|it| (it.name.clone(), it.place)));
+                traffic
+            },
             brigade: brigade::Brigade::new(brigade_rules),
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             buckets: bucket::Buckets::new(bucket_rules),
@@ -1828,6 +1843,7 @@ impl PlayServer {
             snakes: snakes::Snakes::new(snake_rules),
             skunks: skunks::Skunks::new(skunk_rules),
             rescues: rescue::Rescues::new(rescue_rules),
+            far: far_rescue::FarRescues::new(far_rescue_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
             ladders: ladders::Ladders::default(),
@@ -1976,6 +1992,7 @@ impl PlayServer {
             self.rings.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
+            self.far.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
@@ -2105,6 +2122,8 @@ impl PlayServer {
             }
         } else if player.hoist.is_some() {
             PlayerActivity::OnLift
+        } else if player.fetched.is_some() {
+            PlayerActivity::Rescued
         } else if player.bus.is_some() {
             PlayerActivity::OnBus
         } else if player.surf.is_some() {
@@ -2421,6 +2440,7 @@ impl PlayServer {
                 bus: None,
                 shift: None,
                 hoist: None,
+                fetched: None,
                 extra: None,
                 race: None,
                 surfed: None,
@@ -2512,8 +2532,8 @@ impl PlayServer {
             self.parked.insert(
                 token,
                 Parked {
-                    place: player.place,
-                    deck_m: player.world_known.then_some(player.place.height_m),
+                    place: player.stood_at(),
+                    deck_m: player.world_known.then_some(player.stood_at().height_m),
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
                     injuries: player.fighter.injuries,
@@ -3265,7 +3285,10 @@ impl PlayServer {
         if self.leave_court(peer, context) || self.leave_sport(peer, context) {
             return;
         }
-        if !in_a_car && !panel_open && self.use_swimmer(peer, context) {
+        if !in_a_car
+            && !panel_open
+            && (self.use_swimmer(peer, context) || self.use_far(peer, context))
+        {
             return;
         }
         // Someone taken ill, or hurt and with a kit at hand, comes before whatever stands beside them.
@@ -3608,6 +3631,9 @@ impl PlayServer {
             return "Press Space to climb up, or C to drop".to_owned();
         }
         if let Some(prompt) = self.rescue_prompt(peer, player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.far_prompt(peer, player) {
             return prompt;
         }
         if let Some(prompt) = self.lift_prompt(player) {
@@ -4046,6 +4072,7 @@ impl PlayServer {
                 && player.along.is_none()
                 && player.bus.is_none()
                 && player.hoist.is_none()
+                && player.fetched.is_none()
                 && player.world_known
                 && player.air.is_none();
             // Whoever keeps low has a lower one.
@@ -4689,6 +4716,7 @@ impl ServerModule for PlayServer {
             self.step_snakes(dt, context);
             self.step_skunks(dt, context);
             self.step_rescues(dt, context);
+            self.step_far_rescues(dt, context);
             self.step_phones(dt, context);
             self.step_cabs(dt, context);
             self.step_fetches(dt, context);

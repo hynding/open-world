@@ -291,6 +291,7 @@ impl Way {
             PlayerActivity::OnBus
             | PlayerActivity::Passenger
             | PlayerActivity::OnLift
+            | PlayerActivity::Rescued
             | PlayerActivity::OnTrain
             | PlayerActivity::OnCarousel
             | PlayerActivity::OnWheel => Self::Aboard,
