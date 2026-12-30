@@ -1,15 +1,18 @@
 //! The dust wheels and hooves throw up where the ground is dry and not paved, and the
 //! spray wheels throw up from a wet road. Only what the
-//! player drives or rides does it: the server says what is under that.
+//! player drives or rides does it: the server says what is under that. A wall that comes
+//! down, and a building all the more, leaves a cloud of plaster and brick dust.
 
 use super::flames::{as_one, puff};
 use crate::ClientPorts;
+use ow_destruction::Material;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort,
 };
 use ow_session::{Appearance, PlayerStatus, Snapshot, StandIn};
+use ow_sound::{Noise, NoiseKind};
 use ow_terrain::Ground;
 
 /// How far a car goes from one puff of dust to the next, in metres.
@@ -56,6 +59,26 @@ const SPRAY_WET_FROM: f64 = 0.45;
 const SPRAY_FROM_M_S: (f32, f32) = (6.0, 24.0);
 const SPRAY_SHARE: f32 = 0.7;
 
+/// The dust of plaster, brick and mortar.
+const PLASTER: [f32; 3] = [0.5, 0.46, 0.4];
+/// How hard what is made of masonry and of timber has to come down to leave a cloud, in
+/// joules: what is cut from a tree or knocked off a fence leaves none.
+const CLOUD_FROM_J: (f32, f32) = (2.0e3, 9.0e5);
+/// How far a cloud reaches from its middle for each cube root of a joule, and the least and
+/// the most, in metres.
+const CLOUD_M_J: f32 = 0.055;
+const CLOUD_M: (f32, f32) = (1.0, 15.0);
+/// How many puffs one is made of: so many for each metre it reaches, and the most.
+const CLOUD_PUFFS_M: f32 = 5.0;
+const MOST_CLOUD_PUFFS: usize = 48;
+/// How large its puffs are in the end, as a share of how far it reaches, how long they are
+/// seen, in seconds, with more for each metre, and how much they hide.
+const CLOUD_PUFF_SHARE: (f32, f32) = (0.3, 0.6);
+const CLOUD_LASTS_S: (f32, f32) = (3.0, 0.45);
+const CLOUD_THICK: f32 = 1.5;
+/// The most puffs of clouds there are at once.
+const MOST_IN_CLOUDS: usize = 150;
+
 /// One puff.
 #[derive(Debug, Clone, Copy)]
 struct Puff {
@@ -64,6 +87,12 @@ struct Puff {
     color: [f32; 3],
     /// How much it hides, against the most.
     thick: f32,
+    /// How long it is seen, in seconds, and how large it is at first and in the end, in
+    /// metres.
+    lasts_s: f32,
+    size_m: (f32, f32),
+    /// How it is thrown, in metres per second in the world's axes; it soon comes to rest.
+    thrown_m_s: Vec3,
     /// What its ragged edge is made from.
     seed: u64,
 }
@@ -72,6 +101,8 @@ struct Puff {
 #[derive(Debug, Default)]
 pub(crate) struct DustLayer {
     puffs: Vec<Puff>,
+    /// Those of what has come down.
+    clouds: Vec<Puff>,
     /// Where the car was, and how far it has gone since the last puff, in metres.
     was: Option<DVec3>,
     gone_m: f64,
@@ -152,12 +183,55 @@ impl DustLayer {
                     age_s: 0.0,
                     color,
                     thick,
+                    lasts_s: LASTS_S,
+                    size_m: PUFF_M,
+                    thrown_m_s: Vec3::ZERO,
                     seed: self.thrown,
                 });
             }
         }
         let over = self.puffs.len().saturating_sub(MOST);
         self.puffs.drain(..over);
+    }
+
+    /// Leaves clouds where walls have come down.
+    pub(crate) fn comes_down(&mut self, noises: &[Noise]) {
+        for noise in noises {
+            let from_j = match noise.kind {
+                NoiseKind::Broke(Material::Masonry | Material::Concrete) => CLOUD_FROM_J.0,
+                NoiseKind::Broke(Material::Wood) => CLOUD_FROM_J.1,
+                _ => continue,
+            };
+            if noise.energy_j < from_j {
+                continue;
+            }
+            let reach_m = (CLOUD_M_J * noise.energy_j.cbrt()).clamp(CLOUD_M.0, CLOUD_M.1);
+            let count = ((reach_m * CLOUD_PUFFS_M) as usize).min(MOST_CLOUD_PUFFS);
+            let frame = LocalFrame::at_ecef(noise.at);
+            for _ in 0..count {
+                self.thrown += 1;
+                let mut rng = SeededRng::new(self.thrown ^ noise.at.x.to_bits());
+                let mut within =
+                    |least: f32, most: f32| rng.range(f64::from(least), f64::from(most)) as f32;
+                let (sin, cos) = within(0.0, std::f32::consts::TAU).sin_cos();
+                let (out, up) = (within(0.0, 0.7) * reach_m, within(0.0, 0.35) * reach_m);
+                let lasts_s = CLOUD_LASTS_S.0 + CLOUD_LASTS_S.1 * reach_m;
+                let size_m = within(CLOUD_PUFF_SHARE.0, CLOUD_PUFF_SHARE.1) * reach_m;
+                let way = Vec3::new(cos, within(0.0, 0.3), sin) * (reach_m * 0.5);
+                self.clouds.push(Puff {
+                    at: frame.to_world(Vec3::new(cos * out, up, sin * out).as_dvec3()),
+                    age_s: 0.0,
+                    color: PLASTER,
+                    thick: CLOUD_THICK,
+                    lasts_s: lasts_s * within(0.6, 1.0),
+                    size_m: (size_m * 0.5, size_m),
+                    thrown_m_s: frame.direction_to_world(way.as_dvec3()).as_vec3(),
+                    seed: self.thrown,
+                });
+            }
+        }
+        let over = self.clouds.len().saturating_sub(MOST_IN_CLOUDS);
+        self.clouds.drain(..over);
     }
 
     fn erase(&mut self, render: &mut dyn RenderPort) {
@@ -181,11 +255,13 @@ impl DustLayer {
         let render = ports.render.as_mut();
         self.erase(render);
         let seconds = dt.clamp(0.0, 1.0) as f32;
-        self.puffs.retain_mut(|puff| {
-            puff.age_s += seconds;
-            puff.age_s < LASTS_S
-        });
-        let Some(first) = self.puffs.first() else {
+        for puffs in [&mut self.puffs, &mut self.clouds] {
+            puffs.retain_mut(|puff| {
+                puff.age_s += seconds;
+                puff.age_s < puff.lasts_s
+            });
+        }
+        let Some(first) = self.clouds.first().or(self.puffs.first()) else {
             return;
         };
         let frame = LocalFrame::at(Geodetic::from_ecef(first.at));
@@ -200,12 +276,16 @@ impl DustLayer {
         let pieces = self
             .puffs
             .iter()
+            .chain(&self.clouds)
             .map(|dust| {
-                let share = dust.age_s / LASTS_S;
+                let share = dust.age_s / dust.lasts_s;
                 let mut rng = SeededRng::new(dust.seed);
                 let mut rough = || rng.next_f64() as f32;
-                let size = PUFF_M.0 + (PUFF_M.1 - PUFF_M.0) * share.sqrt();
+                let size = dust.size_m.0 + (dust.size_m.1 - dust.size_m.0) * share.sqrt();
                 let foot = frame.to_local(dust.at).as_vec3();
+                // The air stops what is thrown within about a second.
+                let thrown = dust.thrown_m_s * (1.0 - (-dust.age_s).exp());
+                let foot = foot + frame.direction_to_local(thrown.as_dvec3()).as_vec3();
                 let at = foot
                     + Vec3::Y * (RISES_M_S * dust.age_s).max(size * OVER_GROUND)
                     + wind * (DRIFTS_SHARE * dust.age_s);
@@ -304,6 +384,38 @@ mod tests {
         assert!(dust_after(Ground::Sand, 0.0) > 0);
         assert_eq!(dust_after(Ground::Paved, 0.0), 0);
         assert_eq!(dust_after(Ground::Earth, 0.8), 0);
+    }
+
+    #[test]
+    fn a_house_that_falls_leaves_a_large_cloud_and_a_felled_tree_none() {
+        let after = |material: Material, energy_j: f32, seconds: f64| {
+            let mut ports = ClientPorts::null();
+            let mut layer = DustLayer::default();
+            let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 5.0));
+            let noise = Noise {
+                kind: NoiseKind::Broke(material),
+                at: frame.origin,
+                energy_j,
+            };
+            layer.comes_down(&[noise]);
+            let begun = layer.clouds.len();
+            let nothing = Snapshot {
+                tick: 0,
+                entities: Vec::new(),
+            };
+            for _ in 0..(seconds * 10.0) as usize {
+                layer.update(&mut ports, (None, &nothing), frame.origin, 0.1, 1.0);
+            }
+            assert_eq!(layer.drawn.is_some(), !layer.clouds.is_empty());
+            (begun, layer.clouds.len())
+        };
+        let (house, left) = after(Material::Masonry, 1.0e7, 2.0);
+        assert!(house >= 40 && left > 0);
+        assert_eq!(after(Material::Masonry, 1.0e7, 11.0).1, 0);
+        let (wall, _) = after(Material::Masonry, 8.0e3, 0.1);
+        assert!(wall > 0 && wall < house / 2);
+        assert_eq!(after(Material::Wood, 3.0e5, 0.1).0, 0);
+        assert_eq!(after(Material::Glass, 1.0e7, 0.1).0, 0);
     }
 
     #[test]

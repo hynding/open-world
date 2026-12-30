@@ -13,10 +13,12 @@ use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, EIGHT_STEPS_UP, Hole, LESS_DEEP, MOST_LESS_DEEP, OPEN_DOOR, Site,
     WALL_THICKNESS_M, linear, local_corners, variation,
 };
+use crate::mural::add_murals;
 use crate::own_walls::add_own_walls;
 use crate::pads::PAD_RADIUS_M;
-use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::paint::{PAINT_FROM_LEVEL, Plan, is_paving_beside, is_street_on_foot};
 use crate::room::DEEP_M;
+use crate::ruin::clear_ruins;
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Road, RoadKind, Roof};
 use crate::trim::{add_balconies, add_trims};
 use ow_geo::Geodetic;
@@ -155,18 +157,42 @@ impl Streets {
                 RoadKind::Major | RoadKind::Minor | RoadKind::Residential => false,
                 _ => continue,
             };
-            let edge_m = road.reaches_m();
-            for pair in road.points.windows(2) {
-                let [a, b] = pair else { continue };
-                let stretch = Stretch {
-                    from: self.plan(a.point),
-                    to: self.plan(b.point),
-                    heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
-                    is_alley,
-                    edge_m,
-                };
-                self.stretches.push(stretch);
+            self.add_road(road, is_alley);
+        }
+    }
+
+    /// Adds the streets for people on foot among roads, whose paving takes the place of a
+    /// pavement. No door is put to look on one.
+    pub(crate) fn add_on_foot<'r>(&mut self, roads: impl IntoIterator<Item = &'r Road>) {
+        for road in roads {
+            if is_street_on_foot(road) || is_paving_beside(road) {
+                self.add_road(road, false);
             }
+        }
+    }
+
+    /// Only the streets for people on foot of a tile and of the roads `beside` it.
+    pub(crate) fn on_foot(&self, tile: &BuiltTile, beside: &[&Road]) -> Self {
+        let mut streets = Self {
+            stretches: Vec::new(),
+            ..*self
+        };
+        streets.add_on_foot(tile.roads.iter().chain(beside.iter().copied()));
+        streets
+    }
+
+    fn add_road(&mut self, road: &Road, is_alley: bool) {
+        let edge_m = road.reaches_m();
+        for pair in road.points.windows(2) {
+            let [a, b] = pair else { continue };
+            let stretch = Stretch {
+                from: self.plan(a.point),
+                to: self.plan(b.point),
+                heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
+                is_alley,
+                edge_m,
+            };
+            self.stretches.push(stretch);
         }
     }
 
@@ -203,6 +229,21 @@ impl Streets {
                 ))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// The way from a place to the line of the nearest street that is no alley, in metres.
+    pub(crate) fn nearest(&self, at: Plan) -> Option<Plan> {
+        self.stretches
+            .iter()
+            .filter(|stretch| !stretch.is_alley)
+            .map(|stretch| {
+                let way = (stretch.to.0 - stretch.from.0, stretch.to.1 - stretch.from.1);
+                let to = (at.0 - stretch.from.0, at.1 - stretch.from.1);
+                let square = (way.0 * way.0 + way.1 * way.1).max(1e-9);
+                let share = ((to.0 * way.0 + to.1 * way.1) / square).clamp(0.0, 1.0);
+                (way.0 * share - to.0, way.1 * share - to.1)
+            })
+            .min_by(|a, b| hypot(a.0, a.1).total_cmp(&hypot(b.0, b.1)))
     }
 
     /// How far the nearest street, or alley, is that a wall looks on from its
@@ -305,12 +346,19 @@ fn wall_on(
 /// themselves already in `mesh` it gives what
 /// [`buildings_look_as`](crate::buildings_look_as) does.
 pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
+    let from_index = mesh.indices.len();
+    add_on_walls(mesh, tile, lost_walls);
+    clear_ruins(mesh, from_index, tile, lost_walls);
+}
+
+fn add_on_walls(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
     add_balconies(mesh, tile, lost_walls);
     add_trims(mesh, tile, lost_walls);
     add_billboards(mesh, tile, true);
+    add_murals(mesh, tile, lost_walls);
     let Some(streets) = Streets::of(tile) else {
         return;
     };

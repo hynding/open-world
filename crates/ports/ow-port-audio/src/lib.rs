@@ -22,6 +22,8 @@ pub enum AudioError {
     UnknownVoice(VoiceHandle),
     /// The sound data could not be decoded; the text says why.
     Malformed(String),
+    /// The sound goes on for longer than was allowed.
+    TooLong,
     /// No audio device is available.
     NoDevice,
 }
@@ -32,6 +34,7 @@ impl fmt::Display for AudioError {
             Self::UnknownSound(s) => write!(f, "unknown sound {}", s.0),
             Self::UnknownVoice(v) => write!(f, "unknown voice {}", v.0),
             Self::Malformed(why) => write!(f, "sound data is malformed: {why}"),
+            Self::TooLong => write!(f, "the sound is too long"),
             Self::NoDevice => write!(f, "no audio device is available"),
         }
     }
@@ -66,6 +69,9 @@ pub enum AudioBus {
     /// Interface sounds.
     Interface,
 }
+
+/// The longest sound that [`AudioPort::load_sound`] takes, in seconds.
+pub const LONGEST_SOUND_S: f64 = 600.0;
 
 /// How to play a sound.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,7 +154,14 @@ pub trait AudioPort: Send {
     /// What this adapter can do.
     fn capabilities(&self) -> AudioCapabilities;
     /// Decodes and stores a sound from the bytes of an audio file.
-    fn load_sound(&mut self, bytes: &[u8]) -> Result<SoundHandle, AudioError>;
+    fn load_sound(&mut self, bytes: &[u8]) -> Result<SoundHandle, AudioError> {
+        self.load_sound_within(bytes, LONGEST_SOUND_S)
+    }
+    /// The same for a file from a stranger, which may be made to do harm: a
+    /// small one can hold hours. One that goes on for longer than `most_s`
+    /// seconds is refused, and no more of it than that is decoded, whatever
+    /// the file says of its own length.
+    fn load_sound_within(&mut self, bytes: &[u8], most_s: f64) -> Result<SoundHandle, AudioError>;
     /// Releases a sound.
     fn unload_sound(&mut self, sound: SoundHandle) -> Result<(), AudioError>;
     /// Starts playing a sound.

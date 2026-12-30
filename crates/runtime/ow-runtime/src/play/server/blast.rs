@@ -1,6 +1,6 @@
 //! Gas that has gathered goes off when it is lit.
 //!
-//! The push of the air breaks the windows of shops, brings down what stands close by,
+//! The push of the air breaks the windows of shops and the walls next to it, brings down what stands close by,
 //! pushes cars and loose things away and knocks people over, each as far out as its
 //! pressure says. It leaves a crater in the road, and people run from the noise. As with
 //! cars, whoever goes down gets up again.
@@ -68,6 +68,16 @@ pub struct BlastWatch {
     pub craters: Vec<(Geodetic, f64)>,
 }
 
+/// A blast that a tool or a check asks for, put in the server's world as a resource. It is
+/// taken on the next tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GoOff {
+    /// Where on the ground it goes off.
+    pub place: Geodetic,
+    /// Its energy in joules.
+    pub energy_j: f64,
+}
+
 /// The hole a blast left in the road.
 struct Crater {
     at: Geodetic,
@@ -101,6 +111,11 @@ impl Blasts {
             rules,
             ..Self::default()
         }
+    }
+
+    /// Has whoever is there be knocked over when next that is looked at.
+    pub(super) fn push(&mut self, one: Oncoming) {
+        self.pushes.push(one);
     }
 
     /// What pushes people over that has not yet.
@@ -159,6 +174,7 @@ impl PlayServer {
         let before = self.blasts.watch.clone();
         self.blast_things(middle, energy_j, context);
         self.blast_windows(middle, energy_j, context);
+        self.blast_walls(middle, energy_j, context);
         self.blast_posts(middle, energy_j, context);
         self.blast_people(middle, energy_j);
         let ran = self
@@ -379,6 +395,9 @@ impl PlayServer {
     /// One tick of what blasts leave: the shaking dies down, and craters nobody has been
     /// near for long are filled in.
     pub(super) fn step_blasts(&mut self, context: &mut ServerContext<'_>) {
+        if let Some(one) = context.world.remove_resource::<GoOff>() {
+            self.set_off(one.place, one.energy_j, context);
+        }
         let now_s = context.clock.simulated_seconds();
         self.blasts
             .recent

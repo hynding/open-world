@@ -29,6 +29,9 @@ rule_struct! {
         parakeet_share: 0.3,
         /// The share, 0 to 1, of the places on the hills rabbits might be that quail have.
         quail_share: 0.4,
+        /// The share of the usual distance at which animals run from someone
+        /// who keeps low, 0 to 1.
+        crouched_share: 0.45,
     }
 }
 

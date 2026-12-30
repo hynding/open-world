@@ -10,11 +10,12 @@
 use super::road_marks;
 use super::server::{Post, posts_beside, posts_of};
 use crate::again::Again;
+use crate::earth::street_things;
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Fitting, FittingKind, GeoPoint, HouseDoor, KerbBins, Lift, ParkingRoom, ShopWindow,
     StreetLight, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
-    fittings, has_docks, house_doors, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
+    has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
     street_lights,
 };
 use ow_geo::{Geodetic, TileId};
@@ -132,7 +133,7 @@ impl Collidable for BuiltTile {
     const WORKING: &'static [Work<Self>] = &[
         |tile, work| {
             let lights = street_lights(tile);
-            let things = fittings(tile, &road_marks(tile));
+            let things = street_things(tile, &road_marks(tile));
             work.posts = posts_of(&lights, &things);
             work.chargers = lights.into_iter().filter(|light| light.charges).collect();
             let is_stop = |thing: &&Fitting| {
@@ -654,7 +655,8 @@ pub struct GroundTiles {
 pub(super) struct Opened {
     /// Its number in its tile.
     pub(super) building: u32,
-    /// What its damage record says of its front door and of the windows of its shop.
+    /// What its damage record says of its front door, of the windows of its shop, and of the
+    /// walls that have come down with what was over them.
     pub(super) record: u64,
     /// The numbers of its other windows that are broken.
     pub(super) panes: Vec<u32>,
@@ -785,6 +787,23 @@ impl GroundTiles {
     /// through.
     pub(super) fn let_through(&mut self, broken: BTreeMap<TileId, Open>) {
         self.doors.broken = broken;
+    }
+
+    /// Whether a building lies in a heap.
+    pub(super) fn has_fallen(&self, tile: TileId, building: u32) -> bool {
+        let gone = self.doors.broken.get(&tile);
+        gone.is_some_and(|gone| {
+            gone.iter()
+                .any(|one| one.building == building && is_fallen(one.record))
+        })
+    }
+
+    /// The buildings that lie in a heap, by their tiles.
+    pub(super) fn fallen(&self) -> impl Iterator<Item = (TileId, u32)> + '_ {
+        self.doors.broken.iter().flat_map(|(tile, gone)| {
+            let heaps = gone.iter().filter(|one| is_fallen(one.record));
+            heaps.map(|one| (*tile, one.building))
+        })
     }
 
     /// Whether the front door of a house stands open, for whoever would walk

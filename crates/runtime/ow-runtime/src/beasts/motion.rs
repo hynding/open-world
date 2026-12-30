@@ -66,7 +66,7 @@ fn eased(was: f32, to: f32, dt: f32, takes_s: f32) -> f32 {
 impl Motion {
     /// How the animal with an id holds itself when it is first seen.
     pub(crate) fn new(id: NetId) -> Self {
-        let mut own = SeededRng::new(u64::from(id.0)).fork(0x6265_6173);
+        let mut own = SeededRng::new(id.0).fork(0x6265_6173);
         Self {
             strides: own.next_f64() as f32,
             speed_m_s: 0.0,

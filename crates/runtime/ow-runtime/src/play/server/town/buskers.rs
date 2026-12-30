@@ -944,15 +944,17 @@ impl PlayServer {
         let local_hours = self.local_hours(simulated_seconds);
         let outdoors = self.weather.outdoor_share();
         let (number, plays) = self.town.street.turn(local_hours, outdoors);
+        // The streets without cars are where a parade goes.
+        let parade = self.has_parade(simulated_seconds);
         Turn {
             number,
             plays,
-            has_market: self.town.street.market_is_held(local_hours, outdoors),
+            has_market: !parade && self.town.street.market_is_held(local_hours, outdoors),
             has_trucks: self.town.street.trucks_are_out(local_hours, outdoors),
             yard_sales: self.town.street.yard_sales_on(local_hours, outdoors),
             mail: self.town.street.mail_has_come_to(local_hours, outdoors),
-            has_concert: self.town.street.concert_is_held(local_hours, outdoors),
-            has_film: self.town.street.film_is_shot(local_hours, outdoors),
+            has_concert: !parade && self.town.street.concert_is_held(local_hours, outdoors),
+            has_film: !parade && self.town.street.film_is_shot(local_hours, outdoors),
             has_race: self.town.running.race_is_held(local_hours, outdoors),
         }
     }

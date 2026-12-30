@@ -42,6 +42,9 @@ const GUITARS_APART_S: f64 = 3_600.0;
 const BAND_DB: f32 = 92.0;
 const BAND_WITHIN_M: f64 = 220.0;
 const SPEAKERS_UP_M: f64 = 2.2;
+/// The same for the drums of a parade, which all play one march.
+const DRUMS_DB: f32 = 88.0;
+const DRUMS_WITHIN_M: f64 = 160.0;
 /// A car that has lost this share of its strength has no power.
 const DEAD_FROM: f32 = 0.995;
 /// How long the station is shown after it is tuned to, in seconds.
@@ -251,8 +254,8 @@ impl Radios {
         }
     }
 
-    /// Whoever plays nearest by, if anybody does: a band on a stage before
-    /// somebody with a guitar.
+    /// Whoever plays nearest by, if anybody does: a band on a stage before the drums of a
+    /// parade, and those before somebody with a guitar.
     fn on_the_street(&mut self, scene: &SoundScene<'_>, air: OnAir, mixer: &mut Mixer) -> bool {
         let before = self.playing.take();
         let nearest = |wanted: StandIn, within_m: f64| {
@@ -277,7 +280,11 @@ impl Radios {
             let up = at.normalize_or(DVec3::Y);
             (id, at + up * SPEAKERS_UP_M, Station::Stage, BAND_DB)
         });
-        let found = band.or_else(|| {
+        let drums = || {
+            nearest(StandIn::Drumming, DRUMS_WITHIN_M)
+                .map(|(id, at, _)| (id, at, Station::Drums, DRUMS_DB))
+        };
+        let found = band.or_else(drums).or_else(|| {
             nearest(StandIn::Strumming, GUITAR_WITHIN_M)
                 .map(|(id, at, _)| (id, at, Station::Street, GUITAR_DB))
         });
@@ -288,7 +295,8 @@ impl Radios {
         self.passing = None;
         // Everyone who listens hears the same song, and each who plays has
         // their own.
-        let mut rng = SeededRng::new(0x6775_6974).fork(id.0);
+        let player = if station == Station::Drums { 0 } else { id.0 };
+        let mut rng = SeededRng::new(0x6775_6974).fork(player);
         mixer.on_air(Playing {
             set: Set::Of(id),
             station,

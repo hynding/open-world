@@ -4,7 +4,7 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightHandle,
     MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderCapabilities, RenderError,
-    RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle, validate_look,
+    RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle, sharpness_of, validate_look,
 };
 use std::collections::BTreeMap;
 
@@ -22,6 +22,8 @@ pub struct NullRender {
     environment: EnvironmentDesc,
     pictures: Vec<String>,
     sea: SeaDesc,
+    /// What was asked for, if anything was.
+    sharpness: Option<f32>,
     origin: DVec3,
 }
 
@@ -72,6 +74,11 @@ impl NullRender {
     /// The sea most recently set.
     pub fn sea(&self) -> &SeaDesc {
         &self.sea
+    }
+
+    /// The share of the window's dots the scene is drawn with.
+    pub fn sharpness(&self) -> f32 {
+        self.sharpness.unwrap_or(1.0)
     }
 
     /// The environment most recently set.
@@ -236,6 +243,10 @@ impl RenderPort for NullRender {
 
     fn set_sea(&mut self, sea: SeaDesc) {
         self.sea = sea;
+    }
+
+    fn set_sharpness(&mut self, share: f32) {
+        self.sharpness = Some(sharpness_of(share));
     }
 
     fn set_origin(&mut self, origin: DVec3) {
