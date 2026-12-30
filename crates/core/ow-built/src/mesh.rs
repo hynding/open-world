@@ -172,6 +172,19 @@ impl BuiltMesh {
         self.indices.is_empty()
     }
 
+    /// Adds another mesh of the same tile, one with walls to one with walls and one without to
+    /// one without.
+    pub fn append(&mut self, other: Self) {
+        let first = u32::try_from(self.positions.len()).unwrap_or(u32::MAX);
+        self.positions.extend(other.positions);
+        self.normals.extend(other.normals);
+        self.colors.extend(other.colors);
+        self.uvs.extend(other.uvs);
+        let indices = other.indices.into_iter();
+        self.indices
+            .extend(indices.map(|index| index.saturating_add(first)));
+    }
+
     /// The number of triangles.
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3

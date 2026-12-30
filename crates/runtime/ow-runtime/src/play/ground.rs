@@ -13,10 +13,10 @@ use crate::again::Again;
 use crate::earth::street_things;
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, Fitting, FittingKind, GeoPoint, HouseDoor, KerbBins, Lift, ParkingRoom, ShopWindow,
-    StreetLight, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
-    has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
-    street_lights,
+    BuiltTile, Fitting, FittingKind, GeoPoint, HallDoor, HouseDoor, KerbBins, Lift, ParkingRoom,
+    ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid,
+    door_steps, halls, has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of,
+    shop_windows, solid_as, street_lights,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -126,6 +126,8 @@ pub(super) struct BuiltWork {
     pub(super) reaches: Vec<Option<(DVec3, f64)>>,
     /// The lifts of its tall buildings.
     pub(super) lifts: Vec<Lift>,
+    /// The buildings people walk into to do something there.
+    pub(super) halls: Vec<HallDoor>,
 }
 
 impl Collidable for BuiltTile {
@@ -149,6 +151,7 @@ impl Collidable for BuiltTile {
         |tile, work| {
             work.windows = shop_windows(tile);
             work.lifts = lifts(tile);
+            work.halls = halls(tile, &|_| 0);
             work.reaches = tile.buildings.iter().map(reach_of).collect();
         },
     ];

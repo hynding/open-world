@@ -146,10 +146,10 @@ impl Town {
                 }
                 let seat = benches
                     .iter()
-                    .filter(|bench| takes_a_seat || bench.is_a_table)
+                    .filter(|bench| takes_a_seat || bench.is_a_table())
                     .filter(|bench| {
                         let (away_m, up_m) = apart(here, bench.foot);
-                        if bench.is_a_table {
+                        if bench.is_a_table() {
                             return away_m <= TABLE_WITHIN_M && up_m.abs() <= TABLE_LEVEL_M;
                         }
                         away_m <= BENCH_WITHIN_M && up_m.abs() <= BENCH_WITHIN_M
@@ -160,7 +160,7 @@ impl Town {
                     // Whoever cannot get there looks no more until they are farther on.
                     person.rested_at = Some(bench.foot);
                     let before = seat_at(bench, end).before;
-                    if bench.is_a_table && !is_clear_way(&self.stretches, ground, here, before) {
+                    if bench.is_a_table() && !is_clear_way(&self.stretches, ground, here, before) {
                         continue;
                     }
                     seats.push((bench.key, end));

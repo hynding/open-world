@@ -15,7 +15,7 @@ mod by_shot;
 pub(super) use by_shot::{Glass, PaneKey};
 
 use super::PlayServer;
-use super::bench::{Bench, by_bench};
+use super::bench::{Bench, BenchWay, by_bench};
 use super::ladders::Stem;
 use super::noise::LANDS_IN_S;
 use super::parts::Shed;
@@ -755,7 +755,7 @@ impl Damage {
             Bench { foot, ..table }
         });
         let cafes = self.of_kind(FittingKind::CafeTable).map(|table| Bench {
-            is_a_table: true,
+            way: BenchWay::Table,
             ..table
         });
         self.of_kind(FittingKind::Bench).chain(tables).chain(cafes)
@@ -771,7 +771,7 @@ impl Damage {
                     key: *key,
                     foot: trunk.foot,
                     heading_rad,
-                    is_a_table: false,
+                    way: BenchWay::Bench,
                 }),
                 _ => None,
             })

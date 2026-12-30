@@ -1,4 +1,4 @@
-//! Sitting down on the benches along the streets.
+//! Sitting down on the benches along the streets and the seats in halls.
 //!
 //! Whoever sits gets their breath back sooner, wins back health and stops
 //! aching. Any move gets them up again, and so does the bench being knocked
@@ -39,8 +39,34 @@ pub(super) struct Bench {
     pub(super) foot: Geodetic,
     /// The compass direction it faces, in radians.
     pub(super) heading_rad: f64,
-    /// Whether it is two chairs that face each other over a table.
-    pub(super) is_a_table: bool,
+    /// How people sit on it.
+    pub(super) way: BenchWay,
+}
+
+/// How people sit on something.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum BenchWay {
+    /// Two beside each other.
+    Bench,
+    /// Two on chairs that face each other over a table.
+    Table,
+    /// One alone, who gets up to stand `beside` it.
+    Chair { beside: Geodetic },
+}
+
+impl Bench {
+    /// How many people it is for.
+    fn seats(&self) -> usize {
+        match self.way {
+            BenchWay::Chair { .. } => 1,
+            BenchWay::Bench | BenchWay::Table => 2,
+        }
+    }
+
+    /// Whether it is two chairs at a table.
+    pub(super) fn is_a_table(&self) -> bool {
+        self.way == BenchWay::Table
+    }
 }
 
 /// Where whoever sits at an end of a bench is.
@@ -56,7 +82,14 @@ pub(super) struct Seat {
 
 /// The seat at an end of a bench, 0 or 1.
 pub(super) fn seat_at(bench: &Bench, end: usize) -> Seat {
-    if bench.is_a_table {
+    if let BenchWay::Chair { beside } = bench.way {
+        return Seat {
+            place: bench.foot,
+            before: beside,
+            heading_rad: bench.heading_rad,
+        };
+    }
+    if bench.is_a_table() {
         // Whoever sits to the right looks to the left. They come from the street.
         let side = end as f64 * 2.0 - 1.0;
         let along_m = side * CHAIR_OUT_M;
@@ -120,21 +153,25 @@ impl PlayServer {
         {
             return None;
         }
-        let bench = self
-            .damage
-            .benches()
-            .map(|bench| (bench, bench.foot.to_ecef().distance(player.place.to_ecef())))
-            .filter(|(_, far)| *far <= self.rest_rules.reach_m)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(bench, _)| bench)?;
-        let taken = |end: usize| {
+        let taken = |bench: &Bench, end: usize| {
             self.players
                 .values()
                 .filter_map(|other| other.sits)
                 .any(|sits| sits.bench == bench.key && sits.end == end)
                 || self.town.has_seat(bench.key, end)
+                || self.town.has_hall_seat(bench.key)
         };
-        (0..2).find(|end| !taken(*end)).map(|end| (bench, end))
+        self.damage
+            .benches()
+            .chain(self.town.hall_seats())
+            .map(|bench| (bench, bench.foot.to_ecef().distance(player.place.to_ecef())))
+            .filter(|(_, far)| *far <= self.rest_rules.reach_m)
+            .filter_map(|(bench, far)| {
+                let end = (0..bench.seats()).find(|end| !taken(&bench, *end))?;
+                Some((bench, end, far))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(bench, end, _)| (bench, end))
     }
 
     /// What the use control would do with a bench.
@@ -195,7 +232,12 @@ impl PlayServer {
         let rules = self.rest_rules;
         let full = self.character_rules;
         let mut up = Vec::new();
-        let standing: Vec<StandingKey> = self.damage.benches().map(|bench| bench.key).collect();
+        let standing: Vec<StandingKey> = self
+            .damage
+            .benches()
+            .chain(self.town.hall_seats())
+            .map(|bench| bench.key)
+            .collect();
         for (peer, player) in &mut self.players {
             let Some(sits) = player.sits else {
                 continue;
@@ -266,7 +308,7 @@ mod tests {
             ),
             foot,
             heading_rad: 0.7,
-            is_a_table: true,
+            way: BenchWay::Table,
         };
         let frame = LocalFrame::at(foot);
         let [left, right] = [0, 1].map(|end| seat_at(&bench, end));
