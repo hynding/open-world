@@ -75,6 +75,14 @@ const TURNS_AT_MOST_RAD_S: f64 = 0.15;
 /// How near its place the player opens the parachute however high they
 /// still are, in metres.
 const OPENS_WITHIN_M: f64 = 100.0;
+/// The metres down for each metre along above which the suit's nose is pushed
+/// down: somewhat more than it glides at by itself. With the wind behind it
+/// the suit would else come over its place with height to spare, and a
+/// parachute takes long to lose it.
+const DIVES_ABOVE: f64 = 0.5;
+/// How nearly the suit flies at its place before it dives, in radians: a
+/// turn costs height of its own.
+const DIVES_WITHIN_RAD: f64 = 0.4;
 
 /// How high above the ground a helicopter is flown, which clears all but the
 /// tallest towers of a city's middle, and how high it is before it goes
@@ -493,6 +501,12 @@ impl Autopilot {
             PlayerActivity::Parachute => off.clamp(-1.0, 1.0) as f32,
             _ => 0.0,
         };
+        if status.activity == PlayerActivity::Wingsuit
+            && off.abs() < DIVES_WITHIN_RAD
+            && above - OPENS_AT_M > away_m * DIVES_ABOVE
+        {
+            input.forward = 1.0;
+        }
         let open_now = match status.activity {
             // The first press opens the wingsuit.
             PlayerActivity::Freefall => true,

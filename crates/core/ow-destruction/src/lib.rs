@@ -20,6 +20,7 @@
 //! and [`BlastRules`] what that does.
 //!
 //! [`DigRules`] say how much a spade takes out of sand and earth.
+//! [`BuriedRules`] and [`buried_near`] say what lies in them that somebody lost.
 //! [`SlideRules`] say when rain brings steep banks down on the roads.
 //!
 //! [`StructureRules`] and [`overborne`] say when a building without some of its walls falls.
@@ -29,6 +30,7 @@
 
 mod blast;
 mod brigade;
+mod buried;
 mod condition;
 mod debris;
 mod dig;
@@ -44,6 +46,7 @@ mod structure;
 
 pub use blast::{BlastRules, blast_kpa};
 pub use brigade::BrigadeRules;
+pub use buried::{Buried, BuriedRules, buried_near};
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FALLEN, FRONT_DOOR,
     LAMP_GLASS, MOST_DOOR_STEPS, MOST_LESS_DEEP, ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,

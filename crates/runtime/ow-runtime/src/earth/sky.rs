@@ -37,6 +37,12 @@ const EYE_ADAPTS: f64 = 0.5;
 /// The share of what lights a sunny place that comes from the sky and not
 /// from the sun, which a cloud before the sun leaves.
 const SKY_IN_SHADE: f64 = 0.2;
+/// The colour lightning gives the clouds, linear as on screen, how far a whole
+/// flash takes them there, and the light it adds from all around, in lux for
+/// a camera at an exposure value of 0.
+const FLASH: [f32; 3] = [0.80, 0.86, 1.0];
+const FLASH_PALES: f32 = 0.75;
+const FLASH_LUX_AT_EV0: f32 = 0.55;
 /// The dimmest sunlight that is drawn casting shadows, in lux.
 const SHADOWS_FROM_LUX: f32 = 400.0;
 /// The dimmest moonlight that is drawn casting shadows, in lux.
@@ -83,6 +89,26 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
     }
 }
 
+/// The light while lightning lights up so much of the sky, 0 to 1: the
+/// clouds and the haze go pale and everything under them is seen.
+fn lit_up(light: SkyLight, flash: f32) -> SkyLight {
+    if flash <= 0.0 {
+        return light;
+    }
+    let pale = |color: [f32; 3]| {
+        std::array::from_fn(|channel| {
+            color[channel] + (FLASH[channel] - color[channel]).max(0.0) * flash * FLASH_PALES
+        })
+    };
+    SkyLight {
+        sky_color: pale(light.sky_color),
+        haze_color: pale(light.haze_color),
+        ambient_lux: light.ambient_lux
+            + FLASH_LUX_AT_EV0 * 2.0_f32.powf(light.exposure_ev100) * flash,
+        ..light
+    }
+}
+
 /// Keeps the renderer's sun, ambient light, background and haze in step
 /// with a moment in time and the camera's position.
 #[derive(Debug)]
@@ -93,6 +119,8 @@ pub struct SkyLayer {
     under_sea_m: Option<f64>,
     shade: Option<CloudShade>,
     toward: Option<DVec3>,
+    low_over: f64,
+    flash: f32,
     sun: Option<LightHandle>,
     shadows_to_m: f64,
     reported_failure: bool,
@@ -114,6 +142,8 @@ impl SkyLayer {
             under_sea_m: None,
             shade: None,
             toward: None,
+            low_over: 0.0,
+            flash: 0.0,
             sun: None,
             shadows_to_m: 0.0,
             reported_failure: false,
@@ -136,6 +166,18 @@ impl SkyLayer {
     /// even dimming of the weather.
     pub fn set_shade(&mut self, shade: Option<CloudShade>) {
         self.shade = shade;
+    }
+
+    /// Sets the share of the sky over the eye that low cloud covers, 0 to 1,
+    /// which the shade of the clouds above it leaves out.
+    pub(super) fn set_low_cloud_over(&mut self, share: f64) {
+        self.low_over = share.clamp(0.0, 1.0);
+    }
+
+    /// Sets how much of the sky a flash of lightning lights up, from 0 for
+    /// none to 1.
+    pub(super) fn set_flash(&mut self, flash: f32) {
+        self.flash = flash.clamp(0.0, 1.0);
     }
 
     /// The unit vector towards the light of the last update, the sun or the
@@ -232,7 +274,8 @@ impl SkyLayer {
         {
             // The weather took the clouds' share of the light everywhere alike.
             let taken = CLOUD_STOPS_SUN * self.cloud_over(eye).clamp(0.0, 1.0);
-            let bare = f64::from(lux) / (1.0 - taken);
+            let left_by_low = 1.0 - CLOUD_STOPS_SUN * self.low_over;
+            let bare = f64::from(lux) / (1.0 - taken) * left_by_low;
             *illuminance_lux = match shade.picture {
                 None => (bare * shade.at_eye) as f32,
                 Some((mask, at)) => {
@@ -245,6 +288,7 @@ impl SkyLayer {
             let seen = SKY_IN_SHADE + (1.0 - SKY_IN_SHADE) * shade.at_eye;
             light.exposure_ev100 += (EYE_ADAPTS * seen.max(0.01).log2()) as f32;
         }
+        light = lit_up(light, self.flash);
         let result = match self.sun {
             Some(handle) => ports.render.update_light(handle, desc),
             None => ports.render.spawn_light(desc).map(|handle| {
@@ -303,6 +347,20 @@ mod tests {
         assert_eq!(sky.shadows_to_m(high, &noon), 0.0);
         let night = sky_light(time.plus_seconds(43_200.0), near);
         assert_eq!(sky.shadows_to_m(near, &night), 0.0);
+    }
+
+    #[test]
+    fn a_flash_lights_the_night_and_never_darkens() {
+        let eye = Geodetic::from_degrees(34.0, -118.5, 100.0).to_ecef();
+        let night = sky_light(WorldTime::from_utc(2024, 9, 4, 8, 0, 0.0), eye);
+        let flash = lit_up(night, 1.0);
+        assert!(flash.ambient_lux > 1.5 * night.ambient_lux);
+        assert!(flash.haze_color[1] > 0.5);
+        let noon = sky_light(WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0), eye);
+        for (lit, was) in lit_up(noon, 0.5).haze_color.iter().zip(noon.haze_color) {
+            assert!(*lit >= was);
+        }
+        assert_eq!(lit_up(night, 0.0), night);
     }
 
     #[test]

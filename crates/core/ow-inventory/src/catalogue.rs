@@ -18,17 +18,20 @@ pub enum GearKind {
     Rod,
     /// A surfboard.
     Board,
+    /// A metal detector.
+    Detector,
 }
 
 impl GearKind {
     /// Every kind of gear.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Parachute,
         Self::Wingsuit,
         Self::Jetpack,
         Self::Grapple,
         Self::Rod,
         Self::Board,
+        Self::Detector,
     ];
 
     /// The word for this gear in an item definition.
@@ -40,6 +43,7 @@ impl GearKind {
             Self::Grapple => "grapple",
             Self::Rod => "rod",
             Self::Board => "board",
+            Self::Detector => "detector",
         }
     }
 
@@ -169,6 +173,8 @@ pub enum LookShape {
     Round,
     /// A blade on the end of a shaft with a grip across it.
     Spade,
+    /// A coil on the end of a shaft with a box and an arm rest, held down to the ground.
+    Detector,
 }
 
 /// Where on the body something is worn. One thing is worn in each place.
@@ -434,6 +440,15 @@ mass 0.9
 price 45.00
 effect gear rod
 sold-by sport general hardware yard-sale
+
+item metal-detector
+name Metal detector
+mass 1.4
+price 85.00
+effect gear detector
+look detector 0.24 0.2 1.35 0.62 0.4 0.03
+held
+sold-by sport hardware yard-sale
 
 item surfboard
 name Surfboard
@@ -757,7 +772,12 @@ fn look(words: &str) -> Result<Look, String> {
         Some("box") => LookShape::Box,
         Some("round") => LookShape::Round,
         Some("spade") => LookShape::Spade,
-        other => return Err(format!("a look is box, round or spade, not {other:?}")),
+        Some("detector") => LookShape::Detector,
+        other => {
+            return Err(format!(
+                "a look is box, round, spade or detector, not {other:?}"
+            ));
+        }
     };
     let mut three = |what: &str| -> Result<[f32; 3], String> {
         let mut values = [0.0; 3];
@@ -934,7 +954,7 @@ impl Catalogue {
     /// BLUE`, `petrol LITRES` and `tune engine|brakes|tyres`.
     ///
     /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
-    /// `look box|round|spade WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
+    /// `look box|round|spade|detector WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
     /// head|body|legs SHARE_GUARDED`, `swing HARM_TIMES REACH_METRES
     /// WAIT_TIMES`, `flies RADIUS_METRES DRAG BOUNCE` followed by `strikes
     /// smart HARM_TIMES|paint|hold SECONDS`, and `fires ITEM SPEED_M_S
@@ -1107,7 +1127,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 52);
+        assert_eq!(catalogue.len(), 53);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1206,7 +1226,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 53);
+        assert_eq!(catalogue.len(), 54);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

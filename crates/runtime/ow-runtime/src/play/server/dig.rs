@@ -54,9 +54,13 @@ const EARTH: [f32; 4] = [0.17, 0.11, 0.065, 1.0];
 /// Mixed into the session's number for what is found.
 const DIG_SALT: u64 = 0x6469_6767_696e;
 
+/// Something people lose: what it is, how likely it is against the others, and the least
+/// and most it is worth in cents.
+pub(super) type Lost = (&'static str, f64, (i64, i64));
+
 /// What people lose in the sand: what it is, how likely each is against the others, and
 /// the least and most it is worth in cents.
-const LOST: [(&str, f64, (i64, i64)); 5] = [
+const LOST: [Lost; 5] = [
     ("a few coins", 60.0, (25, 200)),
     ("a sea shell", 20.0, (0, 0)),
     ("a bottle top", 14.0, (0, 0)),
@@ -219,8 +223,11 @@ impl PlayServer {
         self.holes.watch.spadefuls += 1;
         self.noise
             .make(NoiseKind::Broke(Material::Soil), here, BLOW_J);
+        // What a detector tells of comes to light once the hole is deep enough for it.
+        let (dug, litres) = (hole.at, hole.litres);
+        let unearthed = self.unearth((dug, hole_across_m(litres)), litres);
         let found = self.holes.rng.chance(rules.find_share);
-        let lost = found.then(|| self.holes.something_lost());
+        let lost = unearthed.or_else(|| found.then(|| self.holes.something_lost()));
         if let Some(player) = self.players.get_mut(&peer) {
             player.digs_from_s = seconds + rules.every_s.max(0.0);
             player.character.facing_rad = heading_rad;
@@ -253,7 +260,12 @@ impl PlayServer {
 
     /// The ground `out` metres from the middle of `frame`, near `height_m`, if it is
     /// ground that a spade goes into: no road, no floor and not under the sea.
-    fn soft_ground_at(&self, frame: &LocalFrame, out: DVec3, height_m: f64) -> Option<Geodetic> {
+    pub(super) fn soft_ground_at(
+        &self,
+        frame: &LocalFrame,
+        out: DVec3,
+        height_m: f64,
+    ) -> Option<Geodetic> {
         let at = Geodetic::from_ecef(frame.to_world(out));
         let (latitude, longitude) = (at.latitude_rad, at.longitude_rad);
         let ground_m = self.ground.height_m(latitude, longitude)?;

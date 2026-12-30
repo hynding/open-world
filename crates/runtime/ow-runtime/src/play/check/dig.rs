@@ -31,6 +31,24 @@ pub struct DigReport {
     pub frames: u32,
 }
 
+/// Has the player take their spade in the hand.
+pub(super) fn hold_the_spade(session: &mut Session) -> Result<(), String> {
+    session.set(|input| input.bag_presses += 1);
+    session.run("opening the bag", 0.2)?;
+    // What is carried at the start may be in the hand already.
+    let bag = session.status();
+    if !bag
+        .panel
+        .iter()
+        .any(|line| line.contains("Spade (in hand)"))
+    {
+        choose(session, choice_for(&bag, "Spade")?)?;
+    }
+    session.set(|input| input.bag_presses += 1);
+    session.run("closing the bag", 0.2)?;
+    Ok(())
+}
+
 /// A session in which the player stands there with a spade in the hand.
 fn start(physics: Box<dyn PhysicsPort>, enabled: f64) -> Result<Session, String> {
     let mut session = Session::start(physics, Coast::new()?, |config| {
@@ -50,19 +68,7 @@ fn start(physics: Box<dyn PhysicsPort>, enabled: f64) -> Result<Session, String>
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
     })?;
-    session.set(|input| input.bag_presses += 1);
-    session.run("opening the bag", 0.2)?;
-    // What is carried at the start may be in the hand already.
-    let bag = session.status();
-    if !bag
-        .panel
-        .iter()
-        .any(|line| line.contains("Spade (in hand)"))
-    {
-        choose(&mut session, choice_for(&bag, "Spade")?)?;
-    }
-    session.set(|input| input.bag_presses += 1);
-    session.run("closing the bag", 0.2)?;
+    hold_the_spade(&mut session)?;
     Ok(session)
 }
 

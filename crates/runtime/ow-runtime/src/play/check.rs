@@ -62,6 +62,7 @@ mod daily;
 mod damage;
 mod day;
 mod deck;
+mod detector;
 mod dig;
 mod dock;
 mod drive_lead;
@@ -128,6 +129,7 @@ mod session;
 mod shared;
 mod shove;
 mod skateboard;
+mod skunks;
 mod slide;
 mod snakes;
 mod solid;
@@ -141,6 +143,7 @@ mod surge;
 mod swim_lead;
 #[cfg(test)]
 mod telescopes;
+mod theft;
 mod thicket;
 mod tide;
 mod together;
@@ -203,6 +206,7 @@ pub use daily::{DailyReport, check_daily};
 pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
+pub use detector::{DetectorReport, check_detector};
 pub use dig::{DigReport, check_dig};
 pub use dock::{DockReport, check_dock};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
@@ -272,6 +276,7 @@ pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
 pub use skateboard::{SkateboardReport, check_skateboard};
+pub use skunks::{SkunkReport, check_skunks};
 pub use slide::{SlideReport, check_slide};
 pub use snakes::{SnakeReport, check_snakes};
 pub use solid::{SolidReport, check_solid};
@@ -283,6 +288,7 @@ pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
 pub use swim_lead::{SwimLeadReport, check_swim_lead};
+pub use theft::{TheftReport, check_theft};
 pub use thicket::{ThicketReport, check_thicket};
 pub use tide::{TideReport, check_tide};
 pub use together::{TogetherReport, check_together};
@@ -304,6 +310,10 @@ pub use windsurfer::{WindsurferReport, check_windsurfer};
 pub use works::{WorksReport, check_works};
 pub use yard_sale::{YardSaleReport, check_yard_sale};
 
+/// How many houses stand behind the first where there are many, and how far apart their
+/// middles are, in metres.
+const MANY_HOUSES: u32 = 14;
+const HOUSES_APART_M: f64 = 34.0;
 /// The simulation and frame rate of the check, in hertz.
 const RATE_HZ: f64 = 60.0;
 /// The tile level of the made-up coast; tiles are about 300 m across.
@@ -587,6 +597,8 @@ pub(super) struct Coast {
     bridge: bool,
     /// How high the walls of the house are, in metres.
     house_height_m: f32,
+    /// Whether so many houses stand behind the first that it is town there.
+    has_many_houses: bool,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
     /// A wide deck, like a pier's, with room below it and its middle this
@@ -695,6 +707,7 @@ impl Coast {
             deck_top_m: DECK_M,
             stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
+            has_many_houses: false,
         })
     }
 
@@ -736,6 +749,13 @@ impl Coast {
     pub(super) fn with_town() -> Result<Self, String> {
         let mut coast = Self::new()?;
         coast.town = true;
+        Ok(coast)
+    }
+
+    /// The coast with a town of many houses on it, in two rows behind the first.
+    fn with_many_houses() -> Result<Self, String> {
+        let mut coast = Self::with_town()?;
+        coast.has_many_houses = true;
         Ok(coast)
     }
 
@@ -1304,6 +1324,11 @@ impl Coast {
         let mut things = BuiltTile::empty(id);
         if id == house_tile {
             things.buildings.push(self.house());
+            for index in (0..MANY_HOUSES).filter(|_| self.has_many_houses) {
+                let east_m = f64::from(index / 2) * HOUSES_APART_M - HOUSES_APART_M * 3.0;
+                let north_m = HOUSE_NORTH_M + f64::from(1 + index % 2) * HOUSES_APART_M;
+                things.buildings.push(self.block(east_m, north_m));
+            }
         }
         if let Some(north_m) = self.pier_north_m {
             let at = self.place(0.0, north_m);

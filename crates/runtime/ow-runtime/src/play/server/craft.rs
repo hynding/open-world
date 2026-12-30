@@ -1998,7 +1998,7 @@ impl PlayServer {
         let has_wingsuit = self.carries_gear(peer, GearKind::Wingsuit);
         let has_parachute = self.carries_gear(peer, GearKind::Parachute);
         let has_jetpack = self.carries_gear(peer, GearKind::Jetpack);
-        let weather = self.weather;
+        let weather = self.weather_of(Some(peer));
         let gear = self.gear;
         let ground = &self.ground;
         let sea = self.config.ocean.level_m();
@@ -2153,7 +2153,7 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let physics = &*context.ports.physics;
         let made = self.gear;
-        let weather = self.weather;
+        let on_ground = self.weather;
         let breaking = self.damage.rules;
         let mut shed: Vec<Shed> = Vec::new();
         let mut thrown: Vec<(PeerId, usize, f64)> = Vec::new();
@@ -2165,6 +2165,10 @@ impl PlayServer {
         // Where the boats with decks are now.
         let mut decks: Vec<(BodyId, Transform)> = Vec::new();
         for (index, unit) in self.crafts.iter_mut().enumerate() {
+            let weather = unit
+                .rider
+                .and_then(|peer| self.players.get(&peer))
+                .map_or(on_ground, |player| player.weather);
             let frame = frame_under(unit.place);
             let gear = match unit.wear.worn() {
                 Some((build, parts)) => made.worn(build, parts),
@@ -2206,10 +2210,10 @@ impl PlayServer {
                 unit.craft.close_throttle();
             }
             let mut power_w = 0.0;
-            let footing =
-                self.garage
-                    .ground
-                    .footing(unit.ground, self.weather.wetness, self.weather.grip());
+            let footing = self
+                .garage
+                .ground
+                .footing(unit.ground, weather.wetness, weather.grip());
             let height = unit.place.height_m;
             let wheels = match unit.craft {
                 Craft::Cycle(_) | Craft::DockCycle(_) => Wheels::Bicycle,
@@ -2935,7 +2939,6 @@ impl PlayServer {
         dt: f64,
         context: &mut ServerContext<'_>,
     ) {
-        let weather = self.weather;
         let seconds = context.clock.simulated_seconds();
         let gear = self.gear;
         let wing = gear.wingsuit.wing();
@@ -2986,7 +2989,7 @@ impl PlayServer {
             let Some(mut air) = player.air.take() else {
                 continue;
             };
-            let wind = wind_of(&weather, f64::from(player.above_m));
+            let wind = wind_of(&player.weather, f64::from(player.above_m));
             let frame = frame_under(player.place);
             let around = Around {
                 frame,

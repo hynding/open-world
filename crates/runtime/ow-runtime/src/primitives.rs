@@ -16,7 +16,7 @@ use crate::helicopter_mesh::{hub, push_helicopter, rotor_mesh};
 use crate::horse_mesh::push_horse;
 use crate::ice_cream_truck_mesh::push_ice_cream_truck;
 use crate::jet_ski_mesh::push_jet_ski;
-use crate::night_mesh::{push_bobcat, push_mountain_lion, push_raccoon};
+use crate::night_mesh::{push_bobcat, push_mountain_lion, push_opossum, push_raccoon, push_skunk};
 use crate::plane_mesh::push_plane;
 use crate::play::lamps::shown_by;
 use crate::race_arch_mesh::push_race_arch;
@@ -180,6 +180,74 @@ pub fn spade_mesh() -> MeshData {
     ] {
         let at = |(x, y, z): (f32, f32, f32)| Vec3::new(x, y, z);
         push_box(&mut mesh, at(center), at(size), color);
+    }
+    mesh
+}
+
+/// A metal detector's coil and grips, and the metal of its shaft, as linear red, green, blue
+/// and alpha.
+const DETECTOR_DARK: [f32; 4] = [0.02, 0.02, 0.024, 1.0];
+const DETECTOR_SHAFT: [f32; 4] = [0.42, 0.43, 0.45, 1.0];
+/// How large a metal detector is that its coil is shaped for, in metres, and how far down
+/// its shaft points when it is held, in radians: the coil lies level then.
+const DETECTOR_M: Vec3 = Vec3::new(0.24, 0.2, 1.35);
+const DETECTOR_DOWN_RAD: f32 = 0.7;
+
+/// A metal detector one unit wide, high and long, with its coil towards -Z.
+pub fn detector_mesh() -> MeshData {
+    const SIDES: u32 = 14;
+    let mut mesh = MeshData::default();
+    for (center, size, color) in [
+        // The shaft, the box with its dial, the grip that stands up and the arm rest.
+        ((0.0, 0.0, 0.02), (0.1, 0.12, 0.86), DETECTOR_SHAFT),
+        ((0.0, 0.2, 0.2), (0.36, 0.32, 0.1), [1.0; 4]),
+        ((0.0, 0.37, 0.2), (0.24, 0.03, 0.06), DETECTOR_DARK),
+        ((0.0, 0.25, 0.39), (0.12, 0.5, 0.03), DETECTOR_DARK),
+        ((0.0, 0.0, 0.47), (0.36, 0.14, 0.06), DETECTOR_DARK),
+    ] {
+        let at = |(x, y, z): (f32, f32, f32)| Vec3::new(x, y, z);
+        push_box(&mut mesh, at(center), at(size), color);
+    }
+    // The coil is a flat round plate at the end, tilted against the shaft.
+    let level = Quat::from_rotation_x(DETECTOR_DOWN_RAD);
+    let middle = Vec3::new(0.0, 0.0, -0.5 * DETECTOR_M.z + 0.11);
+    let on = |step: u32, up_m: f32, share: f32| {
+        let turn = TAU * (step % SIDES) as f32 / SIDES as f32;
+        let radius_m = DETECTOR_M.x * 0.5 * share;
+        let out = Vec3::new(turn.sin() * radius_m, up_m, turn.cos() * radius_m);
+        let at = middle + level.rotate(out);
+        Vec3::new(
+            at.x / DETECTOR_M.x,
+            at.y / DETECTOR_M.y,
+            at.z / DETECTOR_M.z,
+        )
+    };
+    let half_m = 0.012;
+    for step in 0..SIDES {
+        let next = step + 1;
+        for (up, inner, corners) in [
+            (half_m, 0.0, [0, 1, 1, 0]),
+            (-half_m, 0.0, [1, 0, 0, 1]),
+            (0.0, 1.0, [0, 1, 1, 0]),
+        ] {
+            let [a, b, c, d] = corners.map(|which| if which == 0 { step } else { next });
+            let face = if inner > 0.5 {
+                [
+                    on(a, -half_m, 1.0),
+                    on(b, -half_m, 1.0),
+                    on(c, half_m, 1.0),
+                    on(d, half_m, 1.0),
+                ]
+            } else {
+                [
+                    on(a, up, 1.0),
+                    on(b, up, 1.0),
+                    on(c, up, 0.0),
+                    on(d, up, 0.0),
+                ]
+            };
+            crate::car_mesh::push_face(&mut mesh, face, DETECTOR_DARK);
+        }
     }
     mesh
 }
@@ -1370,6 +1438,8 @@ pub(crate) fn figure_mesh_of(
         StandIn::Raccoon => push_raccoon(&mut mesh, size, floor, color),
         StandIn::Bobcat => push_bobcat(&mut mesh, size, floor, color),
         StandIn::MountainLion => push_mountain_lion(&mut mesh, size, floor, color),
+        StandIn::Skunk => push_skunk(&mut mesh, size, floor, color),
+        StandIn::Opossum => push_opossum(&mut mesh, size, floor, color),
         StandIn::Rabbit => {
             // A round back, a head held low, long ears laid back and a white
             // scut.
@@ -1609,6 +1679,8 @@ mod figure_tests {
             (StandIn::Raccoon, Vec3::new(0.24, 0.34, 0.85), 0.0, 1.0),
             (StandIn::Bobcat, Vec3::new(0.24, 0.6, 0.85), 0.0, 1.0),
             (StandIn::MountainLion, Vec3::new(0.36, 0.95, 2.1), 0.0, 1.0),
+            (StandIn::Skunk, Vec3::new(0.2, 0.34, 0.68), 0.0, 1.0),
+            (StandIn::Opossum, Vec3::new(0.2, 0.27, 0.78), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),
