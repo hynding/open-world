@@ -39,6 +39,8 @@ rule_struct! {
         /// How near a player must be to befriend it or speak to it, in
         /// metres.
         reach_m: 3.0,
+        /// How far it runs after a ball its owner throws, in metres; 0 leaves the ball to them.
+        fetches_m: 60.0,
         /// How long it stays cowering after the ground is still, in seconds.
         cowers_for_s: 4.0,
     }
@@ -62,6 +64,10 @@ pub enum DogMood {
     Riding,
     /// Frightened, and flat on the ground.
     Cowering,
+    /// Running after what its owner threw.
+    Fetching,
+    /// Bringing it back.
+    Bringing,
 }
 
 impl DogMood {
@@ -75,13 +81,27 @@ impl DogMood {
             Self::Waiting => "waiting",
             Self::Riding => "riding along",
             Self::Cowering => "cowering",
+            Self::Fetching => "fetching",
+            Self::Bringing => "bringing something back",
         }
     }
 
     /// True when the dog is off its feet: sitting, or flat.
     pub fn is_resting(self) -> bool {
-        !matches!(self, Self::Following | Self::Riding)
+        !matches!(
+            self,
+            Self::Following | Self::Riding | Self::Fetching | Self::Bringing
+        )
     }
+}
+
+/// A game of fetch, as the dog has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fetch {
+    /// What was thrown is so many metres east and north of it.
+    After(f64, f64),
+    /// It has it in its mouth.
+    HasIt,
 }
 
 /// What a dog can tell about the world in one step.
@@ -99,6 +119,8 @@ pub struct DogSees {
     pub in_car: bool,
     /// How fast the ground is moving, in metres per second.
     pub shaking_m_s: f64,
+    /// What its owner has thrown for it, if they have.
+    pub fetch: Option<Fetch>,
 }
 
 /// One dog.
@@ -156,7 +178,11 @@ impl Dog {
     /// state to listen.
     pub fn speak_to(&mut self) -> Option<DogMood> {
         self.mood = match self.mood {
-            DogMood::Following | DogMood::Sitting | DogMood::Waiting => DogMood::Staying,
+            DogMood::Following
+            | DogMood::Sitting
+            | DogMood::Waiting
+            | DogMood::Fetching
+            | DogMood::Bringing => DogMood::Staying,
             DogMood::Staying => DogMood::Following,
             DogMood::Stray | DogMood::Riding | DogMood::Cowering => return None,
         };
@@ -214,7 +240,7 @@ impl Dog {
                 }
                 self.mood = DogMood::Following;
             }
-            DogMood::Following | DogMood::Sitting => {}
+            DogMood::Following | DogMood::Sitting | DogMood::Fetching | DogMood::Bringing => {}
         }
         if sees.in_car {
             // It jumps in if it is near enough, and waits if not.
@@ -228,6 +254,23 @@ impl Dog {
         if !sees.can_follow || apart > rules.gives_up_m {
             self.mood = DogMood::Waiting;
             return (0.0, 0.0);
+        }
+
+        match sees.fetch {
+            Some(Fetch::After(east, north)) => {
+                self.mood = DogMood::Fetching;
+                self.owner_still_s = 0.0;
+                return self.runs(dt, (east, north), 0.0, rules);
+            }
+            Some(Fetch::HasIt) => {
+                self.mood = DogMood::Bringing;
+                self.owner_still_s = 0.0;
+                return self.runs(dt, (east, north), rules.heel_m * 0.5, rules);
+            }
+            None if matches!(self.mood, DogMood::Fetching | DogMood::Bringing) => {
+                self.mood = DogMood::Following;
+            }
+            None => {}
         }
 
         // At heel: sit when the owner stands about.
@@ -266,10 +309,31 @@ impl Dog {
         (east / apart * step, north / apart * step)
     }
 
+    /// Runs towards what is so many metres east and north, up to `short_m` metres from it.
+    fn runs(
+        &mut self,
+        dt: f64,
+        (east, north): (f64, f64),
+        short_m: f64,
+        rules: &DogRules,
+    ) -> (f64, f64) {
+        let apart = east.hypot(north);
+        let step = (rules.run_m_s.max(0.0) * dt).min(apart - short_m);
+        if step <= 0.0 || apart < 1e-6 {
+            return (0.0, 0.0);
+        }
+        self.speed_m_s = if dt > 0.0 { step / dt } else { 0.0 };
+        self.heading_rad = east.atan2(north);
+        (east / apart * step, north / apart * step)
+    }
+
     /// It could not go where it wanted: deep water, or no ground. It
     /// waits where it is.
     pub fn blocked(&mut self) {
-        if self.mood == DogMood::Following {
+        if matches!(
+            self.mood,
+            DogMood::Following | DogMood::Fetching | DogMood::Bringing
+        ) {
             self.mood = DogMood::Waiting;
         }
         self.speed_m_s = 0.0;
@@ -341,6 +405,43 @@ mod tests {
         let apart = walk(&mut dog, &mut at, &mut owner, 0.0, 5.0);
         assert!(apart < 2.0, "{apart}");
         assert_eq!(Dog::stray(0.0).speak_to(), None, "a stray does not listen");
+    }
+
+    #[test]
+    fn it_runs_after_a_ball_and_brings_it_back() {
+        let rules = DogRules::default();
+        let mut dog = Dog::stray(0.0);
+        let ball = (0.0, 20.0);
+        let mut at = (0.0, 0.0);
+        let sees = |at: (f64, f64), has_it: bool| DogSees {
+            owner: Some((-at.0, -at.1)),
+            can_follow: true,
+            fetch: Some(if has_it {
+                Fetch::HasIt
+            } else {
+                Fetch::After(ball.0 - at.0, ball.1 - at.1)
+            }),
+            ..DogSees::default()
+        };
+        assert_eq!(dog.step(DT, &sees(at, false), &rules), (0.0, 0.0));
+        assert_eq!(dog.mood, DogMood::Stray, "a stray fetches for nobody");
+        dog.befriend();
+        for has_it in [false, true] {
+            for _ in 0..(3.0 / DT) as u32 {
+                let (east, north) = dog.step(DT, &sees(at, has_it), &rules);
+                at = (at.0 + east, at.1 + north);
+            }
+            let to_go = if has_it { at.1 } else { ball.1 - at.1 };
+            assert!(to_go < rules.heel_m, "{to_go} m to go");
+            assert!(!dog.mood.is_resting());
+        }
+        assert_eq!(dog.mood, DogMood::Bringing);
+        let given = DogSees {
+            fetch: None,
+            ..sees(at, true)
+        };
+        dog.step(DT, &given, &rules);
+        assert_eq!(dog.mood, DogMood::Following);
     }
 
     #[test]

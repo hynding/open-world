@@ -64,6 +64,7 @@ mod landmarks;
 mod lasting;
 pub(crate) mod laws;
 mod lifts;
+mod lines;
 mod looks;
 mod medics;
 mod mending;
@@ -1229,6 +1230,8 @@ pub struct PlayServer {
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
     telescopes: telescopes::Telescopes,
+    lines: lines::Lines,
+    felling: ow_destruction::FellingRules,
     chess: chess::Tables,
     rings: rings::Rows,
     window_cleaners: window_cleaners::WindowCleaners,
@@ -1521,6 +1524,8 @@ impl PlayServer {
         let mut refresh_rules = ow_character::RefreshRules::default();
         let mut warmth_rules = ow_character::WarmthRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
+        let mut line_rules = ow_character::LineRules::default();
+        let mut felling_rules = ow_destruction::FellingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut train_rules = ow_assembly::TrainRules::default();
@@ -1623,6 +1628,8 @@ impl PlayServer {
             .and_then(|()| refresh_rules.apply(&rules))
             .and_then(|()| warmth_rules.apply(&rules))
             .and_then(|()| handling_rules.apply(&rules))
+            .and_then(|()| line_rules.apply(&rules))
+            .and_then(|()| felling_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
@@ -1767,6 +1774,8 @@ impl PlayServer {
             houses: town::Houses::new(property_rules),
             missions: town::Missions::new(mission_rules, &config_at_start),
             haul: haul::Haul::new(handling_rules),
+            lines: lines::Lines::new(line_rules),
+            felling: felling_rules,
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
@@ -1889,6 +1898,8 @@ impl PlayServer {
             self.cab_rules.rule_set(),
             self.houses.rules.rule_set(),
             self.haul.rules.rule_set(),
+            self.lines.rules.rule_set(),
+            self.felling.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
             self.trains.rules.rule_set(),
@@ -3582,7 +3593,7 @@ impl PlayServer {
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
-                .or_else(|| self.hand_prompt(player))
+                .or_else(|| self.hand_prompt(peer, player))
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
                 .or_else(|| self.round_prompt(peer, player))
@@ -4446,6 +4457,7 @@ impl ServerModule for PlayServer {
                     && !self.swing_club(peer)
                     && !self.skip_ride(peer)
                     && !self.change_panel(peer)
+                    && !self.turn_winches(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
                 {
                     self.push_pressed(peer, input.seen_tick, context);
@@ -4463,8 +4475,11 @@ impl ServerModule for PlayServer {
                     && !self.dig(peer, heading_rad, context)
                     && !self.mould(peer, heading_rad, context)
                     && !self.build(peer, (heading_rad, f64::from(input.pitch_rad)), context)
+                    && !self.shoot_line(peer, &input, context)
+                    && !self.raise_binoculars(peer, context)
+                    && self.strike_pressed(peer, heading_rad)
                 {
-                    self.strike_pressed(peer, heading_rad);
+                    self.chop(peer, context);
                 }
             }
             let Some(player) = self.players.get_mut(&peer) else {
@@ -4535,6 +4550,7 @@ impl ServerModule for PlayServer {
         });
         context.timed("play.equipment", |context| {
             self.step_equipment(dt, context);
+            self.step_lines(context);
             self.step_haul(&inputs, dt, context);
         });
         context.timed("play.traffic", |context| {

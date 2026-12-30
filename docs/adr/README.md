@@ -418,3 +418,7 @@ core crate, and any exception to the engineering standards.
 | [0772](0772-friends-bring-orders-together.md) | Friends bring a shop's orders together and share what is paid |
 | [0773](0773-the-police-and-a-friend-at-the-wheel.md) | The police follow a friend's car, and whoever drives on is sought too |
 | [0774](0774-friends-hand-each-other-things.md) | Friends hand each other money and things |
+| [0780](0780-lines-between-far-things.md) | A launcher ties two things up to 80 m apart, and a winch in the line takes it in |
+| [0781](0781-trees-are-felled-by-hand.md) | An axe takes a share of a trunk with each blow, by how thick it is, and leaves lumber |
+| [0782](0782-binoculars-are-a-telescope-in-the-hand.md) | Binoculars are looked through as a telescope is, for as long as one stands still |
+| [0783](0783-the-dog-fetches-a-ball.md) | The dog runs after a tennis ball its owner throws, and brings it back into their bag |
