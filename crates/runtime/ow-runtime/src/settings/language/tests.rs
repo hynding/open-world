@@ -153,6 +153,39 @@ fn work_in_shops_is_told() {
 }
 
 #[test]
+fn what_friends_do_together_is_told() {
+    for (text, said) in [
+        ("Press E to ride with Ada", "Pulsa E para ir con Ada"),
+        (
+            "Hand Bo something. You have $30.00.",
+            "Darle algo a Bo. Tienes $30.00.",
+        ),
+        (
+            "3 Bottle of water, 2 of them",
+            "3 Botella de agua, 2 unidades",
+        ),
+        (
+            "Ada hands you this: Bottle of water",
+            "Ada te da esto: Botella de agua",
+        ),
+        (
+            "Bo brought an order. Your share is $3.25.",
+            "Bo ha entregado un pedido. Tu parte es $3.25.",
+        ),
+        (
+            "Ada is badly hurt. Stand beside them to help.",
+            "Ada necesita ayuda: está muy mal. Ponte a su lado para ayudar.",
+        ),
+        (
+            "You help Ada bring orders, and share what is paid.",
+            "Ayudas a Ada a repartir pedidos y se reparten lo que pagan.",
+        ),
+    ] {
+        assert_eq!(spanish(text), said, "{text}");
+    }
+}
+
+#[test]
 fn a_game_of_chess_is_told() {
     for (line, said) in [
         ("Ines: pawn e2 to e4", "Ines: peón de e2 a e4"),

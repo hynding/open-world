@@ -185,6 +185,7 @@ impl PlayServer {
                 car: None,
                 brought: None,
                 rode: None,
+                rides_with: 0,
                 left_s: seconds,
                 last_here_s: kept.last_here_s,
                 until_s: f64::INFINITY,

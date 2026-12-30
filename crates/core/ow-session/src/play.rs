@@ -411,6 +411,8 @@ pub enum PlayerActivity {
     OnRings,
     /// Sitting in a kayak.
     Kayaking,
+    /// Riding along in what another player drives, steers or flies.
+    Passenger,
 }
 
 impl PlayerActivity {
@@ -446,6 +448,7 @@ impl PlayerActivity {
         Self::Windsurfing,
         Self::OnRings,
         Self::Kayaking,
+        Self::Passenger,
     ];
 
     /// The activity's code on the wire.
@@ -494,6 +497,7 @@ impl PlayerActivity {
             Self::Windsurfing => "windsurfing",
             Self::OnRings => "on the rings",
             Self::Kayaking => "in a kayak",
+            Self::Passenger => "riding along",
         }
     }
 
@@ -516,6 +520,7 @@ impl PlayerActivity {
                 | Self::OnLift
                 | Self::OnTrain
                 | Self::OnCarousel
+                | Self::Passenger
         )
     }
 

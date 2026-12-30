@@ -24,6 +24,7 @@ use ow_session::{
 };
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
 use ow_vehicles::{Bike, Boat, Dinghy, Flight, JetSki, Leap, Paddleboard, Sub, Windsurfer};
+use std::collections::BTreeMap;
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -614,6 +615,7 @@ impl PlayServer {
                     car: None,
                     brought: handover.car,
                     rode: handover.ride,
+                    rides_with: handover.rides_with,
                     until_s: seconds + self.lobby_rules.rejoin_seconds.max(HANDOVER_KEPT_S),
                     handed: true,
                 },
@@ -762,7 +764,9 @@ impl PlayServer {
         // Whoever no longer has a vehicle coming is done waiting for it.
         for (peer, player) in &mut self.players {
             player.awaits_vehicle = player.awaits_vehicle
-                && (self.arriving.contains_key(peer) || self.arriving_rides.contains_key(peer));
+                && (self.arriving.contains_key(peer)
+                    || self.arriving_rides.contains_key(peer)
+                    || player.awaits_friend.is_some());
         }
     }
 
@@ -801,7 +805,11 @@ impl PlayServer {
             return;
         }
         let mut going = Vec::new();
-        for (peer, player) in &self.players {
+        let mut tokens: BTreeMap<PeerId, u64> = BTreeMap::new();
+        // Whoever rides along goes when the one at the wheel does.
+        let mut players: Vec<_> = self.players.iter().collect();
+        players.sort_by_key(|(_, player)| player.along.is_some());
+        for (peer, player) in players {
             let (latitude_rad, longitude_rad) =
                 (player.place.latitude_rad, player.place.longitude_rad);
             // Whoever rides, sails, dives in a submersible or flies an
@@ -821,9 +829,11 @@ impl PlayServer {
                 }
                 Some(None) => continue,
             };
+            let driver = self.driver_of(player);
+            let rides_with = driver.and_then(|driver| tokens.get(&driver).copied());
             if player.air.is_some()
                 || player.surf.is_some()
-                || player.is_carried()
+                || player.is_carried() && rides_with.is_none()
                 || area.outside_m(latitude_rad, longitude_rad) < HANDOVER_PAST_M
             {
                 continue;
@@ -878,7 +888,9 @@ impl PlayServer {
                     .world
                     .resource::<crate::Groups>()
                     .and_then(|groups| groups.handed(*peer)),
+                rides_with: rides_with.unwrap_or(0),
             };
+            tokens.insert(*peer, handover.token);
             going.push((
                 *peer,
                 neighbour.clone(),
@@ -1294,6 +1306,7 @@ mod tests {
                 car: None,
                 ride: Some(ride),
                 group: None,
+                rides_with: 0,
             }
             .encode(7);
             let (_, taken) = Handover::decode(&bytes).unwrap();

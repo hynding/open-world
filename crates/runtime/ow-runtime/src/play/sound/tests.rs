@@ -598,6 +598,21 @@ fn whoever_plays_on_the_street_is_heard_near_by_and_not_far_off() {
 }
 
 #[test]
+fn whoever_rides_along_hears_the_car_they_are_in() {
+    let sounds = |activity: PlayerActivity| {
+        let mut listener = Listener::new(activity);
+        for step in 0..30 {
+            let along = f64::from(step) * 12.0 * FRAME_S;
+            listener.put(1, StandIn::Car, CAR, here() + DVec3::Y * along);
+            listener.frame();
+        }
+        listener.sound.mixer.going_on().count()
+    };
+    let without = sounds(PlayerActivity::OnTrain);
+    assert!(sounds(PlayerActivity::Passenger) > without);
+}
+
+#[test]
 fn a_radio_goes_by_with_its_car_and_not_with_a_parked_one() {
     let mut listener = Listener::new(PlayerActivity::OnFoot);
     let mut heard = 0;

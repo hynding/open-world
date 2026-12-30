@@ -84,6 +84,7 @@ use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use buskers::Music;
+pub(super) use company::on_foot;
 use company::{Hired, Passenger};
 use concert::Concert;
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
@@ -113,6 +114,7 @@ use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 use riders::{AtStop, Rider};
+pub(super) use shelves::NEXT_PAGE;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use treats::{ICE_CREAM_M, ice_cream_color};
 pub(super) use trucks::CLEAR_OF_CARS_M;
@@ -266,6 +268,12 @@ pub(super) enum Panel {
     },
     /// A talk in the mission they are on, or are being asked about.
     Job,
+    /// What they can hand a friend, and what came of the last.
+    Friend {
+        friend: PeerId,
+        said: String,
+        page: usize,
+    },
     /// The player's phone, and what it last said.
     Phone {
         page: super::phone::Page,
@@ -2122,10 +2130,15 @@ impl PlayServer {
             .filter(|(_, player)| player.panel == Panel::Job && self.is_in_talk(player))
             .map(|(peer, _)| *peer)
             .collect();
+        let by_friend: Vec<PeerId> = (self.players.iter())
+            .filter(|(peer, player)| self.is_by_friend(**peer, player))
+            .map(|(peer, _)| *peer)
+            .collect();
         for (peer, player) in &mut self.players {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
                 Panel::Job => talking.contains(peer),
+                Panel::Friend { .. } => by_friend.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
                 Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
@@ -2318,6 +2331,9 @@ impl PlayServer {
             }
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Job => self.answer_job(peer, line, context),
+            Panel::Friend { friend, page, .. } => {
+                self.hand_to_friend(peer, (friend, page), line, context);
+            }
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
             Panel::Till { .. } => self.choose_at_till(peer, line),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
@@ -2573,7 +2589,7 @@ impl PlayServer {
     }
 
     /// What the use control would do with shops and people, if anything.
-    pub(super) fn town_prompt(&self, player: &Player, hour: f64) -> Option<String> {
+    pub(super) fn town_prompt(&self, peer: PeerId, player: &Player, hour: f64) -> Option<String> {
         if player.panel != Panel::Closed {
             return Some(String::new());
         }
@@ -2597,7 +2613,7 @@ impl PlayServer {
             });
         }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
-        let prompt = at_feet.or_else(|| self.order_prompt(player));
+        let prompt = at_feet.or_else(|| self.order_prompt(peer, player));
         if let Some(prompt) = prompt.or_else(|| self.hall_prompt(player)) {
             return Some(prompt);
         }
@@ -2613,6 +2629,7 @@ impl PlayServer {
         match &player.panel {
             Panel::Closed => Vec::new(),
             Panel::Job => self.job_lines(player),
+            Panel::Friend { friend, said, page } => self.friend_lines(player, *friend, said, *page),
             Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),

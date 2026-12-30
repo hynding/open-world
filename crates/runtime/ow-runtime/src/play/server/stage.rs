@@ -129,6 +129,15 @@ impl Stage {
         self.props.extend(props);
     }
 
+    /// Has the vehicles put out for one player be those of another.
+    pub(super) fn pass_props(&mut self, from: PeerId, to: PeerId) {
+        for placed in &mut self.props {
+            if placed.owner == Some(from) && !placed.going {
+                placed.owner = Some(to);
+            }
+        }
+    }
+
     /// Where vehicles are still to be put out, so that the ground there
     /// is asked for.
     pub(super) fn awaited(&self) -> impl Iterator<Item = Geodetic> + '_ {
@@ -506,7 +515,8 @@ impl PlayServer {
     fn mark_targets(&mut self, sea_m: f64, context: &mut ServerContext<'_>) {
         let mut wanted: Vec<((f64, f64), f64)> = Vec::new();
         for player in self.players.values() {
-            if let Some((latitude, longitude)) = player.marked(&self.missions)
+            if let Some((latitude, longitude)) =
+                player.marked(self.on_mission(player), &self.missions)
                 && !wanted.iter().any(|(at, _)| *at == (latitude, longitude))
             {
                 wanted.push(((latitude, longitude), player.place.height_m));

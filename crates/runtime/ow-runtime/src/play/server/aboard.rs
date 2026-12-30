@@ -70,14 +70,25 @@ fn posed(mut look: Appearance, pose: StandIn) -> Appearance {
 impl PlayServer {
     /// What a player rides, sails or steers.
     fn mount_of(&self, player: &Player, context: &ServerContext<'_>) -> Option<Mount> {
-        if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+        let along = player.along.map(|along| along.vehicle);
+        let car = match along {
+            Some(id) => self
+                .cars
+                .iter()
+                .find(|unit| !unit.gone && unit.net_id == id),
+            None => player.driving.and_then(|index| self.cars.get(index)),
+        };
+        if let Some(unit) = car {
             return Some(Mount {
                 at: *context.world.get::<Transform>(unit.entity)?,
                 look: context.world.get::<Appearance>(unit.entity)?.clone(),
                 heel_rad: 0.0,
             });
         }
-        let unit = self.crafts.get(player.riding?)?;
+        let unit = match along {
+            Some(id) => self.crafts.iter().find(|unit| unit.net_id == id)?,
+            None => self.crafts.get(player.riding?)?,
+        };
         Some(Mount {
             at: *context.world.get::<Transform>(unit.entity)?,
             look: context.world.get::<Appearance>(unit.entity)?.clone(),
@@ -119,7 +130,35 @@ impl PlayServer {
                 look
             });
         }
-        let mut along: Vec<(PeerId, usize)> = Vec::new();
+        let mut shown: Vec<PeerId> = Vec::new();
+        for (peer, player) in &self.players {
+            let Some(along) = player.along else {
+                continue;
+            };
+            let at = self
+                .mount_of(player, context)
+                .and_then(|mount| mount.seat(along.seat));
+            if at.is_some() {
+                shown.push(*peer);
+                show(context, player.entity, at, || {
+                    let mut look = posed(self.person_appearance(), StandIn::Sitting);
+                    if let Appearance::Figure { color, .. } = &mut look {
+                        *color = self.color_of(player, seconds);
+                    }
+                    look
+                });
+            }
+        }
+        for (peer, player) in &mut self.players {
+            if let Some(along) = &mut player.along {
+                along.is_shown = shown.contains(peer);
+            }
+        }
+        // Friends have the first seats, and the hired those after them.
+        let mut along: Vec<(PeerId, usize)> = (self.players.iter())
+            .map(|(peer, player)| (*peer, self.friends_aboard(player)))
+            .filter(|(_, count)| *count > 0)
+            .collect();
         for (by, entity, look) in self.town.aboard() {
             let number = match along.iter_mut().find(|(peer, _)| *peer == by) {
                 Some((_, count)) => {

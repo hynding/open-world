@@ -5,7 +5,8 @@
 //! knock-downs draw the law's attention, and so does harm to things if somebody sees it. A
 //! little earns a warning; more sends an officer, who sets out on foot from a road some way
 //! off, runs to the player and hands out a penalty for what they did. A player who drives is
-//! followed by a police car with its siren on: whoever stops for it is stopped, and after
+//! followed by a police car with its siren on, and so is one who sits in a friend's car: the
+//! friend at the wheel is told to pull over, and is sought as well for driving on. Whoever stops for it is stopped, and after
 //! whoever gets out the officer gets out as well. Worse harm brings more officers and in the
 //! end a helicopter (see [`super::lookout`]), and ends at the police station.
 //!
@@ -401,6 +402,7 @@ impl PlayServer {
         let on_foot = player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
+            && player.along.is_none()
             && !player.composure.is_down();
         if !on_foot {
             return;
@@ -584,7 +586,7 @@ impl PlayServer {
             looks: Looks::default(),
             told_s: 0.0,
         };
-        if (player.driving.is_some() || by_car)
+        if (player.is_in_car() || by_car)
             && let Some((car, from)) = self.send_police_car(to, context)
         {
             self.town.officers.push(Officer {
@@ -770,12 +772,16 @@ impl PlayServer {
             return;
         }
         officer.told_s += dt;
+        // It is for whoever is at the wheel to stop.
+        let sought = self.players.get(&officer.peer);
+        let wheel = sought.and_then(|player| self.driver_of(player));
+        let wheel = wheel.unwrap_or(officer.peer);
         let mut follows = "";
         if officer.told_s >= GIVEN_TO_STOP_S {
             officer.told_s = -FLEES_AGAIN_AFTER_S;
-            follows = self.offend(officer.peer, Offence::Flee, context);
+            follows = self.offend(wheel, Offence::Flee, context);
         }
-        if let Some(player) = self.players.get_mut(&officer.peer)
+        if let Some(player) = self.players.get_mut(&wheel)
             && (!follows.is_empty()
                 || player
                     .said
@@ -835,12 +841,13 @@ impl PlayServer {
         let rules = &self.town.law;
         let dark = if is_night { rules.night_sight } else { 1.0 };
         // Headlights are seen from afar.
-        let low = match player.driving {
-            Some(_) => 1.0,
-            None if player.character.is_low() => rules.low_sight,
-            None => 1.0,
+        let is_in_car = player.is_in_car();
+        let low = if !is_in_car && player.character.is_low() {
+            rules.low_sight
+        } else {
+            1.0
         };
-        let dark = if player.driving.is_some() { 1.0 } else { dark };
+        let dark = if is_in_car { 1.0 } else { dark };
         rules.lose_beyond_m.max(0.0) * dark.clamp(0.0, 1.0) * low.clamp(0.0, 1.0)
     }
 
@@ -986,6 +993,11 @@ impl PlayServer {
                 apart(from, station.place).0
             ),
         );
+        self.tell_friends(
+            peer,
+            "was taken to the police station and let go.",
+            context.clock.simulated_seconds(),
+        );
     }
 
     /// One tick of the law: attention fades, officers go after their
@@ -1062,7 +1074,7 @@ impl PlayServer {
             return;
         };
         let speed_m_s = f64::from(player.speed_m_s.abs());
-        let now = (player.place, player.driving.map(|_| speed_m_s));
+        let now = (player.place, player.is_in_car().then_some(speed_m_s));
         let within_m = self.seen_within_m(player, is_night);
         let is_after = |officer: &Officer| officer.peer == peer && officer.stays_s.is_none();
         let physics = context.ports.physics.as_ref();

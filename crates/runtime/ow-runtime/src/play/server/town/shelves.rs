@@ -17,7 +17,7 @@ use ow_port_telemetry::Severity;
 /// How many things a page lists.
 pub(super) const PER_PAGE: usize = 7;
 /// The line, counted from 0, that turns the page.
-pub(super) const NEXT_PAGE: usize = 7;
+pub(in crate::play::server) const NEXT_PAGE: usize = 7;
 /// The line, counted from 0, that turns the list to its other use.
 pub(super) const OTHER_USE: usize = 8;
 
@@ -55,7 +55,7 @@ pub(super) fn page_of(names: &[String], page: usize) -> Vec<String> {
 impl PlayServer {
     /// The name of an item, or its identifier when the catalogue does not
     /// know it.
-    pub(super) fn name_of<'a>(&'a self, item: &'a str) -> &'a str {
+    pub(in crate::play::server) fn name_of<'a>(&'a self, item: &'a str) -> &'a str {
         self.town
             .catalogue
             .get(item)

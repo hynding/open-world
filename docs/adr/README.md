@@ -417,3 +417,8 @@ core crate, and any exception to the engineering standards.
 | [0790](0790-what-takes-long-about-a-tile-is-done-beside-the-tick.md) | What takes long about a tile is worked out beside the tick, or in counted turns |
 | [0791](0791-first-on-the-map-then-in-metres.md) | Searches pass over what cannot be near by degrees first, and measure in metres second |
 | [0792](0792-first-uses-do-not-hold-up-a-frame.md) | Sounds and bodies are made beside the frame that first needs them |
+| [0770](0770-friends-ride-along.md) | Friends ride along in what one of them drives |
+| [0771](0771-friends-do-a-mission-together.md) | Friends near whoever took a mission on do it with them, and each is paid |
+| [0772](0772-friends-bring-orders-together.md) | Friends bring a shop's orders together and share what is paid |
+| [0773](0773-the-police-and-a-friend-at-the-wheel.md) | The police follow a friend's car, and whoever drives on is sought too |
+| [0774](0774-friends-hand-each-other-things.md) | Friends hand each other money and things |
