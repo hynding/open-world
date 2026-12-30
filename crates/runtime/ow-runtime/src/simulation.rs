@@ -556,6 +556,25 @@ mod tests {
         assert_eq!(slots, [SaveSlot::ByItself(1), SaveSlot::Apart(1)]);
     }
 
+    #[test]
+    fn a_game_played_on_another_state_of_the_world_is_not_gone_back_to() {
+        let mut store = MemoryStorage::new();
+        let other = SaveGame {
+            state: "after the storm".to_owned(),
+            ..SaveGame::default()
+        };
+        store.write("apart-1.owsv", other.encode()).unwrap();
+        let maker: WorldMaker = Box::new(|ports, _, _| Server::new(ports, 60.0));
+        let mut simulation =
+            Simulation::single_player(ServerPorts::null(), ClientPorts::null(), 60.0);
+        simulation.open_door(maker);
+        simulation.keep_saves(SaveKeeper::new(Box::new(store), 0.0));
+        simulation.server_mut().unwrap().add_module(Box::new(Game));
+        let refused = simulation.go_back(SaveSlot::Apart(1)).unwrap_err();
+        assert!(refused.contains("another state"), "{refused}");
+        assert!(simulation.server().is_some());
+    }
+
     fn played(mut simulation: Simulation, store: Option<MemoryStorage>) -> Vec<String> {
         let heard = Arc::new(Mutex::new(Vec::new()));
         if let Some(server) = simulation.server_mut() {
