@@ -2,6 +2,7 @@
 
 use super::birds::Sort;
 use super::builds;
+use super::swimmers::{Body, Swimmer};
 use ow_math::{DVec3, Quat, SeededRng, Transform, Vec3};
 use ow_session::{NetId, StandIn};
 use std::f32::consts::TAU;
@@ -33,6 +34,10 @@ const CLIMBS_M_S: f32 = 0.7;
 /// wings, from and to, in metres per second.
 const LEANS_MOST_RAD: f32 = 0.95;
 const PLUNGES_M_S: (f32, f32) = (5.0, 9.0);
+/// How far one that swims bends at each joint of its tail for each radian a second it turns,
+/// and at the most, in radians.
+const BENDS_S: f32 = 0.35;
+const BENDS_MOST_RAD: f32 = 0.2;
 const GRAVITY_M_S2: f32 = 9.81;
 
 /// How an animal holds itself.
@@ -111,6 +116,10 @@ impl Motion {
             } else {
                 self.fly(sort, went.dot(up) / dt, turned, dt);
             }
+        } else if let Some(swimmer) = Swimmer::of(kind) {
+            let ahead = |at: &Transform| at.rotation.rotate(-Vec3::Z);
+            let turned = ahead(from).cross(ahead(to)).dot(up) / dt;
+            self.swim(swimmer.body(), size, turned, dt);
         } else if let Some(build) = builds::of(kind, size) {
             let long_m = build.stride(size, self.speed_m_s).long_m.max(1e-3);
             self.strides = (self.strides + went.length() / long_m).rem_euclid(1.0);
@@ -144,6 +153,15 @@ impl Motion {
         }
         self.lowered = eased(self.lowered, lowered, dt, HEAD_S);
         self.turned_rad = eased(self.turned_rad, turned_rad, dt, HEAD_S);
+    }
+
+    /// Beats its tail as fast as it goes, and bends into its turn.
+    fn swim(&mut self, body: &Body, size: Vec3, turns_rad_s: f32, dt: f32) {
+        let (hz, beats) = body.beat(size, self.speed_m_s);
+        self.beats = eased(self.beats, beats, dt, LEANS_S);
+        self.beat = (self.beat + hz * dt).rem_euclid(1.0);
+        let bent = (turns_rad_s * BENDS_S).clamp(-BENDS_MOST_RAD, BENDS_MOST_RAD);
+        self.turned_rad = eased(self.turned_rad, bent, dt, LEANS_S);
     }
 
     /// Beats its wings or glides, and leans into its turn: `climbs_m_s` is how fast it goes

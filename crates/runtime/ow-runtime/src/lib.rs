@@ -79,7 +79,6 @@ mod stall_mesh;
 mod steps;
 mod surfboard_mesh;
 mod sweeper_mesh;
-mod swimmer_mesh;
 mod telescope_mesh;
 pub mod test_scene;
 mod truck_mesh;
