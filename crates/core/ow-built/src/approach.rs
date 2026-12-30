@@ -49,8 +49,8 @@ const FRONTAGE_OVER_M: f64 = 0.04;
 /// The farthest two walls are apart round whose corner the paving goes on, in metres.
 const FRONTAGE_CORNER_M: f64 = 15.0;
 /// How far the paving before a wall goes under that of a street for people on foot, in metres:
-/// its strips end anywhere near the walls.
-const ON_FOOT_UNDER_M: f64 = 1.2;
+/// the outermost of its strips may be left out near the walls.
+const ON_FOOT_UNDER_M: f64 = 3.2;
 /// The least and the most of its colour a piece has.
 const FRONTAGE_TONES: (f64, f64) = (0.9, 1.02);
 
