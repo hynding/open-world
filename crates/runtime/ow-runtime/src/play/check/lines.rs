@@ -6,12 +6,14 @@
 //! and leave lumber. An adapter without collisions has nothing to hook.
 
 use super::apart::stand_at;
+use super::sound::said;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, GROVE_GAP_M, GROVE_SIDE, Session, expect};
 use crate::play::{DamageWatch, HaulWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
+use ow_sound::NoiseKind;
 
 /// Where the parked car is, in metres east and north of the start.
 const CAR_M: (f64, f64) = (3.5, 7.0);
@@ -127,6 +129,10 @@ pub fn check_lines(physics: Box<dyn PhysicsPort>) -> Result<Option<LinesReport>,
         watch.lines_reeling == 1 && came_m > 4.0 && apart((drawn[0], at[0])) < 0.05,
         || format!("the winch brought the car {came_m:.1} m: {drawn:?}"),
     )?;
+    let winds = f64::from(said(&session, NoiseKind::Winch));
+    expect((winds - WINDS_S).abs() <= 1.0, || {
+        format!("a winch that turns for {WINDS_S} s was said {winds} times")
+    })?;
     expect(apart((drawn[0], drawn[1])) < long_m - 4.0, || {
         "the car did not come nearer to the hook".to_owned()
     })?;

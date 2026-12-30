@@ -160,6 +160,11 @@ pub(super) struct Mixer {
     late: Vec<(f64, Recipe, PlayDesc)>,
     /// How loud what was started of late is, and until when it is minded.
     minded: Vec<(f64, f32)>,
+    /// Whether every sound is made as soon as it is wanted, however long that takes: onto a
+    /// tape nothing comes late.
+    is_patient: bool,
+    /// How many seconds of what is heard go by in one of the ear's.
+    pace: f32,
     seconds: f64,
     rng: SeededRng,
     captions: Vec<Caption>,
@@ -241,6 +246,8 @@ impl Mixer {
             waiting: Vec::new(),
             late: Vec::new(),
             minded: Vec::new(),
+            is_patient: false,
+            pace: 1.0,
             seconds: 0.0,
             rng: SeededRng::new(0x736f_756e_6473),
             captions: Vec::new(),
@@ -251,6 +258,24 @@ impl Mixer {
             #[cfg(test)]
             held: Vec::new(),
         }
+    }
+
+    /// What this plays goes onto a tape that has the sounds which were made for `live`.
+    pub(super) fn goes_onto_tape(&mut self, live: &Self) {
+        self.is_patient = true;
+        let made = live.loaded.iter().filter(|(_, sound)| sound.is_some());
+        self.loaded = made.map(|(recipe, sound)| (*recipe, *sound)).collect();
+        self.to_load
+            .retain(|recipe| !self.loaded.contains_key(recipe));
+    }
+
+    /// Lets go of what has not been heard yet.
+    pub(super) fn cut(&mut self) {
+        self.wanted.clear();
+        self.waiting.clear();
+        self.late.clear();
+        self.receivers.wanted.clear();
+        self.brought.wanted.clear();
     }
 
     /// Makes a sound ready before the rest that are waiting to be.
@@ -369,6 +394,7 @@ impl Mixer {
         if let Some(loaded) = self.loaded.get(&recipe) {
             return *loaded;
         }
+        let can_wait = can_wait && !self.is_patient;
         if can_wait && self.is_helped {
             self.to_load.push(recipe);
             return None;
@@ -437,7 +463,7 @@ impl Mixer {
             position: sounding.from.filter(|_| !self.mono).map(|(place, _)| place),
             velocity: sounding.from.map_or(Vec3::ZERO, |(_, velocity)| velocity),
             gain,
-            pitch: sounding.pitch,
+            pitch: sounding.pitch * self.pace,
             looped,
             reference_distance_m: NO_FALL_OFF_M.0,
             max_distance_m: NO_FALL_OFF_M.1,
@@ -461,6 +487,7 @@ impl Mixer {
             0.0
         };
         self.seconds += elapsed_s;
+        self.pace = scene.film.map_or(1.0, |film| film.pace.max(0.01));
         self.has_loaded = false;
         let now = self.seconds;
 

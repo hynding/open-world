@@ -3,7 +3,8 @@
 
 use super::mixer::{Mixer, Sounding};
 use super::others::{
-    beeps, begins, board, diesel, engine, has_a_diesel, hoof_beat, hoof_beat_m, motor, slide,
+    beeps, begins, board, diesel, dips_every_m, engine, has_a_diesel, hoof_beat, hoof_beat_m,
+    motor, motorcycle, slide,
 };
 use super::scene::{SoundScene, Underfoot};
 use super::worn::worn;
@@ -73,6 +74,8 @@ pub(super) struct Own {
     /// How far the horse under the player has gone since a hoof was last heard, in
     /// metres.
     since_hoof_m: f32,
+    /// The same since a paddle last went into the water.
+    since_dip_m: f32,
 }
 
 /// How much louder something is that grows with speed: at `tenfold_db`
@@ -111,7 +114,7 @@ fn step_on(underfoot: Underfoot, wetness: f64, is_in_creek: bool) -> Recipe {
     }
 }
 
-fn interface(recipe: Recipe) -> Sounding {
+pub(super) fn interface(recipe: Recipe) -> Sounding {
     Sounding {
         bus: AudioBus::Interface,
         ..Sounding::here(recipe)
@@ -293,14 +296,12 @@ impl Own {
                 air_db = Some(-16.0);
             }
             PlayerActivity::Riding => {
-                if rides_a(scene, |_, size| size.x >= MOTORCYCLE_FROM_M) {
-                    let rpm = 1_300.0 + speed * 170.0;
-                    let recipe = Recipe::Motorcycle;
+                let motor = own_figure(scene).filter(|(.., size)| size.x >= MOTORCYCLE_FROM_M);
+                if let Some((.., size)) = motor {
+                    let turns = motorcycle(size, speed, true);
                     hold(
                         "own engine",
-                        Sounding::here(recipe)
-                            .louder((speed / 30.0).min(1.0) * 4.0 - 4.0)
-                            .pitched(rpm / recipe.made_at()),
+                        turns.louder((speed / 30.0).min(1.0) * 4.0 - 4.0),
                     );
                 } else if rides_a(scene, |kind, size| {
                     kind == StandIn::Bike && size.x < SKATEBOARD_BELOW_M
@@ -368,6 +369,16 @@ impl Own {
             | PlayerActivity::Kayaking
             | PlayerActivity::Windsurfing => {
                 hold("own wash", wash(speed));
+                let dips_m = match status.activity {
+                    PlayerActivity::Kayaking => dips_every_m(StandIn::Kayak),
+                    PlayerActivity::Paddling => dips_every_m(StandIn::Paddleboard),
+                    _ => f32::INFINITY,
+                };
+                self.since_dip_m += speed * scene.elapsed_s as f32;
+                if self.since_dip_m > dips_m {
+                    self.since_dip_m = 0.0;
+                    mixer.once(Sounding::here(Recipe::Paddle));
+                }
             }
             PlayerActivity::Jetpack => {
                 let recipe = Recipe::Jet;

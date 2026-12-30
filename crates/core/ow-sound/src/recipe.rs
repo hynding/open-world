@@ -237,6 +237,34 @@ pub enum Recipe {
     AlarmBell,
     /// The horn of a fire alarm: three blasts and a rest.
     FireHorn,
+    /// The engine of a dirt bike, at [`Recipe::made_at`] turns a minute.
+    DirtBike,
+    /// A blade of a paddle that goes into the water, pulls and comes out.
+    Paddle,
+    /// A hitch that takes hold of its ball, or a hook that is made fast.
+    Clank,
+    /// A winch that takes a line in, for a little over a second.
+    Winch,
+    /// Mud that runs out over a road.
+    Mudflow,
+    /// Somebody who calls for help.
+    Help,
+    /// The radio of a police car.
+    PoliceRadio,
+    /// The bell of a front door.
+    DoorBell,
+    /// The shutter of a phone's camera.
+    Shutter,
+    /// A phone that shakes on its owner.
+    Buzz,
+    /// The legs of a crab that runs over the sand.
+    Scuttle,
+    /// A cat that is stroked.
+    Purr,
+    /// The voice of a parrot that somebody keeps.
+    Parrot,
+    /// An animal that eats something crisp out of a hand.
+    Crunch,
 
     /// A choice made.
     Tick,
@@ -271,7 +299,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 111] = [
+        const PLAIN: [Recipe; 125] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -379,6 +407,20 @@ impl Recipe {
             GarageMotor,
             AlarmBell,
             FireHorn,
+            DirtBike,
+            Paddle,
+            Clank,
+            Winch,
+            Mudflow,
+            Help,
+            PoliceRadio,
+            DoorBell,
+            Shutter,
+            Buzz,
+            Scuttle,
+            Purr,
+            Parrot,
+            Crunch,
             Tick,
             Open,
             Coins,
@@ -449,6 +491,8 @@ impl Recipe {
                 | RunningTap
                 | AlarmBell
                 | FireHorn
+                | DirtBike
+                | Mudflow
         )
     }
 
@@ -574,6 +618,20 @@ impl Recipe {
             GarageMotor => 80.0,
             AlarmBell => 104.0,
             FireHorn => 100.0,
+            DirtBike => 94.0,
+            Paddle => 64.0,
+            Clank => 84.0,
+            Winch => 76.0,
+            Mudflow => 88.0,
+            Help => 94.0,
+            PoliceRadio => 72.0,
+            DoorBell => 74.0,
+            Shutter => 54.0,
+            Buzz => 52.0,
+            Scuttle => 46.0,
+            Purr => 52.0,
+            Parrot => 80.0,
+            Crunch => 56.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -600,6 +658,7 @@ impl Recipe {
             HullWash => 8.0,
             AirRush => 25.0,
             Sporty => 3_000.0,
+            DirtBike => 5_600.0,
             Scrape => 10.0,
             Rolling => 4.0,
             Swash => 1.5,
@@ -615,6 +674,8 @@ impl Recipe {
         // each turn.
         let each_turn = match self {
             Motorcycle => 1.0,
+            // One cylinder.
+            DirtBike => 0.5,
             Diesel | Outboard | Sporty => 3.0,
             _ => 2.0,
         };
@@ -819,6 +880,21 @@ impl Recipe {
                 (2_800.0, 3_300.0),
                 (0.0, 0.2),
             ),
+            DirtBike => engine((100.0, 1_300.0)),
+            Paddle => like((0.4, 1.4), (400.0, 3_000.0), (0.0, 1.0)),
+            Clank => like((0.2, 1.0), (400.0, 3_000.0), (0.0, 0.5)),
+            Winch => like((1.0, 1.4), (300.0, 2_500.0), (0.0, 0.5)),
+            Mudflow => like((3.0, 12.0), (80.0, 900.0), (0.0, 0.5)),
+            Help => like((0.8, 2.2), (500.0, 2_000.0), (0.0, 0.2)),
+            // A small loudspeaker leaves nothing low and nothing high.
+            PoliceRadio => like((0.9, 2.5), (700.0, 2_600.0), (0.0, 0.6)),
+            DoorBell => pitched((1.0, 3.0), (450.0, 1_500.0), (450.0, 1_000.0), (0.0, 0.1)),
+            Shutter => like((0.05, 0.4), (1_200.0, 6_000.0), (0.0, 0.9)),
+            Buzz => like((0.5, 1.4), (140.0, 900.0), (0.0, 0.3)),
+            Scuttle => like((0.3, 1.2), (1_800.0, 6_500.0), (0.0, 1.0)),
+            Purr => like((2.0, 4.5), (100.0, 900.0), (0.0, 0.5)),
+            Parrot => like((0.4, 1.6), (900.0, 3_500.0), (0.0, 0.4)),
+            Crunch => like((0.4, 1.6), (900.0, 5_000.0), (0.0, 1.0)),
 
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -886,6 +962,15 @@ impl Recipe {
             GarageMotor => "a garage door",
             AlarmBell => "a burglar alarm",
             FireHorn => "a fire alarm",
+            Clank => "a clank of steel",
+            Winch => "a winch",
+            Mudflow => "mud running",
+            Help => "someone calls for help",
+            PoliceRadio => "a police radio",
+            DoorBell => "a doorbell",
+            Buzz => "a phone buzzing",
+            Purr => "a cat purring",
+            Parrot => "a parrot",
             Gale => "the wind howling",
             Bubbles => "bubbles",
             Fire => "fire crackling",
@@ -1008,6 +1093,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 105 + 28);
+        assert_eq!(Recipe::all().count(), 119 + 28);
     }
 }

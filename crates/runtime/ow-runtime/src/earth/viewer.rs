@@ -583,6 +583,8 @@ struct Play {
     /// Where the player was last heard from, in Earth-centred metres, and
     /// how fast they move, in metres per second.
     heard_from: Option<(DVec3, DVec3)>,
+    /// Whether what was last heard was a film.
+    hears_film: bool,
     voice: VoiceChat,
     /// Who the log was last told is speaking.
     speaking_told: Vec<String>,
@@ -642,6 +644,7 @@ impl Play {
             sound: WorldSound::new(config.hearing),
             surroundings: Surroundings::default(),
             heard_from: None,
+            hears_film: false,
             voice: VoiceChat::new(config.voice),
             speaking_told: Vec::new(),
             cars_seen: BTreeMap::new(),
@@ -1985,6 +1988,7 @@ impl EarthViewer {
                     let hour = Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours;
                     let name = photo.name(hour);
                     let kept = self.studio.picture(context, here(), name.clone());
+                    play.sound.takes_picture();
                     let words = match kept {
                         // The phone keeps it; the other camera makes a file as well.
                         Ok(()) if photo.is_in_hand() => "The picture is in your phone".to_owned(),
@@ -2035,8 +2039,23 @@ impl EarthViewer {
                 },
             );
         }
-        // The player hears from where they stand, turned as they look.
-        let world = followed.transform.translation;
+        // The player hears from where they stand, turned as they look. A film is heard from
+        // where its camera is.
+        let film = self.studio.listened();
+        if film.as_ref().map_or(play.hears_film, |film| film.begins)
+            || film.is_some() != play.hears_film
+        {
+            play.sound.cut();
+            play.heard_from = None;
+        }
+        play.hears_film = film.is_some();
+        let world =
+            (film.as_ref().and_then(|film| film.ear)).unwrap_or(followed.transform.translation);
+        let place = if film.is_some() {
+            Geodetic::from_ecef(world)
+        } else {
+            place
+        };
         let elapsed_s = context.elapsed_seconds;
         let velocity = match play.heard_from {
             Some((before, velocity)) if elapsed_s > 1e-6 => {
@@ -2057,9 +2076,20 @@ impl EarthViewer {
             ..Transform::default()
         };
         context.ports.audio.set_listener(ear, velocity.as_vec3());
+        let is_under = place.height_m < f64::from(status.sea_level_m);
+        let filmed_status = film.as_ref().map(|_| PlayerStatus {
+            activity: if is_under {
+                PlayerActivity::Diving
+            } else {
+                PlayerActivity::OnFoot
+            },
+            ..status.clone()
+        });
+        let status = filmed_status.as_ref().unwrap_or(status);
+        let as_doing = film.as_ref().and_then(|film| film.as_doing);
         let around = play.surroundings.at(
             place,
-            status.activity,
+            as_doing.unwrap_or(status.activity),
             self.built.as_ref(),
             &self.config.landmarks,
             &ground_m,
@@ -2086,32 +2116,43 @@ impl EarthViewer {
             })
             .chain(self.landmarks.trains().map(Ride::Train))
             .collect();
+        let crabs_off = self.crawlers.take_fled();
         play.sound.turn_dial(play.controls.take_dial());
-        play.sound.update(
-            context.ports.audio.as_mut(),
-            &SoundScene {
-                snapshot: context.snapshot,
-                status,
-                own: followed.id,
-                ear,
-                seconds,
-                elapsed_s,
-                noises: context.noises,
-                around,
-                rides: &rides,
-                fixed: &self.config.fixed_sounds,
-                fireworks_from: self.config.fireworks_from,
-                airliners: self.airliners.heard(),
-                flocks_up: self.pigeons.rose(),
-                sun_rad: self.by_light_rad,
-                hour: Hud::hour(status, place.longitude_rad.to_degrees()),
-                from_mods: (!context.session.mods.mods.is_empty()).then_some(FromMods {
-                    mods: &context.session.mods,
-                    played: context.mod_sounds,
-                    quiet: self.landmarks.ruined(),
-                }),
-            },
-        );
+        let has_mods = !context.session.mods.mods.is_empty() && film.is_none();
+        let scene = SoundScene {
+            snapshot: context.snapshot,
+            status,
+            own: followed.id,
+            ear,
+            seconds,
+            elapsed_s,
+            noises: (film.as_ref()).map_or(context.noises, |film| &film.noises),
+            around,
+            rides: &rides,
+            fixed: &self.config.fixed_sounds,
+            fireworks_from: self.config.fireworks_from,
+            airliners: self.airliners.heard(),
+            flocks_up: self.pigeons.rose(),
+            crabs_off: &crabs_off,
+            sun_rad: self.by_light_rad,
+            hour: Hud::hour(status, place.longitude_rad.to_degrees()),
+            film: film.as_ref().map(|film| film.film),
+            from_mods: has_mods.then_some(FromMods {
+                mods: &context.session.mods,
+                played: context.mod_sounds,
+                quiet: self.landmarks.ruined(),
+            }),
+        };
+        let audio = context.ports.audio.as_mut();
+        if film.as_ref().is_some_and(|film| film.is_made) {
+            let fixed = &self.config.fixed_sounds;
+            let ear_m_s = velocity.as_vec3();
+            (self.studio).record(audio, &play.sound, &scene, ear_m_s, fixed);
+            // One frame of it takes as long as it takes, so nobody listens meanwhile.
+            play.sound.rest(audio, &scene);
+        } else {
+            play.sound.update(audio, &scene);
+        }
         true
     }
 

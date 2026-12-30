@@ -10,14 +10,18 @@ use crate::play::films::keeper::{Keeper, Standing};
 use crate::play::films::minutes;
 use crate::play::films::shot::{Angle, Operator, SHORTEST_SHOT_S, Shot, Sight};
 use crate::play::films::take::{Seen, Take};
+use crate::play::sound::{FILM_SOUND_HZ, FilmSound, Filmed, FixedSound, SoundScene, WorldSound};
 use crate::play::{CameraRoom, digit};
 use crate::{ClientContext, Device, KeyMap, Steering};
 use ow_geo::Geodetic;
+use ow_math::{DVec3, Vec3};
+use ow_port_audio::AudioPort;
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{Focus, PictureRequest, TextureData};
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
-use ow_session::{PHONE_CAMERA_LINE, PlayerStatus, Snapshot};
+use ow_session::{PHONE_CAMERA_LINE, PlayerActivity, PlayerStatus, Snapshot};
+use ow_sound::Noise;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -118,6 +122,8 @@ struct Now {
     begins: bool,
     /// Whether it is a frame of the film that is written.
     is_due: bool,
+    /// What the server said was heard since what was drawn before it.
+    noises: Vec<Noise>,
 }
 
 /// What is being watched.
@@ -131,6 +137,8 @@ struct Reel {
     stopped: bool,
     /// Whether the last shot has only just been left.
     changed: bool,
+    /// Up to when in the moment it was heard, in seconds.
+    heard_s: f64,
     operator: Operator,
     /// How long it has been watched, in seconds.
     watched_s: f64,
@@ -147,6 +155,40 @@ struct Making {
     silent_s: f64,
     /// Whether every frame was asked for.
     all_asked: bool,
+    /// What is heard in it, where there are tapes to have it on, and whether that was looked
+    /// for.
+    sound: Option<FilmSound>,
+    has_looked: bool,
+    /// What is heard with each frame that is on its way.
+    heard: VecDeque<Vec<u8>>,
+}
+
+/// How what is heard while a moment is seen is heard.
+#[derive(Debug, Clone)]
+pub(super) struct Listened {
+    pub(super) film: Filmed,
+    /// Where the camera is, in Earth-centred metres, if it is not with whoever is filmed.
+    pub(super) ear: Option<DVec3>,
+    /// What whoever is filmed does, if the camera sees with their eyes.
+    pub(super) as_doing: Option<PlayerActivity>,
+    pub(super) noises: Vec<Noise>,
+    /// Whether it does not follow on what was heard before.
+    pub(super) begins: bool,
+    /// Whether it goes into a file and is not to be heard now.
+    pub(super) is_made: bool,
+}
+
+/// Whether somebody who does this is in or on something with an engine that they drive.
+fn runs(activity: PlayerActivity) -> bool {
+    matches!(
+        activity,
+        PlayerActivity::Driving
+            | PlayerActivity::Riding
+            | PlayerActivity::Boating
+            | PlayerActivity::JetSkiing
+            | PlayerActivity::Flying
+            | PlayerActivity::Submerged
+    )
 }
 
 /// A picture as the interface shows it.
@@ -372,6 +414,7 @@ impl Studio {
                 weather: status.weather,
             };
             let entities = &context.snapshot.entities;
+            self.keeper.hear(context.elapsed_seconds, context.noises);
             self.keeper
                 .note(context.elapsed_seconds, &standing, entities);
         }
@@ -427,16 +470,19 @@ impl Studio {
             } else if self.making.asked.front() == Some(&picture.request) {
                 self.making.asked.pop_front();
                 self.making.silent_s = 0.0;
+                let heard = self.making.heard.pop_front().unwrap_or_default();
+                let sound_hz = self.making.sound.is_some().then_some(FILM_SOUND_HZ);
                 let size_px = (picture.width_px, picture.height_px);
-                let film =
-                    (self.making.film).get_or_insert_with(|| Avi::new(size_px, PICTURES_A_SECOND));
+                let film = (self.making.film)
+                    .get_or_insert_with(|| Avi::new(size_px, PICTURES_A_SECOND, sound_hz));
                 if film.size_px() != size_px {
                     told = Some("The film was not finished: the window changed".to_owned());
                     self.back_to(Page::Film(0));
-                } else if !film.add(&picture.jpeg) {
+                } else if !(film.add(&picture.jpeg) && film.add_sound(&heard)) {
                     // What there is so far is a film as well.
                     self.making.all_asked = true;
                     self.making.asked.clear();
+                    self.making.heard.clear();
                 }
             }
         }
@@ -961,10 +1007,10 @@ impl Studio {
             let film = self.making.film.take();
             self.back_to(Page::Film(0));
             let film = film?;
-            let count = film.pictures();
+            let (count, sound_s) = (film.pictures(), film.sound_s());
             let name = format!("open-world_{:.0}.avi", status.world_seconds);
             let said = given(context, &name, &film.finish(), "film");
-            let line = format!("film: {count} pictures. {said}");
+            let line = format!("film: {count} pictures, {sound_s:.1} s of sound. {said}");
             (context.ports.telemetry).log(Severity::Info, "earth_viewer", &line);
             return Some(said);
         }
@@ -1042,11 +1088,20 @@ impl Studio {
         if self.is_film() {
             context.watch_run(Vec::new());
         }
+        // Each noise is heard in one frame: that of the first time after it.
+        let begins = std::mem::take(&mut self.reel.changed);
+        let heard_s = std::mem::replace(&mut self.reel.heard_s, at_s);
+        let from_s = if begins || drawn_s <= 0.0 {
+            at_s
+        } else {
+            heard_s
+        };
         self.next = Some(Now {
+            noises: take.noises(from_s, at_s).collect(),
             seen,
             shot,
             drawn_s,
-            begins: std::mem::take(&mut self.reel.changed),
+            begins,
             is_due,
         });
     }
@@ -1073,6 +1128,64 @@ impl Studio {
         let sight = reel.operator.sight(&now.shot, &now.seen, film_s, room);
         self.sight = sight.or(self.sight);
         self.sight
+    }
+
+    /// How what is seen now is heard, if a moment is.
+    pub(super) fn listened(&self) -> Option<Listened> {
+        let now = self.now.as_ref()?;
+        // It is told of the frame before, in which a shot that begins now was not seen yet.
+        let sight = self.sight.filter(|_| !now.begins);
+        let is_made = self.page == Page::Making;
+        let stands = now.drawn_s <= 0.0 && !now.is_due;
+        Some(Listened {
+            film: Filmed {
+                pace: if stands {
+                    0.0
+                } else {
+                    now.shot.pace.share() as f32
+                },
+                runs: runs(now.seen.activity),
+            },
+            ear: sight.map(|sight| sight.at.to_ecef()),
+            as_doing: (now.shot.angle == Angle::Eyes).then_some(now.seen.activity),
+            noises: now.noises.clone(),
+            begins: now.begins,
+            is_made,
+        })
+    }
+
+    /// Has the frame that is drawn now heard onto the film that is written. `live` is what the
+    /// player hears the world with through `audio`, and `velocity` how fast the ear moves, in
+    /// metres per second.
+    pub(super) fn record(
+        &mut self,
+        audio: &mut dyn AudioPort,
+        live: &WorldSound,
+        scene: &SoundScene<'_>,
+        velocity: Vec3,
+        fixed: &[FixedSound],
+    ) {
+        let Some(now) = self.now.as_ref().filter(|_| self.page == Page::Making) else {
+            return;
+        };
+        let making = &mut self.making;
+        if !std::mem::replace(&mut making.has_looked, true) {
+            making.sound = FilmSound::new(audio, live);
+        }
+        let Some(sound) = &mut making.sound else {
+            return;
+        };
+        if now.begins {
+            sound.cut();
+        }
+        if now.is_due {
+            let moments = FILM_SOUND_HZ / PICTURES_A_SECOND;
+            making
+                .heard
+                .push_back(sound.frame(scene, velocity, moments));
+        } else {
+            sound.get_ready(fixed);
+        }
     }
 
     /// Asks for the frame that is drawn now, if it is one of the film that is written.

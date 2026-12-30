@@ -5,8 +5,10 @@ use super::mixer::{Mixer, Sounding};
 use super::own::{tyres, wash, with_speed};
 use super::radio::Passing;
 use super::scene::{Ride, SoundScene, Underfoot};
+use super::talk::voice_of;
 use super::worn::worn;
-use crate::bike_mesh::{MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
+use crate::bike_mesh::{DIRT_BIKE_FROM_M, MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
+use crate::body::{KAYAKS_M, PADDLES_M};
 use crate::horse_mesh::horse_stride_m;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, Vec3};
@@ -34,6 +36,8 @@ const RUNS_ON_S: f64 = 60.0;
 /// What has not gone this far over the ground from where it was first seen is
 /// parked, in metres. Less than that is settling on its wheels.
 const SET_OFF_M: f64 = 3.0;
+/// What goes faster than this in a film is not only settling, in metres per second.
+const MOVES_FROM_M_S: f64 = 1.0;
 /// A driver changes up at these speeds, in metres per second.
 const GEARS_M_S: [f32; 6] = [0.0, 5.0, 10.0, 16.0, 23.0, 40.0];
 /// How fast an engine turns at rest, just after a change up and just before
@@ -112,6 +116,20 @@ const VULTURE_UP_TO: f32 = 0.05;
 const GULL_FROM: f32 = 0.6;
 /// An owl is darker than this and a gull lighter, 0 to 1.
 const OWL_UP_TO: f32 = 0.4;
+
+/// The colours of the parrots that people keep are strong ones: at least this much more of
+/// one part than of another. Nothing wild that flies here is as bright.
+const PARROT_FROM: f32 = 0.35;
+/// One that sits on a shoulder holds its nose up higher than this, as a share of its length,
+/// and is quieter by so many decibels.
+const PERCHES_FROM: f32 = 0.3;
+const PERCHED_DB: f32 = -14.0;
+/// Mud is heard for this long after it was last seen to spread, in seconds: it does so in
+/// steps.
+const SPREADS_FOR_S: f64 = 1.5;
+/// How much less a trailer that goes at ten metres a second knocks than a car with loose
+/// doors does, in decibels.
+const TRAILER_DB: f32 = -10.0;
 
 /// A sound and how much of the whole it is.
 type Share = (Sounding, f32);
@@ -196,6 +214,9 @@ struct Mover {
     kind: Option<StandIn>,
     /// How long it has been under the sea, in seconds.
     under_s: f64,
+    /// How long it was when it was last seen to grow, in metres, and how long ago that was,
+    /// in seconds. What is first seen as it lies has not grown.
+    grew: (f32, f64),
     /// The frame it was last seen in.
     seen: u64,
 }
@@ -294,6 +315,7 @@ impl Others {
             quiet_s: SCREAMS_EVERY_S,
             kind: None,
             under_s: 0.0,
+            grew: (f32::INFINITY, f64::INFINITY),
             seen: frame,
         });
         mover.seen = frame;
@@ -349,11 +371,22 @@ impl Others {
             );
             // Whoever rides along has no part in what it does, and hears it as others do.
             let is_along = scene.status.activity == PlayerActivity::Passenger;
-            let is_own = entity.id == scene.own;
+            // In a film they are one of those who are heard.
+            let is_own = entity.id == scene.own && scene.film.is_none();
             if is_own && !is_along || away_m > if is_loud { FAR_M } else { NEAR_M } {
                 continue;
             }
-            let mover = self.follow((false, entity.id.0), at, scene.elapsed_s);
+            let mut mover = self.follow((false, entity.id.0), at, scene.elapsed_s);
+            if let Some(film) = scene.film {
+                // A shot begins in the middle of things: what moves has set off before it.
+                let is_going = mover.velocity.length() > MOVES_FROM_M_S;
+                if is_going || film.runs && entity.id == scene.own {
+                    mover.still_s = Some(0.0);
+                    if let Some(held) = self.movers.get_mut(&(false, entity.id.0)) {
+                        held.still_s = Some(0.0);
+                    }
+                }
+            }
             if let Some(held) = self.movers.get_mut(&(false, entity.id.0)) {
                 held.kind = Some(*kind);
                 let is_under = *kind == StandIn::Car
@@ -364,6 +397,17 @@ impl Others {
                 } else {
                     0.0
                 };
+                if *kind == StandIn::Mud {
+                    let (length_m, since_s) = held.grew;
+                    held.grew = if size.z > length_m + 1e-3 {
+                        (size.z, 0.0)
+                    } else {
+                        (size.z, since_s + scene.elapsed_s)
+                    };
+                    if held.grew.1 < SPREADS_FOR_S {
+                        mixer.hold(("mud", entity.id.0), Sounding::at(Recipe::Mudflow, at));
+                    }
+                }
             }
             if away_m < MOVES_WITHIN_M {
                 if let Some(begins) = mover.kind.and_then(|was| begins(was, *kind)) {
@@ -388,7 +432,9 @@ impl Others {
                     self.standing.push((entity.id, at));
                 }
             }
-            if *kind == StandIn::Car && mover.runs() && !is_own {
+            // A trailer has no radio.
+            let has_radio = *kind == StandIn::Car && CarKind::of_size(*size).is_driven();
+            if has_radio && mover.runs() && !is_own {
                 passing.push(Passing {
                     car: entity.id,
                     at,
@@ -406,13 +452,33 @@ impl Others {
                 StandIn::Horse if away_m < HOOVES_WITHIN_M => {
                     self.steps(entity, &mover, scene, mixer);
                 }
+                StandIn::Kayak | StandIn::Paddleboard => {
+                    if mover.stride_m > f64::from(dips_every_m(*kind)) {
+                        if let Some(held) = self.movers.get_mut(&(false, entity.id.0)) {
+                            held.stride_m = 0.0;
+                        }
+                        let velocity = mover.velocity.as_vec3();
+                        mixer.once(Sounding::at(Recipe::Paddle, at).moving(velocity));
+                    }
+                    vehicle(entity, *kind, *size, &mover, scene, mixer);
+                }
                 _ => vehicle(entity, *kind, *size, &mover, scene, mixer),
             }
             if let Some(calls) = calls_of(*kind, *size, *color, &mover, scene)
                 && let Some(before_s) = before_s
                 && calls_between(entity.id, before_s, scene.seconds, &calls)
             {
-                mixer.once(Sounding::at(calls.recipe, at));
+                let is_perched = calls.recipe == Recipe::Parrot && {
+                    let nose = entity.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+                    nose.dot(at.normalize_or(DVec3::Y)) > f64::from(PERCHES_FROM)
+                };
+                let louder_db = if is_perched { PERCHED_DB } else { 0.0 };
+                let pitch = match calls.recipe {
+                    Recipe::Help => voice_of(entity.id),
+                    _ => 1.0,
+                };
+                let call = Sounding::at(calls.recipe, at);
+                mixer.once(call.louder(louder_db).pitched(pitch));
             }
         }
         if talking.len() >= TALK_FROM {
@@ -542,6 +608,33 @@ fn fitting(entity: &ReplicatedEntity, ear: DVec3, mixer: &mut Mixer) {
     }
 }
 
+/// How far a kayak or a paddleboard goes from one stroke of the paddle to the next, in
+/// metres: a kayaker dips once on either side for each round of the arms.
+pub(super) fn dips_every_m(kind: StandIn) -> f32 {
+    if kind == StandIn::Kayak {
+        KAYAKS_M * 0.5
+    } else {
+        PADDLES_M
+    }
+}
+
+/// The engine of a motorcycle or a dirt bike of a size in metres that goes so fast, in metres
+/// per second, as it is ridden in traffic or by the player.
+pub(super) fn motorcycle(size: Vec3, speed_m_s: f32, is_own: bool) -> Sounding {
+    let is_dirt_bike = size.y >= DIRT_BIKE_FROM_M;
+    let (recipe, faster) = if is_dirt_bike {
+        (Recipe::DirtBike, 1.6)
+    } else {
+        (Recipe::Motorcycle, 1.3)
+    };
+    let rpm = if is_own {
+        faster * (1_000.0 + speed_m_s * 130.0)
+    } else {
+        faster * turns_at(speed_m_s)
+    };
+    Sounding::here(recipe).pitched(rpm / recipe.made_at())
+}
+
 /// How far a horse goes from one beat of its hooves to the next, in metres: four to a
 /// stride at a walk, two at a trot, and three at a gallop.
 pub(super) fn hoof_beat_m(speed_m_s: f32) -> f32 {
@@ -638,7 +731,13 @@ fn vehicle(
         StandIn::Car if runs => {
             let kind = CarKind::of_size(size);
             if !kind.is_driven() {
-                // A trailer only rolls.
+                // A trailer rolls, and its bed and its hitch knock.
+                if speed > 1.0 {
+                    let recipe = Recipe::Clatter;
+                    let fast_db = 20.0 * (speed / 10.0).log10().min(0.3);
+                    let knocks = Sounding::here(recipe).louder(TRAILER_DB + fast_db);
+                    hold("bed", knocks.pitched(0.8));
+                }
             } else if kind.is_electric() {
                 hold("engine", motor(speed));
             } else if has_a_diesel(kind) {
@@ -758,11 +857,7 @@ fn vehicle(
             }
         }
         StandIn::Bike if runs && size.x >= MOTORCYCLE_FROM_M => {
-            let recipe = Recipe::Motorcycle;
-            hold(
-                "engine",
-                Sounding::here(recipe).pitched(turns_at(speed) * 1.3 / recipe.made_at()),
-            );
+            hold("engine", motorcycle(size, speed, false));
         }
         StandIn::Bike if size.x < SKATEBOARD_BELOW_M => {
             if let Some(wheels) = board(speed) {
@@ -821,7 +916,14 @@ fn calls_of(
     scene: &SoundScene<'_>,
 ) -> Option<Calls> {
     let by_day = scene.sun_rad > 0.0;
+    let strong = color[0].max(color[2]) - color[0].min(color[2]);
     match kind {
+        // One that somebody keeps talks by day and by lamplight.
+        StandIn::Bird if size.x < PARAKEET_UP_TO_M && strong > PARROT_FROM => {
+            calls(Recipe::Parrot, 17.0, 0.4)
+        }
+        StandIn::Struggling => calls(Recipe::Help, 4.5, 0.6),
+        StandIn::PoliceCarThere => calls(Recipe::PoliceRadio, 9.0, 0.55),
         // A quail does not fly, and stands higher than any bird on the wing is thick.
         StandIn::Bird if size.y > size.x && by_day => calls(Recipe::Quail, 16.0, 0.3),
         StandIn::Bird if size.x < PARAKEET_UP_TO_M && by_day => calls(Recipe::Parakeets, 7.0, 0.45),

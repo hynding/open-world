@@ -15,6 +15,7 @@ use ow_math::{DVec3, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyId, ContactEvent};
 use ow_sound::{MOST_NOISES, Noise, NoiseKind, Noises, level_at_db};
+use ow_time::SimClock;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The softest knock that is said, in joules: a stone dropped from the hand.
@@ -33,8 +34,16 @@ const FARTHEST_M: f64 = 2_500.0;
 const HORN_AFTER_S: f64 = 2.0;
 /// How long something takes to come to rest where it is put, in seconds.
 pub(super) const LANDS_IN_S: f64 = 1.0;
+/// A winch that goes on is said anew after so many ticks: a little before the sound of it
+/// ends, which is a second and a quarter long.
+const WINCH_EVERY_TICKS: u64 = 60;
 /// Of this many drivers, one never sounds it.
 const PATIENT_ONE_IN: u64 = 3;
+
+/// Whether winches that turn are to be said in this tick.
+pub(super) fn winches_sound(clock: &SimClock) -> bool {
+    clock.tick().0.is_multiple_of(WINCH_EVERY_TICKS)
+}
 
 /// What there is to hear of a car in traffic.
 pub(super) struct HeardCar {

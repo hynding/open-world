@@ -2,6 +2,7 @@
 //! helicopter with a line.
 
 use super::super::craft::Craft;
+use super::super::noise::winches_sound;
 use super::super::town::apart;
 use super::super::{PlayServer, Player};
 use super::crew::{HELD_UP_M, HOOK_DOWN_M, Line, raised};
@@ -16,6 +17,7 @@ use ow_math::{Transform, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
+use ow_sound::NoiseKind;
 
 /// How far above or below somebody a player on foot takes hold of them, in metres.
 const REACHES_UP_M: f64 = 3.0;
@@ -272,6 +274,10 @@ impl PlayServer {
             }
             let hook = raised(player.place, -HOOK_DOWN_M);
             line.out_m -= self.far.rules.winch_m_s * dt;
+            if winches_sound(context.clock) {
+                self.noise
+                    .make(NoiseKind::Winch, player.place.to_ecef(), 0.0);
+            }
             line.show(hook, context.world);
             someone.place = raised(hook, -line.out_m - HELD_UP_M);
             if line.out_m <= ABOARD_AT_M {

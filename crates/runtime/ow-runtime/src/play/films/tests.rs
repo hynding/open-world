@@ -8,6 +8,7 @@ use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_null::MemoryStorage;
 use ow_port_storage::StoragePort;
 use ow_session::{Appearance, Dents, NetId, PlayerActivity, ReplicatedEntity, StandIn};
+use ow_sound::{Noise, NoiseKind};
 use ow_weather::Weather;
 
 fn frame() -> LocalFrame {
@@ -46,6 +47,10 @@ fn world(at_s: f64) -> Vec<ReplicatedEntity> {
     all
 }
 
+fn frame_place(at_s: f64) -> DVec3 {
+    frame().to_world(DVec3::new(5.0, 0.0, at_s))
+}
+
 fn played(seconds: f64) -> Keeper {
     let mut keeper = Keeper::default();
     let step_s = 1.0 / 60.0;
@@ -59,6 +64,16 @@ fn played(seconds: f64) -> Keeper {
             weather: Weather::fair(),
         };
         let elapsed_s = if frame == 0 { 0.0 } else { step_s };
+        // Something is knocked over every ten seconds, and a horn sounds with it.
+        if frame % 600 == 300 {
+            let knock = |kind| Noise {
+                kind,
+                at: frame_place(at_s),
+                energy_j: 40.0,
+            };
+            let horn = knock(NoiseKind::Horn);
+            keeper.hear(elapsed_s, &[knock(NoiseKind::Punch), horn]);
+        }
         keeper.note(elapsed_s, &standing, &world(at_s));
     }
     keeper
@@ -102,6 +117,39 @@ fn the_last_minute_is_kept_as_it_was_seen_and_survives_being_written() {
     for cut in 0..bytes.len() {
         assert!(Take::decode(&bytes[..cut]).is_err());
     }
+}
+
+#[test]
+fn what_was_heard_is_kept_with_a_moment_and_one_from_before_that_is_read_still() {
+    let take = played(100.0).keep().unwrap();
+    let mut bytes = take.encode();
+    let read = Take::decode(&bytes).unwrap();
+    let began_s = 100.0 - 1.0 / 60.0 - take.seconds;
+    for take in [&take, &read] {
+        let heard: Vec<Noise> = take.noises(-1.0, 100.0).collect();
+        assert_eq!(heard.len(), 12, "{heard:?}");
+        // The first in it is the one of the 45th second.
+        let first: Vec<Noise> = take.noises(44.9 - began_s, 45.1 - began_s).collect();
+        let kinds: Vec<NoiseKind> = first.iter().map(|noise| noise.kind).collect();
+        assert_eq!(kinds, [NoiseKind::Punch, NoiseKind::Horn]);
+        assert!(first[0].at.distance(frame_place(45.0)) < 0.01);
+        // Each is given once, however finely it is asked for.
+        let times: Vec<f64> = (0..=6_000).map(|step| f64::from(step) * 0.01).collect();
+        let steps = times.windows(2);
+        let told: usize = steps.map(|it| take.noises(it[0], it[1]).count()).sum();
+        assert_eq!(told, 12);
+    }
+    // One without any ends with the word that there are none, which the first version has not.
+    let silent = Take {
+        noises: Vec::new(),
+        ..take
+    };
+    bytes = silent.encode();
+    assert_eq!((bytes.pop(), bytes[4]), (Some(0), 2));
+    bytes[4] = 1;
+    let old = Take::decode(&bytes).unwrap();
+    assert_eq!(old.tracks.len(), silent.tracks.len());
+    assert!(old.noises.is_empty());
 }
 
 #[test]
