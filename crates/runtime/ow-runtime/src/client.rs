@@ -180,8 +180,8 @@ pub struct ClientContext<'a> {
     /// What the player has chosen for themselves. What a module changes is
     /// kept.
     pub settings: &'a mut Settings,
-    /// How the player looks, chosen or not, once they have said who they are.
-    pub(crate) own_look: Option<Guise>,
+    /// How the player looks, chosen or not.
+    pub(crate) own_look: Guise,
     /// What the player was told lately, the oldest first: offers, news and what others
     /// wrote.
     pub told: std::sync::Arc<std::collections::VecDeque<String>>,
@@ -1120,15 +1120,19 @@ impl Client {
         self.laws_asked = Some(wanted);
     }
 
-    /// How the player looks: as they chose, or else always the same for their name.
-    pub(crate) fn own_look(&self) -> Option<Guise> {
-        self.settings.look.or_else(|| {
+    /// How the player looks: as they chose, or else always the same for their name. Whoever
+    /// plays by themselves has none, and goes by the one that a player gets who gives none.
+    pub(crate) fn own_look(&self) -> Guise {
+        self.settings.look.unwrap_or_else(|| {
             // By their name, which others may know. The number of the device is theirs alone.
-            let (name, _) = self.identity.as_ref()?;
+            let name = self
+                .identity
+                .as_ref()
+                .map_or(crate::lobby::DEFAULT_NAME, |(name, _)| name);
             let number = name.bytes().fold(LOOKS_SALT, |sum, byte| {
                 (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             });
-            Some(Guise::invented(number).of_usual_height())
+            Guise::invented(number).of_usual_height()
         })
     }
 
@@ -1136,9 +1140,7 @@ impl Client {
     /// may be waiting while they choose.
     fn wear_own_look(&mut self) {
         let own = self.status.as_ref().and_then(|status| status.follow);
-        let Some(look) = self.own_look() else {
-            return;
-        };
+        let look = self.own_look();
         let entity = self.snapshot.entities.iter_mut();
         let Some(entity) = entity.into_iter().find(|entity| Some(entity.id) == own) else {
             return;
@@ -1156,10 +1158,13 @@ impl Client {
     fn ask_look(&mut self) {
         let is_in = self.session.welcome.is_some() || self.status.is_some();
         let wanted = self.own_look();
-        if is_in && wanted.is_some() && wanted != self.look_asked {
-            let ask = GuiseAsk { guise: wanted }.encode();
+        if is_in && self.look_asked != Some(wanted) {
+            let ask = GuiseAsk {
+                guise: Some(wanted),
+            };
+            let ask = ask.encode();
             let _ = self.ports.net.broadcast(Delivery::ReliableOrdered, ask);
-            self.look_asked = wanted;
+            self.look_asked = Some(wanted);
         }
     }
 
@@ -1849,6 +1854,32 @@ mod tests {
     use ow_geo::Geodetic;
     use ow_math::{DVec3, Quat, Transform};
     use ow_session::ReplicatedEntity;
+
+    #[test]
+    fn whoever_plays_alone_has_a_look_that_they_see_and_change_a_little_at_a_time() {
+        let mut client = Client::new(ClientPorts::null());
+        let own = client.own_look();
+        client.snapshot.entities.push(ReplicatedEntity {
+            id: NetId(3),
+            transform: Transform::default(),
+            appearance: Appearance::Figure {
+                kind: StandIn::Person,
+                size: Vec3::new(0.5, 1.8, 0.3),
+                color: crate::play::own_color(None),
+                ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
+            },
+            guise: None,
+        });
+        client.status = Some(PlayerStatus {
+            follow: Some(NetId(3)),
+            ..PlayerStatus::default()
+        });
+        client.wear_own_look();
+        assert_eq!(client.snapshot.entities[0].guise, Some(own));
+        client.set_identity(crate::lobby::DEFAULT_NAME, 7);
+        assert_eq!(client.own_look(), own, "with others they look the same");
+    }
 
     #[test]
     fn a_car_on_its_wheels_is_in_the_way_and_one_on_its_side_is_not_a_box() {

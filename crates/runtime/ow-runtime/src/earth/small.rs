@@ -4,6 +4,7 @@
 //! numbers, and where it is from the clock, so that players side by side see the same.
 
 use crate::ClientPorts;
+use ow_built::Tree;
 use ow_ecology::{Plant, PlantForm, PlantKind, Season};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -42,9 +43,14 @@ pub(crate) const LAMPS: usize = 5;
 const MOTHS_AT_LAMP: u64 = 6;
 const UNDER_LAMP_M: f64 = 0.55;
 /// The share of the plants with bees' flowers that have a hummingbird as well, and of the
-/// trees of a town.
+/// trees of a town that are in flower.
 const HUMMINGBIRD_SHARE: f64 = 0.02;
-const HUMMINGBIRD_TREES: f64 = 0.2;
+const HUMMINGBIRD_TREES: f64 = 0.5;
+/// How much of the crown of such a tree has to be flower, 0 to 1, and how high over the ground
+/// the bird is, as a share of the height of the tree and in metres.
+const TREE_BLOOMS_FROM: f64 = 0.15;
+const HUMMINGBIRD_UP: f64 = 0.45;
+const HUMMINGBIRD_UP_M: (f64, f64) = (1.4, 4.5);
 /// The share of the lamps that bats hunt over, how many there are, and how high over the
 /// lamp the lowest of them flies, in metres.
 const BATS_SHARE: f64 = 0.6;
@@ -56,6 +62,8 @@ const OVER_PLANT_M: f64 = 0.03;
 const LIZARD_OUT_M: f64 = 0.25;
 /// Over how far the slope of the ground under a lizard is taken, in metres.
 const SLOPE_OVER_M: f64 = 0.3;
+/// How large the squares are that tell one tree or lamp from another, in metres.
+const PLACE_M: f64 = 3.0;
 /// Mixed into a number, so that each use of it draws other lots.
 const SALT: u64 = 0x736d_616c_6c21;
 
@@ -189,10 +197,27 @@ pub(crate) fn bees_at_plant(plant: &Plant, number: u64, season: &Season) -> Vec<
     homes
 }
 
-/// What keeps to a tree of a town whose foot is at `foot`.
-fn homes_at_tree(foot: DVec3) -> impl Iterator<Item = Home> {
-    let whole = |metres: f64| (metres * 8.0).round() as i64 as u64;
-    let number = whole(foot.x) ^ whole(foot.y).rotate_left(20) ^ whole(foot.z).rotate_left(40);
+/// A number for a place in Earth-centred metres. Tiles of another detail have the same tree or
+/// lamp some centimetres aside and higher or lower, and it keeps what lives by it.
+fn number_of_place(at: DVec3) -> u64 {
+    let place = Geodetic::from_ecef(at);
+    let squares = |radians: f64| (radians * ow_geo::MEAN_RADIUS_M / PLACE_M).round() as i64 as u64;
+    squares(place.latitude_rad) ^ squares(place.longitude_rad).rotate_left(32)
+}
+
+/// A tree of the town with something small living by it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Host {
+    /// Its foot, in Earth-centred metres.
+    pub(crate) foot: DVec3,
+    /// What it is, and how large.
+    pub(crate) tree: Tree,
+}
+
+/// What keeps to a tree of a town on a day counted from the turn of the year.
+fn homes_at_tree(host: Host, day_of_year: f64) -> impl Iterator<Item = Home> {
+    let Host { foot, tree } = host;
+    let number = number_of_place(foot);
     let (lot, seed) = lot_of(number);
     let count = if lot < TREE_SHARE {
         MONARCHS_AT_TREE
@@ -200,10 +225,20 @@ fn homes_at_tree(foot: DVec3) -> impl Iterator<Item = Home> {
         0
     };
     let up = foot.normalize_or(DVec3::Y);
-    let hums = lot_of(number.rotate_left(29)).0 < HUMMINGBIRD_TREES;
-    let hummingbird = hums.then(|| Home {
+    let (hums, turn) = lot_of(number.rotate_left(29));
+    let blooms = tree.species.dress(day_of_year).blooming.0 >= TREE_BLOOMS_FROM;
+    // It hangs before the outermost flowers, on the side that is its own.
+    let bearing_rad = SeededRng::new(turn).range(0.0, std::f64::consts::TAU);
+    let aside = LocalFrame::at(Geodetic::from_ecef(foot)).direction_to_world(DVec3::new(
+        bearing_rad.sin(),
+        0.0,
+        -bearing_rad.cos(),
+    ));
+    let (lowest_m, highest_m) = HUMMINGBIRD_UP_M;
+    let up_m = (f64::from(tree.height_m) * HUMMINGBIRD_UP).clamp(lowest_m, highest_m);
+    let hummingbird = (blooms && hums < HUMMINGBIRD_TREES).then(|| Home {
         kind: Small::Hummingbird,
-        at: foot + up * TREE_HEIGHT_M.1,
+        at: foot + up * up_m + aside * f64::from(tree.crown_radius_m),
         seed: seed.rotate_left(9),
         rises: (0.0, 0.0),
     });
@@ -225,8 +260,7 @@ fn homes_at_tree(foot: DVec3) -> impl Iterator<Item = Home> {
 
 /// The moths round a lamp, and the bats over it.
 fn homes_at_lamp(lamp: DVec3) -> impl Iterator<Item = Home> {
-    let whole = |metres: f64| (metres * 8.0).round() as i64 as u64;
-    let (lot, seed) = lot_of(whole(lamp.x) ^ whole(lamp.y).rotate_left(20) ^ whole(lamp.z));
+    let (lot, seed) = lot_of(number_of_place(lamp));
     let up = lamp.normalize_or(DVec3::Y);
     let under = up * -UNDER_LAMP_M;
     let bats = if lot < BATS_SHARE { BATS_AT_LAMP } else { 0 };
@@ -270,8 +304,9 @@ fn on_ground(home: Home, ground_m: &dyn Fn(f64, f64) -> Option<f64>) -> Option<H
 pub(crate) struct Haunts {
     /// The homes at the wild plants.
     pub(crate) plants: Vec<Home>,
-    /// The feet of the trees of the town, in Earth-centred metres.
-    pub(crate) trees: Vec<DVec3>,
+    /// The trees of the town, and the day it is, counted from the turn of the year.
+    pub(crate) trees: Vec<Host>,
+    pub(crate) day_of_year: f64,
     /// The street lamps that are lit.
     pub(crate) lamps: Vec<DVec3>,
 }
@@ -571,7 +606,9 @@ impl SmallLife {
         ground_m: &dyn Fn(f64, f64) -> Option<f64>,
     ) {
         self.looked = Some((eye, seconds));
-        let trees = haunts.trees.into_iter().flat_map(homes_at_tree);
+        let day = haunts.day_of_year;
+        let trees = haunts.trees.into_iter();
+        let trees = trees.flat_map(|host| homes_at_tree(host, day));
         let lamps = haunts.lamps.into_iter().flat_map(homes_at_lamp);
         let mut homes: Vec<(f64, Home)> = haunts
             .plants
@@ -699,6 +736,7 @@ impl SmallLife {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_built::{GeoPoint, TreeSpecies};
 
     const NOON: Outdoors = Outdoors {
         air_c: 24.0,
@@ -721,6 +759,7 @@ mod tests {
         Haunts {
             plants,
             trees: Vec::new(),
+            day_of_year: NOON.day_of_year,
             lamps,
         }
     }
@@ -757,6 +796,42 @@ mod tests {
         };
         life.update(&mut ports, &night, 0.1, &[]);
         assert_eq!(life.count(), MOTHS_AT_LAMP as usize);
+    }
+
+    #[test]
+    fn hummingbirds_come_to_trees_in_flower_and_hang_outside_the_crown() {
+        let birds = |species: TreeSpecies, day_of_year: f64| -> Vec<(DVec3, Home)> {
+            let along = (0..40).map(|which| 34.01 + f64::from(which) * 1e-4);
+            let hosts = along.map(|latitude_deg| Host {
+                foot: Geodetic::from_degrees(latitude_deg, -118.47, 30.0).to_ecef(),
+                tree: Tree {
+                    point: GeoPoint {
+                        latitude_deg,
+                        longitude_deg: -118.47,
+                    },
+                    base_m: 30.0,
+                    height_m: 9.0,
+                    crown_radius_m: 3.5,
+                    species,
+                },
+            });
+            hosts
+                .flat_map(|host| homes_at_tree(host, day_of_year).map(move |it| (host.foot, it)))
+                .filter(|(_, home)| home.kind == Small::Hummingbird)
+                .collect()
+        };
+        assert!(birds(TreeSpecies::FanPalm, 157.0).is_empty());
+        assert!(birds(TreeSpecies::Jacaranda, 330.0).is_empty());
+        let there = birds(TreeSpecies::Jacaranda, 157.0);
+        let (foot, home) = there[0];
+        let coarser = foot + foot.normalize_or(DVec3::Y) * 0.4;
+        assert_eq!(number_of_place(foot), number_of_place(coarser));
+        assert!(home.seed != there[1].1.seed);
+        assert!((10..30).contains(&there.len()), "{}", there.len());
+        for (foot, home) in there {
+            let away_m = home.at.distance(foot);
+            assert!((away_m - 3.5_f64.hypot(9.0 * HUMMINGBIRD_UP)).abs() < 0.01);
+        }
     }
 
     #[test]
