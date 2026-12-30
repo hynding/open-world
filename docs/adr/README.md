@@ -355,3 +355,5 @@ core crate, and any exception to the engineering standards.
 | [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
 | [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
 | [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |
+| [0660](0660-what-seldom-changes-is-worked-out-once.md) | What seldom changes is worked out once, or in turns |
+| [0661](0661-paving-asks-only-the-streets-before-the-building.md) | Paving asks only the streets before the building |

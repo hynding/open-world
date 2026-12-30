@@ -116,6 +116,7 @@ const MACHINE_COLOR: [u8; 3] = [176, 178, 178];
 
 /// A piece of a road's centre line, in metres east and north of the first
 /// point of the building it is asked about, with the height of each end.
+#[derive(Debug, Clone, Copy)]
 struct Stretch {
     from: Plan,
     to: Plan,
@@ -181,6 +182,24 @@ impl Streets {
         streets
     }
 
+    /// Only those that a way ahead from inside an area can come to within so many metres. The
+    /// area goes from its corner least east and north to the one opposite.
+    pub(crate) fn within(&self, (least, most): (Plan, Plan), within_m: f64) -> Self {
+        let is_near = |stretch: &&Stretch| {
+            // The least square a road is met, the farther its line is behind its edge.
+            let reach_m = within_m + stretch.edge_m / LOOKS_AT;
+            let meets = |a: f64, b: f64, least: f64, most: f64| {
+                a.min(b) <= most + reach_m && a.max(b) >= least - reach_m
+            };
+            meets(stretch.from.0, stretch.to.0, least.0, most.0)
+                && meets(stretch.from.1, stretch.to.1, least.1, most.1)
+        };
+        Self {
+            stretches: self.stretches.iter().filter(is_near).copied().collect(),
+            ..*self
+        }
+    }
+
     fn add_road(&mut self, road: &Road, is_alley: bool) {
         let edge_m = road.reaches_m();
         for pair in road.points.windows(2) {
@@ -213,17 +232,16 @@ impl Streets {
                 let way = (stretch.to.0 - stretch.from.0, stretch.to.1 - stretch.from.1);
                 let to = (stretch.from.0 - from.0, stretch.from.1 - from.1);
                 let cross = outward.0 * way.1 - outward.1 * way.0;
-                let long_m = hypot(way.0, way.1);
-                // How squarely the way ahead meets the road, 0 to 1.
-                let square = cross.abs() / long_m.max(1e-9);
-                if square < LOOKS_AT {
-                    return None;
-                }
                 let ahead_m = (to.0 * way.1 - to.1 * way.0) / cross;
                 let share = (to.0 * outward.1 - to.1 * outward.0) / cross;
+                // Most are not met, which is known without a root.
+                if !(ahead_m > 0.0 && (0.0..=1.0).contains(&share)) {
+                    return None;
+                }
+                // How squarely the way ahead meets the road, 0 to 1.
+                let square = cross.abs() / hypot(way.0, way.1).max(1e-9);
                 let (low, high) = stretch.heights_m;
-                let is_met = ahead_m > 0.0 && (0.0..=1.0).contains(&share);
-                is_met.then_some((
+                (square >= LOOKS_AT).then_some((
                     ahead_m - stretch.edge_m / square,
                     low + (high - low) * share,
                 ))

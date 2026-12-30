@@ -2,7 +2,7 @@
 
 use super::PlayServer;
 use crate::ServerContext;
-use crate::voyages::{SeaSort, deck_m, lies, long_m, voyages, wide_m};
+use crate::voyages::{LOOKS, SeaSort, SeaWays, deck_m, lies, long_m, wide_m};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use std::collections::BTreeMap;
@@ -13,9 +13,12 @@ const SOLID_WITHIN_M: f64 = 250.0;
 const DRAUGHT_M: f64 = 0.7;
 const SHIP_DRAUGHT_M: f64 = 9.0;
 
-/// The bodies of the boats near players, by the numbers of the boats.
+/// The ways of the boats, and the bodies of those near players by the numbers of the boats.
 #[derive(Default)]
-pub(super) struct Hulls(BTreeMap<u64, BodyId>);
+pub(super) struct Hulls {
+    ways: Option<SeaWays>,
+    solid: BTreeMap<u64, BodyId>,
+}
 
 /// What is known of the boats out at sea.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -36,12 +39,16 @@ impl PlayServer {
             .filter(|player| player.world_known)
             .map(|player| player.place.to_ecef())
             .collect();
-        let boats = voyages(
-            &self.config.sea_routes,
+        let now = (
             simulated_seconds,
             self.hour(simulated_seconds),
             self.weather().gust_m_s,
         );
+        let routes = &self.config.sea_routes;
+        let ways = self.hulls.ways.get_or_insert_with(|| SeaWays::of(routes));
+        let boats = ways.out(now, &players, |sort| {
+            SOLID_WITHIN_M + long_m(sort, LOOKS) * 0.5
+        });
         let physics = context.ports.physics.as_mut();
         let mut near = BTreeMap::new();
         for boat in boats {
@@ -51,7 +58,7 @@ impl PlayServer {
                 continue;
             }
             let at = lies(&boat, 0.0, &self.config.ocean, simulated_seconds);
-            let body = match self.hulls.0.remove(&boat.id) {
+            let body = match self.hulls.solid.remove(&boat.id) {
                 Some(body) => {
                     let _ = physics.set_body_transform(body, at);
                     Some(body)
@@ -62,10 +69,10 @@ impl PlayServer {
                 near.insert(boat.id, body);
             }
         }
-        for body in std::mem::replace(&mut self.hulls.0, near).into_values() {
+        for body in std::mem::replace(&mut self.hulls.solid, near).into_values() {
             let _ = physics.remove_body(body);
         }
-        let solid = self.hulls.0.len();
+        let solid = self.hulls.solid.len();
         context.world.insert_resource(VoyageWatch { solid });
     }
 }

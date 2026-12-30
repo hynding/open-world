@@ -285,6 +285,8 @@ pub(crate) struct DrawnBuilt {
     /// The least rectangle that holds every point of those roads, when
     /// there are any.
     roads_extent: Option<GeoRect>,
+    /// The same of each of them alone, in their order.
+    road_extents: Vec<Option<GeoRect>>,
     /// The least rectangle that holds every corner of its buildings, when there are any.
     buildings_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
@@ -1851,6 +1853,9 @@ fn made_of(making: Making) -> MadeBuilt {
             lamps_out,
             labels: tile.labels,
             roads_extent: extent_of(tile.roads.iter().flat_map(points_of)),
+            road_extents: (tile.roads.iter())
+                .map(|road| extent_of(points_of(road)))
+                .collect(),
             roads: Arc::new(tile.roads),
             signs,
             awnings,
@@ -2741,12 +2746,19 @@ impl BuiltLayer {
 
     /// The roads of the tiles being drawn that may reach a place.
     fn roads_at(&self, place: Geodetic) -> impl Iterator<Item = &Road> {
-        self.roads_around(GeoRect {
+        let area = GeoRect {
             west_rad: place.longitude_rad - PAVED_NEAR_RAD,
             south_rad: place.latitude_rad - PAVED_NEAR_RAD,
             east_rad: place.longitude_rad + PAVED_NEAR_RAD,
             north_rad: place.latitude_rad + PAVED_NEAR_RAD,
-        })
+        };
+        let meets = move |extent: &Option<GeoRect>| extent.is_some_and(|it| it.intersects(&area));
+        self.tiles
+            .held()
+            .filter(move |(_, drawn, shown)| *shown && meets(&drawn.roads_extent))
+            .flat_map(|(_, drawn, _)| drawn.roads.iter().zip(&drawn.road_extents))
+            .filter(move |(_, extent)| meets(extent))
+            .map(|(road, _)| road)
     }
 
     /// Whether a place, in Earth-centred metres, is on a road, a path or a pavement of
