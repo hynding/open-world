@@ -393,10 +393,17 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
                 assert!(!language.line(&hint).contains(part), "{hint}");
             }
         }
+        let saved = crate::StoredGame {
+            slot: crate::SaveSlot::Apart(1),
+            world_seconds: 0.0,
+            at_rad: (0.0, 0.0),
+            money_cents: 0,
+        };
         for (plays, door) in [(true, DoorStands::Inside), (false, DoorStands::Outside)] {
             let whereabouts = Whereabouts {
                 plays,
                 door,
+                saved: vec![(saved, "Kept apart: 14 May, 15:20, Venice".to_owned())],
                 ..Whereabouts::default()
             };
             let mut settings = Settings::default();
@@ -405,6 +412,17 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
             let more = menu.press(Key::Digit9, &mut settings);
             assert_eq!(more, Pressed::Open);
             menu.lines(&settings).iter().for_each(|line| known(line));
+            // The saved games and one of them.
+            let keys = if plays {
+                [Key::Digit3, Key::Digit2]
+            } else {
+                [Key::Digit5, Key::Digit1]
+            };
+            for key in keys {
+                let further = menu.press(key, &mut settings);
+                assert_eq!(further, Pressed::Open);
+                menu.lines(&settings).iter().for_each(|line| known(line));
+            }
         }
     }
 }

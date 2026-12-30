@@ -28,7 +28,7 @@ use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
-use crate::earth::hints::{Hints, whereabouts};
+use crate::earth::hints::{Hints, saved_line, whereabouts};
 use crate::earth::holidays::{self, HolidayLayer};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
@@ -85,7 +85,7 @@ use crate::telescope_mesh::LOOKS_FROM_M;
 use crate::voyages::SeaRoute;
 use crate::{
     ClientContext, ClientModule, Device, DoorRequest, DoorStands, Entry, Menu, PlacedLandmark,
-    PlacedWheel, Pressed, Settings, Spelling,
+    PlacedWheel, Pressed, Settings, Spelling, StoredGame,
 };
 use ow_agents::Holiday;
 use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
@@ -2521,6 +2521,11 @@ impl EarthViewer {
                         context.press_for_them(key);
                         break;
                     }
+                    Pressed::Save(wish) => {
+                        self.menu = None;
+                        context.wish_save(wish);
+                        break;
+                    }
                     Pressed::Leave => {
                         self.menu = None;
                         context.request_exit();
@@ -2572,12 +2577,26 @@ impl EarthViewer {
         }
         let menu = Menu::with_told(context.told.iter());
         self.menu = Some(if wants_out {
-            menu.at_game(whereabouts(context, plays))
+            let mut at = whereabouts(context, plays);
+            at.saved = self.saved_words(context);
+            menu.at_game(at)
         } else if asks {
             menu.at_doable(whereabouts(context, plays))
         } else {
             menu
         });
+    }
+
+    /// The saved games there are, with the words for each.
+    fn saved_words(&self, context: &ClientContext<'_>) -> Vec<(StoredGame, String)> {
+        let games = context.saved_games().iter();
+        games
+            .map(|game| {
+                let (latitude_rad, longitude_rad) = game.at_rad;
+                let at = Geodetic::new(latitude_rad, longitude_rad, 0.0);
+                (*game, saved_line(game, self.atlas.whereabouts(at)))
+            })
+            .collect()
     }
 
     /// Takes the keys that are for the player's runs and challenges, and tells them what came

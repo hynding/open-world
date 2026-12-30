@@ -2,9 +2,12 @@
 //! says of where they are.
 
 use crate::client::ClientContext;
+use crate::dates::moment_text;
 use crate::devices::Device;
 use crate::doable::{doable, hint, way_word};
 use crate::settings::Whereabouts;
+use crate::{SaveSlot, StoredGame};
+use ow_inventory::money_text;
 use ow_port_platform::Key;
 use ow_session::{PlayerActivity, PlayerStatus};
 
@@ -102,12 +105,44 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
         in_browser: context.ports.platform.capabilities().browser,
         doable: doable(activity, &name),
         names,
+        saved: Vec::new(),
     }
+}
+
+/// How a saved game reads in a list, with what the place is called, if it is known.
+pub(super) fn saved_line(game: &StoredGame, place: Option<String>) -> String {
+    let by = match game.slot {
+        SaveSlot::Asked => "Saved by you",
+        SaveSlot::ByItself(_) => "Automatic",
+        SaveSlot::Apart(_) => "Kept apart",
+    };
+    let when = moment_text(game.world_seconds, game.at_rad.1);
+    // Without the state or the country. A line has room for no more than one thing beside
+    // the time, and where it was says more than how much money there was.
+    let place = place.and_then(|place| Some(place.split(',').next()?.to_owned()));
+    let place = place.filter(|place| !place.is_empty());
+    let what = place.unwrap_or_else(|| money_text(game.money_cents));
+    format!("{by}: {when}, {what}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_game_is_told_by_when_and_where() {
+        let game = StoredGame {
+            slot: SaveSlot::Asked,
+            world_seconds: 1_715_653_800.0,
+            at_rad: (0.6, -118.5_f64.to_radians()),
+            money_cents: 12_050,
+        };
+        assert_eq!(
+            saved_line(&game, Some("Venice, California".to_owned())),
+            "Saved by you: 13 May, 18:36, Venice"
+        );
+        assert!(saved_line(&game, None).ends_with(&money_text(12_050)));
+    }
 
     #[test]
     fn a_hint_is_past_once_the_player_is_at_something_else() {

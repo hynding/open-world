@@ -6,7 +6,7 @@ use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Whe
 use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::SettingsKeeper;
-use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, Settings};
+use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, SaveWish, Settings, StoredGame};
 use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
@@ -199,7 +199,8 @@ pub struct ClientContext<'a> {
     seen_tick: u64,
     view: &'a ow_session::ClientView,
     exit_requested: &'a mut bool,
-    save_requested: &'a mut bool,
+    save_wish: &'a mut Option<SaveWish>,
+    saved_games: &'a [StoredGame],
     server_chosen: &'a mut Option<usize>,
     door: &'a mut Door,
     aside: &'a mut Aside,
@@ -251,6 +252,9 @@ pub struct Entry {
     pub world_seconds: f64,
     /// The weather there is, held, or `None` to let it follow the climate.
     pub weather: Option<ow_weather::WeatherKind>,
+    /// Whether a saved game goes on just as it was left, rather than from a place and a time
+    /// that were looked at.
+    pub as_left: bool,
 }
 
 impl ClientContext<'_> {
@@ -513,7 +517,18 @@ impl ClientContext<'_> {
     /// Asks for the game to be saved. What came of it is told in
     /// [`SessionNews::notice`] in a later frame.
     pub fn request_save(&mut self) {
-        *self.save_requested = true;
+        self.wish_save(SaveWish::Now);
+    }
+
+    /// Asks for something to be done with the saved games. What came of it is told in
+    /// [`SessionNews::notice`] in a later frame.
+    pub fn wish_save(&mut self, wish: SaveWish) {
+        *self.save_wish = Some(wish);
+    }
+
+    /// The saved games there are to go back to.
+    pub fn saved_games(&self) -> &[StoredGame] {
+        self.saved_games
     }
 
     /// Asks to join the server with a number on [`SessionNews::board`],
@@ -586,7 +601,8 @@ pub struct Client {
     snapshots_received: u64,
     started: bool,
     exit_requested: bool,
-    save_requested: bool,
+    save_wish: Option<SaveWish>,
+    saved_games: Vec<StoredGame>,
     server_chosen: Option<usize>,
     door: Door,
     aside: Aside,
@@ -640,7 +656,8 @@ impl Client {
             snapshots_received: 0,
             started: false,
             exit_requested: false,
-            save_requested: false,
+            save_wish: None,
+            saved_games: Vec::new(),
             server_chosen: None,
             door: Door::default(),
             aside: Aside::default(),
@@ -685,10 +702,15 @@ impl Client {
         &self.session
     }
 
-    /// Whether the player asked for the game to be saved since the last
-    /// time this was called.
-    pub fn take_save_request(&mut self) -> bool {
-        std::mem::take(&mut self.save_requested)
+    /// What the player wanted done with their saved games since the last time this was
+    /// called.
+    pub fn take_save_wish(&mut self) -> Option<SaveWish> {
+        self.save_wish.take()
+    }
+
+    /// Says which saved games there are to go back to.
+    pub fn set_saved_games(&mut self, games: Vec<StoredGame>) {
+        self.saved_games = games;
     }
 
     /// Shows the player the servers there are to choose from, as
@@ -1483,7 +1505,8 @@ impl Client {
             view,
             started,
             exit_requested,
-            save_requested,
+            save_wish,
+            saved_games,
             server_chosen,
             door,
             aside,
@@ -1523,7 +1546,8 @@ impl Client {
             seen_tick,
             view,
             exit_requested,
-            save_requested,
+            save_wish,
+            saved_games,
             server_chosen,
             door,
             aside,

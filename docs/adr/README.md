@@ -382,3 +382,7 @@ core crate, and any exception to the engineering standards.
 | [0653](0653-animals-that-hunt.md) | Pelicans plunge, coyotes run after rabbits, and what they are after gets away |
 | [0660](0660-what-seldom-changes-is-worked-out-once.md) | What seldom changes is worked out once, or in turns |
 | [0661](0661-paving-asks-only-the-streets-before-the-building.md) | Paving asks only the streets before the building |
+| [0670](0670-a-save-holds-everyone.md) | A save holds everyone who was in a world, and a server's goes on when it is started again |
+| [0671](0671-vehicles-stay-where-they-are-left.md) | A vehicle stays where it was left, written down while nobody is near |
+| [0672](0672-the-town-mends-what-was-broken.md) | The town mends broken street things after some days, and records of damage follow their thing |
+| [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |

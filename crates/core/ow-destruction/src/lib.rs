@@ -25,6 +25,8 @@
 //!
 //! [`StructureRules`] and [`overborne`] say when a building without some of its walls falls.
 //!
+//! [`MendingRules`] say when a town has mended what was broken.
+//!
 //! All of it is plain maths with no clock and no random source of its
 //! own.
 
@@ -40,6 +42,7 @@ mod gas;
 mod hydrant;
 mod impact;
 mod material;
+mod mending;
 mod quake;
 mod slide;
 mod structure;
@@ -61,6 +64,7 @@ pub use impact::{
     DestructionRules, crash, damage_from, energy_to_break_j, impact_energy_j, power_left,
 };
 pub use material::{Failure, Material};
+pub use mending::MendingRules;
 pub use quake::{
     Quake, QuakeRules, aftershocks, peak_velocity_m_s, shaking_seconds, share_failing,
 };

@@ -6,6 +6,7 @@
 
 use super::PlayServer;
 use crate::ServerContext;
+use crate::dates::{clock_text, month_name};
 use ow_ecology::Creature;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng};
@@ -41,28 +42,6 @@ rule_struct! {
         /// to let it run.
         fixed_hour: -1.0,
     }
-}
-
-/// The names of the months, January first.
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// An hour of the day as a clock reads it, such as "14:05".
-pub(super) fn clock_text(hour: f64) -> String {
-    let minutes = (hour.rem_euclid(24.0) * 60.0).floor() as u32;
-    format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60)
 }
 
 /// The velocity of the air at a height above the ground, in the local
@@ -206,10 +185,7 @@ impl PlayServer {
         let hour = self.weather_model.local_hour(time);
         let offset = self.config.climate.longitude_deg / 15.0 * SECONDS_PER_HOUR;
         let date = civil_date(((time.unix_seconds + offset) / SECONDS_PER_DAY).floor() as i64);
-        let month = MONTHS
-            .get(date.month.saturating_sub(1) as usize)
-            .copied()
-            .unwrap_or("");
+        let month = month_name(date.month);
         let line = match self.weather_told {
             None => format!(
                 "it is {} on {} {} {}: {}",

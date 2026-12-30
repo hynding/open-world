@@ -12,12 +12,14 @@ use ow_inventory::{CarPart, Item};
 use ow_math::{DVec3, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, CarFit, MAX_OTHER_CARS, SavedCar};
+use ow_session::{Appearance, CarFit, SavedCar};
 use ow_vehicles::{
     Build, ElectricRules, Fixings, FuelRules, GroundRules, Parts, TuneRules, has_flat_tyres,
     with_tyres_flat,
 };
 
+/// A car that stood higher over the ground than this was on a deck, in metres.
+const ON_A_DECK_ABOVE_M: f64 = 1.5;
 /// What a garage asks for mending a car's flat tyres, in dollars.
 const TYRES_DOLLARS: f64 = 80.0;
 /// How long and how wide a car may be and be reached as a saloon is, in metres.
@@ -102,31 +104,24 @@ impl PlayServer {
         }
     }
 
-    /// The cars besides the first that a player would miss: those by houses
-    /// that are owned, those near the player, and those of the save they
-    /// carried on from that nobody has come near yet.
-    pub(super) fn other_cars(&self, player: &Player) -> Vec<SavedCar> {
-        let here = player.place.to_ecef();
-        self.cars
-            .iter()
-            .filter(|unit| !unit.gone)
-            .skip(1)
-            .filter(|unit| {
-                let at = unit.place.to_ecef();
-                at.distance(here) <= THEIRS_WITHIN_M || self.is_by_a_home(at)
-            })
-            .map(|unit| self.saved_car(unit))
-            .chain(self.cars_due.iter().copied())
-            .take(MAX_OTHER_CARS)
-            .collect()
-    }
-
-    /// Stands the other cars of the save a session was carried on from where
-    /// they were left, once the ground there has come.
+    /// Stands the other cars of the save a session was carried on from, and those that were
+    /// written down since, where they were left, once the ground there has come.
     pub(super) fn stand_cars_due(&mut self, context: &mut ServerContext<'_>) {
         let (ready, due): (Vec<SavedCar>, Vec<SavedCar>) = std::mem::take(&mut self.cars_due)
             .into_iter()
-            .partition(|car| self.ground.is_ready_at(car.latitude_rad, car.longitude_rad));
+            .partition(|car| {
+                let (latitude_rad, longitude_rad) = (car.latitude_rad, car.longitude_rad);
+                // One on a deck waits for the deck, which may reach there from the next tile.
+                let stood_over_m = car
+                    .height_m
+                    .zip(self.ground.height_m(latitude_rad, longitude_rad))
+                    .map_or(0.0, |(stood_m, ground_m)| stood_m - ground_m);
+                let has_deck = stood_over_m < ON_A_DECK_ABOVE_M
+                    || self.ground.has_town_around(latitude_rad, longitude_rad);
+                has_deck
+                    && self.is_come_by(latitude_rad, longitude_rad)
+                    && self.ground.is_ready_at(latitude_rad, longitude_rad)
+            });
         self.cars_due = due;
         for car in ready {
             let made_rgb = car.look.map_or(CAR_COLOR, |look| opaque(look.made_rgb));
@@ -146,6 +141,10 @@ impl PlayServer {
                 self.paint_car(index, look.now_rgb, context);
             }
             self.fit_car(index, car.fit);
+            if let Some(unit) = self.cars.get_mut(index) {
+                // It is somebody's, and is kept wherever it stands.
+                unit.used_s = Some(0.0);
+            }
             self.car_put_down_going(index, Vec3::ZERO);
             self.goes_when_left(index);
         }

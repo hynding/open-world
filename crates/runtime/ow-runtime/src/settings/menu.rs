@@ -6,7 +6,7 @@ use super::{
 };
 use crate::devices::{Learner, Learns, Rig, Rigs};
 use crate::doable::Doable;
-use crate::{DoorStands, Spelling};
+use crate::{DoorStands, SaveSlot, SaveWish, Spelling, StoredGame};
 use ow_port_platform::{GamepadButton, InputEvent, Key};
 
 /// How many keys are on a page of them.
@@ -23,6 +23,10 @@ enum Page {
     Game,
     /// What is seldom wanted there.
     More,
+    /// The saved games.
+    Saves,
+    /// One of them, by its place in the list.
+    Save(usize),
     /// What the player can do just now, from a number on.
     Here(usize),
     /// The settings.
@@ -65,6 +69,8 @@ pub enum Pressed {
     Spell(Spelling),
     /// They were closed to do what a key does.
     Press(Key),
+    /// They were closed to do something with the saved games.
+    Save(SaveWish),
     /// They were closed to leave the game.
     Leave,
 }
@@ -82,6 +88,8 @@ pub(crate) struct Whereabouts {
     pub(crate) doable: (&'static str, Vec<Doable>),
     /// The keys that open things without this list, with what the player calls them.
     pub(crate) names: Vec<(Key, String)>,
+    /// The saved games to go back to, with the words for each.
+    pub(crate) saved: Vec<(StoredGame, String)>,
 }
 
 /// What a line of the way to everything does.
@@ -201,6 +209,9 @@ impl Menu {
                 if at.door == DoorStands::Outside {
                     ways.push(press("Step into the world here", Key::Enter));
                 }
+                if !at.saved.is_empty() {
+                    ways.push(page("Saved games", Page::Saves));
+                }
                 ways.push(page("Settings", Page::Main));
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
@@ -209,10 +220,36 @@ impl Menu {
             (Page::More, _) => {
                 ways.extend([press("Photo mode", Key::P), press("Save the game", Key::F9)]);
                 if at.door == DoorStands::Inside {
+                    ways.push(page("Saved games", Page::Saves));
                     ways.push(press("Step out of the world", Key::Z));
                 }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
+                }
+            }
+            (Page::Saves, plays) => {
+                if plays {
+                    ways.push(out(
+                        "Keep the game as it is now apart",
+                        Pressed::Save(SaveWish::Apart),
+                    ));
+                }
+                let saved = at.saved.iter().enumerate();
+                ways.extend(saved.map(|(place, (_, words))| page(words, Page::Save(place))));
+            }
+            (Page::Save(place), plays) => {
+                let Some((game, _)) = at.saved.get(place) else {
+                    return ways;
+                };
+                ways.push(out(
+                    "Go on from there",
+                    Pressed::Save(SaveWish::Back(game.slot)),
+                ));
+                if plays && matches!(game.slot, SaveSlot::Apart(_)) {
+                    ways.push(out(
+                        "Save the game as it is now over it",
+                        Pressed::Save(SaveWish::Over(game.slot)),
+                    ));
                 }
             }
             _ => {}
@@ -234,7 +271,9 @@ impl Menu {
         match self.page {
             page if page == self.root => None,
             Page::Here(from) if from > 0 => Some(Page::Here(from.saturating_sub(DOABLE_A_PAGE))),
-            Page::Here(_) | Page::More | Page::Main => Some(self.root),
+            Page::Save(_) => Some(Page::Saves),
+            Page::Saves if self.whereabouts.plays => Some(Page::More),
+            Page::Here(_) | Page::More | Page::Main | Page::Saves => Some(self.root),
             _ => Some(Page::Main),
         }
     }
@@ -258,6 +297,27 @@ impl Menu {
             Page::Game | Page::More => (
                 "Menu",
                 "Choose by number",
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
+            Page::Saves => (
+                "Saved games",
+                if self.whereabouts.saved.is_empty() {
+                    "There are none yet"
+                } else {
+                    "Choose one to go back to it"
+                },
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
+            Page::Save(place) => (
+                self.whereabouts
+                    .saved
+                    .get(place)
+                    .map_or("Saved games", |(_, words)| words),
+                if self.whereabouts.plays {
+                    "The game you are in is saved by itself first"
+                } else {
+                    "Choose by number"
+                },
                 self.ways().into_iter().map(|(words, _)| words).collect(),
             ),
             Page::Here(from) => {
@@ -600,7 +660,7 @@ impl Menu {
             return Pressed::Open;
         }
         match self.page {
-            Page::Game | Page::More => {
+            Page::Game | Page::More | Page::Saves | Page::Save(_) => {
                 return match self.ways().get(number - 1) {
                     Some((_, Way::Out(pressed))) => *pressed,
                     Some((_, Way::Page(page))) => {
@@ -959,6 +1019,7 @@ mod tests {
             in_browser,
             doable: crate::doable::doable(ow_session::PlayerActivity::OnFoot, &name),
             names: vec![(Key::M, "M".to_owned())],
+            saved: Vec::new(),
         }
     }
 
@@ -983,9 +1044,14 @@ mod tests {
         let lines = menu.lines(&settings);
         assert_eq!(
             lines[4..],
-            ["3 Step out of the world", "4 Leave the game", "0 Back"]
+            [
+                "3 Saved games",
+                "4 Step out of the world",
+                "5 Leave the game",
+                "0 Back"
+            ]
         );
-        let left = press(&mut menu, &mut settings, &[Key::Digit4]);
+        let left = press(&mut menu, &mut settings, &[Key::Digit5]);
         assert_eq!(left, Pressed::Leave);
         let closed = press(&mut menu, &mut settings, &[Key::Escape, Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
@@ -997,6 +1063,58 @@ mod tests {
         // Opened by themselves the settings close at once.
         let closed = press(&mut Menu::new(), &mut settings, &[Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
+    }
+
+    #[test]
+    fn a_saved_game_is_gone_back_to_from_the_list() {
+        let mut settings = Settings::default();
+        let game = |slot| StoredGame {
+            slot,
+            world_seconds: 0.0,
+            at_rad: (0.6, -2.0),
+            money_cents: 0,
+        };
+        let saved = vec![
+            (game(SaveSlot::Asked), "Saved by you".to_owned()),
+            (game(SaveSlot::Apart(2)), "Kept apart".to_owned()),
+        ];
+        let open = |plays| {
+            let door = if plays {
+                DoorStands::Inside
+            } else {
+                DoorStands::Outside
+            };
+            let at = Whereabouts {
+                saved: saved.clone(),
+                ..whereabouts(plays, door, false)
+            };
+            Menu::new().at_game(at)
+        };
+        let mut menu = open(true);
+        press(&mut menu, &mut settings, &[Key::Digit9, Key::Digit3]);
+        let lines = menu.lines(&settings);
+        assert_eq!(lines[0], "Saved games");
+        assert_eq!(lines[3..], ["2 Saved by you", "3 Kept apart", "0 Back"]);
+        // The one that was asked for is written over by itself.
+        press(&mut menu, &mut settings, &[Key::Digit2]);
+        assert_eq!(menu.lines(&settings)[2..], ["1 Go on from there", "0 Back"]);
+        press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit3]);
+        assert_eq!(menu.lines(&settings).len(), 5);
+        let over = press(&mut menu, &mut settings, &[Key::Digit2]);
+        assert_eq!(over, Pressed::Save(SaveWish::Over(SaveSlot::Apart(2))));
+        let back = press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(back, Pressed::Save(SaveWish::Back(SaveSlot::Apart(2))));
+        press(&mut menu, &mut settings, &[Key::Digit0]);
+        let apart = press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(apart, Pressed::Save(SaveWish::Apart));
+        // From outside the world nothing is there to be kept.
+        let mut menu = open(false);
+        let to_them = menu.lines(&settings);
+        assert_eq!(to_them[6], "5 Saved games");
+        press(&mut menu, &mut settings, &[Key::Digit5]);
+        assert_eq!(menu.lines(&settings)[2], "1 Saved by you");
+        press(&mut menu, &mut settings, &[Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[0], "Menu");
     }
 
     #[test]

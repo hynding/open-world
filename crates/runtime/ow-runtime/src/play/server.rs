@@ -3,6 +3,7 @@
 use super::{GroundPorts, GroundTiles, MakeTiles};
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
+use lasting::PUT_OUT_WITHIN_M;
 use ow_built::{Building, Roof};
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
 use ow_entity::Entity;
@@ -57,9 +58,11 @@ mod kept;
 mod kerb;
 mod ladders;
 mod landmarks;
+mod lasting;
 pub(crate) mod laws;
 mod lifts;
 mod medics;
+mod mending;
 mod mods;
 mod noise;
 mod pet;
@@ -144,8 +147,10 @@ pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
 pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
+pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub use medics::{MedicsWatch, TakeIll};
+pub use mending::MendingWatch;
 pub use mods::{
     CALLED as MOD_CALLED, MOD_FUNCTIONS, ModLookedOver, ModWatch, look_over as look_over_mod,
     permission_for,
@@ -377,6 +382,11 @@ pub struct PlayConfig {
     /// damage take the place of the start. A session carried on from a
     /// save is not recorded.
     pub load: Option<SaveGame>,
+    /// Whether the player whose save it is comes into it at another place than where it left
+    /// them, where a car is put out for them as at first.
+    pub arrives: bool,
+    /// For whom the world is kept from one run to the next.
+    pub lasting: Lasting,
     /// The part of the map this server looks after, when several share
     /// it. `None` for a server that has the whole map.
     pub area: Option<ServerArea>,
@@ -437,6 +447,8 @@ impl PlayConfig {
             lockstep: false,
             record: false,
             load: None,
+            arrives: false,
+            lasting: Lasting::Briefly,
             area: None,
             neighbours: Vec::new(),
             wheels: Vec::new(),
@@ -681,10 +693,14 @@ struct CarUnit {
     stages: ow_vehicles::TuneStages,
     /// True while a mending that has been paid for is under way.
     mending: bool,
+    /// The second of play at which somebody last got in, if anyone has.
+    used_s: Option<f64>,
+    /// Whether it is the one that a session puts out by its start.
+    is_first: bool,
     /// How full of water it is, and how much of it is under water, both 0 to 1.
     full: f64,
     under: f64,
-    /// True once the car has been driven off to a neighbouring server.
+    /// True once the car has been driven off to a neighbouring server, or written down.
     /// Its place in the list is kept, so that the numbers other cars are
     /// known by stay good, and the next car to arrive takes it.
     gone: bool,
@@ -737,6 +753,8 @@ struct Parked {
     health: f64,
     /// What hurt. A player from a neighbouring server arrives sound.
     injuries: ow_bodies::Injuries,
+    /// How much attention of the law they had drawn.
+    heat: f64,
     inventory: Inventory,
     /// The errand they were on.
     errand: Option<town::Errand>,
@@ -757,7 +775,12 @@ struct Parked {
     /// What a neighbouring server handed over with them that they were
     /// riding, to be put under them.
     rode: Option<ow_session::HandedRide>,
-    /// The second of play after which it is kept no longer.
+    /// The second of play at which they left.
+    left_s: f64,
+    /// The moment of the world's clock when they were last here, in seconds since 1970 UTC.
+    last_here_s: f64,
+    /// The second of play after which it is kept no longer; without end where the world
+    /// lasts.
     until_s: f64,
     /// Whether a neighbouring server handed them over.
     handed: bool,
@@ -1261,6 +1284,9 @@ pub struct PlayServer {
     cars_due: Vec<ow_session::SavedCar>,
     /// What there is to ride in the save that is not put out yet.
     crafts_due: Vec<ow_session::KeptCraft>,
+    /// The player whose own world it is: the first to come into one that is not a server's.
+    host: Option<PeerId>,
+    mending: mending::Mending,
     /// How many ticks the car has waited for the deck it is to stand on.
     spawn_waited: u32,
     origin: Option<DVec3>,
@@ -1299,7 +1325,14 @@ impl PlayServer {
             }
         }
         let mut load_problem = None;
-        if let Some(save) = &config.load {
+        // A server's own save says nothing of where its players start.
+        let is_a_servers = config.load.as_ref().is_some_and(|save| save.is_a_servers);
+        if let Some(save) = config.load.as_ref().filter(|_| is_a_servers) {
+            config.start_time = WorldTime::from_unix_seconds(save.world_seconds);
+            config.weather_seed = save.weather_seed;
+            config.state = save.state.clone();
+        }
+        if let Some(save) = config.load.as_ref().filter(|_| !is_a_servers) {
             config.start = Geodetic::new(save.latitude_rad, save.longitude_rad, 0.0);
             // Whoever saved at the wheel wakes standing beside the car.
             if let Some(car) = save.car {
@@ -1320,22 +1353,40 @@ impl PlayServer {
             config.state = save.state.clone();
             config.aloft_m = None;
             config.deck_m = save.height_m;
-            if config.record {
-                config.record = false;
-                load_problem = Some("a session carried on from a save is not recorded".to_owned());
-            }
+        }
+        if config.load.is_some() && config.record {
+            config.record = false;
+            load_problem = Some("a session carried on from a save is not recorded".to_owned());
         }
         let book = config
             .load
             .as_ref()
             .map(|save| save.damage.clone())
             .unwrap_or_default();
+        let kept_dog = config.load.as_ref().and_then(|save| save.dog);
+        let kept_marks = config
+            .load
+            .as_mut()
+            .map(|save| std::mem::take(&mut save.marks))
+            .unwrap_or_default();
         let mut made = laws::Models::preset(config.arcade);
-        let cars_due = config
+        let mut cars_due = config
             .load
             .as_ref()
             .map(|save| save.other_cars.clone())
             .unwrap_or_default();
+        // The first car waits like the others where it was left far from where play starts.
+        let start = config.start.to_ecef();
+        if let Some(save) = &mut config.load
+            && let Some(car) = save.car
+            && Geodetic::new(car.latitude_rad, car.longitude_rad, config.start.height_m)
+                .to_ecef()
+                .distance(start)
+                > PUT_OUT_WITHIN_M
+        {
+            cars_due.push(car);
+            save.car = None;
+        }
         let crafts_due = config
             .load
             .as_ref()
@@ -1370,6 +1421,7 @@ impl PlayServer {
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
         let mut structure_rules = ow_destruction::StructureRules::default();
+        let mut mending_rules = ow_destruction::MendingRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
         let mut carpentry_rules = ow_carpentry::CarpentryRules::default();
@@ -1480,6 +1532,7 @@ impl PlayServer {
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
+            .and_then(|()| mending_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
             .and_then(|()| carpentry_rules.apply(&rules))
             .and_then(|()| buried_rules.apply(&rules))
@@ -1591,6 +1644,8 @@ impl PlayServer {
             gas: gas::GasMains::new(gas_rules),
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
+            mending: mending::Mending::new(mending_rules, &book, &kept_marks),
+            host: None,
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
@@ -1620,7 +1675,7 @@ impl PlayServer {
             works: traffic::Works::new(works_rules),
             breakdowns: traffic::Breakdowns::new(breakdown_rules),
             slides: slide::Slides::new(slide_rules, config_at_start.weather_seed),
-            pets: pet::Pets::new(dog_rules),
+            pets: pet::Pets::new(dog_rules, kept_dog),
             fishing: fishing::Fishing::new(fishing_rules),
             equipment: equipment::Equipment::new(shot_rules),
             garage,
@@ -1733,6 +1788,7 @@ impl PlayServer {
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
             self.collapses.rules().rule_set(),
+            self.mending.rules().rule_set(),
             self.holes.rules.rule_set(),
             self.detectors.rules.rule_set(),
             self.medics.rules.rule_set(),
@@ -1987,6 +2043,7 @@ impl PlayServer {
             Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
         let mut inventory = self.starting_inventory();
         let mut errand = None;
+        let mut heat = 0.0;
         let mut missions = ow_session::KeptMissions::default();
         let mut regard = ow_agents::Regard::default();
         let mut homes = Vec::new();
@@ -1994,7 +2051,15 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         // The first player of a session carried on from a save is the
         // one who saved it.
-        if let (Some(save), true) = (&self.config.load, self.players.is_empty()) {
+        let is_the_hosts = self.config.lasting != Lasting::ForAll && self.players.is_empty();
+        if is_the_hosts {
+            self.host = Some(peer);
+        }
+        let own = self.config.load.as_ref().filter(|save| !save.is_a_servers);
+        let mut fighter = town::Fighter::default();
+        if let Some(save) = own.filter(|_| is_the_hosts) {
+            fighter.injuries = lasting::injuries_of(&save.bearing);
+            heat = save.bearing.heat.into();
             character.health = f64::from(save.health) * self.character_rules.health;
             // It may be more than there is room for until whoever helps carry
             // it is there. Nothing of it is lost for that.
@@ -2040,7 +2105,6 @@ impl PlayServer {
             .map_or(0, |member| member.token);
         let mut back = false;
         let mut handed = false;
-        let mut fighter = town::Fighter::default();
         let mut deck_m = self.config.deck_m;
         let mut wheel = None;
         let mut brought = None;
@@ -2048,13 +2112,16 @@ impl PlayServer {
         if let Some(parked) = self.parked.remove(&token) {
             brought = parked.brought;
             rode = parked.rode;
-            wheel = parked.car;
+            // Somebody may have it by now, or have left it elsewhere.
+            let rejoin_s = self.lobby_rules.rejoin_seconds;
+            wheel = parked.car.filter(|_| seconds - parked.left_s <= rejoin_s);
             place = parked.place;
             place.height_m = 0.0;
             deck_m = parked.deck_m;
             character.facing_rad = parked.facing_rad;
             character.health = parked.health;
             fighter.injuries = parked.injuries;
+            heat = parked.heat;
             inventory = parked.inventory;
             errand = parked.errand;
             missions = parked.missions;
@@ -2121,7 +2188,7 @@ impl PlayServer {
                 homes,
                 brings,
                 painted: None,
-                attention: ow_agents::Attention::default(),
+                attention: lasting::attention_of(heat, &self.town.law),
                 inventory,
                 panel: Panel::Closed,
                 tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
@@ -2235,7 +2302,11 @@ impl PlayServer {
                     .map(|(_, member)| member.token)
             })
             .unwrap_or(0);
-        if keep && token != 0 && self.lobby_rules.rejoin_seconds > 0.0 {
+        let is_lasting = self.is_lasting();
+        let last_here_s = self
+            .world_time(context.clock.simulated_seconds())
+            .unix_seconds;
+        if keep && token != 0 && (is_lasting || self.lobby_rules.rejoin_seconds > 0.0) {
             self.parked.insert(
                 token,
                 Parked {
@@ -2244,6 +2315,9 @@ impl PlayServer {
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
                     injuries: player.fighter.injuries,
+                    heat: player.attention.heat(),
+                    left_s: context.clock.simulated_seconds(),
+                    last_here_s,
                     inventory: player.inventory.clone(),
                     errand: player.errand.clone(),
                     missions,
@@ -2253,10 +2327,15 @@ impl PlayServer {
                     car: player.driving,
                     brought: None,
                     rode: None,
-                    until_s: context.clock.simulated_seconds() + self.lobby_rules.rejoin_seconds,
+                    until_s: if is_lasting {
+                        f64::INFINITY
+                    } else {
+                        context.clock.simulated_seconds() + self.lobby_rules.rejoin_seconds
+                    },
                     handed: false,
                 },
             );
+            self.forget_the_longest_away();
         }
         if let Some(body) = player.body {
             let _ = context.ports.physics.remove_body(body);
@@ -2363,6 +2442,8 @@ impl PlayServer {
             charging: None,
             stages: [0; ow_vehicles::TUNED_PARTS],
             mending: false,
+            used_s: None,
+            is_first: false,
             full: 0.0,
             under: 0.0,
             gone: false,
@@ -2575,14 +2656,22 @@ impl PlayServer {
         }
         self.world_spawned = true;
         let look = kept.and_then(|car| car.look);
-        let index = self.put_car(
-            car_at,
-            car_deck_m,
-            car_heading_rad,
-            car_health,
-            look.map_or(CAR_COLOR, |look| opaque(look.made_rgb)),
-            context,
-        );
+        let index = if kept.is_none() && self.has_a_car_already(car_at) {
+            None
+        } else {
+            let color = look.map_or(CAR_COLOR, |look| opaque(look.made_rgb));
+            self.put_car(
+                car_at,
+                car_deck_m,
+                car_heading_rad,
+                car_health,
+                color,
+                context,
+            )
+        };
+        if let Some(unit) = index.and_then(|index| self.cars.get_mut(index)) {
+            unit.is_first = true;
+        }
         if let (Some(index), Some(look)) = (index, look) {
             self.paint_car(index, look.now_rgb, context);
         }
@@ -3128,6 +3217,7 @@ impl PlayServer {
         player.phone.drove = Some(unit.net_id);
         player.panel = Panel::Closed;
         unit.driver = Some(peer);
+        unit.used_s = Some(context.clock.simulated_seconds());
         // Work on a car stops when it is driven off.
         unit.mending = false;
         if let Some(body) = player.body.take() {
@@ -3933,6 +4023,7 @@ impl ServerModule for PlayServer {
     }
 
     fn start(&mut self, context: &mut ServerContext<'_>) {
+        self.park_everyone(context);
         context.world.insert_resource(self.view_rules);
         context.world.insert_resource(self.lobby_rules);
         context.world.insert_resource(self.voice_rules);
@@ -4046,6 +4137,8 @@ impl ServerModule for PlayServer {
                 },
             )
         });
+
+        self.settle_records(context);
 
         // Gravity points at the middle of the Earth from where play is, and
         // the physics origin stays near it.
@@ -4263,7 +4356,9 @@ impl ServerModule for PlayServer {
         context.timed("play.damage", |context| {
             self.step_damage(dt, context);
             self.step_collapses(context);
+            self.step_mending(context);
         });
+        self.write_down_vehicles(context);
         for player in self.players.values_mut() {
             if let Some(Air::Jetpack(pack)) = &player.air {
                 player.tank_kg = pack.fuel_kg.max(0.0);

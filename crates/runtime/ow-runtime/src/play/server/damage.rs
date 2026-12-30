@@ -35,7 +35,7 @@ use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
 use ow_props::Broken;
-use ow_session::{Appearance, Dents, NetId, PrimitiveShape, SaveGame};
+use ow_session::{Appearance, Dents, NetId, PrimitiveShape};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -857,6 +857,11 @@ impl Damage {
         }
     }
 
+    /// Counts the broken windows afresh.
+    pub(super) fn count_panes(&mut self) {
+        self.panes_broken = self.book.windows();
+    }
+
     /// How many loose pieces are lying about or still falling.
     pub(super) fn piece_count(&self) -> usize {
         self.pieces.len()
@@ -1386,42 +1391,6 @@ impl PlayServer {
         (self.damage.trunk_count(), self.damage.piece_count())
     }
 
-    /// The session as it would be saved now, for the first player.
-    pub fn save_game(&self, simulated_seconds: f64) -> Option<SaveGame> {
-        let (peer, player) = self.players.iter().next()?;
-        Some(SaveGame {
-            world_seconds: self.world_time(simulated_seconds).unix_seconds,
-            weather_seed: self.config.weather_seed,
-            state: self.config.state.clone(),
-            latitude_rad: player.place.latitude_rad,
-            longitude_rad: player.place.longitude_rad,
-            height_m: player.world_known.then_some(player.place.height_m),
-            facing_rad: player.character.facing_rad,
-            health: (player.character.health / self.character_rules.health.max(1.0)).clamp(0.0, 1.0)
-                as f32,
-            money_cents: player.inventory.money_cents,
-            belongings: player.inventory.everything(),
-            in_use: player.inventory.in_use().map(str::to_owned).collect(),
-            errand: player
-                .errand
-                .as_ref()
-                .map(|errand| errand.kept(simulated_seconds)),
-            regard: super::handover::kept_regard(&player.regard),
-            homes: player.homes.clone(),
-            missions: self.kept_missions(player, false),
-            built: self.carpentry.kept(),
-            company: self.company_of(*peer, simulated_seconds),
-            damage: self.damage.book.clone(),
-            car: self
-                .cars
-                .iter()
-                .find(|unit| !unit.gone)
-                .map(|unit| self.saved_car(unit)),
-            other_cars: self.other_cars(player),
-            crafts: self.kept_crafts(player),
-        })
-    }
-
     /// Notes the speed a car was put down with, in metres per second,
     /// so that being put down moving is not taken for a crash.
     pub(super) fn car_put_down_going(&mut self, index: usize, velocity: Vec3) {
@@ -1776,7 +1745,7 @@ impl PlayServer {
         }
 
         if self.damage.ticks.is_multiple_of(SAVE_EVERY_TICKS) {
-            if let Some(save) = self.save_game(context.clock.simulated_seconds()) {
+            if let Some(save) = self.game_as_kept(context) {
                 context.world.insert_resource(save);
             }
             context.world.insert_resource(DamageWatch {

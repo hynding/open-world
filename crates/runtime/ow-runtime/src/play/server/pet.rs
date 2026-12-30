@@ -18,7 +18,7 @@ use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, StandIn};
+use ow_session::{Appearance, KeptDog, StandIn};
 use ow_wildlife::{Dog, DogMood, DogRules, DogSees};
 
 /// What the dog is called.
@@ -36,6 +36,8 @@ const SIT_PITCH_RAD: f64 = 0.45;
 const COWER_PITCH_RAD: f64 = -0.3;
 /// Where the dog gets out of a car: metres to the car's left.
 const OUT_OF_CAR_M: f64 = 2.6;
+/// How far beside its owner it stands when they come back, in metres.
+const BESIDE_OWNER_M: f64 = 1.2;
 /// How much of its height its legs are, and what it weighs, in kilograms.
 const DOG_LEGS_SHARE: f32 = 0.42;
 const DOG_KG: f32 = 22.0;
@@ -77,6 +79,11 @@ pub struct PetWatch {
 struct DogUnit {
     dog: Dog,
     owner: Option<PeerId>,
+    /// The number its owner is known by again, 0 for the one whose world it is, or `None`
+    /// for one who is not.
+    whose: Option<u64>,
+    /// Whether it was told to stay when its owner left.
+    was_staying: bool,
     place: Geodetic,
     entity: Entity,
     /// Whether it is drawn: not while it rides in a car.
@@ -94,6 +101,8 @@ struct DogUnit {
 pub(super) struct Pets {
     pub(super) rules: DogRules,
     dog: Option<DogUnit>,
+    /// The dog of a save, until the ground it was left on has come.
+    kept: Option<KeptDog>,
     /// Whether the stray has been dealt with: put out, or found to have
     /// nowhere to sit.
     placed: bool,
@@ -176,10 +185,11 @@ impl Pets {
             .count()
     }
 
-    pub(super) fn new(rules: DogRules) -> Self {
+    pub(super) fn new(rules: DogRules, kept: Option<KeptDog>) -> Self {
         Self {
             rules,
             dog: None,
+            kept: kept.filter(|_| rules.present >= 0.5),
             placed: false,
             deepest_water_m: 0.0,
             struck: 0,
@@ -254,6 +264,7 @@ impl PlayServer {
         if !on_foot || self.pet_prompt(player.place, Some(peer)).is_none() {
             return false;
         }
+        let whose = self.kept_under(peer, context);
         let Some(unit) = self.pets.dog.as_mut() else {
             return false;
         };
@@ -262,6 +273,7 @@ impl PlayServer {
                 return false;
             }
             unit.owner = Some(peer);
+            unit.whose = whose;
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
@@ -282,13 +294,84 @@ impl PlayServer {
         true
     }
 
+    /// The player the dog has been waiting for, once they are in the world again, and where
+    /// they are.
+    fn whose_dog_waits(&self, context: &ServerContext<'_>) -> Option<(PeerId, Geodetic)> {
+        let unit = self.pets.dog.as_ref()?;
+        let whose = unit.whose.filter(|_| unit.owner.is_none())?;
+        self.players
+            .iter()
+            .filter(|(_, player)| player.world_known)
+            .find(|(peer, _)| self.kept_under(**peer, context) == Some(whose))
+            .map(|(peer, player)| (*peer, player.place))
+    }
+
+    /// Puts the dog of a save where it was left, once the ground there has come.
+    fn put_out_kept_dog(&mut self, kept: KeptDog, context: &mut ServerContext<'_>) {
+        // One that follows its owner comes in with them, wherever that is.
+        let owner = self
+            .players
+            .iter()
+            .filter(|(_, player)| !kept.stays && player.world_known)
+            .find(|(peer, _)| self.kept_under(**peer, context) == Some(kept.owner))
+            .map(|(_, player)| player.place);
+        let (latitude_rad, longitude_rad) = owner
+            .map_or((kept.latitude_rad, kept.longitude_rad), |at| {
+                (at.latitude_rad, at.longitude_rad)
+            });
+        let Some(height_m) = self.ground.height_m(latitude_rad, longitude_rad) else {
+            return;
+        };
+        self.pets.placed = true;
+        self.pets.kept = None;
+        let place = Geodetic::new(latitude_rad, longitude_rad, height_m);
+        let dog = Dog::staying(kept.heading_rad);
+        let (entity, _) = spawn_replicated(context.world, dog_transform(place, &dog), figure());
+        self.pets.dog = Some(DogUnit {
+            dog,
+            owner: None,
+            whose: Some(kept.owner),
+            was_staying: kept.stays,
+            place,
+            entity,
+            shown: true,
+            told: dog.mood,
+            down: None,
+            round_by: 0.0,
+        });
+    }
+
+    /// The dog as it is kept, if it is somebody's who will be known again.
+    pub(super) fn kept_dog(&self) -> Option<KeptDog> {
+        if self.pets.kept.is_some() {
+            return self.pets.kept;
+        }
+        let unit = self.pets.dog.as_ref()?;
+        let owner = unit
+            .whose
+            .filter(|owner| *owner == 0 || self.is_lasting())?;
+        Some(KeptDog {
+            owner,
+            latitude_rad: unit.place.latitude_rad,
+            longitude_rad: unit.place.longitude_rad,
+            heading_rad: unit.dog.heading_rad,
+            stays: if unit.owner.is_some() {
+                unit.dog.mood == DogMood::Staying
+            } else {
+                unit.was_staying
+            },
+        })
+    }
+
     /// One tick of the dog.
     pub(super) fn step_pets(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.pets.rules;
         let seconds = context.clock.simulated_seconds();
         let sea = self.config.ocean.level_m();
         if !self.pets.placed && self.world_spawned {
-            if rules.present < 0.5 {
+            if let Some(kept) = self.pets.kept {
+                self.put_out_kept_dog(kept, context);
+            } else if rules.present < 0.5 {
                 self.pets.placed = true;
             } else {
                 let start = self.config.start;
@@ -312,6 +395,8 @@ impl PlayServer {
                         self.pets.dog = Some(DogUnit {
                             dog,
                             owner: None,
+                            whose: None,
+                            was_staying: false,
                             place,
                             entity,
                             shown: true,
@@ -327,16 +412,45 @@ impl PlayServer {
         let conflict = self.town.conflict;
         let room = self.may_go_limp();
         let vehicles = self.oncoming(context.ports.physics.as_ref());
+        let is_lasting = self.is_lasting();
+        let come_back = self.whose_dog_waits(context);
         let Some(unit) = self.pets.dog.as_mut() else {
             return;
         };
-        // An owner who has left the session leaves a stray behind.
+        // An owner who has left the session leaves a stray behind, but where the world lasts
+        // it waits for them.
         if unit
             .owner
             .is_some_and(|owner| !self.players.contains_key(&owner))
         {
             unit.owner = None;
-            unit.dog = Dog::stray(unit.dog.heading_rad);
+            let heading_rad = unit.dog.heading_rad;
+            if unit.whose.is_some() && is_lasting {
+                unit.was_staying = unit.dog.mood == DogMood::Staying;
+                unit.dog = Dog::staying(heading_rad);
+            } else {
+                unit.whose = None;
+                unit.dog = Dog::stray(heading_rad);
+            }
+        }
+        if let Some((peer, place)) = come_back.filter(|_| unit.owner.is_none()) {
+            unit.owner = Some(peer);
+            if !unit.was_staying {
+                // It is with them again.
+                let _ = unit.dog.speak_to();
+                let at = Geodetic::from_ecef(LocalFrame::at(place).to_world(DVec3::new(
+                    BESIDE_OWNER_M,
+                    0.0,
+                    0.0,
+                )));
+                let (latitude_rad, longitude_rad) = (at.latitude_rad, at.longitude_rad);
+                let height_m = self
+                    .ground
+                    .surface_m(latitude_rad, longitude_rad, place.height_m);
+                if let Some(height_m) = height_m.filter(|height_m| *height_m > sea) {
+                    unit.place = Geodetic::new(latitude_rad, longitude_rad, height_m);
+                }
+            }
         }
         let owner = unit.owner.and_then(|owner| self.players.get(&owner));
         if let Some(down) = &mut unit.down {
