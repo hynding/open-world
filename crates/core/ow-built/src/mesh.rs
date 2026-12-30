@@ -14,7 +14,7 @@ use crate::pads::add_pads;
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::piles::pile_is_lost;
 use crate::roof::{Wings, add_slopes};
-use crate::room::{Behind, DEEP_M};
+use crate::room::{ASIDE_M, Behind, DEEP_M};
 use crate::ruin::{add_bays, add_fallen, clear_ruins, is_fallen};
 use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::tree::add_near_tree;
@@ -1211,6 +1211,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
                 door: (from.0 + along.0 * middle, from.1 + along.1 * middle),
                 inward: (-along.1, along.0),
                 deep_m: DEEP_M,
+                aside_m: ASIDE_M,
             };
             for (from, to) in behind.partitions(&corners) {
                 let at = |end: (f64, f64), up: f64| site.world(end.0, end.1, up);
@@ -1471,11 +1472,11 @@ fn add_buildings<'a>(
         if left_out.contains(&index) {
             continue;
         }
-        let places: Vec<&Place> = tile
+        let here = tile
             .places
             .iter()
-            .filter(|place| place.building as usize == index)
-            .collect();
+            .filter(|place| place.building as usize == index);
+        let places: Vec<&Place> = here.clone().filter(|place| place.is_shop()).collect();
         let lost = lost_walls(index as u32);
         if is_fallen(lost) {
             add_fallen(mesh, building, sees);
@@ -1492,7 +1493,8 @@ fn add_buildings<'a>(
             has_pile: &has_pile,
         };
         add_building(mesh, building, &places, &now);
-        for place in &places {
+        // A coarse tile has the doors of its shops and no others.
+        for place in here.filter(|place| place.is_shop() || now.open.is_some()) {
             add_shop_steps(mesh, building, place);
         }
         add_shopfronts(mesh, building, &places, lost);

@@ -10,22 +10,24 @@ use crate::billboard::add_billboards;
 use crate::dressing::{add_dressing, has_strip};
 use crate::facade::is_house;
 use crate::fittings::FittingKind;
+use crate::hall::{HallIn, add_hall_doors, hall_doorway};
 use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, EIGHT_STEPS_UP, Hole, LESS_DEEP, MOST_LESS_DEEP, OPEN_DOOR, Site,
-    WALL_THICKNESS_M, linear, local_corners, variation,
+    WALL_THICKNESS_M, door_of, linear, local_corners, variation,
 };
 use crate::mural::add_murals;
 use crate::own_walls::add_own_walls;
 use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan, is_paving_beside, is_street_on_foot};
-use crate::room::DEEP_M;
+use crate::room::{ASIDE_M, DEEP_M};
 use crate::ruin::clear_ruins;
-use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Road, RoadKind, Roof};
+use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Road, RoadKind, Roof};
 use crate::trim::{add_balconies, add_trims};
 use crate::verge::verge_beside_m;
 use ow_geo::Geodetic;
 use ow_math::polygon::{holds_origin, signed_area_m2};
 use ow_math::{DVec3, SeededRng, hypot};
+use std::collections::BTreeMap;
 
 /// The farthest a street is from a wall that has its door on it, and an alley
 /// from one that has its garage on it, in metres.
@@ -413,6 +415,7 @@ fn add_on_walls(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32)
             add_entrance(mesh, &streets, building, open);
         }
     }
+    add_hall_doors(mesh, tile, lost_walls);
     mesh.bare_from_here();
 }
 
@@ -613,27 +616,41 @@ pub(crate) struct Doorway {
     pub(crate) hole: Hole,
     /// How deep the rooms behind it go, in metres.
     pub(crate) deep_m: f64,
+    /// How far they go to either side of it, in metres.
+    pub(crate) aside_m: f64,
+    /// What people walk into here, if it is not a house.
+    pub(crate) hall: Option<HallIn>,
 }
 
-/// The houses of a tile whose front doors stand open.
+/// The houses of a tile whose front doors stand open, and its halls.
 pub(crate) struct OpenDoors<'a> {
     tile: &'a BuiltTile,
     lost_walls: &'a dyn Fn(u32) -> u64,
     /// Looked for once a door stands open.
     streets: Option<Option<Streets>>,
+    /// The place in each building that has one: a shop before a hall.
+    places: BTreeMap<u32, &'a Place>,
 }
 
 impl<'a> OpenDoors<'a> {
     pub(crate) fn of(tile: &'a BuiltTile, lost_walls: &'a dyn Fn(u32) -> u64) -> Self {
+        let mut places = BTreeMap::new();
+        for place in &tile.places {
+            let kept = places.entry(place.building).or_insert(place);
+            if place.is_shop() && !kept.is_shop() {
+                *kept = place;
+            }
+        }
         Self {
             tile,
             lost_walls,
             streets: None,
+            places,
         }
     }
 
-    /// The front doorway of a house if it stands open, with the house's place and its corners,
-    /// which run counter-clockwise.
+    /// The front doorway of a house if it stands open, or of a hall, with the building's place
+    /// and its corners, which run counter-clockwise.
     pub(crate) fn doorway(&mut self, index: u32) -> Option<(Site, Vec<Plan>, Doorway)> {
         self.with_door(index, &mut |_, _, _| {})
     }
@@ -644,11 +661,16 @@ impl<'a> OpenDoors<'a> {
         take: &mut dyn FnMut(&Hung<'_>, &Doorway, u32),
     ) -> Option<(Site, Vec<Plan>, Doorway)> {
         let lost = (self.lost_walls)(index);
-        let steps = door_steps(lost)?;
         let tile = self.tile;
+        if tile.id.level < PAINT_FROM_LEVEL {
+            return None;
+        }
+        if let Some(place) = self.places.get(&index) {
+            return hall_doorway(tile, place, lost);
+        }
+        let steps = door_steps(lost)?;
         let house = tile.buildings.get(index as usize)?;
-        let has_shop = tile.places.iter().any(|place| place.building == index);
-        if tile.id.level < PAINT_FROM_LEVEL || has_shop || house.roof == Roof::Deck {
+        if house.roof == Roof::Deck {
             return None;
         }
         let streets = self.streets.get_or_insert_with(|| Streets::of(tile));
@@ -670,13 +692,15 @@ impl<'a> OpenDoors<'a> {
             wall: corners.iter().position(|corner| *corner == wall.from)?,
             hole: (middle_m - half, middle_m + half, foot, foot + size_m.1),
             deep_m: home_deep_m(lost),
+            aside_m: ASIDE_M,
+            hall: None,
         };
         take(&hung, &doorway, steps);
         Some((site, corners, doorway))
     }
 
     /// Adds the steps up to the front door of a house that stands open to the tile's mesh, for
-    /// they are walked on, and gives its doorway.
+    /// they are walked on, and gives its doorway, or that of a hall.
     pub(crate) fn add_way_in(&mut self, mesh: &mut BuiltMesh, index: u32) -> Option<Doorway> {
         let mut add = |hung: &Hung<'_>, doorway: &Doorway, steps: u32| {
             let at = |along: f64, up: f64, out: f64| hung.at(along, up, out);
@@ -1226,7 +1250,7 @@ pub struct Lift {
     pub roof: (Geodetic, f64),
 }
 
-/// The lifts of a tile: one in every building with glass doors on the street, in
+/// The lifts of a tile: one in every building with glass doors on the street, or with a hall, in
 /// which nobody trades, and a house on its flat roof. A tile too coarse to have its
 /// doors drawn has none.
 pub fn lifts(tile: &BuiltTile) -> Vec<Lift> {
@@ -1236,22 +1260,36 @@ pub fn lifts(tile: &BuiltTile) -> Vec<Lift> {
     let Some(streets) = Streets::of(tile) else {
         return Vec::new();
     };
-    let lift_in = |building: &Building| {
+    let lift_in = |building: &Building, hall: Option<&Place>| {
         let first = building.footprint.first().copied()?;
         let base_m = f64::from(building.base_m);
         let roof_m = f64::from(building.height_m);
         let site = Site::at(first, base_m);
         let corners = corners_of(building, &site);
-        let doors = doors_of(&streets, building, &corners).filter(|doors| !doors.house)?;
-        let (wall, middle_m, size_m) = &doors.front?;
-        let hung = Hung {
-            site: &site,
-            building,
-            wall,
-            middle_m: *middle_m,
-            size_m: *size_m,
+        let street = if let Some(place) = hall {
+            let door = door_of(tile, place)?;
+            let outward_rad = door.inward_rad + std::f64::consts::PI;
+            let (east, north, _) = site.local(door.point, base_m);
+            let at = site.world(
+                east + outward_rad.sin() * COMES_OUT_M,
+                north + outward_rad.cos() * COMES_OUT_M,
+                f64::from(door.floor_m) - base_m,
+            );
+            (Geodetic::from_ecef(at), outward_rad)
+        } else {
+            let doors = doors_of(&streets, building, &corners).filter(|doors| !doors.house)?;
+            let (wall, middle_m, size_m) = &doors.front?;
+            let hung = Hung {
+                site: &site,
+                building,
+                wall,
+                middle_m: *middle_m,
+                size_m: *size_m,
+            };
+            let foot_m = hung.foot_m(Kind::Double)?;
+            let at = hung.at(*middle_m, foot_m, COMES_OUT_M);
+            (Geodetic::from_ecef(at), wall.out.0.atan2(wall.out.1))
         };
-        let foot_m = hung.foot_m(Kind::Double)?;
         let pads = pads_on(tile, &site, base_m);
         let house = on_roof(&corners, &pads, (roof_m, f64::from(variation(first))))
             .into_iter()
@@ -1259,10 +1297,7 @@ pub fn lifts(tile: &BuiltTile) -> Vec<Lift> {
         let (x, y) = house.at(0.0, -house.size_m[1] / 2.0 - COMES_OUT_M);
         let (along_x, along_y) = house.along;
         Some(Lift {
-            street: (
-                Geodetic::from_ecef(hung.at(*middle_m, foot_m, COMES_OUT_M)),
-                wall.out.0.atan2(wall.out.1),
-            ),
+            street,
             roof: (
                 Geodetic::from_ecef(site.world(x, y, roof_m)),
                 along_y.atan2(-along_x),
@@ -1271,12 +1306,14 @@ pub fn lifts(tile: &BuiltTile) -> Vec<Lift> {
     };
     (0_u32..)
         .zip(&tile.buildings)
-        .filter(|(index, building)| {
-            building.roof == Roof::Flat
-                && f64::from(building.height_m) >= STAIR_FROM_M
-                && !tile.places.iter().any(|place| place.building == *index)
+        .filter(|(_, building)| {
+            building.roof == Roof::Flat && f64::from(building.height_m) >= STAIR_FROM_M
         })
-        .filter_map(|(_, building)| lift_in(building))
+        .filter_map(|(index, building)| {
+            let mut places = tile.places.iter().filter(|place| place.building == index);
+            let hall = places.clone().next();
+            (!places.any(Place::is_shop)).then(|| lift_in(building, hall))?
+        })
         .collect()
 }
 

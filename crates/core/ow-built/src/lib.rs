@@ -32,6 +32,7 @@ mod foot_shade;
 mod glass;
 mod golf;
 mod grounds;
+mod hall;
 mod hedge;
 mod home;
 mod house_number;
@@ -96,6 +97,9 @@ pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
+pub use hall::{
+    HALL_FLOOR_LIFT_M, Hall, HallDesk, HallInside, HallSeat, hall_looks, hall_room_m, halls,
+};
 pub use hedge::hedges_mesh;
 pub use home::{HomeRoom, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops};
@@ -122,7 +126,7 @@ pub use paint::{
 };
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
-pub use room::{home_places, room_places};
+pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;
