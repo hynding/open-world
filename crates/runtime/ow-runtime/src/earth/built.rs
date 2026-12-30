@@ -3097,6 +3097,8 @@ mod tests {
         };
         let mut tile = BuiltTile::empty(id);
         tile.buildings = vec![house(0.0), house(20.0), house(40.0)];
+        // Under flats, whose walls bear no mural.
+        tile.buildings[2].purpose = ow_built::Purpose::Flats;
         tile.places = vec![Place {
             building: 2,
             edge: 0,
