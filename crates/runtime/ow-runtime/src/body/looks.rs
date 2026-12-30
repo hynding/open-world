@@ -33,6 +33,8 @@ const GOES_WITHOUT_ONE_IN: u8 = 3;
 /// Whoever wears a shirt whose luminance is below this, as the police do, wears trousers
 /// of the same cloth.
 const UNIFORM_BELOW: f32 = 0.13;
+/// How near to the colour of a uniform each channel of a shirt of it is.
+const UNIFORM_WITHIN: f32 = 0.02;
 /// How much of its colour stubble takes from the hair.
 const STUBBLE: f32 = 0.45;
 /// Somebody under this height is a child, in metres.
@@ -58,6 +60,16 @@ pub(crate) struct Looks {
     is_child: bool,
     /// Whether they are near enough for their eyes to be seen.
     is_close: bool,
+}
+
+/// Whether a shirt of a colour is that of a uniform: the police and the ambulance wear dark ones,
+/// and fire crews and lifeguards their own.
+fn is_of_a_uniform(shirt: [f32; 4]) -> bool {
+    let is_theirs = |worn: &[f32; 4]| {
+        let mut channels = worn.iter().zip(shirt).take(3);
+        channels.all(|(worn, own)| (worn - own).abs() < UNIFORM_WITHIN)
+    };
+    luminance(shirt) < UNIFORM_BELOW || crate::play::UNIFORM_COLORS.iter().any(is_theirs)
 }
 
 impl Looks {
@@ -99,7 +111,7 @@ impl Looks {
     pub(crate) fn dressed_in(self, shirt: [f32; 4]) -> Self {
         let chosen = self.guise.top_color().is_some();
         Self {
-            uniform: !chosen && luminance(shirt) < UNIFORM_BELOW,
+            uniform: !chosen && is_of_a_uniform(shirt),
             ..self
         }
     }

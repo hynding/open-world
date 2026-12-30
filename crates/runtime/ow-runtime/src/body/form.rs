@@ -205,6 +205,7 @@ const ROUNDS: usize = 4;
 /// which would be lit from behind.
 pub(super) fn light_from_ahead(mesh: &mut MeshData) {
     for _ in 0..ROUNDS {
+        let mut is_done = true;
         for corners in mesh.indices.as_chunks::<3>().0 {
             let [a, b, c] = corners.map(|index| {
                 let own = mesh.positions.get(index as usize).copied();
@@ -221,10 +222,14 @@ pub(super) fn light_from_ahead(mesh: &mut MeshData) {
                 let way = Vec3::from_array(*normal);
                 let along = way.dot(faces);
                 if along < LEAST_ALONG {
+                    is_done = false;
                     let turned = way + faces * (LEAST_ALONG * 1.5 - along);
                     *normal = turned.normalize_or(faces).to_array();
                 }
             }
+        }
+        if is_done {
+            return;
         }
     }
 }

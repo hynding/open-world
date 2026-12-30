@@ -447,6 +447,7 @@ impl People {
     ) -> Result<Vec<InstanceHandle>, RenderError> {
         let mut parts = Vec::new();
         for ((part, _), place) in Part::all(looks).zip(places(body, looks, pose)) {
+            let part = fineness.plainer(part);
             let mesh = match self.meshes.get(&(part, fineness)) {
                 Some(mesh) => *mesh,
                 None => {

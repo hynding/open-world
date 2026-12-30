@@ -58,6 +58,17 @@ pub(crate) struct Worn {
     pub(super) print: Print,
 }
 
+impl Worn {
+    /// The same without what is too small to be made out from afar.
+    pub(super) fn from_afar(self) -> Self {
+        let print = match self.print {
+            Print::Band => Print::Band,
+            _ => Print::Plain,
+        };
+        Self { print, ..self }
+    }
+}
+
 impl Trunk {
     /// The trunk of a guise.
     pub(super) fn of(guise: &Guise) -> Self {

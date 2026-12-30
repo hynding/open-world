@@ -60,23 +60,40 @@ impl Fineness {
     /// at a time.
     pub(crate) fn of(self, part: Part) -> Arc<MeshData> {
         static MADE: Mutex<Vec<Made>> = Mutex::new(Vec::new());
+        let part = self.plainer(part);
+        let known = |own: &mut Vec<Made>, fineness: Self| {
+            let made = own.iter().find(|(of, _)| *of == (part, fineness));
+            made.map(|(_, mesh)| Arc::clone(mesh))
+        };
         // What was held by one that stopped half way is whole all the same.
         let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, mesh)) = made.iter().find(|(of, _)| *of == (part, self)) {
-            return Arc::clone(mesh);
+        if let Some(mesh) = known(&mut made, self) {
+            return mesh;
         }
-        let mesh = Arc::new(self.make(part));
+        // The coarser ones are made out of the whole one, which whoever comes nearer needs.
+        let whole = known(&mut made, Self::Whole).unwrap_or_else(|| {
+            let mesh = Arc::new(part.mesh());
+            made.push(((part, Self::Whole), Arc::clone(&mesh)));
+            mesh
+        });
+        let by = if part.is_on_head() { ON_HEAD } else { 1.0 };
+        let cell_m = match self {
+            Self::Whole => return whole,
+            Self::Middle => MIDDLE_CELL_M,
+            Self::Far => FAR_CELL_M,
+        };
+        let mesh = Arc::new(coarser(&whole, cell_m * by));
         made.push(((part, self), Arc::clone(&mesh)));
         mesh
     }
 
-    fn make(self, part: Part) -> MeshData {
-        let mesh = part.mesh();
-        let by = if part.is_on_head() { ON_HEAD } else { 1.0 };
-        match self {
-            Self::Whole => mesh,
-            Self::Middle => coarser(&mesh, MIDDLE_CELL_M * by),
-            Self::Far => coarser(&mesh, FAR_CELL_M * by),
+    /// A part without what nobody can make out on somebody who is drawn this fine, so that as
+    /// few as can be are made when a street full of people comes into sight.
+    pub(crate) fn plainer(self, part: Part) -> Part {
+        match (self, part) {
+            (Self::Middle | Self::Far, Part::Head(face)) => Part::Head(face.of_anybody()),
+            (Self::Far, Part::Chest(worn)) => Part::Chest(worn.from_afar()),
+            _ => part,
         }
     }
 }

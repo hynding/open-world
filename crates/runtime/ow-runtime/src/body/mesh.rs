@@ -1157,7 +1157,9 @@ mod tests {
             Part::Skirt,
         ] {
             assert!((1..40).contains(&wears([0.7, 0.2, 0.2, 1.0], part)));
-            assert_eq!(wears(blue, part), 0, "{part:?} with a uniform");
+            for uniform in [blue].into_iter().chain(crate::play::UNIFORM_COLORS) {
+                assert_eq!(wears(uniform, part), 0, "{part:?} with a uniform");
+            }
         }
     }
 }

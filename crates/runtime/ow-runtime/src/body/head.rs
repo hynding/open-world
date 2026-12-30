@@ -84,6 +84,15 @@ impl Face {
             age: guise.age(),
         }
     }
+
+    /// A usual face on the same frame, for somebody whose own cannot be made out.
+    pub(super) fn of_anybody(self) -> Self {
+        Self {
+            number: 0,
+            age: Age::Young,
+            ..self
+        }
+    }
 }
 
 /// What the features of a face are, each as a share of the usual.
