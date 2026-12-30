@@ -971,7 +971,7 @@ fn add_hydrant(mesh: &mut BuiltMesh, site: &Site, turn: f64) {
 mod tests {
     use super::*;
     use crate::Tree;
-    use crate::TreeKind;
+    use crate::TreeSpecies;
     use crate::lights::tests::street;
     use crate::tile::Standing;
     use ow_math::Vec3;
@@ -1021,7 +1021,7 @@ mod tests {
             base_m: 12.0,
             height_m: 8.0,
             crown_radius_m: 2.0,
-            kind: TreeKind::Broadleaf,
+            species: TreeSpecies::Broadleaf,
         });
         let left = fittings(&tile, &[]);
         assert!(left.iter().all(|f| f.point != taken.point));

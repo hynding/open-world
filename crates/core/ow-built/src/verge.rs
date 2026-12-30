@@ -283,9 +283,10 @@ pub(crate) fn add_pits(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::TreeSpecies;
     use crate::lights::tests::street;
     use crate::streets_mesh;
-    use crate::tile::{PavedArea, PavedKind, RoadPoint, Tree, TreeKind};
+    use crate::tile::{PavedArea, PavedKind, RoadPoint, Tree};
 
     /// Whether something is coloured as a plant beside a street.
     pub(crate) fn is_plant(color: [f32; 4]) -> bool {
@@ -367,7 +368,7 @@ pub(crate) mod tests {
             base_m: 12.0,
             height_m: 6.0,
             crown_radius_m: 2.0,
-            kind: TreeKind::Broadleaf,
+            species: TreeSpecies::Broadleaf,
         };
         tile.trees = vec![tree(4.5 + 1.3), tree(20.0)];
         let earth = |tile: &BuiltTile| corners(tile, &|color| color == linear(EARTH, 1.0)).len();

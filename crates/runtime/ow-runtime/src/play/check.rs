@@ -11,7 +11,7 @@ use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
     Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, Hall, PavedArea, PavedKind,
-    Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
+    Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeSpecies,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -92,6 +92,7 @@ mod haulout;
 mod helicopter;
 mod home;
 mod horse;
+mod hurt;
 mod hydrant;
 mod ice_cream;
 mod indoors;
@@ -145,6 +146,7 @@ mod sail;
 mod sandcastle;
 mod scooter;
 mod seaplane;
+mod search;
 mod session;
 mod shared;
 mod shove;
@@ -257,6 +259,7 @@ pub use haulout::{HauloutReport, check_haulout};
 pub use helicopter::{HelicopterReport, check_helicopter};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
+pub use hurt::{HurtReport, check_hurt};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
 pub use indoors::{IndoorsReport, check_indoors};
@@ -306,6 +309,7 @@ pub use sail::{SailReport, check_sail};
 pub use sandcastle::{SandcastleReport, check_sandcastle};
 pub use scooter::{ScooterReport, check_scooter};
 pub use seaplane::{SeaplaneReport, check_seaplane};
+pub use search::{SearchReport, check_search};
 pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
@@ -1337,7 +1341,7 @@ impl Coast {
                     base_m: coast_height_m(north_m) as f32,
                     height_m,
                     crown_radius_m: 1.2,
-                    kind: TreeKind::Broadleaf,
+                    species: TreeSpecies::Broadleaf,
                 }
             })
             .collect()
@@ -1351,7 +1355,7 @@ impl Coast {
             base_m: coast_height_m(north_m) as f32,
             height_m: GROVE_TREE_HEIGHT_M,
             crown_radius_m: GROVE_CROWN_M,
-            kind: TreeKind::Broadleaf,
+            species: TreeSpecies::Broadleaf,
         }
     }
 
@@ -1404,7 +1408,7 @@ impl Coast {
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                 things.trees.push(Tree {
                     height_m: PALM_M,
-                    kind: TreeKind::Palm,
+                    species: TreeSpecies::Palm,
                     ..self.grove_tree(east_m, north_m)
                 });
             }

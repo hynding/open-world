@@ -76,7 +76,7 @@ pub use modded::{
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
     HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, Planned,
-    PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Signal, Throws, message_kind,
+    PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Police, Signal, Throws, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};

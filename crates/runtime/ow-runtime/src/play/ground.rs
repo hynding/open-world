@@ -954,6 +954,15 @@ impl GroundTiles {
             )
     }
 
+    /// Whether a body is the ground or a tile of the town: what does not move.
+    pub(super) fn is_fixed(&self, body: BodyId) -> bool {
+        let is_ground =
+            self.terrain.tiles.values().any(
+                |(slot, _)| matches!(slot, Slot::Ready { body: Some(own), .. } if *own == body),
+            );
+        is_ground || self.is_town(body)
+    }
+
     /// The height of the terrain at a place in metres above the ellipsoid,
     /// or `None` while the finest tile there has not arrived. In a pool or a pond it is
     /// the height of its floor, and where the end of a tunnel is open above that of the

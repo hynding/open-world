@@ -8,7 +8,7 @@
 use super::medics::count;
 use super::strike::resource;
 use super::{Coast, Session, expect};
-use crate::play::{GetIntoTrouble, RescueWatch};
+use crate::play::{GetIntoTrouble, Refuge, RescueWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
 
@@ -16,6 +16,8 @@ use ow_session::{PlayerActivity, StandIn};
 const BROUGHT_IN_WITHIN_S: f64 = 200.0;
 /// The longest a player may take to swim out, and to bring someone in, in seconds.
 const SWIMS_WITHIN_S: f64 = 150.0;
+/// Where the post of the lifeguard is, in metres east and north of the start.
+const POST_AT_M: (f64, f64) = (60.0, -45.0);
 /// How often it is looked how things stand, in seconds.
 const LOOKS_EVERY_S: f64 = 0.25;
 
@@ -31,12 +33,22 @@ pub struct RescueReport {
 }
 
 /// Starts by the sea with somebody in trouble. No lifeguard sets out before
-/// `sets_out_after_s` seconds.
-fn by_the_sea(physics: Box<dyn PhysicsPort>, sets_out_after_s: f64) -> Result<Session, String> {
+/// `sets_out_after_s` seconds, nor from a post unless there is one.
+fn by_the_sea(
+    physics: Box<dyn PhysicsPort>,
+    sets_out_after_s: f64,
+    has_post: bool,
+) -> Result<Session, String> {
     let coast = Coast::new()?;
     let beach = coast.place(0.0, -45.0);
+    let post = Refuge {
+        name: "a made-up tower".to_owned(),
+        place: coast.place(POST_AT_M.0, POST_AT_M.1),
+        heading_rad: std::f64::consts::PI,
+    };
     let mut session = Session::start(physics, coast, |config| {
         config.start = beach;
+        config.lifeguard_posts = has_post.then_some(post).into_iter().collect();
         for (rule, value) in [
             ("rescue.calls_an_hour", 0.0),
             ("rescue.sets_out_after_s", sets_out_after_s),
@@ -49,7 +61,11 @@ fn by_the_sea(physics: Box<dyn PhysicsPort>, sets_out_after_s: f64) -> Result<Se
     session.until("standing on the beach", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
     })?;
+    session.run("a lifeguard coming on watch", 1.5)?;
     let none: RescueWatch = resource(&session);
+    expect(none.at_posts == u32::from(has_post), || {
+        format!("lifeguards at their posts by day: {none:?}")
+    })?;
     expect(none.in_trouble == 0, || {
         format!("somebody is in trouble with no calls to come: {none:?}")
     })?;
@@ -92,7 +108,7 @@ fn swims_to_them(session: &mut Session) -> Result<(), String> {
 /// what went wrong.
 pub fn check_rescue(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<RescueReport, String> {
     // The lifeguard by themselves.
-    let mut session = by_the_sea(physics(), 1.0)?;
+    let mut session = by_the_sea(physics(), 1.0, true)?;
     let (mut waved, mut towed, mut knelt, mut waited_s) = (0, 0, 0, 0.0);
     let mut lifeguard_s = 0.0;
     loop {
@@ -116,19 +132,26 @@ pub fn check_rescue(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Rescue
     }
     let watch: RescueWatch = resource(&session);
     expect(
-        waved > 0 && towed > 0 && knelt == 2 && watch.by_lifeguard == 1 && watch.by_player == 0,
+        waved > 0
+            && towed > 0
+            && knelt == 2
+            && watch.by_lifeguard == 1
+            && watch.by_player == 0
+            && watch.from_posts == 1
+            && watch.at_posts == 0,
         || format!("waved {waved}, towed {towed}, knelt {knelt}: {watch:?}"),
     )?;
     session.run("both walking off", 125.0)?;
     let after: RescueWatch = resource(&session);
-    expect(after.swimmer.is_none() && after.lifeguard.is_none(), || {
-        format!("they are still about: {after:?}")
+    let is_back = after.swimmer.is_none() && after.lifeguard.is_none() && after.at_posts == 1;
+    expect(is_back, || {
+        format!("the lifeguard is not back at the post: {after:?}")
     })?;
     let mut frames = session.frames;
     drop(session);
 
     // Another, whom the player gets to first.
-    let mut session = by_the_sea(physics(), 1_000.0)?;
+    let mut session = by_the_sea(physics(), 1_000.0, false)?;
     let before = session.frames;
     swims_to_them(&mut session)?;
     session.set(|input| input.use_presses += 1);

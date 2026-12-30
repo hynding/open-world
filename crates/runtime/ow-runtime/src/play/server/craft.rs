@@ -1800,7 +1800,7 @@ impl PlayServer {
     }
 
     /// How the helicopter is drawn.
-    fn helicopter_look(&self, turns: bool) -> Appearance {
+    pub(super) fn helicopter_look(&self, turns: bool) -> Appearance {
         let rules = &self.gear.helicopter;
         Appearance::Figure {
             kind: running(turns),

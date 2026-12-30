@@ -31,6 +31,18 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
             "Has chocado con un auto. Multa: $75.00. Alguien ha llamado a la policía.",
         ),
         (
+            "An officer stopped you for pushing people. Penalty: $300.00. They take you to the station.",
+            "Un agente te ha detenido por empujar a la gente. Sanción: $300.00. Te llevan a la comisaría.",
+        ),
+        (
+            "You are badly hurt. Wait for help, or press E to wake in a hospital",
+            "Estás malherido. Espera ayuda o pulsa E para despertar en un hospital",
+        ),
+        (
+            "You were brought to the hospital on 16th Street. The bill is $250.00.",
+            "Has despertado en el hospital de la calle 16. La cuenta es de $250.00.",
+        ),
+        (
             "Clear, 18 °C, wind 3 m/s from the south-west",
             "Despejado, 18 °C, viento 3 m/s del suroeste",
         ),
