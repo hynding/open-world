@@ -281,7 +281,7 @@ pub(crate) fn each_front(
     mut take: impl FnMut(u32, &Site, &[&Place], &[(usize, Layout)]),
 ) {
     let mut seen = BTreeSet::new();
-    for place in &tile.places {
+    for place in tile.places.iter().filter(|place| place.is_shop()) {
         let Some(building) = tile.buildings.get(place.building as usize) else {
             continue;
         };
@@ -294,7 +294,7 @@ pub(crate) fn each_front(
         let places: Vec<&Place> = tile
             .places
             .iter()
-            .filter(|other| other.building == place.building)
+            .filter(|other| other.building == place.building && other.is_shop())
             .collect();
         let site = Site::at(first, f64::from(building.base_m));
         let lost = lost_walls(place.building);
