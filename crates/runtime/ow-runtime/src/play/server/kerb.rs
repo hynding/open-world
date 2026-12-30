@@ -103,6 +103,16 @@ pub struct KerbWatch {
 /// A place's tile and its number there.
 pub(super) type PlaceKey = (TileId, u32);
 
+/// The number that what is so of the car at a place is made from.
+fn seed_of(key: PlaceKey) -> u64 {
+    tile_seed(key.0) ^ (u64::from(key.1) << 32)
+}
+
+/// What somebody is told when a car's alarm goes off, with a space before it, if it does.
+fn alarm_words(goes_off: bool) -> &'static str {
+    if goes_off { " Its alarm goes off." } else { "" }
+}
+
 /// A place with a car in it, whether or not the car is out.
 struct Kept {
     /// The number the car is made from.
@@ -147,6 +157,8 @@ struct Awake {
     /// Who is about to run into it, and until when that counts, in
     /// simulated seconds.
     run_into: Option<(Option<PeerId>, f64)>,
+    /// The number that what is so of it is made from.
+    seed: u64,
 }
 
 /// The cars parked at the kerbs around the players.
@@ -635,6 +647,7 @@ impl PlayServer {
                 index,
                 net_id: unit.net_id,
                 run_into: None,
+                seed: 0,
             });
         }
     }
@@ -659,7 +672,7 @@ impl PlayServer {
         let least = self.garage.fuel.found_least.clamp(0.0, 1.0);
         if let Some(unit) = self.cars.get_mut(index) {
             // Nobody leaves every car with a full tank.
-            let seed = tile_seed(key.0) ^ TANK_SALT ^ (u64::from(key.1) << 32);
+            let seed = seed_of(key) ^ TANK_SALT;
             let share = (SeededRng::new(seed).next_u64() >> 32) as f64 / f64::from(u32::MAX);
             unit.fuel = least + (1.0 - least) * share;
         }
@@ -711,6 +724,7 @@ impl PlayServer {
                 && let Some(awake) = self.kerb.awake.last_mut()
             {
                 awake.run_into = Some((driver, until));
+                awake.seed = seed_of(key);
             }
         }
     }
@@ -735,21 +749,25 @@ impl PlayServer {
                 .as_vec3();
             if velocity.x.hypot(velocity.z) >= SHOVED_FROM_M_S {
                 awake.run_into = None;
-                drivers.push(driver);
+                drivers.push((driver, awake.index, awake.seed));
             } else if now > until {
                 awake.run_into = None;
             }
         }
-        for driver in drivers {
+        for (driver, index, seed) in drivers {
             self.kerb.struck += 1;
             context
                 .ports
                 .telemetry
                 .log(Severity::Info, "play", "a car ran into a parked car");
+            let alarm = alarm_words(self.set_off_alarm(index, seed, context));
             let Some(peer) = driver else { continue };
             let law = self.offend_if_seen(peer, ow_agents::Offence::Collision, context);
             if let Some(player) = self.players.get_mut(&peer) {
-                player.said = Some((format!("You ran into a parked car.{law}"), now + TOLD_FOR_S));
+                player.said = Some((
+                    format!("You ran into a parked car.{alarm}{law}"),
+                    now + TOLD_FOR_S,
+                ));
             }
         }
     }
@@ -784,10 +802,17 @@ impl PlayServer {
             "play",
             "a player drove off in someone's parked car",
         );
-        let law = self.offend_if_seen(peer, ow_agents::Offence::TakeCar, context);
+        // Everybody around hears an alarm.
+        let is_heard = self.set_off_alarm(index, seed_of(key), context);
+        let law = if is_heard {
+            self.offend(peer, ow_agents::Offence::TakeCar, context)
+        } else {
+            self.offend_if_seen(peer, ow_agents::Offence::TakeCar, context)
+        };
+        let alarm = alarm_words(is_heard);
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
         if let Some(player) = self.players.get_mut(&peer) {
-            player.said = Some((format!("This is someone's car.{law}"), until));
+            player.said = Some((format!("This is someone's car.{alarm}{law}"), until));
         }
         true
     }

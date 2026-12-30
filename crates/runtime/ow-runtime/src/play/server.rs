@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 
 mod aboard;
 mod adrift;
+mod alarms;
 mod balls;
 mod beast;
 mod bench;
@@ -1201,6 +1202,8 @@ pub struct PlayServer {
     scooters: scooters::Scooters,
     horses: horses::Horses,
     kerb: kerb::Kerb,
+    /// The alarms of the cars there.
+    alarms: alarms::Alarms,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
     noise: noise::Hearsay,
@@ -1465,6 +1468,7 @@ impl PlayServer {
         let mut trade_rules = ow_economy::TradeRules::default();
         let mut mission_rules = ow_scenario::MissionRules::default();
         let mut theft_rules = ow_agents::TheftRules::default();
+        let mut alarms = alarms::Alarms::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
@@ -1571,6 +1575,7 @@ impl PlayServer {
             .and_then(|()| trade_rules.apply(&rules))
             .and_then(|()| mission_rules.apply(&rules))
             .and_then(|()| theft_rules.apply(&rules))
+            .and_then(|()| alarms.rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
@@ -1756,6 +1761,7 @@ impl PlayServer {
             scooters: scooters::Scooters::default(),
             horses: horses::Horses::default(),
             kerb: kerb::Kerb::default(),
+            alarms,
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             noise: noise::Hearsay::default(),
@@ -1855,6 +1861,7 @@ impl PlayServer {
             self.town.hire.rule_set(),
             self.town.fares.rule_set(),
             self.theft_rules(),
+            self.alarms.rules.rule_set(),
             self.missions.rules.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
@@ -4213,7 +4220,10 @@ impl PlayServer {
                     .and_then(|index| self.cars.get(index))
                     .map_or([0; ow_vehicles::TUNED_PARTS], |unit| unit.stages),
                 growth: self.year.growth(),
-                signals: self.traffic.signals_near(player.place, context.world),
+                signals: self.with_alarms(
+                    player.place,
+                    self.traffic.signals_near(player.place, context.world),
+                ),
                 throws: self.throws(player),
                 planned: looks
                     .get(peer)
@@ -4575,6 +4585,7 @@ impl ServerModule for PlayServer {
             self.step_breakdowns(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
+            self.step_alarms(dt);
             self.step_houses(context);
         });
         context.timed("play.animals", |context| {
