@@ -103,6 +103,9 @@ struct Corner {
     strand: Strand,
     /// Metres east and north, for the picture of the foam.
     map: (f64, f64),
+    /// How far the picture of the foam is pulled aside there, in metres, and how much of the
+    /// foam there is.
+    patchy: ((f64, f64), f64),
     /// How much of it is seen from so far off, 0 to 1.
     seen: f64,
 }
@@ -302,6 +305,7 @@ impl Survey<'_> {
                 over_m: height_m - self.level_m,
                 strand: Strand::new(&self.surf, map.0, map.1),
                 map,
+                patchy: patchy(map),
                 seen: 1.0 - smoothstep(SEEN_WITHIN_M - FADES_OVER_M, SEEN_WITHIN_M, away_m),
             });
             self.corners.len() - 1
@@ -536,7 +540,15 @@ impl SwashLayer {
                 }
             }
         }
-        self.corners = survey.corners;
+        // Only the corners of squares that are drawn, for each is worked out every frame.
+        let mut kept = vec![None; survey.corners.len()];
+        for corner in squares.iter_mut().flatten() {
+            let own = *corner;
+            *corner = *kept[own].get_or_insert_with(|| {
+                self.corners.push(survey.corners[own]);
+                self.corners.len() - 1
+            });
+        }
         self.squares = squares;
         self.frame = Some(frame);
     }
@@ -598,7 +610,7 @@ impl SwashLayer {
                 };
                 // The foam goes up the beach and back with the water.
                 let gone_m = swash.edge_m * FOAM_GOES;
-                let (pulled_m, share) = patchy(corner.map);
+                let (pulled_m, share) = corner.patchy;
                 Now {
                     at: corner.at,
                     deep_m,
