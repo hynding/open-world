@@ -18,12 +18,12 @@ use ow_flight::{
     HelicopterControls, Jetpack, JetpackControls, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DQuat, DVec3, Quat};
+use ow_math::{DQuat, DVec3, Quat, Vec3};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
 use ow_vehicles::{
-    Bike, BikeControls, Boat, BoatControls, Build, Dinghy, DinghyControls, Footing, GroundRules,
-    JetSki, Pace, Paddleboard, Parts, Sub, SubControls, Windsurfer,
+    Bike, BikeControls, BikeRules, Boat, BoatControls, Build, Dinghy, DinghyControls, Flight,
+    Footing, GroundRules, JetSki, Pace, Paddleboard, Parts, Sub, SubControls, Windsurfer,
 };
 use std::collections::VecDeque;
 
@@ -180,6 +180,8 @@ pub(crate) fn run_dry(input: &PlayerInput, activity: PlayerActivity) -> PlayerIn
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wheels {
     Motorcycle,
+    /// A dirt bike, which leaves the ground over a hump.
+    DirtBike,
     Bicycle,
     Scooter,
     Skateboard,
@@ -254,6 +256,8 @@ enum Shadow {
     JetSki(JetSki, f64, f64),
     /// A paddleboard, and how the waves and its rider hold it, as for a boat.
     Paddleboard(Paddleboard, f64, f64),
+    /// The same for a kayak.
+    Kayak(Paddleboard, f64, f64),
     /// A windsurfing board, and how the waves and the wind hold it, as for a boat.
     Windsurfer(Windsurfer, f64, f64),
     Sub(Sub),
@@ -262,6 +266,8 @@ enum Shadow {
         bike: Bike,
         position: DVec3,
         wheels: Wheels,
+        /// How it is off the ground, if it can be.
+        flight: Flight,
     },
     /// Someone hanging on a line, by their feet.
     Swinging {
@@ -303,6 +309,9 @@ struct Surroundings {
     /// What the ground does for tyres.
     footing: Footing,
 }
+
+/// A dirt bike farther than this over the ground is in the air, in metres.
+const LEAPS_FROM_M: f32 = 0.12;
 
 /// The unit vector along a heading, in a local frame.
 fn ahead(heading_rad: f64) -> DVec3 {
@@ -383,6 +392,11 @@ impl Shadow {
                 board.hull.speed_m_s = speed_m_s;
                 Self::Paddleboard(board, pitch_rad, bank_rad)
             }
+            PlayerActivity::Kayaking => {
+                let mut kayak = Paddleboard::new(position, heading_rad);
+                kayak.hull.speed_m_s = speed_m_s;
+                Self::Kayak(kayak, pitch_rad, bank_rad)
+            }
             PlayerActivity::Windsurfing => {
                 let mut surfer = Windsurfer::new(position, heading_rad);
                 surfer.board.hull.speed_m_s = speed_m_s;
@@ -402,6 +416,10 @@ impl Shadow {
                     bike,
                     position,
                     wheels,
+                    flight: Flight {
+                        nose_rad: pitch_rad,
+                        ..Flight::default()
+                    },
                 }
             }
             PlayerActivity::Swinging => Self::Swinging {
@@ -429,6 +447,7 @@ impl Shadow {
             | (Self::Dinghy(..), PlayerActivity::Sailing)
             | (Self::JetSki(..), PlayerActivity::JetSkiing)
             | (Self::Paddleboard(..), PlayerActivity::Paddling)
+            | (Self::Kayak(..), PlayerActivity::Kayaking)
             | (Self::Windsurfer(..), PlayerActivity::Windsurfing)
             | (Self::Sub(_), PlayerActivity::Submerged)
             | (Self::Swinging { .. }, PlayerActivity::Swinging) => true,
@@ -447,7 +466,7 @@ impl Shadow {
             Self::Boat(boat, ..) => boat.position,
             Self::Dinghy(dinghy, ..) => dinghy.hull.position,
             Self::JetSki(ski, ..) => ski.hull.position,
-            Self::Paddleboard(board, ..) => board.hull.position,
+            Self::Paddleboard(board, ..) | Self::Kayak(board, ..) => board.hull.position,
             Self::Windsurfer(surfer, ..) => surfer.board.hull.position,
             Self::Sub(sub) => sub.position,
             Self::Bike { position, .. } | Self::Swinging { position, .. } => *position,
@@ -471,6 +490,7 @@ impl Shadow {
             | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad)
             | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad)
             | Self::Paddleboard(Paddleboard { hull: boat, .. }, pitch_rad, bank_rad)
+            | Self::Kayak(Paddleboard { hull: boat, .. }, pitch_rad, bank_rad)
             | Self::Windsurfer(
                 Windsurfer {
                     board: Dinghy { hull: boat, .. },
@@ -480,7 +500,7 @@ impl Shadow {
                 bank_rad,
             ) => (boat.heading_rad, *pitch_rad, *bank_rad),
             Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
-            Self::Bike { bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad),
+            Self::Bike { bike, flight, .. } => (bike.heading_rad, flight.nose_rad, bike.lean_rad),
         }
     }
 
@@ -515,6 +535,7 @@ impl Shadow {
             | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad)
             | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad)
             | Self::Paddleboard(Paddleboard { hull: boat, .. }, pitch_rad, bank_rad)
+            | Self::Kayak(Paddleboard { hull: boat, .. }, pitch_rad, bank_rad)
             | Self::Windsurfer(
                 Windsurfer {
                     board: Dinghy { hull: boat, .. },
@@ -534,8 +555,14 @@ impl Shadow {
                 sub.speed_m_s += along;
                 sub.climb_m_s += faster.y;
             }
-            Self::Bike { bike, position, .. } => {
+            Self::Bike {
+                bike,
+                position,
+                flight,
+                ..
+            } => {
                 *position = at;
+                flight.nose_rad = to.1;
                 bike.heading_rad = to.0;
                 bike.lean_rad = to.2;
                 bike.speed_m_s = (bike.speed_m_s + along).max(0.0);
@@ -617,6 +644,10 @@ impl Shadow {
                 let controls = boat_controls(input);
                 board.step(dt, &rules.paddleboard, &controls, around.sea_m, DEEP_M);
             }
+            Self::Kayak(kayak, ..) => {
+                let (rules, controls) = (rules.kayak.moving(), boat_controls(input));
+                kayak.step(dt, &rules, &controls, around.sea_m, DEEP_M);
+            }
             Self::Windsurfer(surfer, ..) => {
                 let controls = dinghy_controls(input);
                 surfer.step(dt, &rules.windsurfer, &controls, wind, around.sea_m, DEEP_M);
@@ -633,9 +664,19 @@ impl Shadow {
                 bike,
                 position,
                 wheels,
+                flight,
             } => {
+                if flight.is_up {
+                    // It goes on as it left the ground.
+                    let level = bike.velocity() * dt;
+                    *position += DVec3::new(level.x, flight.climb_m_s * dt, level.z);
+                    flight.climb_m_s -= rules.nature.gravity_m_s2 * dt;
+                    position.y = position.y.max(around.floor_m);
+                    return;
+                }
                 let moving = match wheels {
                     Wheels::Motorcycle | Wheels::Floats | Wheels::Hooves => rules.bike,
+                    Wheels::DirtBike => rules.dirt_bike.moving(),
                     Wheels::Bicycle => rules.bicycle.moving(input.sprint && input.forward > 0.0),
                     Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
                     Wheels::Skateboard => rules.skateboard.moving(bike.speed_m_s),
@@ -648,7 +689,12 @@ impl Shadow {
                         .step(bike, dt, &controls, pace, around.slope, &rules.nature)
                 } else {
                     let controls = bike_controls(input);
-                    let moving = moving.over(around.footing);
+                    let footing = if *wheels == Wheels::DirtBike {
+                        rules.dirt_bike.grips(around.footing)
+                    } else {
+                        around.footing
+                    };
+                    let moving = moving.over(footing);
                     bike.step(dt, &moving, &controls, around.slope, &rules.nature)
                 };
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);
@@ -769,6 +815,7 @@ impl CraftLead {
                 | PlayerActivity::Sailing
                 | PlayerActivity::JetSkiing
                 | PlayerActivity::Paddling
+                | PlayerActivity::Kayaking
                 | PlayerActivity::Windsurfing
                 | PlayerActivity::Submerged
                 | PlayerActivity::Riding
@@ -776,22 +823,26 @@ impl CraftLead {
         )
     }
 
-    /// Which two wheels `length_m` metres long are: all look alike from here
-    /// but for their size.
-    pub(crate) fn wheels_of(&self, length_m: f64) -> Wheels {
-        let far = |own_m: f64| (length_m - own_m).abs();
+    /// Which two wheels something of `size` in metres is: all look alike from here but for
+    /// their size.
+    pub(crate) fn wheels_of(&self, size: Vec3) -> Wheels {
         let rules = &self.rules;
-        let (motorcycle, bicycle) = (far(rules.bike.length_m), far(rules.bicycle.length_m));
-        let (scooter, skateboard) = (far(rules.scooter.length_m), far(rules.skateboard.length_m));
-        if skateboard < scooter.min(motorcycle).min(bicycle) {
-            Wheels::Skateboard
-        } else if scooter < motorcycle.min(bicycle) {
-            Wheels::Scooter
-        } else if bicycle < motorcycle {
-            Wheels::Bicycle
-        } else {
-            Wheels::Motorcycle
-        }
+        let bikes = [
+            (Wheels::Motorcycle, rules.bike),
+            (Wheels::DirtBike, rules.dirt_bike.moving()),
+            (Wheels::Bicycle, rules.bicycle.moving(false)),
+            (Wheels::Scooter, rules.scooter.moving(0.0)),
+            (Wheels::Skateboard, rules.skateboard.moving(0.0)),
+        ];
+        let far = |own: &BikeRules| {
+            (f64::from(size.z) - own.length_m).abs()
+                + (f64::from(size.x) - own.width_m).abs()
+                + (f64::from(size.y) - own.height_m).abs()
+        };
+        bikes
+            .iter()
+            .min_by(|(_, one), (_, other)| far(one).total_cmp(&far(other)))
+            .map_or(Wheels::Motorcycle, |(wheels, _)| *wheels)
     }
 
     /// Forgets everything: the player is in nothing that is led.
@@ -911,6 +962,10 @@ impl CraftLead {
         };
         if let Shadow::Jetpack { pack, .. } = &mut shadow {
             pack.fuel_kg = f64::from(status.fuel) * self.rules.jetpack.fuel_kg;
+        }
+        if let Shadow::Bike { wheels, flight, .. } = &mut shadow {
+            flight.is_up = *wheels == Wheels::DirtBike && status.above_m > LEAPS_FROM_M;
+            flight.climb_m_s = f64::from(status.climb_m_s);
         }
         if let Shadow::Swinging { rope, velocity, .. } = &mut shadow
             && let Some(told) = rope_of(status, &frame, position)

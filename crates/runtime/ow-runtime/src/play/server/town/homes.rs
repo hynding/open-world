@@ -5,7 +5,7 @@ use super::buskers::{Music, Stage, StageKind, is_in_building};
 use super::{Person, Town, apart, is_by_a_car, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
-use ow_built::{Building, BuiltTile, GeoPoint, front_paths, front_paths_of_houses};
+use ow_built::{Building, BuiltTile, GeoPoint};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, hypot};
@@ -184,12 +184,13 @@ impl Town {
     pub(super) fn know_doors(&mut self, ground: &GroundTiles) {
         let settled = &self.settled;
         self.doors.retain(|tile, _| settled.contains(tile));
-        let new = |tile: &&BuiltTile| !self.doors.contains_key(&tile.id);
-        let Some(tile) = ground.built_tiles().find(new) else {
+        let mut all = ground.built_worked();
+        let new = all.find(|(tile, _)| !self.doors.contains_key(&tile.id));
+        let Some((tile, worked)) = new else {
             return;
         };
         // How high the ground is there is seen to when somebody comes or goes.
-        let houses = front_paths_of_houses(tile).into_iter();
+        let houses = worked.paths.iter().copied();
         let houses = houses.filter_map(|(index, door, gate)| {
             if ground.has_fallen(tile.id, index) {
                 return None;
@@ -254,10 +255,10 @@ impl Town {
             Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, window.at.height_m)
         };
         let mut houses: Vec<(f64, u64, Geodetic, Geodetic)> = ground
-            .built_tiles()
-            .filter(|tile| is_round(tile, window.at))
-            .flat_map(|tile| {
-                let paths = front_paths(tile).into_iter();
+            .built_worked()
+            .filter(|(tile, _)| is_round(tile, window.at))
+            .flat_map(|(tile, worked)| {
+                let paths = worked.paths.iter().map(|(_, door, gate)| (*door, *gate));
                 paths.filter(|(door, _)| stands(ground, tile, *door))
             })
             .filter(|(door, _)| rules.comes_out(number_of(*door), window.id))

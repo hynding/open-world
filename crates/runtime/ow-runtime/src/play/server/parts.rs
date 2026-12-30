@@ -56,7 +56,7 @@ fn frailty(build: Build) -> f64 {
 /// What such a vehicle of its own arithmetic is put together from, if parts can come off it.
 fn build_of(craft: &Craft) -> Option<Build> {
     Some(match craft {
-        Craft::Bike(_) => Build::Motorcycle,
+        Craft::Bike(_) | Craft::DirtBike { .. } => Build::Motorcycle,
         Craft::Boat(_) => Build::Boat,
         Craft::Plane { floats: true, .. } => Build::Seaplane,
         Craft::Plane { .. } => Build::Aeroplane,

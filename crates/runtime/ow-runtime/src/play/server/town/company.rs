@@ -752,7 +752,7 @@ impl PlayServer {
                     | Craft::Plane { .. }
                     | Craft::Helicopter { .. } => (GETS_ABOARD_WITHIN_M, usize::MAX),
                     // One sits behind whoever rides a motorcycle or jet ski.
-                    Craft::Bike(_) | Craft::JetSki(_) => (
+                    Craft::Bike(_) | Craft::DirtBike { .. } | Craft::JetSki(_) => (
                         GETS_IN_WITHIN_M,
                         usize::from(self.friends_aboard(player) == 0),
                     ),
@@ -763,6 +763,7 @@ impl PlayServer {
                     | Craft::Horse { .. }
                     | Craft::Dinghy(_)
                     | Craft::Paddleboard(_)
+                    | Craft::Kayak(_)
                     | Craft::Windsurfer(_) => return None,
                 };
             } else if player.along.is_some() {

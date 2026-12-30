@@ -85,6 +85,8 @@ fn pace_m_s(kind: PropKind) -> f64 {
         PropKind::Seaplane => 35.0,
         PropKind::Paddleboard => 1.5,
         PropKind::Windsurfer => 6.0,
+        PropKind::DirtBike => 10.0,
+        PropKind::Kayak => 2.2,
     }
 }
 
@@ -102,6 +104,8 @@ fn getting_in(kind: PropKind) -> &'static str {
         PropKind::Seaplane => "Get in the seaplane.",
         PropKind::Paddleboard => "Get on the paddleboard.",
         PropKind::Windsurfer => "Get on the windsurfing board.",
+        PropKind::DirtBike => "Get on the dirt bike.",
+        PropKind::Kayak => "Get in the kayak.",
     }
 }
 

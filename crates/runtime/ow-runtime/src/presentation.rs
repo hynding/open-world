@@ -175,6 +175,7 @@ fn is_polished(kind: StandIn) -> bool {
             | StandIn::Boat
             | StandIn::JetSki
             | StandIn::Paddleboard
+            | StandIn::Kayak
             | StandIn::WindBoard
             | StandIn::WindBoardSailed
             | StandIn::Bike

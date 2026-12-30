@@ -46,7 +46,7 @@ fn on_figure(
     ) {
         // Whoever sits still has their hat on, but nothing in hand.
         let lower_m = match kind {
-            StandIn::Sitting | StandIn::Riding => sits_lower_m(h),
+            StandIn::Sitting | StandIn::Riding | StandIn::Kayaking => sits_lower_m(h),
             StandIn::Paddling | StandIn::Windsurfing => 0.0,
             _ => return None,
         };

@@ -25,7 +25,7 @@ use ow_session::{
     Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
-use ow_vehicles::{CarKind, CarRules};
+use ow_vehicles::{CarKind, CarRules, HitchRules, Hung};
 use std::collections::BTreeMap;
 
 /// Where the number begins that a player's first look follows from.
@@ -1204,6 +1204,7 @@ impl Client {
         let Some((place_m, rotation)) = self.car_lead.place(elapsed_seconds) else {
             return;
         };
+        lead_what_goes_with(&mut self.snapshot.entities, own, (place_m, rotation));
         if let Some(entity) = self
             .snapshot
             .entities
@@ -1251,8 +1252,8 @@ impl Client {
                     kind: StandIn::Horse,
                     ..
                 } => Wheels::Hooves,
-                Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
-                _ => self.craft_lead.wheels_of(0.0),
+                Appearance::Figure { size, .. } => self.craft_lead.wheels_of(*size),
+                _ => self.craft_lead.wheels_of(Vec3::ZERO),
             };
             let worn = match &entity.appearance {
                 Appearance::Figure { kind, dents, .. } => {
@@ -1837,12 +1838,107 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
         .collect()
 }
 
+/// How far from a car what goes along with it may be, in metres, and how far its hitch may be
+/// from what it holds.
+const GOES_WITH_WITHIN_M: f64 = 12.0;
+const HITCHED_WITHIN_M: f64 = 0.4;
+
+/// A car as a client sees it: its kind, what a hitch goes by, where it is and how large.
+type SeenCar = (CarKind, CarRules, Transform, Vec3);
+
+fn car_in(entity: &ReplicatedEntity) -> Option<SeenCar> {
+    let Appearance::Figure {
+        kind: StandIn::Car,
+        size,
+        ground_drop,
+        ..
+    } = &entity.appearance
+    else {
+        return None;
+    };
+    // All that a hitch goes by is how long and how high up a car is.
+    let rules = CarRules {
+        length_m: size.z.into(),
+        balance_height_m: (*ground_drop).into(),
+        ..CarRules::default()
+    };
+    Some((CarKind::of_size(*size), rules, entity.transform, *size))
+}
+
+/// Where a car holds another behind it, or nothing where it does not.
+fn held_at(ahead: &SeenCar, behind: &SeenCar) -> Option<DVec3> {
+    let (kind, rules, at, _) = ahead;
+    let (its_kind, its_rules, its, _) = behind;
+    let point = |of: &Transform, at_m: Vec3| of.translation + of.rotation.rotate(at_m).as_dvec3();
+    let hitches = HitchRules::default();
+    [false, true].into_iter().find_map(|by_tail| {
+        let hung = Hung::between((*kind, rules), (*its_kind, its_rules), by_tail, &hitches)?;
+        let ball = point(at, hung.ball_m);
+        (ball.distance(point(its, hung.eye_m)) < HITCHED_WITHIN_M).then_some(ball)
+    })
+}
+
+/// How long what a car has behind it on its hitch is, in metres, or 0 with nothing there.
+pub(crate) fn towed_m(entities: &[ReplicatedEntity], own: NetId) -> f64 {
+    let own_car = entities.iter().find(|entity| entity.id == own);
+    let Some(ahead) = own_car.and_then(car_in) else {
+        return 0.0;
+    };
+    let others = entities.iter().filter(|entity| {
+        let at = entity.transform.translation;
+        entity.id != own && at.distance(ahead.2.translation) <= GOES_WITH_WITHIN_M
+    });
+    others
+        .filter_map(car_in)
+        .find(|behind| held_at(&ahead, behind).is_some())
+        .map_or(0.0, |(_, rules, ..)| rules.length_m)
+}
+
+/// Has what a car pulls, and whoever sits on it in the open, keep up with it as it is drawn
+/// at `at`.
+fn lead_what_goes_with(entities: &mut [ReplicatedEntity], own: NetId, at: (DVec3, Quat)) {
+    let own_car = entities.iter().find(|entity| entity.id == own);
+    let Some((kind, rules, was, size)) = own_car.and_then(car_in) else {
+        return;
+    };
+    let ground_drop = rules.balance_height_m as f32;
+    let turned = at.1 * was.rotation.inverse();
+    let moved = |point: DVec3| {
+        at.0 + turned
+            .rotate((point - was.translation).as_vec3())
+            .as_dvec3()
+    };
+    let own_car = (kind, rules, was, size);
+    for entity in entities.iter_mut().filter(|entity| entity.id != own) {
+        let place_m = entity.transform.translation;
+        if place_m.distance(was.translation) > GOES_WITH_WITHIN_M {
+            continue;
+        }
+        if kind.is_open()
+            && sits(entity)
+            && sits_on(&entity.transform, &was, StandIn::Car, size, ground_drop)
+        {
+            entity.transform.translation = moved(place_m);
+            entity.transform.rotation = (turned * entity.transform.rotation).normalize();
+        } else if let Some(its) = car_in(entity) {
+            // It goes where the hitch goes, and turns after it as the server says.
+            if let Some(ball) = held_at(&own_car, &its) {
+                entity.transform.translation += moved(ball) - ball;
+            }
+        }
+    }
+}
+
 /// Whether an entity is somebody who sits.
 fn sits(entity: &ReplicatedEntity) -> bool {
     matches!(
         entity.appearance,
         Appearance::Figure {
-            kind: StandIn::Sitting | StandIn::Riding | StandIn::Paddling | StandIn::Windsurfing,
+            kind: StandIn::Sitting
+                | StandIn::Riding
+                | StandIn::Paddling
+                | StandIn::Kayaking
+                | StandIn::Windsurfing,
             ..
         }
     )
@@ -1968,5 +2064,46 @@ mod tests {
         assert!(is_seen(PrimitiveShape::Broken(Broken::Brick)));
         assert!(!is_seen(PrimitiveShape::Prop(Prop::BeachBall)));
         assert!(!is_seen(PrimitiveShape::Broken(Broken::Leaves)));
+    }
+
+    #[test]
+    fn what_is_on_the_hitch_is_told_from_what_stands_behind() {
+        let made = CarRules::default();
+        let car = |id: u64, kind: CarKind, south_m: f64| {
+            let rules = kind.rules(&made);
+            let size = Vec3::new(
+                rules.width_m as f32,
+                rules.height_m as f32,
+                rules.length_m as f32,
+            );
+            ReplicatedEntity {
+                id: NetId(id),
+                transform: Transform::from_translation(DVec3::new(0.0, 0.0, south_m)),
+                appearance: Appearance::Figure {
+                    kind: StandIn::Car,
+                    size,
+                    ground_drop: rules.balance_height_m as f32,
+                    color: [0.5, 0.5, 0.5, 1.0],
+                    dents: Default::default(),
+                },
+                guise: Default::default(),
+            }
+        };
+        let own = car(1, CarKind::Pickup, 0.0);
+        let (kind, rules, ..) = car_in(&own).unwrap();
+        let (its_kind, its_rules, _, its_size) = car_in(&car(2, CarKind::Trailer, 0.0)).unwrap();
+        assert_eq!((kind, its_kind), (CarKind::Pickup, CarKind::Trailer));
+        let hitches = HitchRules::default();
+        let ends = Hung::between((kind, &rules), (its_kind, &its_rules), false, &hitches);
+        let ends = ends.unwrap();
+        let on_the_ball_m = f64::from(ends.ball_m.z - ends.eye_m.z);
+        let seen = |south_m: f64| {
+            let all = [own.clone(), car(2, CarKind::Trailer, south_m)];
+            towed_m(&all, NetId(1))
+        };
+        assert!((seen(on_the_ball_m) - f64::from(its_size.z)).abs() < 1e-6);
+        assert_eq!(seen(on_the_ball_m + 1.0), 0.0);
+        assert_eq!(towed_m(std::slice::from_ref(&own), NetId(1)), 0.0);
+        assert_eq!(towed_m(std::slice::from_ref(&own), NetId(9)), 0.0);
     }
 }

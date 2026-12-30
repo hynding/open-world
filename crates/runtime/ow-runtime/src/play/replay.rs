@@ -247,6 +247,7 @@ impl Recording {
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),
             stables: Vec::new(),
+            yards: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
             chess_tables: Vec::new(),
