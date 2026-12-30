@@ -126,7 +126,9 @@ const SKIRT_COLOR: [u8; 3] = [128, 104, 70];
 /// how far out from the middle of a clump they hang, of its size: among the outermost leaves.
 /// How far to a side of where the clump is from the trunk they hang at most, in radians.
 /// Few, for a tree may weigh no more than any other.
-const FRUITS: usize = 12;
+const FRUITS: usize = 8;
+/// Its outline, as so many corners on a circle.
+const FRUIT_SIDES: usize = 6;
 const FRUIT_RADIUS_M: (f64, f64) = (0.045, 0.06);
 const FRUIT_OUT: (f64, f64) = (1.0, 1.2);
 const FRUIT_ASIDE_RAD: f64 = 0.9;
@@ -410,7 +412,6 @@ impl Growing<'_> {
             let (sin, cos) = (angle + aside).sin_cos();
             let out = self.rng.range(FRUIT_OUT.0, FRUIT_OUT.1);
             let radius_m = self.rng.range(FRUIT_RADIUS_M.0, FRUIT_RADIUS_M.1);
-            let color = linear(self.dress.blooming.1, self.rng.range(1.1, 1.4) as f32);
             let (east, north) = (
                 at.0 + cos * level * wide * out,
                 at.1 + sin * level * wide * out,
@@ -423,19 +424,31 @@ impl Growing<'_> {
                     .min(self.height - radius_m)
                     .max(radius_m),
             );
-            // A picture of a ball, that faces as its clump does there.
+            // A round face, turned as its clump is there and darker toward its foot.
             let faces = DVec3::new(cos * level, sin * level, up * 0.5).normalize_or(DVec3::X);
             let right = faces.cross(DVec3::Z).normalize_or(DVec3::X);
             let rise = right.cross(faces);
-            let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-            let [a, b, c, d] = corners.map(|(across, high)| {
-                let off = (right * across + rise * high) * radius_m;
-                let place = (middle.0 + off.x, middle.1 + off.y, middle.2 + off.z);
-                let uv = fruit_uv(0.5 + across * 0.5, 0.5 - high * 0.5);
-                self.vertex(place, (faces.x, faces.y, faces.z), color, uv)
-            });
-            self.outward([a, b, c]);
-            self.outward([a, c, d]);
+            let tone = self.rng.range(0.85, 1.1);
+            let mut corners = [None; FRUIT_SIDES];
+            for (side, corner) in corners.iter_mut().enumerate() {
+                let (sin, cos) = (TAU * (side as f64 + 0.5) / FRUIT_SIDES as f64).sin_cos();
+                let off = (right * cos + rise * sin) * radius_m;
+                let lit = tone * (0.75 + 0.25 * sin);
+                let color = linear(self.dress.blooming.1, lit as f32);
+                let normal = (faces + right * cos * 0.6 + rise * sin * 0.6).normalize_or(faces);
+                *corner = self.vertex(
+                    (middle.0 + off.x, middle.1 + off.y, middle.2 + off.z),
+                    (normal.x, normal.y, normal.z),
+                    color,
+                    SOLID_UV,
+                );
+            }
+            let [first, rest @ ..] = corners;
+            for pair in rest.windows(2) {
+                if let [one, next] = pair {
+                    self.outward([first, *one, *next]);
+                }
+            }
         }
     }
 
