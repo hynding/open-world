@@ -152,6 +152,7 @@ struct Making {
 /// A picture as the interface shows it.
 struct Held {
     number: u32,
+    most_px: u32,
     size_px: (u32, u32),
     rgba: Arc<[u8]>,
 }
@@ -189,12 +190,12 @@ impl std::fmt::Debug for Studio {
 type Fitted = ((u32, u32), Arc<[u8]>);
 
 /// Makes a picture small enough for the interface, each pixel the mean of those it stands for.
-fn fit(picture: &TextureData) -> Option<Fitted> {
+fn fit(picture: &TextureData, most_px: u32) -> Option<Fitted> {
     let (wide, high) = (picture.width, picture.height);
     if wide == 0 || high == 0 || picture.pixels.len() != wide as usize * high as usize * 4 {
         return None;
     }
-    let of = wide.max(high).div_ceil(SHOWN_PX).max(1);
+    let of = wide.max(high).div_ceil(most_px.max(1)).max(1);
     let (small_wide, small_high) = ((wide / of).max(1), (high / of).max(1));
     let mut out = Vec::with_capacity(small_wide as usize * small_high as usize * 4);
     for y in 0..small_high {
@@ -1164,29 +1165,33 @@ impl Studio {
             return None;
         };
         let number = self.album().pictures().get(at)?.number;
-        if (self.held.as_ref()).is_none_or(|held| held.number != number) {
+        let wide_px = context.viewport.width_px as f32 / context.viewport.scale_factor.max(0.1);
+        // The list keeps the other half of a small window.
+        let most_px = SHOWN_PX.min((wide_px * 0.5) as u32);
+        let is_held = |held: &Held| (held.number, held.most_px) == (number, most_px);
+        if !self.held.as_ref().is_some_and(is_held) {
             let file = self.album().file(number)?;
             let picture = context.ports.codec.decode_image(&file, 4_096).ok()?;
-            let (size_px, rgba) = fit(&picture)?;
+            let (size_px, rgba) = fit(&picture, most_px)?;
             self.held = Some(Held {
                 number,
+                most_px,
                 size_px,
                 rgba,
             });
         }
         let held = self.held.as_ref()?;
+        let half_px = wide_px * 0.5;
         let (wide_px, high_px) = held.size_px;
         // Under what stands at the top right, or over the buttons of a touch screen.
         let [across, down] = [wide_px as f32 + SHOWN_IN_PX, high_px as f32 * 0.5];
-        let half_px =
-            context.viewport.width_px as f32 / context.viewport.scale_factor.max(0.1) / 2.0;
         Some(PlacedWidget {
             anchor: Anchor::Center,
             offset_px: [half_px - across, -down],
             widget: Widget::Image {
                 width_px: wide_px,
                 height_px: high_px,
-                revision: u64::from(number) | 1 << 40,
+                revision: u64::from(number) | u64::from(most_px) << 32 | 1 << 48,
                 rgba: held.rgba.clone(),
             },
         })
@@ -1366,7 +1371,7 @@ mod tests {
             pixels: [10, 20, 30, 255].repeat(961 * 500),
             repeat: false,
         };
-        let ((wide, high), rgba) = fit(&picture).unwrap();
+        let ((wide, high), rgba) = fit(&picture, SHOWN_PX).unwrap();
         assert!(wide <= SHOWN_PX && high > 100);
         assert_eq!(rgba.len() as u32, wide * high * 4);
         assert_eq!(rgba[..4], [10, 20, 30, 255]);
@@ -1374,6 +1379,6 @@ mod tests {
             pixels: vec![0; 4],
             ..picture
         };
-        assert!(fit(&broken).is_none());
+        assert!(fit(&broken, SHOWN_PX).is_none());
     }
 }
