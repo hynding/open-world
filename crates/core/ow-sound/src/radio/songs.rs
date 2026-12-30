@@ -239,6 +239,16 @@ const fn style(station: Station) -> Style {
             tune: (Tone::Vibes, 0.34, 9),
             busy: 0.52,
         },
+        // Drums have a beat and nothing else: the rest of this is not heard.
+        Station::Drums => Style {
+            beats_a_minute: (104.0, 112.0),
+            swing: 0.5,
+            scale: &[0],
+            verses: &[[Chord(0, MAJOR); ROUND_BARS]],
+            choruses: &[[Chord(0, MAJOR); ROUND_BARS]],
+            tune: (Tone::Bass, 0.0, 0),
+            busy: 0.0,
+        },
         Station::Street => Style {
             beats_a_minute: (88.0, 116.0),
             swing: 0.54,
@@ -493,8 +503,9 @@ impl Song {
             Station::Halogen => self.dance(&mut page, chord, part, fills),
             Station::LampRoom => self.jazz(&mut page, chord, next, part),
             Station::Street => self.fingers(&mut page, chord, part),
+            Station::Drums => Self::march(&mut page, bar, part, fills),
         }
-        if part != Part::Intro {
+        if part != Part::Intro && self.station != Station::Drums {
             self.sing(&mut page, tune, in_round as u32, part);
         }
         page.notes
@@ -522,6 +533,13 @@ impl Song {
     }
 
     fn ending(&self, page: &mut Page, chord: Chord) {
+        if self.station == Station::Drums {
+            for beat in [0.0, 1.0, 1.5, 2.0] {
+                page.hit(Tone::Kick, beat, 0.6);
+                page.hit(Tone::Snare, beat, 0.45);
+            }
+            return;
+        }
         let root = self.key + chord.0;
         let (bass, chords) = match self.station {
             Station::Undertow | Station::Stage => (Tone::Bass, Tone::Twang),
@@ -529,7 +547,7 @@ impl Song {
             Station::DosMareas => (Tone::Bass, Tone::Reeds),
             Station::Halogen => (Tone::Bass, Tone::Pad),
             Station::LampRoom => (Tone::Upright, Tone::Keys),
-            Station::Street => (Tone::Gut, Tone::Gut),
+            Station::Street | Station::Drums => (Tone::Gut, Tone::Gut),
         };
         page.put(bass, 0.0, 3.0, root - 24, 0.6);
         for note in chord.1 {
@@ -540,6 +558,45 @@ impl Song {
         }
         page.hit(Tone::Kick, 0.0, 0.6);
         page.hit(Tone::Ride, 0.0, 0.4);
+    }
+
+    /// The big drum on the step, and the small ones over it in fours, with a roll at the end
+    /// of a part.
+    fn march(page: &mut Page, bar: u32, part: Part, fills: bool) {
+        /// How loud each quarter of a beat is struck, in one bar and the next.
+        const STRUCK: [[f32; 16]; 2] = [
+            [
+                0.44, 0.0, 0.16, 0.16, 0.36, 0.0, 0.2, 0.0, 0.44, 0.0, 0.16, 0.16, 0.36, 0.16, 0.2,
+                0.16,
+            ],
+            [
+                0.44, 0.0, 0.2, 0.0, 0.16, 0.16, 0.42, 0.0, 0.16, 0.16, 0.42, 0.0, 0.4, 0.0, 0.4,
+                0.0,
+            ],
+        ];
+        let quarter = |step: usize| step as f32 * 0.25;
+        for beat in [0.0, 1.0, 2.0, 3.0] {
+            let loud = if beat == 0.0 { 0.66 } else { 0.5 };
+            page.hit(Tone::Kick, beat, loud);
+        }
+        for (step, loud) in STRUCK[bar as usize % 2].into_iter().enumerate() {
+            let rolls = fills && step >= 8;
+            // They begin with taps on the beat alone.
+            let is_heard = part != Part::Intro || step % 4 == 0;
+            if loud > 0.0 && is_heard && !rolls {
+                page.hit(Tone::Snare, quarter(step), loud);
+            }
+        }
+        if fills {
+            for step in 0..16 {
+                let loud = 0.16 + 0.018 * step as f32;
+                page.hit(Tone::Snare, 2.0 + step as f32 * 0.125, loud);
+            }
+        }
+        if part == Part::Chorus {
+            page.hit(Tone::Ride, 0.0, 0.3);
+            page.hit(Tone::Ride, 2.0, 0.24);
+        }
     }
 
     fn surf(&self, page: &mut Page, chord: Chord, part: Part, fills: bool) {
