@@ -2,7 +2,7 @@
 //! conifers with boughs, and palms with fronds. From further off `mesh.rs` draws each
 //! as a plain solid.
 
-use crate::leaves::{SOLID_UV, SPRAYS, bough_uv, frond_uv, leaf_uv, spray_uv};
+use crate::leaves::{SOLID_UV, SPRAYS, bough_uv, frond_uv, fruit_uv, leaf_uv, spray_uv};
 use crate::mesh::{
     BuiltMesh, CHARRED_COLOR, FLAME_COLOR, FLAME_GLOW, LEAST_TRUNK_RADIUS_M, Site, linear,
     trunk_of, variation,
@@ -126,7 +126,7 @@ const SKIRT_COLOR: [u8; 3] = [128, 104, 70];
 /// how far out from the middle of a clump they hang, of its size: among the outermost leaves.
 /// How far to a side of where the clump is from the trunk they hang at most, in radians.
 /// Few, for a tree may weigh no more than any other.
-const FRUITS: usize = 8;
+const FRUITS: usize = 12;
 const FRUIT_RADIUS_M: (f64, f64) = (0.045, 0.06);
 const FRUIT_OUT: (f64, f64) = (1.0, 1.2);
 const FRUIT_ASIDE_RAD: f64 = 0.9;
@@ -410,7 +410,7 @@ impl Growing<'_> {
             let (sin, cos) = (angle + aside).sin_cos();
             let out = self.rng.range(FRUIT_OUT.0, FRUIT_OUT.1);
             let radius_m = self.rng.range(FRUIT_RADIUS_M.0, FRUIT_RADIUS_M.1);
-            let color = linear(self.dress.blooming.1, self.rng.range(0.85, 1.1) as f32);
+            let color = linear(self.dress.blooming.1, self.rng.range(1.1, 1.4) as f32);
             let (east, north) = (
                 at.0 + cos * level * wide * out,
                 at.1 + sin * level * wide * out,
@@ -423,28 +423,19 @@ impl Growing<'_> {
                     .min(self.height - radius_m)
                     .max(radius_m),
             );
-            // Eight faces, lit as a ball is.
-            let mut corner = |x: f64, y: f64, z: f64| {
-                let place = (
-                    middle.0 + x * radius_m,
-                    middle.1 + y * radius_m,
-                    middle.2 + z * radius_m,
-                );
-                self.vertex(place, (x, y, z), color, SOLID_UV)
-            };
-            let ends = [corner(0.0, 0.0, -1.0), corner(0.0, 0.0, 1.0)];
-            let round = [
-                corner(1.0, 0.0, 0.0),
-                corner(0.0, 1.0, 0.0),
-                corner(-1.0, 0.0, 0.0),
-                corner(0.0, -1.0, 0.0),
-            ];
-            let next = round.into_iter().cycle().skip(1);
-            for (a, b) in round.into_iter().zip(next) {
-                for end in ends {
-                    self.outward([a, b, end]);
-                }
-            }
+            // A picture of a ball, that faces as its clump does there.
+            let faces = DVec3::new(cos * level, sin * level, up * 0.5).normalize_or(DVec3::X);
+            let right = faces.cross(DVec3::Z).normalize_or(DVec3::X);
+            let rise = right.cross(faces);
+            let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            let [a, b, c, d] = corners.map(|(across, high)| {
+                let off = (right * across + rise * high) * radius_m;
+                let place = (middle.0 + off.x, middle.1 + off.y, middle.2 + off.z);
+                let uv = fruit_uv(0.5 + across * 0.5, 0.5 - high * 0.5);
+                self.vertex(place, (faces.x, faces.y, faces.z), color, uv)
+            });
+            self.outward([a, b, c]);
+            self.outward([a, c, d]);
         }
     }
 

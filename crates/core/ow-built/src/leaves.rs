@@ -4,7 +4,8 @@
 //! The left half is leaves, to be repeated up and down and turned round at its
 //! sides. The quarter beside it is one frond, from its root at the top to its tip.
 //! The last quarter is three sprays, one under another: bunches of leaves on twigs
-//! with nothing round them, and under them the bough of a conifer, its tip at the top.
+//! with nothing round them, and under them the bough of a conifer, its tip at the top. Beside
+//! the place where the first two sprays meet is one round fruit.
 //! The picture is multiplied into the colour of the leaves, and nothing is
 //! drawn where its alpha is low, so that a crown has a ragged edge and light
 //! falls through it. The very corner is whole, for trunks and everything that
@@ -53,6 +54,9 @@ const RIB_PX: u32 = 4;
 /// The least and the most of the crown's colour a leaf keeps, of 255.
 const KEEPS: (f64, f64) = (150.0, 255.0);
 /// The seed of the picture: the same draws the same on every machine.
+/// Where the middle of the fruit is in the picture and how far it reaches from there, in pixels:
+/// in the gap that two round sprays leave between them.
+const FRUIT_PX: ((u32, u32), u32) = ((HALF_PX + QUARTER_PX + 30, QUARTER_PX), 28);
 const LEAF_SEED: u64 = 0x1EAF;
 
 /// The picture of leaves: four bytes a pixel, row by row from the top, its
@@ -99,6 +103,37 @@ fn spray_uv_of(row: usize, across: f64, down: f64) -> [f32; 2] {
 /// its root to its tip, both 0 to 1.
 pub(crate) fn bough_uv(across: f64, along: f64) -> [f32; 2] {
     spray_uv_of(SPRAYS, across, 1.0 - along)
+}
+
+/// Texture coordinates on the fruit, from one side of it to the other and from its top to its
+/// foot, both 0 to 1.
+pub(crate) fn fruit_uv(across: f64, down: f64) -> [f32; 2] {
+    let ((x, y), reach) = FRUIT_PX;
+    [(x, across), (y, down)].map(|(middle, share)| {
+        let off = f64::from(reach) * (2.0 * share - 1.0);
+        ((f64::from(middle) + off) / f64::from(SIDE_PX)) as f32
+    })
+}
+
+/// Draws the fruit: a ball that the light falls on from above.
+fn draw_fruit(kept: &mut [Option<u8>]) {
+    let ((left, top), reach) = FRUIT_PX;
+    // The picture is taken from a little beyond the fruit, so that nothing else is on it.
+    let radius = f64::from(reach) - 1.0;
+    for (y, x) in
+        (top - reach..=top + reach).flat_map(|y| (left - reach..=left + reach).map(move |x| (y, x)))
+    {
+        let off = |at: u32, middle: u32| (f64::from(at) - f64::from(middle)) / radius;
+        let (aside, down) = (off(x, left), off(y, top));
+        let out = aside * aside + down * down;
+        if out <= 1.0
+            && let Some(pixel) = kept.get_mut((y * SIDE_PX + x) as usize)
+        {
+            let lit = 0.45 * (1.0 - out).sqrt() - 0.4 * down + 0.45;
+            let keeps = KEEPS.0 + (KEEPS.1 - KEEPS.0) * lit.clamp(0.0, 1.0);
+            *pixel = Some(keeps as u8);
+        }
+    }
 }
 
 /// Draws a leaf that is pointed at both ends, `long` by `wide` pixels and turned by `turn_rad`,
@@ -223,6 +258,7 @@ pub fn leaf_picture() -> LeafPicture {
     }
     draw_sprays(&mut rng, &mut kept);
     draw_bough(&mut rng, &mut kept);
+    draw_fruit(&mut kept);
     for y in 0..SIDE_PX {
         for x in HALF_PX..HALF_PX + QUARTER_PX {
             let aside = x.abs_diff(HALF_PX + QUARTER_PX / 2);
@@ -293,7 +329,12 @@ mod tests {
             let share = whole as f64 / (side * (to - from)) as f64;
             assert!((0.55..0.9).contains(&share), "{share} of a half");
         }
-        // A spray fills most of a circle in its quarter, and nothing outside it.
+        // A spray fills most of a circle in its quarter, and nothing outside it but the fruit.
+        let ((fruit_x, fruit_y), reach) = FRUIT_PX;
+        let of_fruit = |x: usize, y: usize| {
+            let off = x.abs_diff(fruit_x as usize).pow(2) + y.abs_diff(fruit_y as usize).pow(2);
+            off < (reach as usize).pow(2)
+        };
         for spray in 0..SPRAYS {
             let (left, top, half) = (side * 3 / 4, spray * side / 4, side / 8);
             let (mut leaves, mut circle) = (0, 0);
@@ -305,11 +346,27 @@ mod tests {
                     leaves += usize::from(whole);
                 } else {
                     let is_corner = x + 6 >= side / 4 && (top + y < 6 || top + y + 6 >= side);
-                    assert!(!whole || is_corner, "{spray} at {x}, {y}");
+                    assert!(
+                        !whole || is_corner || of_fruit(left + x, top + y),
+                        "{spray} at {x}, {y}"
+                    );
                 }
             }
             let share = leaves as f64 / circle as f64;
             assert!((0.45..0.9).contains(&share), "{share} of spray {spray}");
+        }
+        // The fruit is whole and round, and its coordinates take in nothing else.
+        let [[west, north], [east, south]] =
+            [(0.0, 0.0), (1.0, 1.0)].map(|(x, y)| fruit_uv(x, y).map(|at| at * side as f32));
+        for y in north.ceil() as usize..south as usize {
+            for x in west.ceil() as usize..east as usize {
+                let off = x.abs_diff(fruit_x as usize).pow(2) + y.abs_diff(fruit_y as usize).pow(2);
+                if off < (reach as usize - 2).pow(2) {
+                    assert!(is_whole(x, y), "no fruit at {x}, {y}");
+                } else if off > (reach as usize).pow(2) {
+                    assert!(!is_whole(x, y), "more than fruit at {x}, {y}");
+                }
+            }
         }
         for (x, y) in [(0, 0), (side - 1, 0), (0, side - 1), (side - 1, side - 1)] {
             assert!(is_whole(x, y));
