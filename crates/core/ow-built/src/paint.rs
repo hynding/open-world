@@ -138,6 +138,18 @@ pub struct RoadMark {
     pub crossing: bool,
 }
 
+/// What a strip along a road keeps off beside every other road.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeepsOff {
+    /// The road alone.
+    Road,
+    /// The strip to park on as well. What is laid along one of two streets that slope apart
+    /// would stand out of that of the other.
+    Parking,
+    /// Its pavement too.
+    Pavement,
+}
+
 /// A strip along a road, by its two edges: metres to the left of the
 /// road's line, the second further left than the first.
 #[derive(Clone, Copy)]
@@ -151,8 +163,8 @@ pub(crate) struct Strip {
     pub(crate) dashes: Option<(f64, f64)>,
     /// How far it keeps from the edge of every other road, in metres.
     pub(crate) clear_m: f64,
-    /// Whether it keeps off the pavements beside other roads as well.
-    pub(crate) off_pavements: bool,
+    /// What beside other roads it keeps off as well.
+    pub(crate) keeps_off: KeepsOff,
     /// Whether its outer side is drawn down to the ground.
     pub(crate) skirt: bool,
     /// Whether it is laid of slabs, one after another along it.
@@ -170,7 +182,7 @@ impl Strip {
             color,
             dashes,
             clear_m: LINE_STOPS_M,
-            off_pavements: false,
+            keeps_off: KeepsOff::Road,
             skirt: false,
             slabs: false,
             off_medians: false,
@@ -185,7 +197,7 @@ impl Strip {
             color,
             dashes: None,
             clear_m: 0.0,
-            off_pavements: false,
+            keeps_off: KeepsOff::Road,
             skirt: false,
             slabs: false,
             off_medians: false,
@@ -267,7 +279,7 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
         // A footpath stops at a pavement, which is walked on from there, and
         // does not lie across a road.
         RoadKind::Path => strips.push(Strip {
-            off_pavements: true,
+            keeps_off: KeepsOff::Pavement,
             slabs: (PAVED_PATH_M.0..PAVED_PATH_M.1).contains(&(half_m * 2.0)),
             ..Strip::slab(-half_m, half_m, 0.0, PATH_COLOR)
         }),
@@ -305,8 +317,12 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
         // The planted strip is laid apart.
         let walked_m = verge_beside_m(kind).map_or(inner_m + KERB_M, |(_, to_m)| half_m + to_m);
         let mut beside = vec![
-            Strip::slab(inner_m, inner_m + KERB_M, PAVEMENT_DROP_M, KERB_COLOR),
             Strip {
+                keeps_off: KeepsOff::Parking,
+                ..Strip::slab(inner_m, inner_m + KERB_M, PAVEMENT_DROP_M, KERB_COLOR)
+            },
+            Strip {
+                keeps_off: KeepsOff::Parking,
                 skirt: true,
                 slabs: true,
                 off_medians: true,
@@ -341,6 +357,8 @@ struct Stretch {
     to: Plan,
     /// Half its width, in metres.
     half_m: f64,
+    /// How far beyond its edge the strip to park on ends, in metres, or none.
+    parking_m: f64,
     /// How far beyond its edge the pavement ends, in metres, or none.
     beside_m: f64,
     height_m: f64,
@@ -430,7 +448,8 @@ impl InTheWay {
                 continue;
             }
             let half_m = f64::from(road.width_m) * 0.5;
-            let beside_m = pavement(road.kind).map_or(0.0, |(wide_m, begins_m)| wide_m + begins_m);
+            let (wide_m, parking_m) = pavement(road.kind).unwrap_or_default();
+            let beside_m = wide_m + parking_m;
             for (pair, points) in line.windows(2).zip(road.points.windows(2)) {
                 let ([a, b], [from, to]) = (pair, points) else {
                     continue;
@@ -444,6 +463,7 @@ impl InTheWay {
                         from: *a,
                         to: *b,
                         half_m,
+                        parking_m,
                         beside_m,
                         height_m,
                         heights_m: (f64::from(from.height_m), f64::from(to.height_m)),
@@ -742,12 +762,10 @@ impl Laid {
                 return false;
             }
             places.iter().all(|at| {
-                way.clear_of((*at, height_m), own, &|other| {
-                    if strip.off_pavements {
-                        strip.clear_m.max(other.beside_m)
-                    } else {
-                        strip.clear_m
-                    }
+                way.clear_of((*at, height_m), own, &|other| match strip.keeps_off {
+                    KeepsOff::Road => strip.clear_m,
+                    KeepsOff::Parking => strip.clear_m.max(other.parking_m),
+                    KeepsOff::Pavement => strip.clear_m.max(other.beside_m),
                 })
             })
         })
