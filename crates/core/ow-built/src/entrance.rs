@@ -115,7 +115,6 @@ const MACHINE_COLOR: [u8; 3] = [176, 178, 178];
 
 /// A piece of a road's centre line, in metres east and north of the first
 /// point of the building it is asked about, with the height of each end.
-#[derive(Clone)]
 struct Stretch {
     from: Plan,
     to: Plan,
@@ -126,7 +125,6 @@ struct Stretch {
 }
 
 /// The streets and alleys of a tile, in metres east and north of `middle`.
-#[derive(Clone)]
 pub(crate) struct Streets {
     middle: GeoPoint,
     metres_per_degree: Plan,

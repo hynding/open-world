@@ -106,7 +106,7 @@ const RAIL_COLOR: [u8; 3] = [176, 178, 182];
 /// Concrete sleepers in ballast, as sRGB.
 const SLEEPER_COLOR: [u8; 3] = [136, 130, 122];
 /// Trodden earth and old concrete, as sRGB.
-const PATH_COLOR: [u8; 3] = [160, 153, 140];
+pub(crate) const PATH_COLOR: [u8; 3] = [160, 153, 140];
 /// Concrete, as sRGB.
 pub(crate) const PAVEMENT_COLOR: [u8; 3] = [158, 155, 148];
 /// The edge of the concrete, as sRGB.

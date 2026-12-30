@@ -9,7 +9,7 @@ use crate::entrance::{
     DoorIn, Doors, Streets, Wall, add_block, corners_of, door_ground_m, doors_of,
 };
 use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
-use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_COLOR, Plan};
+use crate::paint::{PAINT_FROM_LEVEL, PATH_COLOR, PAVEMENT_COLOR, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, Road, Roof};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, hypot};
@@ -48,6 +48,9 @@ const FRONTAGE_UNDER_M: f64 = 0.3;
 const FRONTAGE_OVER_M: f64 = 0.04;
 /// The farthest two walls are apart round whose corner the paving goes on, in metres.
 const FRONTAGE_CORNER_M: f64 = 15.0;
+/// How far the paving before a wall goes under that of a street for people on foot, in metres:
+/// its strips end anywhere near the walls.
+const ON_FOOT_UNDER_M: f64 = 1.2;
 /// The least and the most of its colour a piece has.
 const FRONTAGE_TONES: (f64, f64) = (0.9, 1.02);
 
@@ -156,10 +159,7 @@ pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
         return paved;
     };
     streets.add(beside.iter().copied());
-    // Before a house is a garden, but not in a street for people on foot.
     let on_foot = streets.on_foot(tile, beside);
-    let mut all = streets.clone();
-    all.add_on_foot(tile.roads.iter().chain(beside.iter().copied()));
     let trades: BTreeSet<u32> = tile.places.iter().map(|place| place.building).collect();
     for (index, building) in (0_u32..).zip(&tile.buildings) {
         let Some(first) = building.footprint.first().copied() else {
@@ -174,7 +174,8 @@ pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
         let has_garden = !trades.contains(&index) && is_house();
         let front = Front {
             offset: streets.plan(first),
-            streets: if has_garden { &on_foot } else { &all },
+            streets: (!has_garden).then_some(&streets),
+            on_foot: &on_foot,
             site: &site,
         };
         let mut rng = SeededRng::new((f64::from(variation(first)) * 7e9) as u64);
@@ -187,25 +188,33 @@ pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
 struct Front<'a> {
     /// Where the building's first corner is among the streets.
     offset: Plan,
-    streets: &'a Streets,
+    /// The streets for cars, unless there is a garden before the building.
+    streets: Option<&'a Streets>,
+    /// Those for people on foot, which are paved to the walls of all buildings.
+    on_foot: &'a Streets,
     site: &'a Site,
 }
 
 impl Front<'_> {
     /// How far it is from a place at the wall to the pavement straight ahead, in metres, if
-    /// what is between is paved.
-    fn deep_m(&self, from: Plan, out: Plan) -> Option<f64> {
+    /// what is between is paved, and what colour that is, as red, green and blue.
+    fn deep_m(&self, from: Plan, out: Plan) -> Option<(f64, [u8; 3])> {
         let from = (from.0 + self.offset.0, from.1 + self.offset.1);
-        let (deep_m, _) = self.streets.ahead(from, out, false)?;
         let (least_m, most_m) = FRONTAGE_M;
+        if let Some((deep_m, _)) = self.on_foot.ahead(from, out, false)
+            && (-ON_FOOT_UNDER_M..most_m).contains(&deep_m)
+        {
+            return Some((deep_m.max(0.0) + ON_FOOT_UNDER_M, PATH_COLOR));
+        }
+        let (deep_m, _) = self.streets?.ahead(from, out, false)?;
         (least_m..most_m)
             .contains(&deep_m)
-            .then_some(deep_m + FRONTAGE_UNDER_M)
+            .then_some((deep_m + FRONTAGE_UNDER_M, PAVEMENT_COLOR))
     }
 
     fn pave(&self, corners: &[Plan], rng: &mut SeededRng, paved: &mut Vec<PavedWay>) {
         let ahead = |at: Plan, way: Plan, far_m: f64| (at.0 + way.0 * far_m, at.1 + way.1 * far_m);
-        let mut lay = |plan: [Plan; 4], long_m: f64, wide_m: f64| {
+        let mut lay = |plan: [Plan; 4], long_m: f64, wide_m: f64, color: [u8; 3]| {
             let tone = rng.range(FRONTAGE_TONES.0, FRONTAGE_TONES.1);
             let corner = |(east, north): Plan| {
                 let at = Geodetic::from_ecef(self.site.world(east, north, 0.0));
@@ -215,7 +224,7 @@ impl Front<'_> {
                 corners: plan.map(corner),
                 long_m,
                 wide_m,
-                color: PAVEMENT_COLOR.map(|part| (f64::from(part) * tone).min(255.0) as u8),
+                color: color.map(|part| (f64::from(part) * tone).min(255.0) as u8),
                 over_m: FRONTAGE_OVER_M,
                 kind: WayKind::Frontage,
             });
@@ -239,17 +248,18 @@ impl Front<'_> {
                 // Not quite at the ends, where the street next to it might be met.
                 let along_m = (edge as f64 * piece_m).clamp(0.01, long_m - 0.01);
                 let at = ahead(*from, along, along_m);
-                let deep_m = self.deep_m(at, out).filter(|_| long_m >= FRONTAGE_WALL_M);
+                let deep = self.deep_m(at, out).filter(|_| long_m >= FRONTAGE_WALL_M);
+                let deep_m = deep.map(|(deep_m, _)| deep_m);
                 let end = deep_m.map(|deep_m| (at, out, deep_m));
                 if edge == 0 {
                     wall.ends[0] = end;
                 }
                 wall.ends[1] = end;
-                if let Some((near_m, far_m)) = last.zip(deep_m) {
+                if let Some((near_m, (far_m, color))) = last.zip(deep) {
                     let start = ahead(*from, along, (along_m - piece_m).max(0.0));
                     let [a, b] = [start, at].map(|at| ahead(at, out, -FRONTAGE_UNDER_M));
                     let plan = [a, b, ahead(at, out, far_m), ahead(start, out, near_m)];
-                    lay(plan, near_m.max(far_m), piece_m);
+                    lay(plan, near_m.max(far_m), piece_m, color);
                 }
                 last = deep_m;
             }
@@ -291,8 +301,9 @@ impl Front<'_> {
                 continue;
             }
             let meets = ahead(side, along, far_m);
-            lay([at, to, aside, meets], far_m.max(deep_m), next_m);
-            lay([at, meets, side, side], deep_m, far_m);
+            let wide_m = far_m.max(deep_m);
+            lay([at, to, aside, meets], wide_m, next_m, PAVEMENT_COLOR);
+            lay([at, meets, side, side], deep_m, far_m, PAVEMENT_COLOR);
         }
     }
 }
