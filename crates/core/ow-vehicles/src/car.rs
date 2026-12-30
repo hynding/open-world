@@ -20,6 +20,9 @@ const BUMP_STOP_STIFFNESS: f32 = 5.0;
 const SLIP_RELAXATION: f32 = 0.5;
 /// The speed below which the brakes hold the car still, in metres per second.
 const HOLD_SPEED_M_S: f32 = 0.3;
+/// The steepest place, as rise over run, on which a car stands by itself with
+/// no brake on: a road's fall to its gutter, not a hill.
+const STANDS_ON_SLOPE: f32 = 0.04;
 /// Gearbox ratios from first gear up.
 const GEAR_RATIOS: [f32; 5] = [3.45, 1.95, 1.3, 0.97, 0.78];
 /// How many times an electric motor turns for each turn of the wheels. It has
@@ -652,11 +655,18 @@ impl Car {
             let too_much = (f_along.abs() - free_n).max(0.0);
             f_along -= (too_much * helps).copysign(f_along);
 
+            // Left to itself on a near-level place a car stands where it stopped. The
+            // slope is answered in full there, so whoever pushes the car feels no more
+            // than its wheels rolling.
+            let stopped = v_along.abs() <= HOLD_SPEED_M_S;
+            let stands =
+                stopped && controls.throttle == 0.0 && pull_along.abs() <= STANDS_ON_SLOPE * load;
+            let slope_n = if stands { pull_along } else { 0.0 };
+            f_along -= slope_n;
             // Brakes give whatever stops the wheel, up to their strength,
             // and never push the car backwards.
-            let stopping = -(v_along * stop_per_m_s + pull_along);
-            let holding = brake > 0.0 || pulled || v_along.abs() > HOLD_SPEED_M_S;
-            if holding {
+            let stopping = -(v_along * stop_per_m_s + pull_along - slope_n);
+            if brake > 0.0 || pulled || stands || !stopped {
                 // And they let go of a wheel before it locks.
                 let brakes = brakes - (brakes - left_n).max(0.0) * helps;
                 f_along += stopping.clamp(-brakes, brakes);
@@ -983,6 +993,25 @@ mod tests {
         // Without it the car rolls back down the hill.
         parked.run(4.0, CarControls::default());
         assert!(parked.position.z > 1.0, "{}", parked.position.z);
+    }
+
+    #[test]
+    fn a_car_left_to_itself_stands_on_a_near_level_place_and_can_still_be_pushed() {
+        let mut rig = Rig::new(CarRules::realistic());
+        rig.slope = 0.025;
+        rig.run(1.0, CarControls::default());
+        let from = rig.position.z;
+        rig.run(30.0, CarControls::default());
+        let rolled = rig.position.z - from;
+        assert!(rolled.abs() < 0.1, "rolled {rolled} m");
+
+        // Two people's push sets it going, up the slope as well.
+        let push_m_s2 = 900.0 / rig.car.rules.mass_kg as f32;
+        for _ in 0..(3.0 / DT) as usize {
+            rig.velocity.z -= push_m_s2 * DT;
+            rig.step(&CarControls::default());
+        }
+        assert!(rig.forward_speed() > 0.3, "{}", rig.forward_speed());
     }
 
     #[test]

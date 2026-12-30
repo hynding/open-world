@@ -3,12 +3,14 @@
 //! Ada gets into a car. Bo cannot get in with her while they are strangers, and can once they
 //! are friends. He goes where she drives, cannot get out at speed, and gets out on his own side
 //! when she stops. She drives him to where a neighbouring server has the world, and he is
-//! still in the car there. He then sits behind her on a motorcycle, where she sees him, and jumps out
+//! still in the car there. Where two golf carts stand side by side and Ada is in one, he gets in
+//! with her from her side, and is offered the free one from the other. He then sits behind her on a motorcycle, where she sees him, and jumps out
 //! of her helicopter.
 
 use super::handover::{CROSSER, Pair, pair_on};
 use super::sharing::{ADA, BO, Two, befriend};
 use super::{Coast, expect, lock};
+use crate::play::{Yard, YardKind};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{Driving, Freefall, OnFoot, Passenger};
 
@@ -16,6 +18,11 @@ use ow_session::PlayerActivity::{Driving, Freefall, OnFoot, Passenger};
 /// start.
 const CAR_M: (f64, f64) = (3.5, 7.0);
 const BIKE_M: (f64, f64) = (-5.5, 2.0);
+/// The middle between two golf carts, and how far from it each stands and somebody beside each,
+/// in metres.
+const CARTS_M: (f64, f64) = (20.0, 20.0);
+const CART_ASIDE_M: f64 = 1.2;
+const BESIDE_CART_M: f64 = 2.8;
 const HELICOPTER_M: (f64, f64) = (32.0, -18.0);
 /// The private number of Bo's device where there are two servers.
 const BO_TOKEN: u64 = 32;
@@ -50,6 +57,7 @@ pub fn check_passengers(
     let coast = Coast::new()?;
     let (driven_m, out_apart_m, first) = in_a_car(&coast, physics())?;
     let taken_over = over_the_edge(&coast, &physics)?;
+    let in_carts = in_one_of_two_carts(&coast, physics())?;
     let (behind_m, second) = on_a_motorcycle(&coast, physics())?;
     let (jumped_from_m, third) = out_of_a_helicopter(&coast, physics())?;
     Ok(PassengersReport {
@@ -57,7 +65,7 @@ pub fn check_passengers(
         out_apart_m,
         behind_m,
         jumped_from_m,
-        frames: first + taken_over + second + third,
+        frames: first + taken_over + in_carts + second + third,
     })
 }
 
@@ -108,6 +116,53 @@ fn in_a_car(coast: &Coast, physics: Box<dyn PhysicsPort>) -> Result<(f64, f64, u
     })?;
     let driven_m = (to.0 - from.0).hypot(to.1 - from.1);
     Ok((driven_m, out_apart_m, two.table.frames))
+}
+
+/// Ada sits in one of two golf carts that stand side by side, and Bo comes from either side.
+fn in_one_of_two_carts(coast: &Coast, physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let (east_m, north_m) = CARTS_M;
+    let yard = Yard {
+        name: "A yard".to_owned(),
+        kind: YardKind::GolfCarts,
+        place: coast.place(east_m, north_m),
+        heading_rad: 0.0,
+        count: 2,
+    };
+    let mut two = Two::friends(coast, physics, |config| {
+        config.yards = vec![yard];
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    two.walk(ADA, (east_m - BESIDE_CART_M, north_m), 0.4)?;
+    two.press(ADA);
+    two.doing("Ada getting into a golf cart", ADA, 3.0, Driving)?;
+    let off_m = (two.at(ADA).0 - (east_m - CART_ASIDE_M)).abs();
+    expect(off_m < 0.5, || {
+        format!("Ada is in a cart {off_m:.1} m from the one beside her")
+    })?;
+
+    for to in [
+        (east_m + 4.0, north_m - 6.0),
+        (east_m + BESIDE_CART_M, north_m),
+    ] {
+        two.walk(BO, to, 0.4)?;
+    }
+    two.run(0.3);
+    let offered = two.status(BO).prompt;
+    expect(!offered.contains("Ada"), || {
+        format!("beside a free cart Bo is offered {offered:?}")
+    })?;
+    for to in [
+        (east_m + 4.0, north_m - 6.0),
+        (east_m - 4.0, north_m - 6.0),
+        (east_m - BESIDE_CART_M, north_m),
+    ] {
+        two.walk(BO, to, 0.4)?;
+    }
+    two.uses(BO, "Press E to ride with Ada")?;
+    two.doing("Bo getting into Ada's cart", BO, 3.0, Passenger)?;
+    two.uses(BO, "Press E to get out")?;
+    two.doing("Bo getting out of the cart", BO, 3.0, OnFoot)?;
+    Ok(two.table.frames)
 }
 
 /// Ada drives Bo to where the neighbouring server has the world.

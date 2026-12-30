@@ -430,3 +430,7 @@ core crate, and any exception to the engineering standards.
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
 | [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |
+| [0840](0840-a-saved-hitch-is-found-again.md) | What was hitched when a game was saved is hitched when it goes on |
+| [0841](0841-a-car-stands-where-it-is-near-level.md) | A car left to itself stands where the ground is nearly level |
+| [0842](0842-the-camera-goes-back-for-what-is-towed.md) | The camera goes back for what is towed |
+| [0843](0843-the-nearer-seat-comes-first.md) | Between a friend's car and a free one, the nearer comes first |

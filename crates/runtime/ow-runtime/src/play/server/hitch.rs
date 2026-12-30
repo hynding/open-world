@@ -28,6 +28,9 @@ const LIGHT_KG: f32 = 10.0;
 const SHOOTS_OUT_M_S: f32 = 6.0;
 const AROUND_M: f32 = 0.25;
 const ROLLS_M_S: f32 = 0.5;
+/// Two cars that are put out again with the ball and the eye this near over each other, in
+/// metres, were hitched when they were written down.
+const WAS_HITCHED_M: f64 = 0.35;
 
 /// Two cars held together.
 #[derive(Debug, Clone, Copy)]
@@ -167,7 +170,7 @@ impl PlayServer {
     }
 
     /// How a car could take something behind it: by its tail or not, and how far apart the
-    /// ball and the eye are, in metres.
+    /// ball and the eye are over the ground, in metres.
     fn could_take(
         &self,
         ahead: &CarUnit,
@@ -183,7 +186,9 @@ impl PlayServer {
                 let hung = Hung::between((ahead.kind, &ahead.made), (kind, made), by_tail, rules)?;
                 let ball = point_at(ahead.place, ahead.heading_rad, hung.ball_m);
                 let eye = point_at(place, heading_rad, hung.eye_m);
-                Some((by_tail, ball.distance(eye)))
+                let off =
+                    LocalFrame::at(place).to_local(ball) - LocalFrame::at(place).to_local(eye);
+                Some((by_tail, off.x.hypot(off.z)))
             })
             .filter(|(_, apart_m)| *apart_m <= rules.reach_m)
             .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -395,6 +400,37 @@ impl PlayServer {
         });
         self.hitches.watch.hitched += 1;
         true
+    }
+
+    /// Hitches the cars that were just put out from a save, or from what was written down, to
+    /// what they stand hitched to, and the other way round. The save says where each was and
+    /// not that they were hitched: nobody leaves an eye over a ball by chance.
+    pub(super) fn hitch_as_left(&mut self, stood: &[usize], context: &mut ServerContext<'_>) {
+        if self.hitches.rules.enabled < 0.5 {
+            return;
+        }
+        let mut pairs: Vec<(usize, usize, bool)> = Vec::new();
+        for (ahead, first) in self.cars.iter().enumerate() {
+            for (behind, second) in self.cars.iter().enumerate() {
+                let is_new = stood.contains(&ahead) || stood.contains(&behind);
+                let is_taken = [first, second].iter().any(|unit| {
+                    let id = unit.net_id;
+                    unit.gone || self.hitches.is_behind(id) || self.hitches.is_ahead(id)
+                });
+                if !is_new || is_taken || ahead == behind {
+                    continue;
+                }
+                let of = (second.kind, second.place, second.heading_rad, &second.made);
+                if let Some((by_tail, apart_m)) = self.could_take(first, of)
+                    && apart_m <= WAS_HITCHED_M
+                {
+                    pairs.push((ahead, behind, by_tail));
+                }
+            }
+        }
+        for (ahead, behind, by_tail) in pairs {
+            self.hang(ahead, behind, by_tail, context);
+        }
     }
 
     /// Whether a car hangs behind another.

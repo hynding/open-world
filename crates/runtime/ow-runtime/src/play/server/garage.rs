@@ -123,6 +123,7 @@ impl PlayServer {
                     && self.ground.is_ready_at(latitude_rad, longitude_rad)
             });
         self.cars_due = due;
+        let mut stood = Vec::with_capacity(ready.len());
         for car in ready {
             let made_rgb = car.look.map_or(CAR_COLOR, |look| opaque(look.made_rgb));
             let index = self.put_car(
@@ -147,6 +148,10 @@ impl PlayServer {
             }
             self.car_put_down_going(index, Vec3::ZERO);
             self.goes_when_left(index);
+            stood.push(index);
+        }
+        if !stood.is_empty() {
+            self.hitch_as_left(&stood, context);
         }
     }
 
