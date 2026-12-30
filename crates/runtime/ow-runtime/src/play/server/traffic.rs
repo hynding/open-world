@@ -2497,9 +2497,12 @@ impl Traffic {
                     usual = slow.speed_m_s * SLOW_SHARE * SLOW_SHARE;
                 }
             } else if let Some(slow) = slow.filter(|slow| slow.is_ahead())
+                && !car.rounding
                 && (car.aside_m - keeps_m).abs() > ROUND_SHORT_M
             {
                 // One who has thought better of it slows down before pulling in behind it.
+                // One who goes round something does not: whoever waits behind that is
+                // passed with it, and stopping beside them would block the other lane.
                 let follow = slow.to_follow();
                 if ahead.is_none_or(|known| follow.gap_m < known.gap_m) {
                     ahead = Some(follow);
