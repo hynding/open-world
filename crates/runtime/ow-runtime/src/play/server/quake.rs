@@ -499,7 +499,8 @@ impl PlayServer {
         }
         while let Some((_, key)) = shaking.falls_due.pop_if(|(at_s, _)| *at_s <= after_s) {
             if let Some(building) = self.building(key).cloned() {
-                self.fall(key, &building, context);
+                // Too many may fall for a line in the log each.
+                let _ = self.fall(key, &building, context);
             }
         }
         self.quakes.watch.buildings_damaged = shaking.damaged.len() as u32;
@@ -516,10 +517,12 @@ impl PlayServer {
                 Severity::Info,
                 "play",
                 &format!(
-                    "the earthquake is over: {} wall sections have come down in this \
-                     session, {} people lost their footing and {} ran; {} shop windows \
+                    "the earthquake is over: {} wall sections and {} whole buildings have come \
+                     down in this session, {} people lost their footing and {} ran; {} shop windows \
                      are broken",
-                    watch.sections_lost, watch.people_fell, watch.people_ran, watch.windows_broken
+                    watch.sections_lost,
+                    self.collapses.fallen(),
+                    watch.people_fell, watch.people_ran, watch.windows_broken
                 ),
             );
         }

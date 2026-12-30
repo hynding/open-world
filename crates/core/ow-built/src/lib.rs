@@ -77,7 +77,9 @@ pub use entrance::{
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
-pub use fittings::{FLAGPOLE_M, Fitting, FittingKind, TABLE_SEAT_OUT_M, add_fittings, fittings};
+pub use fittings::{
+    FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fittings, fittings,
+};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};

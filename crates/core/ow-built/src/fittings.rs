@@ -173,11 +173,58 @@ impl FittingKind {
         }
     }
 
+    /// What it comes apart into: the largest of the pieces it is put together from, at most
+    /// `most`, and together as heavy as it is.
+    pub fn parts(self, most: usize) -> Vec<FittingPart> {
+        let volume_m3 = |(_, (long, deep, high), _): &&Block| long * deep * high;
+        let mut pieces: Vec<&Block> = blocks(self).iter().collect();
+        pieces.sort_by(|a, b| volume_m3(b).total_cmp(&volume_m3(a)));
+        let all_m3: f64 = pieces.iter().map(volume_m3).sum();
+        // What is painted on or let into something larger comes off with it.
+        pieces.retain(|piece| volume_m3(piece) >= all_m3 * LEAST_PART);
+        pieces.truncate(most.max(1));
+        let left_m3: f64 = pieces.iter().map(volume_m3).sum();
+        if pieces.is_empty() {
+            let size_m = self.size_m();
+            return vec![FittingPart {
+                middle_m: (0.0, 0.0, size_m.2 * 0.5),
+                size_m,
+                color: self.color(),
+                mass_kg: self.mass_kg(),
+            }];
+        }
+        let part = |piece: &&Block| FittingPart {
+            middle_m: piece.0,
+            size_m: piece.1,
+            color: piece.2,
+            mass_kg: self.mass_kg() * volume_m3(piece) / left_m3.max(1e-9),
+        };
+        pieces.iter().map(part).collect()
+    }
+
     /// Whether it marks where a bus stops.
     fn is_bus_stop(self) -> bool {
         matches!(self, Self::BusStop | Self::BusShelter)
     }
 }
+
+/// One of the pieces that something along a street comes apart into, as a box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FittingPart {
+    /// Where its middle is, in metres the way the thing faces, to the right of that, and up
+    /// from its foot.
+    pub middle_m: (f64, f64, f64),
+    /// Its length from left to right, its depth the way the thing faces and its height, in
+    /// metres.
+    pub size_m: (f64, f64, f64),
+    /// Its colour, as sRGB.
+    pub color: [u8; 3],
+    /// What it weighs, in kilograms.
+    pub mass_kg: f64,
+}
+
+/// The least share of all a thing is made of that comes off as a piece of its own.
+const LEAST_PART: f64 = 0.02;
 
 /// One thing that stands along a street.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -978,5 +1025,18 @@ mod tests {
             add_fittings(&mut gone, &[fitting], &|number| number != 7);
             assert_eq!(gone.triangle_count(), 0);
         }
+    }
+
+    #[test]
+    fn a_thing_comes_apart_into_what_it_is_made_of() {
+        let bench = FittingKind::Bench.parts(8);
+        assert_eq!(bench.len(), 4);
+        let weighs: f64 = bench.iter().map(|part| part.mass_kg).sum();
+        assert!((weighs - FittingKind::Bench.mass_kg()).abs() < 1e-6);
+        // A letter box is not cut up, and a hydrant is one piece.
+        assert_eq!(FittingKind::Hydrant.parts(8).len(), 1);
+        assert_eq!(FittingKind::PicnicTable.parts(5).len(), 5);
+        // The buttons of a machine stay on it.
+        assert!(FittingKind::VendingMachine.parts(8).len() <= 2);
     }
 }

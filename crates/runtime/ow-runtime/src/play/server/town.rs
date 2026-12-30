@@ -2266,6 +2266,8 @@ impl PlayServer {
             Ok(
                 Effect::None
                 | Effect::Cut
+                | Effect::Unbolt
+                | Effect::Demolish
                 | Effect::Spikes
                 | Effect::Dig
                 | Effect::Skateboard
