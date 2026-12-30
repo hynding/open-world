@@ -546,6 +546,7 @@ mod tests {
                     size: Vec3::ONE,
                     color: [1.0; 4],
                 },
+                guise: None,
             }],
             ..Snapshot::default()
         }

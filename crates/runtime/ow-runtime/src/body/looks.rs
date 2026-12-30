@@ -1,0 +1,422 @@
+//! What somebody wears and has with them, as it is drawn, and the colours of it.
+
+use super::worn::Costume;
+use ow_session::{Bag, Beard, Bottom, Feature, Frame, Glasses, Guise, Hair, Hat, Print, Top};
+
+/// The colours of helmets and hats, as linear red, green and blue.
+const HELMETS: [[f32; 3]; 5] = [
+    [0.03, 0.03, 0.035],
+    [0.7, 0.7, 0.7],
+    [0.5, 0.04, 0.03],
+    [0.04, 0.12, 0.35],
+    [0.15, 0.15, 0.16],
+];
+const STRAW: [f32; 3] = [0.62, 0.46, 0.25];
+const BAGS: [[f32; 3]; 5] = [
+    [0.03, 0.03, 0.035],
+    [0.17, 0.075, 0.03],
+    [0.05, 0.08, 0.16],
+    [0.09, 0.12, 0.07],
+    [0.3, 0.05, 0.05],
+];
+const UNIFORM_SHOES: [f32; 3] = [0.03, 0.03, 0.032];
+const UMBRELLAS: [[f32; 3]; 6] = [
+    [0.02, 0.02, 0.022],
+    [0.02, 0.02, 0.022],
+    [0.02, 0.035, 0.1],
+    [0.32, 0.03, 0.04],
+    [0.03, 0.14, 0.09],
+    [0.5, 0.33, 0.04],
+];
+/// Of so many people, one leaves home without an umbrella.
+const GOES_WITHOUT_ONE_IN: u8 = 3;
+/// Whoever wears a shirt whose luminance is below this, as the police do, wears trousers
+/// of the same cloth.
+const UNIFORM_BELOW: f32 = 0.13;
+/// How near to the colour of a uniform each channel of a shirt of it is.
+const UNIFORM_WITHIN: f32 = 0.02;
+/// How much of its colour stubble takes from the hair.
+const STUBBLE: f32 = 0.45;
+/// Somebody under this height is a child, in metres.
+const CHILD_UNDER_M: f32 = 1.5;
+
+/// What tells one person from another besides the colour of their shirt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Looks {
+    guise: Guise,
+    helmet: bool,
+    guitar: bool,
+    paddle: bool,
+    phone: bool,
+    /// Whether they have a phone in the left hand, to read what is on it.
+    reads: bool,
+    costume: Option<Costume>,
+    /// Which umbrella they own, and whether it is up.
+    umbrella: u8,
+    is_under_umbrella: bool,
+    /// Whether all they wear is of one cloth.
+    uniform: bool,
+    suit: bool,
+    is_child: bool,
+    /// Whether they are near enough for their eyes to be seen.
+    is_close: bool,
+}
+
+/// Whether a shirt of a colour is that of a uniform: the police and the ambulance wear dark ones,
+/// and fire crews and lifeguards their own.
+fn is_of_a_uniform(shirt: [f32; 4]) -> bool {
+    let is_theirs = |worn: &[f32; 4]| {
+        let mut channels = worn.iter().zip(shirt).take(3);
+        channels.all(|(worn, own)| (worn - own).abs() < UNIFORM_WITHIN)
+    };
+    luminance(shirt) < UNIFORM_BELOW || crate::play::UNIFORM_COLORS.iter().any(is_theirs)
+}
+
+impl Looks {
+    /// The looks that go with a number: always the same, and spread evenly.
+    pub(crate) fn of(number: u64) -> Self {
+        Self::with_guise(number, None)
+    }
+
+    /// The looks of somebody with a number who was given a guise, or has the one that goes
+    /// with the number.
+    pub(crate) fn with_guise(number: u64, guise: Option<Guise>) -> Self {
+        let kinds = UMBRELLAS.len() as u64 * u64::from(GOES_WITHOUT_ONE_IN);
+        // A prime apart from what the guise is made of.
+        let umbrella = (number.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) % kinds;
+        Self {
+            guise: guise.unwrap_or_else(|| Guise::invented(number)),
+            helmet: false,
+            guitar: false,
+            paddle: false,
+            phone: false,
+            reads: false,
+            costume: None,
+            umbrella: umbrella as u8,
+            is_under_umbrella: false,
+            uniform: false,
+            suit: false,
+            is_child: false,
+            is_close: false,
+        }
+    }
+
+    /// How they look by themselves.
+    pub(crate) fn guise(&self) -> &Guise {
+        &self.guise
+    }
+
+    /// The same person in a shirt of a colour: whoever wears a uniform has all of it on, unless
+    /// the colour is one they chose.
+    pub(crate) fn dressed_in(self, shirt: [f32; 4]) -> Self {
+        let chosen = self.guise.top_color().is_some();
+        Self {
+            uniform: !chosen && is_of_a_uniform(shirt),
+            ..self
+        }
+    }
+
+    /// Whether somebody so tall, in metres, is a child.
+    pub(crate) fn is_of_a_child(height_m: f32) -> bool {
+        height_m < CHILD_UNDER_M
+    }
+
+    /// The same person as somebody so tall is: a child has nothing of a grown person's.
+    pub(crate) fn as_tall_as(self, height_m: f32) -> Self {
+        if !Self::is_of_a_child(height_m) {
+            return self;
+        }
+        let guise = self.guise;
+        let color = guise.kind(Feature::HairColor) % 6;
+        let hair = match guise.hair() {
+            Hair::Bald | Hair::Receding => Hair::Short,
+            hair => hair,
+        };
+        let top = match guise.top() {
+            Top::Hoodie | Top::Sweater => guise.top(),
+            _ => Top::Tee,
+        };
+        let guise = guise
+            .in_trousers()
+            .with(Feature::Frame, Frame::Broad as u8)
+            .with(Feature::Girth, 1)
+            .with(Feature::Age, 0)
+            .with(Feature::Hair, hair as u8)
+            .with(Feature::HairColor, color)
+            .with(Feature::Beard, Beard::Shaved as u8)
+            .with(Feature::Glasses, Glasses::Bare as u8)
+            .with(Feature::Top, top as u8);
+        Self {
+            guise,
+            is_child: true,
+            ..self
+        }
+    }
+
+    /// The same person dressed for the beach.
+    pub(crate) fn for_the_beach(self) -> Self {
+        Self {
+            guise: self.guise.for_the_beach(),
+            suit: false,
+            ..self
+        }
+    }
+
+    /// The same person in trousers instead of a skirt.
+    pub(crate) fn in_trousers(self) -> Self {
+        Self {
+            guise: self.guise.in_trousers(),
+            ..self
+        }
+    }
+
+    /// The same person with a helmet on, or without.
+    pub(crate) fn in_helmet(self, helmet: bool) -> Self {
+        Self { helmet, ..self }
+    }
+
+    /// The same person in a helmet and a suit for the air, which covers arms and legs.
+    pub(crate) fn in_suit(self) -> Self {
+        Self {
+            helmet: true,
+            suit: true,
+            ..self
+        }
+    }
+
+    /// The same person with a guitar, or without.
+    pub(crate) fn with_guitar(self, guitar: bool) -> Self {
+        Self { guitar, ..self }
+    }
+
+    /// The same person with a paddle, or without.
+    pub(crate) fn with_paddle(self, paddle: bool) -> Self {
+        Self { paddle, ..self }
+    }
+
+    /// The same person with a phone held up, or without.
+    pub(crate) fn with_phone(self, phone: bool) -> Self {
+        Self { phone, ..self }
+    }
+
+    /// The same person with a phone in the left hand, or without.
+    pub(crate) fn reading(self, reads: bool) -> Self {
+        Self { reads, ..self }
+    }
+
+    /// The same person seen from close by, or not.
+    pub(crate) fn seen_close(self, is_close: bool) -> Self {
+        Self { is_close, ..self }
+    }
+
+    /// The same person with what they wear or carry on some day, or without.
+    pub(crate) fn in_costume(self, costume: Option<Costume>) -> Self {
+        Self { costume, ..self }
+    }
+
+    /// Whether they have an umbrella with them.
+    pub(crate) fn has_umbrella(&self) -> bool {
+        !self.umbrella.is_multiple_of(GOES_WITHOUT_ONE_IN)
+    }
+
+    /// The same person with their umbrella up, or down and out of sight.
+    pub(crate) fn under_umbrella(self, is_under_umbrella: bool) -> Self {
+        Self {
+            is_under_umbrella,
+            ..self
+        }
+    }
+
+    /// Whether their umbrella is up.
+    pub(crate) fn is_under_umbrella(&self) -> bool {
+        self.is_under_umbrella
+    }
+
+    pub(super) fn has_helmet(&self) -> bool {
+        self.helmet
+    }
+
+    pub(super) fn has_guitar(&self) -> bool {
+        self.guitar
+    }
+
+    pub(super) fn has_paddle(&self) -> bool {
+        self.paddle
+    }
+
+    pub(super) fn has_phone(&self) -> bool {
+        self.phone
+    }
+
+    pub(super) fn reads(&self) -> bool {
+        self.reads
+    }
+
+    pub(super) fn costume(&self) -> Option<Costume> {
+        self.costume
+    }
+
+    pub(super) fn is_close(&self) -> bool {
+        self.is_close
+    }
+
+    pub(super) fn is_child(&self) -> bool {
+        self.is_child
+    }
+
+    /// Whether a costume covers the head and all under it.
+    fn is_covered(&self) -> bool {
+        matches!(
+            self.costume,
+            Some(Costume::Sheet | Costume::Witch | Costume::Gown)
+        )
+    }
+
+    /// What is on the trunk and the arms.
+    pub(super) fn top(&self) -> Top {
+        if self.suit {
+            Top::Sweater
+        } else if self.uniform {
+            Top::Shirt
+        } else if self.is_covered() {
+            Top::Tee
+        } else {
+            self.guise.top()
+        }
+    }
+
+    pub(super) fn print(&self) -> Print {
+        if self.suit || self.uniform || self.is_covered() {
+            Print::Plain
+        } else {
+            self.guise.print()
+        }
+    }
+
+    /// Whether the arms are covered to the hands.
+    pub(super) fn has_long_sleeves(&self) -> bool {
+        matches!(
+            self.top(),
+            Top::Sweater | Top::LongShirt | Top::Hoodie | Top::Jacket
+        )
+    }
+
+    /// What is on the legs.
+    pub(super) fn bottom(&self) -> Bottom {
+        if self.suit || self.uniform || self.is_covered() {
+            Bottom::Trousers
+        } else {
+            self.guise.bottom()
+        }
+    }
+
+    /// The hair that is seen: a hat presses it down.
+    pub(super) fn hair(&self) -> Option<Hair> {
+        if self.helmet {
+            return None;
+        }
+        let hair = self.guise.hair();
+        let is_pressed = self.hat() != Hat::Bare || self.costume == Some(Costume::Witch);
+        Some(match hair {
+            Hair::Bald => return None,
+            Hair::Swept | Hair::Bun | Hair::Receding if is_pressed => Hair::Short,
+            Hair::Full | Hair::Curls if is_pressed => Hair::Cropped,
+            hair => hair,
+        })
+    }
+
+    pub(super) fn hat(&self) -> Hat {
+        if self.helmet || self.uniform || self.is_covered() {
+            Hat::Bare
+        } else {
+            self.guise.hat()
+        }
+    }
+
+    pub(super) fn glasses(&self) -> Glasses {
+        if self.helmet || self.is_covered() {
+            Glasses::Bare
+        } else {
+            self.guise.glasses()
+        }
+    }
+
+    pub(super) fn beard(&self) -> Beard {
+        if self.helmet || self.is_covered() {
+            Beard::Shaved
+        } else {
+            self.guise.beard()
+        }
+    }
+
+    pub(super) fn bag(&self) -> Bag {
+        let has_none =
+            self.suit || self.uniform || self.guitar || self.paddle || self.costume.is_some();
+        if has_none {
+            Bag::Bare
+        } else {
+            self.guise.bag()
+        }
+    }
+
+    /// The colour of a kind of cloth, or of what is not covered by any, for
+    /// someone in a shirt of colour `shirt`.
+    pub(crate) fn color(&self, cloth: Cloth, shirt: [f32; 4]) -> [f32; 4] {
+        let opaque = |[red, green, blue]: [f32; 3]| [red, green, blue, shirt[3]];
+        let of = |feature| opaque(self.guise.color(feature).unwrap_or([0.5; 3]));
+        let pick = |colors: &[[f32; 3]], index: u8| {
+            let index = usize::from(index) % colors.len().max(1);
+            opaque(colors.get(index).copied().unwrap_or([0.5; 3]))
+        };
+        let kind = |feature| self.guise.kind(feature);
+        let is_uniform = self.suit || self.uniform;
+        match cloth {
+            Cloth::Shirt => shirt,
+            Cloth::Own => [1.0; 4],
+            Cloth::Skin => of(Feature::Skin),
+            Cloth::Hair => of(Feature::HairColor),
+            Cloth::Stubble => {
+                let (skin, hair) = (of(Feature::Skin), of(Feature::HairColor));
+                let mixed = |at: usize| skin[at] + (hair[at] - skin[at]) * STUBBLE;
+                [mixed(0), mixed(1), mixed(2), shirt[3]]
+            }
+            Cloth::Helmet if self.hat() == Hat::Brimmed && !self.helmet => opaque(STRAW),
+            Cloth::Helmet => pick(
+                &HELMETS,
+                kind(Feature::HairColor) + kind(Feature::BottomColor),
+            ),
+            Cloth::Bag => pick(&BAGS, kind(Feature::Shoes) + kind(Feature::Face) * 3),
+            Cloth::Shoes if is_uniform => opaque(UNIFORM_SHOES),
+            Cloth::Shoes => of(Feature::Shoes),
+            Cloth::Umbrella => pick(&UMBRELLAS, self.umbrella / GOES_WITHOUT_ONE_IN),
+            Cloth::Trousers if is_uniform => {
+                [shirt[0] * 0.7, shirt[1] * 0.7, shirt[2] * 0.7, shirt[3]]
+            }
+            Cloth::Trousers if self.bottom() == Bottom::Dress => shirt,
+            Cloth::Trousers => of(Feature::BottomColor),
+        }
+    }
+}
+
+/// How bright a linear colour is, from 0 to 1.
+fn luminance(color: [f32; 4]) -> f32 {
+    color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722
+}
+
+/// What a part is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Cloth {
+    Shirt,
+    Trousers,
+    Shoes,
+    Skin,
+    Hair,
+    /// Hair a few days long, with the skin showing through.
+    Stubble,
+    /// Helmets and hats.
+    Helmet,
+    Bag,
+    Umbrella,
+    /// Nothing of theirs: it has colours of its own.
+    Own,
+}

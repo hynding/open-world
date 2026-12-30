@@ -93,6 +93,7 @@ mod tests {
                     size: ow_math::Vec3::ONE,
                     color: [1.0; 4],
                 },
+                guise: None,
             }],
         };
         // The street begins at 5 m.

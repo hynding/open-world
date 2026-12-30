@@ -108,7 +108,7 @@ use ow_traffic::Lamp;
 use ow_viewer::MapStyle;
 use ow_weather::Weather;
 use ow_wildlife::Outdoors;
-use ow_world::{DeviceReport, Governor, QualityTier, Resolution};
+use ow_world::{DeviceReport, Governor, QualitySettings, QualityTier, Resolution};
 use std::collections::BTreeMap;
 
 /// Where the engine of a car steams, in shares of its height above its balance point and
@@ -161,6 +161,11 @@ const GROUND_LAYERS: u64 = 5;
 /// The terrain may use the whole tile budget and the built layer half as
 /// much again.
 const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
+/// How much of its tile memory the terrain lends the built layer at most, as a share, in how
+/// many steps, and how much more than it needs now it keeps, as a factor.
+const LENT_SHARE: f64 = 0.375;
+const LENT_STEPS: f64 = 6.0;
+const TERRAIN_KEEPS: f64 = 1.25;
 /// How far below the level the sun is when the trails of airliners are dark, in radians, and how
 /// much light is left on them then.
 const TRAILS_DARK_RAD: f64 = 0.12;
@@ -358,6 +363,8 @@ pub struct EarthViewer {
     settled_at: Option<u64>,
     /// The tier's tile memory budget for one layer, in bytes.
     tile_memory_bytes: u64,
+    /// What of it the terrain lends the built layer now, in steps of [`LENT_STEPS`].
+    lent_steps: f64,
     /// The heading and pitch to return to when the map view closes.
     before_map: Option<(f64, f64)>,
     sky: SkyLayer,
@@ -804,6 +811,7 @@ impl EarthViewer {
             holding_start_height: true,
             settled_at: None,
             tile_memory_bytes: 0,
+            lent_steps: 0.0,
             before_map: None,
             sky: SkyLayer::new(config.start_time, config.time_rate),
             sea_seconds: 0.0,
@@ -1475,6 +1483,8 @@ impl EarthViewer {
             let ahead = frame.direction_to_local(ahead);
             ahead.x.atan2(-ahead.z)
         });
+        let shows_look = self.menu.as_ref().is_some_and(Menu::shows_look);
+        play.controls.show_self(shows_look);
         play.controls.turn_with(carried);
         if context.settings.drive_help && status.activity == PlayerActivity::Driving {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
@@ -2581,6 +2591,9 @@ impl EarthViewer {
         }
         if let Some(menu) = &self.menu {
             context.show_list(&menu.lines(context.settings));
+            if menu.shows_look() {
+                context.dress();
+            }
             if menu.takes_any_button() {
                 context.take_buttons_as_they_are();
             }
@@ -2976,6 +2989,46 @@ impl EarthViewer {
     }
 }
 
+/// How much of its tile memory the terrain can lend, in steps, when it needs `in_use_bytes`
+/// of `tier_bytes` and lends `lent` steps now. It takes back at once what it needs, and lends
+/// more only once that is two steps, so that it does not go to and fro.
+fn steps_to_lend(tier_bytes: u64, in_use_bytes: u64, lent: f64) -> f64 {
+    let whole = tier_bytes.max(1) as f64;
+    let spare = 1.0 - in_use_bytes as f64 * TERRAIN_KEEPS / whole;
+    let steps = (spare / LENT_SHARE).clamp(0.0, 1.0) * LENT_STEPS;
+    let steps = steps.floor();
+    if steps < lent || steps >= lent + 2.0 || steps >= LENT_STEPS {
+        steps
+    } else {
+        lent
+    }
+}
+
+impl EarthViewer {
+    /// Has the town use what memory the ground does without.
+    fn share_memory(&mut self, context: &ClientContext<'_>) {
+        let (Some(terrain), Some(built)) = (&mut self.terrain, &mut self.built) else {
+            return;
+        };
+        let needs = terrain.stats().in_use_bytes;
+        let steps = steps_to_lend(self.tile_memory_bytes, needs, self.lent_steps);
+        if (steps - self.lent_steps).abs() < 0.5 {
+            return;
+        }
+        self.lent_steps = steps;
+        let settings = self
+            .tier
+            .settings(context.ports.platform.capabilities().browser);
+        let step_bytes = settings.tile_memory_bytes as f64 * LENT_SHARE / LENT_STEPS;
+        let lent = (step_bytes * steps) as u64;
+        built.lend(settings, lent);
+        terrain.set_settings(QualitySettings {
+            tile_memory_bytes: settings.tile_memory_bytes - lent,
+            ..settings
+        });
+    }
+}
+
 impl ClientModule for EarthViewer {
     fn name(&self) -> &str {
         "earth_viewer"
@@ -3257,6 +3310,7 @@ impl ClientModule for EarthViewer {
             built.set_pace(self.pace);
         }
         self.show_atlas(context, above_m);
+        self.share_memory(context);
         self.sea_level_m = self.tide_level_m(context);
         let sea_level_m = self.sea_level_m;
         if let Some(terrain) = &mut self.terrain {
@@ -3951,6 +4005,19 @@ mod tests {
         assert_eq!(after([0.016, 0.1, 0.05, 0.016, 0.1]), 1);
         assert_eq!(after([0.25; 5]), FASTEST_PACE);
         assert_eq!(after([0.016, 0.25, 0.016, 0.016, 0.016]), 1);
+    }
+
+    #[test]
+    fn the_ground_lends_what_it_does_without_and_takes_it_back() {
+        // Nothing drawn yet: all there is to lend.
+        assert_eq!(steps_to_lend(1000, 0, 0.0), LENT_STEPS);
+        assert_eq!(steps_to_lend(1000, 500, 0.0), LENT_STEPS);
+        // It keeps a quarter more than it needs.
+        let some = steps_to_lend(1000, 600, LENT_STEPS);
+        assert!(some > 0.0 && some < LENT_STEPS, "{some}");
+        assert_eq!(steps_to_lend(1000, 800, some), 0.0);
+        // A little less need changes nothing yet.
+        assert_eq!(steps_to_lend(1000, 750, 0.0), 0.0);
     }
 
     #[test]

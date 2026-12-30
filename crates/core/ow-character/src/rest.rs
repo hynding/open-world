@@ -21,7 +21,7 @@ rule_struct! {
 }
 
 rule_struct! {
-    /// What there is to drink in the street, and the good it does.
+    /// What there is to drink in the street, the good it does, and coins for fountains.
     pub struct RefreshRules under "refresh" {
         /// 1 lets people drink at fountains and buy from machines; 0 does not.
         enabled: 1.0,
@@ -33,5 +33,8 @@ rule_struct! {
         cools_c: 0.4,
         /// What a bottle costs from a machine, in dollars.
         bottle_price: 2.5,
+        /// What somebody tosses into the basin of a fountain for a wish, in dollars; 0 has
+        /// nobody toss any.
+        wish_price: 0.25,
     }
 }

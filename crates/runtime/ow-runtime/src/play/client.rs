@@ -37,6 +37,13 @@ const BUS_EYE_M: Vec3 = Vec3::new(0.96, 0.98, -3.2);
 /// How far behind a person in the air the camera sits compared with one
 /// on the ground.
 const AIRBORNE_DISTANCE: f64 = 1.8;
+/// From where somebody looks at themselves: how far round from behind them and how far down, in
+/// radians, and from how far, in metres.
+const SELF_FROM_RAD: f64 = std::f64::consts::PI - 0.35;
+const SELF_PITCH_RAD: f64 = -0.04;
+const SELF_M: f64 = 3.4;
+/// How much lower than past them the camera is then, in metres.
+const SELF_LOWER_M: f64 = 0.62;
 /// How far behind a person under a parachute the camera sits compared
 /// with one on the ground, so the canopy overhead is in the picture.
 const PARACHUTE_DISTANCE: f64 = 3.5;
@@ -187,6 +194,8 @@ pub struct PlayControls {
     low_m: f64,
     /// How far right of the player it looks past them now, in metres.
     aside_m: f64,
+    /// Whether the player looks at themselves, from ahead.
+    shows_self: bool,
     /// How fast the view turns against how fast it usually does.
     turns: f64,
     /// The heading of what carried the player when last told, in radians.
@@ -251,6 +260,7 @@ impl PlayControls {
             drawn_out: 1.0,
             low_m: 0.0,
             aside_m: 0.0,
+            shows_self: false,
             turns: 1.0,
             carried_rad: None,
             held: Held::default(),
@@ -427,6 +437,11 @@ impl PlayControls {
     /// Has the player look at the horizon.
     pub fn look_level(&mut self) {
         self.rig.pitch_rad = 0.0;
+    }
+
+    /// Has the player look at themselves from ahead, or on past themselves again.
+    pub(crate) fn show_self(&mut self, shows_self: bool) {
+        self.shows_self = shows_self;
     }
 
     /// Lets go of every key and button that is held.
@@ -662,13 +677,26 @@ impl PlayControls {
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,
         };
+        let shows_self = self.shows_self && !driving && !activity.airborne();
+        if shows_self {
+            let ahead = frame.direction_to_local((followed.rotation * -Vec3::Z).as_dvec3());
+            rig.kind = CameraKind::ThirdPerson;
+            rig.heading_rad = ahead.x.atan2(-ahead.z) + SELF_FROM_RAD;
+            rig.pitch_rad = SELF_PITCH_RAD;
+            rig.distance_m = SELF_M;
+            // The whole of them is to be seen, not their head in the middle.
+            at.height_m -= SELF_LOWER_M;
+        }
         let feet = DVec3::new(0.0, at.height_m, 0.0);
         let place = |local: DVec3| {
             let on_map = Geodetic::from_ecef(frame.to_world(local));
             Geodetic::new(on_map.latitude_rad, on_map.longitude_rad, local.y)
         };
         // Over the shoulder, or their own back hides what they aim at.
-        let wanted_m = if room.looks_past && rig.kind == CameraKind::ThirdPerson {
+        let wanted_m = if shows_self {
+            // Beside the list, which is at the left.
+            0.0
+        } else if room.looks_past && rig.kind == CameraKind::ThirdPerson {
             SHOULDER_M
         } else {
             0.0
@@ -702,7 +730,8 @@ impl PlayControls {
             rig.distance_m *= self.drawn_out;
         }
         let view = rig.view(focus, &world);
-        (place(view.eye), self.rig.heading_rad, self.rig.pitch_rad)
+        let looks = if shows_self { rig } else { self.rig };
+        (place(view.eye), looks.heading_rad, looks.pitch_rad)
     }
 }
 

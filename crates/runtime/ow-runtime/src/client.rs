@@ -19,15 +19,17 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
-    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Hello, MessageKind, ModShown,
-    Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, Refusal,
-    ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Wanted, Welcome, WorldLaws,
-    message_kind,
+    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Guise, GuiseAsk, Hello,
+    MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput,
+    PlayerStatus, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Wanted,
+    Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::{CarKind, CarRules};
 use std::collections::BTreeMap;
 
+/// Where the number begins that a player's first look follows from.
+const LOOKS_SALT: u64 = 0xcbf2_9ce4_8422_2325;
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
 /// The most sounds of mods that are begun in one frame.
@@ -178,6 +180,8 @@ pub struct ClientContext<'a> {
     /// What the player has chosen for themselves. What a module changes is
     /// kept.
     pub settings: &'a mut Settings,
+    /// How the player looks, chosen or not, once they have said who they are.
+    pub(crate) own_look: Option<Guise>,
     /// What the player was told lately, the oldest first: offers, news and what others
     /// wrote.
     pub told: std::sync::Arc<std::collections::VecDeque<String>>,
@@ -281,6 +285,12 @@ impl ClientContext<'_> {
     /// waits meanwhile.
     pub fn show_list(&mut self, lines: &[String]) {
         lines.clone_into(&mut self.aside.list);
+    }
+
+    /// Says for this frame that the player is choosing how they look: they go on breathing and
+    /// moving about while the world waits.
+    pub(crate) fn dress(&mut self) {
+        self.aside.dressing = true;
     }
 
     /// Says for this frame that the player watches a run of theirs again, and who is not to
@@ -616,6 +626,8 @@ pub struct Client {
     /// The laws of the world this server was last asked for; nothing until it is known
     /// whether they are to be asked for at all.
     laws_asked: Option<Wanted>,
+    /// How the player last asked to look.
+    look_asked: Option<Guise>,
     settings: Settings,
     settings_keeper: Option<SettingsKeeper>,
     /// Where the player's runs of challenges are kept.
@@ -669,6 +681,7 @@ impl Client {
             aside: Aside::default(),
             can_wait: false,
             laws_asked: None,
+            look_asked: None,
             settings: Settings::default(),
             settings_keeper: None,
             runs_store: None,
@@ -825,6 +838,7 @@ impl Client {
         self.session.mods.replace(Vec::new());
         self.session.nature = NatureRules::default();
         self.laws_asked = None;
+        self.look_asked = None;
     }
 
     fn say_hello(&mut self) {
@@ -1049,7 +1063,8 @@ impl Client {
                     | MessageKind::GroupAsk
                     | MessageKind::About
                     | MessageKind::ChallengeAsk
-                    | MessageKind::ModAsk,
+                    | MessageKind::ModAsk
+                    | MessageKind::GuiseAsk,
                 )
                 | None => Ok(()),
             };
@@ -1103,6 +1118,49 @@ impl Client {
             let _ = self.ports.net.broadcast(Delivery::ReliableOrdered, ask);
         }
         self.laws_asked = Some(wanted);
+    }
+
+    /// How the player looks: as they chose, or else always the same for their name.
+    pub(crate) fn own_look(&self) -> Option<Guise> {
+        self.settings.look.or_else(|| {
+            // By their name, which others may know. The number of the device is theirs alone.
+            let (name, _) = self.identity.as_ref()?;
+            let number = name.bytes().fold(LOOKS_SALT, |sum, byte| {
+                (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+            Some(Guise::invented(number).of_usual_height())
+        })
+    }
+
+    /// Shows the player as they look by now, before the server has had their word for it: it
+    /// may be waiting while they choose.
+    fn wear_own_look(&mut self) {
+        let own = self.status.as_ref().and_then(|status| status.follow);
+        let Some(look) = self.own_look() else {
+            return;
+        };
+        let entity = self.snapshot.entities.iter_mut();
+        let Some(entity) = entity.into_iter().find(|entity| Some(entity.id) == own) else {
+            return;
+        };
+        entity.guise = Some(look);
+        if let Appearance::Figure { kind, color, .. } = &mut entity.appearance
+            && kind.is_person()
+            && crate::play::is_own_color(*color)
+        {
+            *color = crate::play::own_color(Some(&look));
+        }
+    }
+
+    /// Asks to look so, where that has not been asked for yet.
+    fn ask_look(&mut self) {
+        let is_in = self.session.welcome.is_some() || self.status.is_some();
+        let wanted = self.own_look();
+        if is_in && wanted.is_some() && wanted != self.look_asked {
+            let ask = GuiseAsk { guise: wanted }.encode();
+            let _ = self.ports.net.broadcast(Delivery::ReliableOrdered, ask);
+            self.look_asked = wanted;
+        }
     }
 
     /// What the server last said about this player.
@@ -1377,6 +1435,7 @@ impl Client {
         self.receive();
         self.ask_for_files(real_seconds);
         self.ask_laws();
+        self.ask_look();
         // A world that waits is drawn as it was, with nothing on its way.
         let world_seconds = if self.is_waiting() {
             0.0
@@ -1398,6 +1457,7 @@ impl Client {
                 }
             }
         }
+        self.wear_own_look();
         self.ports.telemetry.end_span(span);
         let span = self.ports.telemetry.begin_span("client.present");
         if let Some(status) = &self.status {
@@ -1419,7 +1479,12 @@ impl Client {
             .map(|entity| entity.transform.translation);
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
-        self.presenter.look_from(eye, world_seconds);
+        let moves_s = if self.aside.dressing {
+            real_seconds
+        } else {
+            world_seconds
+        };
+        self.presenter.look_from(eye, moves_s);
         // The client's own figures are only drawn: nothing else is told of them.
         let from_server = self.snapshot.entities.len();
         self.snapshot.entities.append(&mut self.aside.figures);
@@ -1493,6 +1558,7 @@ impl Client {
             .or(self.status.as_ref())
             .and_then(|status| self.interpreter.status(status))
             .or(reworded);
+        let own_look = self.own_look();
         let Self {
             ports,
             modules,
@@ -1529,6 +1595,7 @@ impl Client {
         } = self;
         let seen_tick = view.drawn_tick();
         let mut context = ClientContext {
+            own_look,
             ports,
             snapshot,
             status: reworded.as_ref().or(status.as_ref()),
@@ -1802,6 +1869,7 @@ mod tests {
                         id: NetId(1),
                         transform: Transform::from_translation(frame.origin),
                         appearance: figure(StandIn::Person, Vec3::new(0.5, 1.8, 0.3), 0.0),
+                        guise: None,
                     },
                     ReplicatedEntity {
                         id: NetId(2),
@@ -1810,6 +1878,7 @@ mod tests {
                         )
                         .with_rotation(turn),
                         appearance: figure(StandIn::Car, Vec3::new(1.8, 1.4, 4.4), 0.6),
+                        guise: None,
                     },
                 ],
             };
@@ -1855,6 +1924,7 @@ mod tests {
                     frame.to_world(DVec3::new(0.0, 0.3, -ahead_m)),
                 ),
                 appearance,
+                guise: None,
             };
             let snapshot = Snapshot {
                 tick: 1,

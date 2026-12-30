@@ -76,6 +76,8 @@ enum Wants {
     Company,
     /// Only a ride: they wait where they are until the car stands by them.
     Ride,
+    /// What they ordered: they wait at their door.
+    Order,
     /// The bag that was snatched from them: they wait where they are.
     Bag,
     /// Nothing: they have a part in a mission, which says where they go.
@@ -248,6 +250,16 @@ impl Person {
     /// Has them wait where they are for a player to bring back what was snatched from them.
     pub(super) fn waits_robbed(&mut self, peer: PeerId) {
         self.waits(peer, Wants::Bag);
+    }
+
+    /// Has them wait at their door for what a player brings them.
+    pub(super) fn waits_for_order(&mut self, peer: PeerId) {
+        self.waits(peer, Wants::Order);
+    }
+
+    /// Has them wait for nobody any more, and be free to do something else at once.
+    pub(super) fn is_done_waiting(&mut self) {
+        self.hired = None;
     }
 
     fn waits(&mut self, peer: PeerId, wants: Wants) {

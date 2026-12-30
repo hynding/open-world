@@ -2,7 +2,7 @@
 //! before a painted wall. People stop to watch, and a player may be in it for pay.
 
 use super::buskers::{Stage, StageKind};
-use super::{Town, apart, offset, on_the_street};
+use super::{Town, apart, guises, identity, offset, on_the_street};
 use crate::ServerContext;
 use crate::play::server::{PlayServer, Player};
 use crate::spawn_replicated;
@@ -81,7 +81,9 @@ impl Town {
                 (false, false) => stage.faces_rad - std::f64::consts::FRAC_PI_2,
             };
             let place = PlayServer::person_transform(at, faces_rad);
-            entities.push(spawn_replicated(world, place, look).0);
+            let (entity, _) = spawn_replicated(world, place, look);
+            guises::put_on(world, entity, guises::guise_of(&identity(who)));
+            entities.push(entity);
         }
         entities
     }

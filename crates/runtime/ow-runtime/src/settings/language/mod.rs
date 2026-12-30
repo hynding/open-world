@@ -25,6 +25,8 @@ const DEEPEST: usize = 6;
 const SENTENCES: [&str; 6] = ["\n", "   ", "  ", ". ", "! ", "? "];
 /// Where a sentence may be cut to look its parts up, the widest cut first.
 const CLAUSES: [&str; 4] = ["; ", ": ", ", ", " and "];
+/// The units a length is written with. They stay with their number.
+const LENGTHS: [&str; 4] = ["m", "km", "ft", "mi"];
 /// How wide the label of a button can be, in logical pixels: they stand 60 apart.
 const LABEL_WIDE_PX: f32 = 54.0;
 /// How many lines already looked up are remembered.
@@ -438,7 +440,15 @@ fn fill<'a>(
             let (Some(part), Some(after)) = (text.get(..at), text.get(at + next.len()..)) else {
                 return false;
             };
-            if !fits(part) {
+            // The space after a full stop is between sentences, not within the phrase.
+            let is_an_end = next.starts_with(' ') && part.ends_with(['.', '!', '?']);
+            let is_a_length = next == " "
+                && part.ends_with(|last: char| last.is_ascii_digit())
+                && after
+                    .split(' ')
+                    .next()
+                    .is_some_and(|word| LENGTHS.contains(&word));
+            if is_an_end || is_a_length || !fits(part) {
                 return false;
             }
             let had = found.len();

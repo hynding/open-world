@@ -972,6 +972,7 @@ pub fn check_handover(
         belongings: Vec::new(),
         in_use: Vec::new(),
         errand: None,
+        work: ow_session::KeptWork::default(),
         regard: Vec::new(),
         homes: Vec::new(),
         company: Vec::new(),

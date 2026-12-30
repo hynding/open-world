@@ -510,6 +510,46 @@ impl StandIn {
         Self::Wedding,
     ];
 
+    /// Whether it is a whole person, who has looks of their own.
+    pub fn is_person(self) -> bool {
+        matches!(
+            self,
+            Self::Person
+                | Self::Striking
+                | Self::Guarding
+                | Self::Sitting
+                | Self::Riding
+                | Self::Paddling
+                | Self::Windsurfing
+                | Self::Drumming
+                | Self::BearingFlag
+                | Self::Gowned
+                | Self::Ghost
+                | Self::Witch
+                | Self::Strumming
+                | Self::Dancing
+                | Self::Filming
+                | Self::Climbing
+                | Self::Vaulting
+                | Self::Crouching
+                | Self::Sliding
+                | Self::Rolling
+                | Self::Hanging
+                | Self::OnLadder
+                | Self::OnRings
+                | Self::Struggling
+                | Self::Floating
+                | Self::Kneeling
+                | Self::Hosing
+                | Self::Swimming
+                | Self::Surfer
+                | Self::Flier
+                | Self::Wingsuit
+                | Self::Parachutist
+                | Self::Jetpacker
+        )
+    }
+
     /// What this figure is put together from, if parts can come off it.
     pub fn build(self) -> Option<Build> {
         Some(match self {

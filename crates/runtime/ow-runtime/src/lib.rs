@@ -35,6 +35,7 @@ mod fireworks;
 mod first_steps;
 mod garbage_truck_mesh;
 mod groups;
+mod guises;
 mod helicopter_mesh;
 mod horse_mesh;
 mod ice_cream_truck_mesh;

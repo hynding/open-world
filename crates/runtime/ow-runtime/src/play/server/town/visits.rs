@@ -117,6 +117,11 @@ fn way_in(unit: &ShopUnit, place: usize) -> Option<(Geodetic, Geodetic, Geodetic
     ))
 }
 
+/// Whether there is room in a shop for a counter and somebody before it.
+pub(super) fn has_counter(unit: &ShopUnit) -> bool {
+    way_in(unit, 0).is_some()
+}
+
 /// Whether the way between two places near each other crosses no road for cars and no
 /// building.
 pub(super) fn is_clear_way(
@@ -211,6 +216,77 @@ impl Person {
 }
 
 impl Town {
+    /// Has the customer of a number come in to a shop, to stand there until they are served.
+    /// Returns whether there was room for them.
+    pub(super) fn customer_comes(
+        &mut self,
+        shop: usize,
+        id: u64,
+        ground: &GroundTiles,
+        world: &mut World,
+    ) -> bool {
+        let Some(unit) = self.shops.get(shop) else {
+            return false;
+        };
+        let number = number_of(unit);
+        let mut visits = self.people.iter().filter_map(Person::visit);
+        let taken: Vec<usize> = visits
+            .by_ref()
+            .filter(|visit| visit.shop == number)
+            .map(|visit| visit.place)
+            .collect();
+        let spot = (0..STANDS_AT_M.len())
+            .filter(|place| !taken.contains(place))
+            .find_map(|place| {
+                let ways = way_in(unit, place)?;
+                is_in_building(ground, ways.2).then_some((place, ways))
+            });
+        let Some((place, (before, through, stands))) = spot else {
+            return false;
+        };
+        let look = |from: Geodetic, to: Geodetic| {
+            let local = LocalFrame::at(from).to_local(to.to_ecef());
+            local.x.atan2(-local.z)
+        };
+        let faces_rad = look(stands, unit.counter);
+        let door = unit.door;
+        let mut person = self.someone_at(id, before, look(before, through), world);
+        person.stand_on(ground);
+        person.show(world);
+        person.been_to = Some(door);
+        person.music = Some(Music::Visits(Visit {
+            shop: number,
+            place,
+            before,
+            through,
+            stands,
+            faces_rad,
+            step: Step::In,
+            left_s: f64::INFINITY,
+            buys: None,
+            hides: false,
+        }));
+        self.people.push(person);
+        self.customers.push(id);
+        true
+    }
+
+    /// Whether a customer stands before the counter by now. `None` when they are not in the
+    /// shop any more.
+    pub(super) fn customer_is_there(&self, id: u64) -> Option<bool> {
+        let person = self.people.iter().find(|person| person.id == id)?;
+        person.visit().map(Visit::is_there)
+    }
+
+    /// Has a customer go, with what they have bought, if they have.
+    pub(super) fn customer_goes(&mut self, id: u64, with: Option<Bought>) {
+        let person = self.people.iter_mut().find(|person| person.id == id);
+        if let Some(Music::Visits(visit)) = person.and_then(|person| person.music.as_mut()) {
+            visit.buys = with;
+            visit.left_s = 0.0;
+        }
+    }
+
     /// Has some of those who walk by a shop that is open at an `hour` of the day go in, and
     /// some of those who run from trouble.
     pub(super) fn look_for_shoppers(&mut self, hour: f64, ground: &GroundTiles) {

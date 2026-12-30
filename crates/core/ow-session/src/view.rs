@@ -14,14 +14,14 @@
 //! entity, from which it draws the world a little in the past, moving
 //! smoothly between what it was told.
 
-use crate::{Appearance, NetId, ReplicatedEntity, Snapshot};
+use crate::{Appearance, Guise, NetId, ReplicatedEntity, Snapshot};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_rules::rule_struct;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::collections::{BTreeMap, VecDeque};
 
 /// The version of the update wire format.
-pub const UPDATE_FORMAT_VERSION: u32 = 1;
+pub const UPDATE_FORMAT_VERSION: u32 = 2;
 /// The four bytes an update begins with.
 pub const UPDATE_MAGIC: [u8; 4] = *b"OWUP";
 
@@ -106,7 +106,7 @@ pub struct Entry {
     pub rotation: Quat,
     /// Its scale and what it looks like, when this entry carries them:
     /// the first time, on a change and on a refresh.
-    pub look: Option<(Vec3, Appearance)>,
+    pub look: Option<(Vec3, Appearance, Option<Guise>)>,
 }
 
 /// What one client is told at one tick.
@@ -145,11 +145,12 @@ impl Entry {
         for v in self.rotation.to_array() {
             w.u16(pack(v));
         }
-        if let Some((scale, appearance)) = &self.look {
+        if let Some((scale, appearance, guise)) = &self.look {
             for v in scale.to_array() {
                 w.f32(v);
             }
             appearance.write(w);
+            Guise::write(*guise, w);
         }
     }
 
@@ -169,7 +170,7 @@ impl Entry {
         .normalize();
         let look = if flags == 1 {
             let scale = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
-            Some((scale, Appearance::read(r)?))
+            Some((scale, Appearance::read(r)?, Guise::read(r)?))
         } else {
             None
         };
@@ -291,6 +292,7 @@ fn extent_m(entity: &ReplicatedEntity) -> f64 {
 struct Sent {
     transform: Transform,
     appearance: Appearance,
+    guise: Option<Guise>,
     /// The tick it was last sent in full.
     refreshed: u64,
     /// The tick it was last sent at all.
@@ -409,6 +411,7 @@ impl PeerView {
                 }),
                 Some(sent) => {
                     let looks = sent.appearance != entity.appearance
+                        || sent.guise != entity.guise
                         || sent.transform.scale != entity.transform.scale;
                     let stale = tick.saturating_sub(sent.refreshed) >= refresh_ticks;
                     let moved = sent.transform != entity.transform
@@ -487,9 +490,11 @@ impl PeerView {
                 id: due.entity.id,
                 offset_m: (due.entity.transform.translation - origin_m).as_vec3(),
                 rotation: due.entity.transform.rotation,
-                look: due
-                    .full
-                    .then(|| (due.entity.transform.scale, due.entity.appearance.clone())),
+                look: due.full.then(|| {
+                    let entity = due.entity;
+                    let scale = entity.transform.scale;
+                    (scale, entity.appearance.clone(), entity.guise)
+                }),
             };
             let bytes = entry.wire_bytes();
             if bytes as f64 > self.allowance {
@@ -514,6 +519,7 @@ impl PeerView {
                 Sent {
                     transform: due.entity.transform,
                     appearance: due.entity.appearance.clone(),
+                    guise: due.entity.guise,
                     refreshed,
                     told: tick,
                     moving,
@@ -538,6 +544,7 @@ struct Sample {
 struct Held {
     scale: Vec3,
     appearance: Appearance,
+    guise: Option<Guise>,
     samples: VecDeque<Sample>,
     /// The tick of the last update that spoke of it.
     heard: u64,
@@ -684,10 +691,11 @@ impl ClientView {
             };
             let held = match (self.held.get_mut(&entry.id), &entry.look) {
                 (Some(held), _) => held,
-                (None, Some((scale, appearance))) => {
+                (None, Some((scale, appearance, guise))) => {
                     self.held.entry(entry.id).or_insert_with(|| Held {
                         scale: *scale,
                         appearance: appearance.clone(),
+                        guise: *guise,
                         samples: VecDeque::new(),
                         heard: update.tick,
                     })
@@ -699,8 +707,8 @@ impl ClientView {
                 continue;
             }
             held.heard = update.tick;
-            if let Some((scale, appearance)) = &entry.look {
-                held.scale = *scale;
+            if let Some((scale, appearance, guise)) = &entry.look {
+                (held.scale, held.guise) = (*scale, *guise);
                 if held.appearance != *appearance {
                     held.appearance = appearance.clone();
                 }
@@ -792,6 +800,7 @@ impl ClientView {
                         scale: held.scale,
                     },
                     appearance: held.appearance.clone(),
+                    guise: held.guise,
                 })
             })
             .collect();
@@ -818,6 +827,7 @@ mod tests {
                 size: Vec3::ONE,
                 color: [1.0, 0.0, 0.0, 1.0],
             },
+            guise: None,
         }
     }
 
@@ -854,7 +864,7 @@ mod tests {
                     id: NetId(900),
                     offset_m: Vec3::ZERO,
                     rotation: Quat::IDENTITY,
-                    look: Some((Vec3::splat(2.0), thing(1, 0.0).appearance)),
+                    look: Some((Vec3::splat(2.0), thing(1, 0.0).appearance, None)),
                 },
             ],
             gone: vec![NetId(5), NetId(6)],
@@ -1170,7 +1180,7 @@ mod tests {
                     id: NetId(1),
                     offset_m: Vec3::new(east, 0.0, 0.0),
                     rotation: Quat::IDENTITY,
-                    look: Some((Vec3::ONE, thing(1, 0.0).appearance)),
+                    look: Some((Vec3::ONE, thing(1, 0.0).appearance, None)),
                 }],
                 gone: Vec::new(),
             });

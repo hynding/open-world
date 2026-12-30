@@ -233,6 +233,7 @@ mod tests {
                     ground_drop: 0.5,
                     dents: ow_session::Dents::NONE,
                 },
+                guise: None,
             }],
         };
         let mut drawn = |kind: StandIn, seconds: f64| {

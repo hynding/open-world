@@ -149,6 +149,7 @@ mod tests {
                     ground_drop: 0.75,
                     dents: ow_session::Dents::NONE,
                 },
+                guise: None,
             }],
         };
         let mut goes = |layer: &mut GlowLayer, red: f32, glow: f32| {
