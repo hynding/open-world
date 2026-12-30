@@ -1,10 +1,12 @@
 use super::*;
 use crate::airliners::AirSort;
+use crate::{ModSound, ModsHere};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_null::NullAudio;
 use ow_session::{Appearance, NetId, PlayerStatus, ReplicatedEntity, Snapshot, StandIn};
 use ow_sound::{Noise, Recipe};
+use std::collections::BTreeSet;
 
 const FRAME_S: f64 = 1.0 / 30.0;
 
@@ -23,6 +25,9 @@ struct Listener {
     sun_rad: f64,
     hour: f64,
     seconds: f64,
+    mods: Option<ModsHere>,
+    played_by_mods: Vec<ModSound>,
+    quiet: BTreeSet<u32>,
 }
 
 fn here() -> DVec3 {
@@ -59,6 +64,9 @@ impl Listener {
             sun_rad: 1.0,
             hour: 12.0,
             seconds: 1_000.0,
+            mods: None,
+            played_by_mods: Vec::new(),
+            quiet: BTreeSet::new(),
         }
     }
 
@@ -96,9 +104,15 @@ impl Listener {
             flocks_up: &self.flocks_up,
             sun_rad: self.sun_rad,
             hour: self.hour,
+            from_mods: self.mods.as_ref().map(|mods| FromMods {
+                mods,
+                played: &self.played_by_mods,
+                quiet: &self.quiet,
+            }),
         };
         self.sound.update(&mut self.audio, &scene);
         self.noises.clear();
+        self.played_by_mods.clear();
     }
 
     fn run(&mut self, seconds: f64) {
@@ -500,6 +514,14 @@ fn whoever_plays_on_the_street_is_heard_near_by_and_not_far_off() {
     let stations = heard(&listener);
     assert_eq!(stations.len(), 1, "the nearer of two");
     assert_eq!(stations[0].1, ow_sound::Station::Street);
+    listener.put(6, StandIn::Drumming, person, aside(40.0));
+    listener.run(0.3);
+    let stations = heard(&listener);
+    assert_eq!(
+        stations[0].1,
+        ow_sound::Station::Drums,
+        "a parade is louder"
+    );
     listener.snapshot.entities.clear();
     listener.run(0.3);
     assert!(heard(&listener).is_empty());
@@ -546,4 +568,104 @@ fn a_flock_that_goes_up_claps_its_wings_once() {
     listener.flocks_up.clear();
     listener.run(1.0);
     assert_eq!(listener.times(Recipe::WingClaps), 1);
+}
+
+/// A world with a mod whose organ plays on and on at one place and whose bell
+/// rings there every ten seconds, with all its files here.
+fn organ_and_bell() -> ModsHere {
+    use ow_mods::{FileDigest, Things};
+    use ow_session::{FileShown, ModShown};
+    let at = Geodetic::from_ecef(aside(10.0));
+    let text = format!(
+        "file organ.wav an organ\nfile bell.wav a bell\nfile long.wav\n\
+         model post\npiece box 0 1 0 1 1 1 1 1 1\nend model\n\
+         place fair post {} {} 0\n\
+         sound fair organ.wav 40\nsound fair bell.wav 60 every 10\n",
+        at.latitude_rad.to_degrees(),
+        at.longitude_rad.to_degrees(),
+    );
+    let files = [Recipe::Tick, Recipe::Door, Recipe::Horn].map(|recipe| recipe.wav());
+    let mut mods = ModsHere {
+        mods: vec![ModShown {
+            things: Things::parse(&text).unwrap(),
+            files: (files.iter())
+                .map(|bytes| FileShown {
+                    bytes: bytes.len() as u32,
+                    digest: FileDigest::of(bytes),
+                })
+                .collect(),
+            ..ModShown::default()
+        }],
+        count: 1,
+        feet: [(0, at.height_m)].into(),
+        ..ModsHere::default()
+    };
+    mods.files.turn_to(&mods.mods);
+    while mods.files.here() < files.len() {
+        for ask in mods.files.asks(0.0) {
+            let mut parts = files[ask.file as usize].chunks(ow_session::FILE_PART_BYTES);
+            let part = parts.nth(ask.part as usize).unwrap();
+            mods.files.take(ask.file, ask.part, part).unwrap();
+        }
+    }
+    mods
+}
+
+#[test]
+fn what_a_mod_brings_is_heard_at_its_place_and_ends_with_it() {
+    use super::brought::Key;
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.mods = Some(organ_and_bell());
+    listener.run(0.5);
+    let sounding = |listener: &Listener| listener.sound.mixer.brought.sounding();
+    let told = |listener: &Listener, words: &str| {
+        let captions = listener.sound.captions();
+        captions.iter().any(|it| it.starts_with(words))
+    };
+    // It is told of in the words of the mod.
+    assert_eq!(sounding(&listener), [Key::On(0)]);
+    assert!(told(&listener, "[an organ") && told(&listener, "[a bell"));
+
+    // The bell comes round again, for whoever is there at the time.
+    listener.run(4.0);
+    assert!(!told(&listener, "[a bell"));
+    listener.seconds = 1_009.9;
+    listener.run(0.3);
+    assert!(told(&listener, "[a bell"));
+
+    // A place that is broken down is silent, and so is another world.
+    listener.quiet.insert(0);
+    listener.run(0.2);
+    assert!(!sounding(&listener).contains(&Key::On(0)));
+    listener.mods = Some(ModsHere {
+        count: 2,
+        ..ModsHere::default()
+    });
+    listener.run(0.2);
+    assert!(sounding(&listener).is_empty());
+    assert_eq!(listener.sound.mixer.brought.decoded(), 0);
+}
+
+#[test]
+fn a_script_cannot_fill_the_ears_with_sounds() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.mods = Some(organ_and_bell());
+    for _ in 0..100 {
+        for place in [None, Some(0), Some(7)] {
+            listener.played_by_mods.push(ModSound {
+                file: 2,
+                place,
+                within_m: 40.0,
+            });
+        }
+        // One of a file that there is not.
+        listener.played_by_mods.push(ModSound {
+            file: 99,
+            place: None,
+            within_m: 40.0,
+        });
+        listener.frame();
+        assert!(listener.sound.mixer.brought.sounding().len() <= 17);
+    }
+    assert!(!listener.sound.mixer.brought.sounding().is_empty());
 }

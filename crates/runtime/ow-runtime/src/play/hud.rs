@@ -950,6 +950,11 @@ impl Hud {
         }
     }
 
+    /// Whether something the player is told has room on a screen as wide as that.
+    pub(crate) fn told_fits(words: &str, wide_px: f32) -> bool {
+        text_width_px(words, TEXT_PX) <= wide_px * 0.5 + TOLD_ROOM_PX - MARGIN_PX
+    }
+
     /// The widgets of an open list: a heading, what was said, and the choices.
     pub fn list_widgets(&self, lines: &[String]) -> Vec<PlacedWidget> {
         let top_px = if self.crowded {

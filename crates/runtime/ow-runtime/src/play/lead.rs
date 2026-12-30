@@ -171,6 +171,8 @@ const SWUM_OVER_M: f64 = 100.0;
 pub(crate) enum Going {
     /// On their feet.
     OnFoot,
+    /// In the air, off the ground for a jump or over an edge.
+    Aloft,
     /// Swimming at the surface.
     Afloat,
     /// Swimming under water.
@@ -184,6 +186,7 @@ impl Going {
     pub(crate) fn of(activity: PlayerActivity) -> Option<Self> {
         match activity {
             PlayerActivity::OnFoot => Some(Self::OnFoot),
+            PlayerActivity::Falling => Some(Self::Aloft),
             PlayerActivity::Swimming => Some(Self::Afloat),
             PlayerActivity::Diving => Some(Self::Under),
             PlayerActivity::Surfing => Some(Self::Surfing),
@@ -213,16 +216,20 @@ impl Surroundings for ShownGround<'_> {
 
     fn water_m(&self, _east_m: f64, _south_m: f64) -> Option<f64> {
         match self.going {
-            Going::OnFoot => None,
+            Going::OnFoot | Going::Aloft => None,
             Going::Afloat | Going::Surfing => Some(self.rules.height_m),
             Going::Under => Some(SWUM_OVER_M),
         }
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
+        self.sweep_low(feet, motion, self.rules.height_m)
+    }
+
+    fn sweep_low(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<Blocked> {
         // As on the server, the body from above a step up to its height.
         let low = feet.y + self.rules.step_height_m + FOOT_CLEAR_M;
-        let high = feet.y + self.rules.height_m;
+        let high = feet.y + height_m;
         self.seen
             .iter()
             .filter(|seen| {
@@ -264,6 +271,10 @@ pub(crate) struct OwnLead {
     /// How fast the server last had the player rising, in metres per
     /// second.
     climb_m_s: f64,
+    /// How high the server last had them over the ground, in metres.
+    above_m: f64,
+    /// Whether the newest answered controls held the one that jumps.
+    jump_held: bool,
     /// How far along the wave the newest answered controls trimmed, -1 to
     /// 1.
     trimmed: f64,
@@ -296,6 +307,8 @@ impl OwnLead {
             surf: SurfRules::default(),
             going: Going::OnFoot,
             climb_m_s: 0.0,
+            above_m: 0.0,
+            jump_held: false,
             trimmed: 0.0,
             aside: DVec3::ZERO,
             unanswered: VecDeque::new(),
@@ -328,6 +341,7 @@ impl OwnLead {
         self.moved_m = 0.0;
         self.shown = None;
         self.climb_m_s = 0.0;
+        self.above_m = 0.0;
         self.trimmed = 0.0;
         self.aside = DVec3::ZERO;
         self.shadow.velocity = DVec3::ZERO;
@@ -378,10 +392,17 @@ impl OwnLead {
         } else {
             self.shadow.position = DVec3::ZERO;
             self.shadow.velocity.y = 0.0;
-            self.shadow.mode = if going == Going::OnFoot {
-                Mode::OnFoot
-            } else {
-                Mode::Swimming
+            // Off the ground they keep the way they had, from the first step that
+            // the server has not heard of.
+            let going = match going {
+                Going::OnFoot | Going::Aloft if self.jumped().1 => Going::Aloft,
+                Going::OnFoot | Going::Aloft => Going::OnFoot,
+                other => other,
+            };
+            self.shadow.mode = match going {
+                Going::OnFoot => Mode::OnFoot,
+                Going::Aloft => Mode::Falling,
+                _ => Mode::Swimming,
             };
             self.shadow.stamina_s = stamina.clamp(0.0, 1.0) * self.rules.stamina_s;
             let around = ShownGround {
@@ -390,11 +411,11 @@ impl OwnLead {
                 going,
             };
             // Only the way over the ground or the water is taken from here:
-            // jumping is left to the server, and rising and sinking under
-            // water is worked out from where the server has the diver.
+            // rising and sinking, in the air as under water, is worked out from
+            // where the server has them. On foot the same control crouches.
             let level = Intent {
                 jump: false,
-                dive: false,
+                dive: intent.dive && going == Going::OnFoot,
                 ..intent
             };
             let rules = self.rules.at_pace(self.pace);
@@ -423,9 +444,39 @@ impl OwnLead {
         DVec3::new(east, 0.0, -north) * (steer.clamp(-1.0, 1.0) * self.surf.trim_m_s.max(0.0))
     }
 
-    /// How far a diver will have risen, in metres, once the server has
+    /// How far someone on their feet or in the air will have risen, in metres,
+    /// once the server has answered everything sent: up in a jump it has not
+    /// heard of, and down to the ground they left. Says too whether they are off
+    /// the ground then.
+    fn jumped(&self) -> (f64, bool) {
+        let aloft = self.going == Going::Aloft;
+        let floor_m = if aloft { -self.above_m.max(0.0) } else { 0.0 };
+        let (mut up_m, mut up_m_s) = (0.0, if aloft { self.climb_m_s } else { 0.0 });
+        let mut held = self.jump_held;
+        for one in &self.unanswered {
+            let jumps = one.intent.jump && !held;
+            held = one.intent.jump;
+            if up_m <= floor_m && up_m_s <= 0.0 {
+                if !jumps {
+                    continue;
+                }
+                up_m_s = self.rules.jump_speed_m_s();
+            }
+            up_m_s -= self.rules.gravity_m_s2 * one.seconds;
+            up_m += up_m_s * one.seconds;
+            if up_m <= floor_m {
+                (up_m, up_m_s) = (floor_m, 0.0);
+            }
+        }
+        (up_m, up_m > floor_m || up_m_s > 0.0)
+    }
+
+    /// How far someone will have risen, in metres, once the server has
     /// answered everything sent.
     fn risen_m(&self) -> f64 {
+        if matches!(self.going, Going::OnFoot | Going::Aloft) {
+            return self.jumped().0;
+        }
         let under = self.going == Going::Under;
         let afloat = self.going == Going::Afloat;
         let around = ShownGround {
@@ -482,11 +533,21 @@ impl OwnLead {
         turned(f64::from(newest.intent.right)) - turned(self.trimmed)
     }
 
+    /// Takes in how high over the ground the server last had the player, in
+    /// metres.
+    pub(crate) fn is_over_ground(&mut self, above_m: f64) {
+        self.above_m = above_m;
+    }
+
     /// Takes in what the server last said: the newest controls it had
     /// acted on, where it had the player, in Earth-centred metres, and how
     /// fast it had them rising, in metres per second.
     pub(crate) fn heard(&mut self, sequence: u32, place_m: DVec3, climb_m_s: f64) {
         self.climb_m_s = climb_m_s;
+        let answers = |one: &&Unanswered| at_or_before(one.sequence, sequence);
+        if let Some(newest) = self.unanswered.iter().rfind(answers) {
+            self.jump_held = newest.intent.jump;
+        }
         let Some((before, from_m)) = self.answered else {
             self.answered = Some((sequence, place_m));
             self.unanswered
@@ -824,6 +885,75 @@ mod tests {
     fn sequences_compare_across_the_wrap() {
         assert!(at_or_before(5, 5) && at_or_before(5, 9) && !at_or_before(9, 5));
         assert!(at_or_before(u32::MAX, 2) && !at_or_before(2, u32::MAX));
+    }
+
+    #[test]
+    fn a_jump_is_drawn_before_the_server_answers_and_goes_on_smoothly_after() {
+        let start = Geodetic::from_degrees(34.0, -118.5, 0.0).to_ecef();
+        let frame = LocalFrame::at_ecef(start);
+        let rules = CharacterRules::realistic();
+        let mut lead = OwnLead::new();
+        lead.heard(0, start, 0.0);
+        let input = |sequence: u32| PlayerInput {
+            jump: true,
+            ..forward(sequence)
+        };
+        // What the server has, 12 steps behind the controls.
+        let mut server = Character::new(DVec3::ZERO, 0.0, &rules);
+        let open = ShownGround {
+            seen: &[],
+            rules: &rules,
+            going: Going::OnFoot,
+        };
+        let (mut most_m, mut last, mut jolt_m) = (0.0_f64, DVec3::ZERO, 0.0_f64);
+        let late = 12;
+        for sequence in 1..=70 {
+            let aloft = server.mode == Mode::Falling;
+            let going = if aloft { Going::Aloft } else { Going::OnFoot };
+            lead.sent(&input(sequence), DT, 1.0, going, &[]);
+            if sequence > late {
+                let intent = Intent {
+                    forward: 1.0,
+                    jump: true,
+                    ..Intent::default()
+                };
+                server.step(DT, &intent, &rules, &open);
+                lead.goes(if server.mode == Mode::Falling {
+                    Going::Aloft
+                } else {
+                    Going::OnFoot
+                });
+                lead.is_over_ground(server.position.y);
+                let at = frame.to_world(server.position);
+                lead.heard(sequence - late, at, server.velocity.y);
+            }
+            let shown = frame.to_local(lead.place(DT).unwrap());
+            if sequence == late {
+                assert!(shown.y > 0.2, "{shown:?}");
+            }
+            most_m = most_m.max(shown.y);
+            jolt_m = jolt_m.max((shown - last).length());
+            last = shown;
+        }
+        assert!((most_m - rules.jump_height_m).abs() < 0.08, "{most_m}");
+        assert!(last.y.abs() < 0.01, "{last:?}");
+        // No frame moves them farther than running and rising do.
+        assert!(jolt_m < 0.1, "{jolt_m}");
+    }
+
+    #[test]
+    fn a_crouch_is_led_at_its_own_pace() {
+        let rules = CharacterRules::realistic();
+        let mut lead = OwnLead::new();
+        for sequence in 1..=90 {
+            let input = PlayerInput {
+                crouch: true,
+                ..forward(sequence)
+            };
+            lead.sent(&input, DT, 1.0, Going::OnFoot, &[]);
+        }
+        let last = lead.unanswered.back().map_or(DVec3::ZERO, |one| one.step_m);
+        assert!((last.length() / DT - rules.crouch_speed_m_s).abs() < 0.01);
     }
 
     #[test]

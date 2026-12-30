@@ -30,8 +30,14 @@ impl Hints {
     }
 
     /// Tells the player the controls for what they are at, if that is new to them. `quiet`
-    /// is whether something else is being told, which goes before.
-    pub(super) fn step(&mut self, context: &mut ClientContext<'_>, quiet: bool) {
+    /// is whether something else is being told, which goes before. `fits` says whether a line
+    /// has room on the screen.
+    pub(super) fn step(
+        &mut self,
+        context: &mut ClientContext<'_>,
+        quiet: bool,
+        fits: &dyn Fn(&str) -> bool,
+    ) {
         let Some(status) = context.status.filter(|_| context.settings.hints) else {
             self.at = None;
             return;
@@ -52,7 +58,7 @@ impl Hints {
         if context.settings.hints_seen.contains(&word) {
             return;
         }
-        let words = hint(activity, &|key| context.name_of(key));
+        let words = hint(activity, &|key| context.name_of(key), fits);
         context.settings.hints_seen.insert(word);
         if !words.is_empty() {
             self.told.clone_from(&words);

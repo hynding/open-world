@@ -6,12 +6,13 @@
 //! them. The rooms people can walk into are lit whenever there is power. What
 //! is broken of it is left out, and its rides stand still then.
 
+use super::clear_view::enters;
 use crate::landmarks::Kept;
 use crate::mods::added_by;
 use crate::pieces::pieces_mesh;
 use crate::play::STREET_COLORS;
 use crate::{ClientPorts, LandmarkModel, ModsHere, PlacedLandmark, RoomLight};
-use ow_assembly::{Piece, Ride, RideRun, TownspersonAt};
+use ow_assembly::{Piece, PieceShape, Ride, RideRun, Solid, TownspersonAt};
 use ow_destruction::DamageBook;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat, Transform, Vec3};
@@ -54,6 +55,11 @@ const RIDERS_A_RIDE: u64 = 1 << 40;
 const RIDERS_SALT: u64 = 0x0072_6964_6572_7321;
 /// The lamps are lit when the sun is lower than this, in radians.
 const LAMPS_BELOW_RAD: f64 = 0.05;
+/// A piece whose second longest side is at least this long, in metres, hides somebody behind it.
+const HIDES_FROM_M: f32 = 0.9;
+/// A drum fills its box well enough to be taken for one from this width of its top on, as a
+/// share of its bottom.
+const FILLS_FROM: f32 = 0.7;
 /// How rough painted wood, plaster and steel are, 0 to 1.
 const ROUGHNESS: f32 = 0.7;
 
@@ -73,9 +79,33 @@ struct Meshes {
     /// All of it that stands still.
     whole: Dressed,
     /// Everything but the small pieces, for further off.
-    plain: MeshHandle,
+    plain: Option<MeshHandle>,
     /// The cars of each ride.
     cars: Vec<Vec<Dressed>>,
+    /// The boxes round the pieces the camera does not look through, each with its number.
+    blocks: Vec<(u32, Solid)>,
+}
+
+/// The pieces of a model that hide whoever is behind them, each with its number: walls, floors
+/// and ramps, and not posts, rails and glass.
+fn blocks_of(pieces: &[Piece]) -> Vec<(u32, Solid)> {
+    pieces
+        .iter()
+        .zip(0..)
+        .filter(|(piece, _)| {
+            let mut sides = piece.size.to_array();
+            sides.sort_by(f32::total_cmp);
+            let [_, _, _, opaque] = piece.color;
+            // A cone or a roof leaves much of its box open.
+            let fills = match piece.shape {
+                PieceShape::Box => true,
+                PieceShape::Drum { top } | PieceShape::Prism { top, .. } => top > FILLS_FROM,
+                PieceShape::Gable { .. } | PieceShape::Dome => false,
+            };
+            fills && opaque >= 1.0 && sides[1] >= HIDES_FROM_M
+        })
+        .map(|(piece, number)| (number, Solid::of(piece)))
+        .collect()
 }
 
 /// How a landmark is drawn at the moment.
@@ -129,7 +159,7 @@ struct Drawn {
     /// Which of the meshes it is made of.
     meshes: usize,
     whole: Stood,
-    plain: InstanceHandle,
+    plain: Option<InstanceHandle>,
     rides: Vec<Running>,
     look: Look,
     /// Whether what is broken of it has changed since it was drawn.
@@ -142,14 +172,14 @@ struct Drawn {
 /// The meshes of what is left of a broken landmark.
 struct Left {
     whole: Dressed,
-    plain: MeshHandle,
+    plain: Option<MeshHandle>,
 }
 
 impl Left {
     fn destroy(self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
         for mesh in (self.whole.paint.into_iter())
             .chain(self.whole.lamps.iter().map(|lamp| lamp.0))
-            .chain([self.plain])
+            .chain(self.plain)
         {
             render.destroy_mesh(mesh)?;
         }
@@ -178,6 +208,11 @@ pub struct LandmarkLayer {
     /// of them belongs, in metres, while its foot is not known.
     mods_from: usize,
     waits: Vec<bool>,
+    /// Whether each of them is dressed in what its files show, so that its
+    /// unseen pieces are left out.
+    dressed: Vec<bool>,
+    /// Those of them that are mostly gone, by number.
+    ruined: BTreeSet<u32>,
     /// The mods they were last taken from, by [`ModsHere::count`], and how
     /// many feet were known then.
     mods_read: (u64, usize),
@@ -206,6 +241,8 @@ impl LandmarkLayer {
             read: None,
             mods_from: landmarks.len(),
             waits: Vec::new(),
+            dressed: Vec::new(),
+            ruined: BTreeSet::new(),
             mods_read: (0, 0),
             landmarks,
             meshes: Vec::new(),
@@ -243,6 +280,7 @@ impl LandmarkLayer {
             self.lost = vec![BTreeSet::new(); self.landmarks.len()];
             self.read = None;
             self.waits = vec![true; self.landmarks.len() - from];
+            self.dressed = vec![false; self.waits.len()];
         }
         for (number, height_m) in &here.feet {
             let number = *number as usize;
@@ -263,6 +301,35 @@ impl LandmarkLayer {
             .checked_sub(self.mods_from)
             .and_then(|number| self.waits.get(number))
             .is_some_and(|waits| *waits)
+    }
+
+    /// What mods put up, in the order of their places, with the pieces that
+    /// are lost of each. `None` for one whose ground is not known yet.
+    pub(crate) fn of_mods(
+        &self,
+    ) -> impl Iterator<Item = Option<(&PlacedLandmark, &BTreeSet<u32>)>> {
+        let there = self.landmarks.iter().zip(&self.lost).skip(self.mods_from);
+        there
+            .zip(&self.waits)
+            .map(|(it, waits)| (!waits).then_some(it))
+    }
+
+    /// Those that mods put up of which most is gone, by number.
+    pub(crate) fn ruined(&self) -> &BTreeSet<u32> {
+        &self.ruined
+    }
+
+    /// Takes over which of them are dressed in all that their files show.
+    pub(crate) fn dress(&mut self, dressed: impl Iterator<Item = bool>) {
+        let drawn = self.drawn.iter_mut().skip(self.mods_from);
+        for ((now, was), drawn) in dressed.zip(&mut self.dressed).zip(drawn) {
+            if *was != now {
+                *was = now;
+                if let Some(drawn) = drawn {
+                    drawn.is_old = true;
+                }
+            }
+        }
     }
 
     /// The landmarks there are.
@@ -293,6 +360,37 @@ impl LandmarkLayer {
                         Some(landmark.place(at, Quat::IDENTITY).translation)
                     })
             })
+    }
+
+    /// How far from one place towards another the first piece of a landmark is that the camera
+    /// does not look through, in metres.
+    pub(crate) fn met_m(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
+        let (start, end) = (from.to_ecef(), to.to_ecef());
+        let long_m = start.distance(end);
+        let landmarks = self.landmarks.iter().zip(&self.drawn).zip(&self.lost);
+        landmarks
+            .filter_map(|((landmark, drawn), lost)| {
+                let meshes = self.meshes.get(drawn.as_ref()?.meshes)?;
+                let away_m = landmark.foot.to_ecef().distance(start);
+                if away_m > meshes.reach_m + long_m {
+                    return None;
+                }
+                let (from, to) = (landmark.local(start), landmark.local(end));
+                let blocks = meshes.blocks.iter();
+                blocks
+                    .filter(|(number, solid)| {
+                        solid.middle.distance(from) <= solid.half.length() + long_m as f32
+                            && !lost.contains(number)
+                    })
+                    .filter_map(|(_, solid)| {
+                        let back = solid.rotation.inverse();
+                        let own = |at: Vec3| back.rotate(at - solid.middle).as_dvec3();
+                        enters(own(from), own(to), DVec3::ZERO, solid.half.as_dvec3())
+                    })
+                    .min_by(f64::total_cmp)
+            })
+            .min_by(f64::total_cmp)
+            .map(|share| share * long_m)
     }
 
     /// Whether a place in Earth-centred metres is in a room of a landmark.
@@ -353,6 +451,12 @@ impl LandmarkLayer {
                 }
             }
         }
+        let of_mods = self.landmarks.iter().zip(&self.lost).skip(self.mods_from);
+        self.ruined = (0..)
+            .zip(of_mods)
+            .filter(|(_, (landmark, lost))| lost.len() * 2 > landmark.model.pieces().len())
+            .map(|(number, _)| number)
+            .collect();
     }
 
     /// The townspeople on the rides near `moment.eye` and on foot there, with
@@ -490,7 +594,15 @@ impl LandmarkLayer {
         if drawn.is_old
             && let Some(paint) = self.paint
         {
-            drawn.make_again(render, landmark, meshes, lost, paint)?;
+            let is_dressed = (index.checked_sub(self.mods_from))
+                .and_then(|number| self.dressed.get(number))
+                .is_some_and(|it| *it);
+            let gone = if is_dressed {
+                lost.union(&landmark.model.unseen).copied().collect()
+            } else {
+                lost.clone()
+            };
+            drawn.make_again(render, landmark, meshes, &gone, paint)?;
         }
         let slack = if matches!(drawn.look, Look::Whole(_)) {
             WHOLE_SLACK
@@ -511,7 +623,9 @@ impl LandmarkLayer {
                 Look::Plain | Look::Hidden => None,
             };
             drawn.whole.show(render, lit)?;
-            render.set_instance_visible(drawn.plain, look == Look::Plain)?;
+            if let Some(plain) = drawn.plain {
+                render.set_instance_visible(plain, look == Look::Plain)?;
+            }
             drawn.look = look;
         }
         for (ride, running) in landmark.model.rides.iter().zip(&mut drawn.rides) {
@@ -564,6 +678,19 @@ fn plain_pieces(pieces: &[Piece], reach_m: f32) -> impl Iterator<Item = &Piece> 
         .filter(move |piece| piece.extent_m() >= least_m)
 }
 
+/// The mesh of those, if there are any.
+fn plain_mesh(
+    render: &mut dyn RenderPort,
+    pieces: &[Piece],
+    reach_m: f32,
+) -> Result<Option<MeshHandle>, RenderError> {
+    let mesh = pieces_mesh(plain_pieces(pieces, reach_m));
+    if mesh.positions.is_empty() {
+        return Ok(None);
+    }
+    render.create_mesh(mesh).map(Some)
+}
+
 fn make_meshes(
     render: &mut dyn RenderPort,
     model: &Arc<LandmarkModel>,
@@ -571,7 +698,7 @@ fn make_meshes(
     let pieces = model.pieces();
     let reach_m = model.reach_m();
     let whole = dress(render, &pieces)?;
-    let plain = render.create_mesh(pieces_mesh(plain_pieces(&pieces, reach_m)))?;
+    let plain = plain_mesh(render, &pieces, reach_m)?;
     let mut cars = Vec::new();
     for ride in &model.rides {
         // Horses that are alike share their meshes.
@@ -597,6 +724,7 @@ fn make_meshes(
         whole,
         plain,
         cars,
+        blocks: blocks_of(&pieces),
     })
 }
 
@@ -680,7 +808,6 @@ fn stood(
 }
 
 impl Drawn {
-    /// Draws what stands still again, hidden, without the pieces in `lost`.
     /// Takes it out of the scene. The meshes it shares stay, for others or
     /// for when it is put up again.
     fn take_away(self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
@@ -688,13 +815,14 @@ impl Drawn {
         for instance in cars
             .chain([&self.whole])
             .flat_map(Stood::all)
-            .chain([self.plain])
+            .chain(self.plain)
         {
             render.despawn_instance(instance)?;
         }
         self.left.map_or(Ok(()), |left| left.destroy(render))
     }
 
+    /// Draws what stands still again, hidden, without the pieces in `lost`.
     fn make_again(
         &mut self,
         render: &mut dyn RenderPort,
@@ -707,7 +835,7 @@ impl Drawn {
         if lost.is_empty() && self.left.is_none() {
             return Ok(());
         }
-        for instance in self.whole.all().chain([self.plain]) {
+        for instance in self.whole.all().chain(self.plain) {
             render.despawn_instance(instance)?;
         }
         if let Some(old) = self.left.take() {
@@ -722,13 +850,14 @@ impl Drawn {
                 .map(|(_, piece)| piece)
                 .collect();
             let whole = dress(render, &pieces)?;
-            let small = pieces_mesh(plain_pieces(&pieces, meshes.reach_m as f32));
-            let plain = render.create_mesh(small)?;
+            let plain = plain_mesh(render, &pieces, meshes.reach_m as f32)?;
             let left = self.left.insert(Left { whole, plain });
             (&left.whole, left.plain)
         };
         self.whole = stood(render, landmark, whole, paint)?;
-        self.plain = put(render, landmark, (plain, paint), true)?;
+        self.plain = plain
+            .map(|mesh| put(render, landmark, (mesh, paint), true))
+            .transpose()?;
         self.look = Look::Hidden;
         Ok(())
     }
@@ -754,7 +883,9 @@ fn stand(
             run: RideRun::default(),
         });
     }
-    let plain = put(render, landmark, (meshes.plain, paint), true)?;
+    let plain = (meshes.plain)
+        .map(|mesh| put(render, landmark, (mesh, paint), true))
+        .transpose()?;
     Ok(Drawn {
         meshes: index,
         whole,
@@ -813,6 +944,7 @@ mod tests {
             rooms: Vec::new(),
             flags: Vec::new(),
             made_of: Some(ow_destruction::Material::Steel),
+            unseen: BTreeSet::new(),
         })
     }
 
@@ -862,9 +994,10 @@ mod tests {
                 version: ow_mods::Version(1, 0, 0),
                 things_text: text.to_owned(),
                 things: ow_mods::Things::parse(text).unwrap(),
+                files: Vec::new(),
             }],
             count: 1,
-            feet: std::collections::BTreeMap::new(),
+            ..ModsHere::default()
         };
         let mut drawn = |here: &ModsHere| {
             layer.take_mods(&mut ports, here);
@@ -909,6 +1042,54 @@ mod tests {
         assert_eq!(look(50.0, -0.2, true), Some(Look::Whole(true)));
         assert_eq!(look(50.0, -0.2, false), Some(Look::Whole(false)));
         assert_eq!(look(20_000.0, 1.0, true), Some(Look::Hidden));
+    }
+
+    #[test]
+    fn a_wall_hides_somebody_and_a_rail_or_a_pane_does_not() {
+        let paint = [0.5, 0.5, 0.5, 1.0];
+        let wall = Piece::block(Vec3::Y, Vec3::new(4.0, 2.0, 0.3), paint);
+        let rail = Piece::block(Vec3::Y, Vec3::new(4.0, 0.1, 0.1), paint);
+        let pane = Piece::block(Vec3::Y, Vec3::new(4.0, 2.0, 0.02), [0.5, 0.5, 0.5, 0.3]);
+        let tent = Piece::new(
+            PieceShape::Prism { sides: 4, top: 0.0 },
+            Vec3::Y,
+            Vec3::splat(4.0),
+            paint,
+        );
+        let blocks = blocks_of(&[rail, pane, wall, tent]);
+        let numbers: Vec<u32> = blocks.iter().map(|(number, _)| *number).collect();
+        assert_eq!(numbers, vec![2]);
+    }
+
+    #[test]
+    fn the_camera_meets_a_wall_that_has_not_come_down() {
+        let paint = [0.5, 0.5, 0.5, 1.0];
+        let wall = Piece::block(Vec3::Y, Vec3::new(4.0, 2.0, 0.4), paint);
+        let mut walls = LandmarkModel::clone(&model());
+        walls.assembly = Assembly::new(vec![Part {
+            name: "wall".to_owned(),
+            on: None,
+            at: Vec3::ZERO,
+            connection: Connection::Fixed,
+            pieces: vec![wall],
+        }])
+        .unwrap();
+        let place = placed(&Arc::new(walls), 34.0);
+        let mut layer = LandmarkLayer::new(vec![place.clone()]);
+        let at = |x: f32, z: f32| {
+            Geodetic::from_ecef(
+                place
+                    .place(Vec3::new(x, 1.0, z), Quat::IDENTITY)
+                    .translation,
+            )
+        };
+        let met_m = |layer: &LandmarkLayer, x: f32| layer.met_m(at(x, 3.0), at(x, -3.0));
+        assert_eq!(met_m(&layer, 0.0), None, "it has not been drawn yet");
+        layer.update(&mut ClientPorts::null(), &moment(&place, 20.0, 0.0));
+        assert!((met_m(&layer, 0.0).unwrap() - 2.8).abs() < 0.01);
+        assert_eq!(met_m(&layer, 3.0), None, "past its end");
+        layer.lost[0].insert(0);
+        assert_eq!(met_m(&layer, 0.0), None);
     }
 
     #[test]

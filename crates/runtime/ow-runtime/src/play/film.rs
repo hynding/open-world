@@ -164,6 +164,7 @@ mod tests {
             wall_m,
             elapsed_s,
             looks_past: false,
+            low_m: 0.0,
         }
     }
 

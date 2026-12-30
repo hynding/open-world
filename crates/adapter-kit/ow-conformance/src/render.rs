@@ -5,8 +5,8 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle, LightDesc,
     LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData,
-    MeshHandle, RenderError, RenderPort, Ripple, SeaDesc, Slabs, Swell, TextureData, TextureFormat,
-    TextureHandle,
+    MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Slabs, Swell, TextureData,
+    TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -366,6 +366,54 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             port.create_material(foaming(1.5)),
             "more foam than there is",
         )?;
+        let relief = Relief {
+            deep_m: 0.1,
+            level: 0.8,
+            moves_m: [20.0, 30.0],
+            fades_m: [40.0, 60.0],
+        };
+        let depths = must(
+            port.create_texture(TextureData {
+                format: TextureFormat::Rgba8Linear,
+                ..white()
+            }),
+            "a picture of depths",
+        )?;
+        let deep = |relief: Relief, picture: bool| MaterialDesc {
+            roughness_texture: picture.then_some(depths),
+            relief: Some(relief),
+            ..MaterialDesc::default()
+        };
+        let wall = must(
+            port.create_material(deep(relief, true)),
+            "a material with relief",
+        )?;
+        must(port.destroy_material(wall), "destroy_material")?;
+        ensure_err(
+            port.create_material(deep(relief, false)),
+            "relief without a picture of it",
+        )?;
+        ensure_err(
+            port.create_material(deep(
+                Relief {
+                    deep_m: 0.0,
+                    ..relief
+                },
+                true,
+            )),
+            "relief of no depth",
+        )?;
+        ensure_err(
+            port.create_material(deep(
+                Relief {
+                    fades_m: [60.0, 40.0],
+                    ..relief
+                },
+                true,
+            )),
+            "relief that is gone before it fades",
+        )?;
+        must(port.destroy_texture(depths), "destroy_texture")?;
         let swaying = |sway_m: f32| MaterialDesc {
             sway_m,
             ..MaterialDesc::default()
@@ -464,6 +512,9 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             wind: ow_math::Vec3::new(3.0, -2.0, 0.5),
         });
         port.set_origin(DVec3::new(-2.5e6, -4.6e6, 3.5e6));
+        for share in [0.5, f32::NAN, 0.0, 7.0, 1.0] {
+            port.set_sharpness(share);
+        }
         Ok(())
     });
 

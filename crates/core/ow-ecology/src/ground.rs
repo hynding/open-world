@@ -39,6 +39,15 @@ const BROWN: f64 = 0.72;
 /// Darker than this it is water or a shadow as it is.
 const BLACK: [f64; 2] = [0.03, 0.08];
 
+/// Pale ground that is greener or bluer than it is red is the stain of a pool or a painted roof
+/// that a coarse picture spreads over what lies round it: how bright it is, the more of green
+/// or blue against its red, and its blue against its green, which is less in lawns.
+const PALE: [f64; 2] = [0.42, 0.55];
+const COLD: [f64; 2] = [1.0, 1.05];
+const NOT_LAWN: [f64; 2] = [0.76, 0.86];
+/// The colour of bare ground against its brightness, which such stains are given.
+const BARE: [f64; 3] = [1.07, 1.0, 0.86];
+
 /// 0 below a span of values, 1 above it and a straight line between.
 fn ramp(value: f64, [from, to]: [f64; 2]) -> f64 {
     ((value - from) / (to - from)).clamp(0.0, 1.0)
@@ -81,17 +90,31 @@ fn without_shade(color: [f64; 3]) -> [f64; 3] {
     now
 }
 
+/// Pale ground without the stain of a pool beside it. Anything else stays as it is.
+fn without_stain(color: [f64; 3]) -> [f64; 3] {
+    let [red, green, blue] = color;
+    let bright = brightness(color);
+    let share = ramp(bright, PALE)
+        * ramp(green.max(blue) / red.max(1e-3), COLD)
+        * ramp(blue / green.max(1e-3), NOT_LAWN);
+    let mut now = color;
+    for (channel, bare) in now.iter_mut().zip(BARE) {
+        *channel = lerp(*channel, bright * bare, share);
+    }
+    now
+}
+
 /// Colours a picture of the land taken in the dry season as the land looks
-/// with this growth, and takes the shade of plants off the ground between them. `pixels` holds four bytes each: red, green, blue and
-/// one that is left alone. Streets, roofs and sand
-/// stay as they are.
+/// with this growth, takes the shade of plants off the ground between them and the stains of
+/// pools off the ground round them. `pixels` holds four bytes each: red, green, blue and one
+/// that is left alone. Streets, roofs and sand stay as they are.
 pub fn color_ground(pixels: &mut [u8], growth: Growth) {
     let fresh = growth.grass.clamp(0.0, 1.0) * MOST_COVERED;
     for pixel in pixels.as_chunks_mut::<PIXEL_BYTES>().0 {
         let [red, green, blue, _] = pixel;
         let seen = [*red, *green, *blue].map(|channel| f64::from(channel) / 255.0);
         let covered = dry_share(seen) * fresh;
-        let was = without_shade(seen);
+        let was = without_stain(without_shade(seen));
         if covered <= 0.0 && was == seen {
             continue;
         }
@@ -125,6 +148,22 @@ mod tests {
             [30, 60, 90],
         ] {
             assert_eq!(after(stays, Growth::SPRING), stays);
+        }
+    }
+
+    #[test]
+    fn pale_ground_beside_a_pool_is_not_blue() {
+        for stained in [[165, 198, 188], [170, 205, 210], [150, 180, 160]] {
+            let [red, green, blue] = after(stained, Growth::SPRING);
+            assert!(red > green && green > blue, "{stained:?}");
+        }
+        // A sunny lawn, snow and water keep their colours.
+        let dry = Growth {
+            grass: 0.0,
+            ..Growth::SPRING
+        };
+        for stays in [[130, 170, 90], [250, 250, 250], [60, 110, 140]] {
+            assert_eq!(after(stays, dry), stays);
         }
     }
 

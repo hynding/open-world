@@ -227,6 +227,26 @@ impl Foam {
     pub const DEPTHS_M: [f32; 2] = [-2.0, 12.0];
 }
 
+/// How far a surface seen from near stands out or is set back from place to place: windows lie
+/// deep in a wall, and bricks stand out from the mortar between them. The surface itself stays
+/// flat; what is seen of it and how light falls on it are worked out for each pixel.
+///
+/// The red channel of [`MaterialDesc::roughness_texture`] says where each place lies, from 0 for
+/// the deepest to 1 for what stands out the most.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Relief {
+    /// How far a place at 1 stands before one at 0, in metres, above 0.
+    pub deep_m: f32,
+    /// What the picture says of places that lie on the surface itself, 0 to 1.
+    pub level: f32,
+    /// How far from the camera places start to be drawn without being moved aside by their
+    /// depth, and from where on none is, in metres. Light still falls on them by it.
+    pub moves_m: [f32; 2],
+    /// How far from the camera light starts to fall on the surface as if it were flat, and from
+    /// where on it does, in metres.
+    pub fades_m: [f32; 2],
+}
+
 /// A physically based surface, following the glTF material model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterialDesc {
@@ -291,6 +311,10 @@ pub struct MaterialDesc {
     /// a vertex colour's red says how deep it is, over [`Foam::DEPTHS_M`]. A renderer that
     /// cannot do this leaves it out.
     pub foam: Option<Foam>,
+    /// The depth of the surface seen from near, which needs a [`Self::roughness_texture`]. A
+    /// renderer that cannot do this, or that has a material with waves, grain or sway as well,
+    /// draws the surface flat.
+    pub relief: Option<Relief>,
     /// How far a strong wind moves the surface where a vertex colour's alpha
     /// is 1, in metres, and in proportion where it is less: leaves sway and
     /// the foot of a trunk does not. That alpha then says only this. The
@@ -329,6 +353,7 @@ impl Default for MaterialDesc {
             swell_fades_m: [1_000.0, 2_000.0],
             grain: None,
             foam: None,
+            relief: None,
             sway_m: 0.0,
             clear_within_m: 0.0,
             beyond_fog: false,
@@ -346,7 +371,7 @@ impl MaterialDesc {
     }
 
     /// Checks that the ripples and the swell are few enough, and that they,
-    /// the grain and the sway make sense.
+    /// the grain, the relief and the sway make sense.
     pub fn validate(&self) -> Result<(), RenderError> {
         if self.ripples.len() > MAX_RIPPLES {
             return Err(RenderError::InvalidData(format!(
@@ -417,6 +442,20 @@ impl MaterialDesc {
         if !is_sound {
             return Err(RenderError::InvalidData(
                 "the grain of a material has a number that cannot be".to_owned(),
+            ));
+        }
+        let is_sound = self.relief.is_none_or(|relief| {
+            self.roughness_texture.is_some()
+                && relief.deep_m.is_finite()
+                && relief.deep_m > 0.0
+                && (0.0..=1.0).contains(&relief.level)
+                && [relief.moves_m, relief.fades_m].iter().all(|[from, to]| {
+                    from.is_finite() && to.is_finite() && 0.0 <= *from && from < to
+                })
+        });
+        if !is_sound {
+            return Err(RenderError::InvalidData(
+                "the relief of a material has a number that cannot be, or no picture".to_owned(),
             ));
         }
         if !(0.0..=1.0).contains(&self.alpha_cutoff) || self.alpha_blend && self.alpha_cutoff > 0.0

@@ -7,13 +7,14 @@
 use super::damage::StandingKey;
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext};
+use ow_built::CHAIR_OUT_M;
 use ow_character::{Mode, RestRules};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_net::PeerId;
 
 /// How far in front of a bench someone who gets up stands, in metres.
-pub(super) const STANDS_AHEAD_M: f64 = 0.8;
+const STANDS_AHEAD_M: f64 = 0.8;
 /// Two people sit this far apart, in metres along the bench.
 const APART_M: f64 = 0.8;
 /// A stick pushed less than this is not a move.
@@ -26,10 +27,8 @@ pub(super) struct Sits {
     bench: StandingKey,
     /// Which end of it: 0 or 1.
     end: usize,
-    /// Where the feet are, on the ground.
-    place: Geodetic,
-    /// The compass direction the bench faces, in radians.
-    heading_rad: f64,
+    /// Where that is.
+    seat: Seat,
 }
 
 /// A bench near enough to sit down on.
@@ -40,6 +39,38 @@ pub(super) struct Bench {
     pub(super) foot: Geodetic,
     /// The compass direction it faces, in radians.
     pub(super) heading_rad: f64,
+    /// Whether it is two chairs that face each other over a table.
+    pub(super) is_a_table: bool,
+}
+
+/// Where whoever sits at an end of a bench is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Seat {
+    /// Where their feet are, on the ground.
+    pub(super) place: Geodetic,
+    /// Where they stand before they sit down and once they are up.
+    pub(super) before: Geodetic,
+    /// The compass direction they look, in radians.
+    pub(super) heading_rad: f64,
+}
+
+/// The seat at an end of a bench, 0 or 1.
+pub(super) fn seat_at(bench: &Bench, end: usize) -> Seat {
+    if bench.is_a_table {
+        // Whoever sits to the right looks to the left. They come from the street.
+        let side = end as f64 * 2.0 - 1.0;
+        let along_m = side * CHAIR_OUT_M;
+        return Seat {
+            place: by_bench(bench, 0.0, along_m),
+            before: by_bench(bench, STANDS_AHEAD_M, along_m),
+            heading_rad: bench.heading_rad - side * std::f64::consts::FRAC_PI_2,
+        };
+    }
+    Seat {
+        place: by_bench(bench, 0.0, end_along_m(end)),
+        before: by_bench(bench, STANDS_AHEAD_M, end_along_m(end)),
+        heading_rad: bench.heading_rad,
+    }
 }
 
 /// Who sits, kept as a resource of the server's world for checks and tools
@@ -67,7 +98,7 @@ pub(super) fn by_bench(bench: &Bench, ahead_m: f64, along_m: f64) -> Geodetic {
 
 /// How far along a bench from its middle someone sits at an end of it, 0 or
 /// 1, in metres.
-pub(super) fn end_along_m(end: usize) -> f64 {
+fn end_along_m(end: usize) -> f64 {
     (end as f64 - 0.5) * APART_M
 }
 
@@ -127,13 +158,11 @@ impl PlayServer {
         let Some((bench, end)) = self.bench_near(player) else {
             return false;
         };
-        let place = by_bench(&bench, 0.0, end_along_m(end));
         if let Some(player) = self.players.get_mut(&peer) {
             player.sits = Some(Sits {
                 bench: bench.key,
                 end,
-                place,
-                heading_rad: bench.heading_rad,
+                seat: seat_at(&bench, end),
             });
             player.fighter.bout.call_off();
         }
@@ -148,13 +177,11 @@ impl PlayServer {
         let Some(sits) = player.sits.take() else {
             return;
         };
-        let ahead = ow_character::heading_vector(sits.heading_rad);
-        let at = LocalFrame::at(sits.place).to_world(ahead * STANDS_AHEAD_M);
-        let at = Geodetic::from_ecef(at);
+        let at = sits.seat.before;
         let height_m = self
             .ground
-            .surface_m(at.latitude_rad, at.longitude_rad, sits.place.height_m)
-            .unwrap_or(sits.place.height_m);
+            .surface_m(at.latitude_rad, at.longitude_rad, sits.seat.place.height_m)
+            .unwrap_or(sits.seat.place.height_m);
         player.place = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);
     }
 
@@ -183,8 +210,8 @@ impl PlayServer {
                 up.push(*peer);
                 continue;
             }
-            player.place = sits.place;
-            player.character.facing_rad = sits.heading_rad;
+            player.place = sits.seat.place;
+            player.character.facing_rad = sits.seat.heading_rad;
             player.character.velocity = DVec3::ZERO;
             player.speed_m_s = 0.0;
             player.climb_m_s = 0.0;
@@ -220,5 +247,38 @@ fn rests(player: &mut Player, dt: f64, rules: &RestRules, full: &ow_character::C
     character.health = (character.health + health).min(full.health);
     if rules.eases_in_s > 0.0 {
         player.fighter.injuries.treat(dt / rules.eases_in_s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_destruction::{ObjectKey, ObjectKind};
+    use ow_geo::TileId;
+
+    #[test]
+    fn two_at_a_table_look_at_each_other_and_come_from_the_street() {
+        let foot = Geodetic::from_degrees(34.0, -118.5, 20.0);
+        let bench = Bench {
+            key: (
+                TileId::containing(15, foot.latitude_rad, foot.longitude_rad),
+                ObjectKey::new(ObjectKind::Prop, 1),
+            ),
+            foot,
+            heading_rad: 0.7,
+            is_a_table: true,
+        };
+        let frame = LocalFrame::at(foot);
+        let [left, right] = [0, 1].map(|end| seat_at(&bench, end));
+        let (a, b) = (
+            frame.to_local(left.place.to_ecef()),
+            frame.to_local(right.place.to_ecef()),
+        );
+        assert!((a.distance(b) - 2.0 * CHAIR_OUT_M).abs() < 0.01);
+        let looks = ow_character::heading_vector(left.heading_rad);
+        assert!(looks.dot((b - a).normalize_or(DVec3::ZERO)) > 0.99);
+        assert!(looks.dot(ow_character::heading_vector(right.heading_rad)) < -0.99);
+        let ahead = ow_character::heading_vector(bench.heading_rad);
+        assert!(frame.to_local(left.before.to_ecef()).dot(ahead) > 0.5);
     }
 }

@@ -337,7 +337,7 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
                 known(one.words.split(": ").next().unwrap());
                 known(&one.words);
             }
-            let hint = hint(activity, &name);
+            let hint = hint(activity, &name, &|_| true);
             for part in hint.split(". ").filter(|part| !part.is_empty()) {
                 known(part);
                 assert!(!language.line(&hint).contains(part), "{hint}");
