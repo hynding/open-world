@@ -30,9 +30,26 @@ const LEAST_PART_KG: f32 = 0.05;
 const LIFT_IN_WATER: f32 = 1.35;
 /// How quickly the sea slows a part that is under, per second.
 const DRAG_IN_WATER_PER_S: f32 = 2.5;
+/// The fastest a part goes, in metres per second, and turns, in radians per second. The limbs
+/// of a small animal weigh next to nothing, and joints and ground between them can wind such a
+/// part up without end where nothing holds it.
+const PART_MOST_M_S: f32 = 90.0;
+const PART_MOST_RAD_S: f32 = 40.0;
 /// How far under the terrain a trunk is taken to have gone through it, in
 /// metres.
 const THROUGH_GROUND_M: f64 = 1.5;
+
+/// A speed or a spin that is no longer than `most`; none at all where it is no number.
+fn held_to(fast: Vec3, most: f32) -> Vec3 {
+    let length = fast.length();
+    if !length.is_finite() {
+        Vec3::ZERO
+    } else if length > most {
+        fast * (most / length)
+    } else {
+        fast
+    }
+}
 
 /// How someone goes down.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -281,6 +298,11 @@ impl Ragdoll {
             let Ok(state) = physics.body_state(*body) else {
                 continue;
             };
+            let velocity = held_to(state.linear_velocity, PART_MOST_M_S);
+            let spin = held_to(state.angular_velocity, PART_MOST_RAD_S);
+            if velocity != state.linear_velocity || spin != state.angular_velocity {
+                let _ = physics.set_body_velocity(*body, velocity, spin);
+            }
             pose.translation = state.transform.translation;
             pose.rotation = state.transform.rotation;
             if index == 0 {
@@ -407,5 +429,20 @@ impl PlayServer {
             self.person_size(),
             self.ragdoll_rules.person_kg.max(1.0) as f32,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_keeps_its_way_but_not_an_endless_speed() {
+        let slow = Vec3::new(3.0, 4.0, 0.0);
+        assert_eq!(held_to(slow, 5.0), slow);
+        let fast = held_to(slow * 1.0e6, 10.0);
+        assert!((fast - Vec3::new(6.0, 8.0, 0.0)).length() < 1.0e-4);
+        assert_eq!(held_to(Vec3::new(f32::NAN, 0.0, 0.0), 5.0), Vec3::ZERO);
+        assert_eq!(held_to(Vec3::new(f32::INFINITY, 0.0, 0.0), 5.0), Vec3::ZERO);
     }
 }

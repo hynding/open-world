@@ -19,11 +19,14 @@
 //! A blast is energy too: [`blast_kpa`] says how hard it pushes the air at a distance,
 //! and [`BlastRules`] what that does.
 //!
-//! [`DigRules`] say how much a spade takes out of sand and earth.
+//! [`DigRules`] say how much a spade takes out of sand and earth, and [`castle_part`] what a
+//! castle of sand is made of.
 //! [`BuriedRules`] and [`buried_near`] say what lies in them that somebody lost.
 //! [`SlideRules`] say when rain brings steep banks down on the roads.
 //!
 //! [`StructureRules`] and [`overborne`] say when a building without some of its walls falls.
+//!
+//! [`MendingRules`] say when a town has mended what was broken.
 //!
 //! All of it is plain maths with no clock and no random source of its
 //! own.
@@ -40,7 +43,9 @@ mod gas;
 mod hydrant;
 mod impact;
 mod material;
+mod mending;
 mod quake;
+mod sandcastle;
 mod slide;
 mod structure;
 
@@ -61,8 +66,10 @@ pub use impact::{
     DestructionRules, crash, damage_from, energy_to_break_j, impact_energy_j, power_left,
 };
 pub use material::{Failure, Material};
+pub use mending::MendingRules;
 pub use quake::{
     Quake, QuakeRules, aftershocks, peak_velocity_m_s, shaking_seconds, share_failing,
 };
+pub use sandcastle::{CASTLE_PARTS, CastlePart, SandcastleRules, castle_part};
 pub use slide::SlideRules;
 pub use structure::{StructureRules, overborne};

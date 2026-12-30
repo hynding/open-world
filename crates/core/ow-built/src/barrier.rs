@@ -383,10 +383,29 @@ fn add_panels(
         let Made { bars, posts } = made_of(barrier.kind, f64::from(barrier.height_m));
         // How far the post at the end of the last panel is along.
         let mut posted_m = f64::NEG_INFINITY;
+        // Panels that stand side by side are drawn as one, without the ends nobody sees.
+        let mut runs: Vec<(f64, f64)> = Vec::new();
+        let mut goes_on = false;
         for (from_m, to_m) in panels_along(barrier, &laid) {
             if !stands(numbers.next(barrier.kind)) || barrier.height_m <= 0.0 {
+                goes_on = false;
                 continue;
             }
+            match runs.last_mut().filter(|_| goes_on) {
+                Some(run) => run.1 = to_m,
+                None => runs.push((from_m, to_m)),
+            }
+            goes_on = true;
+            if let Some((high_m, color)) = posts {
+                for at_m in [from_m, to_m] {
+                    if at_m > posted_m {
+                        add_post(mesh, ground, &laid, at_m, high_m, color);
+                        posted_m = at_m;
+                    }
+                }
+            }
+        }
+        for (from_m, to_m) in runs {
             let along = between(&laid, from_m, to_m);
             for (bar, color, cladding) in &bars {
                 let color = linear(*color, 1.0);
@@ -395,14 +414,6 @@ fn add_panels(
                         add_clad_bar(mesh, &world, &along, bar, (color, *cladding));
                     }
                     None => add_bar(mesh, &world, &along, bar, color),
-                }
-            }
-            if let Some((high_m, color)) = posts {
-                for at_m in [from_m, to_m] {
-                    if at_m > posted_m {
-                        add_post(mesh, ground, &laid, at_m, high_m, color);
-                        posted_m = at_m;
-                    }
                 }
             }
         }
@@ -704,8 +715,8 @@ mod tests {
         assert!((second.ends.1.height_m - 11.0).abs() < 0.02, "{second:?}");
         assert_eq!(all[2].ends.0, second.ends.1);
         let boxes = |mesh: &BuiltMesh| mesh.indices.len() / 36;
-        // Four panels and five posts of fence, and four of hedge.
-        assert_eq!(boxes(&barriers_mesh_as(&tile, &|_| true)), 13);
+        // One run of panels and five posts of fence, and one of hedge.
+        assert_eq!(boxes(&barriers_mesh_as(&tile, &|_| true)), 7);
         // A panel that is down leaves the posts of those beside it.
         let gap = barriers_mesh_as(&tile, &|number| number != second.number);
         let mut without = tile.clone();
@@ -713,9 +724,9 @@ mod tests {
         assert!(without.leave_out_fences(at(0.0, 0.0), 1_000.0) > 0);
         assert!(panels(&without).is_empty());
         assert_eq!(boxes(&barriers_mesh_as(&without, &|_| true)), 0);
-        assert_eq!(boxes(&gap), 12);
+        assert_eq!(boxes(&gap), 8);
         let end = barriers_mesh_as(&tile, &|number| number != FIRST_PANEL);
-        assert_eq!(boxes(&end), 11);
+        assert_eq!(boxes(&end), 6);
     }
 
     #[test]
@@ -747,12 +758,11 @@ mod tests {
             from(FIRST_STRONG_PANEL + 4, 3)
         );
         let boxes = |mesh: &BuiltMesh| mesh.indices.len() / 36;
-        // Wall and stone four times over, fence as before, three rails on
-        // four posts.
+        // Wall and stone, fence as before, and a rail on four posts. A gap leaves two runs.
         let all = barriers_mesh_as(&tile, &|_| true);
-        assert_eq!(boxes(&all), 8 + 9 + 7);
+        assert_eq!(boxes(&all), 2 + 6 + 5);
         let gap = barriers_mesh_as(&tile, &|number| number != FIRST_STRONG_PANEL + 1);
-        assert_eq!(boxes(&gap), 6 + 9 + 7);
+        assert_eq!(boxes(&gap), 4 + 6 + 5);
     }
 
     #[test]

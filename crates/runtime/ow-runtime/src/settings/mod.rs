@@ -16,6 +16,7 @@ pub(crate) use buttons::{BUTTONS, button_name};
 pub use keys::{ACTIONS, KeyMap};
 pub(crate) use language::Interpreter;
 pub use language::Language;
+pub(crate) use menu::Whereabouts;
 pub use menu::{Menu, Pressed};
 pub use units::Units;
 pub use world::OwnWorld;
@@ -26,7 +27,9 @@ use crate::play::sound::Hearing;
 use ow_port_platform::Viewport;
 use ow_port_storage::StoragePort;
 use ow_port_voice::NARRATION_PERCENT;
+use ow_session::PlayerActivity;
 use ow_sound::EarRules;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 /// The name the settings are kept under.
@@ -103,6 +106,13 @@ pub struct Settings {
     pub drive_help: bool,
     /// Whether a throw that would pass close by somebody goes to them.
     pub aim_help: bool,
+    /// The mouse looks around from a click on, and its buttons strike and guard. Otherwise
+    /// it does while a button is held.
+    pub mouse_looks: bool,
+    /// Whoever does something for the first time is told the controls for it.
+    pub hints: bool,
+    /// What they were told them for already, a word each.
+    pub hints_seen: BTreeSet<String>,
     /// Someone who walks against a wall climbs it without being told to.
     pub climbs: bool,
     /// Which of their own runs of a challenge they race.
@@ -150,6 +160,9 @@ impl Default for Settings {
             sides_turn: false,
             drive_help: false,
             aim_help: false,
+            mouse_looks: true,
+            hints: true,
+            hints_seen: BTreeSet::new(),
             climbs: false,
             race: Race::Best,
             pace_percent: 100,
@@ -245,6 +258,8 @@ impl Settings {
             ("drive_help", bit(self.drive_help)),
             ("aim_help", bit(self.aim_help)),
             ("climbs", bit(self.climbs)),
+            ("mouse_looks", bit(self.mouse_looks)),
+            ("hints", bit(self.hints)),
             ("pace_percent", self.pace_percent),
             ("left_handed", bit(self.left_handed)),
             ("rumble", bit(self.rumble)),
@@ -265,6 +280,9 @@ impl Settings {
         let _ = writeln!(text, "language {}", self.language.tag());
         let _ = writeln!(text, "race {}", self.race.word());
         self.world.write(&mut text);
+        for word in &self.hints_seen {
+            let _ = writeln!(text, "hint_seen {word}");
+        }
         self.keys.write(&mut text);
         self.buttons.write(&mut text);
         self.rigs.wheel.write("wheel", &mut text);
@@ -298,6 +316,13 @@ impl Settings {
                 "stick" => self.rigs.stick = Rig::read(value),
                 _ => {}
             }
+            if name == "hint_seen" {
+                // No more than there are ways of going about.
+                if self.hints_seen.len() < PlayerActivity::ALL.len() {
+                    self.hints_seen.insert(value.trim().to_owned());
+                }
+                continue;
+            }
             if name == "language" {
                 self.language = Language::of_tag(value.trim()).unwrap_or(self.language);
                 continue;
@@ -330,6 +355,8 @@ impl Settings {
                 "drive_help" => self.drive_help = on,
                 "aim_help" => self.aim_help = on,
                 "climbs" => self.climbs = on,
+                "mouse_looks" => self.mouse_looks = on,
+                "hints" => self.hints = on,
                 "pace_percent" => self.pace_percent = number.clamp(50, 100),
                 "left_handed" => self.left_handed = on,
                 "rumble" => self.rumble = on,
@@ -444,6 +471,9 @@ mod tests {
             stick_rest_percent: 25,
             sticks_swapped: true,
             race: Race::Last,
+            mouse_looks: false,
+            hints: false,
+            hints_seen: ["driving", "on_foot"].map(str::to_owned).into(),
             narration_percent: 150,
             ..Settings::default()
         };
@@ -504,9 +534,9 @@ mod tests {
             large.text_scale(screen(480, 270, 1.0)),
             270.0 / FITS_FROM_PX
         );
-        // A heading, a hint and nine choices reach the bottom of a phone on its side.
+        // A heading, a hint, nine choices and the way back fit a phone on its side.
         let scale = large.text_scale(screen(740, 360, 1.0));
-        assert!(crate::play::panel_line_middle_px(10) * scale < 360.0 - 10.0);
+        assert!(crate::play::panel_line_middle_px(11, 12) * scale < 360.0 - 10.0);
         assert_eq!(large.text_scale(screen(480, 60, 1.0)), SMALLEST);
     }
 }

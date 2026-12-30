@@ -482,15 +482,7 @@ impl PlayServer {
 
     /// Whether a player on foot at a place may give first aid.
     fn may_give_aid(&self, player: &super::Player) -> bool {
-        let on_foot = player.driving.is_none()
-            && player.riding.is_none()
-            && player.air.is_none()
-            && player.seat.is_none()
-            && player.berth.is_none()
-            && player.surf.is_none()
-            && !player.is_carried()
-            && !player.composure.is_down();
-        on_foot
+        player.is_on_own_feet()
             && self.medics.call.as_ref().is_some_and(|call| {
                 !call.first_aid
                     && !matches!(call.stage, Stage::Out { .. })

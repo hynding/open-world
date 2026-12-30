@@ -15,6 +15,7 @@ use ow_math::{DVec3, SeededRng, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::ServerArea;
+use ow_sound::NoiseKind;
 
 /// How near the end of a house's path somebody is who goes in, in metres.
 const GATE_WITHIN_M: f64 = 4.5;
@@ -297,6 +298,8 @@ impl PlayServer {
                     let said = format!("{}: {line}", super::given(&person.identity));
                     player.said = Some((said, seconds + CALLS_FOR_S));
                     self.town.daily_watch.hailed += 1;
+                    self.noise
+                        .make(NoiseKind::Says, person.place.to_ecef(), 0.0);
                 }
             }
         }

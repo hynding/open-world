@@ -10,10 +10,11 @@
 
 use super::strike::resource;
 use super::{Coast, SAPLINGS_EAST_M, Session, expect, lock};
-use crate::play::{CollapseWatch, DamageWatch, GoOff};
+use crate::play::{CollapseWatch, DamageWatch, GoOff, NoiseWatch};
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
+use ow_sound::{NoiseKind, Recipe};
 
 /// How far north of the start the cabin's middle stands, in metres.
 const CABIN_NORTH_M: f64 = 60.0;
@@ -141,6 +142,18 @@ pub fn check_collapse(
     )?;
     expect(fell_after_s > 0.3, || {
         format!("it fell all at once, {fell_after_s:.2} s after the blast")
+    })?;
+    let creaked = resource::<NoiseWatch>(&session)
+        .made
+        .contains_key(&NoiseKind::Creak);
+    let falls = lock(&session.shared)
+        .noises
+        .iter()
+        .flat_map(|noise| noise.voicings())
+        .filter(|voicing| voicing.recipe == Recipe::Collapse)
+        .count();
+    expect(creaked && falls == 1, || {
+        format!("it was heard to creak: {creaked}, and to come down {falls} times")
     })?;
     let save = saved(&session)?;
     expect(heaps(&save.damage) == 1, || {

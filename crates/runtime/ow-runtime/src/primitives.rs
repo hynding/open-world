@@ -1,6 +1,7 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
 use crate::apart::Marks;
+use crate::beasts::push_beast;
 use crate::bike_mesh::push_bike;
 use crate::body::Costume;
 use crate::body::{
@@ -18,7 +19,6 @@ use crate::helicopter_mesh::{hub, push_helicopter, rotor_mesh};
 use crate::horse_mesh::push_horse;
 use crate::ice_cream_truck_mesh::push_ice_cream_truck;
 use crate::jet_ski_mesh::push_jet_ski;
-use crate::night_mesh::{push_bobcat, push_mountain_lion, push_opossum, push_raccoon, push_skunk};
 use crate::occasion_mesh::{push_clean_up, push_float, push_litter, push_wallet, push_wedding};
 use crate::plane_mesh::push_plane;
 use crate::play::lamps::shown_by;
@@ -1325,36 +1325,6 @@ pub(crate) fn figure_mesh_of(
                 position[1] += floor - low;
             }
         }
-        StandIn::Bird => {
-            // Wings spread and level: `w` is the span, `h` the body's
-            // height, `l` beak to tail.
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.5, 0.0),
-                Vec3::new(w * 0.13, h, l * 0.62),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.6, -l * 0.4),
-                Vec3::new(w * 0.07, h * 0.6, l * 0.2),
-                shade(color, 0.85),
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.45, l * 0.4),
-                Vec3::new(w * 0.16, h * 0.3, l * 0.2),
-                shade(color, 0.7),
-            );
-            for side in [-1.0, 1.0] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(side * w * 0.28, floor + h * 0.75, -l * 0.02),
-                    Vec3::new(w * 0.44, h * 0.28, l * 0.36),
-                    shade(color, 0.8),
-                );
-            }
-        }
         StandIn::BrokenHydrant => {
             // The flange it was bolted to, and the end of the pipe.
             for (across, high) in [(1.0, 0.03), (0.55, 0.1)] {
@@ -1426,149 +1396,20 @@ pub(crate) fn figure_mesh_of(
         StandIn::Dolphin | StandIn::Whale | StandIn::SeaLion | StandIn::Shark => {
             push_swimmer(&mut mesh, kind, size, floor, color);
         }
-        StandIn::Dog => {
-            // Four legs, a body, a neck and head, ears and a tail.
-            let legs = h * 0.42;
-            for (x, z) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.32), (0.3, 0.32)] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(w * x, floor + legs * 0.5, l * z),
-                    Vec3::new(w * 0.25, legs, l * 0.1),
-                    shade(color, 0.8),
-                );
-            }
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + legs + h * 0.16, l * 0.02),
-                Vec3::new(w, h * 0.32, l * 0.72),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.82, -l * 0.4),
-                Vec3::new(w * 0.7, h * 0.3, l * 0.2),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.76, -l * 0.47),
-                Vec3::new(w * 0.4, h * 0.14, l * 0.06),
-                shade(color, 0.6),
-            );
-            for side in [-0.28, 0.28] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(w * side, floor + h * 0.96, -l * 0.36),
-                    Vec3::new(w * 0.14, h * 0.08, l * 0.06),
-                    shade(color, 0.6),
-                );
-            }
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.72, l * 0.44),
-                Vec3::new(w * 0.14, h * 0.3, l * 0.12),
-                shade(color, 0.8),
-            );
+        // What moves of these by itself is drawn apart.
+        StandIn::Bird
+        | StandIn::Dog
+        | StandIn::Coyote
+        | StandIn::Deer
+        | StandIn::Rabbit
+        | StandIn::Raccoon
+        | StandIn::Bobcat
+        | StandIn::MountainLion
+        | StandIn::Skunk
+        | StandIn::Opossum => {
+            push_beast(&mut mesh, kind, size, floor, color);
         }
-        StandIn::Coyote | StandIn::Deer => {
-            // Thin legs, a body, a neck that reaches forward and up, a
-            // head, ears and a tail, all as wide as the animal is.
-            let is_deer = kind == StandIn::Deer;
-            let legs = h * if is_deer { 0.5 } else { 0.45 };
-            let body_h = h * if is_deer { 0.27 } else { 0.3 };
-            for (x, z) in [(-0.32, -0.28), (0.32, -0.28), (-0.32, 0.33), (0.32, 0.33)] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(w * x, floor + legs * 0.5, l * z),
-                    Vec3::new(w * 0.2, legs, l * 0.06),
-                    shade(color, 0.7),
-                );
-            }
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + legs + body_h * 0.5, l * 0.03),
-                Vec3::new(w * 0.9, body_h, l * 0.7),
-                color,
-            );
-            let head_y = h * if is_deer { 0.87 } else { 0.8 };
-            // The neck, from the shoulders to the head.
-            let neck_low = legs + body_h * 0.4;
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + (neck_low + head_y) * 0.5, -l * 0.32),
-                Vec3::new(w * 0.38, head_y - neck_low, l * 0.13),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + head_y, -l * 0.4),
-                Vec3::new(w * 0.42, h * 0.13, l * 0.18),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + head_y - h * 0.02, -l * 0.49),
-                Vec3::new(w * 0.24, h * 0.07, l * 0.08),
-                shade(color, 0.45),
-            );
-            for side in [-0.26, 0.26] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(w * side, floor + h * 0.965, -l * 0.35),
-                    Vec3::new(w * 0.16, h * 0.07, l * 0.03),
-                    shade(color, 0.7),
-                );
-            }
-            let (tail_y, tail, tail_color) = if is_deer {
-                // A mule deer's rump is white.
-                (0.68, 0.14, [0.8, 0.78, 0.72, 1.0])
-            } else {
-                (0.55, 0.34, shade(color, 0.6))
-            };
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * tail_y, l * 0.42),
-                Vec3::new(w * 0.3, h * tail, l * 0.09),
-                tail_color,
-            );
-        }
-        // Its legs are drawn apart, for they step.
         StandIn::Horse => push_horse(&mut mesh, size, floor, color),
-        StandIn::Raccoon => push_raccoon(&mut mesh, size, floor, color),
-        StandIn::Bobcat => push_bobcat(&mut mesh, size, floor, color),
-        StandIn::MountainLion => push_mountain_lion(&mut mesh, size, floor, color),
-        StandIn::Skunk => push_skunk(&mut mesh, size, floor, color),
-        StandIn::Opossum => push_opossum(&mut mesh, size, floor, color),
-        StandIn::Rabbit => {
-            // A round back, a head held low, long ears laid back and a white
-            // scut.
-            const SCUT: [f32; 4] = [0.82, 0.8, 0.76, 1.0];
-            for (at, size, tint) in [
-                ((0.0, 0.34, 0.12), (1.0, 0.6, 0.56), 1.0),
-                ((0.0, 0.3, -0.16), (0.8, 0.46, 0.36), 0.92),
-                ((0.0, 0.52, -0.37), (0.62, 0.32, 0.26), 1.0),
-                ((0.0, 0.46, -0.48), (0.36, 0.16, 0.04), 0.6),
-                ((-0.18, 0.82, -0.28), (0.16, 0.36, 0.06), 0.8),
-                ((0.18, 0.82, -0.28), (0.16, 0.36, 0.06), 0.8),
-                ((-0.32, 0.05, 0.16), (0.24, 0.1, 0.4), 0.7),
-                ((0.32, 0.05, 0.16), (0.24, 0.1, 0.4), 0.7),
-                ((-0.2, 0.06, -0.26), (0.18, 0.12, 0.14), 0.7),
-                ((0.2, 0.06, -0.26), (0.18, 0.12, 0.14), 0.7),
-            ] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(w * at.0, floor + h * at.1, l * at.2),
-                    Vec3::new(w * size.0, h * size.1, l * size.2),
-                    shade(color, tint),
-                );
-            }
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.36, l * 0.44),
-                Vec3::new(w * 0.4, h * 0.24, l * 0.12),
-                SCUT,
-            );
-        }
         StandIn::Surfer => {
             // A board, and someone standing on it.
             let board = (h * 0.04).max(0.05);
@@ -1754,7 +1595,6 @@ mod figure_tests {
             (StandIn::Wingsuit, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
-            (StandIn::Bird, Vec3::new(1.4, 0.2, 0.62), 0.0, 1.0),
             (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
             (StandIn::Whale, Vec3::new(5.0, 2.6, 12.5), 0.0, 1.0),
             (StandIn::SeaLion, Vec3::new(1.5, 0.75, 2.1), 0.0, 1.0),
@@ -1773,16 +1613,7 @@ mod figure_tests {
             (StandIn::SnakeRattling, Vec3::new(0.42, 0.3, 0.42), 0.0, 1.0),
             (StandIn::Shark, Vec3::new(1.1, 0.8, 2.4), 0.0, 1.0),
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
-            (StandIn::Dog, Vec3::new(0.32, 0.62, 0.95), 0.0, 1.0),
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
-            (StandIn::Deer, Vec3::new(0.42, 1.45, 1.5), 0.0, 1.0),
-            (StandIn::Coyote, Vec3::new(0.26, 0.66, 1.1), 0.0, 1.0),
-            (StandIn::Rabbit, Vec3::new(0.13, 0.24, 0.34), 0.0, 1.0),
-            (StandIn::Raccoon, Vec3::new(0.24, 0.34, 0.85), 0.0, 1.0),
-            (StandIn::Bobcat, Vec3::new(0.24, 0.6, 0.85), 0.0, 1.0),
-            (StandIn::MountainLion, Vec3::new(0.36, 0.95, 2.1), 0.0, 1.0),
-            (StandIn::Skunk, Vec3::new(0.2, 0.34, 0.68), 0.0, 1.0),
-            (StandIn::Opossum, Vec3::new(0.2, 0.27, 0.78), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),

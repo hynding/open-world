@@ -42,8 +42,12 @@ const LIES_M: f32 = 0.015;
 const DEPTH_BIAS_FRACTION: f32 = 0.006;
 /// How wide an aeroplane or a helicopter is taken to be, in metres: its wings are too high.
 const FUSELAGE_M: f32 = 1.4;
-/// How many corners the edge of one has.
+/// How many corners the edge of one has, and of how many one goes on to the next where it is
+/// under feet farther off than so many metres.
 const CORNERS: usize = 16;
+const COARSE: (usize, f64) = (2, 18.0);
+/// How square the corners of the shade under a box are: 1 for an ellipse, less for a box.
+const SQUARE: f32 = 0.45;
 /// The cosine of how far a box may lean and still lie on a side.
 const LEVEL_COS: f64 = 0.94;
 
@@ -62,8 +66,10 @@ struct Patch {
     up: DVec3,
     /// Half its size along both, in metres.
     half_m: (f32, f32),
-    /// How square its corners are: 1 for an ellipse, less for a box.
-    round: f32,
+    /// Whether it has corners, and is not an ellipse.
+    has_corners: bool,
+    /// Of how many corners of its edge one goes on to the next.
+    step: usize,
     /// How much light it takes, 0 to 1.
     takes: f32,
 }
@@ -140,9 +146,31 @@ fn patch_of(at: &Transform, appearance: &Appearance, away_m: f64) -> Option<Patc
         along,
         up,
         half_m,
-        round: if has_corners { 0.45 } else { 1.0 },
+        has_corners,
+        step: if is_wide || away_m < COARSE.1 {
+            1
+        } else {
+            COARSE.0
+        },
         takes: takes * near.clamp(0.0, 1.0) as f32,
     })
+}
+
+/// Where the corners of an edge are, across and along: of an ellipse, and of a box. They are the
+/// same for every patch, and powers and sines take a page long.
+#[derive(Debug)]
+struct Edges([[(f32, f32); CORNERS]; 2]);
+
+impl Edges {
+    fn new() -> Self {
+        Self([1.0, SQUARE].map(|square| {
+            std::array::from_fn(|corner| {
+                let (sin, cos) = (corner as f32 / CORNERS as f32 * TAU).sin_cos();
+                let bent = |side: f32| side.abs().powf(square) * side.signum();
+                (bent(cos), bent(sin))
+            })
+        }))
+    }
 }
 
 impl Patch {
@@ -164,7 +192,9 @@ impl Patch {
     }
 
     /// Adds it to a mesh around `eye`: dark in the middle and nothing at its edge.
-    fn push(&self, mesh: &mut MeshData, eye: DVec3) {
+    fn push(&self, mesh: &mut MeshData, eye: DVec3, edges: &Edges) {
+        let [ellipse, square] = &edges.0;
+        let edge = if self.has_corners { square } else { ellipse };
         let from_eye = (self.foot - eye).as_vec3();
         let up = self.up.as_vec3();
         let middle = from_eye + up * LIES_M;
@@ -185,15 +215,13 @@ impl Patch {
             (1.0, beyond_m, 0.0),
         ];
         for (share, past_m, left) in rings {
-            for corner in 0..CORNERS {
-                let (sin, cos) = (corner as f32 / CORNERS as f32 * TAU).sin_cos();
-                let bent = |side: f32| side.abs().powf(self.round) * side.signum();
-                let out = across * (bent(cos) * (wide_m * share + past_m))
-                    + along * (bent(sin) * (long_m * share + past_m));
+            for (right, back) in edge.iter().step_by(self.step) {
+                let out = across * (right * (wide_m * share + past_m))
+                    + along * (back * (long_m * share + past_m));
                 put(middle + out, self.takes * left);
             }
         }
-        let count = CORNERS as u32;
+        let count = CORNERS.div_ceil(self.step) as u32;
         let at = |ring: u32, corner: u32| first + 1 + ring * count + corner % count;
         for corner in 0..count {
             let next = corner + 1;
@@ -210,6 +238,7 @@ impl Patch {
 /// The shade under everything near the eye.
 #[derive(Debug, Default)]
 pub(crate) struct FootingLayer {
+    edges: Option<Edges>,
     material: Option<MaterialHandle>,
     drawn: Option<(MeshHandle, InstanceHandle)>,
     count: usize,
@@ -236,6 +265,7 @@ impl FootingLayer {
         }
         let mut mesh = MeshData::default();
         self.count = 0;
+        let edges = self.edges.get_or_insert_with(Edges::new);
         for entity in &snapshot.entities {
             let away_m = entity.transform.translation.distance(eye);
             if away_m >= SEEN_WITHIN_M {
@@ -243,7 +273,7 @@ impl FootingLayer {
             }
             let patch = patch_of(&entity.transform, &entity.appearance, away_m);
             if let Some(patch) = patch.and_then(|patch| patch.on_ground(ground_m)) {
-                patch.push(&mut mesh, eye);
+                patch.push(&mut mesh, eye, edges);
                 self.count += 1;
             }
         }
@@ -331,7 +361,7 @@ mod tests {
     fn a_patch_faces_up_is_dark_in_its_middle_and_ends_in_nothing() {
         let patch = patch_of(&at(0.3), &crate_of(0.6), 5.0).unwrap();
         let mut mesh = MeshData::default();
-        patch.push(&mut mesh, patch.foot);
+        patch.push(&mut mesh, patch.foot, &Edges::new());
         assert_eq!(mesh.validate(), Ok(()));
         let corner = |index: u32| Vec3::from_array(mesh.positions[index as usize]);
         for [a, b, c] in mesh.indices.as_chunks::<3>().0 {

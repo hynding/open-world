@@ -366,3 +366,63 @@ fn a_mission_is_told_in_spanish() {
         assert_eq!(spanish(text), said);
     }
 }
+
+#[test]
+fn the_menu_and_all_that_can_be_done_are_in_every_book() {
+    use crate::doable::{doable, hint};
+    use crate::settings::{Menu, Settings, Whereabouts};
+    use crate::{DoorStands, Pressed};
+    use ow_port_platform::Key;
+    use ow_session::PlayerActivity;
+    for language in [Language::Spanish, Language::Arabic] {
+        let known = |line: &str| {
+            assert_ne!(language.line(line), line, "{language:?}");
+        };
+        let name = |key: Key| Some(key.words().to_owned());
+        for activity in PlayerActivity::ALL {
+            // Without the names of controls, which may be the same everywhere.
+            let (title, _) = doable(activity, &name);
+            known(title);
+            for one in doable(activity, &name).1 {
+                known(one.words.split(": ").next().unwrap());
+                known(&one.words);
+            }
+            let hint = hint(activity, &name, &|_| true);
+            for part in hint.split(". ").filter(|part| !part.is_empty()) {
+                known(part);
+                assert!(!language.line(&hint).contains(part), "{hint}");
+            }
+        }
+        let saved = crate::StoredGame {
+            slot: crate::SaveSlot::Apart(1),
+            world_seconds: 0.0,
+            at_rad: (0.0, 0.0),
+            money_cents: 0,
+        };
+        for (plays, door) in [(true, DoorStands::Inside), (false, DoorStands::Outside)] {
+            let whereabouts = Whereabouts {
+                plays,
+                door,
+                saved: vec![(saved, "Kept apart: 14 May, 15:20, Venice".to_owned())],
+                ..Whereabouts::default()
+            };
+            let mut settings = Settings::default();
+            let mut menu = Menu::new().at_game(whereabouts);
+            menu.lines(&settings).iter().for_each(|line| known(line));
+            let more = menu.press(Key::Digit9, &mut settings);
+            assert_eq!(more, Pressed::Open);
+            menu.lines(&settings).iter().for_each(|line| known(line));
+            // The saved games and one of them.
+            let keys = if plays {
+                [Key::Digit3, Key::Digit2]
+            } else {
+                [Key::Digit5, Key::Digit1]
+            };
+            for key in keys {
+                let further = menu.press(key, &mut settings);
+                assert_eq!(further, Pressed::Open);
+                menu.lines(&settings).iter().for_each(|line| known(line));
+            }
+        }
+    }
+}

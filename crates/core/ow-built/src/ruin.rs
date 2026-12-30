@@ -964,6 +964,7 @@ mod tests {
             wall_color: [200, 190, 180],
             roof_color: [120, 60, 50],
             purpose: Purpose::Other,
+            style: crate::Style::Plain,
             ground_m: Vec::new(),
         });
         tile

@@ -16,6 +16,11 @@ use ow_session::PlayerActivity;
 const DRIVE_AT_M_S: f64 = 8.0;
 /// How long the car may hunt for someone, in seconds.
 const HUNT_SECONDS: f64 = 60.0;
+/// A car that goes slower than this, in metres per second, for so long stands against a post or a
+/// tree, and backs off for so long, in seconds.
+const STANDS_M_S: f64 = 0.8;
+const STANDS_FOR_S: f64 = 1.5;
+const BACKS_FOR_S: f64 = 1.2;
 /// How far above the ground the player of the last session starts, in metres.
 const DROP_FROM_M: f64 = 4.0;
 /// How far away people see someone knocked down in this check, in metres.
@@ -81,6 +86,8 @@ pub(super) fn hunt(
     session.until("getting into the car", 1.0, |m| m.activity == Driving)?;
     let mut course = 0.0_f64;
     let mut most_fleeing = 0;
+    // How long the car has stood against something, and how long it still backs off, in frames.
+    let (mut stood, mut backs) = (0_u32, 0_u32);
     for _ in 0..(HUNT_SECONDS * super::RATE_HZ) as u32 {
         let Some(moment) = session.step()? else {
             continue;
@@ -104,6 +111,22 @@ pub(super) fn hunt(
             continue;
         };
         let turn = ow_math::wrap_angle(east.atan2(north) - course);
+        backs = backs.saturating_sub(1);
+        stood = if backs == 0 && moment.speed_m_s < STANDS_M_S {
+            stood + 1
+        } else {
+            0
+        };
+        if stood > (STANDS_FOR_S * super::RATE_HZ) as u32 {
+            (stood, backs) = (0, (BACKS_FOR_S * super::RATE_HZ) as u32);
+        }
+        if backs > 0 {
+            session.set(|input| {
+                input.right = 0.0;
+                input.forward = -1.0;
+            });
+            continue;
+        }
         session.set(|input| {
             input.right = (turn * 2.0).clamp(-1.0, 1.0) as f32;
             input.forward = if moment.speed_m_s < DRIVE_AT_M_S {

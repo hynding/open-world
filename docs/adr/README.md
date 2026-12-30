@@ -292,6 +292,8 @@ core crate, and any exception to the engineering standards.
 | [0335](0335-paving-up-to-the-walls-of-shops.md) | The ground before shops and offices is paved up to their walls |
 | [0336](0336-tables-before-cafes.md) | Cafes put tables out, and streets for people on foot are furnished |
 | [0337](0337-murals-on-side-walls.md) | Murals of our own are painted on the side walls of low shops |
+| [0338](0338-building-by-hand.md) | Building by hand is panels of lumber on a grid of their own, held by the corners they share |
+| [0339](0339-sandcastles.md) | A sandcastle is parts on the sand without bodies, and does not last |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -373,3 +375,21 @@ core crate, and any exception to the engineering standards.
 | [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
 | [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
 | [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
+| [0640](0640-a-menu-that-leads-to-everything.md) | Escape, Start and a Menu button open a menu that leads to everything, by pressing the keys for it |
+| [0641](0641-lists-are-pointed-at.md) | Lists are chosen from with a mouse, or with the arrows and Enter |
+| [0642](0642-hints-and-what-can-be-done.md) | One table says what can be done at each activity, for a list and for first-time hints |
+| [0643](0643-the-mouse-looks-around-by-itself.md) | The mouse looks around from a click on, and a device says when it lets go of the pointer |
+| [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
+| [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |
+| [0650](0650-animals-move-their-bodies.md) | Animals move their legs, heads and wings, worked out where they are drawn |
+| [0651](0651-fish-in-the-bay.md) | Fish and jellies follow from the clock, on the client alone |
+| [0652](0652-more-kinds-of-animals.md) | Parakeets, vultures, quail, cats, hummingbirds and bats |
+| [0653](0653-animals-that-hunt.md) | Pelicans plunge, coyotes run after rabbits, and what they are after gets away |
+| [0660](0660-what-seldom-changes-is-worked-out-once.md) | What seldom changes is worked out once, or in turns |
+| [0661](0661-paving-asks-only-the-streets-before-the-building.md) | Paving asks only the streets before the building |
+| [0670](0670-a-save-holds-everyone.md) | A save holds everyone who was in a world, and a server's goes on when it is started again |
+| [0671](0671-vehicles-stay-where-they-are-left.md) | A vehicle stays where it was left, written down while nobody is near |
+| [0672](0672-the-town-mends-what-was-broken.md) | The town mends broken street things after some days, and records of damage follow their thing |
+| [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |
+| [0680](0680-the-client-hears-what-it-sees.md) | Sounds of the newest features follow from what is shown, and the server says only four new kinds of noise |
+| [0681](0681-voices-without-words.md) | People who talk have voices without words, each their own |

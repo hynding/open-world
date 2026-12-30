@@ -1,9 +1,10 @@
-//! Insects on the wing and lizards in the sun: when they are about, and how they go.
+//! Insects on the wing, lizards in the sun, hummingbirds and bats: when they are about, and
+//! how they go.
 //!
 //! None of them matters to anyone else in the world, so nothing here needs a server:
 //! where each is follows from its number and the clock.
 
-use ow_math::SeededRng;
+use ow_math::{SeededRng, smoothstep};
 use std::f64::consts::{PI, TAU};
 
 /// Small animals that are drawn and nothing more.
@@ -21,6 +22,10 @@ pub enum Small {
     Bee,
     /// A fence lizard, which lies in the sun.
     Lizard,
+    /// An Anna's hummingbird, which stays all year and hangs before one flower after another.
+    Hummingbird,
+    /// A Mexican free-tailed bat, which hunts the moths over the street lamps from dusk on.
+    Bat,
 }
 
 /// What the day is like, as far as they care.
@@ -62,6 +67,15 @@ const SITS_SHARE: f64 = 0.3;
 /// The same for a bee, which goes from flower to flower.
 const BEE_ROUND_S: f64 = 7.0;
 const BEE_SITS_SHARE: f64 = 0.55;
+/// How far a hummingbird goes from its flowers, across and up, in metres, how long it hangs
+/// before one, in seconds, and the share of that it takes to dart to the next.
+const HUMMINGBIRD_ROAMS_M: (f64, f64) = (0.8, 0.5);
+const HANGS_S: f64 = 2.6;
+const DARTS_SHARE: f64 = 0.17;
+const HUMMINGBIRD_BEATS_HZ: f64 = 47.0;
+/// How far a bat goes from over its lamp, in metres, and how fast its wings beat.
+const BAT_ROAMS_M: (f64, f64) = (9.0, 4.0);
+const BAT_BEATS_HZ: f64 = 9.0;
 /// How long it takes to come down to where it sits, as a share of the round.
 const SETTLES_SHARE: f64 = 0.06;
 
@@ -93,6 +107,15 @@ impl Small {
             Small::Moth => {
                 calm * (1.0 - ramp(day.sun_rad, -0.12, -0.04)) * ramp(day.air_c, 7.0, 14.0)
             }
+            // It has to feed all day, and sits out a gale and the night.
+            Small::Hummingbird => {
+                (1.0 - ramp(day.wind_m_s, 9.0, 14.0)) * ramp(day.sun_rad, -0.03, 0.06)
+            }
+            // Most hunt at dusk, and some all night.
+            Small::Bat => {
+                let dusk = 1.0 - 0.6 * ramp(-day.sun_rad, 0.2, 0.45);
+                calm * dusk * (1.0 - ramp(day.sun_rad, -0.1, 0.0)) * ramp(day.air_c, 8.0, 13.0)
+            }
             // Too cold and it cannot move; too hot and it hides in the shade.
             Small::Lizard => {
                 sunny * ramp(day.air_c, 15.0, 21.0) * (1.0 - ramp(day.air_c, 35.0, 39.0))
@@ -109,6 +132,8 @@ impl Small {
             Small::Moth => 0.036,
             Small::Bee => 0.024,
             Small::Lizard => 0.17,
+            Small::Hummingbird => 0.12,
+            Small::Bat => 0.3,
         }
     }
 }
@@ -142,6 +167,8 @@ pub fn flight(kind: Small, seed: u64, seconds: f64) -> Flight {
         Small::Dragonfly => (DRAGONFLY_ROAMS_M, DRAGONFLY_BEATS_HZ, 0.12),
         Small::Moth => (MOTH_ROAMS_M, MOTH_BEATS_HZ, 0.45),
         Small::Bee => (BEE_ROAMS_M, BEE_BEATS_HZ, 0.3),
+        Small::Bat => (BAT_ROAMS_M, BAT_BEATS_HZ, 0.075),
+        Small::Hummingbird => return Flight::before_flowers(seed, seconds),
         Small::Lizard => return Flight::at_rest(seed),
     };
     let place = |seconds: f64| {
@@ -186,6 +213,39 @@ pub fn flight(kind: Small, seed: u64, seconds: f64) -> Flight {
 }
 
 impl Flight {
+    /// One that hangs before a flower and darts to the next, always facing the plant.
+    fn before_flowers(seed: u64, seconds: f64) -> Self {
+        let rng = SeededRng::new(seed);
+        let turn = seconds / HANGS_S + rng.fork(1).next_f64();
+        let (number, into) = (turn.floor(), turn.rem_euclid(1.0));
+        let flower = |number: f64| {
+            let mut lot = rng.fork(2).fork(number as i64 as u64);
+            let (round, out) = (lot.range(0.0, TAU), lot.range(0.55, 1.0));
+            let (across_m, up_m) = HUMMINGBIRD_ROAMS_M;
+            (
+                round.sin() * out * across_m,
+                lot.next_f64() * up_m,
+                round.cos() * out * across_m,
+            )
+        };
+        let (last, next) = (flower(number - 1.0), flower(number));
+        let gone = smoothstep(0.0, DARTS_SHARE, into);
+        let mix = |a: f64, b: f64| a + (b - a) * gone;
+        // It is never quite still.
+        let mut own = rng.fork(3);
+        let mut sways_m = || wander(&mut own, seconds, 0.7) * 0.02;
+        let (east, up, north) = (
+            mix(last.0, next.0) + sways_m(),
+            mix(last.1, next.1) + sways_m(),
+            mix(last.2, next.2) + sways_m(),
+        );
+        Self {
+            at_m: (east, up, north),
+            heading_rad: (-east).atan2(-north),
+            wings_rad: (seconds * HUMMINGBIRD_BEATS_HZ * TAU).sin() * 0.8,
+        }
+    }
+
     /// One that stays where it is, facing its own way.
     fn at_rest(seed: u64) -> Self {
         Self {
@@ -264,6 +324,15 @@ mod tests {
         assert_eq!(Small::Moth.about(&night), 1.0);
         assert_eq!(Small::Butterfly.about(&night), 0.0);
         assert_eq!(Small::Bee.about(&night), 0.0);
+        assert_eq!(Small::Hummingbird.about(&night), 0.0);
+        assert!(Small::Hummingbird.about(&winter) > 0.9);
+        let dusk = Outdoors {
+            sun_rad: -0.12,
+            ..WARM
+        };
+        assert_eq!(Small::Bat.about(&WARM), 0.0);
+        assert!(Small::Bat.about(&dusk) > Small::Bat.about(&night));
+        assert!(Small::Bat.about(&night) > 0.2);
         let storm = Outdoors {
             rain_mm_h: 4.0,
             ..night
@@ -279,13 +348,16 @@ mod tests {
             (Small::Dragonfly, 6.0, 9.0),
             (Small::Moth, 0.9, 5.0),
             (Small::Bee, 0.9, 7.0),
+            (Small::Hummingbird, 0.95, 9.0),
+            (Small::Bat, 12.0, 16.0),
         ] {
+            let most_up_m = if kind == Small::Bat { 4.1 } else { 1.0 };
             for seed in 0..12 {
                 let mut before: Option<(f64, f64, f64)> = None;
                 for step in 0..600 {
                     let at = flight(kind, seed, 1_000.0 + f64::from(step) / 60.0).at_m;
                     assert!(at.0.hypot(at.2) < most_m, "{kind:?} at {at:?}");
-                    assert!((-0.02..1.0).contains(&at.1), "{kind:?} at {at:?}");
+                    assert!((-0.02..most_up_m).contains(&at.1), "{kind:?} at {at:?}");
                     if let Some(was) = before {
                         let went_m = (at.0 - was.0).hypot(at.2 - was.2).hypot(at.1 - was.1);
                         assert!(went_m * 60.0 < most_m_s, "{kind:?} {}", went_m * 60.0);
@@ -293,6 +365,26 @@ mod tests {
                     before = Some(at);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_hummingbird_hangs_before_a_flower_and_faces_it() {
+        for seed in 0..12 {
+            let mut hangs = 0;
+            for step in 0..600 {
+                let seconds = 200.0 + f64::from(step) / 30.0;
+                let (is, next) = (
+                    flight(Small::Hummingbird, seed, seconds),
+                    flight(Small::Hummingbird, seed, seconds + 0.02),
+                );
+                let went_m = (next.at_m.0 - is.at_m.0).hypot(next.at_m.2 - is.at_m.2);
+                hangs += u32::from(went_m / 0.02 < 0.5);
+                let (east, _, north) = is.at_m;
+                let ahead = is.heading_rad.sin() * -east + is.heading_rad.cos() * -north;
+                assert!(ahead > 0.99 * east.hypot(north));
+            }
+            assert!(hangs > 400, "it hangs {hangs} of 600 times");
         }
     }
 

@@ -1,6 +1,6 @@
 //! The names of the models.
 
-use crate::models::{balls, food, gear, home, street, tools, trade, wear, workshop};
+use crate::models::{balls, food, gear, home, sand, street, tools, trade, wear, workshop};
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
 
@@ -185,6 +185,18 @@ props! {
     GuitarCase "guitar-case" (1.04, 0.44, 0.44) trade::guitar_case;
     /// A folding table under a cloth.
     StallTable "stall-table" (2.4, 0.82, 0.6) trade::stall_table;
+    /// A panel of boards on a frame of beams, lying flat with its boards up.
+    Panel "panel" (2.4, 0.1, 2.4) workshop::panel;
+    /// A tower of sand, as it comes out of a bucket.
+    SandTower "sand-tower" (0.24, 0.3, 0.24) sand::tower;
+    /// The keep of a sandcastle, with a gate to its front.
+    SandKeep "sand-keep" (0.4, 0.52, 0.4) sand::keep;
+    /// A wall of sand between two towers.
+    SandWall "sand-wall" (0.62, 0.17, 0.12) sand::wall;
+    /// A paper flag on a stick.
+    PaperFlag "paper-flag" (0.148, 0.26, 0.008) sand::flag;
+    /// A toy bucket with a spade in it.
+    BeachBucket "beach-bucket" (0.2, 0.26, 0.2) sand::bucket;
 }
 
 impl Prop {
