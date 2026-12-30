@@ -553,6 +553,8 @@ struct Player {
     builds_from_s: f64,
     /// What hurts, and the player's blows and guard.
     fighter: town::Fighter,
+    /// Which way they look, in radians clockwise from north.
+    looks_rad: f64,
     /// Whom they have hold of, by the number the town knows them by.
     holds: Option<u64>,
     /// Whether they still ask to keep hold of them.
@@ -2289,6 +2291,7 @@ impl PlayServer {
                 builds: ow_carpentry::PieceKind::Floor,
                 builds_from_s: 0.0,
                 fighter,
+                looks_rad: self.config.heading_rad,
                 holds: None,
                 keeps_hold: false,
                 lifts: None,
@@ -3341,7 +3344,10 @@ impl PlayServer {
             let kick = frame.direction_to_world(ahead + DVec3::new(0.0, 0.35, 0.0));
             let _ =
                 physics.apply_impulse(prop.body, kick.as_vec3() * (KICK_SPEED_M_S * prop.mass_kg));
+            return;
         }
+        // Their own pets are always about, so whatever else is to hand comes before them.
+        self.use_own_pet(peer);
     }
 
     /// Where somebody stands who gets out of a car, in the Earth's frame in metres: on its left
@@ -3596,7 +3602,7 @@ impl PlayServer {
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
                 .or_else(|| self.town_prompt(peer, player, hour))
-                .or_else(|| self.pet_prompt(player.place, Some(peer)))
+                .or_else(|| self.pet_prompt(player, peer))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
                 .or_else(|| self.golf_prompt(player, peer))
@@ -3615,12 +3621,14 @@ impl PlayServer {
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
+                .or_else(|| self.own_pet_prompt(player, peer, true))
                 .or_else(|| self.hand_prompt(peer, player))
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
                 .or_else(|| self.round_prompt(peer, player))
                 .or_else(|| Self::errand_prompt(player))
                 .or_else(|| self.bus_stop_prompt(player))
+                .or_else(|| self.own_pet_prompt(player, peer, false))
                 .unwrap_or_default()
         }
     }
@@ -3831,6 +3839,7 @@ impl PlayServer {
                         player.composure = ow_agents::Composure::Calm;
                     }
                     let down = player.composure.is_down();
+                    player.looks_rad = f64::from(input.heading_rad);
                     let intent = Intent {
                         forward: if down { 0.0 } else { input.forward },
                         right: if down { 0.0 } else { input.right },

@@ -56,6 +56,18 @@ const TOLD_FOR_S: f64 = 5.0;
 /// the next, in radians.
 const ROUND_OWNER_M: f64 = 1.1;
 const NEXT_RAD: f64 = 2.399_963;
+/// Where the pets of somebody who walks make for: how far to the right of them and how far
+/// ahead, in metres. They stop short of it, so that they go beside their owner, who sees them.
+const PLACES_M: [(f64, f64); 6] = [
+    (1.2, 2.4),
+    (-1.2, 2.4),
+    (2.0, 1.8),
+    (-2.0, 1.8),
+    (0.6, 3.4),
+    (-0.6, 3.4),
+];
+/// Faster than this somebody is under way, in metres per second.
+const WALKS_M_S: f64 = 0.5;
 /// How far behind its owner one that has found them comes into sight, in metres.
 const FOUND_BEHIND_M: f64 = 14.0;
 /// Where a shoulder is: how high over the feet and how far to the left, in metres.
@@ -149,6 +161,9 @@ struct PetUnit {
     thrown: Option<Thrown>,
     /// When stroking it makes it trust its owner more again, in seconds of play.
     strokes_from_s: f64,
+    /// The spot by its owner that it makes for, in metres east and north of them.
+    /// `None` until they have gone anywhere together.
+    beside_m: Option<(f64, f64)>,
 }
 
 /// The pets of a session.
@@ -373,6 +388,7 @@ impl Pets {
             round_by: 0.0,
             thrown: None,
             strokes_from_s: 0.0,
+            beside_m: None,
         };
         let at = self.units.len();
         self.units.push(unit);
@@ -544,6 +560,12 @@ impl PlayServer {
 
         let frame = LocalFrame::at(unit.place);
         let owner = unit.owner.and_then(|owner| self.players.get(&owner));
+        if let Some(player) = owner.filter(|player| f64::from(player.speed_m_s) > WALKS_M_S) {
+            // One who only turns round has them where they are.
+            let (aside_m, ahead_m) = PLACES_M[nth % PLACES_M.len()];
+            let (sin, cos) = player.character.facing_rad.sin_cos();
+            unit.beside_m = Some((sin * ahead_m + cos * aside_m, cos * ahead_m - sin * aside_m));
+        }
         let shoulder = |player: &super::Player| {
             let stands = perches
                 && player.sits.is_none()
@@ -558,11 +580,14 @@ impl PlayServer {
                 let (east, north) = if shoulder(player).is_some() {
                     let left = player.character.facing_rad - std::f64::consts::FRAC_PI_2;
                     (left.sin() * SHOULDER_M.1, left.cos() * SHOULDER_M.1)
-                } else if nth == 0 {
+                } else if fetch.is_some() || player.driving.is_some() {
                     (0.0, 0.0)
                 } else {
-                    let bearing = nth as f64 * NEXT_RAD;
-                    (bearing.sin() * ROUND_OWNER_M, bearing.cos() * ROUND_OWNER_M)
+                    unit.beside_m.unwrap_or_else(|| {
+                        let away_m = if nth == 0 { 0.0 } else { ROUND_OWNER_M };
+                        let bearing = nth as f64 * NEXT_RAD;
+                        (bearing.sin() * away_m, bearing.cos() * away_m)
+                    })
                 };
                 (to.x + east, -to.z + north)
             }),

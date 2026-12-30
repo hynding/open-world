@@ -22,6 +22,8 @@ use ow_wildlife::{PetKind, PetMood, PetRules, Species};
 const WALKS_TO_M: (f64, f64) = (-25.0, 40.0);
 /// How far from their owner a pet may be when they have stood a while, in metres.
 const NEAR_M: f64 = 8.0;
+/// A pet is in reach up to this, in metres.
+const REACHES_M: f64 = 2.8;
 /// How far the player walks from the dog that stays, in metres.
 const LEAVES_M: f64 = 30.0;
 /// How many times the player goes after a cat of the town before the check gives up.
@@ -79,13 +81,20 @@ fn use_item(session: &mut Session, name: &str) -> Result<String, String> {
     Ok(told)
 }
 
-/// Goes up to one of the player's pets and opens what can be done with it.
+/// Turns to one of the player's pets, goes up to it if it is out of reach, and opens what can
+/// be done with it.
 fn see_to(session: &mut Session, kind: PetKind) -> Result<(), String> {
     for _ in 0..TRIES {
         let pet = the(session, kind)?;
         let to = at(session, pet.place);
-        walk_to(session, "walking up to a pet", to, 1.2, 20.0)?;
-        session.run("stopping by it", 0.2)?;
+        if pet.from_owner_m > REACHES_M {
+            walk_to(session, "walking up to a pet", to, 2.0, 20.0)?;
+        }
+        let here = session.run("stopping by it", 0.2)?;
+        let to = at(session, the(session, kind)?.place);
+        let (east, north) = (to.0 - here.east_m, to.1 - here.north_m);
+        session.set(|input| input.heading_rad = east.atan2(north) as f32);
+        session.run("looking at it", 0.2)?;
         session.set(|input| input.use_presses += 1);
         session.run("seeing to it", 0.2)?;
         let panel = session.status().panel;
@@ -93,14 +102,16 @@ fn see_to(session: &mut Session, kind: PetKind) -> Result<(), String> {
             return Ok(());
         }
         if !panel.is_empty() {
-            // Another one was nearer.
+            // Another one was in the way: past that one.
             choose(session, 0)?;
+            walk_to(session, "stepping round a pet", to, 0.8, 10.0)?;
         }
+        session.run("waiting for them to settle", 1.0)?;
     }
     Err(format!(
         "the player cannot get at their {}: {:?}, {:?}",
         kind.word(),
-        session.status(),
+        session.status().prompt,
         all(session)
     ))
 }
