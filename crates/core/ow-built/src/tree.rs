@@ -2,7 +2,7 @@
 //! conifers with boughs, and palms with fronds. From further off `mesh.rs` draws each
 //! as a plain solid.
 
-use crate::leaves::{SOLID_UV, SPRAYS, bough_uv, frond_uv, fruit_uv, leaf_uv, spray_uv};
+use crate::leaves::{SOLID_UV, SPRAYS, bough_uv, frond_uv, leaf_uv, spray_uv};
 use crate::mesh::{
     BuiltMesh, CHARRED_COLOR, FLAME_COLOR, FLAME_GLOW, LEAST_TRUNK_RADIUS_M, Site, linear,
     trunk_of, variation,
