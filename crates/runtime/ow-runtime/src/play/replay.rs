@@ -222,6 +222,7 @@ impl Recording {
             wheels: Vec::new(),
             landmarks: Vec::new(),
             courts: Vec::new(),
+            missions: Vec::new(),
             cab_stops: Vec::new(),
             stables: Vec::new(),
             sea_routes: Vec::new(),

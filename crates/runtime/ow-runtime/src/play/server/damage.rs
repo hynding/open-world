@@ -1301,6 +1301,7 @@ impl PlayServer {
                 .map(|errand| errand.kept(simulated_seconds)),
             regard: super::handover::kept_regard(&player.regard),
             homes: player.homes.clone(),
+            missions: self.kept_missions(player, false),
             company: self.company_of(*peer, simulated_seconds),
             damage: self.damage.book.clone(),
             car: self

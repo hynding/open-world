@@ -24,6 +24,7 @@ mod law;
 mod mail;
 mod mail_trucks;
 pub(super) mod market;
+mod missions;
 mod onlook;
 mod onward;
 mod property;
@@ -51,6 +52,8 @@ pub(super) use film::Extra;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
 pub use law::{LawWatch, Seek};
+pub(super) use missions::{Jobs, Missions};
+pub use missions::{MissionState, MissionWatch};
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
 pub(super) use race::Entrant;
@@ -220,6 +223,8 @@ pub(super) enum Panel {
     /// The game of chess the player sits at, and the squares picked for the next move:
     /// each column and row, 0 to 7.
     Chess { picks: Vec<u8>, said: String },
+    /// A talk in the mission they are on, or are being asked about.
+    Job,
     /// The player's phone, and what it last said.
     Phone {
         page: super::phone::Page,
@@ -1275,7 +1280,7 @@ impl Town {
                 // Whoever is along steps aside for whom they go with.
                 !person.composure.is_down()
                     && !person.composure.is_held()
-                    && person.hired.is_none()
+                    && (person.hired.is_none() || person.stays_in_part())
                     && !person.sits()
             })
             .map(|person| person.place.to_ecef())
@@ -1917,9 +1922,14 @@ impl PlayServer {
         context.world.insert_resource(self.town.crossing_watch);
         self.town.mark_trails(context.clock.tick().0);
 
-        for player in self.players.values_mut() {
+        let talking: Vec<PeerId> = (self.players.iter())
+            .filter(|(_, player)| player.panel == Panel::Job && self.is_in_talk(player))
+            .map(|(peer, _)| *peer)
+            .collect();
+        for (peer, player) in &mut self.players {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
+                Panel::Job => talking.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
@@ -2096,6 +2106,7 @@ impl PlayServer {
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
             Panel::Closed => self.choose_aboard(peer, line, context),
+            Panel::Job => self.answer_job(peer, line, context),
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
@@ -2376,6 +2387,7 @@ impl PlayServer {
     pub(super) fn panel_lines(&self, player: &Player, seconds: f64) -> Vec<String> {
         match &player.panel {
             Panel::Closed => Vec::new(),
+            Panel::Job => self.job_lines(player),
             Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),

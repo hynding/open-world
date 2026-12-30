@@ -19,6 +19,7 @@ mod handover;
 mod home;
 mod lobby;
 mod look;
+mod mission;
 mod modded;
 mod moderators;
 mod opinion;
@@ -56,6 +57,7 @@ pub use lobby::{
     Welcome, clean_chat, clean_name,
 };
 pub use look::CarLook;
+pub use mission::{KeptMember, KeptMission, KeptMissions, KeptPlace};
 pub use modded::{MODDED_FORMAT_VERSION, MODDED_MAGIC, ModShown, Modded, ModdedError};
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{

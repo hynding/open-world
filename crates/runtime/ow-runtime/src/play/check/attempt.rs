@@ -21,7 +21,7 @@ use std::f64::consts::PI;
 use std::sync::{Arc, Mutex};
 
 /// The longest a player waits for the world to arrive, in seconds.
-const ARRIVES_WITHIN_S: f64 = 60.0;
+pub(super) const ARRIVES_WITHIN_S: f64 = 60.0;
 /// How often a control that is pressed again and again is pressed, in
 /// frames.
 const PRESS_EVERY_FRAMES: u32 = 45;
@@ -122,8 +122,8 @@ pub struct Attempt {
 }
 
 /// The automatic player.
-struct Autopilot {
-    scenario: Scenario,
+pub(super) struct Autopilot {
+    pub(super) scenario: Scenario,
     /// The way it last moved, in radians clockwise from north.
     track_rad: f64,
     /// How fast that way turns, in radians per second, smoothed.
@@ -145,7 +145,7 @@ struct Autopilot {
 }
 
 /// Metres east and north from one place to another.
-fn towards(from: Geodetic, (latitude_deg, longitude_deg): (f64, f64)) -> (f64, f64) {
+pub(super) fn towards(from: Geodetic, (latitude_deg, longitude_deg): (f64, f64)) -> (f64, f64) {
     let to = Geodetic::from_degrees(latitude_deg, longitude_deg, from.height_m);
     let local = LocalFrame::at(from).to_local(to.to_ecef());
     (local.x, -local.z)
@@ -157,6 +157,23 @@ fn wrapped(angle_rad: f64) -> f64 {
 }
 
 impl Autopilot {
+    /// A player who has not moved yet and faces a heading in radians.
+    pub(super) fn new(scenario: Scenario, heading_rad: f64) -> Self {
+        Self {
+            scenario,
+            track_rad: heading_rad,
+            turning_rad_s: 0.0,
+            before: None,
+            stuck_s: 0.0,
+            another_way_s: 0.0,
+            stuck_at: None,
+            side: -1.0,
+            landed_s: 0.0,
+            goes_down: false,
+            frames: 0,
+        }
+    }
+
     /// The place to head for on a step: its own, or that of the next step
     /// that has one.
     fn heads_for(&self, step: usize, from: Geodetic) -> Option<(f64, f64)> {
@@ -223,12 +240,12 @@ impl Autopilot {
 
     /// True on this frame if a control that is pressed over and over is
     /// to be pressed.
-    fn presses(&self) -> bool {
+    pub(super) fn presses(&self) -> bool {
         self.frames.is_multiple_of(PRESS_EVERY_FRAMES)
     }
 
     /// Sets the controls for the next frame.
-    fn decide(
+    pub(super) fn decide(
         &mut self,
         status: &PlayerStatus,
         (at, facing_rad): (Geodetic, f64),
@@ -530,19 +547,7 @@ pub fn attempt_scenario(
         return Err("the scenario has no steps to attempt".to_owned());
     }
     config.lockstep = true;
-    let mut pilot = Autopilot {
-        scenario: config.scenario.clone(),
-        track_rad: config.heading_rad,
-        turning_rad_s: 0.0,
-        before: None,
-        stuck_s: 0.0,
-        another_way_s: 0.0,
-        stuck_at: None,
-        side: -1.0,
-        landed_s: 0.0,
-        goes_down: false,
-        frames: 0,
-    };
+    let mut pilot = Autopilot::new(config.scenario.clone(), config.heading_rad);
     let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
     let shared = Arc::new(Mutex::new(Shared::default()));
     simulation

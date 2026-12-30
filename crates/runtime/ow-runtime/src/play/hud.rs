@@ -950,6 +950,15 @@ impl Hud {
         } else {
             PANEL_TOP_PX
         };
+        // What somebody says may go on for more than a line, up to what can be chosen.
+        let is_choice = |line: &String| line.starts_with(|it: char| it.is_ascii_digit());
+        let said = match lines.get(1) {
+            Some(first) if !first.is_empty() => {
+                let first_choice = lines.iter().skip(1).position(is_choice);
+                first_choice.map_or(1, |lines| lines.max(1))
+            }
+            _ => 1,
+        };
         lines
             .iter()
             .enumerate()
@@ -960,7 +969,11 @@ impl Hud {
                 widget: Widget::Text {
                     text: line.clone(),
                     size_px: if number == 0 { TEXT_PX + 4.0 } else { TEXT_PX },
-                    color: if number == 1 { SOFT } else { WHITE },
+                    color: if (1..=said).contains(&number) {
+                        SOFT
+                    } else {
+                        WHITE
+                    },
                 },
             })
             .collect()
@@ -1007,8 +1020,12 @@ impl Hud {
 
         // The task in hand, top left.
         let mut y = MARGIN_PX;
-        if !status.scenario_title.is_empty() && status.scenario_step.1 > 0 {
-            let step = if status.scenario_step.0 > 0 {
+        // Nobody can say how many steps a mission has.
+        let is_mission = status.scenario_step.1 == 0 && !status.scenario_text.is_empty();
+        if !status.scenario_title.is_empty() && (status.scenario_step.1 > 0 || is_mission) {
+            let step = if is_mission {
+                status.scenario_title.clone()
+            } else if status.scenario_step.0 > 0 {
                 format!(
                     "{}  ({} of {})",
                     status.scenario_title, status.scenario_step.0, status.scenario_step.1

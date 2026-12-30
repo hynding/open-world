@@ -2970,7 +2970,7 @@ impl PlayServer {
                         (player.place.height_m - self.config.ocean.level_m()).min(0.0) as f32;
                 }
                 let moved_m = before.to_ecef().distance(player.place.to_ecef());
-                let news = player.runner.observe(&Observation {
+                player.did(&Observation {
                     dt_seconds: dt,
                     activity: Activity::Driving,
                     moved_m: if moved_m < 100.0 { moved_m } else { 0.0 },
@@ -2982,7 +2982,6 @@ impl PlayServer {
                     longitude_deg: player.place.longitude_rad.to_degrees(),
                     script_done: player.script_done,
                 });
-                player.news.extend(news);
                 continue;
             }
 
@@ -3195,7 +3194,7 @@ impl PlayServer {
                 *appearance = look;
             }
             let moved_m = before.to_ecef().distance(player.place.to_ecef());
-            let news = player.runner.observe(&Observation {
+            player.did(&Observation {
                 dt_seconds: dt,
                 activity: Activity::Airborne,
                 moved_m: if moved_m < 100.0 { moved_m } else { 0.0 },
@@ -3207,7 +3206,6 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
             });
-            player.news.extend(news);
         }
     }
 }

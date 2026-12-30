@@ -28,21 +28,34 @@
 //! [`Scenario::from_player`] reads one that came from a player a server has
 //! no reason to trust.
 //!
+//! A mission is a scenario with a cast, talks, stages that lead to one
+//! another in more ways than one and several endings: see [`Plot`].
+//!
 //! The [`Runner`] is fed what the player did each tick as an
 //! [`Observation`] and reports steps as they complete. It knows nothing
 //! about how the world is simulated.
 
 mod builtin;
 mod draft;
+mod mission_rules;
 mod parse;
+mod plot;
+mod plot_text;
 mod runner;
 mod sharing;
 mod timing;
 
 pub use builtin::{BUILT_IN, built_in};
 pub use draft::{Draft, DraftPlace, MAX_PLACES};
+pub use mission_rules::MissionRules;
 pub use parse::ScenarioError;
-pub use runner::{Activity, Observation, Runner, ScenarioEvent, distance_m};
+pub use plot::{
+    Answer, Effect, Ending, Failure, Leaves, MAX_TALK_CHARS, MAX_TALK_LINES, Member, Need, Next,
+    Plot, Talk, Thing, Way,
+};
+pub use runner::{
+    Activity, Checkpoint, Known, KnownMember, Observation, Runner, ScenarioEvent, distance_m,
+};
 pub use sharing::{MAX_SHARED_BYTES, MAX_TITLE_CHARS};
 pub use timing::{Medal, Outcome, Timing, minutes};
 
@@ -86,6 +99,42 @@ pub enum Goal {
     /// Whatever the scenario's script decides: the step is done when the
     /// function the step names returns true.
     Script,
+    /// Talk to this member of the mission's cast, and answer.
+    Talk(usize),
+    /// Have a member of the cast at a place given in degrees, whether they
+    /// go there themselves or are brought.
+    Arrive {
+        /// Which member.
+        member: usize,
+        /// Latitude in degrees.
+        latitude_deg: f64,
+        /// Longitude in degrees.
+        longitude_deg: f64,
+        /// How near counts, in metres.
+        within_m: f64,
+    },
+    /// Be near a member of the cast for a time on end.
+    Near {
+        /// Which member.
+        member: usize,
+        /// How near, in metres.
+        within_m: f64,
+        /// How long, in seconds.
+        for_s: f64,
+    },
+    /// Be farther from a member of the cast than so many metres.
+    Far {
+        /// Which member.
+        member: usize,
+        /// How far, in metres.
+        beyond_m: f64,
+    },
+    /// Do harm to a member of the cast.
+    Harm(usize),
+    /// Pick up this thing of the mission's.
+    Take(usize),
+    /// Carry so many of the item the step names.
+    Have(f64),
 }
 
 /// One step of a scenario.
@@ -95,9 +144,36 @@ pub struct Step {
     pub text: String,
     /// When the step is done.
     pub goal: Goal,
-    /// The script function that decides a [`Goal::Script`] step; empty
-    /// for every other goal.
+    /// The script function that decides a [`Goal::Script`] step, or the
+    /// item of a [`Goal::Have`] step; empty for every other goal.
     pub function: String,
+    /// The name of the stage that begins here, if one does. A mission that
+    /// goes wrong goes on from the last stage it came to.
+    pub stage: Option<String>,
+    /// What is said in a [`Goal::Talk`] step.
+    pub talk: Option<Talk>,
+    /// Other ways on from here than doing what the step asks.
+    pub ways: Vec<Way>,
+    /// Where it leads when it is done; `None` for the next step.
+    pub next: Option<Next>,
+    /// What is done to the world as it is done.
+    pub effects: Vec<Effect>,
+}
+
+impl Step {
+    /// A step that is done by its goal and leads to the next.
+    pub fn new(text: String, goal: Goal, function: String) -> Self {
+        Self {
+            text,
+            goal,
+            function,
+            stage: None,
+            talk: None,
+            ways: Vec::new(),
+            next: None,
+            effects: Vec::new(),
+        }
+    }
 }
 
 /// Where a scenario begins.
@@ -222,4 +298,6 @@ pub struct Scenario {
     pub tried_s: Option<f64>,
     /// The vehicles it puts out.
     pub props: Vec<Prop>,
+    /// Its cast, its things and its endings, if it is a mission.
+    pub plot: Plot,
 }

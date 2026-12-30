@@ -336,16 +336,15 @@ impl Draft {
         if title.is_empty() {
             return Err("Give the challenge a name first");
         }
-        let step = |place: &DraftPlace, within_m: f64, text: String| Step {
-            text,
-            goal: Goal::Reach {
+        let step = |place: &DraftPlace, within_m: f64, text: String| {
+            let goal = Goal::Reach {
                 latitude_deg: rounded(place.latitude_deg, PLACE_DIGITS),
                 longitude_deg: rounded(place.longitude_deg, PLACE_DIGITS),
                 within_m,
                 // A race on foot is run.
                 on_foot: self.vehicle.is_none() && place.activity == Activity::OnFoot,
-            },
-            function: String::new(),
+            };
+            Step::new(text, goal, String::new())
         };
         // The start line stays clear of where players begin, however large the places are:
         // the clock is to run once they set off.
@@ -357,11 +356,8 @@ impl Draft {
         };
         let mut steps = vec![step(first, line_m, "Go to the start line.".to_owned())];
         if let Some(vehicle) = self.vehicle {
-            steps.push(Step {
-                text: getting_in(vehicle).to_owned(),
-                goal: Goal::Enter,
-                function: String::new(),
-            });
+            let text = getting_in(vehicle).to_owned();
+            steps.push(Step::new(text, Goal::Enter, String::new()));
         }
         let last = self.places.len() - 1;
         for (number, place) in self.places.iter().enumerate().skip(1) {

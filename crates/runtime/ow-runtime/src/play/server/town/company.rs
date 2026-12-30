@@ -24,6 +24,7 @@ use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
 use ow_math::{Transform, hypot};
 use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, KeptCompanion};
 use std::collections::{BTreeMap, VecDeque};
@@ -77,7 +78,26 @@ enum Wants {
     Ride,
     /// The bag that was snatched from them: they wait where they are.
     Bag,
+    /// Nothing: they have a part in a mission, which says where they go.
+    Part,
+    /// To go along with them because they have a part in a mission.
+    PartAlong,
 }
+
+impl Wants {
+    /// Whether they go where the player goes.
+    fn goes_along(self) -> bool {
+        matches!(self, Self::Company | Self::PartAlong)
+    }
+}
+
+/// Whom somebody goes with who has a part in a mission and goes with nobody:
+/// no player has this number.
+const NOBODY: PeerId = PeerId(u64::MAX);
+/// How far beside a vehicle somebody stands who gets out before the player, in
+/// metres, and how slowly it goes by then, in metres per second.
+const GETS_OUT_BESIDE_M: f64 = 2.4;
+const GETS_OUT_BELOW_M_S: f32 = 0.8;
 
 /// Someone who sits in what whoever hired them drives or rides.
 pub(super) struct Passenger {
@@ -89,6 +109,11 @@ impl Passenger {
     /// Whoever it is.
     pub(super) fn into_person(self) -> Person {
         self.person
+    }
+
+    /// The same, while they sit there.
+    pub(super) fn person(&self) -> &Person {
+        &self.person
     }
 
     /// Whether they are the one with a number.
@@ -234,6 +259,30 @@ impl Person {
         });
     }
 
+    /// Has them play a part in a mission from now on: going along with a
+    /// player, or where the mission has them go.
+    pub(super) fn plays_a_part(&mut self, along_with: Option<PeerId>) {
+        let wants = match along_with {
+            Some(_) => Wants::PartAlong,
+            None => Wants::Part,
+        };
+        self.at_stop = None;
+        self.waits(along_with.unwrap_or(NOBODY), wants);
+    }
+
+    /// Whether they have a part in a mission.
+    pub(super) fn has_part(&self) -> bool {
+        (self.hired.as_ref()).is_some_and(|it| matches!(it.wants, Wants::Part | Wants::PartAlong))
+    }
+
+    /// Whether they have one and go where it says, and not where a player
+    /// goes.
+    pub(super) fn stays_in_part(&self) -> bool {
+        self.hired
+            .as_ref()
+            .is_some_and(|it| it.wants == Wants::Part)
+    }
+
     /// Has them walk to a car at a place, or stand where they are.
     pub(super) fn walks_up_to(&mut self, car: Option<Geodetic>) {
         if let Some(hired) = &mut self.hired {
@@ -249,6 +298,22 @@ impl Person {
 }
 
 impl Town {
+    /// Somebody with a number, on the street or in what a player drives.
+    pub(super) fn somebody(&mut self, id: u64) -> Option<&mut Person> {
+        let aboard = self.passengers.iter_mut().map(|along| &mut along.person);
+        self.people.iter_mut().chain(aboard).find(|it| it.id == id)
+    }
+
+    /// Takes somebody with a number out of the world, wherever they are.
+    pub(super) fn take_away(&mut self, id: u64, world: &mut World, physics: &mut dyn PhysicsPort) {
+        for mut person in self.people.extract_if(.., |it| it.id == id) {
+            person.vanish(physics, world);
+        }
+        for mut along in self.passengers.extract_if(.., |it| it.is(id)) {
+            along.person.vanish(physics, world);
+        }
+    }
+
     /// Puts out someone hired elsewhere beside whoever hired them, who stands
     /// at a place and faces a compass direction in radians. Someone who is
     /// out on the street here already is that one.
@@ -400,8 +465,12 @@ impl PlayServer {
         if matches!(deed, Deed::Harmed | Deed::Held)
             && let Some(person) = self.town.people.iter_mut().find(|person| person.id == id)
             && person.is_with(peer)
+            && !person.has_part()
         {
             person.is_let_go();
+        }
+        if deed == Deed::Harmed {
+            self.missions.note_harm(peer, id);
         }
     }
 
@@ -541,6 +610,10 @@ impl PlayServer {
                 continue;
             };
             let by = hired.by;
+            // Where these go is seen to with the missions.
+            if hired.wants == Wants::Part {
+                continue;
+            }
             let Some(player) = self.players.get_mut(&by) else {
                 person.is_let_go();
                 continue;
@@ -552,8 +625,8 @@ impl PlayServer {
                 person.is_let_go();
                 continue;
             }
-            let rides = hired.wants != Wants::Company;
-            if !rides && away_m > rules.loses_beyond_m.max(KEEPS_BEHIND_M) {
+            let rides = !hired.wants.goes_along();
+            if hired.wants == Wants::Company && away_m > rules.loses_beyond_m.max(KEEPS_BEHIND_M) {
                 told.push((by, format!("You left {name} behind.")));
                 person.is_let_go();
                 continue;
@@ -807,7 +880,17 @@ impl PlayServer {
     ) {
         for mut passenger in std::mem::take(&mut self.town.passengers) {
             let player = self.players.get(&passenger.by);
+            let still_goes =
+                (passenger.person.hired.as_ref()).is_some_and(|it| it.wants != Wants::Part);
+            // Whoever is to go no farther gets out as soon as it stands.
+            let gets_out = !still_goes
+                && player.is_some_and(|player| {
+                    let car = player.driving.and_then(|index| self.cars.get(index));
+                    let speed_m_s = car.map_or(player.speed_m_s, |car| car.car.speed_m_s);
+                    speed_m_s.abs() < GETS_OUT_BELOW_M_S && player.above_m < 1.0
+                });
             if let Some(player) = player
+                && !gets_out
                 && (carriages.contains_key(&passenger.by) || !on_foot(player))
             {
                 passenger.person.place = player.place;
@@ -815,7 +898,20 @@ impl PlayServer {
                 continue;
             }
             let mut person = passenger.person;
-            if let Some(player) = player {
+            if let Some(player) = player.filter(|player| !on_foot(player)) {
+                // Beside it, on the side away from whoever drives.
+                let car = player.driving.and_then(|index| self.cars.get(index));
+                let heading_rad = car.map_or(player.character.facing_rad, |car| car.heading_rad);
+                let (east, north) = heading_rad.sin_cos();
+                person.place = offset(
+                    &LocalFrame::at(player.place),
+                    north * GETS_OUT_BESIDE_M,
+                    -east * GETS_OUT_BESIDE_M,
+                    player.place.height_m,
+                );
+                person.heading_rad = heading_rad;
+                person.stand_on(&self.ground);
+            } else if let Some(player) = player {
                 // Behind the player along the side of the car, clear of it.
                 let heading_rad = player.character.facing_rad;
                 let (east, north) = heading_rad.sin_cos();
@@ -876,7 +972,7 @@ impl PlayServer {
 }
 
 /// Whether a player walks, and is nowhere else than on their own feet.
-fn on_foot(player: &Player) -> bool {
+pub(super) fn on_foot(player: &Player) -> bool {
     player.driving.is_none()
         && player.riding.is_none()
         && player.air.is_none()

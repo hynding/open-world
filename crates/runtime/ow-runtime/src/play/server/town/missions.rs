@@ -1,0 +1,1468 @@
+//! Missions: longer jobs that somebody on the street offers, with people to
+//! deal with and more than one way to end.
+//!
+//! What a mission is and where a player is in it is the business of
+//! [`ow_scenario`]. Here its people are put into the world as townspeople who
+//! have a part to play, its things are put down, and what it does to the
+//! world is done. One player at a time is on a mission: whoever offers it is
+//! busy until it is over or dropped.
+
+use super::company::on_foot;
+use super::work::{roughly, way};
+use super::{Panel, REACH_HEIGHT_M, TALK_REACH_M, apart, offset};
+use crate::play::Digest;
+use crate::play::server::phone::Page;
+use crate::play::server::{DECK_WAIT_TICKS, PlayConfig, PlayServer, Player, deck_under};
+use crate::{ServerContext, spawn_replicated};
+use ow_agents::{Composure, Deed};
+use ow_entity::Entity;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{Transform, Vec3};
+use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
+use ow_port_telemetry::Severity;
+use ow_scenario::{
+    Checkpoint, Effect, Known, KnownMember, MissionRules, Observation, Runner, Scenario,
+    ScenarioEvent,
+};
+use ow_session::{Appearance, KeptMember, KeptMission, KeptMissions, KeptPlace, PrimitiveShape};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// How near a player whoever offers a mission is put out, and how far from
+/// every player they are taken away again, in metres.
+const OUT_WITHIN_M: f64 = 150.0;
+const GONE_BEYOND_M: f64 = 220.0;
+/// How near something that lies about is to be picked up, in metres.
+const THING_REACH_M: f64 = 2.5;
+/// How large something that lies about is shown, in metres, and its colour:
+/// larger than a ring is, to be found by eye.
+const THING_M: f32 = 0.22;
+const THING_COLOR: [f32; 4] = [1.0, 0.72, 0.12, 1.0];
+/// How far beside a player whoever goes along with them is put out, in metres.
+const BESIDE_M: f64 = 1.2;
+/// How far from where they belong whoever offers a mission may stand and need
+/// not go back there, in metres.
+const AT_HOME_M: f64 = 6.0;
+/// How long a player is told how a mission ended, in seconds.
+const ENDING_FOR_S: f64 = 14.0;
+/// How long something said to a player is shown, in seconds.
+const TOLD_FOR_S: f64 = 6.0;
+/// The most missions a phone lists, by the lines it has.
+const JOBS_LISTED: usize = 6;
+
+/// What somebody in a mission is doing.
+#[derive(Debug, Clone, PartialEq)]
+enum Does {
+    /// Standing where they are.
+    Stands,
+    /// Walking to these places, a latitude and a longitude in degrees each.
+    Goes(VecDeque<(f64, f64)>),
+    /// Going along with the player.
+    Follows,
+}
+
+/// Where somebody in a mission is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Spot {
+    /// The place; its height counts for nothing.
+    at: Geodetic,
+    heading_rad: f64,
+    /// About how high what they stand on is, in metres above the ellipsoid;
+    /// `None` for the ground.
+    deck_m: Option<f64>,
+}
+
+/// Somebody who has a part in a mission.
+#[derive(Debug, Clone, PartialEq)]
+struct Role {
+    /// The number they are known by among the townspeople.
+    id: u64,
+    /// Where they are; `None` while they are not in the world.
+    spot: Option<Spot>,
+    does: Does,
+    harmed: bool,
+    lost: bool,
+    /// How many ticks they have waited for what they are to stand on.
+    waited: u32,
+}
+
+/// A mission that somebody in the town offers.
+struct Offer {
+    scenario: Scenario,
+    /// What tells it from any other.
+    course: u32,
+    /// The items it names.
+    items: Vec<String>,
+    /// Who offers it, by their place in its cast.
+    giver: usize,
+    /// Who is on it, or is being asked.
+    by: Option<PeerId>,
+    cast: Vec<Role>,
+    things: Vec<Option<Entity>>,
+    /// Whom the giver has called out to.
+    hailed: BTreeSet<PeerId>,
+    watch: MissionState,
+}
+
+/// How a mission stands, for checks and tools.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MissionState {
+    /// The word it is known by.
+    pub id: String,
+    /// Whether somebody is on it.
+    pub is_on: bool,
+    /// The step they are at, counted from 0.
+    pub step: Option<usize>,
+    /// Which answers can be given to the talk that is open, by their number in
+    /// it.
+    pub answers: Vec<usize>,
+    /// Where each of its people is, if they are in the world.
+    pub cast: Vec<Option<Geodetic>>,
+    /// Which of them go along with the player.
+    pub along: Vec<bool>,
+    /// How it last ended, by the number of the ending.
+    pub ended: Option<usize>,
+    /// Why it went wrong, each time that it did.
+    pub failures: Vec<String>,
+}
+
+/// How the missions of a world stand, kept as a resource of the server's world
+/// for checks and tools to read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MissionWatch {
+    /// Each of them.
+    pub missions: Vec<MissionState>,
+}
+
+/// The missions of a world.
+pub(in crate::play::server) struct Missions {
+    pub(in crate::play::server) rules: MissionRules,
+    offers: Vec<Offer>,
+}
+
+/// The mission a player is on, or is being asked about.
+#[derive(Debug, Clone)]
+pub(in crate::play::server) struct OnMission {
+    index: usize,
+    runner: Runner,
+    /// Whether they have taken it on.
+    begun: bool,
+    news: Vec<ScenarioEvent>,
+    /// Where the player was at the last checkpoint, and which way they faced.
+    from: (Geodetic, f64),
+    /// How its people were then.
+    cast: Vec<Role>,
+}
+
+/// What a player has to do with missions.
+#[derive(Debug, Clone, Default)]
+pub(in crate::play::server) struct Jobs {
+    on: Option<OnMission>,
+    /// The missions they have been through, and how each ended.
+    done: BTreeMap<String, String>,
+    /// The one they look for whoever offers.
+    seeks: Option<usize>,
+    /// How the last one ended: its title, the ending, and the second of play
+    /// it is shown until.
+    ending: Option<(String, String, f64)>,
+}
+
+/// What a player is told of what there is to do.
+pub(in crate::play::server) struct Task {
+    pub(in crate::play::server) title: String,
+    pub(in crate::play::server) text: String,
+    pub(in crate::play::server) progress: f32,
+    /// The step, counted from 1, and how many there are: 0 where nobody can
+    /// say.
+    pub(in crate::play::server) step: (u16, u16),
+}
+
+fn fold(value: u64) -> u32 {
+    (value ^ value >> 32) as u32
+}
+
+/// The number a member of a cast is known by: the same in every session, so
+/// that they remember a player.
+fn number_of(mission: &str, member: &str) -> u64 {
+    let mut digest = Digest::new();
+    digest.text(mission);
+    digest.text(member);
+    digest.value()
+}
+
+impl Offer {
+    fn new(scenario: Scenario) -> Option<Self> {
+        let giver = scenario.offered_by()?;
+        let mut digest = Digest::new();
+        digest.text(&scenario.to_text());
+        let mut offer = Self {
+            course: fold(digest.value()),
+            items: scenario
+                .items_named()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            giver,
+            by: None,
+            cast: Vec::new(),
+            things: vec![None; scenario.plot.things.len()],
+            hailed: BTreeSet::new(),
+            watch: MissionState {
+                id: scenario.id.clone(),
+                ..MissionState::default()
+            },
+            scenario,
+        };
+        offer.cast = offer.at_first(false);
+        Some(offer)
+    }
+
+    /// Where a member of the cast belongs.
+    fn home(&self, member: usize) -> Option<Spot> {
+        let member = self.scenario.plot.cast.get(member)?;
+        Some(Spot {
+            at: Geodetic::from_degrees(member.latitude_deg, member.longitude_deg, 0.0),
+            heading_rad: member.heading_deg.to_radians(),
+            deck_m: member.deck_m,
+        })
+    }
+
+    /// The cast before anything has happened: whoever offers it and, once it
+    /// has `begun`, all who are there from the start.
+    fn at_first(&self, begun: bool) -> Vec<Role> {
+        let cast = &self.scenario.plot.cast;
+        (cast.iter().enumerate())
+            .map(|(index, member)| {
+                let is_there = index == self.giver || begun && !member.later;
+                Role {
+                    id: number_of(&self.scenario.id, &member.id),
+                    spot: self.home(index).filter(|_| is_there),
+                    does: Does::Stands,
+                    harmed: false,
+                    lost: false,
+                    waited: 0,
+                }
+            })
+            .collect()
+    }
+
+    fn giver_at(&self) -> Option<Geodetic> {
+        let role = self.cast.get(self.giver)?;
+        role.spot.or_else(|| self.home(self.giver)).map(|it| it.at)
+    }
+
+    fn giver_name(&self) -> &str {
+        let cast = &self.scenario.plot.cast;
+        cast.get(self.giver).map_or("", |member| &member.name)
+    }
+}
+
+impl Missions {
+    /// The missions of a session.
+    pub(in crate::play::server) fn new(rules: MissionRules, config: &PlayConfig) -> Self {
+        let scenarios = config.missions.iter().cloned();
+        Self {
+            rules,
+            offers: scenarios.filter_map(Offer::new).collect(),
+        }
+    }
+
+    /// Whether there is a mission that anybody offers.
+    pub(in crate::play::server) fn has_any(&self) -> bool {
+        self.rules.enabled >= 0.5 && !self.offers.is_empty()
+    }
+
+    /// Notes that a player harmed somebody who has a part in what they are on.
+    pub(super) fn note_harm(&mut self, peer: PeerId, id: u64) {
+        let offers = self.offers.iter_mut().filter(|it| it.by == Some(peer));
+        for role in offers.flat_map(|offer| &mut offer.cast) {
+            role.harmed |= role.id == id;
+        }
+    }
+
+    /// Which mission a number belongs to somebody of, and who of its cast they
+    /// are.
+    fn who(&self, id: u64) -> Option<(usize, usize)> {
+        self.offers.iter().enumerate().find_map(|(index, offer)| {
+            let member = offer.cast.iter().position(|role| role.id == id)?;
+            Some((index, member))
+        })
+    }
+}
+
+impl Jobs {
+    /// What was kept of somebody's missions, but for the one they are on.
+    pub(in crate::play::server) fn kept(done: &[(String, String)]) -> Self {
+        Self {
+            done: done.iter().cloned().collect(),
+            ..Self::default()
+        }
+    }
+
+    /// The mission they have taken on.
+    fn begun(&self) -> Option<&OnMission> {
+        self.on.as_ref().filter(|on| on.begun)
+    }
+}
+
+impl Player {
+    /// Takes in what they did in a tick, for what they are on: a mission comes
+    /// before what the session is about, which waits.
+    pub(in crate::play::server) fn did(&mut self, seen: &Observation) {
+        match self.jobs.on.as_mut().filter(|on| on.begun) {
+            Some(on) => {
+                let news = on.runner.observe(seen);
+                on.news.extend(news);
+            }
+            None => {
+                let news = self.runner.observe(seen);
+                self.news.extend(news);
+            }
+        }
+    }
+
+    /// Where there is to be a marker for them: a latitude and a longitude in
+    /// degrees.
+    pub(in crate::play::server) fn marked(&self, missions: &Missions) -> Option<(f64, f64)> {
+        if let Some(on) = self.jobs.begun() {
+            return on.runner.marker();
+        }
+        let sought = self.jobs.seeks.and_then(|index| missions.offers.get(index));
+        if let Some(at) = sought.and_then(Offer::giver_at) {
+            return Some((at.latitude_deg(), at.longitude_deg()));
+        }
+        let (latitude_deg, longitude_deg, _) = self.runner.target()?;
+        Some((latitude_deg, longitude_deg))
+    }
+
+    /// What they are told there is to do, at a second of play.
+    pub(in crate::play::server) fn task(&self, seconds: f64) -> Task {
+        let here = (self.place.latitude_deg(), self.place.longitude_deg());
+        if let Some(on) = self.jobs.begun() {
+            let step = on.runner.current_step().map_or(0, |step| step as u16 + 1);
+            return Task {
+                title: on.runner.scenario().title.clone(),
+                text: on.runner.told(here.0, here.1),
+                progress: on.runner.progress() as f32,
+                step: (step, 0),
+            };
+        }
+        let ending = self.jobs.ending.as_ref();
+        if let Some((title, text, _)) = ending.filter(|(.., until_s)| seconds < *until_s) {
+            return Task {
+                title: title.clone(),
+                text: text.clone(),
+                progress: 1.0,
+                step: (0, 0),
+            };
+        }
+        let runner = &self.runner;
+        Task {
+            title: runner.scenario().title.clone(),
+            text: runner.told(here.0, here.1),
+            progress: runner.progress() as f32,
+            step: (
+                runner.current_step().map_or(0, |step| step as u16 + 1),
+                runner.scenario().steps.len() as u16,
+            ),
+        }
+    }
+}
+
+impl PlayServer {
+    /// Whether a player may be offered this of the missions.
+    fn may_take_on(&self, peer: PeerId, player: &Player, index: usize) -> bool {
+        let Some(offer) = self.missions.offers.get(index) else {
+            return false;
+        };
+        self.missions.rules.enabled >= 0.5
+            && offer.by.is_none_or(|by| by == peer)
+            && player.jobs.on.is_none()
+            && player.chosen.is_none()
+            && !player.runner.scenario().timing.is_timed()
+            && !player.jobs.done.contains_key(&offer.scenario.id)
+            && self.is_here(offer)
+    }
+
+    /// Whether a mission is offered in the part of the map this server has.
+    fn is_here(&self, offer: &Offer) -> bool {
+        let has = |area: &ow_session::ServerArea, at: Geodetic| {
+            area.contains(at.latitude_rad, at.longitude_rad)
+        };
+        offer.home(offer.giver).is_some_and(|spot| {
+            self.config.area.is_none_or(|area| has(&area, spot.at))
+                && !self.ceded.iter().any(|area| has(area, spot.at))
+        })
+    }
+
+    /// Whether somebody of a mission's cast stands near enough to a player to
+    /// talk to.
+    fn is_beside(&self, player: &Player, index: usize, member: usize, within_m: f64) -> bool {
+        let role = self.missions.offers.get(index);
+        let Some(id) = role.and_then(|it| it.cast.get(member)).map(|role| role.id) else {
+            return false;
+        };
+        self.town.people.iter().any(|person| {
+            let (flat, up) = apart(player.place, person.place);
+            person.id == id
+                && person.has_part()
+                && !person.composure.is_down()
+                && flat <= within_m
+                && up.abs() <= REACH_HEIGHT_M
+        })
+    }
+
+    /// Something of the mission a player is on that they are to pick up and
+    /// that is within reach.
+    fn thing_near(&self, player: &Player) -> Option<usize> {
+        let on = player.jobs.begun()?;
+        let things = &self.missions.offers.get(on.index)?.scenario.plot.things;
+        (things.iter().enumerate())
+            .filter(|(index, _)| on.runner.thing(*index) == (false, true))
+            .find(|(_, thing)| {
+                let at = Geodetic::from_degrees(
+                    thing.latitude_deg,
+                    thing.longitude_deg,
+                    player.place.height_m,
+                );
+                apart(player.place, at).0 <= THING_REACH_M
+            })
+            .map(|(index, _)| index)
+    }
+
+    /// Whom of the cast the mission a player is on has them talk to, if they
+    /// stand by them.
+    fn talks_to<'a>(&self, player: &'a Player) -> Option<&'a str> {
+        let on = player.jobs.begun()?;
+        let (member, ..) = on.runner.talk()?;
+        let cast = &on.runner.scenario().plot.cast;
+        let name = &cast.get(member)?.name;
+        self.is_beside(player, on.index, member, TALK_REACH_M)
+            .then_some(name)
+    }
+
+    /// The mission that somebody beside a player offers them.
+    fn offered_to(&self, peer: PeerId, player: &Player) -> Option<usize> {
+        (0..self.missions.offers.len()).find(|index| {
+            self.may_take_on(peer, player, *index)
+                && (self.missions.offers.get(*index))
+                    .is_some_and(|it| self.is_beside(player, *index, it.giver, TALK_REACH_M))
+        })
+    }
+
+    /// The use control where the mission a player is on has something for it.
+    pub(in crate::play::server) fn use_mission(&mut self, peer: PeerId) -> bool {
+        let Some(player) = self.players.get(&peer).filter(|it| on_foot(it)) else {
+            return false;
+        };
+        if self.talks_to(player).is_some() {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.panel = Panel::Job;
+            }
+            return true;
+        }
+        let thing = self.thing_near(player);
+        let on = self
+            .players
+            .get_mut(&peer)
+            .and_then(|it| it.jobs.on.as_mut());
+        if let (Some(thing), Some(on)) = (thing, on) {
+            on.runner.pick_up(thing);
+        }
+        thing.is_some()
+    }
+
+    /// The use control by somebody who offers a mission: they say what it is
+    /// about.
+    pub(in crate::play::server) fn use_offer(&mut self, peer: PeerId) -> bool {
+        let Some(player) = self.players.get(&peer).filter(|it| on_foot(it)) else {
+            return false;
+        };
+        let Some(index) = self.offered_to(peer, player) else {
+            return false;
+        };
+        let (Some(offer), Some(player)) = (
+            self.missions.offers.get_mut(index),
+            self.players.get_mut(&peer),
+        ) else {
+            return false;
+        };
+        offer.by = Some(peer);
+        offer.hailed.insert(peer);
+        let mut runner = Runner::new(offer.scenario.clone());
+        runner.know(known_by(offer, player));
+        player.jobs.on = Some(OnMission {
+            index,
+            runner,
+            begun: false,
+            news: Vec::new(),
+            from: (player.place, player.character.facing_rad),
+            cast: Vec::new(),
+        });
+        player.jobs.seeks = None;
+        player.panel = Panel::Job;
+        true
+    }
+
+    /// What the use control would do for the mission a player is on.
+    pub(in crate::play::server) fn mission_prompt(&self, player: &Player) -> Option<String> {
+        if player.panel != Panel::Closed || !on_foot(player) {
+            return None;
+        }
+        if let Some(name) = self.talks_to(player) {
+            return Some(format!("Press E to talk to {name}"));
+        }
+        let (thing, on) = (self.thing_near(player)?, player.jobs.begun()?);
+        let thing = on.runner.scenario().plot.things.get(thing)?;
+        Some(format!("Press E to pick up {}", thing.name))
+    }
+
+    /// What the use control would do by somebody who offers a mission.
+    pub(in crate::play::server) fn offer_prompt(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Option<String> {
+        if player.panel != Panel::Closed || !on_foot(player) {
+            return None;
+        }
+        let offer = self.missions.offers.get(self.offered_to(peer, player)?)?;
+        Some(format!("Press E to talk to {}", offer.giver_name()))
+    }
+
+    /// The lines of a talk in a mission: who it is, what they say and what can
+    /// be answered.
+    pub(super) fn job_lines(&self, player: &Player) -> Vec<String> {
+        let Some(on) = &player.jobs.on else {
+            return Vec::new();
+        };
+        let Some((member, talk, open)) = on.runner.talk() else {
+            return Vec::new();
+        };
+        let cast = &on.runner.scenario().plot.cast;
+        let mut lines = vec![cast.get(member).map_or("", |it| &it.name).to_owned()];
+        lines.extend(talk.says.iter().cloned());
+        let answers = open.iter().filter_map(|index| talk.answers.get(*index));
+        lines.extend(
+            (1..)
+                .zip(answers)
+                .map(|(line, it)| format!("{line} {}", it.text)),
+        );
+        lines.push("0 Walk away".to_owned());
+        lines
+    }
+
+    /// Whether the talk that a player has open in a mission goes on.
+    pub(super) fn is_in_talk(&self, player: &Player) -> bool {
+        let Some(on) = &player.jobs.on else {
+            return false;
+        };
+        (on.runner.talk()).is_some_and(|(member, ..)| {
+            self.is_beside(player, on.index, member, super::PANEL_REACH_M)
+        })
+    }
+
+    /// The player gives the answer on this line of the open talk.
+    pub(super) fn answer_job(
+        &mut self,
+        peer: PeerId,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let Some(on) = &mut player.jobs.on else {
+            player.panel = Panel::Closed;
+            return;
+        };
+        let answer = on
+            .runner
+            .talk()
+            .and_then(|(.., open)| open.get(line).copied());
+        let Some(answer) = answer else {
+            return;
+        };
+        let news = on.runner.answer(answer);
+        on.news.extend(news);
+        let (index, begun) = (on.index, on.begun);
+        player.panel = Panel::Closed;
+        if !begun {
+            if on.news.contains(&ScenarioEvent::Left) {
+                self.release(peer);
+                return;
+            }
+            self.begin_mission(peer, index, context);
+        }
+        self.take_mission_news(peer, context);
+        // Whoever has more to say goes on.
+        let goes_on =
+            (self.players.get(&peer)).is_some_and(|player| self.talks_to(player).is_some());
+        if let Some(player) = self.players.get_mut(&peer).filter(|_| goes_on) {
+            player.panel = Panel::Job;
+        }
+    }
+
+    /// Frees a mission a player was only being asked about.
+    fn release(&mut self, peer: PeerId) {
+        if let Some(on) = self.players.get_mut(&peer).and_then(|it| it.jobs.on.take())
+            && let Some(offer) = self.missions.offers.get_mut(on.index)
+        {
+            offer.by = None;
+        }
+    }
+
+    /// A player takes on the mission they were asked about.
+    fn begin_mission(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
+        let (Some(offer), Some(player)) = (
+            self.missions.offers.get_mut(index),
+            self.players.get_mut(&peer),
+        ) else {
+            return;
+        };
+        // Whoever offered it stays as they stand.
+        let mut cast = offer.at_first(true);
+        if let (Some(role), Some(stood)) = (cast.get_mut(offer.giver), offer.cast.get(offer.giver))
+        {
+            role.clone_from(stood);
+        }
+        offer.cast = cast;
+        offer.by = Some(peer);
+        offer.watch.ended = None;
+        offer.watch.failures.clear();
+        player.jobs.ending = None;
+        player.jobs.seeks = None;
+        if let Some(on) = &mut player.jobs.on {
+            on.begun = true;
+            on.cast.clone_from(&offer.cast);
+            on.from = (player.place, player.character.facing_rad);
+        }
+        let props = offer.scenario.props.clone();
+        let line = format!("a player takes on the mission \"{}\"", offer.scenario.title);
+        context.ports.telemetry.log(Severity::Info, "play", &line);
+        self.stage.add_props(peer, &props);
+    }
+
+    /// Does what has happened in the mission a player is on.
+    fn take_mission_news(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let seconds = context.clock.simulated_seconds();
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let Some(on) = &mut player.jobs.on else {
+            return;
+        };
+        let news = std::mem::take(&mut on.news);
+        if news.is_empty() {
+            return;
+        }
+        let index = on.index;
+        let mut went_wrong = false;
+        for event in news {
+            match event {
+                ScenarioEvent::StepDone(_) | ScenarioEvent::Finished(_) | ScenarioEvent::Again => {}
+                ScenarioEvent::Does(effect) => self.does(peer, index, &effect),
+                ScenarioEvent::Failed(reason) => {
+                    self.mission_went_wrong(peer, index, &reason, context);
+                    went_wrong = true;
+                }
+                ScenarioEvent::Ended(ending) => {
+                    self.mission_ended(peer, index, ending, seconds, context);
+                    return;
+                }
+                ScenarioEvent::Left => {
+                    self.drop_mission(peer, context);
+                    return;
+                }
+            }
+        }
+        // Where it goes on from if it goes wrong.
+        let (Some(offer), Some(player)) =
+            (self.missions.offers.get(index), self.players.get_mut(&peer))
+        else {
+            return;
+        };
+        let here = (player.place, player.character.facing_rad);
+        if let Some(on) = &mut player.jobs.on
+            && !went_wrong
+            && *on.runner.checkpoint() == on.runner.now()
+        {
+            on.from = here;
+            on.cast.clone_from(&offer.cast);
+        }
+    }
+
+    /// Does one thing that a mission does to its world.
+    fn does(&mut self, peer: PeerId, index: usize, effect: &Effect) {
+        let Some(offer) = self.missions.offers.get_mut(index) else {
+            return;
+        };
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let catalogue = &self.town.catalogue;
+        // Who does something else from now on, if anybody does.
+        let mut from_now: Option<(usize, Does)> = None;
+        match effect {
+            Effect::Pay(cents) => player.inventory.money_cents += cents,
+            Effect::Give(item, count) => {
+                player.inventory.bring([(item.as_str(), *count)], catalogue);
+            }
+            // Whoever has fewer gives what they have.
+            Effect::Take(item, count) => {
+                let has = player.inventory.count(item);
+                let _ = player.inventory.remove(item, has.min(*count));
+            }
+            Effect::Follow(member) => from_now = Some((*member, Does::Follows)),
+            Effect::Stay(member) => from_now = Some((*member, Does::Stands)),
+            Effect::Send(member, latitude_deg, longitude_deg) => {
+                let was = offer.cast.get(*member).map(|role| role.does.clone());
+                let mut places = match was {
+                    Some(Does::Goes(places)) => places,
+                    _ => VecDeque::new(),
+                };
+                places.push_back((*latitude_deg, *longitude_deg));
+                from_now = Some((*member, Does::Goes(places)));
+            }
+            Effect::Come(member) => {
+                let home = offer.home(*member);
+                if let Some(role) = offer.cast.get_mut(*member) {
+                    role.spot = role.spot.or(home);
+                }
+            }
+            Effect::Go(member) => {
+                if let Some(role) = offer.cast.get_mut(*member) {
+                    role.spot = None;
+                    role.does = Does::Stands;
+                    if let Some(person) = self.town.somebody(role.id) {
+                        person.is_let_go();
+                    }
+                }
+            }
+            // What came of it is not forgotten with it.
+            Effect::Thank(member) | Effect::Wrong(member) => {
+                let deed = match effect {
+                    Effect::Thank(_) => Deed::Helped,
+                    _ => Deed::Harmed,
+                };
+                if let Some(role) = offer.cast.get(*member) {
+                    player.regard.note(role.id, deed, &self.town.regard);
+                }
+            }
+            // The runner keeps those.
+            Effect::Mark(_) => {}
+        }
+        if let Some((member, does)) = from_now
+            && let Some(role) = offer.cast.get_mut(member)
+        {
+            role.does = does;
+            let follows = role.does == Does::Follows;
+            if let Some(person) = self.town.somebody(role.id) {
+                person.plays_a_part(follows.then_some(peer));
+            }
+        }
+    }
+
+    /// Takes everybody of a mission out of the world.
+    fn clear_cast(&mut self, index: usize, context: &mut ServerContext<'_>) {
+        let Some(offer) = self.missions.offers.get(index) else {
+            return;
+        };
+        let ids: Vec<u64> = offer.cast.iter().map(|role| role.id).collect();
+        for id in ids {
+            self.town
+                .take_away(id, context.world, context.ports.physics.as_mut());
+        }
+    }
+
+    fn clear_things(&mut self, index: usize, context: &mut ServerContext<'_>) {
+        if let Some(offer) = self.missions.offers.get_mut(index) {
+            for thing in offer.things.iter_mut().filter_map(Option::take) {
+                context.world.despawn(thing);
+            }
+        }
+    }
+
+    /// A mission went wrong: it is as it was at the last checkpoint.
+    fn mission_went_wrong(
+        &mut self,
+        peer: PeerId,
+        index: usize,
+        reason: &str,
+        context: &mut ServerContext<'_>,
+    ) {
+        let stays_m = self.missions.rules.stays_within_m;
+        self.clear_cast(index, context);
+        let (Some(offer), Some(player)) = (
+            self.missions.offers.get_mut(index),
+            self.players.get_mut(&peer),
+        ) else {
+            return;
+        };
+        let Some(on) = &player.jobs.on else {
+            return;
+        };
+        offer.cast.clone_from(&on.cast);
+        offer.watch.failures.push(reason.to_owned());
+        let line = format!(
+            "the mission \"{}\" went wrong for a player: {reason}",
+            offer.scenario.title
+        );
+        context.ports.telemetry.log(Severity::Info, "play", &line);
+        player.panel = Panel::Closed;
+        let (from, heading_rad) = on.from;
+        let (away_m, up_m) = apart(player.place, from);
+        if away_m > stays_m || up_m.abs() > stays_m {
+            self.let_go_of(peer, context);
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.deck_m = Some(from.height_m);
+            }
+            self.put_at(peer, from, heading_rad);
+        }
+        self.put_back_props(Some(peer), self.config.ocean.level_m(), context);
+    }
+
+    /// A mission is over.
+    fn mission_ended(
+        &mut self,
+        peer: PeerId,
+        index: usize,
+        ending: usize,
+        seconds: f64,
+        context: &mut ServerContext<'_>,
+    ) {
+        if let (Some(offer), Some(player)) = (
+            self.missions.offers.get_mut(index),
+            self.players.get_mut(&peer),
+        ) {
+            offer.watch.ended = Some(ending);
+            let scenario = &offer.scenario;
+            if let Some(ending) = scenario.plot.endings.get(ending) {
+                let done = (scenario.id.clone(), ending.id.clone());
+                player.jobs.done.insert(done.0, done.1);
+                let until_s = seconds + ENDING_FOR_S;
+                player.jobs.ending = Some((scenario.title.clone(), ending.text.clone(), until_s));
+                let line = format!(
+                    "a player finished the mission \"{}\": {}",
+                    scenario.title, ending.id
+                );
+                context.ports.telemetry.log(Severity::Info, "play", &line);
+            }
+        }
+        self.free_mission(peer, context);
+    }
+
+    /// Has a player give up the mission they are on. It is offered again.
+    pub(in crate::play::server) fn drop_mission(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) {
+        let on = self
+            .players
+            .get(&peer)
+            .and_then(|player| player.jobs.begun());
+        if let Some(on) = on {
+            let line = format!(
+                "a player dropped the mission \"{}\"",
+                on.runner.scenario().title
+            );
+            context.ports.telemetry.log(Severity::Info, "play", &line);
+        }
+        self.free_mission(peer, context);
+    }
+
+    /// Whatever a player was on is offered again: its people go about their
+    /// day, and what it put out goes.
+    pub(in crate::play::server) fn free_mission(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) {
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.jobs.on = None;
+            if player.panel == Panel::Job {
+                player.panel = Panel::Closed;
+            }
+        }
+        for index in 0..self.missions.offers.len() {
+            let Some(offer) = self.missions.offers.get_mut(index) else {
+                continue;
+            };
+            if offer.by != Some(peer) {
+                continue;
+            }
+            offer.by = None;
+            let fresh = offer.at_first(false);
+            let giver = fresh
+                .get(offer.giver)
+                .and_then(|role| Some((role.id, role.spot?)));
+            for role in &offer.cast {
+                let Some(person) = self.town.somebody(role.id) else {
+                    continue;
+                };
+                let is_at_home = giver.is_some_and(|(id, spot)| {
+                    id == role.id && apart(spot.at, person.place).0 < AT_HOME_M
+                });
+                if is_at_home && role.spot.is_some() {
+                    person.plays_a_part(None);
+                } else {
+                    person.is_let_go();
+                }
+            }
+            offer.cast = fresh;
+            self.clear_things(index, context);
+            self.leave_props(peer);
+        }
+    }
+
+    /// Puts a player back on the mission they were on where they were before.
+    pub(in crate::play::server) fn go_on_with(
+        &mut self,
+        peer: PeerId,
+        kept: KeptMission,
+        context: &mut ServerContext<'_>,
+    ) {
+        let offers = self.missions.offers.iter_mut().enumerate();
+        let found = offers
+            .filter(|(_, it)| it.scenario.id == kept.id)
+            .find(|(_, it)| {
+                it.course == kept.course && it.by.is_none() && it.cast.len() == kept.cast.len()
+            });
+        let (Some((index, offer)), Some(player)) = (found, self.players.get_mut(&peer)) else {
+            let line = format!("the mission {:?} cannot be gone on with here", kept.id);
+            context.ports.telemetry.log(Severity::Info, "play", &line);
+            return;
+        };
+        let mut cast = offer.at_first(true);
+        for (role, kept) in cast.iter_mut().zip(kept.cast) {
+            role.spot = kept.place.map(|place| Spot {
+                at: Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0),
+                heading_rad: place.heading_rad,
+                deck_m: Some(place.height_m),
+            });
+            let way: VecDeque<(f64, f64)> = (kept.way.iter())
+                .map(|(north, east)| (north.to_degrees(), east.to_degrees()))
+                .collect();
+            role.does = match (kept.follows, way.is_empty()) {
+                (true, _) => Does::Follows,
+                (false, true) => Does::Stands,
+                (false, false) => Does::Goes(way),
+            };
+        }
+        offer.cast = cast;
+        offer.by = Some(peer);
+        let mut runner = Runner::new(offer.scenario.clone());
+        runner.go_on_from(Checkpoint {
+            step: kept.step as usize,
+            marks: kept.marks.into_iter().collect(),
+            taken: kept.taken.into_iter().map(|it| it as usize).collect(),
+        });
+        let place = kept.place;
+        let from = Geodetic::new(place.latitude_rad, place.longitude_rad, place.height_m);
+        player.jobs.on = Some(OnMission {
+            index,
+            runner,
+            begun: true,
+            news: Vec::new(),
+            from: (from, place.heading_rad),
+            cast: offer.cast.clone(),
+        });
+        let props = offer.scenario.props.clone();
+        self.stage.add_props(peer, &props);
+    }
+
+    /// What is kept of a player's missions: the one they are on as it was at
+    /// its last checkpoint, or as it is now if they go on with it at once.
+    pub(in crate::play::server) fn kept_missions(
+        &self,
+        player: &Player,
+        at_once: bool,
+    ) -> KeptMissions {
+        let done = player.jobs.done.iter();
+        let done = done
+            .map(|(id, ending)| (id.clone(), ending.clone()))
+            .collect();
+        let on = player.jobs.begun().and_then(|on| {
+            let offer = self.missions.offers.get(on.index)?;
+            let now = on.runner.now();
+            let (at, cast, (place, heading_rad)) = if at_once {
+                let here = (player.place, player.character.facing_rad);
+                (&now, &offer.cast, here)
+            } else {
+                (on.runner.checkpoint(), &on.cast, on.from)
+            };
+            Some(KeptMission {
+                id: offer.scenario.id.clone(),
+                course: offer.course,
+                step: at.step as u32,
+                marks: at.marks.iter().cloned().collect(),
+                taken: at.taken.iter().map(|it| *it as u32).collect(),
+                place: kept_place(place, heading_rad),
+                cast: cast.iter().map(kept_role).collect(),
+            })
+        });
+        KeptMissions { done, on }
+    }
+
+    /// One tick of the missions.
+    pub(in crate::play::server) fn step_missions(
+        &mut self,
+        dt: f64,
+        context: &mut ServerContext<'_>,
+    ) {
+        self.note_places();
+        let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        for peer in peers {
+            self.look_after_mission(peer, context);
+        }
+        self.move_cast(dt, context);
+        self.put_out_cast(context);
+        self.put_out_things(context);
+        self.hail_players(context.clock.simulated_seconds());
+        self.watch_missions(context);
+    }
+
+    /// Writes down where everybody with a part is.
+    fn note_places(&mut self) {
+        let town = &self.town;
+        let aboard = town.passengers.iter().map(|it| it.person());
+        for person in town.people.iter().chain(aboard) {
+            if !person.has_part() {
+                continue;
+            }
+            let Some((index, member)) = self.missions.who(person.id) else {
+                continue;
+            };
+            let offer = self.missions.offers.get_mut(index);
+            let role = offer.and_then(|offer| offer.cast.get_mut(member));
+            if let Some(spot) = role.and_then(|role| role.spot.as_mut()) {
+                *spot = Spot {
+                    at: person.place,
+                    heading_rad: person.heading_rad,
+                    deck_m: Some(person.place.height_m),
+                };
+            }
+        }
+    }
+
+    /// Tells the mission a player is on how its world stands, and does what
+    /// came of it.
+    fn look_after_mission(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let loses_m = self.missions.rules.loses_beyond_m;
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let Some(on) = &player.jobs.on else {
+            return;
+        };
+        let (index, begun) = (on.index, on.begun);
+        // Whoever walks off while they are asked has not taken it on.
+        if !begun && player.panel != Panel::Job {
+            self.release(peer);
+            return;
+        }
+        let Some(offer) = self.missions.offers.get_mut(index) else {
+            return;
+        };
+        let is_there = player.world_known && !player.awaits_vehicle;
+        for role in offer.cast.iter_mut().filter(|_| is_there) {
+            let away_m = role.spot.map_or(0.0, |spot| apart(spot.at, player.place).0);
+            role.lost |= role.does == Does::Follows && away_m > loses_m;
+        }
+        let known = known_by(offer, player);
+        if let Some(on) = &mut player.jobs.on {
+            on.runner.know(known);
+        }
+        self.take_mission_news(peer, context);
+    }
+
+    /// Has everybody with a part who is on their way somewhere go on.
+    fn move_cast(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        for person in &mut self.town.people {
+            if !person.stays_in_part() || person.composure.is_down() || person.composure.is_held() {
+                continue;
+            }
+            // They keep to their part, whatever goes on around them.
+            person.composure = Composure::Calm;
+            person.crossing = None;
+            let role = (self.missions.who(person.id)).and_then(|(index, member)| {
+                self.missions.offers.get_mut(index)?.cast.get_mut(member)
+            });
+            let Some(role) = role else {
+                continue;
+            };
+            let Does::Goes(places) = &mut role.does else {
+                continue;
+            };
+            let Some((latitude_deg, longitude_deg)) = places.front().copied() else {
+                role.does = Does::Stands;
+                continue;
+            };
+            let to = Geodetic::from_degrees(latitude_deg, longitude_deg, person.place.height_m);
+            if person.go_toward(to, dt, &self.ground, context.world) {
+                places.pop_front();
+            }
+        }
+    }
+
+    /// Where somebody or something can be put down: at a place, on the deck
+    /// that is there if it is to be on one. `None` until that is known.
+    fn footing(
+        &self,
+        at: Geodetic,
+        deck_m: Option<f64>,
+        waited: &mut u32,
+        physics: &dyn PhysicsPort,
+    ) -> Option<Geodetic> {
+        let (latitude_rad, longitude_rad) = (at.latitude_rad, at.longitude_rad);
+        if !self.ground.is_ready_at(latitude_rad, longitude_rad) {
+            return None;
+        }
+        let near_m = deck_m.unwrap_or(f64::MAX / 4.0);
+        let ground_m = self.ground.surface_m(latitude_rad, longitude_rad, near_m)?;
+        let mut height_m = ground_m;
+        if let Some(deck_m) = deck_m.filter(|deck_m| *deck_m > ground_m + 1.0) {
+            match deck_under(physics, at, deck_m, ground_m) {
+                Some(deck_m) => height_m = deck_m,
+                None => {
+                    let has_town = self.ground.has_town_around(latitude_rad, longitude_rad);
+                    *waited += u32::from(has_town);
+                    if *waited < DECK_WAIT_TICKS {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(Geodetic::new(latitude_rad, longitude_rad, height_m))
+    }
+
+    /// Puts out the people of the missions near players, and takes away those
+    /// nobody has to do with and nobody sees.
+    fn put_out_cast(&mut self, context: &mut ServerContext<'_>) {
+        let watchers = self.watchers();
+        let is_on = self.missions.rules.enabled >= 0.5;
+        for index in 0..self.missions.offers.len() {
+            let Some(offer) = self.missions.offers.get(index) else {
+                continue;
+            };
+            let (by, giver) = (offer.by, offer.giver);
+            let is_offered = is_on && self.is_here(offer);
+            for member in 0..offer.cast.len() {
+                let offer = self.missions.offers.get(index);
+                let Some(role) = offer.and_then(|offer| offer.cast.get(member)) else {
+                    continue;
+                };
+                let Some(spot) = role.spot else {
+                    continue;
+                };
+                let id = role.id;
+                let place = spot.at.to_ecef();
+                let away_m = (watchers.iter())
+                    .map(|watcher| watcher.distance(place))
+                    .fold(f64::MAX, f64::min);
+                if let Some(person) = self.town.somebody(id) {
+                    let is_done_with = by.is_none() && person.has_part();
+                    if is_done_with && (away_m > GONE_BEYOND_M || !is_offered) {
+                        let physics = context.ports.physics.as_mut();
+                        self.town.take_away(id, context.world, physics);
+                    }
+                    continue;
+                }
+                let may_come = by.is_some() || member == giver && is_offered;
+                if !may_come {
+                    continue;
+                }
+                let follows = role.does == Does::Follows;
+                let mut waited = role.waited;
+                let leader = by
+                    .and_then(|peer| self.players.get(&peer))
+                    .filter(|_| follows);
+                let (at, heading_rad, deck_m) = match leader {
+                    Some(player) if !player.world_known || player.awaits_vehicle => continue,
+                    Some(player) => {
+                        let heading_rad = player.character.facing_rad;
+                        let (east, north) = heading_rad.sin_cos();
+                        let at = offset(
+                            &LocalFrame::at(player.place),
+                            -east * BESIDE_M,
+                            -north * BESIDE_M,
+                            player.place.height_m,
+                        );
+                        (at, heading_rad, Some(player.place.height_m))
+                    }
+                    None if away_m > OUT_WITHIN_M => continue,
+                    None => (spot.at, spot.heading_rad, spot.deck_m),
+                };
+                let physics = context.ports.physics.as_ref();
+                let footing = self.footing(at, deck_m, &mut waited, physics);
+                let offer = self.missions.offers.get_mut(index);
+                let Some((role, name)) = offer.and_then(|offer| {
+                    let name = &offer.scenario.plot.cast.get(member)?.name;
+                    Some((offer.cast.get_mut(member)?, name))
+                }) else {
+                    continue;
+                };
+                role.waited = waited;
+                let Some(at) = footing else {
+                    continue;
+                };
+                let mut person = self.town.someone_at(id, at, heading_rad, context.world);
+                person.identity.name.clone_from(name);
+                person.plays_a_part(by.filter(|_| follows));
+                role.spot = Some(Spot {
+                    at,
+                    heading_rad,
+                    deck_m: Some(at.height_m),
+                });
+                self.town.people.push(person);
+            }
+        }
+    }
+
+    /// Puts down what there is to pick up, and takes away what was.
+    fn put_out_things(&mut self, context: &mut ServerContext<'_>) {
+        for index in 0..self.missions.offers.len() {
+            let Some(offer) = self.missions.offers.get(index) else {
+                continue;
+            };
+            let on = offer.by.and_then(|peer| self.players.get(&peer));
+            let on = on.and_then(|player| player.jobs.begun());
+            for number in 0..offer.things.len() {
+                let is_wanted = on.is_some_and(|on| !on.runner.thing(number).0);
+                let entity = offer.things.get(number).copied().flatten();
+                let change = match (entity, is_wanted) {
+                    (Some(entity), false) => {
+                        context.world.despawn(entity);
+                        None
+                    }
+                    (None, true) => {
+                        let Some(thing) = offer.scenario.plot.things.get(number) else {
+                            continue;
+                        };
+                        let at =
+                            Geodetic::from_degrees(thing.latitude_deg, thing.longitude_deg, 0.0);
+                        let physics = context.ports.physics.as_ref();
+                        let Some(at) = self.footing(at, thing.deck_m, &mut 0, physics) else {
+                            continue;
+                        };
+                        let up_m = f64::from(THING_M) * 0.5;
+                        let middle =
+                            Geodetic::new(at.latitude_rad, at.longitude_rad, at.height_m + up_m);
+                        let look = Appearance::Primitive {
+                            shape: PrimitiveShape::Sphere,
+                            size: Vec3::new(THING_M, THING_M, THING_M),
+                            color: THING_COLOR,
+                        };
+                        let transform = Transform::from_translation(middle.to_ecef());
+                        Some(spawn_replicated(context.world, transform, look).0)
+                    }
+                    _ => continue,
+                };
+                let offer = self.missions.offers.get_mut(index);
+                if let Some(slot) = offer.and_then(|offer| offer.things.get_mut(number)) {
+                    *slot = change;
+                }
+                break;
+            }
+        }
+    }
+
+    /// Whoever offers a mission calls out to a player who comes by.
+    fn hail_players(&mut self, seconds: f64) {
+        let within_m = self.missions.rules.hails_within_m;
+        let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        for peer in peers {
+            for index in 0..self.missions.offers.len() {
+                let (Some(offer), Some(player)) =
+                    (self.missions.offers.get(index), self.players.get(&peer))
+                else {
+                    continue;
+                };
+                let hail = &offer.scenario.plot.hail;
+                let is_silent = hail.is_empty() || offer.hailed.contains(&peer);
+                if is_silent
+                    || !on_foot(player)
+                    || player.panel != Panel::Closed
+                    || !self.may_take_on(peer, player, index)
+                    || !self.is_beside(player, index, offer.giver, within_m)
+                {
+                    continue;
+                }
+                let words = format!("{}: {hail}", offer.giver_name());
+                if let Some(offer) = self.missions.offers.get_mut(index) {
+                    offer.hailed.insert(peer);
+                }
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.said = Some((words, seconds + TOLD_FOR_S));
+                }
+            }
+        }
+    }
+
+    /// Writes down how the missions stand, for checks and tools.
+    fn watch_missions(&mut self, context: &mut ServerContext<'_>) {
+        if self.missions.offers.is_empty() {
+            return;
+        }
+        let missions = (self.missions.offers.iter_mut())
+            .map(|offer| {
+                let on = offer.by.and_then(|peer| self.players.get(&peer));
+                let on = on.and_then(|player| player.jobs.on.as_ref());
+                offer.watch.is_on = on.is_some_and(|on| on.begun);
+                offer.watch.step = on.and_then(|on| on.runner.current_step());
+                offer.watch.answers = on
+                    .and_then(|on| on.runner.talk())
+                    .map_or_else(Vec::new, |(.., open)| open);
+                offer.watch.cast = (offer.cast.iter())
+                    .map(|role| {
+                        let is_out = self.town.somebody(role.id).is_some();
+                        role.spot.filter(|_| is_out).map(|spot| spot.at)
+                    })
+                    .collect();
+                let follows = |role: &Role| role.does == Does::Follows;
+                offer.watch.along = offer.cast.iter().map(follows).collect();
+                offer.watch.clone()
+            })
+            .collect();
+        context.world.insert_resource(MissionWatch { missions });
+    }
+
+    /// The lines of the phone's page of jobs.
+    pub(in crate::play::server) fn jobs_lines(&self, player: &Player) -> Vec<String> {
+        if let Some(on) = player.jobs.begun() {
+            return vec![
+                format!("You are on this: {}", on.runner.scenario().title),
+                "1 Go back to where it last went well".to_owned(),
+                "2 Give it up".to_owned(),
+            ];
+        }
+        let listed = self.jobs_listed(player);
+        if listed.is_empty() {
+            return vec!["Nobody has anything for you here.".to_owned()];
+        }
+        let line = |(line, index): (usize, &usize)| {
+            let offer = self.missions.offers.get(*index)?;
+            let title = &offer.scenario.title;
+            if player.jobs.done.contains_key(&offer.scenario.id) {
+                return Some(format!("{line} {title}: done, do it again"));
+            }
+            // The player is on none, so whoever is on it is somebody else.
+            if offer.by.is_some() {
+                return Some(format!("{line} {title}: somebody else is on it"));
+            }
+            let (far_m, compass) = way(player.place, offer.giver_at()?);
+            Some(format!("{line} {title}: {} {compass}", roughly(far_m)))
+        };
+        (1..).zip(&listed).filter_map(line).collect()
+    }
+
+    /// The missions a phone lists, the nearest to be done first.
+    fn jobs_listed(&self, player: &Player) -> Vec<usize> {
+        let mut listed: Vec<(bool, f64, usize)> = (self.missions.offers.iter().enumerate())
+            .filter(|(_, offer)| self.is_here(offer))
+            .filter_map(|(index, offer)| {
+                let is_done = player.jobs.done.contains_key(&offer.scenario.id);
+                let home = offer.home(offer.giver)?;
+                Some((is_done, apart(player.place, home.at).0, index))
+            })
+            .collect();
+        listed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        listed.truncate(JOBS_LISTED);
+        listed.into_iter().map(|(.., index)| index).collect()
+    }
+
+    /// Acts on a line of the phone's page of jobs.
+    pub(in crate::play::server) fn choose_job(
+        &mut self,
+        peer: PeerId,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let mut said = String::new();
+        if let Some(on) = player.jobs.on.as_mut().filter(|on| on.begun) {
+            match line {
+                0 => {
+                    on.news.extend(on.runner.fail("Once more."));
+                    player.panel = Panel::Closed;
+                    self.take_mission_news(peer, context);
+                    return;
+                }
+                1 => {
+                    self.drop_mission(peer, context);
+                    said = "Somebody else may want it, or you another day.".to_owned();
+                }
+                _ => {}
+            }
+        } else {
+            let listed = self.players.get(&peer).map(|it| self.jobs_listed(it));
+            let index = listed.and_then(|listed| listed.get(line).copied());
+            let offer = index.and_then(|index| self.missions.offers.get(index));
+            if let (Some(offer), Some(player)) = (offer, self.players.get_mut(&peer)) {
+                player.jobs.done.remove(&offer.scenario.id);
+                player.jobs.seeks = index;
+                said = format!("A marker shows where {} is.", offer.giver_name());
+            }
+        }
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.panel = Panel::Phone {
+                page: Page::Jobs,
+                said,
+            };
+        }
+    }
+}
+
+/// How a mission's world stands for the player who is on it.
+fn known_by(offer: &Offer, player: &Player) -> Known {
+    let member = |role: &Role| KnownMember {
+        at: (role.spot).map(|spot| (spot.at.latitude_deg(), spot.at.longitude_deg())),
+        goes: matches!(role.does, Does::Goes(_)),
+        harmed: role.harmed,
+        lost: role.lost,
+    };
+    let items = offer.items.iter();
+    Known {
+        cast: offer.cast.iter().map(member).collect(),
+        money_cents: player.inventory.money_cents,
+        items: items
+            .map(|item| (item.clone(), player.inventory.count(item)))
+            .collect(),
+    }
+}
+
+fn kept_place(place: Geodetic, heading_rad: f64) -> KeptPlace {
+    KeptPlace {
+        latitude_rad: place.latitude_rad,
+        longitude_rad: place.longitude_rad,
+        height_m: place.height_m,
+        heading_rad,
+    }
+}
+
+fn kept_role(role: &Role) -> KeptMember {
+    let place = role.spot.map(|spot| {
+        // A height nobody knows is one that no deck is as low as.
+        let height_m = spot.deck_m.unwrap_or(NO_DECK_M);
+        let at = Geodetic::new(spot.at.latitude_rad, spot.at.longitude_rad, height_m);
+        kept_place(at, spot.heading_rad)
+    });
+    let way = match &role.does {
+        Does::Goes(places) => (places.iter())
+            .map(|(north, east)| (north.to_radians(), east.to_radians()))
+            .collect(),
+        Does::Stands | Does::Follows => Vec::new(),
+    };
+    KeptMember {
+        place,
+        follows: role.does == Does::Follows,
+        way,
+    }
+}
+
+/// The height that is kept of somebody who stands on the ground wherever that
+/// is, in metres above the ellipsoid: lower than any.
+const NO_DECK_M: f64 = -1.0e4;

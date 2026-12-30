@@ -168,7 +168,7 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HouseWatch, LawWatch,
-    RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch, TheftWatch,
+    MissionState, MissionWatch, RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch, TheftWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -381,6 +381,8 @@ pub struct PlayConfig {
     pub landmarks: Vec<crate::PlacedLandmark>,
     /// The volleyball courts of the world, for people to play on.
     pub courts: Vec<PlacedCourt>,
+    /// The missions people on the streets offer.
+    pub missions: Vec<Scenario>,
     /// Where cabs that are called go.
     pub cab_stops: Vec<CabStop>,
     /// The stables of the world, where horses wait to be ridden.
@@ -433,6 +435,7 @@ impl PlayConfig {
             wheels: Vec::new(),
             landmarks: Vec::new(),
             courts: Vec::new(),
+            missions: Vec::new(),
             cab_stops: Vec::new(),
             stables: Vec::new(),
             sea_routes: Vec::new(),
@@ -494,6 +497,8 @@ struct Player {
     shift: Option<town::Shift>,
     /// The errand they are on.
     errand: Option<town::Errand>,
+    /// Their missions.
+    jobs: town::Jobs,
     /// What people think of them.
     regard: ow_agents::Regard,
     /// The houses they own.
@@ -679,6 +684,8 @@ struct Parked {
     /// Whoever they had along where they came from, until they are put out
     /// beside them here.
     brings: Vec<ow_session::KeptCompanion>,
+    /// The missions they have been through and the one they are on.
+    missions: ow_session::KeptMissions,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
     /// The car a neighbouring server handed over with them, to be put
@@ -1065,6 +1072,7 @@ pub struct PlayServer {
     /// The masts the phones talk to.
     masts: ow_assembly::Masts,
     houses: town::Houses,
+    missions: town::Missions,
     haul: haul::Haul,
     surf: surf::Surfing,
     rides: rides::Rides,
@@ -1174,6 +1182,17 @@ fn opaque([red, green, blue]: [f32; 3]) -> [f32; 4] {
 impl PlayServer {
     /// A play session that has not started yet.
     pub fn new(mut config: PlayConfig) -> Self {
+        // A mission is offered on the street, and nothing a session is about.
+        if config.scenario.is_mission() {
+            let free = Scenario {
+                id: "free-play".to_owned(),
+                title: "Free play".to_owned(),
+                ..Scenario::default()
+            };
+            config
+                .missions
+                .push(std::mem::replace(&mut config.scenario, free));
+        }
         let mut load_problem = None;
         if let Some(save) = &config.load {
             config.start = Geodetic::new(save.latitude_rad, save.longitude_rad, 0.0);
@@ -1226,6 +1245,7 @@ impl PlayServer {
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
         let mut fare_rules = ow_economy::FareRules::default();
+        let mut mission_rules = ow_scenario::MissionRules::default();
         let mut theft_rules = ow_agents::TheftRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
@@ -1313,6 +1333,7 @@ impl PlayServer {
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
             .and_then(|()| fare_rules.apply(&rules))
+            .and_then(|()| mission_rules.apply(&rules))
             .and_then(|()| theft_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
@@ -1482,6 +1503,7 @@ impl PlayServer {
             signal_rules,
             masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
+            missions: town::Missions::new(mission_rules, &config_at_start),
             haul: haul::Haul::new(handling_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
@@ -1561,6 +1583,7 @@ impl PlayServer {
             self.town.hire.rule_set(),
             self.town.fares.rule_set(),
             self.theft_rules(),
+            self.missions.rules.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
@@ -1827,6 +1850,7 @@ impl PlayServer {
             Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
         let mut inventory = self.starting_inventory();
         let mut errand = None;
+        let mut missions = ow_session::KeptMissions::default();
         let mut regard = ow_agents::Regard::default();
         let mut homes = Vec::new();
         let mut brings = Vec::new();
@@ -1863,6 +1887,7 @@ impl PlayServer {
                     .map(|(id, thinks)| (*id, f64::from(*thinks))),
             );
             inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
+            missions = save.missions.clone();
             errand = save
                 .errand
                 .clone()
@@ -1895,6 +1920,7 @@ impl PlayServer {
             fighter.injuries = parked.injuries;
             inventory = parked.inventory;
             errand = parked.errand;
+            missions = parked.missions;
             regard = parked.regard;
             homes = parked.homes;
             brings = parked.brings;
@@ -1950,6 +1976,7 @@ impl PlayServer {
                 keeps_hold: false,
                 lifts: None,
                 errand,
+                jobs: town::Jobs::kept(&missions.done),
                 regard,
                 homes,
                 brings,
@@ -2001,6 +2028,9 @@ impl PlayServer {
                 stands: stands::Stands::default(),
             },
         );
+        if let Some(on) = missions.on {
+            self.go_on_with(peer, on, context);
+        }
         let friend = context
             .world
             .resource_mut::<crate::Groups>()
@@ -2038,6 +2068,10 @@ impl PlayServer {
     /// Takes a player out of the world. Their place is kept for a
     /// while when `keep` is set and they have a private number.
     fn take_out(&mut self, peer: PeerId, context: &mut ServerContext<'_>, keep: bool) {
+        let missions = (self.players.get(&peer))
+            .map(|player| self.kept_missions(player, true))
+            .unwrap_or_default();
+        self.free_mission(peer, context);
         let Some(mut player) = self.players.remove(&peer) else {
             return;
         };
@@ -2072,6 +2106,7 @@ impl PlayServer {
                     injuries: player.fighter.injuries,
                     inventory: player.inventory.clone(),
                     errand: player.errand.clone(),
+                    missions,
                     regard: player.regard.clone(),
                     homes: player.homes.clone(),
                     brings: Vec::new(),
@@ -2696,6 +2731,10 @@ impl PlayServer {
             return;
         }
         let seconds = context.clock.simulated_seconds();
+        // Whoever hails a player comes before what happens to stand about.
+        if !in_a_car && !panel_open && (self.use_mission(peer) || self.use_offer(peer)) {
+            return;
+        }
         if !in_a_car && !panel_open && self.use_film_set(peer, seconds) {
             return;
         }
@@ -3025,6 +3064,11 @@ impl PlayServer {
             return prompt;
         }
         if let Some(prompt) = self.lift_prompt(player) {
+            return prompt;
+        }
+        if let Some(prompt) =
+            (self.mission_prompt(player)).or_else(|| self.offer_prompt(peer, player))
+        {
             return prompt;
         }
         if let Some(prompt) = self.film_prompt(player, seconds) {
@@ -3534,7 +3578,7 @@ impl PlayServer {
                 (false, Mode::Swimming) => Activity::Swimming,
                 (false, _) => Activity::OnFoot,
             };
-            let news = player.runner.observe(&Observation {
+            player.did(&Observation {
                 dt_seconds: dt,
                 activity,
                 // A jump in place is not travel; a teleport is not either,
@@ -3552,7 +3596,6 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
             });
-            player.news.extend(news);
         }
         for (peer, ridden_m, came_off) in rides_ended {
             self.end_ride(peer, ridden_m, came_off, context);
@@ -3592,7 +3635,7 @@ impl PlayServer {
             let breath_s =
                 self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
             let unit = player.driving.and_then(|index| self.cars.get(index));
-            let steps = player.runner.scenario().steps.len() as u16;
+            let task = player.task(seconds);
             let craft = self.ridden(player);
             let status = PlayerStatus {
                 tick,
@@ -3636,19 +3679,10 @@ impl PlayServer {
                         _ => prompt,
                     }
                 },
-                scenario_title: player.runner.scenario().title.clone(),
-                scenario_text: player.runner.told(
-                    player.place.latitude_rad.to_degrees(),
-                    player.place.longitude_rad.to_degrees(),
-                ),
-                scenario_progress: player.runner.progress() as f32,
-                scenario_step: (
-                    player
-                        .runner
-                        .current_step()
-                        .map_or(0, |step| step as u16 + 1),
-                    steps,
-                ),
+                scenario_title: task.title,
+                scenario_text: task.text,
+                scenario_progress: task.progress,
+                scenario_step: task.step,
                 money_cents: player.inventory.money_cents,
                 panel: self.panel_lines(player, context.clock.simulated_seconds()),
                 world_seconds: self
@@ -3981,7 +4015,10 @@ impl ServerModule for PlayServer {
             self.step_surge(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });
-        context.timed("play.town", |context| self.step_town(dt, context));
+        context.timed("play.town", |context| {
+            self.step_town(dt, context);
+            self.step_missions(dt, context);
+        });
         context.timed("play.equipment", |context| {
             self.step_equipment(dt, context);
             self.step_haul(&inputs, dt, context);
