@@ -155,7 +155,7 @@ pub fn street_tables(
                             continue;
                         }
                         let base_m = at_the_wall_m(tile, place).or_else(|| {
-                            let near = nearest(tile, at, &local, HEIGHT_WITHIN_M, |kind| {
+                            let near = nearest(tile, point, &local, HEIGHT_WITHIN_M, |kind| {
                                 !matches!(kind, RoadKind::Rail | RoadKind::Runway)
                             })?;
                             Some(near.height_m + PAVED_OVER_M)

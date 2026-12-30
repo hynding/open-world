@@ -1,6 +1,7 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::airliners::AirRoute;
+use crate::body::Fineness;
 use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
@@ -3275,6 +3276,7 @@ impl ClientModule for EarthViewer {
             if let Some(play) = &mut self.play {
                 // Before the first sound is made, so that none is made here.
                 play.sound.make_beside(context.ports, &mut self.inbox);
+                Fineness::make_beside(context.ports.task.as_mut());
             }
             self.advance_play(context);
             self.watch_run(context.elapsed_seconds);

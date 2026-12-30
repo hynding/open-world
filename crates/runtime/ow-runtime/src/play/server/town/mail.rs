@@ -9,12 +9,13 @@ use super::{APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, is_by_a_car};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::spawn_replicated;
-use ow_built::{GeoPoint, MailStop, mail_stops};
+use ow_built::{BuiltTile, GeoPoint, HouseDoor, KerbBins, MailStop, mail_stops_before};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, NetId, PrimitiveShape, Replicated, ServerArea};
+use std::collections::BTreeMap;
 
 /// Mixed into the number of a tile and a road for who brings the mail there.
 const CARRIER_SALT: u64 = 0x6d61_696c;
@@ -115,12 +116,21 @@ impl Person {
     }
 }
 
-/// The stops of a tile on roads with enough houses.
-fn stops_of(tile: &ow_built::BuiltTile) -> Vec<MailStop> {
-    let all = mail_stops(tile);
-    let on = |road: u32| all.iter().filter(|stop| stop.road == road).count();
-    let kept = |stop: &&MailStop| on(stop.road) >= HOUSES_LEAST;
-    all.iter().filter(kept).copied().collect()
+/// The stops of a tile on roads with enough houses, given its front doors and the places of
+/// its bins. It takes a while, so it is worked out beside the tick.
+pub(in crate::play) fn mail_on_foot(
+    tile: &BuiltTile,
+    doors: &[HouseDoor],
+    bins: &[KerbBins],
+) -> Vec<MailStop> {
+    let mut stops = mail_stops_before(tile, doors, bins);
+    let mut houses: BTreeMap<u32, usize> = BTreeMap::new();
+    for stop in &stops {
+        *houses.entry(stop.road).or_default() += 1;
+    }
+    let on = |road: u32| houses.get(&road).copied().unwrap_or_default();
+    stops.retain(|stop| on(stop.road) >= HOUSES_LEAST);
+    stops
 }
 
 impl Town {
@@ -137,16 +147,15 @@ impl Town {
     ) -> Option<Geodetic> {
         self.mail.retain(|tile, _| self.settled.contains(tile));
         let come_to = come_to?;
-        // One tile at a time is looked over: it takes a while.
+        // One tile at a time is taken up.
         let new = ground
-            .built_tiles()
-            .find(|tile| !self.mail.contains_key(&tile.id) && self.settled.contains(&tile.id));
-        if let Some(tile) = new {
-            let stops = stops_of(tile);
+            .built_worked()
+            .find(|(tile, _)| !self.mail.contains_key(&tile.id) && self.settled.contains(&tile.id));
+        if let Some((tile, worked)) = new {
             self.mail.insert(
                 tile.id,
                 TileMail {
-                    stops,
+                    stops: worked.mail.clone(),
                     seen: false,
                     has_trucks: false,
                 },
