@@ -1680,7 +1680,7 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 18;
+        wrong_version[4] = 19;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
             Err(BuiltTileError::Wire(WireError::UnsupportedVersion(19)))
