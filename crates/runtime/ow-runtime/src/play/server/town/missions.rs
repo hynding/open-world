@@ -1157,9 +1157,9 @@ impl PlayServer {
                     continue;
                 };
                 let id = role.id;
-                let place = spot.at.to_ecef();
+                // Nobody knows yet how high the ground is where they belong.
                 let away_m = (watchers.iter())
-                    .map(|watcher| watcher.distance(place))
+                    .map(|watcher| apart(Geodetic::from_ecef(*watcher), spot.at).0)
                     .fold(f64::MAX, f64::min);
                 if let Some(person) = self.town.somebody(id) {
                     let is_done_with = by.is_none() && person.has_part();

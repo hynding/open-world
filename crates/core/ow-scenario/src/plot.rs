@@ -267,22 +267,31 @@ impl Scenario {
     }
 
     /// The shortest way through the mission to each of its endings that can be
-    /// reached: which steps it goes through and how it leaves each. What it
-    /// takes in money and things is taken to be there.
+    /// reached: which steps it goes through and how it leaves each. Money is
+    /// taken to be there. Of things the mission is to have given the player
+    /// what it takes, unless the ending cannot be come to in that way.
     pub fn routes(&self) -> BTreeMap<usize, Vec<(usize, Leaves)>> {
-        self.walked().0
+        let mut routes = self.walked(false).0;
+        for (ending, route) in self.walked(true).0 {
+            routes.entry(ending).or_insert(route);
+        }
+        routes
     }
 
     /// The routes to the endings, and the steps and the failures that can be
-    /// come to at all.
+    /// come to at all, by a player who has `brought` along what a mission may
+    /// ask for, or by one with empty hands.
     #[allow(clippy::type_complexity)]
     fn walked(
         &self,
+        brought: bool,
     ) -> (
         BTreeMap<usize, Vec<(usize, Leaves)>>,
         BTreeSet<usize>,
         BTreeSet<usize>,
     ) {
+        // The marks are kept as they are, and things with this before them.
+        const HAS: &str = "item ";
         type State = (usize, BTreeSet<String>);
         let mut routes = BTreeMap::new();
         let (mut steps, mut failures) = (BTreeSet::new(), BTreeSet::new());
@@ -298,7 +307,8 @@ impl Scenario {
                 let may = needs.iter().all(|need| match need {
                     Need::Mark(word) => marks.contains(word),
                     Need::NoMark(word) => !marks.contains(word),
-                    Need::Money(_) | Need::Item(..) => true,
+                    Need::Money(_) => true,
+                    Need::Item(item, _) => brought || marks.contains(&format!("{HAS}{item}")),
                 });
                 if !may {
                     continue;
@@ -315,10 +325,14 @@ impl Scenario {
                     Next::Leave => {}
                     Next::Step(to) => {
                         let mut marks = marks.clone();
-                        marks.extend(effects.iter().filter_map(|effect| match effect {
-                            Effect::Mark(word) => Some(word.clone()),
-                            _ => None,
-                        }));
+                        for effect in effects {
+                            match effect {
+                                Effect::Mark(word) => marks.insert(word.clone()),
+                                Effect::Give(item, _) => marks.insert(format!("{HAS}{item}")),
+                                Effect::Take(item, _) => marks.remove(&format!("{HAS}{item}")),
+                                _ => false,
+                            };
+                        }
                         let state = (to, marks);
                         if seen.len() < MAX_STATES && seen.insert(state.clone()) {
                             open.push_back((state, route));
@@ -396,7 +410,7 @@ impl Scenario {
                 return Some(format!("the step {text:?} leads nowhere"));
             }
         }
-        let (routes, steps, failures) = self.walked();
+        let (routes, steps, failures) = self.walked(true);
         if let Some(step) = (0..self.steps.len()).find(|step| !steps.contains(step)) {
             let text = self.steps.get(step).map_or("", |step| &step.text);
             return Some(format!("nothing leads to the step {text:?}"));

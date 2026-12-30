@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Missions: read from text, looked over and followed to their endings.
 
 use ow_scenario::{

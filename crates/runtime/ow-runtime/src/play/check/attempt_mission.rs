@@ -127,9 +127,25 @@ impl MissionPilot {
         let Some(goal) = self.goal_at(self.at) else {
             return;
         };
+        let name = |member: usize| {
+            self.mission
+                .plot
+                .cast
+                .get(member)
+                .map(|it| it.name.as_str())
+        };
         if !status.panel.is_empty() {
             (input.forward, input.right) = (0.0, 0.0);
             self.heard += 1;
+            // Whoever else stopped the player is walked away from.
+            let speaks = status.panel.first().map(String::as_str);
+            if !matches!(goal, Goal::Talk(member) if name(member) == speaks) {
+                if self.heard.is_multiple_of(LISTENS_FRAMES) {
+                    input.choice = 0;
+                    input.choice_presses += 1;
+                }
+                return;
+            }
             let answer = match self.route.get(self.at) {
                 Some((_, Leaves::Answer(answer))) => *answer,
                 _ => return,
@@ -164,7 +180,8 @@ impl MissionPilot {
                 if in_vehicle && away_m(to) < GETS_OUT_WITHIN_M {
                     vec![plain(Goal::Exit)]
                 } else {
-                    presses_use = status.prompt.starts_with("Press E to talk to");
+                    let words = status.prompt.strip_prefix("Press E to talk to ");
+                    presses_use = words.is_some() && words == name(member);
                     vec![reach(to, TALKS_AT_M)]
                 }
             }
@@ -398,7 +415,10 @@ mod tests {
         config.record = true;
         let _ = config.rules.set("law.sought_at", 1_000.0);
         let (seen, recording) = attempt_mission(ports, config, ending, 240.0).unwrap();
-        assert!(recording.is_some());
+        let physics = Box::new(NullPhysics::new());
+        let script = Box::new(ow_null::NullScript::new());
+        let outcome = super::super::replay::replay(&recording.unwrap(), &coast, physics, script);
+        assert!(outcome.unwrap().matched());
         seen
     }
 

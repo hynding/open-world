@@ -1144,6 +1144,9 @@ pub struct PlayServer {
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
     config_at_start: PlayConfig,
+    /// The mission that the session was started for, as text, which a
+    /// recording of it keeps for its scenario.
+    given_mission: Option<String>,
     time_rules: TimeRules,
     /// World seconds this server's clock has been put forward to keep
     /// time with its neighbours.
@@ -1183,15 +1186,24 @@ impl PlayServer {
     /// A play session that has not started yet.
     pub fn new(mut config: PlayConfig) -> Self {
         // A mission is offered on the street, and nothing a session is about.
+        let mut given_mission = None;
+        if !config.scenario.is_mission() && !config.scenario.steps.is_empty() {
+            // Nobody calls out to a player who has something else to do.
+            config.missions.clear();
+        }
         if config.scenario.is_mission() {
+            given_mission = Some(config.scenario.to_text());
             let free = Scenario {
                 id: "free-play".to_owned(),
                 title: "Free play".to_owned(),
                 ..Scenario::default()
             };
-            config
-                .missions
-                .push(std::mem::replace(&mut config.scenario, free));
+            // One given in a file stands for the one of its name that ships.
+            let given = std::mem::replace(&mut config.scenario, free);
+            match config.missions.iter_mut().find(|it| it.id == given.id) {
+                Some(shipped) => *shipped = given,
+                None => config.missions.push(given),
+            }
         }
         let mut load_problem = None;
         if let Some(save) = &config.load {
@@ -1550,6 +1562,7 @@ impl PlayServer {
             course: stage::course_of(&config_at_start),
             playback: None,
             config_at_start,
+            given_mission,
             time_rules,
             clock_lead_s: 0.0,
             weather_model,
