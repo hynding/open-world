@@ -208,7 +208,7 @@ fn disc() -> MeshData {
 /// The colour of cloud in this light, linear, as on screen: grey under a
 /// full cover, near white in sun, and taking on the sun's colour when it
 /// is low.
-fn tint(light: &SkyLight, cover: f64) -> [f32; 3] {
+pub(super) fn tint(light: &SkyLight, cover: f64) -> [f32; 3] {
     let haze = light.haze_color;
     let level = haze[0].max(haze[1]).max(haze[2]) * BRIGHTER;
     // A sun near the horizon shines on them from below, for a while after it has set.

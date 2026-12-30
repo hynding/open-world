@@ -13,6 +13,7 @@
 mod calendar;
 mod climate;
 mod coast;
+mod far_rain;
 mod high_cloud;
 mod kind;
 mod lightning;
@@ -25,6 +26,7 @@ mod warning;
 pub use calendar::{CivilDate, civil_date, days_in_month};
 pub use climate::{Climate, Month};
 pub use coast::Coast;
+pub use far_rain::{FAR_RAIN_M, FarRain};
 pub use high_cloud::high_cloud;
 pub use kind::WeatherKind;
 pub use lightning::{Strike, strikes};

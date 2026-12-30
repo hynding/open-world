@@ -20,6 +20,7 @@ use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
+use crate::earth::far_rain::Curtains;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
@@ -428,6 +429,7 @@ pub struct EarthViewer {
     kites: KiteLayer,
     sparks: SparkLayer,
     rainbow: Rainbow,
+    far_rain: Curtains,
     low_deck: LowDeck,
     wisps: Wisps,
     bolts: Bolts,
@@ -880,6 +882,7 @@ impl EarthViewer {
             bay: BayLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
+            far_rain: Curtains::default(),
             low_deck: LowDeck::default(),
             wisps: Wisps::default(),
             bolts: Bolts::default(),
@@ -3900,6 +3903,7 @@ impl ClientModule for EarthViewer {
         let falling = weather.filter(|_| !self.in_tunnel(eye));
         self.rain.update(context.ports, eye, elapsed, falling);
         self.rainbow.update(context.ports, eye, &light, weather);
+        self.far_rain.update(context.ports, eye, &light, weather);
         context
             .ports
             .telemetry

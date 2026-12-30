@@ -551,6 +551,8 @@ struct Player {
     weather: Weather,
     /// What the land there does to the wind now, and what it is on the way to.
     land_wind: (ow_weather::LandWind, ow_weather::LandWind),
+    /// The rain some way off.
+    far_rain: ow_weather::FarRain,
     body: Option<BodyId>,
     /// How far up from their feet that body reaches, in metres.
     body_m: f64,
@@ -2422,6 +2424,7 @@ impl PlayServer {
                 character,
                 place,
                 land_wind: Default::default(),
+                far_rain: Default::default(),
                 weather: Weather::fair(),
                 body: None,
                 body_m: 0.0,

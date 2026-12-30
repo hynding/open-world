@@ -28,6 +28,7 @@ mod drives;
 mod dust;
 mod escalators;
 mod explore;
+mod far_rain;
 mod file_check;
 mod finder;
 mod fireball;
