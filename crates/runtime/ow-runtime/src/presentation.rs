@@ -1,5 +1,6 @@
 //! Turning snapshots into a drawn scene.
 
+use crate::beasts::{self, BeastPart, Motion};
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M};
 use crate::body::{Body, Fineness, Looks, Mount, People};
 use crate::breaker_mesh::breaker_mesh;
@@ -64,6 +65,8 @@ struct Drawn {
     /// How many strides a horse has gone, and how fast it goes, in metres per second.
     strides: f32,
     speed_m_s: f32,
+    /// How an animal other than a horse holds itself.
+    motion: Motion,
     /// Where the renderer was last told it is.
     transform: Transform,
 }
@@ -99,6 +102,8 @@ enum Shape {
     Chessmen([u8; 32], [u8; 2]),
     /// A part of the leg of a horse, by the bits of the colour of its coat.
     Leg(LegPart, [u32; 4]),
+    /// A part of another animal, by the bits of its colour.
+    Beast(BeastPart, [u32; 4]),
 }
 
 impl Shape {
@@ -173,7 +178,16 @@ fn is_polished(kind: StandIn) -> bool {
 
 impl Drawn {
     /// Has it step on to where it is `since_s` seconds later, if it goes on legs.
-    fn strides_on(&mut self, to: &Transform, since_s: f64) {
+    fn strides_on(&mut self, to: &Transform, since_s: f64, eye: Option<DVec3>) {
+        if let Appearance::Figure {
+            kind, size, color, ..
+        } = self.appearance
+            && beasts::is_beast(kind)
+        {
+            let animal = (kind, size, color);
+            self.motion.go(animal, (&self.transform, to), since_s, eye);
+            return;
+        }
         let is_horse = matches!(
             self.appearance,
             Appearance::Figure {
@@ -185,6 +199,10 @@ impl Drawn {
             return;
         }
         let went_m = self.transform.translation.distance(to.translation);
+        if went_m == 0.0 {
+            self.speed_m_s = 0.0;
+            return;
+        }
         let speed_m_s = ((went_m / since_s) as f32).min(FASTEST_HORSE_M_S);
         let share = (since_s / STEADIES_S).min(1.0) as f32;
         self.speed_m_s += (speed_m_s - self.speed_m_s) * share;
@@ -210,6 +228,8 @@ pub struct Presenter {
     umbrellas: Umbrellas,
     /// How long it is since the scene was drawn before, in seconds.
     since_s: f64,
+    /// Where the scene is looked at from.
+    eye: Option<DVec3>,
     /// Whether all it draws is pale and can be seen through.
     is_ghostly: bool,
 }
@@ -284,6 +304,7 @@ impl Presenter {
     /// time goes on. Without a place everybody is drawn as from afar.
     pub fn look_from(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
         self.people.look(eye, dt_seconds);
+        self.eye = eye;
         self.since_s = dt_seconds;
     }
 
@@ -334,6 +355,7 @@ impl Presenter {
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
             (Shape::Chessmen(squares, last), _) => crate::chess_mesh::chessmen_mesh(&squares, last),
             (Shape::Leg(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
+            (Shape::Beast(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::BoardRig(color, is_left), _) => {
                 board_rig_mesh(color.map(f32::from_bits), is_left)
@@ -484,16 +506,22 @@ impl Presenter {
         Ok(())
     }
 
-    /// Which part of a figure number `part` of those that move by themselves is, and
-    /// where on it that is by now: a rotor by the tick, a sail by the wind, and the legs
-    /// of a horse by how far it has gone.
-    fn part_of(
-        &self,
-        drawn: &Drawn,
-        placed: &Transform,
-        part: usize,
-        tick: u64,
-    ) -> Option<(Shape, Transform)> {
+    /// Where an animal is drawn that is at `placed`: off the ground in a bound, or leaning
+    /// into its turn. Everything else is drawn where it is.
+    fn posed(drawn: &Drawn, placed: &Transform) -> Transform {
+        let Appearance::Figure { kind, size, .. } = drawn.appearance else {
+            return *placed;
+        };
+        if !beasts::is_beast(kind) {
+            return *placed;
+        }
+        on(placed, &beasts::posed(kind, size, &drawn.motion))
+    }
+
+    /// The parts of a figure that move by themselves, and where on it each is by now: a
+    /// rotor by the tick, a sail by the wind, and the legs of an animal by how far it has
+    /// gone.
+    fn parts_of(&self, drawn: &Drawn, placed: &Transform, tick: u64) -> Vec<(Shape, Transform)> {
         let Appearance::Figure {
             kind,
             size,
@@ -502,20 +530,25 @@ impl Presenter {
             dents,
         } = &drawn.appearance
         else {
-            return None;
+            return Vec::new();
         };
         let turned = |at: Vec3, angle: f64| {
             Transform::from_translation(at.as_dvec3())
                 .with_rotation(Quat::from_rotation_y(angle as f32))
         };
         let rotor = Shape::Rotor(size.x.to_bits());
-        match kind {
-            StandIn::Horse => {
-                let legs = horse_legs(*size, drawn.strides, drawn.speed_m_s);
-                let (leg, at) = legs.get(part)?;
-                Some((Shape::Leg(*leg, color.map(f32::to_bits)), *at))
-            }
-            _ if part > 0 => None,
+        let coat = color.map(f32::to_bits);
+        if *kind == StandIn::Horse {
+            let legs = horse_legs(*size, drawn.strides, drawn.speed_m_s).into_iter();
+            return legs.map(|(leg, at)| (Shape::Leg(leg, coat), at)).collect();
+        }
+        if beasts::is_beast(*kind) {
+            let parts = beasts::beast_parts(*kind, *size, *color, &drawn.motion).into_iter();
+            return parts
+                .map(|(part, at)| (Shape::Beast(part, coat), at))
+                .collect();
+        }
+        let part = match kind {
             // Its rotor has come off.
             StandIn::Helicopter | StandIn::HelicopterRunning
                 if dents.parts().is_off(ow_vehicles::helicopter_part::ROTOR) =>
@@ -541,7 +574,8 @@ impl Presenter {
                 ))
             }
             _ => None,
-        }
+        };
+        part.into_iter().collect()
     }
 
     /// How far the boom of something with a sail is out to starboard, in radians.
@@ -560,20 +594,20 @@ impl Presenter {
         tick: u64,
         render: &mut dyn RenderPort,
     ) -> Result<(), RenderError> {
-        for number in 0.. {
-            let Some(drawn) = self.drawn.get(&id) else {
-                break;
-            };
-            let Some((shape, on)) = self.part_of(drawn, placed, number, tick) else {
-                break;
-            };
+        let Some(drawn) = self.drawn.get(&id) else {
+            return Ok(());
+        };
+        let parts = self.parts_of(drawn, placed, tick);
+        for (number, (shape, part_on)) in parts.into_iter().enumerate() {
             let transform = Transform {
-                translation: placed.translation
-                    + placed.rotation.rotate(on.translation.as_vec3()).as_dvec3(),
-                rotation: placed.rotation * on.rotation,
-                scale: on.scale,
+                scale: part_on.scale,
+                ..on(placed, &part_on)
             };
-            match drawn.parts.get(number).copied() {
+            let was = self
+                .drawn
+                .get(&id)
+                .and_then(|drawn| drawn.parts.get(number));
+            match was.copied() {
                 Some((_, was)) if was == transform => continue,
                 Some((part, _)) => {
                     render.set_instance_transform(part, transform)?;
@@ -754,15 +788,15 @@ impl Presenter {
             {
                 // Most things stand still. A renderer told to move one, even
                 // to where it is, works out its place on screen afresh.
-                if drawn.transform != transform {
-                    render.set_instance_transform(drawn.instance, transform)?;
-                    drawn.strides_on(&transform, self.since_s);
-                    drawn.transform = transform;
-                } else {
-                    drawn.speed_m_s = 0.0;
+                let was = Self::posed(drawn, &drawn.transform);
+                drawn.strides_on(&transform, self.since_s, self.eye);
+                drawn.transform = transform;
+                let posed = Self::posed(drawn, &transform);
+                if was != posed {
+                    render.set_instance_transform(drawn.instance, posed)?;
                 }
                 self.shine(entity.id, &transform, render)?;
-                self.move_parts(entity.id, &transform, snapshot.tick, render)?;
+                self.move_parts(entity.id, &posed, snapshot.tick, render)?;
                 continue;
             }
             self.remove(entity.id, render)?;
@@ -783,6 +817,7 @@ impl Presenter {
                     parts: Vec::new(),
                     strides: 0.0,
                     speed_m_s: 0.0,
+                    motion: Motion::new(entity.id),
                     transform,
                 },
             );
@@ -790,6 +825,19 @@ impl Presenter {
             self.move_parts(entity.id, &transform, snapshot.tick, render)?;
         }
         Ok(())
+    }
+}
+
+/// Something that is `there` from a thing that is `placed`, in the world.
+fn on(placed: &Transform, there: &Transform) -> Transform {
+    Transform {
+        translation: placed.translation
+            + placed
+                .rotation
+                .rotate(there.translation.as_vec3())
+                .as_dvec3(),
+        rotation: placed.rotation * there.rotation,
+        scale: placed.scale,
     }
 }
 

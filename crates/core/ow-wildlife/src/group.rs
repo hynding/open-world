@@ -7,6 +7,18 @@ use ow_math::{DVec3, SeededRng};
 /// How near another animal must be to be kept away from, as a multiple
 /// of the animal's own span.
 const KEEP_APART_SPANS: f64 = 2.5;
+/// How much of a difference in height counts as distance between two of a flock.
+const HEIGHT_COUNTS: f64 = 0.25;
+/// Where in its line a pelican keeps to, behind the one before it and to its right, as
+/// multiples of its span, how hard it steers for that, per second for each metre away, and
+/// how quickly it takes up the speed of that one, per second.
+const LINE_SPANS: (f64, f64) = (1.7, 0.75);
+const LINE_PER_S: f64 = 0.5;
+const LINE_ALIGN_PER_S: f64 = 1.6;
+/// How long the first of a line takes from skimming the waves to the next time, in seconds,
+/// and how hard it steers for the height it wants, per second for each metre.
+const SKIMS_EVERY_S: f64 = 70.0;
+const SKIMS_PER_S: f64 = 0.4;
 /// How near another animal must be to count as a neighbour, in metres.
 const NEIGHBOUR_M: f64 = 25.0;
 /// How strongly animals steer apart, per second for each metre too close.
@@ -44,6 +56,25 @@ const DIVED_PHASE: f64 = 0.6;
 /// How fast things fall, in metres per second squared.
 const GRAVITY_M_S2: f64 = 9.81;
 
+/// How often a pelican that fishes sees a fish worth plunging for, in seconds, and how high
+/// it must be for that, in metres.
+const PLUNGES_EVERY_S: f64 = 28.0;
+const PLUNGES_FROM_M: f64 = 5.0;
+/// How long a bird sits on the water after a plunge, in seconds, and how fast it goes on over
+/// the water as it falls and when it goes up again, as shares of its cruising speed.
+const SITS_S: (f64, f64) = (3.0, 7.0);
+const FALLS_ON_SHARE: f64 = 0.35;
+const TAKES_OFF_SHARE: f64 = 0.6;
+
+/// What a bird that has seen a fish is at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fishing {
+    /// It falls with its wings folded, and will sit so long, in seconds.
+    Falls(f64),
+    /// It sits on the water for so much longer, in seconds.
+    Sits(f64),
+}
+
 /// A leap out of the water.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Leap {
@@ -62,8 +93,8 @@ pub struct Animal {
     pub position: DVec3,
     /// How it moves, in the same axes, in metres per second.
     pub velocity: DVec3,
-    /// Where it is in its own rhythm of surfacing, 0 to 1; unused by
-    /// birds.
+    /// Where it is in its own rhythm of surfacing, or of a pelican of skimming the waves, 0
+    /// to 1.
     phase: f64,
     /// How steeply one that swims comes up, in radians.
     tilt_rad: f64,
@@ -71,6 +102,8 @@ pub struct Animal {
     leap: Option<Leap>,
     /// Whether it leapt when it last came up.
     leapt: bool,
+    /// The plunge for a fish it is in, if it is.
+    fishing: Option<Fishing>,
     /// The compass direction it faces while it stands, in radians.
     pub(crate) facing_rad: f64,
     /// How much longer it flees, in seconds, and which way.
@@ -80,6 +113,10 @@ pub struct Animal {
     pub(crate) rest_s: f64,
     /// Where it is walking to, if it has made up its mind.
     pub(crate) spot: Option<DVec3>,
+    /// Where what it runs after is and how much longer it does, in seconds, and how much
+    /// longer it is out of breath from that.
+    pub(crate) hunts: Option<(DVec3, f64)>,
+    pub(crate) spent_s: f64,
 }
 
 impl Animal {
@@ -94,6 +131,9 @@ impl Animal {
 
     /// How steeply the animal climbs, in radians; negative when diving.
     pub fn pitch_rad(&self) -> f64 {
+        if self.velocity == DVec3::ZERO {
+            return 0.0;
+        }
         if self.tilt_rad != 0.0 {
             return self.tilt_rad;
         }
@@ -105,6 +145,44 @@ impl Animal {
     /// True while it is on its way out of the water and back in one leap.
     pub fn is_leaping(&self) -> bool {
         self.leap.is_some()
+    }
+
+    /// True while it falls on a fish with its wings folded.
+    pub fn is_plunging(&self) -> bool {
+        matches!(self.fishing, Some(Fishing::Falls(_)))
+    }
+
+    /// True while it sits on the water.
+    pub fn is_afloat(&self) -> bool {
+        matches!(self.fishing, Some(Fishing::Sits(_)))
+    }
+
+    /// Goes on with a plunge for `dt` seconds, if it is in one: down, onto the water, and up
+    /// from it at `cruise` metres per second.
+    fn fishes_on(&mut self, dt: f64, cruise: f64) -> bool {
+        let ahead = DVec3::new(self.facing_rad.sin(), 0.0, -self.facing_rad.cos());
+        match self.fishing {
+            None => return false,
+            Some(Fishing::Falls(sits_s)) => {
+                self.velocity.y -= GRAVITY_M_S2 * dt;
+                let falls_m_s = self.velocity.y;
+                self.velocity = ahead * (cruise * FALLS_ON_SHARE) + DVec3::Y * falls_m_s;
+                self.position += self.velocity * dt;
+                if self.position.y <= 0.0 {
+                    self.position.y = 0.0;
+                    self.velocity = DVec3::ZERO;
+                    self.fishing = Some(Fishing::Sits(sits_s));
+                }
+            }
+            Some(Fishing::Sits(left_s)) => {
+                let frightened = self.fright_s > 0.0;
+                self.fishing = (left_s > dt && !frightened).then_some(Fishing::Sits(left_s - dt));
+                if self.fishing.is_none() {
+                    self.velocity = (ahead + DVec3::Y * CLIMBS_SHARE) * (cruise * TAKES_OFF_SHARE);
+                }
+            }
+        }
+        true
     }
 
     /// Goes on with a leap for `dt` seconds.
@@ -202,11 +280,14 @@ impl Group {
                     tilt_rad: 0.0,
                     leap: None,
                     leapt: false,
+                    fishing: None,
                     facing_rad: wobble,
                     fright_s: 0.0,
                     away: DVec3::ZERO,
                     rest_s: 0.0,
                     spot: None,
+                    hunts: None,
+                    spent_s: 0.0,
                 }
             })
             .collect();
@@ -224,6 +305,36 @@ impl Group {
     /// where it was first seen (the height is always 0).
     pub fn centre(&self) -> DVec3 {
         self.centre
+    }
+
+    /// Whether an animal of the group, by its number, that has fish under it now sees one
+    /// worth plunging for in the next `dt` seconds. If so it folds its wings and falls on it.
+    pub fn sees_a_fish(&mut self, which: usize, dt: f64) -> bool {
+        let Some(animal) = self.animals.get_mut(which) else {
+            return false;
+        };
+        let is_ready = self.species == Species::Pelican
+            && animal.fishing.is_none()
+            && animal.fright_s <= 0.0
+            && animal.position.y > PLUNGES_FROM_M;
+        if !is_ready || !self.rng.chance(dt / PLUNGES_EVERY_S) {
+            return false;
+        }
+        animal.facing_rad = animal.heading_rad();
+        animal.velocity.y = 0.0;
+        animal.fishing = Some(Fishing::Falls(self.rng.range(SITS_S.0, SITS_S.1)));
+        true
+    }
+
+    /// There is something at `at`, in the animals' axes, that the group makes for by and by.
+    pub fn make_for(&mut self, at: DVec3) {
+        self.bound_for = flat(at);
+        self.until_wander_s = WANDER_EVERY_S;
+    }
+
+    /// Whether any of a group that hunts has the breath for it.
+    pub fn is_hungry(&self) -> bool {
+        self.animals.iter().any(|animal| animal.spent_s <= 0.0)
     }
 
     /// Something frightening is at `from`, in the animals' axes: those
@@ -275,6 +386,9 @@ impl Group {
 
         let before = self.animals.clone();
         for (index, animal) in self.animals.iter_mut().enumerate() {
+            if animal.fishes_on(dt, cruise) {
+                continue;
+            }
             let mut steer = DVec3::ZERO;
             let (mut middle, mut heading, mut neighbours) = (DVec3::ZERO, DVec3::ZERO, 0.0);
             for (other_index, other) in before.iter().enumerate() {
@@ -282,11 +396,14 @@ impl Group {
                     continue;
                 }
                 let away = animal.position - other.position;
+                // One right over another is as near as one beside it, or a flock would
+                // gather into a column.
+                let away = DVec3::new(away.x, away.y * HEIGHT_COUNTS, away.z);
                 let distance = away.length();
                 let too_close = span * KEEP_APART_SPANS - distance;
                 if too_close > 0.0 {
                     // Two animals in one place part along a fixed line.
-                    steer += away.normalize_or(DVec3::X) * too_close * APART_PER_S;
+                    steer += flat(away).normalize_or(DVec3::X) * too_close * APART_PER_S;
                 }
                 if distance < NEIGHBOUR_M {
                     middle += other.position;
@@ -298,7 +415,21 @@ impl Group {
                 steer += (heading / neighbours - animal.velocity) * ALIGN_PER_S;
                 steer += flat(middle / neighbours - animal.position) * TOGETHER_PER_S;
             }
-            steer += flat(self.centre - animal.position) * GATHER_PER_S;
+            // Pelicans fly in a line, each behind the next that is on the wing.
+            let next = before[..index].iter().rev();
+            let next = next
+                .filter(|_| species == Species::Pelican)
+                .find(|next| next.fishing.is_none());
+            if let Some(next) = next {
+                let ahead = flat(next.velocity).normalize_or(DVec3::X);
+                let right = DVec3::new(-ahead.z, 0.0, ahead.x);
+                let (behind_m, aside_m) = (LINE_SPANS.0 * span, LINE_SPANS.1 * span);
+                let place = next.position - ahead * behind_m + right * aside_m;
+                steer = (place - animal.position) * LINE_PER_S
+                    + (next.velocity - animal.velocity) * LINE_ALIGN_PER_S;
+            } else {
+                steer += flat(self.centre - animal.position) * GATHER_PER_S;
+            }
             if animal.fright_s > 0.0 {
                 animal.fright_s -= dt;
                 steer += animal.away * cruise * MOST_TURN;
@@ -315,6 +446,13 @@ impl Group {
             } else {
                 // Level off inside the band.
                 steer.y -= animal.velocity.y * 0.5;
+                if species == Species::Pelican && next.is_none() {
+                    // The first of the line skims the waves and climbs to look for fish by
+                    // turns, and the rest go with it.
+                    animal.phase = (animal.phase + dt / SKIMS_EVERY_S).fract();
+                    let up = 0.5 - 0.5 * (animal.phase * std::f64::consts::TAU).cos();
+                    steer.y += (low + (high - low) * up - animal.position.y) * SKIMS_PER_S;
+                }
             }
             let most = cruise * MOST_TURN;
             if steer.length() > most {
@@ -529,5 +667,57 @@ mod tests {
         };
         assert!((animal.heading_rad() - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
         assert!((animal.pitch_rad() - std::f64::consts::FRAC_PI_4).abs() < 1e-9);
+    }
+    #[test]
+    fn a_pelican_falls_on_a_fish_sits_on_the_water_and_flies_on() {
+        let mut line = fly(Species::Pelican, 3, 5.0, DVec3::ZERO);
+        let which = 0;
+        line.animals[which].position.y = 9.0;
+        let dt = 1.0 / 60.0;
+        let sees = (0..100_000).any(|_| line.sees_a_fish(which, dt));
+        assert!(sees && line.animals[which].is_plunging());
+        let (mut fell_s, mut sat_s, mut fastest) = (0.0, 0.0, 0.0_f64);
+        for _ in 0..(20.0 / dt) as u32 {
+            line.step(dt, DVec3::ZERO);
+            let bird = &line.animals[which];
+            assert!(bird.position.y >= 0.0);
+            if bird.is_plunging() {
+                fell_s += dt;
+                fastest = fastest.max(-bird.velocity.y);
+                assert!(fell_s < 0.2 || bird.pitch_rad() < -0.3);
+            } else if bird.is_afloat() {
+                sat_s += dt;
+                assert_eq!((bird.velocity, bird.pitch_rad()), (DVec3::ZERO, 0.0));
+            }
+        }
+        assert!((1.2..1.6).contains(&fell_s), "it fell for {fell_s} s");
+        assert!(fastest > 11.0 && (2.9..7.1).contains(&sat_s), "{sat_s}");
+        assert!(line.animals[which].position.y > 1.0, "it is on the wing");
+        // No other bird does that, nor one that is low already.
+        let mut gulls = fly(Species::Gull, 3, 5.0, DVec3::ZERO);
+        assert!(!(0..50_000).any(|_| gulls.sees_a_fish(0, dt)));
+    }
+    #[test]
+    fn a_flock_does_not_gather_into_a_column_and_pelicans_fly_in_a_line() {
+        for (species, seed) in [
+            (Species::Gull, 5),
+            (Species::Crow, 2),
+            (Species::Parakeet, 3),
+        ] {
+            let flock = fly(species, seed, 240.0, DVec3::ZERO);
+            for (index, animal) in flock.animals.iter().enumerate() {
+                let others = flock.animals.iter().skip(index + 1);
+                let away_m = others
+                    .map(|other| flat(animal.position - other.position).length())
+                    .fold(f64::MAX, f64::min);
+                assert!(away_m > species.size_m().0 * 0.4, "{species:?} {away_m}");
+            }
+        }
+        let span = Species::Pelican.size_m().0;
+        let line = fly(Species::Pelican, 3, 60.0, DVec3::ZERO);
+        for pair in line.animals.windows(2) {
+            let apart_m = flat(pair[0].position - pair[1].position).length();
+            assert!((1.0..4.0).contains(&(apart_m / span)), "{apart_m} m");
+        }
     }
 }

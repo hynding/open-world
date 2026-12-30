@@ -4,6 +4,7 @@ use crate::airliners::AirRoute;
 use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
+use crate::earth::bay::{self, BayLife};
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::bolts::Bolts;
 use crate::earth::burials::BurialLayer;
@@ -361,6 +362,7 @@ pub struct EarthViewer {
     puddles: PuddleLayer,
     kelp: KelpLayer,
     seabed: SeabedLife,
+    bay: BayLife,
     bathers: Bathers,
     kites: KiteLayer,
     sparks: SparkLayer,
@@ -770,6 +772,7 @@ impl EarthViewer {
             puddles: PuddleLayer::default(),
             kelp: KelpLayer::default(),
             seabed: SeabedLife::default(),
+            bay: BayLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
             low_deck: LowDeck::default(),
@@ -3177,6 +3180,10 @@ impl ClientModule for EarthViewer {
                 .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
+            let season = self.flora.day_of_year();
+            let divers = bay::divers(context.snapshot, eye);
+            self.bay
+                .update(context.ports, eye, (now, season), &divers, &ground_m);
             let drawn_m = terrain.drawn_height_m();
             let now = (sea.seconds, self.sea_level_m, f64::from(sea.swell_m));
             self.swash
@@ -3219,6 +3226,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.wrack", self.wrack.count() as f64);
             telemetry.gauge("sea.swash", self.swash.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
+            telemetry.gauge("sea.fish", self.bay.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
         if let Some(from) = self.config.fireworks_from {

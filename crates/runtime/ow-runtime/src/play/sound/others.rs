@@ -80,6 +80,11 @@ const SCREAMS_EVERY_S: f64 = 6.0;
 /// wider than any and a crow's narrower.
 const PELICAN_FROM_M: f32 = 1.8;
 const CROW_UP_TO_M: f32 = 1.1;
+/// The widest a parakeet spreads its wings and the highest a house cat stands, in metres, and
+/// how green the back of a vulture is at most.
+const PARAKEET_UP_TO_M: f32 = 0.6;
+const CAT_UP_TO_M: f32 = 0.42;
+const VULTURE_UP_TO: f32 = 0.05;
 /// A gull is lighter in colour than this and a hawk darker, 0 to 1.
 const GULL_FROM: f32 = 0.6;
 /// An owl is darker than this and a gull lighter, 0 to 1.
@@ -612,6 +617,11 @@ fn calls_of(
 ) -> Option<Calls> {
     let by_day = scene.sun_rad > 0.0;
     match kind {
+        // A quail does not fly, and stands higher than any bird on the wing is thick.
+        StandIn::Bird if size.y > size.x && by_day => calls(Recipe::Quail, 16.0, 0.3),
+        StandIn::Bird if size.x < PARAKEET_UP_TO_M && by_day => calls(Recipe::Parakeets, 7.0, 0.45),
+        // A vulture has no voice.
+        StandIn::Bird if size.x > CROW_UP_TO_M && color[1] < VULTURE_UP_TO => None,
         // Pelicans hardly ever make a sound once they are grown.
         // What flies over the hills at night is an owl.
         StandIn::Bird if !by_day && color[1] < OWL_UP_TO => calls(Recipe::Hoot, 22.0, 0.5),
@@ -620,6 +630,7 @@ fn calls_of(
         StandIn::Bird if color[1] > GULL_FROM => calls(Recipe::Gull, 8.0, 0.5),
         StandIn::Bird => calls(Recipe::Hawk, 28.0, 0.5),
         StandIn::Dog => calls(Recipe::Bark, 14.0, 0.35),
+        StandIn::Bobcat if size.y < CAT_UP_TO_M => calls(Recipe::Mew, 40.0, 0.3),
         StandIn::Coyote if !by_day => calls(Recipe::Howl, 40.0, 0.5),
         // A deer snorts when it runs from something.
         StandIn::Deer if mover.velocity.length() > 5.0 => calls(Recipe::Snort, 3.0, 0.5),

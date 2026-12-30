@@ -80,6 +80,16 @@ const ROOF_FROM_M: f64 = 1.2;
 /// How long a day and a year are, in seconds and in days.
 const SECONDS_PER_DAY: f64 = 86_400.0;
 const YEAR_DAYS: f64 = 365.2425;
+/// One in so many of a herd that has young is one of them.
+const YOUNG_EVERY: usize = 3;
+/// How far off a hunter knows of something to run after and makes for it, in metres.
+const SMELLS_WITHIN_M: f64 = 170.0;
+/// How far off a hunter sees something to run after, and how near it comes before that runs,
+/// in metres.
+const HUNTS_WITHIN_M: f64 = 24.0;
+const FLEES_HUNTER_M: f64 = 13.0;
+/// How deep the sea must be for a bird to plunge into it, in metres.
+const PLUNGE_DEPTH_M: f64 = 1.2;
 /// How many patches small animals may have in a cell.
 const PATCHES: u8 = 3;
 
@@ -104,6 +114,9 @@ struct GroupUnit {
 /// One animal in the world.
 struct Beast {
     entity: Entity,
+    /// How large it is against a grown one, and its colour.
+    grown: f32,
+    color: [f32; 4],
     /// Where it is.
     place: Geodetic,
     /// What others come up against, while anyone is near enough to.
@@ -123,6 +136,9 @@ pub(super) struct Wildlife {
     struck: u32,
     /// How many leaps out of the water there were.
     leaps: u32,
+    /// How many times a bird has fallen on a fish, and one animal run after another.
+    plunges: u32,
+    chases: u32,
 }
 
 /// How the animals of a session are, kept as a resource of the server's
@@ -138,11 +154,16 @@ pub struct WildlifeWatch {
     pub struck: u32,
     /// How many times one has leapt out of the water and fallen back.
     pub leaps: u32,
+    /// How many times a bird has fallen on a fish with its wings folded.
+    pub plunges: u32,
+    /// How many times one animal has set off after another.
+    pub chases: u32,
 }
 
-/// The parts of an animal of a species.
-fn plan_of(species: Species) -> BodyPlan {
-    let (size, mass) = (size_of(species), species.mass_kg() as f32);
+/// The parts of an animal of a species that is so large against a grown one.
+fn plan_of(species: Species, grown: f32) -> BodyPlan {
+    let mass = species.mass_kg() as f32 * grown.powi(3);
+    let size = size_of(species) * grown;
     if species.flies() {
         BodyPlan::bird(size, mass)
     } else {
@@ -164,7 +185,8 @@ fn figure_of(species: Species) -> StandIn {
         Species::Coyote => StandIn::Coyote,
         Species::Rabbit => StandIn::Rabbit,
         Species::Raccoon => StandIn::Raccoon,
-        Species::Bobcat => StandIn::Bobcat,
+        // A house cat is drawn as a small one of these.
+        Species::Bobcat | Species::Cat => StandIn::Bobcat,
         Species::MountainLion => StandIn::MountainLion,
         Species::Skunk => StandIn::Skunk,
         Species::Opossum => StandIn::Opossum,
@@ -204,6 +226,8 @@ impl Wildlife {
             told: String::new(),
             struck: 0,
             leaps: 0,
+            plunges: 0,
+            chases: 0,
         }
     }
 
@@ -226,6 +250,8 @@ impl Wildlife {
             solid: beasts().filter(|beast| beast.body.is_some()).count(),
             struck: self.struck,
             leaps: self.leaps,
+            plunges: self.plunges,
+            chases: self.chases,
         }
     }
 
@@ -323,7 +349,7 @@ impl Wildlife {
             .iter()
             .map(|(species, count)| {
                 // One deer and two deer.
-                let same = *species == Species::Deer;
+                let same = matches!(species, Species::Deer | Species::Quail);
                 let s = if *count == 1 || same { "" } else { "s" };
                 format!("{count} {}{s}", species.name())
             })
@@ -524,9 +550,11 @@ impl PlayServer {
             let species = species
                 .gives_way_to(drawn, &self.wildlife.rules)
                 .unwrap_or(species);
-            if !out(species, share) {
+            // What is about by night leaves its place to others by day.
+            let about = [Some(species), species.by_day()].into_iter().flatten();
+            let Some(species) = about.into_iter().find(|species| out(*species, share)) else {
                 continue;
-            }
+            };
             if species.walks() && habitat == Habitat::Town && is_roofed(physics, spot, surface_m) {
                 continue;
             }
@@ -570,10 +598,17 @@ impl PlayServer {
                     }
                 }
             }
+            // Some of a herd are young, but never the first of it.
+            let young = species.young(day_of_year);
+            let mut looks = cell_rng(cell).fork(2);
             let beasts = group
                 .animals
                 .iter()
-                .map(|animal| {
+                .enumerate()
+                .map(|(index, animal)| {
+                    let color = species.color_of_one(looks.next_f64());
+                    let is_young = index % YOUNG_EVERY == YOUNG_EVERY - 1;
+                    let grown = young.filter(|_| is_young).unwrap_or(1.0) as f32;
                     let mut place = place_in(&frame, animal.position);
                     place.height_m = surface_m + animal.position.y;
                     let (entity, _) = spawn_replicated(
@@ -581,14 +616,16 @@ impl PlayServer {
                         beast_transform(place, animal.heading_rad(), 0.0),
                         Appearance::Figure {
                             kind: figure_of(species),
-                            size: size_of(species),
-                            color: species.color(),
+                            size: size_of(species) * grown,
+                            color,
                             ground_drop: 0.0,
                             dents: ow_session::Dents::NONE,
                         },
                     );
                     Beast {
                         entity,
+                        grown,
+                        color,
                         place,
                         body: None,
                         down: None,
@@ -640,11 +677,29 @@ impl PlayServer {
         let mut room = self.may_go_limp();
         let solid = context.ports.physics.capabilities().shape_casts;
         let mut hit: Vec<(PeerId, Species)> = Vec::new();
+        // Those that hunt and those they hunt, as they are now.
+        let is_afoot = |species: Species| {
+            let others = Species::ALL.into_iter();
+            others
+                .clone()
+                .any(|other| species.hunts(other) || other.hunts(species))
+        };
+        let afoot: Vec<(Species, DVec3)> = self
+            .wildlife
+            .groups
+            .iter()
+            .filter(|unit| is_afoot(unit.group.species))
+            .flat_map(|unit| {
+                let species = unit.group.species;
+                let beasts = unit.beasts.iter().filter(|beast| beast.down.is_none());
+                beasts.map(move |beast| (species, beast.place.to_ecef()))
+            })
+            .collect();
         for unit in &mut self.wildlife.groups {
             let species = unit.group.species;
             let (low, high) = species.height_band_m();
             let wind = wind_of(&weather, ((low + high) * 0.5).max(1.0));
-            let (size, plan) = (size_of(species), plan_of(species));
+            let grown_plan = plan_of(species, 1.0);
 
             // What frightens them.
             for (animal, beast) in unit.group.animals.iter_mut().zip(&unit.beasts) {
@@ -663,6 +718,65 @@ impl PlayServer {
                     .min_by(|a, b| a.0.distance(here).total_cmp(&b.0.distance(here)));
                 if let Some((at, _)) = nearest {
                     animal.flee(unit.frame.direction_to_local(here - at));
+                }
+            }
+
+            // What runs after them, and what they run after.
+            for (animal, beast) in unit.group.animals.iter_mut().zip(&unit.beasts) {
+                if beast.down.is_some() {
+                    continue;
+                }
+                let here = beast.place.to_ecef();
+                let nearest = |is_wanted: &dyn Fn(Species) -> bool, within_m: f64| {
+                    afoot
+                        .iter()
+                        .filter(|(other, at)| is_wanted(*other) && at.distance(here) < within_m)
+                        .min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
+                        .map(|(_, at)| *at)
+                };
+                if let Some(at) = nearest(&|other| other.hunts(species), FLEES_HUNTER_M) {
+                    animal.flee(unit.frame.direction_to_local(here - at));
+                }
+                if let Some(at) = nearest(&|other| species.hunts(other), HUNTS_WITHIN_M)
+                    && animal.hunt(unit.frame.to_local(at))
+                {
+                    self.wildlife.chases += 1;
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        &format!(
+                            "a {} runs after something at {:.6}, {:.6}",
+                            species.name(),
+                            beast.place.latitude_deg(),
+                            beast.place.longitude_deg()
+                        ),
+                    );
+                }
+            }
+            // They go by and by to where there is something to run after.
+            if unit.group.is_hungry() {
+                let middle = unit.frame.to_world(unit.group.centre());
+                let prey = afoot
+                    .iter()
+                    .filter(|(other, _)| species.hunts(*other))
+                    .map(|(_, at)| *at)
+                    .filter(|at| at.distance(middle) < SMELLS_WITHIN_M)
+                    .min_by(|a, b| a.distance(middle).total_cmp(&b.distance(middle)));
+                if let Some(at) = prey {
+                    let at = unit.frame.to_local(at);
+                    unit.group.make_for(at);
+                }
+            }
+            if species == Species::Pelican {
+                for (index, beast) in unit.beasts.iter().enumerate() {
+                    let place = beast.place;
+                    let ground = self
+                        .ground
+                        .height_m(place.latitude_rad, place.longitude_rad);
+                    let is_deep = ground.is_some_and(|ground| ground < sea_m - PLUNGE_DEPTH_M);
+                    if is_deep && unit.group.sees_a_fish(index, dt) {
+                        self.wildlife.plunges += 1;
+                    }
                 }
             }
 
@@ -688,6 +802,8 @@ impl PlayServer {
                 } else if was.is_leaping() && !animal.is_leaping() {
                     self.wildlife.leaps += 1;
                     self.noise.make(NoiseKind::Splash, at, 0.0);
+                } else if was.is_plunging() && !animal.is_plunging() {
+                    self.noise.make(NoiseKind::Splash, at, 0.0);
                 }
             }
             for ((animal, was), beast) in unit
@@ -698,6 +814,7 @@ impl PlayServer {
                 .zip(&mut unit.beasts)
             {
                 let physics = context.ports.physics.as_mut();
+                let size = size_of(species) * beast.grown;
                 if let Some(down) = &mut beast.down {
                     // The rest go on without it.
                     *animal = was;
@@ -709,11 +826,12 @@ impl PlayServer {
                         physics,
                         world: context.world,
                     };
+                    let young = (beast.grown < 1.0).then(|| plan_of(species, beast.grown));
                     let up = down.step(
                         dt,
-                        &plan,
+                        young.as_ref().unwrap_or(&grown_plan),
                         beast.entity,
-                        species.color(),
+                        beast.color,
                         &conflict,
                         &mut hurt,
                     );

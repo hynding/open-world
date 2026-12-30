@@ -11,6 +11,7 @@ mod aim;
 mod airliners;
 mod atlas;
 mod bathers;
+mod bay;
 mod beacons;
 mod bolts;
 mod built;

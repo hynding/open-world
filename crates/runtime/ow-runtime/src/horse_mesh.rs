@@ -1,7 +1,9 @@
 //! Horses, drawn from smooth tubes: a body with a saddle on it, and four legs of two
 //! parts each that step as fast as the horse goes.
 
+use crate::beasts::{Stride, Way, set_down};
 use crate::primitives::{push_box, shade};
+use crate::tube::{self, Ring, Tube};
 use ow_math::{Quat, Transform, Vec3};
 use ow_port_render::MeshData;
 use std::f32::consts::TAU;
@@ -19,10 +21,6 @@ const LEATHER: [f32; 4] = [0.09, 0.035, 0.015, 1.0];
 const CLOTH: [f32; 4] = [0.35, 0.05, 0.05, 1.0];
 const HOOF: [f32; 4] = [0.05, 0.042, 0.035, 1.0];
 const EYE: [f32; 4] = [0.008, 0.007, 0.007, 1.0];
-
-/// A ring of a tube in the plane down the middle: its height, how far behind the
-/// middle it is, half its width and half its depth, in metres.
-type Ring = (f32, f32, f32, f32);
 
 /// The trunk from the chest to the rump.
 const TRUNK: [Ring; 9] = [
@@ -157,61 +155,35 @@ impl LegPart {
     }
 }
 
-/// One of the legs: whether it is a hind one, which side it is on, and when in a stride
-/// it is set down at a walk, at a trot and at a gallop, as a share of the stride.
-const LEGS: [(bool, f32, [f32; 3]); 4] = [
-    (true, -1.0, [0.0, 0.0, 0.0]),
-    (false, -1.0, [0.25, 0.5, 0.45]),
-    (true, 1.0, [0.5, 0.5, 0.12]),
-    (false, 1.0, [0.75, 1.0, 0.6]),
-];
-/// Between these speeds a walk becomes a trot, and a trot a gallop, in metres per second.
-const TROTS_M_S: (f32, f32) = (2.1, 2.7);
-const GALLOPS_M_S: (f32, f32) = (5.0, 6.5);
-/// How long a stride is at a walk, a trot and a gallop, in metres.
-const STRIDES_M: [f32; 3] = [1.7, 2.6, 5.6];
-/// How far the legs swing at each, in radians each way.
-const SWINGS_RAD: [f32; 3] = [0.36, 0.42, 0.68];
-/// How far the knees bend as the legs come forward, in radians.
-const BENDS_RAD: [f32; 3] = [0.7, 1.1, 1.35];
-/// Slower than this the legs come to rest, in metres per second.
-const STEPS_FROM_M_S: f32 = 0.8;
+/// Whether each leg is a hind one, and which side it is on.
+const LEGS: [(bool, f32); 4] = [(true, -1.0), (false, -1.0), (true, 1.0), (false, 1.0)];
 
-/// How far a horse going at `speed_m_s` is from a walk to a trot, and from there to a
-/// gallop, each from 0 to 1.
-fn gait(speed_m_s: f32) -> (f32, f32) {
-    let share = |(from, to): (f32, f32)| ((speed_m_s - from) / (to - from)).clamp(0.0, 1.0);
-    (share(TROTS_M_S), share(GALLOPS_M_S))
-}
-
-fn at_gait((trots, gallops): (f32, f32), [walk, trot, gallop]: [f32; 3]) -> f32 {
-    let before = walk + (trot - walk) * trots;
-    before + (gallop - before) * gallops
+/// How a horse strides at a speed in metres per second.
+fn stride(speed_m_s: f32) -> Stride {
+    Stride::of(Way::Gallops, HIP_M.y, speed_m_s)
 }
 
 /// How long a stride of all four legs is at a speed, in metres.
 pub(crate) fn horse_stride_m(speed_m_s: f32) -> f32 {
-    at_gait(gait(speed_m_s), STRIDES_M)
+    stride(speed_m_s).long_m
 }
 
 /// Where the parts of the legs of a horse of `size` are, from the ground under its
 /// middle, `strides` into its way at `speed_m_s`.
 pub(crate) fn horse_legs(size: Vec3, strides: f32, speed_m_s: f32) -> [(LegPart, Transform); 8] {
-    let gait = gait(speed_m_s);
-    let moves = (speed_m_s / STEPS_FROM_M_S).clamp(0.0, 1.0);
-    let swing_rad = at_gait(gait, SWINGS_RAD) * moves;
-    let bend_rad = at_gait(gait, BENDS_RAD) * moves;
+    let stride = stride(speed_m_s);
     let scale = Vec3::new(
         size.x / MADE_AT_M.x,
         size.y / MADE_AT_M.y,
         size.z / MADE_AT_M.z,
     );
     let mut legs = [(LegPart::Foreleg, Transform::IDENTITY); 8];
-    for ((is_hind, side, set_down), parts) in LEGS.into_iter().zip(legs.chunks_mut(2)) {
-        let turn = (strides - at_gait(gait, set_down)) * TAU;
+    let steps = LEGS.into_iter().zip(set_down(Way::Gallops));
+    for (((is_hind, side), set_down), parts) in steps.zip(legs.chunks_mut(2)) {
+        let turn = (strides - stride.at(set_down)) * TAU;
         // Forward when it is set down, and coming forward again in the second half.
-        let swung_rad = swing_rad * turn.cos();
-        let bent_rad = bend_rad * (-turn.sin()).max(0.0);
+        let swung_rad = stride.swing_rad * turn.cos();
+        let bent_rad = stride.bend_rad * (-turn.sin()).max(0.0);
         let (joint, down, upper, lower) = if is_hind {
             (HIP_M, HOCK_M, LegPart::HindLeg, LegPart::HindCannon)
         } else {
@@ -370,58 +342,14 @@ fn push_strap(mesh: &mut MeshData, from: Vec3, to: Vec3) {
     }
 }
 
-/// Adds a tube through rings in the plane down the middle of the horse, each across the
-/// way it goes there. Both ends are closed and all of it is smooth.
+/// Adds a tube of one colour.
 fn push_tube(mesh: &mut MeshData, rings: &[Ring], color: [f32; 4]) {
-    let base = mesh.positions.len() as u32;
-    let middle = |ring: &Ring| Vec3::new(0.0, ring.0, ring.1);
-    let mut vertex = |at: Vec3, normal: Vec3| {
-        mesh.positions.push([at.x, at.y, at.z]);
-        mesh.normals.push([normal.x, normal.y, normal.z]);
-        mesh.colors.push(color);
+    let tube = Tube {
+        rings,
+        sides: SIDES,
+        moved: Vec3::ZERO,
     };
-    let along = |index: usize| {
-        let before = &rings[index.saturating_sub(1)];
-        let after = &rings[(index + 1).min(rings.len() - 1)];
-        let way = middle(after) - middle(before);
-        let far = way.length().max(1e-4);
-        let widens = ((after.2 + after.3) - (before.2 + before.3)) * 0.5 / far;
-        (way * (1.0 / far), widens)
-    };
-    for (index, ring) in rings.iter().enumerate() {
-        let (way, widens) = along(index);
-        let across = way.cross(Vec3::X).normalize_or(Vec3::Y);
-        let (wide, deep) = (ring.2, ring.3);
-        for corner in 0..SIDES {
-            let (sin, cos) = (corner as f32 / SIDES as f32 * TAU).sin_cos();
-            let out = (Vec3::X * (cos * deep) + across * (sin * wide)).normalize_or(Vec3::Y);
-            vertex(
-                middle(ring) + Vec3::X * (cos * wide) + across * (sin * deep),
-                (out - way * widens).normalize_or(out),
-            );
-        }
-    }
-    let last = rings.len() - 1;
-    for (index, out) in [(0, -1.0), (last, 1.0)] {
-        let way = along(index).0 * out;
-        vertex(
-            middle(&rings[index]) + way * (rings[index].2.min(rings[index].3) * 0.35),
-            way,
-        );
-    }
-    let sides = SIDES as u32;
-    let near = base + last as u32 * sides;
-    let ends = near + sides;
-    for corner in 0..sides {
-        let next = (corner + 1) % sides;
-        for ring in 0..last as u32 {
-            let (a, b) = (base + ring * sides + corner, base + ring * sides + next);
-            let (c, d) = (a + sides, b + sides);
-            mesh.indices.extend([a, b, c, b, d, c]);
-        }
-        mesh.indices.extend([ends, base + next, base + corner]);
-        mesh.indices.extend([ends + 1, near + corner, near + next]);
-    }
+    tube::push_tube(mesh, tube, |_, _| color);
 }
 
 #[cfg(test)]

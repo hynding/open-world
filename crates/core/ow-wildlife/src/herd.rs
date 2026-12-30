@@ -3,9 +3,6 @@
 use crate::group::{Animal, Group, flat};
 use ow_math::{DVec3, SeededRng, wrap_angle};
 
-/// How far from where its group is an animal picks its next spot, in
-/// metres.
-const SPREAD_M: f64 = 14.0;
 /// How near its spot an animal stops, in metres.
 const THERE_M: f64 = 0.6;
 /// The shortest and longest it stands at a spot, in seconds.
@@ -14,34 +11,88 @@ const STANDS_S: (f64, f64) = (4.0, 16.0);
 const GAINS_M_S2: f64 = 7.0;
 /// How quickly it turns, in radians per second.
 const TURNS_RAD_S: f64 = 4.0;
-/// How near another one of its group it lets itself come, in metres.
-const APART_M: f64 = 1.6;
+
+/// How long one runs after another animal before it gives up, in seconds, how much of its
+/// speed it runs at, and how long it stands and how long it is before it tries again, in
+/// seconds. What it runs after gets away.
+const HUNTS_S: f64 = 7.0;
+const HUNTS_SHARE: f64 = 0.72;
+const PANTS_S: f64 = 5.0;
+const SPENT_S: f64 = 75.0;
+/// How near what it runs after gets to safety, in metres.
+const LOST_M: f64 = 1.6;
 
 /// The compass direction of a way over the ground, in radians.
 fn bearing(way: DVec3) -> f64 {
     way.x.atan2(-way.z)
 }
 
-fn spot_near(centre: DVec3, rng: &mut SeededRng) -> DVec3 {
+/// Somewhere to go to within `spread_m` metres of the middle of the group.
+fn spot_near(centre: DVec3, spread_m: f64, rng: &mut SeededRng) -> DVec3 {
     let around = rng.range(0.0, std::f64::consts::TAU);
-    let far = SPREAD_M * rng.next_f64().sqrt();
+    let far = spread_m * rng.next_f64().sqrt();
     centre + DVec3::new(around.sin(), 0.0, -around.cos()) * far
 }
 
 impl Animal {
+    /// Has it run after something at `at`, in the group's axes, unless it is out of breath
+    /// or frightened itself. Returns whether it has just begun to.
+    pub fn hunt(&mut self, at: DVec3) -> bool {
+        if self.fright_s > 0.0 || self.spent_s > 0.0 {
+            return false;
+        }
+        let left_s = self.hunts.map_or(HUNTS_S, |(_, left_s)| left_s);
+        let begins = self.hunts.is_none();
+        self.hunts = Some((flat(at), left_s));
+        begins
+    }
+
+    /// True while it runs after something.
+    pub fn is_hunting(&self) -> bool {
+        self.hunts.is_some()
+    }
+
+    /// The way to what it runs after, for as long as it has breath and there is any hope.
+    fn chases(&mut self, dt: f64) -> Option<DVec3> {
+        let (at, left_s) = self.hunts?;
+        let to_go = flat(at - self.position);
+        if left_s <= dt || to_go.length() < LOST_M {
+            self.hunts = None;
+            self.rest_s = PANTS_S;
+            self.spent_s = SPENT_S;
+            return None;
+        }
+        self.hunts = Some((at, left_s - dt));
+        Some(to_go)
+    }
+
     /// One step over the ground at up to the speeds of its kind: `walk` and
     /// `run`, in metres per second.
-    fn go(&mut self, dt: f64, walk: f64, run: f64, centre: DVec3, rng: &mut SeededRng) {
+    fn go(
+        &mut self,
+        dt: f64,
+        (walk, run): (f64, f64),
+        (centre, spread_m): (DVec3, f64),
+        rng: &mut SeededRng,
+    ) {
+        self.spent_s = (self.spent_s - dt).max(0.0);
         let (way, wanted) = if self.fright_s > 0.0 {
+            self.hunts = None;
             self.fright_s -= dt;
             self.rest_s = 0.0;
             self.spot = None;
             (self.away, run)
+        } else if let Some(to_go) = self.chases(dt) {
+            self.rest_s = 0.0;
+            self.spot = None;
+            (to_go, run * HUNTS_SHARE)
         } else if self.rest_s > 0.0 {
             self.rest_s -= dt;
             (DVec3::ZERO, 0.0)
         } else {
-            let spot = *self.spot.get_or_insert_with(|| spot_near(centre, rng));
+            let spot = *self
+                .spot
+                .get_or_insert_with(|| spot_near(centre, spread_m, rng));
             let to_go = flat(spot - self.position);
             if to_go.length() <= THERE_M {
                 self.spot = None;
@@ -67,6 +118,7 @@ impl Animal {
 impl Group {
     /// Moves a group of animals that walk for `dt` seconds.
     pub(crate) fn step_on_foot(&mut self, dt: f64) {
+        let (apart_m, spread_m) = self.species.keeps_apart_m();
         let (walk, run) = (self.species.cruise_m_s(), self.species.run_m_s());
         let bolting = self.animals.iter().any(|animal| animal.fright_s > 0.0);
         if bolting {
@@ -81,7 +133,7 @@ impl Group {
         }
         let centre = self.centre;
         for animal in &mut self.animals {
-            animal.go(dt, walk, run, centre, &mut self.rng);
+            animal.go(dt, (walk, run), (centre, spread_m), &mut self.rng);
         }
         // They give each other room.
         for index in 1..self.animals.len() {
@@ -91,7 +143,7 @@ impl Group {
             };
             for other in before {
                 let away = flat(animal.position - other.position);
-                let too_close = APART_M - away.length();
+                let too_close = apart_m - away.length();
                 if too_close > 0.0 {
                     let push = away.normalize_or(DVec3::X) * (too_close * dt.min(0.5));
                     animal.position += push;
@@ -135,7 +187,10 @@ mod tests {
         assert!(stood > 1_000 && moved > 1_000, "{stood} {moved}");
         for animal in &group.animals {
             let far = flat(animal.position).length();
-            assert!(far < Species::Deer.range_m() + SPREAD_M * 2.0, "{far}");
+            assert!(
+                far < Species::Deer.range_m() + Species::Deer.keeps_apart_m().1 * 2.0,
+                "{far}"
+            );
         }
     }
 
@@ -159,5 +214,25 @@ mod tests {
                 .iter()
                 .all(|animal| animal.velocity.length() <= Species::Deer.cruise_m_s() + 1e-6)
         );
+    }
+    #[test]
+    fn a_coyote_runs_after_a_rabbit_that_gets_away() {
+        let mut coyotes = Group::new(Species::Coyote, 4);
+        let dt = 1.0 / 60.0;
+        let mut rabbit = coyotes.animals[0].position + DVec3::X * 16.0;
+        assert!(coyotes.animals[0].hunt(rabbit));
+        let (from, mut ran_s) = (coyotes.animals[0].position, 0.0);
+        for _ in 0..(20.0 / dt) as u32 {
+            rabbit += DVec3::X * (Species::Rabbit.run_m_s() * dt);
+            if coyotes.animals[0].is_hunting() {
+                assert!(!coyotes.animals[0].hunt(rabbit), "it is at it already");
+                ran_s += dt;
+            }
+            coyotes.step(dt, DVec3::ZERO);
+            assert!(coyotes.animals[0].position.distance(rabbit) > LOST_M);
+        }
+        assert!((HUNTS_S - 0.1..HUNTS_S + 0.1).contains(&ran_s), "{ran_s}");
+        assert!(coyotes.animals[0].position.distance(from) > 25.0);
+        assert!(!coyotes.animals[0].hunt(rabbit), "it is out of breath");
     }
 }
