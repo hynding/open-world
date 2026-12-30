@@ -19,6 +19,7 @@ use crate::lobby::{begin, open};
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
+use crate::trade::{KeptWork, read_work, write_work};
 use crate::{NetId, Snapshot};
 use ow_math::DVec3;
 use ow_vehicles::Parts;
@@ -306,6 +307,8 @@ pub struct Handover {
     pub company: Vec<KeptCompanion>,
     /// The missions they have been through and the one they are on.
     pub missions: KeptMissions,
+    /// The orders they take round and the shops they own.
+    pub work: KeptWork,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
     /// What they are riding, which is where they are. Nobody both
@@ -353,6 +356,7 @@ impl Handover {
         write_homes(&mut w, &self.homes);
         write_company(&mut w, &self.company);
         write_missions(&mut w, &self.missions);
+        write_work(&mut w, &self.work);
         w.bool(self.group.is_some());
         if let Some(group) = &self.group {
             w.u64((group.number >> 64) as u64);
@@ -431,6 +435,7 @@ impl Handover {
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let missions = read_missions(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let work = read_work(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let group = if r.bool()? {
             let number = u128::from(r.u64()?) << 64 | u128::from(r.u64()?);
             Some(HandedGroup {
@@ -522,6 +527,7 @@ impl Handover {
                 homes,
                 company,
                 missions,
+                work,
                 car,
                 ride,
                 group,
@@ -686,6 +692,7 @@ mod tests {
                 left_s: 240.0,
             }],
             missions: crate::mission::example(),
+            work: crate::trade::example(),
             homes: vec![KeptHome {
                 latitude_rad: 0.59,
                 longitude_rad: -2.07,

@@ -393,3 +393,7 @@ core crate, and any exception to the engineering standards.
 | [0691](0691-bodies-faces-and-clothes-of-parts.md) | Bodies, faces, hair and clothes are put together from parts |
 | [0692](0692-people-stand-look-and-walk-in-their-own-way.md) | People stand, look about, greet and walk in their own way |
 | [0693](0693-players-choose-how-they-look.md) | Players choose how they look, and keep it with their settings |
+| [0700](0700-orders-go-to-peoples-doors.md) | Orders go to people's doors |
+| [0701](0701-players-serve-customers.md) | A player serves at a counter by choosing what was asked for |
+| [0702](0702-offers-and-regulars.md) | A shop has an offer of the day and a price for regulars |
+| [0703](0703-a-shop-can-be-owned.md) | A shop can be bought, and earns while it is open |

@@ -5,7 +5,7 @@
 //! page when there is another, and 9 turns buying into selling, or using
 //! into putting down.
 
-use super::{Panel, given};
+use super::{AtCounter, Panel, given};
 use crate::ServerContext;
 use crate::play::server::haul::ROPE;
 use crate::play::server::{PlayServer, Player};
@@ -90,14 +90,21 @@ impl PlayServer {
             return;
         };
         let Panel::Shop {
-            shop,
-            page,
-            selling,
-            ..
+            shop, page, doing, ..
         } = player.panel
         else {
             return;
         };
+        let has_more = self
+            .town
+            .shops
+            .get(shop)
+            .is_some_and(|unit| unit.is_indoors());
+        if doing == AtCounter::Asking && line != OTHER_USE {
+            self.choose_asking(peer, shop, line, context);
+            return;
+        }
+        let selling = doing == AtCounter::Selling;
         let wanted = self.wanted_of(player, shop);
         let listed = if selling {
             wanted.len()
@@ -108,13 +115,20 @@ impl PlayServer {
                 .map_or(0, |unit| unit.shop.stock.len())
         };
         let turned = match line {
-            NEXT_PAGE if listed > PER_PAGE => Some((page_after(page, listed), selling)),
-            OTHER_USE => Some((0, !selling)),
+            NEXT_PAGE if listed > PER_PAGE => Some((page_after(page, listed), doing)),
+            OTHER_USE => Some((0, doing.next(has_more))),
             _ => None,
         };
         if let (Some(turned), Some(player)) = (turned, self.players.get_mut(&peer)) {
-            if let Panel::Shop { page, selling, .. } = &mut player.panel {
-                (*page, *selling) = turned;
+            if let Panel::Shop {
+                page, doing, said, ..
+            } = &mut player.panel
+            {
+                (*page, *doing) = turned;
+                // What was said was said of the other list.
+                if line == OTHER_USE {
+                    said.clear();
+                }
             }
             return;
         }
@@ -174,7 +188,7 @@ impl PlayServer {
                 shop,
                 said,
                 page: if page * PER_PAGE < left { page } else { 0 },
-                selling: true,
+                doing: AtCounter::Selling,
             };
         }
     }
@@ -185,12 +199,17 @@ impl PlayServer {
         player: &Player,
         shop: usize,
         said: &str,
-        page: usize,
-        selling: bool,
+        (page, doing): (usize, AtCounter),
+        seconds: f64,
     ) -> Vec<String> {
         let Some(unit) = self.town.shops.get(shop) else {
             return Vec::new();
         };
+        if doing == AtCounter::Asking {
+            return self.asking_lines(player, shop, said, seconds);
+        }
+        let selling = doing == AtCounter::Selling;
+        let of = self.customer_of(player, shop);
         let names: Vec<String> = if selling {
             self.wanted_of(player, shop)
                 .iter()
@@ -209,15 +228,22 @@ impl PlayServer {
             unit.shop
                 .stock
                 .iter()
-                .map(|stock| {
+                .enumerate()
+                .map(|(line, stock)| {
                     let name = self.name_of(&stock.item);
+                    let asks = unit.shop.asks_cents(line, of, &self.town.economy);
+                    let price = money_text(asks.unwrap_or(stock.price_cents));
+                    let offer = if unit.shop.offer == Some(line) {
+                        ", today's offer"
+                    } else {
+                        ""
+                    };
                     if stock.count == 0 {
                         format!("{name}: sold out")
                     } else if stock.pack > 1 {
-                        let price = money_text(stock.price_cents);
-                        format!("{name}, a pack of {}: {price}", stock.pack)
+                        format!("{name}, a pack of {}: {price}{offer}", stock.pack)
                     } else {
-                        format!("{name}: {}", money_text(stock.price_cents))
+                        format!("{name}: {price}{offer}")
                     }
                 })
                 .collect()
@@ -231,16 +257,20 @@ impl PlayServer {
             ),
             if selling && names.is_empty() {
                 format!("{}: You carry nothing we deal in.", given(&unit.keeper))
-            } else {
+            } else if !said.is_empty() {
                 format!("{}: {said}", given(&unit.keeper))
+            } else if selling {
+                format!("{}: What have you got?", given(&unit.keeper))
+            } else {
+                format!("{}: What will it be?", given(&unit.keeper))
             },
         ];
         lines.extend(page_of(&names, page));
         lines.push(
-            if selling {
-                "9 Buy something"
-            } else {
-                "9 Sell something"
+            match doing.next(unit.is_indoors()) {
+                AtCounter::Buying => "9 Buy something",
+                AtCounter::Selling => "9 Sell something",
+                AtCounter::Asking => "9 Ask about work and the shop",
             }
             .to_owned(),
         );

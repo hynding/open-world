@@ -31,6 +31,7 @@ mod replication;
 mod save;
 mod snapshot;
 mod structure;
+mod trade;
 mod view;
 mod voice;
 
@@ -81,6 +82,7 @@ pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
 pub use structure::KeptStructure;
+pub use trade::{KeptOrder, KeptRound, KeptShop, KeptWork};
 pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
 };
