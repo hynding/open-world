@@ -23,11 +23,13 @@ ow-mods = { path = "crates/core/ow-mods", version = "0.1.0" }
 ow-destruction = { path = "crates/core/ow-destruction", version = "0.1.0" }
 ow-sound = { path = "crates/core/ow-sound", version = "0.1.0" }
 ow-geo = { path = "crates/core/ow-geo", version = "0.1.0" }
+ow-props = { path = "crates/core/ow-props", version = "0.1.0" }
 ow-terrain = { path = "crates/core/ow-terrain", version = "0.1.0" }
 ow-built = { path = "crates/core/ow-built", version = "0.1.0" }
 ow-world = { path = "crates/core/ow-world", version = "0.1.0" }
 ow-sky = { path = "crates/core/ow-sky", version = "0.1.0" }
 ow-rules = { path = "crates/core/ow-rules", version = "0.1.0" }
+ow-nature = { path = "crates/core/ow-nature", version = "0.1.0" }
 ow-ocean = { path = "crates/core/ow-ocean", version = "0.1.0" }
 ow-character = { path = "crates/core/ow-character", version = "0.1.0" }
 ow-vehicles = { path = "crates/core/ow-vehicles", version = "0.1.0" }

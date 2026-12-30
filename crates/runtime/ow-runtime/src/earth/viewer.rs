@@ -1543,6 +1543,7 @@ impl EarthViewer {
             },
             wall_m: &wall_m,
             wind_m_s,
+            nature: context.session.nature,
         };
         play.aim.look(
             thrower.as_ref(),
@@ -3572,6 +3573,7 @@ impl ClientModule for EarthViewer {
         if let Some(built) = self.built.as_mut() {
             built.detail_near(context.ports, &mut self.inbox, eye);
             built.stock_near(context.ports, &mut self.inbox, eye);
+            built.models_near(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);
             self.escalators
                 .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));

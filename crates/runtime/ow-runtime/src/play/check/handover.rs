@@ -975,6 +975,7 @@ pub fn check_handover(
         regard: Vec::new(),
         homes: Vec::new(),
         company: Vec::new(),
+        missions: ow_session::KeptMissions::default(),
         car: None,
         ride: None,
         group: None,

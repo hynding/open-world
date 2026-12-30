@@ -501,19 +501,19 @@ impl PlayServer {
         from: &mut [Vec3],
         context: &mut ServerContext<'_>,
     ) {
-        let mass_kg = self.car_rules.mass_kg;
         let (up_m, down_m) = CAR_REACH_M;
-        let half = Vec3::new(
-            (self.car_rules.width_m * 0.5) as f32 + STRIKE_MARGIN_M,
-            // What it drives under it does not strike.
-            (up_m + down_m) * 0.5,
-            (self.car_rules.length_m * 0.5) as f32 + STRIKE_MARGIN_M,
-        );
         let mut touched = BTreeSet::new();
         for one in moving {
             let Some(unit) = self.cars.get(one.car) else {
                 continue;
             };
+            let mass_kg = unit.made.mass_kg;
+            let half = Vec3::new(
+                (unit.made.width_m * 0.5) as f32 + STRIKE_MARGIN_M,
+                // What it drives under it does not strike.
+                (up_m + down_m) * 0.5,
+                (unit.made.length_m * 0.5) as f32 + STRIKE_MARGIN_M,
+            );
             let body = unit.body;
             let Ok(state) = context.ports.physics.body_state(body) else {
                 continue;

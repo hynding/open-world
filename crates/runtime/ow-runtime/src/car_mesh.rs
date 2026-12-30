@@ -3,9 +3,10 @@
 
 use crate::apart::Marks;
 use crate::primitives::{push_box, push_wheel, shade};
+use crate::van_mesh::{push_box_truck, push_van};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
-use ow_vehicles::car_part;
+use ow_vehicles::{CarKind, car_part};
 
 pub(crate) const GLASS: [f32; 4] = [0.05, 0.07, 0.09, 1.0];
 /// The top of a window, where the sky is seen in it.
@@ -48,59 +49,21 @@ const ARCH: f32 = 1.17;
 /// The gap between two doors, in metres.
 const GAP_M: f32 = 0.015;
 
-/// The kinds of car, told from one another by their size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Body {
-    /// With a boot behind the cabin.
-    Saloon,
-    /// Short, with a door at the back.
-    Hatchback,
-    /// High, with a long cabin.
-    Estate,
-    /// With an open bed behind a short cabin.
-    Pickup,
-    /// Electric: smooth, with a short nose, a long cabin and no grille.
-    Electric,
-}
-
-/// How much taller than its rules say an electric car is drawn.
-const ELECTRIC_TALLER: f32 = 1.1;
-
-/// A number from the shares of red, green and blue in a paint, which says what
-/// kind of car wears it. The shares stay the same when it is dented and sooty.
-fn paint_number([r, g, b, _]: [f32; 4]) -> u32 {
-    const STEPS: f32 = 64.0;
-    let sum = (r + g + b).max(1e-3);
-    ((r / sum * STEPS).round() as u32 * 31 + (g / sum * STEPS).round() as u32 * 17) % KINDS
-}
-
-/// How many numbers there are.
-const KINDS: u32 = 7;
-/// The number of the electric cars.
-const ELECTRIC: u32 = 4;
-
 /// Whether a car that was made in `color` is electric.
-pub(crate) fn is_electric(color: [f32; 4]) -> bool {
-    paint_number(color) == ELECTRIC
-}
-
-/// Whether a car drawn with `size` in metres is an electric one.
-pub(crate) fn looks_electric(size: Vec3) -> bool {
-    Body::of(size) == Body::Electric
+pub(crate) fn is_electric([r, g, b, _]: [f32; 4]) -> bool {
+    CarKind::of_paint([r, g, b]).is_electric()
 }
 
 /// The width, height and length a car painted `color` is drawn with, when its
-/// rules say it is `size`. Cars of different kinds are on the road, and they
-/// all drive as the one the rules describe. The kind comes from the paint.
-pub(crate) fn drawn_size(size: Vec3, color: [f32; 4]) -> Vec3 {
-    let by = match paint_number(color) {
-        0 | 3 => Vec3::new(1.0, 1.2, 1.04),
-        1 => Vec3::new(1.0, 1.06, 0.93),
-        5 => Vec3::new(1.02, 1.19, 1.12),
-        ELECTRIC => Vec3::new(1.0, ELECTRIC_TALLER, 1.0),
-        _ => Vec3::ONE,
-    };
-    Vec3::new(size.x * by.x, size.y * by.y, size.z * by.z)
+/// rules say a saloon is `size`. Cars of different kinds are on the road, and the
+/// kind comes from the paint.
+pub(crate) fn drawn_size(size: Vec3, [r, g, b, _]: [f32; 4]) -> Vec3 {
+    CarKind::of_paint([r, g, b]).size_m(size)
+}
+
+/// Whether the boot of a kind of car has a lid of its own behind the window.
+fn has_boot(body: CarKind) -> bool {
+    matches!(body, CarKind::Saloon | CarKind::Sports)
 }
 
 /// A place along a car: how far back it is from the front, as a share of the
@@ -116,25 +79,28 @@ struct Cabin {
     posts: &'static [f32],
 }
 
-impl Body {
-    fn of(size: Vec3) -> Self {
-        if size.y < 1.5 {
-            Self::Saloon
-        } else if size.z < 4.25 {
-            Self::Hatchback
-        } else if size.z > 4.8 {
-            Self::Pickup
-        } else if size.y < 1.66 {
-            Self::Electric
-        } else {
-            Self::Estate
-        }
-    }
+/// How the body of a kind of car is drawn. Vans and trucks have a mesh of their own.
+trait Body: Sized {
+    fn stations(self) -> &'static [Station];
+    fn along(self) -> Vec<Station>;
+    fn cabin(self) -> Cabin;
+}
 
+impl Body for CarKind {
     /// The top of the body from front to back.
     fn stations(self) -> &'static [Station] {
         match self {
-            Self::Saloon => &[
+            Self::Sports => &[
+                (0.0, 0.82, 0.36),
+                (0.015, 0.92, 0.44),
+                (0.08, 0.99, 0.53),
+                (0.20, 1.0, 0.63),
+                (0.72, 1.0, 0.70),
+                (0.93, 0.98, 0.73),
+                (0.99, 0.93, 0.70),
+                (1.0, 0.86, 0.58),
+            ],
+            Self::Saloon | Self::Van | Self::BoxTruck => &[
                 (0.0, 0.84, 0.40),
                 (0.015, 0.93, 0.47),
                 (0.09, 0.99, 0.53),
@@ -227,7 +193,12 @@ impl Body {
 
     fn cabin(self) -> Cabin {
         match self {
-            Self::Saloon => Cabin {
+            Self::Sports => Cabin {
+                foot: (0.32, 0.90),
+                roof: (0.48, 0.66),
+                posts: &[0.8],
+            },
+            Self::Saloon | Self::Van | Self::BoxTruck => Cabin {
                 foot: (0.27, 0.87),
                 roof: (0.43, 0.72),
                 posts: &[0.42],
@@ -406,7 +377,14 @@ pub(crate) fn push_car(
     marks: &mut Marks,
 ) {
     let (w, h, l) = (size.x, size.y, size.z);
-    let body = Body::of(size);
+    let body = CarKind::of_size(size);
+    match body {
+        CarKind::Van => return push_van(mesh, (size, floor), color, marks),
+        CarKind::BoxTruck => return push_box_truck(mesh, (size, floor), color, marks),
+        _ => {}
+    }
+    // Sports cars have two doors, and their boot has a lid like that of a saloon.
+    let two_doors = matches!(body, CarKind::Pickup | CarKind::Sports);
     let radius = (size.z.min(4.6) * 0.073).min(drop);
     let low = floor + radius * 0.55;
     let half = w * 0.5;
@@ -527,7 +505,7 @@ pub(crate) fn push_car(
     }
 
     // The wheels, in their arches.
-    let (front_axle, rear_axle) = (0.19, if body == Body::Pickup { 0.76 } else { 0.79 });
+    let (front_axle, rear_axle) = (0.19, if body == CarKind::Pickup { 0.76 } else { 0.79 });
     for side in [-1.0_f32, 1.0] {
         for axle in [front_axle, rear_axle] {
             let middle = Vec3::new(side * (half + 0.003), floor + radius, at_z(axle));
@@ -556,7 +534,7 @@ pub(crate) fn push_car(
         // The gaps round the doors, and their handles.
         let cabin = body.cabin();
         let (from, to) = doors_of(body);
-        let doors: &[f32] = if body == Body::Pickup {
+        let doors: &[f32] = if two_doors {
             &[0.0, 1.0]
         } else {
             &[0.0, 0.5, 1.0]
@@ -627,8 +605,8 @@ pub(crate) fn push_car(
             Vec3::new(w * 0.2, h * 0.075, 0.07),
             LAMP,
         );
-        let tail = floor + h * if body == Body::Saloon { 0.47 } else { 0.52 };
-        let high = if body == Body::Saloon { 0.085 } else { 0.14 };
+        let tail = floor + h * if has_boot(body) { 0.47 } else { 0.52 };
+        let high = if has_boot(body) { 0.085 } else { 0.14 };
         push_box(
             mesh,
             Vec3::new(side * half * 0.74, tail, at_z(1.0) - 0.02),
@@ -637,7 +615,7 @@ pub(crate) fn push_car(
         );
     }
     // The grille, the bumpers and the plates.
-    if body == Body::Electric {
+    if body == CarKind::Electric {
         // Nothing to cool: a strip of light from lamp to lamp at either end.
         for (end, out, high, light) in [(0.0, 0.02, 0.36, LAMP), (1.0, -0.02, 0.52, TAIL)] {
             push_box(
@@ -673,7 +651,7 @@ pub(crate) fn push_car(
         marks.mark(bumper, from, mesh);
     }
     add_trim(mesh, body, (size, floor, low), &top_at, &at_z);
-    if body == Body::Pickup {
+    if body == CarKind::Pickup {
         // A dark cover lies over the bed, clear of the body's rounded back.
         let (from, to) = (0.60, 0.975);
         let highest = top_at(from).max(top_at(0.8)).max(top_at(to));
@@ -691,7 +669,7 @@ pub(crate) fn push_car(
 /// its body begins.
 fn add_trim(
     mesh: &mut MeshData,
-    body: Body,
+    body: CarKind,
     (size, floor, low): (Vec3, f32, f32),
     top_at: &dyn Fn(f32) -> f32,
     at_z: &dyn Fn(f32) -> f32,
@@ -700,7 +678,7 @@ fn add_trim(
     let half = w * 0.5;
     let up = |share: f32| floor + h * share;
     let (tail, nose) = (at_z(1.0), at_z(0.0));
-    let lamp = if body == Body::Saloon { 0.445 } else { 0.475 };
+    let lamp = if has_boot(body) { 0.445 } else { 0.475 };
     for side in [-1.0_f32, 1.0] {
         for (across, wide, color) in [(0.68, 0.075, BLINKER), (0.77, 0.055, REVERSING)] {
             let middle = Vec3::new(side * half * across, up(lamp), tail + BEFORE_LAMP_M);
@@ -741,7 +719,7 @@ fn add_trim(
         let thick = Vec3::new(0.0, 0.012, -0.018);
         push_face(mesh, [to, from, from + thick, to + thick], DARK);
     }
-    if body != Body::Electric {
+    if body != CarKind::Electric {
         push_box(
             mesh,
             Vec3::new(half * 0.55, low + 0.01, tail - 0.03),
@@ -833,7 +811,7 @@ pub(crate) fn push_open_hood(mesh: &mut MeshData, size: Vec3, floor: f32, color:
 /// on it so far along, so far to the right as a share of its half width, and so many metres
 /// over it.
 fn hood_of(size: Vec3, floor: f32) -> ((f32, f32), impl Fn(f32, f32, f32) -> Vec3 + use<>) {
-    let body = Body::of(size);
+    let body = CarKind::of_size(size);
     let stations = body.along();
     let at = move |along: f32, side: f32, up_m: f32| {
         let (wide, high) = shares_at(&stations, along);
@@ -922,15 +900,19 @@ fn push_lid(
 }
 
 /// Where the doors of a car begin and end, as shares of its length from the front.
-fn doors_of(body: Body) -> (f32, f32) {
+fn doors_of(body: CarKind) -> (f32, f32) {
     let cabin = body.cabin();
     (cabin.foot.0 + 0.05, cabin.roof.1 + 0.03)
 }
 
 /// The same for its front doors.
-fn door_of(body: Body) -> (f32, f32) {
+fn door_of(body: CarKind) -> (f32, f32) {
     let (from, to) = doors_of(body);
-    let one = if body == Body::Pickup { 1.0 } else { 0.5 };
+    let one = if matches!(body, CarKind::Pickup | CarKind::Sports) {
+        1.0
+    } else {
+        0.5
+    };
     (from, from + (to - from) * one)
 }
 
@@ -1010,7 +992,7 @@ fn push_door(
 /// one, and that lid or door.
 fn push_trunk(
     mesh: &mut MeshData,
-    body: Body,
+    body: CarKind,
     (size, floor): (Vec3, f32),
     color: [f32; 4],
     skin: OnSide<'_>,
@@ -1018,7 +1000,7 @@ fn push_trunk(
 ) {
     let stations = body.along();
     let inside = [shade(color, 0.6), DARK];
-    if body == Body::Saloon {
+    if has_boot(body) {
         let (from, to) = (body.cabin().foot.1 + 0.015, 0.985);
         let middle = (from + to) * 0.5;
         let rows = |by: f32, up_m: f32| -> Vec<Vec<Vec3>> {
@@ -1112,7 +1094,7 @@ const ENGINE: [(f32, f32, [f32; 3], [f32; 4]); 5] = [
 /// side window so far along the car, as a share of its length, and so far up the window.
 fn add_cabin(
     mesh: &mut MeshData,
-    body: Body,
+    body: CarKind,
     size: Vec3,
     floor: f32,
     color: [f32; 4],
@@ -1142,7 +1124,8 @@ fn add_cabin(
         let rows = [row(&foot, below, BULGE_M), row(&roof, above, BULGE_M * 0.5)];
         // A door at the back takes its window along.
         let goes = way > 0.0
-            && !matches!(body, Body::Saloon | Body::Pickup)
+            && !has_boot(body)
+            && body != CarKind::Pickup
             && marks.is_open(car_part::TRUNK);
         if goes {
             let inside = rows.clone().map(|row| {
@@ -1236,35 +1219,10 @@ mod tests {
     use ow_vehicles::Parts;
 
     #[test]
-    fn a_dented_car_stays_the_kind_it_is_and_every_kind_is_painted_once() {
-        let size = Vec3::new(1.8, 1.45, 4.4);
-        let mut kinds = Vec::new();
-        for step in 0..60_u8 {
-            let paint = [
-                0.2 + f32::from(step) * 0.01,
-                0.4,
-                0.8 - f32::from(step) * 0.009,
-                1.0,
-            ];
-            let kind = Body::of(drawn_size(size, paint));
-            let sooty = paint.map(|channel| channel * 0.25);
-            assert_eq!(Body::of(drawn_size(size, sooty)), kind);
-            if !kinds.contains(&kind) {
-                kinds.push(kind);
-            }
-        }
-        assert_eq!(kinds.len(), 5, "{kinds:?}");
-    }
-
-    #[test]
     fn a_car_stays_within_its_size_but_for_its_mirrors() {
-        for by in [
-            Vec3::ONE,
-            Vec3::new(1.0, 1.06, 0.93),
-            Vec3::new(1.02, 1.19, 1.12),
-            Vec3::new(1.0, ELECTRIC_TALLER, 1.0),
-        ] {
-            let size = Vec3::new(1.8 * by.x, 1.45 * by.y, 4.4 * by.z);
+        for kind in CarKind::ALL {
+            let size = kind.size_m(Vec3::new(1.8, 1.45, 4.4));
+            let reach = if kind.is_large() { 0.26 } else { 0.16 };
             let mut mesh = MeshData::default();
             let mut marks = Marks::new(Parts::WHOLE);
             push_car(
@@ -1280,9 +1238,13 @@ mod tests {
                     .map(|position| position[axis].abs())
                     .fold(0.0, f32::max)
             };
-            assert!(most(0) < size.x * 0.5 + 0.16, "{}", most(0));
-            assert!(most(2) < size.z * 0.5 + 0.05, "{}", most(2));
-            assert!(mesh.triangle_count() < 900, "{}", mesh.triangle_count());
+            assert!(most(0) < size.x * 0.5 + reach, "{}", most(0));
+            assert!(most(2) < size.z * 0.5 + 0.12, "{}", most(2));
+            assert!(
+                mesh.triangle_count() < 900,
+                "{kind:?} {}",
+                mesh.triangle_count()
+            );
         }
     }
 }

@@ -1,0 +1,304 @@
+//! The kinds of car, and how each differs from the one the rules describe.
+
+use crate::CarRules;
+use ow_math::Vec3;
+
+/// What kind of car a car is. The paint it was made in says which, so that it stays the
+/// kind it is wherever it is saved, sent or handed on to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CarKind {
+    /// With a boot behind the cabin: the car the rules describe.
+    #[default]
+    Saloon,
+    /// Short and light, with a door at the back.
+    Hatchback,
+    /// High and heavy, with a long cabin and all four wheels driven.
+    Estate,
+    /// With an open bed behind a short cabin, driven at the back.
+    Pickup,
+    /// Electric: heavy, low in balance, and driven at the back.
+    Electric,
+    /// Low and strong, driven at the back.
+    Sports,
+    /// A delivery van.
+    Van,
+    /// A truck with a box behind its cab.
+    BoxTruck,
+}
+
+/// What sports cars, delivery vans and box trucks are painted, in linear red, green and
+/// blue. The shares of the three are no other car's.
+pub const SPORTS_PAINTS: [[f32; 3]; 4] = [
+    [0.86, 0.66, 0.02],
+    [0.78, 0.17, 0.01],
+    [0.02, 0.13, 0.6],
+    [0.6, 0.012, 0.02],
+];
+/// The paints of delivery vans.
+pub const VAN_PAINTS: [[f32; 3]; 3] = [[0.84, 0.88, 0.86], [0.24, 0.17, 0.1], [0.1, 0.24, 0.36]];
+/// The paints of box trucks.
+pub const BOX_TRUCK_PAINTS: [[f32; 3]; 2] = [[0.8, 0.86, 0.9], [0.74, 0.42, 0.06]];
+
+/// How far the shares of two colours may be apart that are the same paint.
+const SAME_SHARE: f32 = 0.0015;
+/// The steps the shares of a paint are counted in, and how many numbers come of them.
+const STEPS: f32 = 64.0;
+const NUMBERS: u32 = 7;
+
+impl CarKind {
+    /// Every kind.
+    pub const ALL: [Self; 8] = [
+        Self::Saloon,
+        Self::Hatchback,
+        Self::Estate,
+        Self::Pickup,
+        Self::Electric,
+        Self::Sports,
+        Self::Van,
+        Self::BoxTruck,
+    ];
+
+    /// The kind of a car that was made in a paint of so much red, green and blue. Only
+    /// their shares count: a dented and sooty car is the kind it was.
+    pub fn of_paint([r, g, b]: [f32; 3]) -> Self {
+        let sum = (r + g + b).max(1e-3);
+        let shares = [r / sum, g / sum, b / sum];
+        let is_one_of = |paints: &[[f32; 3]]| {
+            paints.iter().any(|paint| {
+                let whole: f32 = paint.iter().sum();
+                paint
+                    .iter()
+                    .zip(shares)
+                    .all(|(part, share)| (part / whole - share).abs() < SAME_SHARE)
+            })
+        };
+        if is_one_of(&SPORTS_PAINTS) {
+            return Self::Sports;
+        }
+        if is_one_of(&VAN_PAINTS) {
+            return Self::Van;
+        }
+        if is_one_of(&BOX_TRUCK_PAINTS) {
+            return Self::BoxTruck;
+        }
+        let [red, green, _] = shares.map(|share| (share * STEPS).round() as u32);
+        match (red * 31 + green * 17) % NUMBERS {
+            0 | 3 => Self::Estate,
+            1 => Self::Hatchback,
+            4 => Self::Electric,
+            5 => Self::Pickup,
+            _ => Self::Saloon,
+        }
+    }
+
+    /// The kind of a car of a width, height and length in metres.
+    pub fn of_size(size_m: Vec3) -> Self {
+        if size_m.y > 2.9 {
+            Self::BoxTruck
+        } else if size_m.y > 2.1 {
+            Self::Van
+        } else if size_m.y < 1.32 {
+            Self::Sports
+        } else if size_m.y < 1.5 {
+            Self::Saloon
+        } else if size_m.z < 4.25 {
+            Self::Hatchback
+        } else if size_m.z > 4.8 {
+            Self::Pickup
+        } else if size_m.y < 1.66 {
+            Self::Electric
+        } else {
+            Self::Estate
+        }
+    }
+
+    /// How many times as wide, high and long as the car the rules describe it is.
+    fn larger(self) -> Vec3 {
+        match self {
+            Self::Saloon => Vec3::ONE,
+            Self::Hatchback => Vec3::new(1.0, 1.06, 0.93),
+            Self::Estate => Vec3::new(1.0, 1.2, 1.04),
+            Self::Pickup => Vec3::new(1.02, 1.19, 1.12),
+            Self::Electric => Vec3::new(1.0, 1.1, 1.0),
+            Self::Sports => Vec3::new(1.05, 0.84, 1.0),
+            Self::Van => Vec3::new(1.13, 1.72, 1.27),
+            Self::BoxTruck => Vec3::new(1.26, 2.2, 1.6),
+        }
+    }
+
+    /// The width, height and length of one, in metres, where the rules describe a car of
+    /// `size_m`.
+    pub fn size_m(self, size_m: Vec3) -> Vec3 {
+        let by = self.larger();
+        Vec3::new(size_m.x * by.x, size_m.y * by.y, size_m.z * by.z)
+    }
+
+    /// Whether an electric motor drives it.
+    pub fn is_electric(self) -> bool {
+        self == Self::Electric
+    }
+
+    /// Whether it carries goods in a closed box.
+    pub fn is_large(self) -> bool {
+        matches!(self, Self::Van | Self::BoxTruck)
+    }
+
+    /// How many times as heavy as a saloon it is.
+    pub fn weighs(self) -> f64 {
+        let saloon = CarRules::default();
+        self.rules(&saloon).mass_kg / saloon.mass_kg
+    }
+
+    /// What it is, as a sentence names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Saloon | Self::Hatchback | Self::Electric => "this car",
+            Self::Estate => "this SUV",
+            Self::Pickup => "this pickup",
+            Self::Sports => "this sports car",
+            Self::Van => "this van",
+            Self::BoxTruck => "this truck",
+        }
+    }
+
+    /// The rules a car of this kind goes by, where `made` describes a saloon.
+    pub fn rules(self, made: &CarRules) -> CarRules {
+        let by = self.larger();
+        let sized = CarRules {
+            width_m: made.width_m * f64::from(by.x),
+            height_m: made.height_m * f64::from(by.y),
+            length_m: made.length_m * f64::from(by.z),
+            ..*made
+        };
+        // The springs carry what they have to as far down as those of a saloon.
+        let heavier = |by: f64| CarRules {
+            mass_kg: made.mass_kg * by,
+            spring_n_per_m: made.spring_n_per_m * by,
+            damper_n_s_per_m: made.damper_n_s_per_m * by,
+            brake_force_n: made.brake_force_n * by,
+            ..sized
+        };
+        match self {
+            Self::Saloon => *made,
+            Self::Hatchback => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 0.84,
+                wheelbase_m: made.wheelbase_m * 0.95,
+                front_weight_share: made.front_weight_share + 0.03,
+                ..heavier(0.87)
+            },
+            Self::Estate => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 1.3,
+                rear_drive: 0.45,
+                balance_height_m: made.balance_height_m * 1.27,
+                wheel_radius_m: made.wheel_radius_m * 1.12,
+                wheelbase_m: made.wheelbase_m * 1.03,
+                front_weight_share: 0.54,
+                drag_area_m2: made.drag_area_m2 * 1.3,
+                ..heavier(1.3)
+            },
+            Self::Pickup => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 1.65,
+                rear_drive: 1.0,
+                balance_height_m: made.balance_height_m * 1.3,
+                wheel_radius_m: made.wheel_radius_m * 1.18,
+                wheelbase_m: made.wheelbase_m * 1.2,
+                drag_area_m2: made.drag_area_m2 * 1.45,
+                tyre_grip: made.tyre_grip * 0.94,
+                stability: made.stability * 0.8,
+                ..heavier(1.5)
+            },
+            Self::Electric => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 1.5,
+                rear_drive: 1.0,
+                balance_height_m: made.balance_height_m * 0.9,
+                wheelbase_m: made.wheelbase_m * 1.07,
+                front_weight_share: 0.49,
+                drag_area_m2: made.drag_area_m2 * 0.85,
+                ..heavier(1.34)
+            },
+            Self::Sports => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 2.1,
+                red_line_rpm: made.red_line_rpm * 1.15,
+                rear_drive: 1.0,
+                balance_height_m: made.balance_height_m * 0.87,
+                track_m: made.track_m * 1.05,
+                front_weight_share: 0.47,
+                tyre_grip: made.tyre_grip * 1.15,
+                brake_force_n: made.brake_force_n * 1.3,
+                spring_n_per_m: made.spring_n_per_m * 1.45,
+                damper_n_s_per_m: made.damper_n_s_per_m * 1.35,
+                drag_area_m2: made.drag_area_m2 * 0.95,
+                steer_rate_rad_s: made.steer_rate_rad_s * 1.2,
+                stability: made.stability * 0.45,
+                mass_kg: made.mass_kg * 1.08,
+                ..sized
+            },
+            Self::Van => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 1.75,
+                red_line_rpm: made.red_line_rpm * 0.75,
+                rear_drive: 1.0,
+                balance_height_m: made.balance_height_m * 1.5,
+                wheel_radius_m: made.wheel_radius_m * 1.1,
+                wheelbase_m: made.wheelbase_m * 1.36,
+                track_m: made.track_m * 1.1,
+                front_weight_share: 0.52,
+                drag_area_m2: made.drag_area_m2 * 2.4,
+                tyre_grip: made.tyre_grip * 0.88,
+                ..heavier(1.75)
+            },
+            Self::BoxTruck => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 3.6,
+                red_line_rpm: made.red_line_rpm * 0.46,
+                rear_drive: 1.0,
+                balance_height_m: made.balance_height_m * 1.95,
+                wheel_radius_m: made.wheel_radius_m * 1.32,
+                suspension_travel_m: made.suspension_travel_m * 1.2,
+                wheelbase_m: made.wheelbase_m * 1.6,
+                track_m: made.track_m * 1.24,
+                front_weight_share: 0.42,
+                drag_area_m2: made.drag_area_m2 * 6.2,
+                tyre_grip: made.tyre_grip * 0.75,
+                max_steer_rad: made.max_steer_rad * 1.15,
+                steer_rate_rad_s: made.steer_rate_rad_s * 0.6,
+                // Air brakes: for its weight half as strong as those of a car.
+                brake_force_n: made.brake_force_n * 2.3,
+                ..heavier(4.4)
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dented_car_stays_the_kind_it_is_and_its_size_says_which() {
+        let made = CarRules::realistic();
+        let size = Vec3::new(
+            made.width_m as f32,
+            made.height_m as f32,
+            made.length_m as f32,
+        );
+        let mut kinds = Vec::new();
+        let mixed = (0..60_u8).map(|step| {
+            let step = f32::from(step);
+            [0.2 + step * 0.01, 0.4, 0.8 - step * 0.009]
+        });
+        for paint in mixed
+            .chain(SPORTS_PAINTS)
+            .chain(VAN_PAINTS)
+            .chain(BOX_TRUCK_PAINTS)
+        {
+            let kind = CarKind::of_paint(paint);
+            assert_eq!(CarKind::of_paint(paint.map(|part| part * 0.25)), kind);
+            assert_eq!(CarKind::of_size(kind.size_m(size)), kind);
+            let rules = kind.rules(&made);
+            assert!((rules.length_m as f32 - kind.size_m(size).z).abs() < 1e-4);
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        assert_eq!(kinds.len(), CarKind::ALL.len(), "{kinds:?}");
+    }
+}

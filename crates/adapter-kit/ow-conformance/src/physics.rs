@@ -4,7 +4,7 @@ use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_physics::{
     BodyDesc, BodyId, BodyKind, ColliderDesc, ColliderId, JointDesc, JointId, JointKind,
-    PhysicsPort, Shape,
+    PhysicsPort, Shape, Surfaces,
 };
 
 const STEP_SECONDS: f32 = 1.0 / 60.0;
@@ -17,6 +17,102 @@ fn step_for(port: &mut dyn PhysicsPort, seconds: f32) {
     for _ in 0..steps {
         port.step(STEP_SECONDS);
     }
+}
+
+/// How far a box pushed over a flat floor slides before it lies still, and how high a ball
+/// let fall on it comes back up as a share of how far it fell, on these surfaces. The floor
+/// is there before the surfaces are said and the things on it only after.
+fn slides_and_bounces(
+    port: &mut dyn PhysicsPort,
+    surfaces: Surfaces,
+) -> Result<(f64, f64), String> {
+    const FALLS_M: f64 = 2.0;
+    let floor = must(
+        port.create_body(BodyDesc::new(
+            BodyKind::Static,
+            Transform::from_translation(FAR_ORIGIN - DVec3::Y),
+        )),
+        "create_body",
+    )?;
+    let solid = |half_extents_m: Vec3| ColliderDesc::new(Shape::Cuboid { half_extents_m });
+    must(
+        port.add_collider(floor, solid(Vec3::new(60.0, 1.0, 60.0))),
+        "add_collider",
+    )?;
+    port.set_surfaces(surfaces);
+    let mut pushed = BodyDesc::new(
+        BodyKind::Dynamic,
+        Transform::from_translation(FAR_ORIGIN + DVec3::new(-20.0, 0.26, 0.0)),
+    );
+    pushed.linear_velocity = Vec3::new(4.0, 0.0, 0.0);
+    let pushed = must(port.create_body(pushed), "create_body")?;
+    must(
+        port.add_collider(pushed, solid(Vec3::new(0.5, 0.25, 0.5))),
+        "add_collider",
+    )?;
+    let ball = must(
+        port.create_body(BodyDesc::new(
+            BodyKind::Dynamic,
+            Transform::from_translation(FAR_ORIGIN + DVec3::new(0.0, 0.25 + FALLS_M, 10.0)),
+        )),
+        "create_body",
+    )?;
+    let round = ColliderDesc::new(Shape::Sphere { radius_m: 0.25 });
+    must(port.add_collider(ball, round), "add_collider")?;
+    let (mut has_hit, mut back_m) = (false, 0.0_f64);
+    for _ in 0..180 {
+        port.step(STEP_SECONDS);
+        let up_m = must(port.body_state(ball), "body_state")?
+            .transform
+            .translation
+            .y
+            - FAR_ORIGIN.y
+            - 0.25;
+        has_hit |= up_m < 0.05;
+        if has_hit {
+            back_m = back_m.max(up_m);
+        }
+    }
+    let went_m = must(port.body_state(pushed), "body_state")?
+        .transform
+        .translation
+        .x
+        - FAR_ORIGIN.x
+        + 20.0;
+    for body in [ball, pushed, floor] {
+        must(port.remove_body(body), "remove_body")?;
+    }
+    port.set_surfaces(Surfaces::default());
+    Ok((went_m, back_m / FALLS_M))
+}
+
+/// Checks [`PhysicsPort::set_surfaces`].
+fn check_surfaces(port: &mut dyn PhysicsPort) -> Result<(), String> {
+    let (usual_m, dead) = slides_and_bounces(port, Surfaces::default())?;
+    let ice = Surfaces {
+        grip: 0.05,
+        bounce: 0.0,
+    };
+    let (on_ice_m, _) = slides_and_bounces(port, ice)?;
+    let rubber = Surfaces {
+        grip: 1.0,
+        bounce: 0.9,
+    };
+    let (_, lively) = slides_and_bounces(port, rubber)?;
+    ensure((0.5..3.0).contains(&usual_m) && on_ice_m > 9.0, || {
+        format!("a box slides {usual_m:.2} m as usual and {on_ice_m:.2} m on ice")
+    })?;
+    ensure(dead < 0.1 && (0.55..1.0).contains(&lively), || {
+        format!("a ball comes back {dead:.2} of the way as usual and {lively:.2} on rubber")
+    })?;
+    let broken = Surfaces {
+        grip: f32::NAN,
+        bounce: f32::INFINITY,
+    };
+    let (after_m, still) = slides_and_bounces(port, broken)?;
+    ensure((after_m - usual_m).abs() < 0.5 && still < 0.1, || {
+        format!("surfaces that are no numbers let a box slide {after_m:.2} m")
+    })
 }
 
 /// Runs the physics checks against a freshly made adapter with an empty world.
@@ -433,6 +529,10 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
                 must(port.remove_body(body), "remove_body")
             });
         }
+
+        report.check("surfaces grip and bounce as the world says", || {
+            check_surfaces(port)
+        });
 
         report.check("a ray finds the surface it points at", || {
             let at = FAR_ORIGIN + DVec3::new(0.0, 0.0, -400.0);

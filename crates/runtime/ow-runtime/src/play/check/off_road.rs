@@ -79,7 +79,7 @@ fn drive(
             height_m: None,
             heading_rad,
             health: 1.0,
-            look: Some(CarLook::as_made([0.6, 0.05, 0.05])),
+            look: Some(CarLook::as_made([0.62, 0.08, 0.07])),
             fit: CarFit {
                 fuel: 1.0,
                 stages: [0; 3],

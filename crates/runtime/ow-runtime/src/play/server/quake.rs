@@ -517,8 +517,8 @@ impl PlayServer {
                 Severity::Info,
                 "play",
                 &format!(
-                    "the earthquake is over: {} wall sections and {} whole buildings have come \
-                     down in this session, {} people lost their footing and {} ran; {} shop windows \
+                    "the earthquake is over: {} wall sections have come down in this session \
+                     and {} whole buildings, {} people lost their footing and {} ran; {} shop windows \
                      are broken",
                     watch.sections_lost,
                     self.collapses.fallen(),

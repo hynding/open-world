@@ -11,11 +11,12 @@
 use super::PlayServer;
 use crate::play::course::{MARK_EVERY_TICKS, Mark};
 use crate::play::replay::{
-    Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
+    Begin, Change, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
 };
 use crate::{PlayerInputs, ServerContext};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_session::Wanted;
 
 /// A recording being played back.
 #[derive(Debug)]
@@ -24,6 +25,7 @@ pub(super) struct Playback {
     digests: Vec<(u64, u64)>,
     marks: Vec<Mark>,
     begins: Vec<Begin>,
+    changes: Vec<Change>,
     recorded_with: Maker,
     /// How many ticks have been played.
     at: usize,
@@ -39,25 +41,36 @@ impl Playback {
             .filter(|(tick, ..)| *tick == self.at as u64);
         now.map(|(_, peer, text)| (*peer, text.clone())).collect()
     }
+
+    /// The other laws of the world that were asked for on the tick that is being played.
+    pub(super) fn changes_now(&self) -> Vec<Wanted> {
+        let now = self
+            .changes
+            .iter()
+            .filter(|(tick, _)| *tick == self.at as u64);
+        now.map(|(_, wanted)| wanted.clone()).collect()
+    }
 }
 
 impl PlayServer {
     /// A session that plays a recording back: it starts as the recorded
     /// session did and takes its players and their controls from the
     /// recording. `wheels` are the big wheels of the world, `courts` its
-    /// volleyball courts and `landmarks` its landmarks, none of which a
-    /// recording holds, and `build` is what [`crate::play::PlayConfig::build`] is here.
+    /// volleyball courts, `landmarks` its landmarks and `missions` what
+    /// people on its streets offer, none of which a recording holds, and `build` is what [`crate::play::PlayConfig::build`] is here.
     pub fn replaying(
         recording: &Recording,
         build: &str,
         wheels: Vec<crate::PlacedWheel>,
         courts: Vec<super::PlacedCourt>,
         landmarks: Vec<crate::PlacedLandmark>,
+        missions: Vec<ow_scenario::Scenario>,
     ) -> Result<Self, String> {
         let mut config = recording.config()?;
         config.wheels = wheels;
         config.courts = courts;
         config.landmarks = landmarks;
+        config.missions = missions;
         config.build = build.to_owned();
         let mut server = Self::new(config);
         server.playback = Some(Playback {
@@ -65,6 +78,7 @@ impl PlayServer {
             digests: recording.digests.clone(),
             marks: recording.marks.clone(),
             begins: recording.begins.clone(),
+            changes: recording.changes.clone(),
             recorded_with: recording.maker.clone(),
             at: 0,
         });
@@ -174,6 +188,9 @@ impl PlayServer {
             if context.world.resource::<Recording>().is_none() {
                 let rate = 1.0 / context.clock.step_seconds().max(1e-9);
                 let mut recording = Recording::of(&self.config_at_start, rate);
+                if let Some(mission) = &self.given_mission {
+                    recording.scenario.clone_from(mission);
+                }
                 recording.maker.physics = context.ports.physics.capabilities().adapter_name;
                 context.world.insert_resource(recording);
             }

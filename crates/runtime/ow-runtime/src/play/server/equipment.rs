@@ -20,6 +20,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, Throws};
 use ow_sound::NoiseKind;
 use ow_vehicles::{Held, has_flat_tyres, with_tyres_flat};
@@ -65,7 +66,7 @@ const TOLD_FOR_S: f64 = 4.0;
 const NET_ROOM_M: (f32, f32, f32) = (0.35, 0.1, 0.45);
 /// What an item with no look of its own looks like: a small brown parcel.
 const PARCEL: Look = Look {
-    shape: LookShape::Box,
+    shape: LookShape::Model(Prop::Carton),
     size_m: [0.22, 0.14, 0.16],
     color: [0.45, 0.32, 0.18],
 };
@@ -230,6 +231,7 @@ fn shape_of_look(look: &Look) -> PrimitiveShape {
         LookShape::Round => PrimitiveShape::Sphere,
         LookShape::Spade => PrimitiveShape::Spade,
         LookShape::Detector => PrimitiveShape::Detector,
+        LookShape::Model(prop) => PrimitiveShape::Prop(prop),
     }
 }
 
@@ -480,7 +482,11 @@ impl PlayServer {
             Transform::from_translation(frame.to_world(hand))
                 .with_rotation(frame.orientation().as_quat()),
             Appearance::Primitive {
-                shape: PrimitiveShape::Sphere,
+                // A ball flies as what it is, and anything else as a ball.
+                shape: match look.shape {
+                    LookShape::Model(Prop::TennisBall) => PrimitiveShape::Prop(Prop::TennisBall),
+                    _ => PrimitiveShape::Sphere,
+                },
                 size: Vec3::splat(flight.radius_m as f32 * 2.0),
                 color,
             },
@@ -621,7 +627,8 @@ impl PlayServer {
     ) -> bool {
         let now = context.clock.simulated_seconds();
         let from = flying.shot.position;
-        flying.shot.step(dt, self.wind_at(GRIP_HEIGHT_M), from.y);
+        let wind = self.wind_at(GRIP_HEIGHT_M);
+        flying.shot.step(dt, &self.nature().aloft(wind, from.y));
         let met = self.meets(flying, (from, flying.shot.position), context);
         let mut rests = false;
         if let Some((share, met)) = met {
@@ -1175,7 +1182,7 @@ impl PlayServer {
     /// Returns what to say about it.
     pub(super) fn mend_by_hand(&mut self, peer: PeerId, item: &Item, share: f64) -> String {
         let name = &item.name;
-        let (made, tune) = (self.car_rules, self.garage.tune);
+        let tune = self.garage.tune;
         let Some(player) = self.players.get_mut(&peer) else {
             return String::new();
         };
@@ -1190,7 +1197,7 @@ impl PlayServer {
                     || has_flat_tyres(unit.stages)
                     || unit.fixings.parts().that_are(Held::Loose).next().is_some()
             })
-            .map(|unit| (unit.place.to_ecef().distance(here), unit))
+            .map(|unit| (unit.away_m(here), unit))
             .filter(|(far, _)| *far <= CAR_REACH_M)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((_, unit)) = near.filter(|_| Self::has_hands_free(player)) else {
@@ -1206,7 +1213,7 @@ impl PlayServer {
         unit.health = (unit.health + share.max(0.0)).min(1.0);
         unit.fixings.fasten_loose();
         unit.stages = with_tyres_flat(unit.stages, false);
-        unit.car.rules = tune.tuned(&made, unit.stages);
+        unit.car.rules = tune.tuned(&unit.made, unit.stages);
         self.equipment.watch.mended += 1;
         format!(
             "{name}: used. The car has {:.0}% of its strength.",

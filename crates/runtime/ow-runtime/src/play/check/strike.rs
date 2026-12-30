@@ -30,6 +30,8 @@ const BOLD_FOR_S: f64 = 40.0;
 const FALLS_AT_MOST: u32 = 4;
 /// How long the player may take to reach someone and see them up, in seconds.
 const HELP_SECONDS: f64 = 20.0;
+/// How near someone on the ground the player stops to help them, in metres.
+const STOPS_BESIDE_M: f64 = 1.2;
 /// Someone given first aid is on their feet within this, in seconds.
 const UP_WITHIN_S: f64 = 5.0;
 /// The kit the player carries, as the catalogue calls it.
@@ -200,7 +202,10 @@ fn give_first_aid(session: &mut Session) -> Result<(bool, f64), String> {
                 input.use_presses += u32::from(frame % 20 == 0);
             } else if let Some((east, north)) = way {
                 input.heading_rad = east.atan2(north) as f32;
-                input.forward = 1.0;
+                // Up to them and no further: walking on would push them along.
+                if east.hypot(north) > STOPS_BESIDE_M {
+                    input.forward = 1.0;
+                }
             }
         });
     }

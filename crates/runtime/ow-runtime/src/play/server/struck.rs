@@ -199,13 +199,6 @@ impl PlayServer {
         let least_m_s = self.town.conflict.knock_least_m_s;
         let half =
             |width: f32, length: f32, reach: f32| (width * 0.5 + reach, length * 0.5 + reach);
-        let car_half = |reach| {
-            half(
-                self.car_rules.width_m as f32,
-                self.car_rules.length_m as f32,
-                reach,
-            )
-        };
         let cars = self
             .cars
             .iter()
@@ -219,7 +212,11 @@ impl PlayServer {
                     middle: state.transform.translation,
                     rotation: state.transform.rotation,
                     velocity: state.linear_velocity,
-                    half_m: car_half(BODY_REACH_M),
+                    half_m: half(
+                        unit.made.width_m as f32,
+                        unit.made.length_m as f32,
+                        BODY_REACH_M,
+                    ),
                 })
             });
         let crafts = self.crafts.iter().filter_map(|unit| {
@@ -321,6 +318,7 @@ impl PlayServer {
         let rules = self.ragdoll_rules;
         let seconds = context.clock.simulated_seconds();
         let sea_m = self.config.ocean.level_m();
+        let gravity_m_s2 = self.nature().gravity_m_s2;
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
             let color = self
@@ -347,7 +345,9 @@ impl PlayServer {
                 player.place.longitude_rad,
                 player.place.height_m,
             );
-            let water = under.filter(|under| *under < sea_m).map(|_| sea_m);
+            let water = under
+                .filter(|under| *under < sea_m)
+                .map(|_| (sea_m, gravity_m_s2));
             let before = player.place.to_ecef();
             ragdoll.step(dt, under, water, &rules, physics, world);
             player.place = ragdoll.place();
@@ -358,7 +358,7 @@ impl PlayServer {
             player.climb_m_s = moved.y as f32;
             let floor = under
                 .unwrap_or(player.place.height_m)
-                .max(water.unwrap_or(f64::MIN));
+                .max(water.map_or(f64::MIN, |(water_m, _)| water_m));
             player.above_m = (player.place.height_m - floor).max(0.0) as f32;
             player.sprinting = false;
             // Nobody gets up before they have come to rest.

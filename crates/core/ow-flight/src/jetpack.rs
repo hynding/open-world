@@ -1,7 +1,8 @@
 //! A jetpack.
 
-use crate::air::{GRAVITY_M_S2, ahead, control, right_of, substeps};
+use crate::air::{ahead, control, right_of, substeps};
 use ow_math::DVec3;
+use ow_nature::Aloft;
 use ow_rules::rule_struct;
 
 rule_struct! {
@@ -86,16 +87,14 @@ impl Jetpack {
         self.fuel_kg > 0.0
     }
 
-    /// Advances the flight by `dt_seconds` in air of the given density
-    /// (kilograms per cubic metre) moving with `wind` (metres per second).
+    /// Advances the flight by `dt_seconds` in the `air` around it.
     /// With the tank empty the pilot simply falls.
     pub fn step(
         &mut self,
         dt_seconds: f64,
         rules: &JetpackRules,
         controls: &JetpackControls,
-        wind: DVec3,
-        density_kg_m3: f64,
+        air: &Aloft,
     ) {
         let (count, dt) = substeps(dt_seconds);
         let heading = control(controls.heading_rad, -1e6, 1e6);
@@ -108,12 +107,13 @@ impl Jetpack {
         let wanted_climb = control(controls.climb, -1.0, 1.0) * rules.climb_speed_m_s;
         for _ in 0..count {
             let mass = rules.dry_mass_kg.max(1.0) + self.fuel_kg;
-            let through_air = self.velocity - wind;
+            let through_air = self.velocity - air.wind;
             let drag = through_air
-                * (-0.5 * density_kg_m3 * rules.drag_area_m2 * through_air.length() / mass);
+                * (-0.5 * air.density_kg_m3 * rules.drag_area_m2 * through_air.length() / mass);
             // Enough thrust to carry the weight and close the gap to the
             // climb asked for, as far as the engine allows.
-            let up = GRAVITY_M_S2 + (wanted_climb - self.velocity.y) * rules.hold_per_s - drag.y;
+            let up =
+                air.gravity_m_s2 + (wanted_climb - self.velocity.y) * rules.hold_per_s - drag.y;
             let wanted = mass * up / direction.y.max(0.2);
             self.thrust_n = if self.has_fuel() {
                 wanted.clamp(0.0, rules.thrust_n.max(0.0))
@@ -122,7 +122,7 @@ impl Jetpack {
             };
             self.fuel_kg = (self.fuel_kg - self.thrust_n * rules.burn_kg_per_n_s * dt).max(0.0);
             let thrust = direction * (self.thrust_n / mass);
-            self.velocity += (thrust + drag + DVec3::new(0.0, -GRAVITY_M_S2, 0.0)) * dt;
+            self.velocity += (thrust + drag + air.pull()) * dt;
             self.position += self.velocity * dt;
         }
     }
@@ -135,7 +135,12 @@ mod tests {
     fn fly(seconds: f64, controls: JetpackControls, rules: &JetpackRules) -> Jetpack {
         let mut pack = Jetpack::new(DVec3::new(0.0, 100.0, 0.0), DVec3::ZERO, rules);
         for _ in 0..(seconds * 60.0) as u32 {
-            pack.step(1.0 / 60.0, rules, &controls, DVec3::ZERO, 1.2);
+            pack.step(
+                1.0 / 60.0,
+                rules,
+                &controls,
+                &Aloft::on_earth(DVec3::ZERO, 1.2),
+            );
         }
         pack
     }
@@ -197,12 +202,22 @@ mod tests {
         let mut pack = Jetpack::new(DVec3::new(0.0, 100.0, 0.0), DVec3::ZERO, &rules);
         let mut seconds = 0.0;
         while pack.has_fuel() && seconds < 3_600.0 {
-            pack.step(0.1, &rules, &JetpackControls::default(), DVec3::ZERO, 1.2);
+            pack.step(
+                0.1,
+                &rules,
+                &JetpackControls::default(),
+                &Aloft::on_earth(DVec3::ZERO, 1.2),
+            );
             seconds += 0.1;
         }
         assert!((240.0..900.0).contains(&seconds), "{seconds}");
         for _ in 0..30 {
-            pack.step(0.1, &rules, &JetpackControls::default(), DVec3::ZERO, 1.2);
+            pack.step(
+                0.1,
+                &rules,
+                &JetpackControls::default(),
+                &Aloft::on_earth(DVec3::ZERO, 1.2),
+            );
         }
         assert!(pack.velocity.y < -20.0, "{:?}", pack.velocity);
         assert_eq!(pack.thrust_n, 0.0);

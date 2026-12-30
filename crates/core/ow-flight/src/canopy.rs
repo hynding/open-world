@@ -1,8 +1,15 @@
 //! An open parachute.
 
-use crate::air::{GRAVITY_M_S2, ahead, control, substeps};
+use crate::air::{ahead, control, substeps};
 use ow_math::DVec3;
+use ow_nature::{Aloft, EARTH_AIR_KG_M3};
 use ow_rules::rule_struct;
+
+/// The hardest a canopy pulls on whoever hangs under it in the air of the ground on Earth,
+/// in metres per second squared, when it hangs still, and how much faster it goes through
+/// the air for each time as much again, in metres per second. Harder than it ever has to.
+const HOLDS_M_S2: f64 = 100.0;
+const OPENS_M_S: f64 = 50.0;
 
 rule_struct! {
     /// A ram-air parachute and the person under it. The defaults are a
@@ -47,16 +54,16 @@ impl CanopyRules {
         }
     }
 
-    /// The steady flight the canopy settles to in still air of a density:
+    /// The steady flight the canopy settles to without the wind of this air:
     /// speed forward and speed downward, both in metres per second.
-    pub fn glide(&self, brake: f64, density_kg_m3: f64) -> (f64, f64) {
+    pub fn glide(&self, brake: f64, air: &Aloft) -> (f64, f64) {
         let brake = control(brake, 0.0, 1.0);
         let lift = (self.lift + brake * self.brake_lift).max(1e-3);
         let drag = (self.drag + brake * self.brake_drag).max(1e-3);
         // In a steady glide lift and drag together carry the weight.
         let both = lift.hypot(drag);
-        let speed = (2.0 * self.mass_kg * GRAVITY_M_S2
-            / (density_kg_m3.max(1e-6) * self.area_m2.max(1e-3) * both))
+        let speed = (2.0 * self.mass_kg * air.gravity_m_s2
+            / (air.density_kg_m3.max(1e-6) * self.area_m2.max(1e-3) * both))
             .sqrt();
         (speed * lift / both, speed * drag / both)
     }
@@ -92,26 +99,32 @@ impl Canopy {
         }
     }
 
-    /// Advances the flight by `dt_seconds` in air of the given density
-    /// (kilograms per cubic metre) moving with `wind` (metres per second).
+    /// Advances the flight by `dt_seconds` in the `air` around it.
     pub fn step(
         &mut self,
         dt_seconds: f64,
         rules: &CanopyRules,
         controls: &CanopyControls,
-        wind: DVec3,
-        density_kg_m3: f64,
+        air: &Aloft,
     ) {
         let (count, dt) = substeps(dt_seconds);
         let steer = control(controls.steer, -1.0, 1.0);
-        let (forward, sink) = rules.glide(controls.brake, density_kg_m3);
+        let (forward, sink) = rules.glide(controls.brake, air);
         let sink = sink * (1.0 + rules.turn_sink.max(0.0) * steer.abs());
         let settle = rules.settle_s.max(1e-3);
         for _ in 0..count {
             self.heading_rad =
                 ow_math::wrap_angle(self.heading_rad + steer * rules.turn_rate_rad_s * dt);
-            let steady = ahead(self.heading_rad) * forward + DVec3::new(0.0, -sink, 0.0) + wind;
-            self.velocity += (steady - self.velocity) * (1.0 - (-dt / settle).exp());
+            let steady = ahead(self.heading_rad) * forward + DVec3::new(0.0, -sink, 0.0) + air.wind;
+            let settling = (steady - self.velocity) * (1.0 - (-dt / settle).exp());
+            // The air can only pull so hard. Where there is hardly any, whoever hangs under
+            // a canopy falls all the same.
+            let held = settling - air.pull() * dt;
+            let through = (self.velocity - air.wind).length();
+            let most = (HOLDS_M_S2 * through / OPENS_M_S + HOLDS_M_S2)
+                * (air.density_kg_m3 / EARTH_AIR_KG_M3)
+                * dt;
+            self.velocity += air.pull() * dt + held * (most / held.length().max(1e-12)).min(1.0);
             self.position += self.velocity * dt;
         }
     }
@@ -123,7 +136,8 @@ mod tests {
 
     #[test]
     fn a_sport_canopy_glides_at_about_three_to_one() {
-        let (forward, sink) = CanopyRules::realistic().glide(0.0, 1.2);
+        let (forward, sink) =
+            CanopyRules::realistic().glide(0.0, &Aloft::on_earth(DVec3::ZERO, 1.2));
         assert!((10.0..13.0).contains(&forward), "{forward}");
         assert!((3.2..4.6).contains(&sink), "{sink}");
         let ratio = forward / sink;
@@ -133,8 +147,8 @@ mod tests {
     #[test]
     fn brakes_slow_the_canopy_down() {
         let rules = CanopyRules::realistic();
-        let (forward, _) = rules.glide(0.0, 1.2);
-        let (braked, braked_sink) = rules.glide(1.0, 1.2);
+        let (forward, _) = rules.glide(0.0, &Aloft::on_earth(DVec3::ZERO, 1.2));
+        let (braked, braked_sink) = rules.glide(1.0, &Aloft::on_earth(DVec3::ZERO, 1.2));
         assert!(braked < forward * 0.75, "{braked} against {forward}");
         assert!(braked_sink < 5.0, "{braked_sink}");
     }
@@ -152,8 +166,7 @@ mod tests {
                 1.0 / 60.0,
                 &rules,
                 &CanopyControls::default(),
-                DVec3::ZERO,
-                1.2,
+                &Aloft::on_earth(DVec3::ZERO, 1.2),
             );
         }
         assert!(
@@ -175,7 +188,12 @@ mod tests {
             brake: 0.0,
         };
         for _ in 0..90 {
-            canopy.step(1.0 / 60.0, &rules, &right, DVec3::ZERO, 1.2);
+            canopy.step(
+                1.0 / 60.0,
+                &rules,
+                &right,
+                &Aloft::on_earth(DVec3::ZERO, 1.2),
+            );
         }
         assert!(
             (canopy.heading_rad - 1.5).abs() < 0.05,
@@ -183,9 +201,14 @@ mod tests {
             canopy.heading_rad
         );
         for _ in 0..600 {
-            canopy.step(1.0 / 60.0, &rules, &right, DVec3::ZERO, 1.2);
+            canopy.step(
+                1.0 / 60.0,
+                &rules,
+                &right,
+                &Aloft::on_earth(DVec3::ZERO, 1.2),
+            );
         }
-        let (_, straight_sink) = rules.glide(0.0, 1.2);
+        let (_, straight_sink) = rules.glide(0.0, &Aloft::on_earth(DVec3::ZERO, 1.2));
         assert!(
             -canopy.velocity.y > straight_sink * 1.4,
             "{:?}",
@@ -199,12 +222,37 @@ mod tests {
         let mut canopy = Canopy::open(DVec3::ZERO, DVec3::ZERO, 0.0);
         let wind = DVec3::new(6.0, 0.0, 0.0);
         for _ in 0..600 {
-            canopy.step(1.0 / 60.0, &rules, &CanopyControls::default(), wind, 1.2);
+            canopy.step(
+                1.0 / 60.0,
+                &rules,
+                &CanopyControls::default(),
+                &Aloft::on_earth(wind, 1.2),
+            );
         }
         assert!(
             (canopy.velocity.x - 6.0).abs() < 0.1,
             "{:?}",
             canopy.velocity
         );
+    }
+
+    #[test]
+    fn it_comes_down_softly_in_little_gravity_and_falls_where_there_is_no_air() {
+        let rules = CanopyRules::realistic();
+        let sinks = |gravity_m_s2: f64, density_kg_m3: f64| {
+            let air = Aloft {
+                wind: DVec3::ZERO,
+                density_kg_m3,
+                gravity_m_s2,
+            };
+            let mut canopy = Canopy::open(DVec3::ZERO, DVec3::ZERO, 0.0);
+            for _ in 0..600 {
+                canopy.step(1.0 / 60.0, &rules, &CanopyControls::default(), &air);
+            }
+            -canopy.velocity.y
+        };
+        let usual = sinks(9.81, 1.2);
+        assert!((sinks(9.81 / 4.0, 1.2) - usual / 2.0).abs() < 0.05);
+        assert!((sinks(1.62, 0.0) - 16.2).abs() < 0.01);
     }
 }

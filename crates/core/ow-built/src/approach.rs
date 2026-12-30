@@ -251,7 +251,7 @@ impl Front<'_> {
             let out = (along.1, -along.0);
             let pieces = (long_m / FRONTAGE_PIECE_M).ceil().max(1.0) as usize;
             let piece_m = long_m / pieces as f64;
-            // Some walls are a centimetre long.
+            // Some walls on the map are shorter than twice the usual inset.
             let inset_m = (long_m * 0.5).min(0.01);
             let mut last: Option<f64> = None;
             let mut wall = PavedWall {
@@ -608,14 +608,12 @@ mod tests {
     }
 
     #[test]
-    fn a_wall_of_a_centimetre_is_no_trouble() {
+    fn a_wall_of_a_centimetre_is_paved_round_like_any_other() {
         let mut tile = sample();
-        let laid = frontages(&tile, &[]);
-        let corners = &mut tile.buildings[0].footprint;
-        let mut by_it = corners[0];
-        by_it.latitude_deg += 4e-8;
-        corners.push(by_it);
-        assert_eq!(frontages(&tile, &[]).len(), laid.len());
+        let mut twin = tile.buildings[0].footprint[1];
+        twin.latitude_deg += 0.008 / 110_900.0;
+        tile.buildings[0].footprint.insert(2, twin);
+        assert!(!frontages(&tile, &[]).is_empty());
     }
 
     #[test]

@@ -67,6 +67,7 @@ pub(super) enum Page {
     Sky,
     Cab,
     Messages,
+    Jobs,
 }
 
 /// Where a cab goes.
@@ -207,6 +208,9 @@ impl PlayServer {
                 );
                 lines.extend(self.shift_line(player).map(str::to_owned));
                 lines.push("7 I am stuck".to_owned());
+                if self.missions.has_any() {
+                    lines.push("8 Jobs".to_owned());
+                }
             }
             Page::Weather | Page::Cab if !has_signal => lines.push(NO_SIGNAL.to_owned()),
             Page::Weather => {
@@ -260,6 +264,7 @@ impl PlayServer {
                     format!("{} {name}, {}", line + 1, money_text(*cents))
                 }));
             }
+            Page::Jobs => lines.extend(self.jobs_lines(player)),
             Page::Messages => {
                 if player.phone.messages.is_empty() {
                     lines.push("No messages.".to_owned());
@@ -331,7 +336,12 @@ impl PlayServer {
                 }
                 return;
             }
+            (Page::Home, 7) if self.missions.has_any() => (Page::Jobs, String::new()),
             (_, 8) => (Page::Home, String::new()),
+            (Page::Jobs, _) => {
+                self.choose_job(peer, line, context);
+                return;
+            }
             (Page::Cab, _) => match offer {
                 None => (page, String::new()),
                 Some((_, _, cents)) if player.inventory.money_cents < cents => (

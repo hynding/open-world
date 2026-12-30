@@ -355,5 +355,19 @@ core crate, and any exception to the engineering standards.
 | [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
 | [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
 | [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |
+| [0590](0590-a-kind-of-car-drives-as-it-is.md) | The paint a car was made in says its kind, and each kind has rules of its own |
+| [0591](0591-tyres-let-go-and-the-car-helps.md) | Tyres hold less once they slide, the engine drives one axle or both, and the car helps its driver |
+| [0592](0592-sports-cars-vans-and-box-trucks.md) | Sports cars, delivery vans and box trucks stand and drive in the streets |
+| [0600](0600-missions-are-scenarios-with-a-plot.md) | A mission is a scenario with people, choices and several endings |
+| [0601](0601-missions-are-offered-in-the-street.md) | Townspeople offer missions, each to one player at a time |
+| [0602](0602-every-ending-is-played.md) | An automatic player goes to every ending of a mission |
+| [0610](0610-what-a-world-is-like-is-one-rule-set.md) | What a world is like is one rule set |
+| [0611](0611-laws-of-a-world-change-while-it-is-played.md) | The laws of a world change while it is played |
+| [0612](0612-surfaces-in-the-physics-port.md) | The physics port can be told how well things grip and bounce |
+| [0613](0613-loose-things-float-and-cars-sink.md) | Loose things float and drift, and cars fill and sink |
+| [0620](0620-a-library-of-models.md) | Things have models made in code, in a crate that streets, items and mods share |
+| [0621](0621-broken-pieces-look-broken.md) | A broken piece looks like the material it is of, and what is knocked off whole keeps its shape |
+| [0622](0622-street-furniture-from-near-by.md) | Street furniture is drawn with all there is to it within 55 m |
+| [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |
 | [0660](0660-what-seldom-changes-is-worked-out-once.md) | What seldom changes is worked out once, or in turns |
 | [0661](0661-paving-asks-only-the-streets-before-the-building.md) | Paving asks only the streets before the building |
