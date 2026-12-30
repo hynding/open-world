@@ -62,6 +62,8 @@ pub(super) struct Crew {
     pub(super) line: Option<Line>,
     /// Who goes down on the line, while they are out.
     pub(super) winchman: Option<Entity>,
+    /// Who steers its boat.
+    helmsman: Option<Entity>,
     /// Where it set out, and goes back to.
     pub(super) from: Geodetic,
 }
@@ -170,8 +172,13 @@ impl Crew {
         left_m
     }
 
-    /// Where somebody who sits in its boat is.
+    /// Where somebody is whom it has in its boat.
     pub(super) fn seated(&self, world: &World) -> Option<Transform> {
+        self.on_seat(1, world)
+    }
+
+    /// Where whoever sits on a seat of its boat is; the helm is number 0.
+    fn on_seat(&self, number: usize, world: &World) -> Option<Transform> {
         let Some(Appearance::Figure {
             kind,
             size,
@@ -181,13 +188,16 @@ impl Crew {
         else {
             return None;
         };
-        let on = seat(*kind, *size, *ground_drop, 2, 0.0)?;
+        let on = seat(*kind, *size, *ground_drop, number, 0.0)?;
         Some(aboard(world.get::<Transform>(self.entity)?, &on))
     }
 
     /// Takes the crew and all that is theirs out of the world.
     pub(super) fn goes_away(mut self, world: &mut World) {
         self.takes_line_in(world);
+        if let Some(helmsman) = self.helmsman.take() {
+            world.despawn(helmsman);
+        }
         world.despawn(self.entity);
     }
 
@@ -237,6 +247,13 @@ impl PlayServer {
         };
         let at = Self::person_transform(place, heading_rad);
         let (entity, _) = spawn_replicated(context.world, at, look);
+        let helmsman = (kind == Kind::Boat).then(|| {
+            let mut look = self.dressed(WINCHMAN_COLOR);
+            if let Appearance::Figure { kind, .. } = &mut look {
+                *kind = StandIn::Sitting;
+            }
+            spawn_replicated(context.world, at, look).0
+        });
         Crew {
             kind,
             entity,
@@ -245,6 +262,7 @@ impl PlayServer {
             velocity: (0.0, 0.0),
             line: None,
             winchman: None,
+            helmsman,
             from: place,
         }
     }
@@ -274,6 +292,12 @@ impl PlayServer {
             _ => Self::person_transform(crew.place, crew.heading_rad),
         };
         if let Some(transform) = world.get_mut::<Transform>(crew.entity) {
+            *transform = at;
+        }
+        if let Some(helmsman) = crew.helmsman
+            && let Some(at) = crew.on_seat(0, world)
+            && let Some(transform) = world.get_mut::<Transform>(helmsman)
+        {
             *transform = at;
         }
         if let Some(line) = &crew.line {
@@ -311,6 +335,7 @@ mod tests {
             velocity: (0.0, 0.0),
             line: None,
             winchman: None,
+            helmsman: None,
             from: at,
         }
     }
