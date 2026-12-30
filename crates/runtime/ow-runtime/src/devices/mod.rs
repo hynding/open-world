@@ -109,6 +109,8 @@ pub(crate) struct Aside {
     pub(crate) picturing: bool,
     /// The player is watching a run of theirs again. The world goes on meanwhile.
     pub(crate) watching: bool,
+    /// The player is choosing how they look, and sees themselves move about in it.
+    pub(crate) dressing: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
     /// Whether somebody can step into the world or out of it.

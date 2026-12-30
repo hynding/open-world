@@ -968,8 +968,8 @@ impl Hud {
         let top_px = panel_top_px(self.crowded, lines.len());
         // What somebody says may go on for more than a line, up to what can be chosen.
         let is_choice = |line: &String| {
-            let line = line.trim_start_matches("> ");
-            line.starts_with(|it: char| it.is_ascii_digit())
+            let words = line.trim_start_matches("> ");
+            words.starts_with(|it: char| it.is_ascii_digit())
         };
         let said = match lines.get(1) {
             Some(first) if !first.is_empty() => {

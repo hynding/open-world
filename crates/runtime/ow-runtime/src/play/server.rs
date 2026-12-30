@@ -61,6 +61,7 @@ mod landmarks;
 mod lasting;
 pub(crate) mod laws;
 mod lifts;
+mod looks;
 mod medics;
 mod mending;
 mod mods;
@@ -150,6 +151,9 @@ pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
+pub(crate) use looks::{is_own_color, own_color};
+/// The colours of the tops of uniforms that are not dark: of fire crews and lifeguards.
+pub(crate) const UNIFORM_COLORS: [[f32; 4]; 2] = [brigade::CREW_COLOR, rescue::GUARD_COLOR];
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
 pub use mods::{
@@ -533,6 +537,8 @@ struct Player {
     /// Whoever they had along where they came from, until they are put out
     /// beside them here.
     brings: Vec<ow_session::KeptCompanion>,
+    /// How they asked to look.
+    guise: Option<ow_session::Guise>,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
@@ -1128,6 +1134,8 @@ pub struct PlayServer {
     character_rules: CharacterRules,
     car_rules: CarRules,
     laws: laws::Laws,
+    /// How players asked to look who have not been given it yet.
+    guises: BTreeMap<PeerId, Option<ow_session::Guise>>,
     players: BTreeMap<PeerId, Player>,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
@@ -1659,6 +1667,7 @@ impl PlayServer {
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
+            guises: BTreeMap::new(),
             chess: chess::Tables::new(chess_rules),
             rings: rings::Rows::new(rings_rules),
             window_cleaners: window_cleaners::WindowCleaners::default(),
@@ -2194,6 +2203,7 @@ impl PlayServer {
                 regard,
                 homes,
                 brings,
+                guise: None,
                 painted: None,
                 attention: lasting::attention_of(heat, &self.town.law),
                 inventory,
@@ -4093,6 +4103,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.step_laws(context);
+        self.step_looks(context);
         self.step_challenges(context);
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());

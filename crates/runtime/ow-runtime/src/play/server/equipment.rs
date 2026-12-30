@@ -10,7 +10,7 @@
 use super::craft::GRIP_HEIGHT_M;
 use super::damage::{PaneKey, StandingKey};
 use super::town::{Arrival, ICE_CREAM_M, Target, ice_cream_color};
-use super::{CAR_REACH_M, PERSON_COLOR, PlayServer, Player, sea_map, terrain_at};
+use super::{CAR_REACH_M, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
 use ow_flight::{Shot, ShotRules};
@@ -383,7 +383,10 @@ impl PlayServer {
             .inventory
             .worn_at(WornAt::Body, &self.town.catalogue)
             .and_then(|item| item.look.as_ref())
-            .map_or(PERSON_COLOR, color_of_look)
+            .map_or_else(
+                || super::looks::own_color(player.guise.as_ref()),
+                color_of_look,
+            )
     }
 
     /// What the strike control would throw or fire for a player now, if anything.

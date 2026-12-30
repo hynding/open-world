@@ -1,6 +1,6 @@
 //! Marking entities for replication and gathering them into a snapshot.
 
-use crate::{Appearance, ReplicatedEntity, Snapshot};
+use crate::{Appearance, Guise, ReplicatedEntity, Snapshot};
 use ow_entity::World;
 use ow_math::Transform;
 
@@ -38,15 +38,19 @@ impl NetIdAllocator {
 }
 
 /// Gathers every entity that has [`Replicated`], a [`Transform`] and an
-/// [`Appearance`] into a snapshot for the given tick, ordered by identifier.
+/// [`Appearance`] into a snapshot for the given tick, ordered by identifier, with the
+/// [`Guise`] of those who have one.
 pub fn build_snapshot(world: &World, tick: u64) -> Snapshot {
     let mut entities: Vec<ReplicatedEntity> = world
         .iter3::<Replicated, Transform, Appearance>()
-        .map(|(_, replicated, transform, appearance)| ReplicatedEntity {
-            id: replicated.id,
-            transform: *transform,
-            appearance: appearance.clone(),
-        })
+        .map(
+            |(entity, replicated, transform, appearance)| ReplicatedEntity {
+                id: replicated.id,
+                transform: *transform,
+                appearance: appearance.clone(),
+                guise: world.get::<Guise>(entity).copied(),
+            },
+        )
         .collect();
     entities.sort_by_key(|entity| entity.id);
     Snapshot { tick, entities }

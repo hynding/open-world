@@ -19,6 +19,7 @@ mod fares;
 pub(super) mod festive;
 mod film;
 mod grip;
+pub(super) mod guises;
 mod homes;
 mod knock;
 mod law;
@@ -640,12 +641,13 @@ pub(super) fn given(person: &Identity) -> &str {
     person.name.split(' ').next().unwrap_or(&person.name)
 }
 
-/// How someone on the street with a number looks, at a size in metres.
+/// How someone on the street with a number looks, at the size of most people in metres.
 fn on_the_street(id: u64, size: Vec3) -> Appearance {
+    let guise = guises::guise_of(&identity(id));
     Appearance::Figure {
         kind: StandIn::Person,
-        size,
-        color: STREET_COLORS[(id % STREET_COLORS.len() as u64) as usize],
+        size: guises::sized(size, &guise),
+        color: guises::top_of(&guise),
         ground_drop: 0.0,
         dents: ow_session::Dents::NONE,
     }
@@ -2018,6 +2020,7 @@ impl PlayServer {
         context.world.insert_resource(self.town.rider_watch);
         context.world.insert_resource(self.town.crossing_watch);
         self.town.mark_trails(context.clock.tick().0);
+        self.town.dress(context.world);
 
         let talking: Vec<PeerId> = (self.players.iter())
             .filter(|(_, player)| player.panel == Panel::Job && self.is_in_talk(player))

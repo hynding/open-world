@@ -389,3 +389,7 @@ core crate, and any exception to the engineering standards.
 | [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |
 | [0680](0680-the-client-hears-what-it-sees.md) | Sounds of the newest features follow from what is shown, and the server says only four new kinds of noise |
 | [0681](0681-voices-without-words.md) | People who talk have voices without words, each their own |
+| [0690](0690-how-a-person-looks-is-one-number.md) | How a person looks is one number that follows from who they are |
+| [0691](0691-bodies-faces-and-clothes-of-parts.md) | Bodies, faces, hair and clothes are put together from parts |
+| [0692](0692-people-stand-look-and-walk-in-their-own-way.md) | People stand, look about, greet and walk in their own way |
+| [0693](0693-players-choose-how-they-look.md) | Players choose how they look, and keep it with their settings |

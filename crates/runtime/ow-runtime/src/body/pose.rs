@@ -3,6 +3,7 @@
 //! All of it is for someone 1.8 m tall facing -Z with their feet at the
 //! origin, in metres and radians.
 
+use super::head::MOUTH;
 use super::mesh::{ANKLE_M, FOREARM_M, MADE_FOR_M, SHIN_M, THIGH_M, UPPER_ARM_M};
 use ow_math::{Quat, Vec3};
 use ow_session::StandIn;
@@ -77,7 +78,7 @@ impl Side {
 
 /// How an arm is held: how far forward and how far out the upper arm is, how
 /// far the elbow bends and how far the forearm turns in, in radians.
-type Arm = (f32, f32, f32, f32);
+pub(super) type Arm = (f32, f32, f32, f32);
 
 /// The left arm of someone with a guitar, and the right arm at the top and at
 /// the bottom of a stroke.
@@ -101,7 +102,26 @@ pub(crate) struct Pose {
     /// a rolled up body's middle, and how far it leans to the right from the feet.
     pub(crate) tips_rad: f32,
     pub(crate) banks_rad: f32,
+    /// How far the shoulders lean to the right against the hips.
+    pub(crate) rolls_rad: f32,
+    /// How far the head turns to the left and looks up, against the way the body goes.
+    pub(crate) face_rad: (f32, f32),
+    /// How full the chest is of air, how far the mouth is open and how far the lids are down,
+    /// each from 0 to 1.
+    pub(crate) breath: f32,
+    pub(crate) mouth: f32,
+    pub(crate) lids: f32,
 }
+
+/// How much of a turn a whole breath counts for, in radians.
+const STILL_BREATH: f32 = 0.05;
+/// How much deeper a chest full of air is than an empty one, as a share.
+const BREATH_DEEPER: f32 = 0.03;
+/// How small what is not to be seen is drawn, inside the neck.
+const UNSEEN: f32 = 0.002;
+/// How far down a skirt goes over the thighs, how deep a leg is, and how deep the skirt is
+/// from its middle, in metres.
+const SKIRT_REACH_M: (f32, f32, f32) = (0.47, 0.115, 0.19);
 
 /// How high the middle of somebody rolled up is, in metres.
 const ROLLS_UP_M: f32 = 0.5;
@@ -174,7 +194,7 @@ pub(crate) fn stride_m(speed_m_s: f32) -> f32 {
     (least + grows * speed_m_s.abs()).min(most)
 }
 
-fn mix(from: f32, to: f32, share: f32) -> f32 {
+pub(super) fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
 }
 
@@ -383,7 +403,13 @@ impl Pose {
 
     /// Someone who has gone `turns_rad` through their stride at a speed in
     /// metres per second, backwards where it is negative.
+    #[cfg(test)]
     pub(crate) fn walking(speed_m_s: f32, turns_rad: f32) -> Self {
+        Self::striding(speed_m_s, turns_rad, 1.0)
+    }
+
+    /// The same with strides that are a share as long as those of most people.
+    pub(crate) fn striding(speed_m_s: f32, turns_rad: f32, long: f32) -> Self {
         let speed = speed_m_s.abs();
         let (from, to) = RUNS_FROM_M_S;
         let runs = ((speed - from) / (to - from)).clamp(0.0, 1.0);
@@ -391,7 +417,7 @@ impl Pose {
         // The foot on the ground goes back as fast as the body goes on, for
         // as much of the stride as it stands there. A runner flies between.
         let stands_for = mix(STANDS_FOR.0, STANDS_FOR.1, runs);
-        let reach = (stride_m(speed) * stands_for * 0.5 / HIPS_UP_M).min(REACH_MOST);
+        let reach = (stride_m(speed) * long * stands_for * 0.5 / HIPS_UP_M).min(REACH_MOST);
         // Slow steps are small ones.
         let moves = (speed / 0.4).min(1.0);
         let stands = Self::standing();
@@ -893,6 +919,14 @@ impl Pose {
         }
     }
 
+    /// The same with an arm held so, the left one (0) or the right one (1).
+    pub(super) fn with_arm(mut self, side: usize, arm: Arm) -> Self {
+        if let Some(side) = self.sides.get_mut(side) {
+            (side.shoulder_rad, side.out_rad, side.elbow_rad, side.in_rad) = arm;
+        }
+        self
+    }
+
     /// The same body `tips_rad` farther forward from the hips and leaning
     /// `banks_rad` to the right from the feet, as runners do who speed up or turn.
     pub(crate) fn swayed(mut self, tips_rad: f32, banks_rad: f32) -> Self {
@@ -1110,6 +1144,14 @@ impl Pose {
             },
             tips_rad: mix(self.tips_rad, to.tips_rad, share),
             banks_rad: mix(self.banks_rad, to.banks_rad, share),
+            rolls_rad: mix(self.rolls_rad, to.rolls_rad, share),
+            face_rad: (
+                mix(self.face_rad.0, to.face_rad.0, share),
+                mix(self.face_rad.1, to.face_rad.1, share),
+            ),
+            breath: mix(self.breath, to.breath, share),
+            mouth: mix(self.mouth, to.mouth, share),
+            lids: mix(self.lids, to.lids, share),
         }
     }
 
@@ -1148,6 +1190,13 @@ impl Pose {
             .max((self.hips_m() - other.hips_m()).abs())
             .max((self.tips_rad - other.tips_rad).abs())
             .max((self.banks_rad - other.banks_rad).abs())
+            .max((self.rolls_rad - other.rolls_rad).abs())
+            .max((self.face_rad.0 - other.face_rad.0).abs())
+            .max((self.face_rad.1 - other.face_rad.1).abs())
+            // A breath is seen when it is a good part of a whole one.
+            .max((self.breath - other.breath).abs() * STILL_BREATH)
+            .max((self.mouth - other.mouth).abs() * STILL_BREATH)
+            .max((self.lids - other.lids).abs())
     }
 }
 
@@ -1158,6 +1207,12 @@ pub(crate) enum Joint {
     Hips,
     Chest,
     Neck,
+    /// The eyes, their lids and the mouth, which go with the head.
+    Eyes,
+    Lids,
+    Mouth,
+    /// What hangs from the hips over both legs.
+    Skirt,
     Shoulder(usize),
     Elbow(usize),
     Hip(usize),
@@ -1190,23 +1245,50 @@ pub(crate) struct Frames {
     thighs: [(Vec3, Quat); 2],
     knees: [(Vec3, Quat); 2],
     ankles: [(Vec3, Quat); 2],
+    skirt: (Vec3, Quat),
+    /// How much deeper and longer the skirt and how much deeper the chest is than they are made,
+    /// and how far the mouth
+    /// is open and the lids are down, from 0 to 1.
+    skirt_deep: f32,
+    skirt_long: f32,
+    chest_deep: f32,
+    mouth: f32,
+    lids: f32,
 }
 
 impl Frames {
     /// Works out the frames of a pose.
     pub(crate) fn of(pose: &Pose) -> Self {
+        Self::built(pose, (1.0, 1.0))
+    }
+
+    /// The same of somebody whose shoulders and hips are so much further out than usual.
+    pub(crate) fn built(pose: &Pose, (shoulders, hip_joints): (f32, f32)) -> Self {
         let hips = Vec3::new(0.0, pose.hips_m(), 0.0);
         // A turn about X swings what hangs forward for a positive angle, and
         // tips what stands back.
-        let trunk = Quat::from_rotation_x(-pose.leans_rad) * Quat::from_rotation_y(pose.twists_rad);
+        let trunk = Quat::from_rotation_z(-pose.rolls_rad)
+            * Quat::from_rotation_x(-pose.leans_rad)
+            * Quat::from_rotation_y(pose.twists_rad);
         let up = |height: f32| hips + trunk.rotate(Vec3::new(0.0, height, 0.0));
         // The head looks where the body goes.
-        let neck = (up(NECK_UP_M), Quat::from_rotation_x(-pose.leans_rad * 0.35));
+        let (turns_rad, looks_up_rad) = pose.face_rad;
+        let neck = (
+            up(NECK_UP_M),
+            Quat::from_rotation_z(-pose.rolls_rad * 0.3)
+                * Quat::from_rotation_y(turns_rad)
+                * Quat::from_rotation_x(looks_up_rad - pose.leans_rad * 0.35),
+        );
         let side_of = |index: usize| if index == 0 { -1.0 } else { 1.0 };
         let arm = |index: usize| {
             let side = &pose.sides[index];
             let out = side_of(index);
-            let from = hips + trunk.rotate(Vec3::new(out * SHOULDER_OUT_M, SHOULDERS_UP_M, 0.0));
+            let from = hips
+                + trunk.rotate(Vec3::new(
+                    out * SHOULDER_OUT_M * shoulders,
+                    SHOULDERS_UP_M,
+                    0.0,
+                ));
             let turned = trunk
                 * Quat::from_rotation_z(out * side.out_rad)
                 * Quat::from_rotation_x(side.shoulder_rad);
@@ -1218,7 +1300,7 @@ impl Frames {
         };
         let leg = |index: usize| {
             let side = &pose.sides[index];
-            let from = hips + Vec3::new(side_of(index) * HIP_OUT_M, 0.0, 0.0);
+            let from = hips + Vec3::new(side_of(index) * HIP_OUT_M * hip_joints, 0.0, 0.0);
             let spread = Quat::from_rotation_y(-side_of(index) * side.spread_rad);
             let turned = spread * Quat::from_rotation_x(side.hip_rad);
             let knee = from + turned.rotate(Vec3::new(0.0, -THIGH_M, 0.0));
@@ -1228,7 +1310,19 @@ impl Frames {
             ((from, turned), (knee, shin), (ankle, foot))
         };
         let (arms, legs) = ([arm(0), arm(1)], [leg(0), leg(1)]);
+        // A skirt hangs between both thighs, and is as deep as they are apart.
+        let [left, right] = pose.sides.map(|side| side.hip_rad);
+        let (down_m, leg_m, deep_m) = SKIRT_REACH_M;
+        let apart_m = down_m * ((left - right).abs() * 0.5).min(FRAC_PI_2).sin() + leg_m;
+        // It lies on the thighs of somebody who sits.
+        let sits = super::form::eased((left.min(right) - 0.4) / 0.8);
         let frames = Self {
+            skirt: (hips, Quat::from_rotation_x((left + right) * 0.5)),
+            skirt_deep: (apart_m / deep_m).max(1.0) * mix(1.0, 0.58, sits),
+            skirt_long: mix(1.0, 0.92, sits),
+            chest_deep: 1.0 + BREATH_DEEPER * pose.breath,
+            mouth: pose.mouth,
+            lids: pose.lids,
             hips: (hips, Quat::from_rotation_x(-pose.leans_rad * 0.5)),
             chest: (hips, trunk),
             neck,
@@ -1261,6 +1355,8 @@ impl Frames {
             thighs: self.thighs.map(&put),
             knees: self.knees.map(&put),
             ankles: self.ankles.map(&put),
+            skirt: put(self.skirt),
+            ..self
         }
     }
 
@@ -1269,13 +1365,33 @@ impl Frames {
         match joint {
             Joint::Hips => self.hips,
             Joint::Chest => self.chest,
-            Joint::Neck => self.neck,
+            Joint::Neck | Joint::Eyes | Joint::Lids => self.neck,
+            Joint::Mouth => {
+                let (at, turned) = self.neck;
+                (at + turned.rotate(MOUTH), turned)
+            }
+            Joint::Skirt => self.skirt,
             Joint::Shoulder(side) => self.shoulders[side.min(1)],
             Joint::Elbow(side) => self.elbows[side.min(1)],
             Joint::Hip(side) => self.thighs[side.min(1)],
             Joint::Knee(side) => self.knees[side.min(1)],
             Joint::Ankle(side) => self.ankles[side.min(1)],
             Joint::Paddle => self.paddle(),
+        }
+    }
+
+    /// How much larger what hangs on a joint is each way than it is made.
+    pub(crate) fn stretch(&self, joint: Joint) -> Vec3 {
+        let seen = |share: f32| if share > 0.05 { share.min(1.0) } else { UNSEEN };
+        match joint {
+            Joint::Chest => Vec3::new(1.0, 1.0, self.chest_deep),
+            Joint::Skirt => Vec3::new(self.skirt_long, self.skirt_long, self.skirt_deep),
+            Joint::Lids if self.lids < 0.5 => Vec3::splat(UNSEEN),
+            Joint::Mouth => {
+                let open = seen(self.mouth);
+                Vec3::new((0.55 + 0.45 * open).min(open * 8.0), open, open.sqrt())
+            }
+            _ => Vec3::ONE,
         }
     }
 

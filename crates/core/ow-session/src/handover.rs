@@ -841,6 +841,7 @@ mod tests {
                         1.0, 2.0, 3.0,
                     )),
                     appearance: crate::Appearance::Hidden,
+                    guise: None,
                 }],
             },
             names: vec![(crate::NetId(4), "Ada".to_owned())],

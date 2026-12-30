@@ -1451,6 +1451,8 @@ impl EarthViewer {
             let ahead = frame.direction_to_local(ahead);
             ahead.x.atan2(-ahead.z)
         });
+        let shows_look = self.menu.as_ref().is_some_and(Menu::shows_look);
+        play.controls.show_self(shows_look);
         play.controls.turn_with(carried);
         if context.settings.drive_help && status.activity == PlayerActivity::Driving {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
@@ -2545,6 +2547,9 @@ impl EarthViewer {
         }
         if let Some(menu) = &self.menu {
             context.show_list(&menu.lines(context.settings));
+            if menu.shows_look() {
+                context.dress();
+            }
             if menu.takes_any_button() {
                 context.take_buttons_as_they_are();
             }

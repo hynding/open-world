@@ -367,6 +367,29 @@ fn a_mission_is_told_in_spanish() {
     }
 }
 
+/// Chooses every kind of what is on a page and reads the lines each time.
+fn every_look(
+    menu: &mut crate::settings::Menu,
+    settings: &mut crate::settings::Settings,
+    known: &dyn Fn(&str),
+) {
+    use ow_port_platform::Key;
+    for key in [
+        Key::Digit1,
+        Key::Digit2,
+        Key::Digit3,
+        Key::Digit4,
+        Key::Digit5,
+        Key::Digit6,
+        Key::Digit7,
+    ] {
+        for _ in 0..12 {
+            menu.lines(settings).iter().for_each(|line| known(line));
+            menu.press(key, settings);
+        }
+    }
+}
+
 #[test]
 fn the_menu_and_all_that_can_be_done_are_in_every_book() {
     use crate::doable::{doable, hint};
@@ -414,7 +437,7 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
             menu.lines(&settings).iter().for_each(|line| known(line));
             // The saved games and one of them.
             let keys = if plays {
-                [Key::Digit3, Key::Digit2]
+                [Key::Digit4, Key::Digit2]
             } else {
                 [Key::Digit5, Key::Digit1]
             };
@@ -423,6 +446,19 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
                 assert_eq!(further, Pressed::Open);
                 menu.lines(&settings).iter().for_each(|line| known(line));
             }
+            if !plays {
+                continue;
+            }
+            // How they look, with every kind of everything, page after page.
+            for key in [Key::Digit0, Key::Digit0, Key::Digit1] {
+                menu.press(key, &mut settings);
+            }
+            assert!(menu.shows_look());
+            for next in [Key::Digit9, Key::Digit8] {
+                every_look(&mut menu, &mut settings, &known);
+                menu.press(next, &mut settings);
+            }
+            every_look(&mut menu, &mut settings, &known);
         }
     }
 }
