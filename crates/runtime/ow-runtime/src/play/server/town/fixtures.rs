@@ -54,6 +54,8 @@ const LOOKS_AT_M: f64 = 0.6;
 const REACH_UP_M: f64 = 1.2;
 /// How long water runs before the tap is shut again, in seconds.
 const RUNS_FOR_S: f64 = 20.0;
+/// The colour of running water, as linear red, green, blue and alpha.
+const WATER: [f32; 4] = [0.5, 0.7, 0.85, 1.0];
 /// How far into a garage and beside its doorway the ground it covers goes, in metres.
 const GARAGE_DEEP_M: f64 = 5.9;
 const GARAGE_ASIDE_M: f64 = 0.4;
@@ -735,7 +737,7 @@ impl PlayServer {
                 let looks = Appearance::Primitive {
                     shape: PrimitiveShape::Prop(Prop::RunningWater),
                     size: Vec3::new(size.x * wide, tap.part.falls_m as f32, size.z * wide),
-                    color: [0.72, 0.82, 0.88, 1.0],
+                    color: WATER,
                 };
                 let (entity, _) = spawn_replicated(context.world, water(&tap.part), looks);
                 tap.runs = Some((entity, seconds + RUNS_FOR_S));

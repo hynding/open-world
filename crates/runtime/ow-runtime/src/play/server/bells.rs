@@ -24,9 +24,10 @@ use std::collections::BTreeMap;
 
 /// How often it is looked whether anything burns by a hall, in ticks.
 const LOOK_EVERY_TICKS: u64 = 15;
-/// How high over the floor of a doorway the box of an alarm hangs, and how far out from the
-/// wall its middle is, in metres.
+/// How high over the floor of a doorway the box of an alarm hangs, over the awning of a shop
+/// whose walls reach the second height, and how far out from the wall its middle is, in metres.
 const OVER_FLOOR_M: f64 = 2.75;
+const OVER_AWNING_M: (f64, f64) = (3.6, 4.2);
 const OUT_M: f64 = 0.1;
 /// How fast people go out, in metres a second, how far from the door they are gone, and how
 /// far over or under it somebody is on another floor, in metres.
@@ -147,6 +148,24 @@ impl PlayServer {
         }
     }
 
+    /// How high over the floor of its doorway the box of a building's alarm hangs, in metres.
+    fn bell_over_m(&self, key: BuildingKey, door: Geodetic) -> f64 {
+        let mut tiles = self.ground.built_tiles();
+        let tile = tiles.find(|tile| tile.id == key.0);
+        let top_m = tile
+            .filter(|tile| {
+                let mut places = tile.places.iter();
+                places.any(|place| place.building == key.1)
+            })
+            .and_then(|tile| tile.buildings.get(key.1 as usize))
+            .map(|building| f64::from(building.base_m + building.height_m) - door.height_m);
+        if top_m.is_some_and(|top_m| top_m >= OVER_AWNING_M.1) {
+            OVER_AWNING_M.0
+        } else {
+            OVER_FLOOR_M
+        }
+    }
+
     fn ring(
         &mut self,
         kind: BellKind,
@@ -161,12 +180,9 @@ impl PlayServer {
         }
         let (east, north) = outward_rad.sin_cos();
         let frame = LocalFrame::at(door);
-        let place = town::offset(
-            &frame,
-            east * OUT_M,
-            north * OUT_M,
-            door.height_m + OVER_FLOOR_M,
-        );
+        let over_m = self.bell_over_m(key, door);
+        let height_m = door.height_m + over_m;
+        let place = town::offset(&frame, east * OUT_M, north * OUT_M, height_m);
         let color = match kind {
             BellKind::Burglar => BURGLAR_ALARM,
             BellKind::Fire => FIRE_ALARM,

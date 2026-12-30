@@ -6,8 +6,10 @@ use ow_math::Vec3;
 
 const STEEL: Color = [0.4, 0.41, 0.43, 1.0];
 const WHITE: Color = [0.82, 0.82, 0.8, 1.0];
-const TILE: Color = [0.62, 0.7, 0.72, 1.0];
-const FROSTED: Color = [0.7, 0.8, 0.82, 1.0];
+const TILE: Color = [0.13, 0.32, 0.35, 1.0];
+const GROUT: Color = [0.42, 0.55, 0.56, 1.0];
+const FROSTED: Color = [0.42, 0.62, 0.7, 1.0];
+const MIRROR: Color = [0.2, 0.27, 0.3, 1.0];
 const DARK: Color = [0.05, 0.05, 0.06, 1.0];
 
 /// A garage door of four boards that lie over one another, its outside away from the hand.
@@ -80,8 +82,17 @@ pub(crate) fn bathroom(it: &mut Solid, color: Color) {
     it.block(
         at(0.0, 0.004, 0.02),
         at(2.14, 0.008, 1.78),
-        shade(TILE, 0.7),
+        shade(TILE, 0.45),
     );
+    // Tiles as high as a shoulder on the sides, with a lighter rim, and rows of them at the back.
+    for side in [-1.0_f32, 1.0] {
+        it.block(at(side * 1.063, 0.7, 0.03), at(0.014, 1.4, 1.78), TILE);
+        it.block(at(side * 1.058, 1.41, 0.03), at(0.024, 0.03, 1.78), GROUT);
+    }
+    for row in 1..7_u8 {
+        let y = 0.3 * f32::from(row);
+        it.block(at(0.0, y, 0.933), at(2.12, 0.008, 0.004), GROUT);
+    }
     for (x, wide) in [(-0.866, 0.016), (-0.034, 0.016)] {
         it.block(at(x, 1.03, -0.91), at(wide, 2.06, 0.1), WHITE);
     }
@@ -118,7 +129,8 @@ pub(crate) fn bathroom(it: &mut Solid, color: Color) {
         7,
         STEEL,
     );
-    it.bevelled(at(-0.155, 1.5, 0.925), at(0.5, 0.65, 0.02), 0.004, FROSTED);
+    it.bevelled(at(-0.155, 1.5, 0.926), at(0.54, 0.69, 0.014), 0.004, WHITE);
+    it.bevelled(at(-0.155, 1.5, 0.918), at(0.5, 0.65, 0.012), 0.003, MIRROR);
     // The toilet with its tank.
     it.bevelled(at(-0.75, 0.2, 0.6), at(0.26, 0.38, 0.42), 0.03, WHITE);
     it.bevelled(at(-0.75, 0.41, 0.56), at(0.38, 0.05, 0.48), 0.02, WHITE);
