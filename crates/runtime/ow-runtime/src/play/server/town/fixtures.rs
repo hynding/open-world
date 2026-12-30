@@ -36,7 +36,7 @@ const LIES_OVER_M: f64 = 0.12;
 /// How thick the doors are to whoever walks into them, in metres.
 const GARAGE_THICK_M: f64 = 0.1;
 const DOOR_THICK_M: f64 = 0.08;
-/// A garage door opens for a car of whoever owns the house that is this near and no faster, in
+/// A garage door opens for a car or a motorcycle of whoever owns the house that is this near and no faster, in
 /// metres and metres a second, and shuts once none of them is within the second distance.
 const OPENS_WITHIN_M: f64 = 11.0;
 const OPENS_BELOW_M_S: f32 = 9.0;
@@ -168,7 +168,7 @@ impl Leaf {
     }
 
     /// How far a place is from its doorway: to its right, up from its foot and out, in metres.
-    fn from_foot(&self, at: DVec3) -> (f64, f64, f64) {
+    fn off_foot(&self, at: DVec3) -> (f64, f64, f64) {
         let local = self.frame.to_local(at);
         let (out, right) = ways(self.part.shut.heading_rad);
         (local.dot(right), local.y, local.dot(out))
@@ -177,7 +177,7 @@ impl Leaf {
     /// How far from it somebody is, in metres, or `None` where they cannot reach it. A door that
     /// stands open is reached at its doorway.
     fn away_m(&self, at: DVec3) -> Option<f64> {
-        let (right_m, up_m, out_m) = self.from_foot(at);
+        let (right_m, up_m, out_m) = self.off_foot(at);
         let beside_m = (right_m.abs() - self.part.size_m.0 * 0.5).max(0.0);
         let away_m = beside_m.hypot(out_m);
         let reach_m = if self.swing == Swing::Up {
@@ -190,7 +190,7 @@ impl Leaf {
 
     /// Whether somebody on foot stands where it is while it is as far open as it is to be.
     fn would_hit(&self, at: DVec3) -> bool {
-        let (right_m, up_m, out_m) = self.from_foot(at);
+        let (right_m, up_m, out_m) = self.off_foot(at);
         let half_m = self.part.size_m.0 * 0.5;
         if up_m.abs() > REACH_UP_M {
             return false;
@@ -522,7 +522,7 @@ impl PlayServer {
                 continue;
             };
             let lift_m = |at: DVec3, stands_m: f64| {
-                let (right_m, up_m, out_m) = garage.from_foot(at);
+                let (right_m, up_m, out_m) = garage.off_foot(at);
                 let is_in = (-GARAGE_DEEP_M..0.0).contains(&out_m)
                     && right_m.abs() < garage.part.size_m.0 * 0.5 + GARAGE_ASIDE_M;
                 let under_m = stands_m - up_m;
@@ -564,28 +564,36 @@ impl PlayServer {
             .filter(|unit| !unit.gone)
             .map(|unit| unit.place.to_ecef())
             .collect();
+        // How fast whoever drives or rides goes, in metres a second.
+        let speeds: BTreeMap<PeerId, f32> = self
+            .players
+            .iter()
+            .filter_map(|(peer, player)| {
+                let car = player.driving.and_then(|index| self.cars.get(index));
+                let speed = car.map(|unit| unit.car.speed_m_s.abs());
+                Some((*peer, speed.or_else(|| self.ridden_at_m_s(player))?))
+            })
+            .collect();
         for house in self.fixtures.houses.values_mut() {
             let Some(garage) = &mut house.garage else {
                 continue;
             };
-            let owners = self.players.values().filter(|player| {
+            let owners = self.players.iter().filter(|(_, player)| {
                 let mut homes = player.homes.iter();
                 homes.any(|home| apart(door_of_home(home), house.door).0 < 1.0)
             });
             let mut is_owner_near = false;
             let mut comes_home = false;
-            for owner in owners {
+            for (peer, owner) in owners {
                 let away_m = owner.place.to_ecef().distance(garage.part.shut.at);
                 is_owner_near |= away_m < SHUTS_BEYOND_M;
-                let speed_m_s = owner
-                    .driving
-                    .and_then(|index| self.cars.get(index))
-                    .map(|unit| unit.car.speed_m_s.abs());
                 comes_home |= away_m < OPENS_WITHIN_M
-                    && speed_m_s.is_some_and(|speed| speed < OPENS_BELOW_M_S);
+                    && speeds
+                        .get(peer)
+                        .is_some_and(|speed| *speed < OPENS_BELOW_M_S);
             }
             let in_way = |at: &DVec3, within_m: f64| {
-                let (right_m, up_m, out_m) = garage.from_foot(*at);
+                let (right_m, up_m, out_m) = garage.off_foot(*at);
                 right_m.abs() < garage.part.size_m.0 * 0.5 + PERSON_IN_WAY_M
                     && up_m.abs() < garage.part.size_m.1
                     && out_m.abs() < within_m
@@ -624,7 +632,7 @@ impl PlayServer {
             .fixtures
             .near(player.place, player.character.facing_rad)
             .filter(|_| is_free)?;
-        // A car or the front door that is nearer comes first.
+        // A car, a motorcycle or the front door that is nearer comes first.
         let here = player.place.to_ecef();
         let car_m = self
             .cars
@@ -633,15 +641,16 @@ impl PlayServer {
             .map(|unit| unit.away_m(here))
             .filter(|car_m| *car_m <= CAR_REACH_M)
             .fold(f64::INFINITY, f64::min);
+        let craft_m = self.craft_in_reach(player).map_or(f64::INFINITY, |it| it.1);
         let house = self.fixtures.houses.get(&key)?;
         let door_m = apart(player.place, house.door).0;
-        if away_m > car_m || away_m > door_m {
+        if away_m > car_m || away_m > craft_m || away_m > door_m {
             return None;
         }
         // From the street a garage door is locked to all but whoever lives there.
         let is_locked = which == Which::Garage
             && house.garage.as_ref().is_some_and(|leaf| {
-                let (.., out_m) = leaf.from_foot(here);
+                let (.., out_m) = leaf.off_foot(here);
                 leaf.wanted < 0.5
                     && out_m > 0.0
                     && !player
@@ -716,6 +725,8 @@ impl PlayServer {
             Which::Garage => {
                 if let Some(at) = house.garage.as_mut().map(turned) {
                     self.noise.make(NoiseKind::GarageDoor, at, 0.0);
+                    let line = "a player worked a garage door";
+                    context.ports.telemetry.log(Severity::Info, "play", line);
                 }
             }
             Which::Door(index) => {

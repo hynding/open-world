@@ -1313,9 +1313,15 @@ impl PlayServer {
         Some(format!("Press E to {}", self.crafts[index].craft.name()))
     }
 
+    /// How fast what a player rides goes, in metres a second, if they ride something.
+    pub(super) fn ridden_at_m_s(&self, player: &Player) -> Option<f32> {
+        self.ridden(player)
+            .map(|unit| unit.craft.velocity().length() as f32)
+    }
+
     /// The nearest free vehicle of these the player can reach, and how far
     /// it is in metres.
-    fn craft_in_reach(&self, player: &Player) -> Option<(usize, f64)> {
+    pub(super) fn craft_in_reach(&self, player: &Player) -> Option<(usize, f64)> {
         let here = player.place.to_ecef();
         self.crafts
             .iter()

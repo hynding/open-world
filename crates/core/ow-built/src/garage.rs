@@ -827,6 +827,6 @@ mod tests {
         assert_eq!(with_garage(with_garage(OPEN, 5), 2), with_garage(OPEN, 2));
         assert_eq!(garage_up_m(with_garage(OPEN, 2)), Some(0.2));
         assert_eq!(garage_up_m(OPEN), None);
-        assert!(OPEN_GARAGE + 3 < crate::FALLEN);
+        const { assert!(OPEN_GARAGE + 3 < crate::FALLEN) };
     }
 }

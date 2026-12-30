@@ -3114,6 +3114,9 @@ impl PlayServer {
         if !panel_open && (self.give_aid(peer, context) || self.treat(peer, context)) {
             return;
         }
+        if !in_a_car && !panel_open && self.use_fixture(peer, context) {
+            return;
+        }
         if !in_a_car && self.use_craft(peer, context) {
             return;
         }
@@ -3125,9 +3128,6 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && !panel_open && self.help_driver(peer, seconds) {
-            return;
-        }
-        if !in_a_car && !panel_open && self.use_fixture(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && !panel_open && self.use_occasion(peer, context) {
@@ -3444,6 +3444,9 @@ impl PlayServer {
         if let Some(prompt) = aid.filter(|_| plays.is_none()) {
             return prompt;
         }
+        if let Some(prompt) = self.fixture_prompt(player, hour) {
+            return prompt;
+        }
         if let Some(prompt) = self.craft_prompt(player) {
             // Whoever rides with orders is told the way when there is nothing else to say.
             let rides = player.riding.is_some();
@@ -3463,9 +3466,6 @@ impl PlayServer {
             return self.train_prompt(player, seconds).unwrap_or_default();
         }
         if let Some(prompt) = plays {
-            return prompt;
-        }
-        if let Some(prompt) = self.fixture_prompt(player, hour) {
             return prompt;
         }
         let here = player.place.to_ecef();

@@ -17,6 +17,10 @@ use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, CarFit, PlayerActivity, PrimitiveShape, SaveGame, SavedCar};
 use std::f64::consts::PI;
 
+/// A door: the middle of its foot, the compass direction it looks in radians, and how far open
+/// it stands, 0 to 1.
+type Hung = (Geodetic, f64, f64);
+
 /// How far before its garage the player's car stands, in metres.
 const CAR_BEFORE_M: f64 = 14.0;
 /// How fast they drive up to it, in metres a second.
@@ -41,7 +45,7 @@ pub struct FixturesReport {
 
 /// A place before a door, so far to the right and out from it as it looks, in metres east and
 /// north of the start.
-fn before(session: &Session, door: &(Geodetic, f64, f64), right_m: f64, out_m: f64) -> (f64, f64) {
+fn before(session: &Session, door: &Hung, right_m: f64, out_m: f64) -> (f64, f64) {
     let local = session.frame.to_local(door.0.to_ecef());
     let (sin, cos) = door.1.sin_cos();
     (
@@ -51,7 +55,7 @@ fn before(session: &Session, door: &(Geodetic, f64, f64), right_m: f64, out_m: f
 }
 
 /// How far out from a door the player is, in metres; behind it is less than 0.
-fn out_m(session: &Session, door: &(Geodetic, f64, f64), at: &Moment) -> f64 {
+fn out_m(session: &Session, door: &Hung, at: &Moment) -> f64 {
     let foot = before(session, door, 0.0, 0.0);
     let (sin, cos) = door.1.sin_cos();
     (at.east_m - foot.0) * sin + (at.north_m - foot.1) * cos
@@ -126,7 +130,7 @@ fn press_for(session: &mut Session, words: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn garage(session: &Session) -> Result<(Geodetic, f64, f64), String> {
+fn garage(session: &Session) -> Result<Hung, String> {
     let garages = watch(session).garages;
     garages
         .first()
@@ -152,11 +156,18 @@ fn waters(session: &Session) -> usize {
     })
 }
 
+/// What came of going to the house on foot.
+struct Visit {
+    /// The game as it was kept once the house was bought.
+    save: SaveGame,
+    door: Hung,
+    held_at_m: f64,
+    frames: u32,
+}
+
 /// Walks into the garage of the house, through the door to its rooms and to the kitchen.
 /// Returns the game as it is kept then and how near the shut door let the player.
-fn on_foot(
-    physics: Box<dyn PhysicsPort>,
-) -> Result<(SaveGame, (Geodetic, f64, f64), f64, u32), String> {
+fn on_foot(physics: Box<dyn PhysicsPort>) -> Result<Visit, String> {
     let solid = physics.capabilities().triangle_meshes;
     let (mut session, _) = at_the_door(physics, Coast::with_town()?, None, 1.0)?;
     session.set(|input| input.use_presses += 1);
@@ -224,7 +235,12 @@ fn on_foot(
     expect(waters(&session) == 0, || {
         "the water runs from a tap that is shut".to_owned()
     })?;
-    Ok((save, door, held_at_m, session.frames))
+    Ok(Visit {
+        save,
+        door,
+        held_at_m,
+        frames: session.frames,
+    })
 }
 
 /// Drives home, parks and walks away. Returns how far into the garage the car stands and how
@@ -232,7 +248,7 @@ fn on_foot(
 fn by_car(
     physics: Box<dyn PhysicsPort>,
     save: SaveGame,
-    door: (Geodetic, f64, f64),
+    door: Hung,
 ) -> Result<(f64, f64, u32), String> {
     use PlayerActivity::{Driving, OnFoot};
     let coast = Coast::with_town()?;
@@ -357,7 +373,12 @@ fn by_car(
 pub fn check_fixtures(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<FixturesReport, String> {
-    let (save, door, held_at_m, on_foot_frames) = on_foot(physics())?;
+    let Visit {
+        save,
+        door,
+        held_at_m,
+        frames: on_foot_frames,
+    } = on_foot(physics())?;
     let (parked_m, drove_in_m_s, by_car_frames) = by_car(physics(), save, door)?;
     Ok(FixturesReport {
         held_at_m,
