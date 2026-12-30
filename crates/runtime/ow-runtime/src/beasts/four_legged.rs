@@ -361,9 +361,10 @@ impl Build {
         // A slow hop is a low one.
         let up_m = up_m.min(stride.long_m * 0.2);
         let tips = Quat::from_rotation_x(turn.cos() * -tips_rad * moves);
-        let stands = Transform::from_translation((Vec3::Y * up_m).as_dvec3()).with_rotation(tips);
+        let level = Quat::from_rotation_x(-motion.told_rad);
         if motion.sat <= 0.0 {
-            return stands;
+            return Transform::from_translation(level.rotate(Vec3::Y * up_m).as_dvec3())
+                .with_rotation(level * tips);
         }
         // It leans back over its hips, which come down to the ground.
         let leans = Quat::from_rotation_x(self.leans_back_rad() * motion.sat);
@@ -371,7 +372,7 @@ impl Build {
             Vec3::new(0.0, self.hind.joint.y, self.hind.joint.z).mul_elements(self.scale(size));
         let lowered = Vec3::Y * ((self.sitting_hip_m() - self.hind.joint.y) * self.scale(size).y);
         let at = hip + lowered * motion.sat - leans.rotate(hip);
-        Transform::from_translation(at.as_dvec3()).with_rotation(leans)
+        Transform::from_translation(level.rotate(at).as_dvec3()).with_rotation(level * leans)
     }
 
     /// How high its hips are as it sits, in metres at the size it is made at.

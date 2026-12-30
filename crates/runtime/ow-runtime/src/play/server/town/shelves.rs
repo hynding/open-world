@@ -357,6 +357,15 @@ impl PlayServer {
         if let Effect::Tune(part) = item.effect {
             return Some(self.tune_by_hand(peer, &item, part, context));
         }
+        if let Effect::Pet(animal) = item.effect {
+            return Some(self.let_out(peer, &id, animal, context));
+        }
+        if item.effect == Effect::Treat {
+            return Some(self.give_treat(peer, &id, context));
+        }
+        if item.effect == Effect::Whistle {
+            return Some(self.whistle(peer, context));
+        }
         if item.effect == Effect::Skateboard {
             return Some(self.ride_skateboard(peer, context));
         }

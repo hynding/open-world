@@ -661,3 +661,37 @@ fn lines_axes_and_the_dogs_ball_are_told() {
         assert_eq!(spanish(text), said);
     }
 }
+
+#[test]
+fn pets_are_told_of() {
+    for (text, said) in [
+        ("Press E to see to Miso", "Pulsa E para atender a Miso"),
+        (
+            "A cat. It may be yours for a pet treat.",
+            "Un gato. Puede ser tuyo por un premio para mascotas.",
+        ),
+        ("Ollie, your cat", "Ollie, tu gato"),
+        ("3 Give it a treat (9 left)", "3 Darle un premio (quedan 9)"),
+        ("6 Yes, give it away", "6 Sí, regalarlo"),
+        (
+            "The rabbit is yours. Its name is Radish.",
+            "El conejo es tuyo. Se llama Radish.",
+        ),
+        ("Its name is Radish now.", "Ahora se llama Radish."),
+        (
+            "You whistle, and your pets come.",
+            "Silbas y vienen tus mascotas.",
+        ),
+        (
+            "Do you want to give Kiwi away for good?",
+            "¿Quieres regalar a Kiwi para siempre?",
+        ),
+        (
+            "The cat eats it and rubs against your legs. It is yours: Ollie.",
+            "El gato se lo come y se frota contra tus piernas. Es tuyo: Ollie.",
+        ),
+        ("Miso stays.", "Miso se queda."),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}

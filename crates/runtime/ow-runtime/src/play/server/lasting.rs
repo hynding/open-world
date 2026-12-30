@@ -291,7 +291,7 @@ impl PlayServer {
             is_a_servers,
             bearing: of.bearing,
             players,
-            dog: self.kept_dog(),
+            pets: self.kept_pets(),
             marks: self.mending.marks(),
         })
     }

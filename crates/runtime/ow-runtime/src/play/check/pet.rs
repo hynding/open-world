@@ -7,12 +7,13 @@
 //! they swim and never go into deep water, ride in the car and get out
 //! with them, and cower when the ground shakes.
 
+use super::town::choose;
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
 use crate::play::{PetWatch, Shake};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
-use ow_wildlife::{DogMood, DogRules};
+use ow_wildlife::{DogRules, PetMood};
 
 /// What the check of the dog measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,7 +54,7 @@ fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-fn mood(session: &Session) -> Option<DogMood> {
+fn mood(session: &Session) -> Option<PetMood> {
     pet(session).mood
 }
 
@@ -70,7 +71,7 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     session.run("the dog being put out", 1.0)?;
     let stray = pet(&session);
     expect(
-        stray.dogs == 1 && !stray.owned && stray.mood == Some(DogMood::Stray),
+        stray.dogs == 1 && !stray.owned && stray.mood == Some(PetMood::Stray),
         || format!("a stray should be sitting near the start: {stray:?}"),
     )?;
     let sat_at = dog_at(&session)?;
@@ -122,7 +123,7 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
         format!("the player is shown dogs at {shown:?}; the dog is at {came_to:?}")
     })?;
     session.run("standing about", rules.sits_after_s + 2.0)?;
-    expect(mood(&session) == Some(DogMood::Sitting), || {
+    expect(mood(&session) == Some(PetMood::Sitting), || {
         format!(
             "the dog should sit by an owner standing about: {:?}",
             pet(&session)
@@ -131,8 +132,10 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
 
     // Told to stay, it stays; called, it comes.
     session.set(|input| input.use_presses += 1);
+    session.run("seeing to it", 0.3)?;
+    choose(&mut session, 1)?;
     session.run("telling it to stay", 0.3)?;
-    expect(mood(&session) == Some(DogMood::Staying), || {
+    expect(mood(&session) == Some(PetMood::Staying), || {
         format!("the dog was told to stay: {:?}", pet(&session))
     })?;
     let stayed_at = dog_at(&session)?;
@@ -150,9 +153,11 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     walk_to(&mut session, "going back to the dog", stayed_at, 1.5, 30.0)?;
     session.run("standing by the dog", 0.3)?;
     session.set(|input| input.use_presses += 1);
+    session.run("seeing to it", 0.3)?;
+    choose(&mut session, 1)?;
     session.run("calling it", 0.3)?;
     expect(
-        matches!(mood(&session), Some(DogMood::Following | DogMood::Sitting)),
+        matches!(mood(&session), Some(PetMood::Following | PetMood::Sitting)),
         || format!("the dog was called: {:?}", pet(&session)),
     )?;
 
@@ -184,7 +189,7 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     expect(
         !pet(&session)
             .mood
-            .is_some_and(|mood| mood == DogMood::Bringing),
+            .is_some_and(|mood| mood == PetMood::Bringing),
         || "the dog still has something in its mouth".to_owned(),
     )?;
 
@@ -201,7 +206,7 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
         .or_else(|_| walk_to(&mut session, "going further out", (24.0, -90.0), 2.0, 60.0))?;
     session.run("swimming about", 3.0)?;
     let ashore = pet(&session);
-    expect(ashore.mood == Some(DogMood::Waiting), || {
+    expect(ashore.mood == Some(PetMood::Waiting), || {
         format!("the dog should wait while its owner swims: {ashore:?}")
     })?;
     expect(ashore.deepest_water_m <= rules.wades_m + 1e-6, || {
@@ -234,7 +239,7 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     });
     session.until("getting into the car", 2.0, |m| m.activity == Driving)?;
     session.run("the dog jumping in", 0.5)?;
-    expect(mood(&session) == Some(DogMood::Riding), || {
+    expect(mood(&session) == Some(PetMood::Riding), || {
         format!("the dog should ride in the car: {:?}", pet(&session))
     })?;
     expect(session.dogs().is_empty(), || {
@@ -257,7 +262,7 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     let out = pet(&session);
     let rode_m = apart(dog_at(&session)?, left_from);
     expect(
-        rode_m > 20.0 && out.from_owner_m < rules.run_beyond_m && out.mood != Some(DogMood::Riding),
+        rode_m > 20.0 && out.from_owner_m < rules.run_beyond_m && out.mood != Some(PetMood::Riding),
         || format!("the dog rode {rode_m:.0} m and then: {out:?}"),
     )?;
     expect(session.dogs().len() == 1, || {
@@ -272,12 +277,12 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
         .world_mut()
         .insert_resource(Shake { magnitude: 6.7 });
     session.run("the earthquake", 5.0)?;
-    expect(mood(&session) == Some(DogMood::Cowering), || {
+    expect(mood(&session) == Some(PetMood::Cowering), || {
         format!("the dog should cower in an earthquake: {:?}", pet(&session))
     })?;
     session.run("the earthquake passing", 25.0)?;
     let calm = pet(&session);
-    expect(calm.owned && calm.mood != Some(DogMood::Cowering), || {
+    expect(calm.owned && calm.mood != Some(PetMood::Cowering), || {
         format!("the dog should get over it: {calm:?}")
     })?;
 

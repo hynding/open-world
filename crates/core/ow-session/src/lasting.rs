@@ -1,4 +1,4 @@
-//! What a save holds of a world that lasts: everyone who was in it, their dog, and
+//! What a save holds of a world that lasts: everyone who was in it, their pets, and
 //! what is known of each thing that is not as built.
 
 use crate::company::{KeptCompanion, read_company, write_company};
@@ -14,6 +14,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 /// The most players besides the one it is of that a save holds.
 pub const MAX_KEPT_PLAYERS: usize = 1_024;
+/// The most pets a save may hold, and the bytes each takes.
+pub const MAX_KEPT_PETS: usize = 1_024;
+const PET_BYTES: usize = 3 + 4 + 8 + 3 * 8 + 1;
 /// The most things a save says more of than what state they are in.
 pub const MAX_KEPT_MARKS: usize = 65_536;
 /// The most kinds of thing one player may carry.
@@ -95,11 +98,19 @@ impl KeptPlayer {
     }
 }
 
-/// The dog, when it is somebody's.
+/// An animal that is somebody's.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct KeptDog {
+pub struct KeptPet {
     /// The private number of its owner's device, or 0 for the player the save is of.
     pub owner: u64,
+    /// The number of its kind: 0 is a dog.
+    pub kind: u8,
+    /// Which of the looks and of the names of its kind it has.
+    pub coat: u8,
+    /// See `coat`.
+    pub name: u8,
+    /// How well it knows its owner, 0 to 1.
+    pub trust: f32,
     /// The latitude of where it is, in radians.
     pub latitude_rad: f64,
     /// Its longitude, in radians.
@@ -253,33 +264,67 @@ pub(crate) fn read_players(
     (0..count).map(|_| read_player(from)).collect()
 }
 
-/// Writes the dog, if it is somebody's.
-pub(crate) fn write_dog(to: &mut ByteWriter, dog: Option<&KeptDog>) {
-    to.bool(dog.is_some());
-    if let Some(dog) = dog {
-        to.u64(dog.owner);
-        to.f64(dog.latitude_rad);
-        to.f64(dog.longitude_rad);
-        to.f64(dog.heading_rad);
-        to.bool(dog.stays);
+/// Writes the animals that are somebody's.
+pub(crate) fn write_pets(to: &mut ByteWriter, pets: &[KeptPet]) {
+    let pets = &pets[..pets.len().min(MAX_KEPT_PETS)];
+    to.varint(pets.len() as u64);
+    for pet in pets {
+        to.u8(pet.kind);
+        to.u8(pet.coat);
+        to.u8(pet.name);
+        to.f32(pet.trust);
+        to.u64(pet.owner);
+        to.f64(pet.latitude_rad);
+        to.f64(pet.longitude_rad);
+        to.f64(pet.heading_rad);
+        to.bool(pet.stays);
     }
 }
 
-/// Reads the dog: `None` outside when it cannot be, and inside when there is none.
-pub(crate) fn read_dog(from: &mut ByteReader<'_>) -> Result<Option<Option<KeptDog>>, WireError> {
-    if !from.bool()? {
-        return Ok(Some(None));
+/// Reads the animals that are somebody's: `None` inside when one of them cannot be.
+pub(crate) fn read_pets(from: &mut ByteReader<'_>) -> Result<Option<Vec<KeptPet>>, WireError> {
+    let count = from.count(PET_BYTES)?;
+    if count > MAX_KEPT_PETS {
+        return Ok(None);
     }
-    let dog = KeptDog {
+    (0..count)
+        .map(|_| {
+            let looks = (from.u8()?, from.u8()?, from.u8()?, from.f32()?);
+            read_pet(from, looks)
+        })
+        .collect()
+}
+
+/// Reads the one dog a save from before there were other pets may have: `None` inside when it
+/// cannot be.
+pub(crate) fn read_dog(from: &mut ByteReader<'_>) -> Result<Option<Vec<KeptPet>>, WireError> {
+    if !from.bool()? {
+        return Ok(Some(Vec::new()));
+    }
+    let dog = read_pet(from, (0, 0, 0, 1.0))?;
+    Ok(dog.map(|dog| vec![dog]))
+}
+
+/// Reads whose a pet is and where, for one of a kind, a look, a name and trust.
+fn read_pet(
+    from: &mut ByteReader<'_>,
+    (kind, coat, name, trust): (u8, u8, u8, f32),
+) -> Result<Option<KeptPet>, WireError> {
+    let pet = KeptPet {
         owner: from.u64()?,
+        kind,
+        coat,
+        name,
+        trust,
         latitude_rad: from.f64()?,
         longitude_rad: from.f64()?,
         heading_rad: from.f64()?,
         stays: from.bool()?,
     };
-    let is_sound =
-        is_on_the_globe(dog.latitude_rad, dog.longitude_rad) && dog.heading_rad.is_finite();
-    Ok(is_sound.then_some(Some(dog)))
+    let is_sound = is_on_the_globe(pet.latitude_rad, pet.longitude_rad)
+        && pet.heading_rad.is_finite()
+        && (0.0..=1.0).contains(&pet.trust);
+    Ok(is_sound.then_some(pet))
 }
 
 /// Writes what is known of the things that are not as built.

@@ -175,7 +175,7 @@ use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
 use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
-pub use pet::PetWatch;
+pub use pet::{PetSeen, PetWatch, PetsWatch};
 pub use phone::CabStop;
 pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
@@ -1428,7 +1428,11 @@ impl PlayServer {
             .as_ref()
             .map(|save| save.damage.clone())
             .unwrap_or_default();
-        let kept_dog = config.load.as_ref().and_then(|save| save.dog);
+        let kept_pets = config
+            .load
+            .as_ref()
+            .map(|save| save.pets.clone())
+            .unwrap_or_default();
         let kept_marks = config
             .load
             .as_mut()
@@ -1514,6 +1518,7 @@ impl PlayServer {
         let mut skunk_rules = ow_wildlife::SkunkRules::default();
         let mut rescue_rules = ow_ocean::RescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
+        let mut pet_rules = ow_wildlife::PetRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
         let mut garage = garage::Garage::default();
@@ -1618,6 +1623,7 @@ impl PlayServer {
             .and_then(|()| skunk_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
+            .and_then(|()| pet_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
             .and_then(|()| garage.fuel.apply(&rules))
@@ -1765,7 +1771,7 @@ impl PlayServer {
             works: traffic::Works::new(works_rules),
             breakdowns: traffic::Breakdowns::new(breakdown_rules),
             slides: slide::Slides::new(slide_rules, config_at_start.weather_seed),
-            pets: pet::Pets::new(dog_rules, kept_dog),
+            pets: pet::Pets::new((dog_rules, pet_rules), kept_pets),
             fishing: fishing::Fishing::new(fishing_rules),
             equipment: equipment::Equipment::new(shot_rules),
             garage,
@@ -1892,6 +1898,7 @@ impl PlayServer {
             self.rings.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
+            self.pets.dog_rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
@@ -3226,7 +3233,7 @@ impl PlayServer {
         if !in_a_car && (panel_open || !car_in_reach) && self.use_town(peer, context) {
             return;
         }
-        // The dog, when no car is nearer to hand.
+        // A pet, when no car is nearer to hand.
         if !in_a_car && !car_in_reach && self.use_pet(peer, context) {
             return;
         }
