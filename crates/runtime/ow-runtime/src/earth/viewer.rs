@@ -34,7 +34,7 @@ use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
 use crate::earth::kerb_bins::{self, BinLayer, Comer};
 use crate::earth::kites::KiteLayer;
-use crate::earth::labels::put_before;
+use crate::earth::labels::{LabelReach, put_before};
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
 use crate::earth::low_deck::LowDeck;
@@ -160,11 +160,6 @@ const GROUND_LAYERS: u64 = 5;
 /// The terrain may use the whole tile budget and the built layer half as
 /// much again.
 const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
-/// From this height above the ground, in metres, names are shown from
-/// their full distance.
-const FULL_LABEL_REACH_HEIGHT_M: f64 = 150.0;
-/// The share of their full distance names are shown from at eye height.
-const GROUND_LABEL_REACH: f64 = 0.12;
 /// How far below the level the sun is when the trails of airliners are dark, in radians, and how
 /// much light is left on them then.
 const TRAILS_DARK_RAD: f64 = 0.12;
@@ -1098,13 +1093,10 @@ impl EarthViewer {
             && !in_room
             && let Some(built) = &self.built
         {
-            // Names are not hidden by what stands in front of them, so
-            // near the ground, where buildings fill the view, only names
-            // close by are shown.
             let reach = if self.map_on {
-                MAP_LABEL_REACH
+                LabelReach::on_map(MAP_LABEL_REACH)
             } else {
-                (above_ground_m / FULL_LABEL_REACH_HEIGHT_M).clamp(GROUND_LABEL_REACH, 1.0)
+                LabelReach::from_height(above_ground_m)
             };
             placed.extend(place_labels(
                 built.labels(),
