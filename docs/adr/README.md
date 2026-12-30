@@ -351,3 +351,6 @@ core crate, and any exception to the engineering standards.
 | [0571](0571-people-on-a-round.md) | Trick-or-treaters and the parade go by the clock along a line with stops |
 | [0572](0572-beach-clean-ups-and-weddings.md) | On weekends people clean the beach and marry there, by turns along the coast |
 | [0573](0573-wallets-and-lost-dogs.md) | People drop wallets and dogs run off, and the player chooses what to do |
+| [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
+| [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
+| [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |

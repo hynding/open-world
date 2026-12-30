@@ -51,5 +51,6 @@ pub use server::{
     WildlifeWatch, WindowCleanerWatch, WorksWatch, look_over_mod, permission_for,
 };
 pub(crate) use server::{CAR_COLOR, STREET_COLORS};
+pub(crate) use sound::LONGEST_MOD_SOUND_S;
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

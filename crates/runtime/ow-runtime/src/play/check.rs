@@ -1680,6 +1680,8 @@ struct Shared {
     noises: Vec<Noise>,
     /// What the server has said of its mods.
     mods: crate::ModsHere,
+    /// The sounds their scripts have had played.
+    mod_sounds: Vec<crate::ModSound>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -1710,6 +1712,7 @@ impl ClientModule for Scripted {
         shared.noises.extend(context.noises);
         let news = context.challenge_news.iter().cloned();
         shared.challenge_news.extend(news);
+        shared.mod_sounds.extend(context.mod_sounds);
         if shared.mods != context.session.mods {
             shared.mods = context.session.mods.clone();
         }

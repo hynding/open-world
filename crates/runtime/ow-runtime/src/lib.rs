@@ -38,6 +38,7 @@ mod jet_ski_mesh;
 mod landmarks;
 mod lobby;
 mod mail_truck_mesh;
+mod mod_files;
 mod mods;
 mod narrator;
 mod night_mesh;
@@ -86,8 +87,8 @@ mod yard_sale_mesh;
 pub use airliners::{AirRoute, AirSort};
 pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{
-    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModsHere,
-    SessionNews,
+    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModSound,
+    ModsHere, SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;
@@ -98,6 +99,7 @@ pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
     Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,
 };
+pub use mod_files::FilesHere;
 pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;

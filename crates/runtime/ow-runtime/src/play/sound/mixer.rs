@@ -6,11 +6,12 @@
 //! voices to match. Nothing drowned by something louder is played, which is
 //! also what keeps the number of voices down.
 
+use super::brought::{Brought, Heard};
 use super::radio::{Playing, Receivers};
-use super::scene::{Around, Shut};
-use crate::ClientPorts;
+use super::scene::{Around, Shut, SoundScene};
 use crate::earth::TileInbox;
 use crate::errands;
+use crate::{ClientPorts, ModsHere};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, VoiceHandle};
 use ow_port_task::TaskId;
@@ -127,7 +128,7 @@ struct Arrives {
 
 /// Something heard, in words.
 struct Caption {
-    words: &'static str,
+    words: String,
     side: &'static str,
     until: f64,
 }
@@ -159,6 +160,8 @@ pub(super) struct Mixer {
     captions: Vec<Caption>,
     /// The radios that play, which are made as they are heard.
     receivers: Receivers,
+    /// What mods bring in files.
+    pub(super) brought: Brought,
     /// What was played once, and how loud, for tests.
     #[cfg(test)]
     pub(super) played: Vec<(Recipe, f32)>,
@@ -182,6 +185,7 @@ impl Mixer {
             let _ = audio.stop(voice, ENDS_S);
         }
         self.receivers.end(audio);
+        self.brought.end(audio);
         for sound in std::mem::take(&mut self.loaded).into_values().flatten() {
             let _ = audio.unload_sound(sound);
         }
@@ -234,6 +238,7 @@ impl Mixer {
             rng: SeededRng::new(0x736f_756e_6473),
             captions: Vec::new(),
             receivers: Receivers::default(),
+            brought: Brought::default(),
             #[cfg(test)]
             played: Vec::new(),
             #[cfg(test)]
@@ -425,12 +430,12 @@ impl Mixer {
     pub(super) fn play(
         &mut self,
         audio: &mut dyn AudioPort,
-        ear: &Transform,
-        around: &Around,
-        elapsed_s: f64,
+        scene: &SoundScene<'_>,
+        mods: Option<&ModsHere>,
     ) {
-        let elapsed_s = if elapsed_s.is_finite() {
-            elapsed_s.clamp(0.0, 1.0)
+        let (ear, around) = (&scene.ear, scene.around);
+        let elapsed_s = if scene.elapsed_s.is_finite() {
+            scene.elapsed_s.clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -469,6 +474,18 @@ impl Mixer {
             })
             .collect();
 
+        let brought: Vec<(Heard, Arrives)> = std::mem::take(&mut self.brought.wanted)
+            .into_iter()
+            .map(|heard| {
+                let from = heard.from.map(|at| (at, Vec3::ZERO));
+                let bus = AudioBus::Effects;
+                (
+                    heard,
+                    Self::arriving(heard.level_db, from, bus, ear, around),
+                )
+            })
+            .collect();
+
         self.minded.retain(|(until, _)| *until > now);
         self.minded.extend(
             come.iter()
@@ -479,12 +496,14 @@ impl Mixer {
             .map(|(_, _, arrives)| arrives.level_db)
             .chain(self.minded.iter().map(|(_, level_db)| *level_db))
             .chain(on_air.iter().map(|(_, arrives)| arrives.level_db))
+            .chain(brought.iter().map(|(_, arrives)| arrives.level_db))
             .fold(f32::NEG_INFINITY, louder_together_db);
         self.ear.hear(loudest_db, elapsed_s as f32);
 
         self.play_going(audio, going);
         self.play_radios(audio, on_air, elapsed_s);
         self.captions.retain(|caption| caption.until > now);
+        self.play_brought(audio, mods, brought, ear);
         for (sounding, arrives) in come {
             let Some(gain) = self.ear.gain(arrives.level_db) else {
                 continue;
@@ -494,8 +513,8 @@ impl Mixer {
             }
             #[cfg(test)]
             self.played.push((sounding.recipe, gain));
-            if gain >= CAPTION_GAIN {
-                self.caption(&sounding, ear);
+            if let Some(words) = sounding.recipe.caption().filter(|_| gain >= CAPTION_GAIN) {
+                self.caption(words.to_owned(), sounding.from.map(|it| it.0), ear);
             }
         }
         if !self.has_loaded {
@@ -524,6 +543,31 @@ impl Mixer {
             })
             .collect();
         self.receivers.play(audio, &heard, elapsed_s);
+    }
+
+    /// Plays what mods bring.
+    fn play_brought(
+        &mut self,
+        audio: &mut dyn AudioPort,
+        mods: Option<&ModsHere>,
+        brought: Vec<(Heard, Arrives)>,
+        ear: &Transform,
+    ) {
+        let heard = brought.into_iter().filter_map(|(heard, arrives)| {
+            let gain = self.ear.gain(arrives.level_db)?;
+            let as_sounding = Sounding {
+                from: heard.from.map(|at| (at, Vec3::ZERO)),
+                // Only where it is and what it goes to are asked of it.
+                ..Sounding::here(Recipe::Tick)
+            };
+            Some((heard, self.desc(&as_sounding, &arrives, gain, false)))
+        });
+        let heard: Vec<(Heard, PlayDesc)> = heard.collect();
+        for (words, from, gain) in self.brought.play(audio, mods, &heard) {
+            if gain >= CAPTION_GAIN {
+                self.caption(words, from, ear);
+            }
+        }
     }
 
     /// Brings the voices that go on in line with what goes on.
@@ -564,11 +608,8 @@ impl Mixer {
         }
     }
 
-    fn caption(&mut self, sounding: &Sounding, ear: &Transform) {
-        let Some(words) = sounding.recipe.caption() else {
-            return;
-        };
-        let side = sounding.from.map_or("", |(place, _)| {
+    fn caption(&mut self, words: String, from: Option<DVec3>, ear: &Transform) {
+        let side = from.map_or("", |place| {
             let way = (place - ear.translation).normalize_or(DVec3::ZERO);
             let right = way.dot(ear.rotation.rotate(Vec3::X).as_dvec3());
             if right > ASIDE {

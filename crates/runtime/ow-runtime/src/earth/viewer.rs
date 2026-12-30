@@ -49,6 +49,7 @@ use crate::earth::run_layer::RunLayer;
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
+use crate::earth::skins::SkinLayer;
 use crate::earth::skirting::SkirtingLayer;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
@@ -74,7 +75,7 @@ use crate::garbage_truck_mesh::reached_m;
 use crate::play::lamps::shown_by;
 use crate::play::round_of_tile;
 use crate::play::runs::RunsAsk;
-use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
+use crate::play::sound::{FixedSound, FromMods, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
 use crate::telescope_mesh::LOOKS_FROM_M;
@@ -407,6 +408,7 @@ pub struct EarthViewer {
     grunion: GrunionLayer,
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
+    skins: SkinLayer,
     /// How long the viewer has run, in seconds: the clock trains keep while
     /// there is no server to share one.
     viewed_seconds: f64,
@@ -818,6 +820,7 @@ impl EarthViewer {
             grunion: GrunionLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
+            skins: SkinLayer::default(),
             viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
             sun_rad: 0.0,
@@ -1919,6 +1922,11 @@ impl EarthViewer {
                 flocks_up: self.pigeons.rose(),
                 sun_rad: self.by_light_rad,
                 hour: Hud::hour(status, place.longitude_rad.to_degrees()),
+                from_mods: (!context.session.mods.mods.is_empty()).then_some(FromMods {
+                    mods: &context.session.mods,
+                    played: context.mod_sounds,
+                    quiet: self.landmarks.ruined(),
+                }),
             },
         );
         true
@@ -3511,7 +3519,18 @@ impl ClientModule for EarthViewer {
         self.landmarks
             .take_mods(context.ports, &context.session.mods);
         self.landmarks.show_damage(context.damage);
+        self.skins.update(
+            context.ports,
+            &mut self.inbox,
+            &context.session.mods,
+            &mut self.landmarks,
+            &moment,
+        );
         self.landmarks.update(context.ports, &moment);
+        let (shown, failed) = self.skins.count();
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("mods.files_shown", shown as f64);
+        telemetry.gauge("mods.files_failed", failed as f64);
         // They are drawn with the next frame, and are to be on their ride then.
         let next = Moment {
             seconds: moment.seconds + elapsed,

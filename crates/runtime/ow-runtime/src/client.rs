@@ -6,7 +6,7 @@ use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Whe
 use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::SettingsKeeper;
-use crate::{ClientPorts, OriginTracker, Presenter, Settings};
+use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, Settings};
 use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
@@ -29,6 +29,8 @@ use std::collections::BTreeMap;
 
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
+/// The most sounds of mods that are begun in one frame.
+const MOST_MOD_SOUNDS: usize = 16;
 
 /// The most one frame counts towards how long nothing has been heard, in seconds:
 /// a window that was hidden for an hour has not listened for an hour.
@@ -80,6 +82,18 @@ pub struct SessionNews {
     pub mods: ModsHere,
 }
 
+/// A sound that a mod's script has played once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModSound {
+    /// The number of its file.
+    pub file: u32,
+    /// The number of the place it comes from, or `None` for one that is heard
+    /// as if at the ear.
+    pub place: Option<u32>,
+    /// How far off it is heard, in metres.
+    pub within_m: f32,
+}
+
 /// The mods of a server's world, as it told of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModsHere {
@@ -91,10 +105,13 @@ pub struct ModsHere {
     /// How high the feet of their places are that are known, by number
     /// through all of them, in metres above the ellipsoid.
     pub feet: BTreeMap<u32, f64>,
+    /// The files they bring, as far as they have come.
+    pub files: FilesHere,
 }
 
 impl ModsHere {
     fn replace(&mut self, mods: Vec<ModShown>) {
+        self.files.turn_to(&mods);
         self.mods = mods;
         self.feet.clear();
         self.count += 1;
@@ -138,6 +155,8 @@ pub struct ClientContext<'a> {
     pub session: &'a SessionNews,
     /// What was heard said since the previous frame, as it came.
     pub speech: &'a [Speech],
+    /// What the scripts of mods had played since the previous frame.
+    pub(crate) mod_sounds: &'a [ModSound],
     /// What the server said about challenges since the previous frame.
     pub(crate) challenge_news: &'a [ChallengeNews],
     /// What the server said was heard since the previous frame.
@@ -528,6 +547,9 @@ pub struct Client {
     noises: Vec<Noise>,
     /// What the server said about challenges since the last frame.
     challenge_news: Vec<ChallengeNews>,
+    mod_sounds: Vec<ModSound>,
+    /// How long this client has run, in real seconds.
+    running_s: f64,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
     /// The invitation it comes with, or empty.
@@ -582,6 +604,8 @@ impl Client {
             speech: Vec::new(),
             noises: Vec::new(),
             challenge_news: Vec::new(),
+            mod_sounds: Vec::new(),
+            running_s: 0.0,
             identity: None,
             invitation: String::new(),
             handed: false,
@@ -810,6 +834,34 @@ impl Client {
                 let known = feet.into_iter().filter(|(it, _)| (*it as usize) < most);
                 self.session.mods.feet.extend(known);
             }
+            Modded::Part { file, part, bytes } => {
+                let files = &mut self.session.mods.files;
+                let before = files.here();
+                if let Err(error) = files.take(file, part, &bytes) {
+                    (self.ports.telemetry).log(Severity::Warning, "session", &error);
+                } else if files.here() > before {
+                    let line = format!(
+                        "{} of {} files of the mods are here",
+                        files.here(),
+                        files.many()
+                    );
+                    (self.ports.telemetry).log(Severity::Info, "session", &line);
+                }
+            }
+            Modded::Sound {
+                file,
+                place,
+                within_m,
+            } => {
+                // No more than one could tell apart.
+                if self.mod_sounds.len() < MOST_MOD_SOUNDS {
+                    self.mod_sounds.push(ModSound {
+                        file,
+                        place,
+                        within_m,
+                    });
+                }
+            }
         }
     }
 
@@ -939,7 +991,8 @@ impl Client {
                     | MessageKind::Ask
                     | MessageKind::GroupAsk
                     | MessageKind::About
-                    | MessageKind::ChallengeAsk,
+                    | MessageKind::ChallengeAsk
+                    | MessageKind::ModAsk,
                 )
                 | None => Ok(()),
             };
@@ -1203,12 +1256,22 @@ impl Client {
         }
     }
 
+    /// Asks the server for the parts of its mods' files that are wanted next.
+    fn ask_for_files(&mut self, real_seconds: f64) {
+        self.running_s += real_seconds;
+        for ask in self.session.mods.files.asks(self.running_s) {
+            // One that does not get through is asked for again after a while.
+            let _ = (self.ports.net).broadcast(Delivery::ReliableOrdered, ask.encode());
+        }
+    }
+
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, real_seconds: f64) {
         let elapsed_seconds = real_seconds * self.pace();
         let span = self.ports.telemetry.begin_span("client.receive");
         self.unheard_s += real_seconds.clamp(0.0, FRAME_COUNTS_S);
         self.receive();
+        self.ask_for_files(real_seconds);
         // A world that waits is drawn as it was, with nothing on its way.
         let world_seconds = if self.is_waiting() {
             0.0
@@ -1345,6 +1408,7 @@ impl Client {
             runs_store,
             files,
             challenge_news,
+            mod_sounds,
             narrator,
             ..
         } = self;
@@ -1358,6 +1422,7 @@ impl Client {
             speech,
             noises,
             challenge_news,
+            mod_sounds,
             input: &input,
             steering,
             on_screen: &on_screen,
@@ -1440,6 +1505,7 @@ impl Client {
         self.speech.clear();
         self.noises.clear();
         self.challenge_news.clear();
+        self.mod_sounds.clear();
     }
 }
 

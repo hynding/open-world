@@ -80,8 +80,8 @@ pub struct ClientPorts {
     pub platform: Box<dyn PlatformPort>,
     /// The client's network endpoint.
     pub net: Box<dyn NetPort>,
-    /// Model decoding.
-    pub models: Box<dyn ModelPort>,
+    /// Model decoding, shared with the jobs that decode.
+    pub models: Arc<dyn ModelPort>,
     /// Skeletal animation.
     pub animation: Box<dyn AnimationPort>,
     /// Cached tiles, settings and packages.
@@ -122,7 +122,7 @@ impl ClientPorts {
             ui: Box::new(NullUi::new()),
             platform: Box::new(NullPlatform::new()),
             net: Box::new(NullNet),
-            models: Box::new(NullModels),
+            models: Arc::new(NullModels),
             animation: Box::new(NullAnimation::new()),
             storage: Box::new(MemoryStorage::new()),
             task: Box::new(InlineTasks::new()),
