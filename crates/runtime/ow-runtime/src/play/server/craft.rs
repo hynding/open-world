@@ -1413,7 +1413,36 @@ impl PlayServer {
             self.craft_spawned[1] = true;
             self.craft_spawned[4] = true;
         }
-        if !self.craft_spawned[0] {
+        if !self.craft_spawned[5] {
+            let at = spot(HELICOPTER_PARKED_AT_M.0, HELICOPTER_PARKED_AT_M.1);
+            let rules = self.gear.helicopter;
+            if rules.present < 0.5 {
+                self.craft_spawned[5] = true;
+            } else if context
+                .clock
+                .tick()
+                .0
+                .is_multiple_of(ROOM_LOOKED_FOR_EVERY_TICKS)
+            {
+                let room = self.room_near(at, HELICOPTER_ROOM_M);
+                self.craft_spawned[5] = room != Room::Unknown;
+                if let Room::At(ground) = room
+                    && ground.height_m > sea + 0.5
+                {
+                    let height_m = ground.height_m + rules.gear_height_m;
+                    let place = Geodetic { height_m, ..ground };
+                    self.add_craft(
+                        context,
+                        Craft::parked_helicopter(height_m, heading),
+                        place,
+                        heading,
+                    );
+                }
+            }
+        }
+
+        // After the helicopter, which needs more room and so gets its place first.
+        if self.craft_spawned[5] && !self.craft_spawned[0] {
             let at = spot(PLANE_PARKED_AT_M.0, PLANE_PARKED_AT_M.1);
             if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
                 && context
@@ -1442,34 +1471,6 @@ impl PlayServer {
                     self.add_craft(
                         context,
                         Craft::parked_plane(height_m, heading),
-                        place,
-                        heading,
-                    );
-                }
-            }
-        }
-
-        if !self.craft_spawned[5] {
-            let at = spot(HELICOPTER_PARKED_AT_M.0, HELICOPTER_PARKED_AT_M.1);
-            let rules = self.gear.helicopter;
-            if rules.present < 0.5 {
-                self.craft_spawned[5] = true;
-            } else if context
-                .clock
-                .tick()
-                .0
-                .is_multiple_of(ROOM_LOOKED_FOR_EVERY_TICKS)
-            {
-                let room = self.room_near(at, HELICOPTER_ROOM_M);
-                self.craft_spawned[5] = room != Room::Unknown;
-                if let Room::At(ground) = room
-                    && ground.height_m > sea + 0.5
-                {
-                    let height_m = ground.height_m + rules.gear_height_m;
-                    let place = Geodetic { height_m, ..ground };
-                    self.add_craft(
-                        context,
-                        Craft::parked_helicopter(height_m, heading),
                         place,
                         heading,
                     );
