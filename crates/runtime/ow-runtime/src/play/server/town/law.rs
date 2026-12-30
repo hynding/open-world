@@ -37,7 +37,7 @@ const OFFICER_COLOR: [f32; 4] = [0.08, 0.10, 0.28, 1.0];
 /// How long an officer stays beside a player they have stopped, in seconds.
 const OFFICER_STAYS_S: f64 = 6.0;
 /// How long a player is told what the law has done, in seconds.
-const TOLD_FOR_S: f64 = 8.0;
+pub(super) const TOLD_FOR_S: f64 = 8.0;
 /// How far from someone on foot an officer gets out of their car, in metres.
 const GETS_OUT_WITHIN_M: f64 = 45.0;
 /// A police car this near someone on foot stops wherever it is, in metres.
@@ -48,7 +48,7 @@ const STOOD_S: f64 = 0.4;
 /// How often a police car is told where the player is, in ticks.
 const TOLD_EVERY_TICKS: u64 = 60;
 /// A player who drives slower than this has pulled over, in metres per second.
-const PULLED_OVER_M_S: f64 = 1.5;
+pub(super) const PULLED_OVER_M_S: f64 = 1.5;
 /// How far a player who drives off gets from an officer on foot before a car
 /// takes over, in metres.
 const CAR_TAKES_OVER_M: f64 = 80.0;
@@ -83,7 +83,7 @@ const TURNS_RAD: [f64; 6] = [0.0, 0.5, 1.0, 1.5, 2.1, 2.7];
 /// Whoever has not come nearer for so long goes through what is in the way, in seconds.
 const HELD_UP_S: f64 = 12.0;
 /// The numbers police cars have, which no place on a lane is likely to have.
-const POLICE_CAR_IDS: u64 = 0x636f_7000_0000_0000;
+pub(super) const POLICE_CAR_IDS: u64 = 0x636f_7000_0000_0000;
 /// How far above and below them a player can push someone, in metres.
 const PUSH_HEIGHT_M: f64 = 1.5;
 
@@ -92,6 +92,15 @@ const PUSH_HEIGHT_M: f64 = 1.5;
 /// taken on the next tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seek;
+
+/// Asks whether somebody at a place would see the first player there is, put in the server's
+/// world as a resource by a tool or a check. The next tick answers with [`SeenFrom`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LookFrom(pub Geodetic);
+
+/// Whether the player was seen from the place of the last [`LookFrom`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SeenFrom(pub bool);
 
 /// What the law has done in a session, kept as a resource of the
 /// server's world for checks and tools to read.
@@ -119,6 +128,12 @@ pub struct LawWatch {
     pub officers: Vec<Geodetic>,
     /// How many times the police on patrol saw a player drive too fast or over a red light.
     pub seen_driving: u32,
+    /// How many times the police have closed the road ahead of a player.
+    pub blocks: u32,
+    /// Where they did last.
+    pub last_block: Option<Geodetic>,
+    /// How many of their cars stand across a road now.
+    pub blocking: usize,
     /// How many times something against the law was done with nobody to see it.
     pub unseen: u32,
     /// How many times a player was taken to a police station.
@@ -606,7 +621,7 @@ impl PlayServer {
         let from_m = rules.officer_from_m.max(0.0) + before.count() as f64 * FROM_FARTHER_M;
         let start = self.town.officer_start(to, facing_rad, from_m);
         let mut officer = officer(start);
-        officer.entity = Some(self.officer_figure(start, context));
+        officer.entity = Some(self.officer_figure(start, 0.0, context));
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -661,12 +676,17 @@ impl PlayServer {
         }
     }
 
-    /// Puts an officer on foot at a place.
-    fn officer_figure(&self, at: Geodetic, context: &mut ServerContext<'_>) -> Entity {
+    /// Puts an officer on foot at a place, who faces a compass direction, in radians.
+    pub(super) fn officer_figure(
+        &self,
+        at: Geodetic,
+        faces_rad: f64,
+        context: &mut ServerContext<'_>,
+    ) -> Entity {
         let size = self.person_size();
         let (entity, _) = spawn_replicated(
             context.world,
-            Self::person_transform(at, 0.0),
+            Self::person_transform(at, faces_rad),
             Appearance::Figure {
                 kind: StandIn::Person,
                 size: Vec3::new(size.x, size.y, size.z),
@@ -726,7 +746,7 @@ impl PlayServer {
         let Some(car) = car else {
             // It is a wreck, or gone: on by foot from there.
             officer.car = None;
-            officer.entity = Some(self.officer_figure(officer.place, context));
+            officer.entity = Some(self.officer_figure(officer.place, officer.heading_rad, context));
             return false;
         };
         officer.place = car.place;
@@ -748,7 +768,7 @@ impl PlayServer {
                 sin * out_m,
                 car.place.height_m,
             );
-            officer.entity = Some(self.officer_figure(officer.place, context));
+            officer.entity = Some(self.officer_figure(officer.place, officer.heading_rad, context));
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
@@ -1033,6 +1053,12 @@ impl PlayServer {
             let raised = player.attention.offend(rules.sought_at, &rules);
             self.answers(peer, raised, context);
         }
+        if let Some(LookFrom(eyes)) = context.world.remove_resource()
+            && let Some(player) = self.players.values().next()
+        {
+            let sees = self.sees(eyes, player, context.ports.physics.as_ref());
+            context.world.insert_resource(SeenFrom(sees));
+        }
         self.reinforce(context);
         // Those who are done, and those whose player has gone.
         let mut officers = std::mem::take(&mut self.town.officers);
@@ -1110,7 +1136,7 @@ impl PlayServer {
             let turn = context.clock.tick().0 + officer.set_out_m.to_bits();
             if turn.is_multiple_of(SEES_EVERY_TICKS) {
                 officer.sees = apart(officer.place, now.0).0 <= within_m
-                    && self.sees(officer.eyes(), now.0, now.1.is_some(), physics);
+                    && self.sees(officer.eyes(), player, physics);
             }
             is_seen |= officer.sees;
         }

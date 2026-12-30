@@ -333,6 +333,7 @@ impl PlayServer {
             )
         {
             player.character.facing_rad = heading_rad;
+            player.character.leaves_cover();
             return true;
         }
         false
@@ -376,6 +377,7 @@ impl PlayServer {
             if player.fighter.bout.is_guarding() || holds {
                 // A guard or a grip faces where its holder looks.
                 player.character.facing_rad = f64::from(ask.heading_rad);
+                player.character.leaves_cover();
             }
             if lands {
                 blows.push((*peer, ask.crouch, ask.seen_tick));

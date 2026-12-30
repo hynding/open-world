@@ -44,6 +44,7 @@ const fn part(across_m: (f64, f64), out_m: (f64, f64), up_m: (f64, f64), color: 
     }
 }
 
+const PLASTER: [u8; 3] = [222, 218, 210];
 const PINE: [u8; 3] = [166, 120, 74];
 const WALNUT: [u8; 3] = [118, 84, 56];
 const DARK_WALNUT: [u8; 3] = [84, 58, 40];
@@ -88,6 +89,21 @@ const KITCHEN: [Part; 12] = [
     part((0.56, 0.59), (0.08, 0.24), (1.12, 1.15), STEEL),
     part((0.0, 1.19), (0.0, 0.32), (1.45, 2.1), CUPBOARD),
     part((1.8, 2.4), (0.0, 0.32), (1.45, 2.1), CUPBOARD),
+];
+/// A small bathroom of its own walls: those, a shower with its screen, a basin and a toilet.
+const BATHROOM: [Part; 12] = [
+    part((0.0, 0.08), (0.0, 1.9), (0.0, 2.15), PLASTER),
+    part((2.22, 2.3), (0.0, 1.9), (0.0, 2.15), PLASTER),
+    part((0.08, 0.3), (1.82, 1.9), (0.0, 2.15), PLASTER),
+    part((1.1, 2.22), (1.82, 1.9), (0.0, 2.15), PLASTER),
+    part((0.3, 1.1), (1.82, 1.9), (2.0, 2.15), PLASTER),
+    part((0.0, 2.3), (0.0, 1.9), (2.15, 2.2), PLASTER),
+    part((0.21, 0.59), (0.01, 0.2), (0.0, 0.81), CUPBOARD),
+    part((0.21, 0.59), (0.2, 0.63), (0.0, 0.43), CUPBOARD),
+    part((0.72, 1.27), (0.01, 0.41), (0.72, 0.84), CUPBOARD),
+    part((0.9, 1.1), (0.07, 0.27), (0.0, 0.72), CUPBOARD),
+    part((1.42, 2.22), (0.0, 0.81), (0.0, 0.09), CUPBOARD),
+    part((1.39, 1.41), (0.0, 0.81), (0.08, 1.92), STEEL),
 ];
 /// A table with a bowl on it.
 const TABLE: [Part; 6] = [
@@ -140,16 +156,16 @@ impl Story {
     /// What stands there, the first the farthest from the door.
     fn pieces(self) -> impl Iterator<Item = &'static Piece> {
         let numbers: &[usize] = match self {
-            Self::All => &[0, 1, 2, 3, 4, 5],
+            Self::All => &[0, 2, 6, 1, 3, 4, 5],
             Self::Ground => &[2, 3, 4, 5],
-            Self::Upper => &[0, 1, 5],
+            Self::Upper => &[0, 6, 1, 5],
         };
         numbers.iter().filter_map(|number| PIECES.get(*number))
     }
 }
 
 /// What a home has, the first the farthest from its door.
-const PIECES: [Piece; 6] = [
+const PIECES: [Piece; 7] = [
     Piece {
         size_m: (1.5, 2.0),
         off_wall_m: 0.02,
@@ -185,6 +201,12 @@ const PIECES: [Piece; 6] = [
         off_wall_m: 0.02,
         parts: &BOOKCASE,
         model: (Prop::Bookcase, WALNUT),
+    },
+    Piece {
+        size_m: (2.3, 1.9),
+        off_wall_m: 0.0,
+        parts: &BATHROOM,
+        model: (Prop::Bathroom, PLASTER),
     },
 ];
 /// How far from the middle of the door the nearest point of anything is, in
@@ -302,6 +324,16 @@ fn places(
         stand.extend(found.map(|corners| (piece, corners)));
     }
     stand
+}
+
+/// The same by what each piece is, with how wide and how deep it is, in metres.
+pub(crate) fn standing(
+    room: (&[Plan], Plan, &[Standing]),
+    story: Story,
+    thick_m: f64,
+) -> impl Iterator<Item = (Prop, Plan, Standing)> {
+    let stand = places(room, story, thick_m).into_iter();
+    stand.map(|(piece, corners)| (piece.model.0, piece.size_m, corners))
 }
 
 /// Adds the furniture of a room of a home to its building's mesh. The room has these corners, the

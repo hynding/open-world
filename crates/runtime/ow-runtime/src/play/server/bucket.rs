@@ -262,6 +262,7 @@ impl PlayServer {
                 escalators: (&[], 0.0),
                 carried_m_s: DVec3::ZERO,
                 traffic: &[],
+                others: &[],
             };
             let water_m = around.water_m(0.0, 0.0);
             let ground_m = self

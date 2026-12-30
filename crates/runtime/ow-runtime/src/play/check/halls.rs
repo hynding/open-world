@@ -34,7 +34,7 @@ pub struct HallReport {
 }
 
 /// Starts a session before a building and walks into it, up to its desk.
-fn at_the_desk(physics: Box<dyn PhysicsPort>, hall: Hall) -> Result<Session, String> {
+pub(super) fn at_the_desk(physics: Box<dyn PhysicsPort>, hall: Hall) -> Result<Session, String> {
     let mut coast = Coast::new()?;
     coast.hall_north_m = Some((NORTH_M, hall));
     let start = coast.place(0.0, 0.0);

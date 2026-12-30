@@ -229,6 +229,14 @@ pub enum Recipe {
     Sporty,
     /// The beeps of a truck that goes backwards.
     Backing,
+    /// Water running from a tap or a shower.
+    RunningTap,
+    /// The motor and the chain of a garage door.
+    GarageMotor,
+    /// The bell of a burglar alarm.
+    AlarmBell,
+    /// The horn of a fire alarm: three blasts and a rest.
+    FireHorn,
 
     /// A choice made.
     Tick,
@@ -263,7 +271,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 107] = [
+        const PLAIN: [Recipe; 111] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -367,6 +375,10 @@ impl Recipe {
             Ask,
             Sporty,
             Backing,
+            RunningTap,
+            GarageMotor,
+            AlarmBell,
+            FireHorn,
             Tick,
             Open,
             Coins,
@@ -434,6 +446,9 @@ impl Recipe {
                 | Bubbles
                 | Sporty
                 | Backing
+                | RunningTap
+                | AlarmBell
+                | FireHorn
         )
     }
 
@@ -555,6 +570,10 @@ impl Recipe {
             Talk | Ask => 66.0,
             Sporty => 87.0,
             Backing => 97.0,
+            RunningTap => 62.0,
+            GarageMotor => 80.0,
+            AlarmBell => 104.0,
+            FireHorn => 100.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -789,6 +808,17 @@ impl Recipe {
                 (1_100.0, 1_400.0),
                 (0.0, 0.2),
             ),
+            RunningTap => like((2.0, 8.0), (900.0, 5_000.0), (0.03, 1.0)),
+            // As long as the door takes.
+            GarageMotor => like((2.5, 4.0), (120.0, 1_500.0), (0.0, 0.6)),
+            AlarmBell => like((1.0, 4.0), (1_200.0, 4_500.0), (0.0, 0.4)),
+            // The horns of the signal that says to leave are near three thousand hertz.
+            FireHorn => pitched(
+                (3.9, 4.1),
+                (2_500.0, 3_500.0),
+                (2_800.0, 3_300.0),
+                (0.0, 0.2),
+            ),
 
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -853,6 +883,9 @@ impl Recipe {
             Creak => "creaking",
             Scrape => "metal scraping",
             Backing => "a truck backing up",
+            GarageMotor => "a garage door",
+            AlarmBell => "a burglar alarm",
+            FireHorn => "a fire alarm",
             Gale => "the wind howling",
             Bubbles => "bubbles",
             Fire => "fire crackling",
@@ -975,6 +1008,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 101 + 28);
+        assert_eq!(Recipe::all().count(), 105 + 28);
     }
 }

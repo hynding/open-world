@@ -101,6 +101,42 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
 }
 
 #[test]
+fn rescues_are_told() {
+    for (text, said) in [
+        (
+            "Someone is stuck on the cliff, 120 m to the north-west.",
+            "Alguien está atrapado en el acantilado, a 120 m al noroeste.",
+        ),
+        (
+            "\"Stay where you are. We are sending somebody.\"",
+            "\"Quédate donde estás. Enviamos a alguien.\"",
+        ),
+        (
+            "A rescue helicopter is on its way from Van Nuys.",
+            "Un helicóptero de rescate está en camino desde Van Nuys.",
+        ),
+        (
+            "They are safe. \"Thank you. I thought nobody would come.\"",
+            "Está a salvo. \"Gracias. Creía que no vendría nadie.\"",
+        ),
+        (
+            "The helicopter is 240 m away. Stay where you are",
+            "El helicóptero está a 240 m. Quédate donde estás",
+        ),
+        (
+            "7 Call for a rescue crew",
+            "7 Llamar a un equipo de rescate",
+        ),
+        (
+            "Swim to the beach, or press E to let go",
+            "Nada hasta la playa, o pulsa E para soltar",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}
+
+#[test]
 fn work_in_shops_is_told() {
     for (text, said) in [
         (

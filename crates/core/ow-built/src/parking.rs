@@ -55,13 +55,16 @@ pub struct ParkingPlace {
 }
 
 /// What a tile holds that nobody may park against: its roads, trees,
-/// buildings, street lights and the ways out of its shops.
+/// buildings, street lights and the ways out of its shops. With it are the places of its car
+/// parks, which take a while to find.
 pub struct ParkingRoom {
     frame: LocalFrame,
     clear: Clear,
     lights: Vec<(f64, f64)>,
     /// From each shop's door straight out.
     ways_out: Vec<((f64, f64), (f64, f64))>,
+    /// The places in its car parks.
+    bays: Vec<ParkingPlace>,
 }
 
 /// A point as metres east and north in a frame.
@@ -76,8 +79,15 @@ impl ParkingRoom {
     pub fn new(tile: &BuiltTile) -> Self {
         let frame = LocalFrame::at(tile.id.bounds().center());
         let here = |point: GeoPoint| local(&frame, point);
+        let clear = Clear::new(tile, &here);
+        let bays = if tile.id.level >= STREET_LIGHTS_FROM_LEVEL {
+            bays_to_park_in(tile, &clear)
+        } else {
+            Vec::new()
+        };
         Self {
-            clear: Clear::new(tile, &here),
+            clear,
+            bays,
             lights: street_lights(tile)
                 .iter()
                 .map(|light| here(light.point))
@@ -146,9 +156,8 @@ pub fn parking_places(
     let mut places = Vec::new();
     let asked = |_: (usize, bool), number: u32, _: f64| wanted(number);
     kerb_places(tile, room, asked, |place, _| places.push(place));
-    if tile.id.level >= STREET_LIGHTS_FROM_LEVEL {
-        places.extend(bays_to_park_in(tile, &room.clear, &wanted));
-    }
+    let bays = room.bays.iter().filter(|bay| wanted(bay.number));
+    places.extend(bays.copied());
     places
 }
 

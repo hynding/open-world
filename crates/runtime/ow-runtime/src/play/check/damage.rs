@@ -7,12 +7,13 @@
 //! built must be the same at every step, for the server and for the
 //! player.
 
-use super::{Coast, LEVEL, Session, expect, lock};
+use super::{Coast, LEVEL, Moment, Session, expect, lock};
 use crate::play::DamageWatch;
 use ow_destruction::DamageBook;
 use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, SaveGame};
+use std::f64::consts::{PI, TAU};
 
 /// The radius of the Earth used to turn angles into metres on the ground.
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
@@ -22,6 +23,11 @@ const RINGS: u32 = 6;
 /// How far north of the start the row of young trees stands, in metres:
 /// outside the tiles kept around the start.
 const SAPLINGS_NORTH_M: f64 = 700.0;
+/// How far east of the start the car goes north, in metres.
+const WAY_EAST_M: f64 = 3.5;
+/// How fast it is driven once it is hurt, in metres per second: faster, the brakes may throw
+/// it round.
+const HURT_CAR_M_S: f64 = 15.0;
 
 /// What the damage check measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,6 +82,17 @@ fn saved(session: &Session) -> Result<SaveGame, String> {
 
 fn told(session: &Session) -> DamageBook {
     lock(&session.shared).damage.clone()
+}
+
+/// Steers as a driver does whose hurt car pulls to one side: along the line due north that it
+/// began on, `onward` 1 for forwards and -1 for backwards.
+fn keep_to_the_way(session: &Session, now: &Moment, onward: f64) {
+    let along_rad = if onward > 0.0 { 0.0 } else { PI };
+    let back_rad = (-(now.east_m - WAY_EAST_M) * 0.02).clamp(-0.15, 0.15) * onward;
+    let goes_rad = now.course_rad.unwrap_or(along_rad);
+    let off_rad = (along_rad + back_rad - goes_rad + PI).rem_euclid(TAU) - PI;
+    let right = (off_rad * 2.0 * onward).clamp(-1.0, 1.0);
+    session.set(|input| input.right = right as f32);
 }
 
 /// Fells a tree with a car on `physics`, drops and reads back its tile,
@@ -173,8 +190,25 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
         }
         if let Some(moment) = session.step()? {
             north_m = moment.north_m;
+            keep_to_the_way(&session, &moment, 1.0);
+            // No faster than a hurt car is safe at.
+            let forward = f32::from(moment.speed_m_s < HURT_CAR_M_S);
+            session.set(|input| input.forward = forward);
         }
     }
+    // Gently, for it is to come back the way it went.
+    session.set(|input| input.forward = -0.25);
+    let mut is_slow = false;
+    for _ in 0..(60.0 * super::RATE_HZ) as u32 {
+        if let Some(moment) = session.step()? {
+            keep_to_the_way(&session, &moment, 1.0);
+            is_slow = moment.speed_m_s < 2.0;
+        }
+        if is_slow {
+            break;
+        }
+    }
+    expect(is_slow, || "the car did not brake".to_owned())?;
     session.set(|input| {
         input.forward = 0.0;
         input.jump = true;
@@ -204,7 +238,9 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
     session.set(|input| input.forward = -1.0);
     let mut read_again = false;
     for _ in 0..(240.0 * super::RATE_HZ) as u32 {
-        session.step()?;
+        if let Some(moment) = session.step()? {
+            keep_to_the_way(&session, &moment, -1.0);
+        }
         let held = watch(&session).tiles_held;
         if tiles.iter().all(|tile| held.contains(tile)) {
             read_again = true;
@@ -218,6 +254,7 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
     expect(read_again, || {
         format!("the trees' tiles {tiles:?} were never read again")
     })?;
+    session.set(|input| input.right = 0.0);
     session.run("stopping", 2.0)?;
     let save = saved(&session)?;
     expect(save.damage == book && told(&session) == book, || {

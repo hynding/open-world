@@ -3,7 +3,7 @@
 
 use super::film::Film;
 use crate::{Spelling, Steering};
-use ow_character::{Blocked, CameraKind, CameraRig, Ground, Surroundings};
+use ow_character::{Blocked, CameraKind, CameraRig, Ground, LEANS_OUT_M, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_platform::{InputEvent, Key, PointerButton};
@@ -25,6 +25,8 @@ const VEHICLE_FOCUS_M: f64 = 1.0;
 const VEHICLE_DISTANCE: f64 = 1.7;
 /// How far behind an aeroplane the camera sits compared with a person.
 const PLANE_DISTANCE: f64 = 4.0;
+/// How quickly it goes farther back once something is towed, and back again, in metres a second.
+const TOW_M_S: f64 = 4.0;
 /// How much further back the camera is behind a bus than behind a person,
 /// which has to clear all twelve metres of it.
 const BUS_DISTANCE: f64 = 3.6;
@@ -47,6 +49,9 @@ const SELF_LOWER_M: f64 = 0.62;
 /// How far behind a person under a parachute the camera sits compared
 /// with one on the ground, so the canopy overhead is in the picture.
 const PARACHUTE_DISTANCE: f64 = 3.5;
+/// How much farther to the side than the head of somebody who looks out round an end the
+/// camera behind them is, in metres.
+const PAST_THE_HEAD_M: f64 = 0.35;
 /// How far short of a wall behind the player the camera stops, in metres:
 /// enough that the wall is not cut open at the edge of the picture.
 const WALL_CLEARANCE_M: f64 = 0.45;
@@ -196,6 +201,8 @@ pub struct PlayControls {
     drawn_out: f64,
     /// How much lower than usual the camera follows them, in metres.
     low_m: f64,
+    /// How much farther back it is for what is towed, in metres.
+    towed_m: f64,
     /// How far right of the player it looks past them now, in metres.
     aside_m: f64,
     /// Whether the player looks at themselves, from ahead.
@@ -252,6 +259,11 @@ pub struct CameraRoom<'a> {
     pub looks_past: bool,
     /// How much lower than usual the player holds their head, in metres: they crouch or slide.
     pub low_m: f64,
+    /// How long what the player tows behind their vehicle is, in metres, or 0.
+    pub towed_m: f64,
+    /// How they lean out from behind something: more than 0 to the right of the view, less to
+    /// its left and 0 while they do not.
+    pub leans: f64,
 }
 
 impl PlayControls {
@@ -263,6 +275,7 @@ impl PlayControls {
             in_vehicle: false,
             drawn_out: 1.0,
             low_m: 0.0,
+            towed_m: 0.0,
             aside_m: 0.0,
             shows_self: false,
             turns: 1.0,
@@ -451,6 +464,31 @@ impl PlayControls {
     /// Lets go of every key and button that is held.
     pub fn let_go(&mut self) {
         self.held = Held::default();
+    }
+
+    /// Turns the camera to a compass heading and a pitch, in radians, and puts it so many
+    /// metres away.
+    pub(crate) fn aim_at(&mut self, heading_rad: f64, pitch_rad: f64, away_m: f64) {
+        (self.rig.heading_rad, self.rig.pitch_rad) = (heading_rad, pitch_rad);
+        self.rig.distance_m = away_m;
+    }
+
+    /// Has the camera sit so, whatever the player chose.
+    pub(crate) fn sit(&mut self, kind: CameraKind) {
+        self.rig.kind = kind;
+    }
+
+    /// Where the eyes of whoever is followed are.
+    pub(crate) fn eyes(
+        &mut self,
+        followed: &Transform,
+        activity: PlayerActivity,
+        room: &CameraRoom<'_>,
+    ) -> Geodetic {
+        let sits = std::mem::replace(&mut self.rig.kind, CameraKind::FirstPerson);
+        let (eyes, ..) = self.view(followed, activity, room);
+        self.rig.kind = sits;
+        eyes
     }
 
     /// The camera the controls turn.
@@ -681,6 +719,12 @@ impl PlayControls {
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,
         };
+        // Far enough back to see where it goes, above all when it is backed.
+        let step_m = TOW_M_S * room.elapsed_s.max(0.0);
+        self.towed_m += (room.towed_m - self.towed_m).clamp(-step_m, step_m);
+        if driving {
+            rig.distance_m += self.towed_m;
+        }
         let shows_self = self.shows_self && !driving && !activity.airborne();
         if shows_self {
             let ahead = frame.direction_to_local((followed.rotation * -Vec3::Z).as_dvec3());
@@ -700,6 +744,14 @@ impl PlayControls {
         let wanted_m = if shows_self {
             // Beside the list, which is at the left.
             0.0
+        } else if room.leans != 0.0 {
+            // With their head past the end of it, and farther to see beside it.
+            let more_m = if rig.kind == CameraKind::ThirdPerson {
+                PAST_THE_HEAD_M
+            } else {
+                0.0
+            };
+            (LEANS_OUT_M + more_m) * room.leans.signum()
         } else if room.looks_past && rig.kind == CameraKind::ThirdPerson {
             SHOULDER_M
         } else {
@@ -709,13 +761,16 @@ impl PlayControls {
         self.aside_m += (wanted_m - self.aside_m).clamp(-step_m, step_m);
         let (sin, cos) = rig.heading_rad.sin_cos();
         let aside = |far_m: f64| feet + DVec3::new(cos, 0.0, sin) * far_m;
-        if self.aside_m > 0.0 {
-            let wall_m = (room.wall_m)(place(feet), place(aside(SHOULDER_M + WALL_CLEARANCE_M)));
-            let free_m = wall_m.map_or(SHOULDER_M, |wall_m| (wall_m - WALL_CLEARANCE_M).max(0.0));
-            self.aside_m = self.aside_m.min(free_m);
+        if self.aside_m != 0.0 {
+            let far_m = self.aside_m.abs().max(SHOULDER_M);
+            let to = aside((far_m + WALL_CLEARANCE_M) * self.aside_m.signum());
+            let wall_m = (room.wall_m)(place(feet), place(to));
+            let free_m = wall_m.map_or(far_m, |wall_m| (wall_m - WALL_CLEARANCE_M).max(0.0));
+            self.aside_m = self.aside_m.clamp(-free_m, free_m);
         }
         let focus = aside(self.aside_m);
-        rig.distance_m *= 1.0 - (1.0 - SHOULDER_DISTANCE) * (self.aside_m / SHOULDER_M);
+        let past = (self.aside_m.abs() / SHOULDER_M).min(1.0);
+        rig.distance_m *= 1.0 - (1.0 - SHOULDER_DISTANCE) * past;
         // A lift and a carousel are inside what would stop the camera.
         let within = matches!(
             activity,
@@ -788,6 +843,8 @@ mod tests {
             elapsed_s: 1.0,
             looks_past: false,
             low_m: 0.0,
+            towed_m: 0.0,
+            leans: 0.0,
         }
     }
 
@@ -831,6 +888,8 @@ mod tests {
                 elapsed_s: 0.1,
                 looks_past: false,
                 low_m: 0.0,
+                towed_m: 0.0,
+                leans: 0.0,
             };
             let (eye, _, _) = controls.view(&followed, activity, &room);
             (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
@@ -851,6 +910,39 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_goes_back_for_what_is_towed_and_not_all_at_once() {
+        let mut controls = PlayControls::new(0.0);
+        let place = Geodetic::from_degrees(34.01, -118.49, 30.0);
+        let followed = Transform::from_translation(place.to_ecef());
+        let ground = |_: f64, _: f64| Some(30.0);
+        let mut behind_m = |towed_m: f64| {
+            let room = CameraRoom {
+                ground_m: &ground,
+                wall_m: &|_, _| None,
+                elapsed_s: 0.1,
+                looks_past: false,
+                low_m: 0.0,
+                leans: 0.0,
+                towed_m,
+            };
+            let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &room);
+            (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
+        };
+        let alone = behind_m(0.0);
+        let first = behind_m(4.0);
+        assert!((0.1..0.5).contains(&(first - alone)), "{alone} {first}");
+        for _ in 0..12 {
+            behind_m(4.0);
+        }
+        let towing = behind_m(4.0) - alone;
+        assert!((3.5..4.1).contains(&towing), "{towing}");
+        for _ in 0..12 {
+            behind_m(0.0);
+        }
+        assert!((behind_m(0.0) - alone).abs() < 0.01);
+    }
+
+    #[test]
     fn whoever_aims_is_looked_past_and_not_through_a_wall() {
         let mut controls = PlayControls::new(0.0);
         let place = Geodetic::from_degrees(34.01, -118.49, 30.0);
@@ -863,6 +955,8 @@ mod tests {
                 elapsed_s: 0.2,
                 looks_past: aims,
                 low_m: 0.0,
+                towed_m: 0.0,
+                leans: 0.0,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
             frame.to_local(eye.to_ecef()).x
@@ -1055,6 +1149,8 @@ mod tests {
         // Somebody crouched is looked at lower.
         let low = CameraRoom {
             low_m: 0.6,
+            towed_m: 0.0,
+            leans: 0.0,
             ..open(&ground)
         };
         let (crouched, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &low);

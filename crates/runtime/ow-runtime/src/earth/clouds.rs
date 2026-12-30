@@ -6,7 +6,7 @@
 //! repeats and moves with the wind.
 
 use super::shade::{CloudShade, Overhead, Shades};
-use super::sky::CLOUD_STOPS_SUN;
+use super::sky::{CLOUD_STOPS_SUN, deck_stops};
 use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, smoothstep};
@@ -272,7 +272,8 @@ impl CloudLayer {
             (f64::from(*step) / COVER_STEPS).clamp(0.0, 1.0)
         });
         // Single clouds are thinner than a sky full of them.
-        let most = LONE_CLOUD_STOPS + (CLOUD_STOPS_SUN - LONE_CLOUD_STOPS) * cover;
+        let most =
+            LONE_CLOUD_STOPS + (CLOUD_STOPS_SUN - LONE_CLOUD_STOPS) * cover + deck_stops(cover);
         let stops = |east_m: f64, south_m: f64| {
             most * f64::from(solid_at(noise_at(noise, east_m, south_m), level))
         };

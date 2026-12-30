@@ -72,6 +72,7 @@ pub fn check_kerb(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KerbRepo
         let _ = config.rules.set("traffic.density", 0.0);
         let _ = config.rules.set("traffic.parked_share", 0.5);
         let _ = config.rules.set("time.fixed_hour", 3.5);
+        let _ = config.rules.set("alarm.share", 1.0);
     })?;
     let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the cars being put out", 3.0)?;
@@ -196,6 +197,11 @@ pub fn check_kerb(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KerbRepo
     expect(told.starts_with("This is someone's car."), || {
         format!("whoever took the car was told {told:?}")
     })?;
+    let flashing = session.status().signals;
+    expect(
+        told.contains("Its alarm goes off.") && flashing.iter().any(|it| it.to_right),
+        || format!("the car's alarm did not go off: {told:?} {flashing:?}"),
+    )?;
     let after = watch(&session);
     expect(after.taken == 1 && after.awake == 2, || {
         format!("{} taken and {} awake", after.taken, after.awake)

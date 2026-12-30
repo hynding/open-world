@@ -16,6 +16,10 @@ rule_struct! {
         sets_out_after_s: 6.0,
         /// How far along the roads it has to come at least, in metres.
         comes_from_m: 180.0,
+        /// How far along the roads the station may be that ambulances and fire engines
+        /// set out from, in metres. From one that is farther they come into view on that
+        /// side.
+        from_station_m: 900.0,
         /// How far from every player it is put on the road at least, in
         /// metres.
         out_of_sight_m: 130.0,

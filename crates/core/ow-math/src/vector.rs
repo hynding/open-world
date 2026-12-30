@@ -20,11 +20,13 @@ macro_rules! vector_type {
             pub const ONE: Self = Self { $($field: 1.0),+ };
 
             /// Builds a vector from its components.
+            #[inline]
             pub const fn new($($field: $scalar),+) -> Self {
                 Self { $($field),+ }
             }
 
             /// Builds a vector with every component set to `value`.
+            #[inline]
             pub const fn splat(value: $scalar) -> Self {
                 Self { $($field: value),+ }
             }
@@ -41,53 +43,63 @@ macro_rules! vector_type {
             }
 
             /// The dot product with `other`.
+            #[inline]
             pub fn dot(self, other: Self) -> $scalar {
                 0.0 $(+ self.$field * other.$field)+
             }
 
             /// The squared length, which avoids a square root when comparing.
+            #[inline]
             pub fn length_squared(self) -> $scalar {
                 self.dot(self)
             }
 
             /// The length.
+            #[inline]
             pub fn length(self) -> $scalar {
                 self.length_squared().sqrt()
             }
 
             /// The distance to `other`.
+            #[inline]
             pub fn distance(self, other: Self) -> $scalar {
                 (self - other).length()
             }
 
             /// This vector scaled to length one, or `None` when it is too short
             /// to have a direction.
+            #[inline]
             pub fn try_normalize(self) -> Option<Self> {
                 let len = self.length();
                 if len > <$scalar>::EPSILON && len.is_finite() { Some(self / len) } else { None }
             }
 
             /// This vector scaled to length one, or `fallback` when it has no direction.
+            #[inline]
             pub fn normalize_or(self, fallback: Self) -> Self {
                 self.try_normalize().unwrap_or(fallback)
             }
 
             /// Linear interpolation towards `other` by the fraction `t`.
+            #[inline]
             pub fn lerp(self, other: Self, t: $scalar) -> Self {
                 self + (other - self) * t
             }
 
             /// The smaller of each pair of components.
+            #[inline]
             pub fn min(self, other: Self) -> Self {
                 Self { $($field: self.$field.min(other.$field)),+ }
             }
 
             /// The larger of each pair of components.
+            #[inline]
             pub fn max(self, other: Self) -> Self {
                 Self { $($field: self.$field.max(other.$field)),+ }
             }
 
             /// The absolute value of each component.
+            #[inline]
             pub fn abs(self) -> Self {
                 Self { $($field: self.$field.abs()),+ }
             }
@@ -110,35 +122,44 @@ macro_rules! vector_type {
 
         impl Add for $name {
             type Output = Self;
+            #[inline]
             fn add(self, o: Self) -> Self { Self { $($field: self.$field + o.$field),+ } }
         }
         impl Sub for $name {
             type Output = Self;
+            #[inline]
             fn sub(self, o: Self) -> Self { Self { $($field: self.$field - o.$field),+ } }
         }
         impl Mul<$scalar> for $name {
             type Output = Self;
+            #[inline]
             fn mul(self, s: $scalar) -> Self { Self { $($field: self.$field * s),+ } }
         }
         impl Mul<$name> for $scalar {
             type Output = $name;
+            #[inline]
             fn mul(self, v: $name) -> $name { v * self }
         }
         impl Div<$scalar> for $name {
             type Output = Self;
+            #[inline]
             fn div(self, s: $scalar) -> Self { Self { $($field: self.$field / s),+ } }
         }
         impl Neg for $name {
             type Output = Self;
+            #[inline]
             fn neg(self) -> Self { Self { $($field: -self.$field),+ } }
         }
         impl AddAssign for $name {
+            #[inline]
             fn add_assign(&mut self, o: Self) { *self = *self + o; }
         }
         impl SubAssign for $name {
+            #[inline]
             fn sub_assign(&mut self, o: Self) { *self = *self - o; }
         }
         impl MulAssign<$scalar> for $name {
+            #[inline]
             fn mul_assign(&mut self, s: $scalar) { *self = *self * s; }
         }
         impl From<[$scalar; $count]> for $name {
@@ -212,6 +233,7 @@ macro_rules! vector3_extras {
             pub const Z: Self = Self::new(0.0, 0.0, 1.0);
 
             /// The cross product with `other`, following the right-hand rule.
+            #[inline]
             pub fn cross(self, other: Self) -> Self {
                 Self::new(
                     self.y * other.z - self.z * other.y,
@@ -240,6 +262,7 @@ vector3_extras!(DVec3, f64);
 
 impl DVec3 {
     /// Narrows to 32 bits. Only do this for positions already made relative to a nearby origin.
+    #[inline]
     pub fn as_vec3(self) -> Vec3 {
         Vec3::new(self.x as f32, self.y as f32, self.z as f32)
     }
@@ -247,6 +270,7 @@ impl DVec3 {
 
 impl Vec3 {
     /// Widens to 64 bits.
+    #[inline]
     pub fn as_dvec3(self) -> DVec3 {
         DVec3::new(f64::from(self.x), f64::from(self.y), f64::from(self.z))
     }

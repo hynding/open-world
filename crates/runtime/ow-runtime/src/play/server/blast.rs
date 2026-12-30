@@ -14,6 +14,7 @@ use ow_destruction::{BlastRules, blast_kpa};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Vec3};
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, StandIn};
 use ow_sound::NoiseKind;
@@ -27,6 +28,8 @@ const UPWARD: f32 = 0.35;
 const TUMBLES_RAD_M: f32 = 0.5;
 /// How far over the ground the blast is, in metres.
 const OVER_GROUND_M: f64 = 0.5;
+/// How high the middle of somebody on their feet is, in metres.
+const CHEST_M: f64 = 1.1;
 /// A prop this heavy goes half as fast as something light, in kilograms.
 const HALF_AS_FAST_KG: f32 = 60.0;
 /// How many windows of houses and offices one blast breaks at most, since everyone is told of
@@ -166,6 +169,7 @@ impl PlayServer {
         );
         let middle = over.to_ecef();
         self.noise.make(NoiseKind::Blast, middle, energy_j);
+        self.bells.smells_smoke(middle);
         self.blasts.recent.push(Recent {
             at_s: now_s,
             middle,
@@ -176,7 +180,7 @@ impl PlayServer {
         self.blast_windows(middle, energy_j, context);
         self.blast_walls(middle, energy_j, context);
         self.blast_posts(middle, energy_j, context);
-        self.blast_people(middle, energy_j);
+        self.blast_people(over, energy_j, context.ports.physics.as_ref());
         let ran = self
             .town
             .frighten(place, self.blasts.rules.frightens_m.max(0.0));
@@ -333,13 +337,34 @@ impl PlayServer {
     }
 
     /// Has whoever stands too near be knocked over when next that is looked at.
-    fn blast_people(&mut self, middle: DVec3, energy_j: f64) {
+    /// A wall between them and the blast takes most of it off them, and so does whatever
+    /// somebody who keeps low is behind.
+    fn blast_people(&mut self, over: Geodetic, energy_j: f64, physics: &dyn PhysicsPort) {
         let rules = self.blasts.rules;
-        let mut places = self.town.on_their_feet();
-        places.extend(self.players.values().map(|player| player.place));
-        for place in places {
+        let middle = over.to_ecef();
+        let mut places: Vec<(Geodetic, bool)> = self
+            .town
+            .on_their_feet()
+            .into_iter()
+            .map(|place| (place, false))
+            .collect();
+        for player in self.players.values() {
+            // One in the open is as good as in sight of it.
+            let is_behind = player.driving.is_none() && !self.sees(over, player, physics);
+            places.push((player.place, is_behind));
+        }
+        for (place, is_behind) in places {
             let at = place.to_ecef();
             let kpa = blast_kpa(energy_j, at.distance(middle));
+            if kpa < rules.knocks_kpa {
+                continue;
+            }
+            let is_behind = is_behind || !self.is_in_line(over, place, CHEST_M, physics);
+            let kpa = if is_behind {
+                kpa * rules.behind_share.clamp(0.0, 1.0)
+            } else {
+                kpa
+            };
             if kpa < rules.knocks_kpa {
                 continue;
             }

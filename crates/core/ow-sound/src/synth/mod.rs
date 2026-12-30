@@ -126,6 +126,10 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Ask => life::ask(),
         Sporty => machines::sporty(recipe.made_at()),
         Backing => machines::backing(),
+        RunningTap => weather::running_tap(),
+        GarageMotor => machines::garage_motor(),
+        AlarmBell => machines::alarm_bell(),
+        FireHorn => machines::fire_horn(),
 
         Tick => fair::tick(),
         Open => fair::open(),

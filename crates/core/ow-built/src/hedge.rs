@@ -17,6 +17,8 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 /// How much room is left beside a door and at the end of a wall, in metres.
 const FROM_DOOR_M: f64 = 0.6;
 const FROM_END_M: f64 = 0.3;
+/// How much is left between a door and what climbs the wall beside it, in metres.
+const CLIMBER_FROM_DOOR_M: f64 = 1.0;
 /// The walls of a front beside the one with the door: the shortest that counts and how far back
 /// or forward one may be, in metres, how nearly it looks the same way, as the cosine of what is
 /// between, and the most walls planted before one house.
@@ -262,10 +264,23 @@ impl Bed<'_> {
         };
         let first = rng.index(2);
         let mut either = [ends[first], ends[1 - first]].into_iter();
-        let Some(from) = either.find(free) else {
+        let Some((from_m, way)) = either.find(free) else {
             return false;
         };
-        self.climber(from, (length_m, high_m), day_of_year, rng);
+        // Not over a door, nor over the number beside it.
+        let to_door_m = doors
+            .iter()
+            .map(|(start, end)| {
+                if way > 0.0 {
+                    start - from_m
+                } else {
+                    from_m - end
+                }
+            })
+            .filter(|away_m| *away_m > 0.0)
+            .fold(length_m, f64::min);
+        let room_m = to_door_m - CLIMBER_FROM_DOOR_M;
+        self.climber((from_m, way, room_m), (length_m, high_m), day_of_year, rng);
         true
     }
 

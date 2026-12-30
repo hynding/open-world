@@ -171,10 +171,12 @@ pub(crate) const CLIMBER_FOOT_M: f64 = 0.9;
 const CLIMBER_HIGH_M: f64 = 3.0;
 const UNDER_EAVES_M: f64 = 0.35;
 const CLIMBER_LONG_M: (f64, f64) = (2.0, 4.0);
-const BUNCH_EVERY_M: f64 = 0.55;
-const BUNCH_M: (f64, f64) = (0.45, 0.72);
+const BUNCH_EVERY_M: f64 = 0.3;
+const BUNCH_M: (f64, f64) = (0.34, 0.6);
 /// How far from the wall its bunches are, in metres.
-const BUNCH_OUT_M: (f64, f64) = (0.1, 0.38);
+const BUNCH_OUT_M: (f64, f64) = (0.1, 0.28);
+/// How far over the ground the lowest of them are, in metres.
+const CLIMBER_FROM_M: f64 = 0.4;
 
 /// Whether gardens look the same on two days, to anybody who does not measure it.
 pub fn gardens_look_alike(a: f64, b: f64) -> bool {
@@ -398,12 +400,28 @@ impl Bed<'_> {
         self.mesh.join([a, c, d]);
     }
 
+    /// A branch along the wall from one place on it to another, each given along the wall and
+    /// up from the ground, `wide_m` metres wide where it begins and half that where it ends.
+    fn branch(&mut self, from: (f64, f64), to: (f64, f64), wide_m: f64, out_m: f64) {
+        let bark = linear([112, 92, 72], 0.8);
+        let (along, up) = (to.0 - from.0, to.1 - from.1);
+        let long_m = along.hypot(up).max(1e-6);
+        let aside = (-up / long_m, along / long_m);
+        let corner = |of: (f64, f64), half_m: f64| {
+            self.at(of.0 + aside.0 * half_m, out_m, of.1 + aside.1 * half_m)
+        };
+        let [a, b] = [wide_m * 0.5, wide_m * -0.5].map(|half_m| corner(from, half_m));
+        let [c, d] = [wide_m * -0.25, wide_m * 0.25].map(|half_m| corner(to, half_m));
+        self.face_up([a, b, c], [bark; 3]);
+        self.face_up([a, c, d], [bark; 3]);
+    }
+
     /// Bougainvillea that grows from a place along the wall, goes up it and then along over the
     /// windows, on toward the end of the wall if `way` is 1 and toward its beginning if it is
-    /// -1. The wall is `wall_m` metres long and high.
+    /// -1, for `room_m` metres at most. The wall is `wall_m` metres long and high.
     pub(crate) fn climber(
         &mut self,
-        (from_m, way): (f64, f64),
+        (from_m, way, room_m): (f64, f64, f64),
         wall_m: (f64, f64),
         day_of_year: f64,
         rng: &mut SeededRng,
@@ -412,36 +430,47 @@ impl Bed<'_> {
         let out = during(day_of_year, CLIMBER_SPELL.0, CLIMBER_SPELL.1);
         let flowers = CLIMBER_FLOWERS.0 + (CLIMBER_FLOWERS.1 - CLIMBER_FLOWERS.0) * out;
         let top_m = (wall_m.1 - UNDER_EAVES_M).min(CLIMBER_HIGH_M);
-        let long_m = rng.range(CLIMBER_LONG_M.0, CLIMBER_LONG_M.1);
-        // The stem.
-        let bark = linear([112, 92, 72], 0.8);
-        let foot = [-0.04, 0.04].map(|aside| self.at(from_m + aside, 0.16, -0.1));
-        let stem_top = self.at(from_m, 0.12, top_m * 0.8);
-        self.face_up([foot[0], foot[1], stem_top], [bark; 3]);
-        let up_m = top_m - 0.5;
+        let long_m = rng
+            .range(CLIMBER_LONG_M.0, CLIMBER_LONG_M.1)
+            .min(room_m)
+            .max(0.0);
+        // Two stems that lean on each other, and the branch they end in.
+        let up_m = top_m - CLIMBER_FROM_M;
+        let bend_m = rng.range(-0.18, 0.18);
+        let half_way = (from_m + bend_m, top_m * 0.5);
+        self.branch((from_m, -0.1), half_way, 0.1, 0.09);
+        self.branch(half_way, (from_m, top_m * 0.95), 0.07, 0.09);
+        self.branch((from_m + 0.12, -0.1), (from_m, top_m * 0.7), 0.06, 0.12);
+        let along_to = (from_m + long_m * way, top_m - 0.05 * long_m);
+        self.branch((from_m, top_m * 0.95), along_to, 0.06, 0.09);
         let bunches = ((up_m + long_m) / BUNCH_EVERY_M) as usize;
-        for number in 0..bunches {
+        for number in 0..=bunches {
             let gone_m = number as f64 * BUNCH_EVERY_M;
             let half_m = rng.range(BUNCH_M.0, BUNCH_M.1);
-            let (along, up) = if gone_m < up_m {
-                (rng.range(-0.25, 0.25), 0.5 + gone_m)
+            let (along, up, half_m) = if gone_m < up_m {
+                // Fuller the higher up it is.
+                let share = 0.7 + 0.3 * gone_m / up_m;
+                (0.0, CLIMBER_FROM_M + gone_m, half_m * share)
             } else {
-                // It hangs a little lower the farther out it is.
+                // It hangs a little lower the farther out it is, and thins out.
                 let on_m = gone_m - up_m;
-                (on_m * way, top_m - half_m * 0.6 - 0.05 * on_m)
+                let share = 1.0 - 0.35 * on_m / long_m.max(0.1);
+                let half_m = half_m * share;
+                (on_m * way, top_m - half_m * 0.6 - 0.05 * on_m, half_m)
             };
             let along = from_m + along + rng.range(-0.12, 0.12);
-            if !(half_m * 0.6..wall_m.0 - half_m * 0.6).contains(&along) {
-                continue;
+            // Leaves close to the wall, and the flowers before them.
+            let blooms = rng.next_f64() < flowers;
+            let layers = [(CLIMBER_LEAF, 0.0, true), (bloom, 0.12, blooms)];
+            for (color, before_m, _) in layers.into_iter().filter(|(.., grows)| *grows) {
+                let along = along + rng.range(-0.1, 0.1);
+                if !(half_m * 0.6..wall_m.0 - half_m * 0.6).contains(&along) {
+                    continue;
+                }
+                let out_m = before_m + rng.range(BUNCH_OUT_M.0, BUNCH_OUT_M.1);
+                let faces = (rng.range(-0.4, 0.4), 1.0, rng.range(0.0, 0.6));
+                self.spray((along, out_m, up), faces, half_m, color, rng);
             }
-            let color = if rng.next_f64() < flowers {
-                bloom
-            } else {
-                CLIMBER_LEAF
-            };
-            let at = (along, rng.range(BUNCH_OUT_M.0, BUNCH_OUT_M.1), up);
-            let faces = (rng.range(-0.4, 0.4), 1.0, rng.range(0.0, 0.6));
-            self.spray(at, faces, half_m, color, rng);
         }
     }
 }

@@ -153,7 +153,7 @@ impl Flat {
             )
         };
         let local = |point: GeoPoint| self.local(point);
-        let near = nearest(tile, local(door.point), &local, WITHIN_M, has_houses)?;
+        let near = nearest(tile, door.point, &local, WITHIN_M, has_houses)?;
         let line = self.line(tile, near.number)?;
         let (on_m, start, grows) = self.on_road(&line, near.foot)?;
         let before_m = (self.from_m.0 + start.0) * grows.0 + (self.from_m.1 + start.1) * grows.1;
@@ -200,11 +200,22 @@ pub struct MailStop {
 /// Where the mail of a tile's houses is left, road by road: up one side the way the numbers
 /// grow, and down the other.
 pub fn mail_stops(tile: &BuiltTile) -> Vec<MailStop> {
+    let doors = house_doors(tile);
+    let bins = kerb_bins_before(tile, &doors);
+    mail_stops_before(tile, &doors, &bins)
+}
+
+/// [`mail_stops`] of a tile whose [`house_doors`] and the [`kerb_bins_before`] them are known,
+/// for it takes a while to find those.
+pub fn mail_stops_before(
+    tile: &BuiltTile,
+    doors: &[HouseDoor],
+    bins: &[KerbBins],
+) -> Vec<MailStop> {
     let Some(flat) = Flat::of(tile) else {
         return Vec::new();
     };
-    let doors = house_doors(tile);
-    let boxes: BTreeMap<u32, KerbBins> = letter_boxes(tile, &doors)
+    let boxes: BTreeMap<u32, &KerbBins> = with_letter_boxes(bins)
         .map(|(bins, _)| (bins.building, bins))
         .collect();
     let mut stops: Vec<((usize, bool, i64), MailStop)> = doors
@@ -249,16 +260,11 @@ pub fn mail_stops(tile: &BuiltTile) -> Vec<MailStop> {
 
 /// The places for bins that have a letter box beside them, each with a number from 0 to 1
 /// for how it looks.
-fn letter_boxes(
-    tile: &BuiltTile,
-    doors: &[HouseDoor],
-) -> impl Iterator<Item = (KerbBins, f32)> + use<> {
-    kerb_bins_before(tile, doors)
-        .into_iter()
-        .filter_map(|bins| {
-            let drawn = variation(bins.point);
-            (drawn < SHARE).then_some((bins, drawn / SHARE))
-        })
+fn with_letter_boxes(bins: &[KerbBins]) -> impl Iterator<Item = (&KerbBins, f32)> {
+    bins.iter().filter_map(|bins| {
+        let drawn = variation(bins.point);
+        (drawn < SHARE).then_some((bins, drawn / SHARE))
+    })
 }
 
 /// The way numbers grow on a street between two places, as one of the eight chief points of
@@ -319,9 +325,9 @@ pub fn add_house_numbers(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dy
             add_plate(mesh, door, *number, porch);
         }
     }
-    for (bins, drawn) in letter_boxes(tile, &doors) {
+    for (bins, drawn) in with_letter_boxes(&kerb_bins_before(tile, &doors)) {
         if let Some(number) = numbers.get(&bins.building) {
-            add_letter_box(mesh, &bins, *number, drawn);
+            add_letter_box(mesh, bins, *number, drawn);
         }
     }
     mesh.bare_from_here();

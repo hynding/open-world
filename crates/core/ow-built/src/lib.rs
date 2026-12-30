@@ -29,6 +29,7 @@ mod escalator;
 mod facade;
 mod fittings;
 mod foot_shade;
+mod garage;
 mod garden;
 mod glass;
 mod golf;
@@ -44,6 +45,7 @@ mod lettering;
 mod lights;
 mod mesh;
 mod mural;
+mod nearby;
 mod own_walls;
 mod pads;
 mod paint;
@@ -52,6 +54,7 @@ mod piles;
 mod roof;
 mod room;
 mod ruin;
+mod runoff;
 mod shopfront;
 mod solid;
 mod species;
@@ -96,6 +99,10 @@ pub use fittings::{
     add_fittings, fittings,
 };
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
+pub use garage::{
+    DoorPart, GARAGE_RISE_M, GARAGE_UP, GaragePart, HomeParts, MOST_GARAGE_UP, OPEN_GARAGE, Spot,
+    TapKind, TapPart, home_parts, with_garage,
+};
 pub use garden::gardens_look_alike;
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
@@ -106,7 +113,7 @@ pub use hall::{
 };
 pub use hedge::hedges_mesh;
 pub use home::{HomeRoom, home_rooms};
-pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops};
+pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
 pub use ladder::{Ladder, ladders};
 pub use leaves::{LeafPicture, leaf_picture};
 pub use lettering::add_shop_names;
@@ -122,6 +129,7 @@ pub use mesh::{
     buildings_mesh_as, buildings_solid, door_of, roads_mesh, solid_as, trees_look_as, trees_mesh,
     trees_mesh_as, trunk_of, wall_section_near,
 };
+pub use nearby::Nearby;
 pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use own_walls::bells;
 pub use pads::PAD_RADIUS_M;
@@ -135,6 +143,7 @@ pub use parking::{
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
+pub use runoff::runoff_mesh;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use species::{Dress, TreeSpecies};
 pub use stock::add_stock;

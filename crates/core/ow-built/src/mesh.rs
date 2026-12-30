@@ -158,6 +158,18 @@ pub struct BuiltMesh {
 }
 
 impl BuiltMesh {
+    /// A mesh about a place in Earth-centred metres with nothing in it yet.
+    pub(crate) fn around(center: DVec3) -> Self {
+        Self {
+            center,
+            positions: Vec::new(),
+            normals: Vec::new(),
+            colors: Vec::new(),
+            uvs: Vec::new(),
+            indices: Vec::new(),
+        }
+    }
+
     /// A mesh of a tile with nothing in it yet.
     pub fn new(tile: &BuiltTile) -> Self {
         Self {

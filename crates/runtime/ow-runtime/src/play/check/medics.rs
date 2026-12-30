@@ -8,7 +8,7 @@
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
-use crate::play::{ConflictWatch, MedicsWatch, TakeIll, TrafficWatch};
+use crate::play::{ConflictWatch, MedicsWatch, PlayConfig, TakeIll, TrafficWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
 
@@ -44,7 +44,19 @@ pub(super) fn count(session: &Session, of: StandIn) -> usize {
 }
 
 fn town(physics: Box<dyn PhysicsPort>) -> Result<Session, String> {
-    let mut session = Session::start(physics, Coast::with_crossroads()?, |config| {
+    town_with(physics, |_, _| {})
+}
+
+/// The town where roads meet, with changes of the check's own.
+pub(super) fn town_with(
+    physics: Box<dyn PhysicsPort>,
+    adjust: impl FnOnce(&mut PlayConfig, &Coast),
+) -> Result<Session, String> {
+    let coast = Coast::with_crossroads()?;
+    let mut own = PlayConfig::free_play(coast.start, 0.0);
+    adjust(&mut own, &coast);
+    let mut session = Session::start(physics, coast, |config| {
+        config.stations = own.stations;
         for (rule, value) in [
             ("emergency.calls_an_hour", 0.0),
             // The made-up roads are short.
@@ -66,7 +78,7 @@ fn town(physics: Box<dyn PhysicsPort>) -> Result<Session, String> {
 }
 
 /// Has someone near the player fall ill.
-fn call(session: &mut Session) -> Result<MedicsWatch, String> {
+pub(super) fn call(session: &mut Session) -> Result<MedicsWatch, String> {
     let server = session.simulation.server_mut().ok_or("no server half")?;
     server.world_mut().insert_resource(TakeIll);
     session.run("someone falling ill", 1.0)?;
@@ -79,7 +91,7 @@ fn call(session: &mut Session) -> Result<MedicsWatch, String> {
 
 /// Waits for the crew to have them on their feet. Returns the most drivers at
 /// the side of the road at once, and how long the crew knelt, in seconds.
-fn wait_for_help(session: &mut Session) -> Result<(usize, f64), String> {
+pub(super) fn wait_for_help(session: &mut Session) -> Result<(usize, f64), String> {
     let before: MedicsWatch = resource(session);
     let (mut most, mut hurried, mut knelt_s) = (0, 0, 0.0);
     let mut waited_s = 0.0;

@@ -51,7 +51,7 @@ rule_struct! {
 /// frame (east, up, south), in metres per second.
 pub(crate) fn wind_of(weather: &Weather, above_ground_m: f64) -> DVec3 {
     let (east, north) = weather.wind_at_height_m_s(above_ground_m);
-    DVec3::new(east, 0.0, -north)
+    DVec3::new(east, weather.updraft_m_s(above_ground_m), -north)
 }
 
 impl PlayServer {
@@ -181,6 +181,7 @@ impl PlayServer {
                     .site(place.latitude_rad, place.longitude_rad, place.height_m);
             player.weather = self.weather_model.at(time, site);
         }
+        self.step_land_wind(context);
         self.watch_for_strikes(context);
         if self.weather_told == Some(self.weather.kind) {
             return;

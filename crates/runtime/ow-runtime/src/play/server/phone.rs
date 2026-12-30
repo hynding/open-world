@@ -1,5 +1,5 @@
-//! The phone in a player's pocket: the weather to come, the tide and the sky, the
-//! last messages, a cab to somewhere else, the car you left, and a way out for
+//! The phone in a player's pocket: the weather to come and warnings of it, the tide and the
+//! sky, the camera, the last messages, a cab to somewhere else, the car you left, and a way out for
 //! whoever is stuck.
 //!
 //! A cab that is called comes along the roads: see [`super::cabs`]. Where no road leads the
@@ -11,6 +11,7 @@ use super::eclipses::{eclipse_ahead, eclipse_words};
 use super::fetch::Fetch;
 use super::open_ground::Room;
 use super::town::{Panel, apart};
+use super::warnings::Alerts;
 use crate::ServerContext;
 use crate::dates::clock_text;
 use ow_character::Mode;
@@ -18,7 +19,7 @@ use ow_geo::Geodetic;
 use ow_inventory::money_text;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::NetId;
+use ow_session::{NetId, PHONE_CAMERA_LINE};
 use ow_sky::{WorldTime, moon, sun_elevation_rad};
 use std::collections::VecDeque;
 
@@ -107,6 +108,8 @@ pub(super) struct Phone {
     pub(super) drove: Option<NetId>,
     /// That car on its way to them, if they sent for it.
     pub(super) fetch: Option<Fetch>,
+    /// What it warns of.
+    pub(super) alerts: Alerts,
 }
 
 /// The first moment within reach that something `goes` on after `now`: when a value
@@ -193,7 +196,12 @@ impl PlayServer {
         if !has_signal {
             heading.push_str(", no signal");
         }
-        let mut lines = vec![heading, said.to_owned()];
+        let said = match (said, page) {
+            ("", Page::Home) => self.warning_lines(player, now).into_iter().next(),
+            _ => None,
+        }
+        .unwrap_or_else(|| said.to_owned());
+        let mut lines = vec![heading, said];
         match page {
             Page::Home => {
                 lines.extend(
@@ -207,13 +215,15 @@ impl PlayServer {
                     .map(str::to_owned),
                 );
                 lines.extend(self.shift_line(player).map(str::to_owned));
-                lines.push("7 I am stuck".to_owned());
+                lines.push(self.way_out_line(player).to_owned());
                 if self.missions.has_any() {
                     lines.push("8 Jobs".to_owned());
                 }
+                lines.push(PHONE_CAMERA_LINE.to_owned());
             }
             Page::Weather | Page::Cab if !has_signal => lines.push(NO_SIGNAL.to_owned()),
             Page::Weather => {
+                lines.extend(self.warning_lines(player, now));
                 lines.push(format!("Now: {}", player.weather.kind.words()));
                 for hours in HOURS_AHEAD {
                     let at = now.plus_seconds(hours * 3_600.0);
@@ -328,12 +338,21 @@ impl PlayServer {
                 return;
             }
             (Page::Home, 6) => {
+                // Up a cliff or out at sea somebody has to come, if they can be rung.
+                if has_signal && self.call_for_rescue(peer, context) {
+                    return;
+                }
                 let Err(why) = self.ask_to_be_freed(peer, context.clock.simulated_seconds()) else {
                     return;
                 };
                 if let Some(player) = self.players.get_mut(&peer) {
                     player.panel = Panel::Phone { page, said: why };
                 }
+                return;
+            }
+            (Page::Home, 8) => {
+                // The camera is in the player's own hands, and so is the client's.
+                player.panel = Panel::Closed;
                 return;
             }
             (Page::Home, 7) if self.missions.has_any() => (Page::Jobs, String::new()),
@@ -381,6 +400,7 @@ impl PlayServer {
             }
         }
         self.go_to_friends(context);
+        self.warn_of_weather(seconds);
         for peer in peers {
             let is_dry = self
                 .players

@@ -6,17 +6,21 @@
 //! is, so that it is the same one in a save and on a neighbouring server.
 
 use super::shelves::{NEXT_PAGE, OTHER_USE, PER_PAGE, page_after, page_of};
+use super::sleep::Until;
 use super::{Panel, REACH_HEIGHT_M, apart};
 use crate::ServerContext;
 use crate::play::ground::{Open, Opened};
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
-use ow_built::{DOOR_STEP_M, GeoPoint, door_treads, home_deep_m, home_places};
+use ow_built::{
+    DOOR_STEP_M, GeoPoint, MOST_GARAGE_UP, door_treads, home_deep_m, home_parts, home_places,
+    with_garage,
+};
 use ow_destruction::{Condition, MOST_DOOR_STEPS, ObjectKey, ObjectKind};
 use ow_economy::PropertyRules;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Inventory, money_text};
-use ow_math::hypot;
+use ow_math::{DVec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::KeptHome;
@@ -46,6 +50,8 @@ const SHUT_BEYOND_M: f64 = 35.0;
 const AT_HOME_WITHIN_M: f64 = 25.0;
 /// Two doors nearer than this are the same one, in metres.
 const SAME_DOOR_M: f64 = 1.0;
+/// How far over the ground the ramp before a garage may end, in metres: wheels go up that far.
+const RAMP_STEP_M: f64 = 0.12;
 
 /// A house as it stands on the map.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,6 +66,9 @@ pub(in crate::play::server) struct House {
     building: u32,
     /// How much higher its doorway could be, in metres.
     rises_m: f64,
+    /// How much higher than its painted door its garage is once it is a room, in the steps the
+    /// record of the house has, or that it is none. `None` until the ground there has come.
+    garage: Option<Option<u32>>,
     /// How people walk in. `None` until the ground there has come.
     way_in: Option<WayIn>,
 }
@@ -125,6 +134,14 @@ impl Houses {
         })
     }
 
+    /// Every house there is: its tile, which building of it it is, and its front door.
+    pub(super) fn all(&self) -> impl Iterator<Item = (TileId, u32, Geodetic)> + '_ {
+        self.found.iter().flat_map(|(tile, houses)| {
+            let houses = houses.iter();
+            houses.map(|house| (*tile, house.building, house.door))
+        })
+    }
+
     /// The house whose front door is nearest a place and in reach.
     fn near(&self, place: Geodetic) -> Option<House> {
         if self.rules.enabled < 0.5 {
@@ -145,7 +162,7 @@ fn before_door(house: &House, out_m: f64) -> Geodetic {
     super::offset(&frame, east * out_m, north * out_m, house.door.height_m)
 }
 
-fn door_of_home(home: &KeptHome) -> Geodetic {
+pub(super) fn door_of_home(home: &KeptHome) -> Geodetic {
     Geodetic::new(home.latitude_rad, home.longitude_rad, home.height_m)
 }
 
@@ -182,6 +199,7 @@ impl PlayServer {
                         floor_m2: door.floor_m2,
                         building: door.building,
                         rises_m: door.rises_m,
+                        garage: None,
                         way_in: None,
                     })
                     .collect()
@@ -251,6 +269,40 @@ impl PlayServer {
         Some(WayIn::None)
     }
 
+    /// How much higher than its painted door the garage of a house whose door stands open so
+    /// has to be to lie over the ground, with a ramp that comes down to that, or that it is no
+    /// room to drive into. `None` while some of that ground has not come.
+    fn garage_of(&self, tile: TileId, house: &House, record: u64) -> Option<Option<u32>> {
+        let mut tiles = self.ground.built_tiles();
+        let built = tiles.find(|held| held.id == tile)?;
+        // How far a place is over the ground, in metres.
+        let over_m = |at: &DVec3| {
+            let at = Geodetic::from_ecef(*at);
+            let ground_m = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
+            Some(at.height_m - ground_m)
+        };
+        for up in 0..=MOST_GARAGE_UP {
+            let parts = home_parts(built, house.building, with_garage(record, up));
+            let Some(garage) = parts.and_then(|parts| parts.garage) else {
+                // It has none, or there is no room under its roof so high up.
+                return Some(None);
+            };
+            let mut is_over = true;
+            for at in &garage.floor {
+                is_over &= over_m(at)? >= 0.0;
+            }
+            if !is_over {
+                continue;
+            }
+            for at in &garage.ramp {
+                if over_m(at)? <= RAMP_STEP_M {
+                    return Some(Some(up));
+                }
+            }
+        }
+        Some(None)
+    }
+
     /// How far before the wall the steps to a front door so many steps up end on the ground, in
     /// metres, with 0 at the wall: `Some(None)` where they hang over it. `None` while some of
     /// that ground has not come.
@@ -315,6 +367,7 @@ impl PlayServer {
                 let key = ObjectKey::new(ObjectKind::Building, house.building);
                 let mut condition = self.damage.book.condition(*tile, key);
                 let stands = condition.door_steps().zip(condition.less_deep_m());
+                let garage_stands = condition.garage_up();
                 let is_owned = owned
                     .iter()
                     .any(|door| apart(*door, house.door).0 < SAME_DOOR_M);
@@ -336,9 +389,15 @@ impl PlayServer {
                     Some(WayIn::None) => None,
                     None => stands,
                 };
+                let mut garage = None;
                 if let Some((steps, less_deep_m)) = wanted {
                     let mut door = Condition::AS_BUILT;
                     door.open_door(steps, less_deep_m);
+                    if house.garage.is_none() {
+                        house.garage = self.garage_of(*tile, house, door.lost_walls);
+                    }
+                    garage = house.garage.unwrap_or(garage_stands);
+                    door.set_garage(garage);
                     let open = open.entry(*tile).or_default();
                     open.push(Opened {
                         building: house.building,
@@ -346,12 +405,15 @@ impl PlayServer {
                         panes: Vec::new(),
                     });
                 }
-                if wanted == stands {
+                if wanted == stands && garage == garage_stands {
                     continue;
                 }
                 condition.shut_door();
+                condition.set_garage(garage);
                 if let Some((steps, less_deep_m)) = wanted {
                     condition.open_door(steps, less_deep_m);
+                }
+                if wanted.is_some() && stands.is_none() {
                     context.ports.telemetry.log(
                         Severity::Info,
                         "play",
@@ -366,6 +428,25 @@ impl PlayServer {
         }
         self.houses.found = found;
         self.ground.stand_open(open);
+    }
+
+    /// The front door of a house and the compass direction out of it, in radians.
+    pub(in crate::play::server) fn house_door(
+        &self,
+        (tile, building): (TileId, u32),
+    ) -> Option<(Geodetic, f64)> {
+        let houses = self.houses.found.get(&tile)?;
+        let house = houses.iter().find(|house| house.building == building)?;
+        Some((house.door, house.outward_rad))
+    }
+
+    /// Whether somebody who plays here, or will be back soon, owns the house with this door.
+    pub(in crate::play::server) fn is_owned(&self, door: Geodetic) -> bool {
+        self.players
+            .values()
+            .flat_map(|player| &player.homes)
+            .chain(self.parked.values().flat_map(|parked| &parked.homes))
+            .any(|home| is_at(home, door))
     }
 
     /// Whether a place, in Earth-centred metres, is by the house of someone
@@ -414,7 +495,7 @@ impl PlayServer {
     pub(super) fn house_prompt(&self, player: &Player) -> Option<String> {
         let house = self.houses.near(player.place)?;
         Some(if home_at(player, house.door).is_some() {
-            "Press E to rest, store things or sell the house".to_owned()
+            "Press E to rest, sleep, store things or sell the house".to_owned()
         } else {
             "Press E to look this house over".to_owned()
         })
@@ -518,7 +599,7 @@ impl PlayServer {
                         money_text(rules.sells_for_cents(home.paid_cents))
                     ),
                 ];
-                lines.extend(self.sleep_line().map(|line| format!("5 {line}")));
+                lines.extend(self.sleep_lines());
                 lines.push("0 Leave".to_owned());
                 return lines;
             }
@@ -582,9 +663,16 @@ impl PlayServer {
             (AtHome::Door, 1) => (AtHome::PutAway(0), String::new()),
             (AtHome::Door, 2) => (AtHome::TakeOut(0), String::new()),
             (AtHome::Door, 3) => (doing, self.sell_house(peer, &house, context)),
-            (AtHome::Door, 4) if self.has_nights() => {
-                let rested = self.rest_at_home(peer);
-                (doing, self.go_to_sleep(peer).unwrap_or(rested))
+            (AtHome::Door, 4 | 5) if self.has_nights() => {
+                let until = if line == 4 {
+                    Until::Morning
+                } else {
+                    Until::Evening
+                };
+                match self.falls_asleep(peer, until) {
+                    Some(cannot) => (doing, cannot),
+                    None => return,
+                }
             }
             (AtHome::PutAway(page), NEXT_PAGE) if listed > PER_PAGE => {
                 (AtHome::PutAway(page_after(page, listed)), String::new())
@@ -686,13 +774,7 @@ impl PlayServer {
 
     /// A rest at home puts right whatever hurts.
     fn rest_at_home(&mut self, peer: PeerId) -> String {
-        let rules = self.character_rules;
-        if let Some(player) = self.players.get_mut(&peer) {
-            player.character.health = rules.health;
-            player.character.stamina_s = rules.stamina_s;
-            player.warmth = ow_character::Warmth::default();
-            player.fighter.injuries = ow_bodies::Injuries::default();
-        }
+        self.rest_up(peer);
         "You sit down for a while, and feel as good as new.".to_owned()
     }
 

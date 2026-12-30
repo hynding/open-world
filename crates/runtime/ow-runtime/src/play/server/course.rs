@@ -10,7 +10,7 @@ use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_session::PlayerActivity;
-use ow_vehicles::{Dinghy, JetSki, Paddleboard, Windsurfer};
+use ow_vehicles::{Dinghy, Flight, JetSki, Paddleboard, Windsurfer};
 
 /// How far a player or a vehicle may be from the mark and be left alone,
 /// in metres.
@@ -120,7 +120,16 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
         Craft::Boat(boat) => (boat.heading_rad, 0.0, 0.0, 0.0, false),
         Craft::Dinghy(dinghy) => (dinghy.hull.heading_rad, 0.0, dinghy.heel_rad, 0.0, false),
         Craft::JetSki(ski) => (ski.hull.heading_rad, 0.0, ski.lean_rad, 0.0, false),
-        Craft::Paddleboard(board) => (board.hull.heading_rad, 0.0, board.tips_rad, 0.0, false),
+        Craft::Paddleboard(board) | Craft::Kayak(board) => {
+            (board.hull.heading_rad, 0.0, board.tips_rad, 0.0, false)
+        }
+        Craft::DirtBike { bike, flight } => (
+            bike.heading_rad,
+            flight.nose_rad,
+            bike.lean_rad,
+            0.0,
+            !flight.is_up,
+        ),
         Craft::Windsurfer(Windsurfer { board, .. }) => {
             (board.hull.heading_rad, 0.0, board.heel_rad, 0.0, false)
         }
@@ -165,6 +174,7 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
         | Craft::Dinghy(Dinghy { hull: boat, .. })
         | Craft::JetSki(JetSki { hull: boat, .. })
         | Craft::Paddleboard(Paddleboard { hull: boat, .. })
+        | Craft::Kayak(Paddleboard { hull: boat, .. })
         | Craft::Windsurfer(Windsurfer {
             board: Dinghy { hull: boat, .. },
             ..
@@ -176,7 +186,7 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
             match craft {
                 Craft::Dinghy(dinghy) => dinghy.heel_rad = mark.bank_rad,
                 Craft::JetSki(ski) => ski.lean_rad = mark.bank_rad,
-                Craft::Paddleboard(board) => board.tips_rad = mark.bank_rad,
+                Craft::Paddleboard(board) | Craft::Kayak(board) => board.tips_rad = mark.bank_rad,
                 Craft::Windsurfer(surfer) => surfer.board.heel_rad = mark.bank_rad,
                 _ => {}
             }
@@ -186,10 +196,18 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
         | Craft::DockCycle(bike)
         | Craft::Scooter(bike)
         | Craft::Skateboard(bike)
+        | Craft::DirtBike { bike, .. }
         | Craft::Horse { horse: bike, .. } => {
             bike.heading_rad = mark.heading_rad;
             bike.speed_m_s = ahead_m_s.max(0.0);
             bike.lean_rad = mark.bank_rad;
+            if let Craft::DirtBike { flight, .. } = craft {
+                *flight = Flight {
+                    climb_m_s: mark.velocity.y,
+                    is_up: !mark.on_ground,
+                    nose_rad: mark.pitch_rad,
+                };
+            }
         }
         Craft::Sub(sub) => {
             sub.heading_rad = mark.heading_rad;
