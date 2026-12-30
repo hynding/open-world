@@ -86,8 +86,8 @@ mod yard_sale_mesh;
 pub use airliners::{AirRoute, AirSort};
 pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{
-    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModsHere,
-    SessionNews,
+    Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModSound,
+    ModsHere, SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;

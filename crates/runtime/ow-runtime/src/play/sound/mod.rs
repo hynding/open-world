@@ -8,13 +8,15 @@
 //! what the audio port plays.
 
 mod air;
+mod brought;
 mod mixer;
 mod others;
 mod own;
 mod radio;
 mod scene;
 
-pub use scene::{Around, Block, Creek, FixedSound, Ride, Shut, SoundScene, Underfoot};
+pub(crate) use brought::LONGEST_S as LONGEST_MOD_SOUND_S;
+pub use scene::{Around, Block, Creek, FixedSound, FromMods, Ride, Shut, SoundScene, Underfoot};
 
 use crate::ClientPorts;
 use crate::earth::TileInbox;
@@ -162,9 +164,10 @@ impl WorldSound {
             self.radios.sound(scene, &passing, &mut self.mixer);
             self.air.sound(scene, &mut self.mixer);
             self.hear_noises(scene);
+            self.mixer.brought.sound(scene, audio);
         }
-        self.mixer
-            .play(audio, &scene.ear, scene.around, scene.elapsed_s);
+        let mods = scene.from_mods.map(|from| from.mods);
+        self.mixer.play(audio, scene, mods);
     }
 
     /// Ends everything that is heard, for a player who leaves the world.

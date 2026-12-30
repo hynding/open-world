@@ -73,7 +73,7 @@ struct Meshes {
     /// All of it that stands still.
     whole: Dressed,
     /// Everything but the small pieces, for further off.
-    plain: MeshHandle,
+    plain: Option<MeshHandle>,
     /// The cars of each ride.
     cars: Vec<Vec<Dressed>>,
 }
@@ -129,7 +129,7 @@ struct Drawn {
     /// Which of the meshes it is made of.
     meshes: usize,
     whole: Stood,
-    plain: InstanceHandle,
+    plain: Option<InstanceHandle>,
     rides: Vec<Running>,
     look: Look,
     /// Whether what is broken of it has changed since it was drawn.
@@ -142,14 +142,14 @@ struct Drawn {
 /// The meshes of what is left of a broken landmark.
 struct Left {
     whole: Dressed,
-    plain: MeshHandle,
+    plain: Option<MeshHandle>,
 }
 
 impl Left {
     fn destroy(self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
         for mesh in (self.whole.paint.into_iter())
             .chain(self.whole.lamps.iter().map(|lamp| lamp.0))
-            .chain([self.plain])
+            .chain(self.plain)
         {
             render.destroy_mesh(mesh)?;
         }
@@ -178,6 +178,11 @@ pub struct LandmarkLayer {
     /// of them belongs, in metres, while its foot is not known.
     mods_from: usize,
     waits: Vec<bool>,
+    /// Whether each of them is dressed in what its files show, so that its
+    /// unseen pieces are left out.
+    dressed: Vec<bool>,
+    /// Those of them that are mostly gone, by number.
+    ruined: BTreeSet<u32>,
     /// The mods they were last taken from, by [`ModsHere::count`], and how
     /// many feet were known then.
     mods_read: (u64, usize),
@@ -206,6 +211,8 @@ impl LandmarkLayer {
             read: None,
             mods_from: landmarks.len(),
             waits: Vec::new(),
+            dressed: Vec::new(),
+            ruined: BTreeSet::new(),
             mods_read: (0, 0),
             landmarks,
             meshes: Vec::new(),
@@ -243,6 +250,7 @@ impl LandmarkLayer {
             self.lost = vec![BTreeSet::new(); self.landmarks.len()];
             self.read = None;
             self.waits = vec![true; self.landmarks.len() - from];
+            self.dressed = vec![false; self.waits.len()];
         }
         for (number, height_m) in &here.feet {
             let number = *number as usize;
@@ -263,6 +271,35 @@ impl LandmarkLayer {
             .checked_sub(self.mods_from)
             .and_then(|number| self.waits.get(number))
             .is_some_and(|waits| *waits)
+    }
+
+    /// What mods put up, in the order of their places, with the pieces that
+    /// are lost of each. `None` for one whose ground is not known yet.
+    pub(crate) fn of_mods(
+        &self,
+    ) -> impl Iterator<Item = Option<(&PlacedLandmark, &BTreeSet<u32>)>> {
+        let there = self.landmarks.iter().zip(&self.lost).skip(self.mods_from);
+        there
+            .zip(&self.waits)
+            .map(|(it, waits)| (!waits).then_some(it))
+    }
+
+    /// Those that mods put up of which most is gone, by number.
+    pub(crate) fn ruined(&self) -> &BTreeSet<u32> {
+        &self.ruined
+    }
+
+    /// Takes over which of them are dressed in all that their files show.
+    pub(crate) fn dress(&mut self, dressed: impl Iterator<Item = bool>) {
+        let drawn = self.drawn.iter_mut().skip(self.mods_from);
+        for ((now, was), drawn) in dressed.zip(&mut self.dressed).zip(drawn) {
+            if *was != now {
+                *was = now;
+                if let Some(drawn) = drawn {
+                    drawn.is_old = true;
+                }
+            }
+        }
     }
 
     /// The landmarks there are.
@@ -353,6 +390,12 @@ impl LandmarkLayer {
                 }
             }
         }
+        let of_mods = self.landmarks.iter().zip(&self.lost).skip(self.mods_from);
+        self.ruined = (0..)
+            .zip(of_mods)
+            .filter(|(_, (landmark, lost))| lost.len() * 2 > landmark.model.pieces().len())
+            .map(|(number, _)| number)
+            .collect();
     }
 
     /// The townspeople on the rides near `moment.eye` and on foot there, with
@@ -490,7 +533,15 @@ impl LandmarkLayer {
         if drawn.is_old
             && let Some(paint) = self.paint
         {
-            drawn.make_again(render, landmark, meshes, lost, paint)?;
+            let is_dressed = (index.checked_sub(self.mods_from))
+                .and_then(|number| self.dressed.get(number))
+                .is_some_and(|it| *it);
+            let gone = if is_dressed {
+                lost.union(&landmark.model.unseen).copied().collect()
+            } else {
+                lost.clone()
+            };
+            drawn.make_again(render, landmark, meshes, &gone, paint)?;
         }
         let slack = if matches!(drawn.look, Look::Whole(_)) {
             WHOLE_SLACK
@@ -511,7 +562,9 @@ impl LandmarkLayer {
                 Look::Plain | Look::Hidden => None,
             };
             drawn.whole.show(render, lit)?;
-            render.set_instance_visible(drawn.plain, look == Look::Plain)?;
+            if let Some(plain) = drawn.plain {
+                render.set_instance_visible(plain, look == Look::Plain)?;
+            }
             drawn.look = look;
         }
         for (ride, running) in landmark.model.rides.iter().zip(&mut drawn.rides) {
@@ -564,6 +617,19 @@ fn plain_pieces(pieces: &[Piece], reach_m: f32) -> impl Iterator<Item = &Piece> 
         .filter(move |piece| piece.extent_m() >= least_m)
 }
 
+/// The mesh of those, if there are any.
+fn plain_mesh(
+    render: &mut dyn RenderPort,
+    pieces: &[Piece],
+    reach_m: f32,
+) -> Result<Option<MeshHandle>, RenderError> {
+    let mesh = pieces_mesh(plain_pieces(pieces, reach_m));
+    if mesh.positions.is_empty() {
+        return Ok(None);
+    }
+    render.create_mesh(mesh).map(Some)
+}
+
 fn make_meshes(
     render: &mut dyn RenderPort,
     model: &Arc<LandmarkModel>,
@@ -571,7 +637,7 @@ fn make_meshes(
     let pieces = model.pieces();
     let reach_m = model.reach_m();
     let whole = dress(render, &pieces)?;
-    let plain = render.create_mesh(pieces_mesh(plain_pieces(&pieces, reach_m)))?;
+    let plain = plain_mesh(render, &pieces, reach_m)?;
     let mut cars = Vec::new();
     for ride in &model.rides {
         // Horses that are alike share their meshes.
@@ -680,7 +746,6 @@ fn stood(
 }
 
 impl Drawn {
-    /// Draws what stands still again, hidden, without the pieces in `lost`.
     /// Takes it out of the scene. The meshes it shares stay, for others or
     /// for when it is put up again.
     fn take_away(self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
@@ -688,13 +753,14 @@ impl Drawn {
         for instance in cars
             .chain([&self.whole])
             .flat_map(Stood::all)
-            .chain([self.plain])
+            .chain(self.plain)
         {
             render.despawn_instance(instance)?;
         }
         self.left.map_or(Ok(()), |left| left.destroy(render))
     }
 
+    /// Draws what stands still again, hidden, without the pieces in `lost`.
     fn make_again(
         &mut self,
         render: &mut dyn RenderPort,
@@ -707,7 +773,7 @@ impl Drawn {
         if lost.is_empty() && self.left.is_none() {
             return Ok(());
         }
-        for instance in self.whole.all().chain([self.plain]) {
+        for instance in self.whole.all().chain(self.plain) {
             render.despawn_instance(instance)?;
         }
         if let Some(old) = self.left.take() {
@@ -722,13 +788,14 @@ impl Drawn {
                 .map(|(_, piece)| piece)
                 .collect();
             let whole = dress(render, &pieces)?;
-            let small = pieces_mesh(plain_pieces(&pieces, meshes.reach_m as f32));
-            let plain = render.create_mesh(small)?;
+            let plain = plain_mesh(render, &pieces, meshes.reach_m as f32)?;
             let left = self.left.insert(Left { whole, plain });
             (&left.whole, left.plain)
         };
         self.whole = stood(render, landmark, whole, paint)?;
-        self.plain = put(render, landmark, (plain, paint), true)?;
+        self.plain = plain
+            .map(|mesh| put(render, landmark, (mesh, paint), true))
+            .transpose()?;
         self.look = Look::Hidden;
         Ok(())
     }
@@ -754,7 +821,9 @@ fn stand(
             run: RideRun::default(),
         });
     }
-    let plain = put(render, landmark, (meshes.plain, paint), true)?;
+    let plain = (meshes.plain)
+        .map(|mesh| put(render, landmark, (mesh, paint), true))
+        .transpose()?;
     Ok(Drawn {
         meshes: index,
         whole,
@@ -813,6 +882,7 @@ mod tests {
             rooms: Vec::new(),
             flags: Vec::new(),
             made_of: Some(ow_destruction::Material::Steel),
+            unseen: BTreeSet::new(),
         })
     }
 

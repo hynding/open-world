@@ -507,7 +507,10 @@ mod tests {
         recording.carries = vec![("bat".to_owned(), 1)];
         recording.mods =
             vec!["mod a\ntitle A\nversion 1\nfor 1\nfile bell.wav\nfile b.png\n".to_owned()];
-        let files = [("bell.wav", &[1_u8, 2][..]), ("b.png", &[3][..])];
+        let files = [
+            ("bell.wav", &b"RIFF1234WAVE"[..]),
+            ("b.png", &b"\x89PNG\r\n\x1a\n"[..]),
+        ];
         let files = files.map(|(name, bytes)| (name.to_owned(), bytes.into()));
         recording.mod_files = vec![files.into()];
         let input = PlayerInput {
@@ -546,7 +549,7 @@ mod tests {
         assert_eq!(config.deck_m, Some(7.2));
         assert_eq!(config.carries, vec![("bat".to_owned(), 1)]);
         assert_eq!(config.mods[0].id, "a");
-        assert_eq!(config.mods[0].files["bell.wav"][..], [1, 2]);
+        assert_eq!(config.mods[0].files["bell.wav"][..], *b"RIFF1234WAVE");
         assert!(config.lockstep);
     }
 

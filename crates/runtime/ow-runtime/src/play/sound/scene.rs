@@ -1,11 +1,13 @@
 //! What the ear needs to know of the world to hear it.
 
 use crate::airliners::AirSort;
+use crate::{ModSound, ModsHere};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform};
 use ow_port_audio::Space;
 use ow_session::{NetId, PlayerStatus, Snapshot};
 use ow_sound::{Noise, Recipe};
+use std::collections::BTreeSet;
 
 /// What lies under someone's feet, as it sounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -202,6 +204,17 @@ pub enum Ride {
     Wheel(DVec3, f64),
 }
 
+/// What there is to hear of the mods of the server's world.
+#[derive(Debug, Clone, Copy)]
+pub struct FromMods<'a> {
+    /// The mods, their files, and how high their places are.
+    pub mods: &'a ModsHere,
+    /// What their scripts have had played since the frame before.
+    pub played: &'a [ModSound],
+    /// The places that are broken down and make no sound any more.
+    pub quiet: &'a BTreeSet<u32>,
+}
+
 /// Everything there is to hear in one frame.
 #[derive(Clone, Copy)]
 pub struct SoundScene<'a> {
@@ -236,6 +249,8 @@ pub struct SoundScene<'a> {
     pub sun_rad: f64,
     /// The hour of the day by the sun, 0 to 24.
     pub hour: f64,
+    /// What mods bring to be heard, if the server has any.
+    pub from_mods: Option<FromMods<'a>>,
 }
 
 #[cfg(test)]
