@@ -18,7 +18,7 @@ use ow_ocean::Ocean;
 use ow_port_net::PeerId;
 use ow_rules::RuleSet;
 use ow_scenario::Scenario;
-use ow_session::PlayerInput;
+use ow_session::{PlayerInput, Wanted};
 use ow_sky::WorldTime;
 use ow_weather::Climate;
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -26,7 +26,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a recording.
 pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
 /// The version of the recording format this build writes and reads.
-pub const REPLAY_FORMAT_VERSION: u32 = 7;
+pub const REPLAY_FORMAT_VERSION: u32 = 8;
 /// The oldest version of the format this build still reads: one without
 /// marks or a maker.
 const OLDEST_FORMAT_VERSION: u32 = 2;
@@ -38,6 +38,8 @@ const BEGINS_SINCE_VERSION: u32 = 5;
 const MODS_SINCE_VERSION: u32 = 6;
 /// The first version that has the files of those mods.
 const FILES_SINCE_VERSION: u32 = 7;
+/// The first version that says how the laws of the world were changed.
+const LAWS_SINCE_VERSION: u32 = 8;
 /// How often a digest of the world is taken, in ticks.
 pub const DIGEST_EVERY_TICKS: u64 = 60;
 /// A replay has kept to the course when a player was astray at no more than
@@ -104,6 +106,10 @@ pub type TickInputs = Vec<(PeerId, Option<PlayerInput>)>;
 /// the challenge as a scenario file. No file says that they left the one they were in.
 pub type Begin = (u64, PeerId, Option<String>);
 
+/// Other laws of the world that were asked for: how many ticks had been run, and what was
+/// wanted in place of what had been asked for before.
+pub type Change = (u64, Wanted);
+
 /// What a recording was made with. Two sessions made with the same come to
 /// the same world bit for bit; where any part differs they need not.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -162,6 +168,8 @@ pub struct Recording {
     pub marks: Vec<Mark>,
     /// The challenges that players began themselves, in the order of their ticks.
     pub begins: Vec<Begin>,
+    /// How the laws of the world were changed, in the order of their ticks.
+    pub changes: Vec<Change>,
 }
 
 impl Recording {
@@ -193,6 +201,7 @@ impl Recording {
             },
             marks: Vec::new(),
             begins: Vec::new(),
+            changes: Vec::new(),
         }
     }
 
@@ -320,6 +329,11 @@ impl Recording {
                 w.bytes(bytes);
             }
         }
+        w.varint(self.changes.len() as u64);
+        for (tick, wanted) in &self.changes {
+            w.varint(*tick);
+            wanted.write(&mut w);
+        }
         w.into_bytes()
     }
 
@@ -421,6 +435,12 @@ impl Recording {
                 mod_files.push(files);
             }
         }
+        let mut changes = Vec::new();
+        if version >= u64::from(LAWS_SINCE_VERSION) {
+            for _ in 0..r.count(3)? {
+                changes.push((r.varint()?, Wanted::read(&mut r)?));
+            }
+        }
         Ok(Self {
             tick_rate_hz,
             start_deg,
@@ -441,6 +461,7 @@ impl Recording {
             maker,
             marks,
             begins,
+            changes,
         })
     }
 }
@@ -534,6 +555,11 @@ mod tests {
             (1, PeerId(3), Some("scenario a\n".to_owned())),
             (2, PeerId(3), None),
         ];
+        let wanted = Wanted {
+            arcade: Some(true),
+            rules: "world.gravity_m_s2 1.62\n".to_owned(),
+        };
+        recording.changes = vec![(3, wanted), (90, Wanted::default())];
         recording.marks = vec![Mark::default(), crate::play::course::sample_mark()];
         recording
     }
@@ -562,10 +588,18 @@ mod tests {
         old.begins = Vec::new();
         old.mods = Vec::new();
         old.mod_files = Vec::new();
+        old.changes = Vec::new();
         let mut bytes = old.encode();
+        // One from just before the laws of a world could be changed lacks their count, and one
+        // from before that the count of the files of mods too.
+        for (version, less) in [(7, 1), (6, 2)] {
+            let mut last = bytes[..bytes.len() - less].to_vec();
+            last[4] = version;
+            assert_eq!(Recording::decode(&last).unwrap(), old);
+        }
         // Two empty strings and a count of none are what version 3 added,
-        // and one more count of none is what each version from 4 to 7 did.
-        bytes.truncate(bytes.len() - 7);
+        // and one more count of none is what each version from 4 to 8 did.
+        bytes.truncate(bytes.len() - 8);
         bytes[4] = 2;
         assert_eq!(Recording::decode(&bytes).unwrap(), old);
     }

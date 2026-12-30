@@ -1,5 +1,6 @@
 //! The numbers that shape how a person moves.
 
+use ow_nature::{NatureRules, SEA_WATER_KG_M3};
 use ow_rules::rule_struct;
 
 rule_struct! {
@@ -162,6 +163,23 @@ impl CharacterRules {
         }
     }
 
+    /// The same person in a world like this. Their legs throw them up as fast as ever, so
+    /// that they jump higher where gravity is less; their feet hold less well where they
+    /// weigh less or the ground is smooth; and they float higher in heavier water.
+    #[must_use]
+    pub fn in_world(&self, nature: &NatureRules) -> Self {
+        let pull = nature.pull_share();
+        let holds = nature.grip * pull.min(1.0);
+        Self {
+            gravity_m_s2: self.gravity_m_s2 * pull,
+            jump_height_m: self.jump_height_m / pull,
+            ground_acceleration_m_s2: self.ground_acceleration_m_s2 * holds,
+            body_density_kg_m3: self.body_density_kg_m3
+                * (SEA_WATER_KG_M3 / nature.water_density_kg_m3),
+            ..*self
+        }
+    }
+
     /// The upward speed at the start of a jump, in metres per second.
     pub fn jump_speed_m_s(&self) -> f64 {
         (2.0 * self.gravity_m_s2 * self.jump_height_m.max(0.0)).sqrt()
@@ -195,5 +213,17 @@ mod tests {
         let rules = CharacterRules::realistic();
         let v = rules.jump_speed_m_s();
         assert!((v * v / (2.0 * rules.gravity_m_s2) - rules.jump_height_m).abs() < 1e-9);
+    }
+
+    #[test]
+    fn on_the_moon_a_jump_starts_as_fast_and_goes_six_times_as_high() {
+        let earth = CharacterRules::realistic();
+        assert_eq!(earth.in_world(&NatureRules::default()), earth);
+        let moon = earth.in_world(&NatureRules {
+            gravity_m_s2: 1.62,
+            ..NatureRules::default()
+        });
+        assert!((moon.jump_speed_m_s() - earth.jump_speed_m_s()).abs() < 1e-9);
+        assert!((moon.jump_height_m / earth.jump_height_m - 6.05).abs() < 0.01);
     }
 }

@@ -1,8 +1,9 @@
 //! A helicopter: anything held up by one large rotor.
 
-use crate::air::{GRAVITY_M_S2, ahead, air_density_kg_m3, control, right_of, substeps};
+use crate::air::{ahead, control, right_of, substeps};
 use crate::wing::Flyer;
 use ow_math::{DVec3, wrap_angle};
+use ow_nature::{Aloft, EARTH_AIR_KG_M3};
 use ow_rules::rule_struct;
 
 /// How much more power a real rotor takes to push air down than a perfect
@@ -212,8 +213,8 @@ impl Helicopter {
         }
     }
 
-    /// Advances the flight by `dt_seconds` in air moving with `wind`, in
-    /// metres per second.
+    /// Advances the flight by `dt_seconds` in the `air` around
+    /// it.
     ///
     /// `ground_m` is the height at which the balance point rests when the
     /// skids are on whatever is under it, or `None` when that is not known.
@@ -223,7 +224,7 @@ impl Helicopter {
         dt_seconds: f64,
         rules: &HelicopterRules,
         controls: &HelicopterControls,
-        wind: DVec3,
+        air: &Aloft,
         ground_m: Option<f64>,
     ) -> HelicopterReport {
         let (count, dt) = substeps(dt_seconds);
@@ -231,15 +232,15 @@ impl Helicopter {
         let turn = control(controls.turn, -1.0, 1.0);
         let climb = control(controls.climb, -1.0, 1.0);
         let mass = rules.mass_kg.max(1.0);
-        let weight = mass * GRAVITY_M_S2;
+        let weight = mass * air.gravity_m_s2;
         let mut report = HelicopterReport {
             on_ground: ground_m.is_some_and(|ground| self.flyer.position.y <= ground + 1e-3),
             ..HelicopterReport::default()
         };
         for _ in 0..count {
             let on_ground = report.on_ground;
-            let density = air_density_kg_m3(self.flyer.position.y);
-            let through_air = self.flyer.velocity - wind;
+            let density = air.density_kg_m3;
+            let through_air = self.flyer.velocity - air.wind;
             self.turn_rotor(rules, controls.engine, on_ground, through_air.y, dt);
 
             let (_, top, _) = self.flyer.axes();
@@ -254,7 +255,7 @@ impl Helicopter {
                 let above = ground_m.map_or(f64::INFINITY, |ground| self.flyer.position.y - ground);
                 let slowest = -(FLARE_M_S.0 + FLARE_M_S.1 * above.max(0.0));
                 let sink = (climb * rules.climb_speed_m_s).max(slowest) - self.flyer.velocity.y;
-                (mass * (GRAVITY_M_S2 + CLIMB_HELD_PER_S * sink)).max(0.0) / top.y.max(0.3)
+                (mass * (air.gravity_m_s2 + CLIMB_HELD_PER_S * sink)).max(0.0) / top.y.max(0.3)
             }
             .min(weight * MOST_LOAD)
                 * lifts;
@@ -263,7 +264,7 @@ impl Helicopter {
             let rotor_m =
                 ground_m.map(|ground| self.flyer.position.y - ground + rules.height_m.max(0.0));
             let has = if controls.engine {
-                rules.power_w * (density / air_density_kg_m3(0.0)).min(1.0)
+                rules.power_w * (density / EARTH_AIR_KG_M3).min(1.0)
             } else {
                 0.0
             };
@@ -304,7 +305,7 @@ impl Helicopter {
             }
             self.flyer.velocity += force * (dt / mass);
             self.flyer.position += self.flyer.velocity * dt;
-            self.lean(rules, forward, turn, on_ground, dt);
+            self.lean(rules, (forward, turn), on_ground, air.gravity_m_s2, dt);
 
             report.on_ground = false;
             if let Some(ground) = ground_m
@@ -355,7 +356,14 @@ impl Helicopter {
     }
 
     /// Leans and turns it as the pilot asks.
-    fn lean(&mut self, rules: &HelicopterRules, forward: f64, turn: f64, on_ground: bool, dt: f64) {
+    fn lean(
+        &mut self,
+        rules: &HelicopterRules,
+        (forward, turn): (f64, f64),
+        on_ground: bool,
+        gravity_m_s2: f64,
+        dt: f64,
+    ) {
         let settle = (ATTITUDE_PER_S * dt).min(1.0);
         if on_ground {
             self.flyer.pitch_rad -= self.flyer.pitch_rad * settle;
@@ -379,14 +387,14 @@ impl Helicopter {
         // Fast, it turns only as quickly as its bank carries it round.
         let steepest = rules.max_bank_rad.clamp(0.0, 1.4);
         let quickest = if going.abs() > 1.0 {
-            (GRAVITY_M_S2 * steepest.tan() / going.abs()).min(rules.turn_rate_rad_s)
+            (gravity_m_s2 * steepest.tan() / going.abs()).min(rules.turn_rate_rad_s)
         } else {
             rules.turn_rate_rad_s
         };
         let wanted_turn = turn * quickest;
         self.turning_rad_s += (wanted_turn - self.turning_rad_s) * (TURN_PER_S * dt).min(1.0);
         let steady = (drifting * LEAN_PER_M_S).clamp(-rules.steady_tilt_rad, rules.steady_tilt_rad);
-        let bank = ((going * self.turning_rad_s / GRAVITY_M_S2).atan() - steady)
+        let bank = ((going * self.turning_rad_s / gravity_m_s2).atan() - steady)
             .clamp(-steepest, steepest);
         self.flyer.pitch_rad += (pitch - self.flyer.pitch_rad) * settle;
         self.flyer.bank_rad += (bank - self.flyer.bank_rad) * settle;
@@ -397,6 +405,7 @@ impl Helicopter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_nature::NatureRules;
 
     const DT: f64 = 1.0 / 60.0;
     const STILL: HelicopterControls = HelicopterControls {
@@ -416,7 +425,8 @@ mod tests {
         let mut report = HelicopterReport::default();
         let mut touched = None;
         for _ in 0..(seconds / DT) as u32 {
-            report = craft.step(DT, rules, &controls, DVec3::ZERO, ground);
+            let air = NatureRules::default().aloft(DVec3::ZERO, craft.flyer.position.y);
+            report = craft.step(DT, rules, &controls, &air, ground);
             touched = report.touchdown_m_s.or(touched);
         }
         report.touchdown_m_s = touched;
@@ -494,7 +504,7 @@ mod tests {
     #[test]
     fn it_takes_less_power_on_the_move_and_near_the_ground() {
         let rules = HelicopterRules::realistic();
-        let weight = rules.mass_kg * GRAVITY_M_S2;
+        let weight = rules.mass_kg * ow_nature::EARTH_GRAVITY_M_S2;
         let power = |level, rotor| rules.power_for(weight, level, 0.0, rotor, 1.2);
         assert!(power(25.0, None) < 0.7 * power(0.0, None));
         assert!(power(0.0, Some(3.3)) < 0.92 * power(0.0, None));
@@ -561,14 +571,9 @@ mod tests {
             climb: f64::NAN,
             engine: true,
         };
-        craft.step(
-            f64::NAN,
-            &HelicopterRules::default(),
-            &odd,
-            DVec3::ZERO,
-            None,
-        );
-        craft.step(1.0, &HelicopterRules::default(), &odd, DVec3::ZERO, None);
+        let air = Aloft::on_earth(DVec3::ZERO, EARTH_AIR_KG_M3);
+        craft.step(f64::NAN, &HelicopterRules::default(), &odd, &air, None);
+        craft.step(1.0, &HelicopterRules::default(), &odd, &air, None);
         assert!(craft.flyer.position.is_finite());
     }
 }

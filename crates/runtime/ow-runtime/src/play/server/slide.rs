@@ -415,7 +415,7 @@ impl PlayServer {
         self.noise.make(
             NoiseKind::Broke(Material::Masonry),
             lies.translation,
-            weighs_kg * super::GRAVITY_M_S2 * bank.steep,
+            weighs_kg * self.nature().gravity_m_s2 * bank.steep,
         );
         self.slides.watch.slides += 1;
         self.tell_everyone("A landslide! Rocks on the road.", seconds + TOLD_FOR_S);

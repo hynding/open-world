@@ -355,3 +355,7 @@ core crate, and any exception to the engineering standards.
 | [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
 | [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
 | [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |
+| [0610](0610-what-a-world-is-like-is-one-rule-set.md) | What a world is like is one rule set |
+| [0611](0611-laws-of-a-world-change-while-it-is-played.md) | The laws of a world change while it is played |
+| [0612](0612-surfaces-in-the-physics-port.md) | The physics port can be told how well things grip and bounce |
+| [0613](0613-loose-things-float-and-cars-sink.md) | Loose things float and drift, and cars fill and sink |

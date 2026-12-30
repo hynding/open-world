@@ -505,6 +505,10 @@ impl Trunk {
     }
 }
 
+/// How long a piece goes on moving in the water before it may be cleared away like one
+/// that lies still, in seconds.
+const AFLOAT_S: f64 = 120.0;
+
 /// A loose piece of something broken.
 struct PieceUnit {
     /// What it was part of, where that can be put together again.
@@ -513,6 +517,9 @@ struct PieceUnit {
     material: Material,
     entity: Entity,
     life: Debris,
+    /// How it sits in the water, and whether it does.
+    loose: Option<ow_nature::Loose>,
+    afloat: bool,
 }
 
 /// The damage done in a session and the things it has left lying about.
@@ -881,7 +888,7 @@ impl Damage {
         desc.angular_velocity = spin;
         desc.angular_damping = 0.6;
         let body = physics.create_body(desc).ok().and_then(|body| {
-            let mut collider = ColliderDesc::new(shape);
+            let mut collider = ColliderDesc::new(shape.clone());
             collider.density_kg_m3 = density_kg_m3;
             collider.friction = 0.8;
             match physics.add_collider(body, collider) {
@@ -892,6 +899,7 @@ impl Damage {
                 }
             }
         });
+        let loose = body.and_then(|body| super::adrift::sits_as(&shape, body, physics));
         let (entity, _) = spawn_replicated(context.world, transform, look);
         self.pieces.push_back(PieceUnit {
             of: None,
@@ -899,6 +907,8 @@ impl Damage {
             material,
             entity,
             life: Debris::new(),
+            loose,
+            afloat: false,
         });
     }
 
@@ -1149,6 +1159,22 @@ impl Damage {
         self.panels_down += 1;
     }
 
+    /// Has `push` move each loose piece as the water and the wind do, which says whether it
+    /// is in the water. Returns how many are.
+    pub(super) fn drift(
+        &mut self,
+        mut push: impl FnMut(BodyId, &ow_nature::Loose) -> bool,
+    ) -> usize {
+        let mut in_water = 0;
+        for piece in &mut self.pieces {
+            if let (Some(body), Some(loose)) = (piece.body, &piece.loose) {
+                piece.afloat = push(body, loose);
+                in_water += usize::from(piece.afloat);
+            }
+        }
+        in_water
+    }
+
     /// Moves the loose pieces with their bodies, lets the ones at rest
     /// lie still, and clears away the old.
     fn step_pieces(&mut self, dt: f64, context: &mut ServerContext<'_>) {
@@ -1163,6 +1189,10 @@ impl Damage {
                     transform.translation = state.transform.translation;
                     transform.rotation = state.transform.rotation;
                 }
+            }
+            // What floats comes to rest when it has been long enough in the water.
+            if piece.afloat && piece.life.age_s < AFLOAT_S {
+                speed = speed.max(1.0);
             }
             let stage = piece.life.step(dt, speed, &self.rules);
             if stage != DebrisStage::Free

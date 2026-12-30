@@ -832,7 +832,8 @@ impl Character {
         self.velocity.z = sideways.z;
 
         let under = submerged_fraction(self.position.y, rules.height_m, surface);
-        let lift = float_acceleration_m_s2(under, rules.body_density_kg_m3);
+        let lift = float_acceleration_m_s2(under, rules.body_density_kg_m3)
+            * (rules.gravity_m_s2 / ow_nature::EARTH_GRAVITY_M_S2);
         // Swimming down, or up from under the water, works against the
         // body's own lift; otherwise it bobs to where it floats.
         let stroke = if !self.is_alive() {

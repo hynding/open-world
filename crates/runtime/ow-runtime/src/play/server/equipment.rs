@@ -621,7 +621,8 @@ impl PlayServer {
     ) -> bool {
         let now = context.clock.simulated_seconds();
         let from = flying.shot.position;
-        flying.shot.step(dt, self.wind_at(GRIP_HEIGHT_M), from.y);
+        let wind = self.wind_at(GRIP_HEIGHT_M);
+        flying.shot.step(dt, &self.nature().aloft(wind, from.y));
         let met = self.meets(flying, (from, flying.shot.position), context);
         let mut rests = false;
         if let Some((share, met)) = met {

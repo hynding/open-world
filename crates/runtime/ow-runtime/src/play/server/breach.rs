@@ -307,7 +307,7 @@ impl PlayServer {
             self.noise.make(
                 NoiseKind::Broke(material),
                 foot.to_ecef(),
-                mass_kg * super::GRAVITY_M_S2 * hole.height_m * 0.5,
+                mass_kg * self.nature().gravity_m_s2 * hole.height_m * 0.5,
             );
             let from = (RUBBLE_OUT_M, MOST_RUBBLE);
             self.throw_rubble(context, key, building, section, from);
