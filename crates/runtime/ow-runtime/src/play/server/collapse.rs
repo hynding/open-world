@@ -79,6 +79,8 @@ pub(super) struct Collapses {
     straining: BTreeMap<BuildingKey, f64>,
     /// Those that lie in a heap, and when somebody was last near.
     minded_s: BTreeMap<BuildingKey, f64>,
+    /// Whether one has fallen that the ground has not been told of.
+    is_new: bool,
     watch: CollapseWatch,
 }
 
@@ -88,6 +90,11 @@ impl Collapses {
             rules,
             ..Self::default()
         }
+    }
+
+    /// How many buildings have fallen in this session.
+    pub(super) fn fallen(&self) -> u32 {
+        self.watch.fallen
     }
 
     pub(super) fn rules(&self) -> &StructureRules {
@@ -133,6 +140,10 @@ impl PlayServer {
             self.collapses.straining.remove(&key);
             self.give_way(key, now_s, context);
         }
+        if std::mem::take(&mut self.collapses.is_new) {
+            // Their solid shapes are made over soon, and once for all of a tick.
+            self.let_through_broken_windows();
+        }
         if context.clock.tick().0.is_multiple_of(LOOK_EVERY_TICKS) {
             self.build_again(now_s, context);
         }
@@ -154,7 +165,8 @@ impl PlayServer {
         }
         let lost = (condition.lost_walls & WALLS) as u32;
         if rules.is_down(lost) {
-            self.fall(key, &building, context);
+            let line = self.fall(key, &building, context);
+            context.ports.telemetry.log(Severity::Info, "play", &line);
             return;
         }
         let more = overborne(lost, rules.bears(wall_of(&building).0));
@@ -181,27 +193,28 @@ impl PlayServer {
         players.any(|player| player.place.to_ecef().distance(at) < RUBBLE_WITHIN_M)
     }
 
-    /// Brings a whole building down, unless it is down already or is one that holds.
+    /// Brings a whole building down, unless it is down already or is one that holds. Returns
+    /// what the log is to say of it.
     pub(super) fn fall(
         &mut self,
         key: BuildingKey,
         building: &Building,
         context: &mut ServerContext<'_>,
-    ) {
+    ) -> String {
         let object = ObjectKey::new(ObjectKind::Building, key.1);
         let mut condition = self.damage.book.condition(key.0, object);
-        if condition.is_destroyed() || condition.door_steps().is_some() {
-            return;
-        }
-        let Some(first) = building.footprint.first().copied() else {
-            return;
+        let first = building.footprint.first().copied();
+        let Some(first) = first.filter(|_| !condition.is_destroyed()) else {
+            return "a building is down already".to_owned();
         };
+        if condition.door_steps().is_some() {
+            return "the house of a player holds".to_owned();
+        }
         condition.hit(1.0);
         self.damage.book.set(key.0, object, condition);
         self.collapses.straining.remove(&key);
         self.collapses.watch.fallen += 1;
-        // Its solid shape is made over before anything else meets it.
-        self.let_through_broken_windows();
+        self.collapses.is_new = true;
 
         let (material, _) = wall_of(building);
         let weighs = match material {
@@ -235,15 +248,11 @@ impl PlayServer {
         self.throw_clear(building);
         self.hit_cars_by(building);
         let ran = self.town.frighten(middle, FRIGHTENS_M);
-        context.ports.telemetry.log(
-            Severity::Info,
-            "play",
-            &format!(
-                "a building {height_m:.0} m high over {floor_m2:.0} m2 fell; {} have in this \
-                 session, and {ran} people ran",
-                self.collapses.watch.fallen
-            ),
-        );
+        format!(
+            "a building {height_m:.0} m high over {floor_m2:.0} m2 fell; {} have in this \
+             session, and {ran} people ran",
+            self.collapses.watch.fallen
+        )
     }
 
     /// Has whoever is by a building that falls be knocked over, and players on foot be out of

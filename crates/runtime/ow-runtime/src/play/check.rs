@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 mod along;
 mod animals;
+mod apart;
 mod attempt;
 mod bench;
 mod berth;
@@ -167,6 +168,7 @@ mod yard_sale;
 
 pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
+pub use apart::{ApartReport, check_apart};
 pub use attempt::{Attempt, attempt_scenario};
 pub use bench::{BenchReport, check_bench};
 pub use berth::{BerthReport, check_berth};

@@ -79,6 +79,10 @@ pub enum Effect {
     },
     /// Cuts through a fence, and is kept.
     Cut,
+    /// Unbolts what stands along a street and bolts it on again, and is kept.
+    Unbolt,
+    /// Knocks a hole in the wall of a building, and is kept.
+    Demolish,
     /// Lets down the tyres of whatever car drives over it, once it is laid
     /// across the road.
     Spikes,
@@ -615,6 +619,22 @@ look box 0.16 0.05 0.62 0.7 0.12 0.1
 effect cut
 sold-by hardware
 
+item wrench
+name Wrench
+mass 1.4
+price 26.00
+look box 0.05 0.02 0.42 0.35 0.36 0.38
+effect unbolt
+sold-by hardware
+
+item sledgehammer
+name Sledgehammer
+mass 4.5
+price 46.00
+look box 0.09 0.09 0.85 0.3 0.24 0.16
+effect demolish
+sold-by hardware
+
 item spike-strip
 name Spike strip
 mass 4
@@ -861,6 +881,8 @@ fn effect(words: &str) -> Result<Effect, String> {
             reach_m: number(words.next(), "the reach in metres")?,
         },
         "cut" => Effect::Cut,
+        "unbolt" => Effect::Unbolt,
+        "demolish" => Effect::Demolish,
         "spikes" => Effect::Spikes,
         "dig" => Effect::Dig,
         "skateboard" => Effect::Skateboard,
@@ -1085,7 +1107,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 50);
+        assert_eq!(catalogue.len(), 52);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1184,7 +1206,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 51);
+        assert_eq!(catalogue.len(), 53);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }
