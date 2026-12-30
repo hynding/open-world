@@ -125,6 +125,14 @@ impl TileStreamer {
         &self.index
     }
 
+    /// Records that a tile that is there takes other memory than it did, in bytes, since it is
+    /// drawn in another way.
+    pub fn tile_weighs(&mut self, id: TileId, now_bytes: u64) {
+        if let Some(TileState::Ready { bytes, .. }) = self.tiles.get_mut(&id) {
+            *bytes = now_bytes;
+        }
+    }
+
     /// Changes the quality dials, for a tier change while running.
     pub fn set_settings(&mut self, settings: QualitySettings) {
         self.settings = settings;
@@ -584,6 +592,24 @@ mod tests {
         streamer.tile_ready(TileId::ROOTS[0], TILE_BYTES, 0.0, 0.0);
         let third = streamer.update(&view, 1.0);
         assert!(third.visible.contains(&TileId::ROOTS[0]));
+    }
+
+    #[test]
+    fn a_tile_drawn_in_more_detail_weighs_more() {
+        let mut streamer = TileStreamer::new(index(), QualityTier::High.settings(false));
+        let view = looking_down(34.0086, -118.4986, 20_000_000.0);
+        settle(&mut streamer, &view);
+        let before = streamer.stats().ready_bytes;
+        streamer.tile_weighs(TileId::ROOTS[0], TILE_BYTES + 1_000);
+        streamer.update(&view, 1.0);
+        assert_eq!(streamer.stats().ready_bytes, before + 1_000);
+        // One that is not there weighs nothing.
+        let nowhere = TileId {
+            level: 9,
+            ..TileId::ROOTS[0]
+        };
+        streamer.tile_weighs(nowhere, 5_000);
+        assert_eq!(streamer.stats().ready_bytes, before + 1_000);
     }
 
     #[test]

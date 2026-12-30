@@ -53,11 +53,10 @@ const GROWTH_SEEN: f64 = 0.06;
 const SWAY_M: f32 = 0.45;
 /// Mixed into the numbers of plants to tell which have something living by them.
 const SALT: u64 = 0x686f_6d65;
+/// How far a leaf may be moved to take less memory, in metres.
+const ROUGH_M: f32 = 0.005;
 /// Leaves are matt.
 const ROUGHNESS: f32 = 1.0;
-/// Bytes a vertex takes: a position, a normal, a place on the picture of
-/// leaves and a colour.
-const BYTES_PER_VERTEX: u64 = 48;
 /// The metres in a radian of latitude, near enough to measure reach by.
 const METRES_PER_RAD: f64 = 6_371_009.0;
 
@@ -566,14 +565,15 @@ fn make(
             return drawn;
         };
         let triangles = mesh.triangle_count();
-        let bytes = mesh.positions.len() as u64 * BYTES_PER_VERTEX + mesh.indices.len() as u64 * 4;
-        let Ok(mesh) = render.create_mesh(MeshData {
+        let mesh = MeshData {
             positions: mesh.positions,
             normals: mesh.normals,
             uvs: mesh.uvs,
             colors: mesh.colors,
             indices: mesh.indices,
-        }) else {
+        };
+        let bytes = mesh.packed_bytes(ROUGH_M);
+        let Ok(mesh) = render.create_rough_mesh(mesh, ROUGH_M) else {
             continue;
         };
         match render.spawn_instance(InstanceDesc {

@@ -113,6 +113,7 @@ impl RenderPort for NullRender {
 
     fn create_texture(&mut self, texture: TextureData) -> Result<TextureHandle, RenderError> {
         texture.validate()?;
+        texture.is_taken_by(&self.capabilities())?;
         let handle = TextureHandle(self.allocate());
         self.textures.insert(handle, texture.pixels.len() as u64);
         Ok(handle)

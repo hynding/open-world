@@ -42,16 +42,6 @@ pub struct TileInbox {
     elapsed_s: f64,
 }
 
-/// How many bytes an index takes in a mesh of so many vertices, as a renderer
-/// packs it.
-pub(crate) fn index_bytes(vertices: usize) -> u64 {
-    if vertices <= usize::from(u16::MAX) {
-        2
-    } else {
-        4
-    }
-}
-
 impl TileInbox {
     /// An empty inbox.
     pub fn new() -> Self {
@@ -392,6 +382,16 @@ impl<C: TileContent> TileLayer<C> {
     pub(crate) fn rework(&mut self, mut each: impl FnMut(&mut C, TileId, &mut C::Drawn, bool)) {
         for (id, held) in &mut self.held {
             each(&mut self.content, *id, &mut held.drawn, held.shown);
+        }
+    }
+
+    /// Has every built tile count as the memory `bytes` says it takes, since tiles may have been
+    /// drawn in another way.
+    pub(crate) fn weigh(&mut self, bytes: impl Fn(&C::Drawn) -> u64) {
+        if let Some(streamer) = &mut self.streamer {
+            for (id, held) in &self.held {
+                streamer.tile_weighs(*id, bytes(&held.drawn));
+            }
         }
     }
 

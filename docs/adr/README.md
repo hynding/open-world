@@ -427,3 +427,6 @@ core crate, and any exception to the engineering standards.
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
 | [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |
+| [0870](0870-meshes-say-how-they-are-packed.md) | A mesh says how it is packed, and the budget counts what the graphics card holds |
+| [0871](0871-ground-pictures-in-blocks.md) | A browser tab keeps ground pictures in blocks, in an eighth of the memory |
+| [0872](0872-far-houses-leave-out-what-is-hidden.md) | Houses that are not close leave out boards, rafters and what the ground covers |

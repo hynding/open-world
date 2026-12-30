@@ -13,6 +13,7 @@ mod apart;
 mod beasts;
 mod bike_mesh;
 mod bin_mesh;
+mod blocks;
 mod body;
 mod breaker_mesh;
 mod bus_sign;
