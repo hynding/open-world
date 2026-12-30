@@ -10,6 +10,7 @@ use super::sleep::Until;
 use super::{Panel, REACH_HEIGHT_M, apart};
 use crate::ServerContext;
 use crate::play::ground::{Open, Opened};
+use crate::play::server::breach::BuildingKey;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
 use ow_built::{
@@ -48,6 +49,10 @@ const SHUT_BEYOND_M: f64 = 35.0;
 /// Someone who carries on this near their own front door is at home, in
 /// metres.
 const AT_HOME_WITHIN_M: f64 = 25.0;
+/// How near a player front doors are that checks and tools are told of, in metres.
+const BELLS_WITHIN_M: f64 = 60.0;
+/// The line of the list at the door of a flat that takes the lift, from 0.
+const LIFT_LINE: usize = 2;
 /// Two doors nearer than this are the same one, in metres.
 const SAME_DOOR_M: f64 = 1.0;
 /// How far over the ground the ramp before a garage may end, in metres: wheels go up that far.
@@ -56,8 +61,12 @@ const RAMP_STEP_M: f64 = 0.12;
 /// A house as it stands on the map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::play::server) struct House {
+    tile: TileId,
     /// The step before its front door.
-    door: Geodetic,
+    pub(super) door: Geodetic,
+    /// Whether it is no house but a flat on the ground floor of a larger building, which is not
+    /// for sale.
+    pub(super) is_flat: bool,
     /// The compass direction the door looks, in radians.
     outward_rad: f64,
     /// How much floor it has, in square metres.
@@ -71,6 +80,13 @@ pub(in crate::play::server) struct House {
     garage: Option<Option<u32>>,
     /// How people walk in. `None` until the ground there has come.
     way_in: Option<WayIn>,
+}
+
+impl House {
+    /// Which building of which tile it is.
+    pub(super) fn key(&self) -> BuildingKey {
+        (self.tile, self.building)
+    }
 }
 
 /// How people walk into a house.
@@ -187,9 +203,13 @@ impl PlayServer {
         found.retain(|tile, _| held.contains(tile));
         for (tile, worked) in self.ground.built_worked() {
             found.entry(tile.id).or_insert_with(|| {
-                let doors = worked.doors.iter();
-                doors
-                    .map(|door| House {
+                let houses = worked.doors.iter().map(|door| (door, false));
+                let flats = worked.flats.iter().map(|door| (door, true));
+                houses
+                    .chain(flats)
+                    .map(|(door, is_flat)| House {
+                        tile: tile.id,
+                        is_flat,
                         door: Geodetic::from_degrees(
                             door.point.latitude_deg,
                             door.point.longitude_deg,
@@ -211,6 +231,7 @@ impl PlayServer {
             doors: self
                 .houses
                 .standing()
+                .filter(|house| !house.is_flat)
                 .map(|house| (house.door, house.outward_rad))
                 .collect(),
             owned: self.players.values().map(|player| player.homes.len()).sum(),
@@ -360,6 +381,7 @@ impl PlayServer {
             .chain(self.parked.values().flat_map(|parked| &parked.homes))
             .map(door_of_home)
             .collect();
+        let visited: Vec<Geodetic> = self.households.open_doors().collect();
         let mut open: BTreeMap<TileId, Open> = BTreeMap::new();
         let mut found = std::mem::take(&mut self.houses.found);
         for (tile, houses) in &mut found {
@@ -368,10 +390,13 @@ impl PlayServer {
                 let mut condition = self.damage.book.condition(*tile, key);
                 let stands = condition.door_steps().zip(condition.less_deep_m());
                 let garage_stands = condition.garage_up();
-                let is_owned = owned
-                    .iter()
-                    .any(|door| apart(*door, house.door).0 < SAME_DOOR_M);
-                if !is_owned && stands.is_none() {
+                let is_one_of = |doors: &[Geodetic]| {
+                    let mut doors = doors.iter();
+                    doors.any(|door| apart(*door, house.door).0 < SAME_DOOR_M)
+                };
+                let is_owned = is_one_of(&owned);
+                let is_visited = !is_owned && is_one_of(&visited);
+                if !is_owned && !is_visited && stands.is_none() {
                     continue;
                 }
                 if house.way_in.is_none() {
@@ -379,6 +404,7 @@ impl PlayServer {
                 }
                 // Nobody is shut in.
                 let stays = is_owned
+                    || is_visited
                     || self
                         .players
                         .values()
@@ -393,6 +419,10 @@ impl PlayServer {
                 if let Some((steps, less_deep_m)) = wanted {
                     let mut door = Condition::AS_BUILT;
                     door.open_door(steps, less_deep_m);
+                    // The garages of other people stay shut.
+                    if is_visited || house.is_flat {
+                        house.garage = garage_stands.is_none().then_some(None);
+                    }
                     if house.garage.is_none() {
                         house.garage = self.garage_of(*tile, house, door.lost_walls);
                     }
@@ -417,7 +447,11 @@ impl PlayServer {
                     context.ports.telemetry.log(
                         Severity::Info,
                         "play",
-                        "the front door of a player's house stands open",
+                        if is_owned {
+                            "the front door of a player's house stands open"
+                        } else {
+                            "the front door of somebody's home stands open"
+                        },
                     );
                 }
                 self.damage.book.set(*tile, key, condition);
@@ -430,14 +464,51 @@ impl PlayServer {
         self.ground.stand_open(open);
     }
 
+    fn house_of(&self, (tile, building): BuildingKey) -> Option<&House> {
+        let mut houses = self.houses.found.get(&tile)?.iter();
+        houses.find(|house| house.building == building)
+    }
+
     /// The front door of a house and the compass direction out of it, in radians.
-    pub(in crate::play::server) fn house_door(
-        &self,
-        (tile, building): (TileId, u32),
-    ) -> Option<(Geodetic, f64)> {
-        let houses = self.houses.found.get(&tile)?;
-        let house = houses.iter().find(|house| house.building == building)?;
+    pub(in crate::play::server) fn house_door(&self, key: BuildingKey) -> Option<(Geodetic, f64)> {
+        self.door_of(key).filter(|_| !self.is_a_flat(key))
+    }
+
+    /// The same for a house or the flat of a building.
+    pub(super) fn door_of(&self, key: BuildingKey) -> Option<(Geodetic, f64)> {
+        let house = self.house_of(key)?;
         Some((house.door, house.outward_rad))
+    }
+
+    /// Whether what a building has a front door to is a flat.
+    pub(super) fn is_a_flat(&self, key: BuildingKey) -> bool {
+        self.house_of(key).is_some_and(|house| house.is_flat)
+    }
+
+    /// Whether people could walk into a home once its door stood open.
+    pub(super) fn can_walk_in(&mut self, key: BuildingKey) -> bool {
+        let Some(house) = self.house_of(key).copied() else {
+            return false;
+        };
+        let way_in = house.way_in.or_else(|| self.steps_to(key.0, &house));
+        let houses = self.houses.found.get_mut(&key.0).into_iter().flatten();
+        for known in houses.filter(|known| known.building == key.1) {
+            known.way_in = way_in;
+        }
+        matches!(way_in, Some(WayIn::Up(..)))
+    }
+
+    /// The front doors with a bell near the players that are nobody's who plays: where each is,
+    /// the compass direction out of it, in radians, and whether it is that of a flat.
+    pub(super) fn bells_near(&self) -> Vec<(Geodetic, f64, bool)> {
+        let is_near = |house: &&House| {
+            let mut players = self.players.values();
+            players.any(|player| apart(player.place, house.door).0 < BELLS_WITHIN_M)
+        };
+        let near = self.houses.standing().filter(is_near);
+        near.filter(|house| !self.is_owned(house.door))
+            .map(|house| (house.door, house.outward_rad, house.is_flat))
+            .collect()
     }
 
     /// Whether somebody who plays here, or will be back soon, owns the house with this door.
@@ -496,18 +567,33 @@ impl PlayServer {
         let house = self.houses.near(player.place)?;
         Some(if home_at(player, house.door).is_some() {
             "Press E to rest, sleep, store things or sell the house".to_owned()
+        } else if house.is_flat {
+            // Without bells there is nothing to do there.
+            let has_bell = !self.bell_lines(&house).is_empty();
+            return has_bell.then(|| "Press E at the door of these flats".to_owned());
         } else {
             "Press E to look this house over".to_owned()
         })
     }
 
+    /// Whether a player stands at the front door of a flat whose people can be rung for.
+    /// A lift behind the same door is then a line of the list there.
+    pub(in crate::play::server) fn has_flat_bells(&self, player: &Player) -> bool {
+        (self.houses.near(player.place))
+            .is_some_and(|house| house.is_flat && !self.bell_lines(&house).is_empty())
+    }
+
     /// The use control at the door of a house. Returns whether the press was
     /// used up.
     pub(super) fn use_house(&mut self, peer: PeerId) -> bool {
-        let Some(player) = self.players.get_mut(&peer) else {
+        let place = self.players.get(&peer).map(|player| player.place);
+        let Some(house) = place.and_then(|place| self.houses.near(place)) else {
             return false;
         };
-        let Some(house) = self.houses.near(player.place) else {
+        if house.is_flat && self.bell_lines(&house).is_empty() {
+            return false;
+        }
+        let Some(player) = self.players.get_mut(&peer) else {
             return false;
         };
         player.panel = Panel::House {
@@ -535,6 +621,17 @@ impl PlayServer {
         let money = money_text(player.inventory.money_cents);
         let floor = format!("{:.0} square metres", house.floor_m2);
         let Some(home) = home_at(player, house.door) else {
+            if house.is_flat {
+                let mut lines = vec!["The front door of a flat on the ground floor.".to_owned()];
+                lines.extend((!said.is_empty()).then(|| said.to_owned()));
+                lines.extend(self.bell_lines(house));
+                lines.extend(
+                    self.lift_line(player)
+                        .map(|line| format!("{} {line}", LIFT_LINE + 1)),
+                );
+                lines.push("0 Leave".to_owned());
+                return lines;
+            }
             let price = rules.price_cents(house.floor_m2);
             let mut lines = vec![format!("A house of {floor}. You have {money}.")];
             if !said.is_empty() {
@@ -546,6 +643,7 @@ impl PlayServer {
                 ""
             };
             lines.push(format!("1 Buy it: {}{cannot}", money_text(price)));
+            lines.extend(self.bell_lines(house));
             lines.push("0 Leave".to_owned());
             return lines;
         };
@@ -657,7 +755,24 @@ impl PlayServer {
         };
         let owned = home.is_some();
         let (doing, said) = match (doing, line) {
-            (AtHome::Door, 0) if !owned => (doing, self.buy_house(peer, &house, context)),
+            (AtHome::Door, 0) if !owned && !house.is_flat => {
+                (doing, self.buy_house(peer, &house, context))
+            }
+            (AtHome::Door, LIFT_LINE) if house.is_flat => {
+                if self.ride_up(peer)
+                    && let Some(player) = self.players.get_mut(&peer)
+                {
+                    player.panel = Panel::Closed;
+                }
+                return;
+            }
+            (AtHome::Door, 0..=2) if !owned => {
+                let line = line - usize::from(!house.is_flat);
+                match self.choose_at_bell(peer, &house, line, context) {
+                    Some(said) => (doing, said),
+                    None => return,
+                }
+            }
             _ if !owned => return,
             (AtHome::Door, 0) => (doing, self.rest_at_home(peer)),
             (AtHome::Door, 1) => (AtHome::PutAway(0), String::new()),
@@ -737,6 +852,7 @@ impl PlayServer {
             paid_cents: price,
             stored: Vec::new(),
         });
+        self.moves_out(house.key());
         context.ports.telemetry.log(
             Severity::Info,
             "play",

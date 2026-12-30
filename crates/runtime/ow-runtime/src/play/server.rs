@@ -217,7 +217,8 @@ pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch, HallWatch,
     HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch,
-    Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch,
+    Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, VisitWatch,
+    VisitedHome,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -1363,6 +1364,7 @@ pub struct PlayServer {
     /// The masts the phones talk to.
     masts: ow_assembly::Masts,
     houses: town::Houses,
+    households: town::Households,
     /// The doors, taps and beds in those that stand open.
     fixtures: town::Fixtures,
     missions: town::Missions,
@@ -1642,6 +1644,7 @@ impl PlayServer {
         let mut lift_rules = ow_assembly::LiftRules::default();
         let mut escalator_rules = ow_assembly::EscalatorRules::default();
         let mut property_rules = ow_economy::PropertyRules::default();
+        let mut visit_rules = ow_agents::VisitRules::default();
         let mut rest_rules = ow_character::RestRules::default();
         let mut refresh_rules = ow_character::RefreshRules::default();
         let mut warmth_rules = ow_character::WarmthRules::default();
@@ -1751,6 +1754,7 @@ impl PlayServer {
             .and_then(|()| garage.ground.apply(&rules))
             .and_then(|()| cab_rules.apply(&rules))
             .and_then(|()| property_rules.apply(&rules))
+            .and_then(|()| visit_rules.apply(&rules))
             .and_then(|()| rest_rules.apply(&rules))
             .and_then(|()| refresh_rules.apply(&rules))
             .and_then(|()| warmth_rules.apply(&rules))
@@ -1911,6 +1915,7 @@ impl PlayServer {
             warning_rules,
             masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
+            households: town::Households::new(visit_rules),
             fixtures: town::Fixtures::default(),
             missions: town::Missions::new(mission_rules, &config_at_start),
             haul: haul::Haul::new(handling_rules),
@@ -2042,6 +2047,7 @@ impl PlayServer {
             self.garage.tune.rule_set(),
             self.cab_rules.rule_set(),
             self.houses.rules.rule_set(),
+            self.households.rules.rule_set(),
             self.haul.rules.rule_set(),
             self.lines.rules.rule_set(),
             self.felling.rule_set(),
@@ -3798,7 +3804,7 @@ impl PlayServer {
                 .or_else(|| self.mod_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
-                .or_else(|| self.town_prompt(peer, player, hour))
+                .or_else(|| self.town_prompt(peer, player, (hour, seconds)))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
@@ -4825,6 +4831,7 @@ impl ServerModule for PlayServer {
             self.step_kerb(dt, context);
             self.step_alarms(dt);
             self.step_houses(context);
+            self.step_households(dt, context);
             self.step_fixtures(dt, context);
             self.step_bells(dt, context);
         });

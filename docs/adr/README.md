@@ -453,3 +453,6 @@ core crate, and any exception to the engineering standards.
 | [0852](0852-engines-set-out-from-stations.md) | Ambulances and fire engines set out from the station nearest to the call |
 | [0860](0860-cover-behind-whatever-is-solid.md) | Whoever crouches before something solid keeps behind it, looks out from it and is hidden by it |
 | [0861](0861-round-corners-and-from-edge-to-edge.md) | Whoever hangs goes round corners and leaps to an edge beside, behind or over them |
+| [0910](0910-people-let-visitors-in.md) | People answer their doors and let visitors in |
+| [0911](0911-breaking-into-homes.md) | A front door can be broken open, and those at home answer it |
+| [0912](0912-a-flat-on-the-ground-floor.md) | Blocks of flats have one flat to walk into |

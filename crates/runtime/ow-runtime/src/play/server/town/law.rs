@@ -422,6 +422,13 @@ impl Town {
     }
 }
 
+impl super::Town {
+    /// Notes that a player did something against the law and nobody knows.
+    pub(super) fn note_unseen(&mut self) {
+        self.law_watch.unseen += 1;
+    }
+}
+
 impl PlayServer {
     /// The push control: a player on their feet pushes over whoever
     /// stands just in front of them, as they saw it: `seen_tick` is the

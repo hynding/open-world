@@ -5,7 +5,8 @@
 //! where nothing of a building is solid the check ends at the top.
 
 use super::strike::resource;
-use super::{Coast, Session, TOWER_HALF_M, TOWER_HIGH_M, expect};
+use super::town::{choice_for, choose};
+use super::{Coast, Moment, Session, TOWER_HALF_M, TOWER_HIGH_M, expect};
 use crate::play::{Blackout, LiftWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -28,11 +29,15 @@ pub struct LiftReport {
     pub frames: u32,
 }
 
-/// Rides a lift on `physics` and reports how it went, or says what went wrong.
-pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftReport, String> {
+/// A session with a player before the street door of a tower, and how they stood there.
+fn at_the_tower(
+    physics: Box<dyn PhysicsPort>,
+    is_flats: bool,
+) -> Result<(Session, Moment), String> {
     let mut coast = Coast::new()?;
     coast.tower_north_m = Some(TOWER_NORTH_M);
-    let mut session = Session::start(physics(), coast, |config| {
+    coast.tower_is_flats = is_flats;
+    let mut session = Session::start(physics, coast, |config| {
         for (rule, value) in [
             ("traffic.density", 0.0),
             ("traffic.parked_share", 0.0),
@@ -50,10 +55,39 @@ pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftRepo
         m.north_m > wall_m - 1.2
     })?;
     session.set(|input| input.forward = 0.0);
-    let at_door = session.run("standing before the door", 0.5)?;
+    session.run("standing before the door", 0.5)?;
+    Ok((session, below))
+}
+
+/// Stands before a tower of flats, where the flat on the ground floor and the lift share
+/// a front door, and takes the lift by its line in the list there.
+///
+/// Returns how much higher the player was let out, in metres, or says what went wrong.
+pub fn check_lift_beside_a_flat(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<f64, String> {
+    let (mut session, below) = at_the_tower(physics(), true)?;
+    let prompt = session.status().prompt;
+    expect(prompt.contains("door of these flats"), || {
+        format!("no flat is offered beside the lift: {prompt:?}")
+    })?;
+    session.set(|input| input.use_presses += 1);
+    session.run("reading the list", 0.5)?;
+    let line = choice_for(&session.status(), "Take the lift to the roof")?;
+    choose(&mut session, line)?;
+    session.until("getting into the lift", 1.0, |m| {
+        m.activity == PlayerActivity::OnLift
+    })?;
+    let up = session.until("riding up", WITHIN_S, |m| {
+        m.activity != PlayerActivity::OnLift
+    })?;
+    Ok(up.height_m - below.height_m)
+}
+
+/// Rides a lift on `physics` and reports how it went, or says what went wrong.
+pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftReport, String> {
+    let (mut session, below) = at_the_tower(physics(), false)?;
     let prompt = session.status().prompt;
     expect(prompt.contains("lift to the roof"), || {
-        format!("no lift is offered at {at_door:?}: {prompt:?}")
+        format!("no lift is offered at {below:?}: {prompt:?}")
     })?;
 
     // Without power it stays where it is.
@@ -133,6 +167,12 @@ pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftRepo
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn a_lift_behind_the_door_of_a_flat_is_a_line_there() {
+        let rose_m = check_lift_beside_a_flat(|| Box::new(NullPhysics::new())).unwrap();
+        assert!((rose_m - f64::from(TOWER_HIGH_M)).abs() < 3.0, "{rose_m}");
+    }
 
     #[test]
     fn a_lift_takes_a_player_up_to_the_roof_on_the_null_engine() {

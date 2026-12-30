@@ -8,6 +8,7 @@
 
 use super::super::traffic::PATH_WITHIN_M;
 use super::chats::{Beside, Chat};
+use super::residents::Stay;
 use super::riders::nearest_path;
 use super::visits::Visit;
 use super::{
@@ -122,6 +123,8 @@ pub(super) enum Music {
     Beside(Beside),
     /// They come out of their house.
     SetsOut,
+    /// They are in their home, where somebody visits them.
+    AtHome(Box<Stay>),
     /// Going back to the path they walk along.
     Leaves,
 }
@@ -597,8 +600,9 @@ impl Town {
             let fleeing = person.composure.is_fleeing();
             let calm = person.composure == Composure::Calm && person.hired.is_none();
             // Whoever is in a shop when something frightens them stays in it.
-            let shelters =
-                person.hired.is_none() && person.visit().is_some_and(|v| v.is_inside() || v.hides);
+            let shelters = person.hired.is_none()
+                && person.visit().is_some_and(|v| v.is_inside() || v.hides)
+                || person.stay().is_some();
             if !calm && !shelters && !matches!(person.music, None | Some(Music::Leaves)) {
                 if person.beside().is_some() {
                     person.finds_path(stretches);
@@ -607,7 +611,7 @@ impl Town {
             }
             person.eats(dt, calm, world);
             match &mut person.music {
-                Some(Music::Plays { .. }) => {}
+                Some(Music::Plays { .. } | Music::AtHome(_)) => {}
                 Some(Music::Rounds(_)) if talking.contains(&person.id) => {}
                 Some(Music::Rounds(_)) => {
                     let (brought, is_done) =

@@ -192,6 +192,7 @@ mod tram;
 mod traversal;
 mod truck;
 mod tunnel;
+mod visits;
 mod voice;
 mod volley;
 #[cfg(test)]
@@ -295,7 +296,7 @@ pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, 
 pub use laps::{LapReport, check_laps};
 pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
-pub use lift::{LiftReport, check_lift};
+pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
 pub use mail::{MailReport, check_mail};
@@ -366,6 +367,7 @@ pub use tram::{TramReport, check_tram, check_tram_riders};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 pub use truck::{TruckReport, check_truck};
 pub use tunnel::{TunnelReport, check_tunnel};
+pub use visits::{VisitsReport, check_visits};
 pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
@@ -666,6 +668,8 @@ pub(super) struct Coast {
     /// How far north of the start the middle of a tower stands, in metres, with a
     /// street before it.
     tower_north_m: Option<f64>,
+    /// Whether that tower is a block of flats.
+    tower_is_flats: bool,
     /// How far north of the start the middle of a building that people walk into stands, in
     /// metres, and what it is.
     hall_north_m: Option<(f64, Hall)>,
@@ -783,6 +787,7 @@ impl Coast {
             drinks_at_m: None,
             hydrant_at_m: None,
             tower_north_m: None,
+            tower_is_flats: false,
             hall_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
@@ -1505,7 +1510,11 @@ impl Coast {
         if let Some(north_m) = self.tower_north_m {
             let at = self.place(0.0, north_m);
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
-                things.buildings.push(self.tower(north_m));
+                let mut tower = self.tower(north_m);
+                if self.tower_is_flats {
+                    tower.purpose = ow_built::Purpose::Flats;
+                }
+                things.buildings.push(tower);
                 let street = (0.0, north_m - TOWER_HALF_M - STREET_BEFORE_TOWER_M);
                 things
                     .roads
