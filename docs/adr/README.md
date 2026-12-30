@@ -319,3 +319,5 @@ core crate, and any exception to the engineering standards.
 | [0500](0500-invitations.md) | Friends come in by an invitation of the player's own, and a session can be for the invited only |
 | [0501](0501-groups-know-where-each-other-is.md) | A group knows where its members are, shares marks and its own talk, and nobody else is told |
 | [0502](0502-a-cab-to-a-friend.md) | A cab takes a player to a friend, and those who come by invitation start beside theirs |
+| [0550](0550-buildings-come-down.md) | Walls bear weight, so that small buildings fall into heaps and large ones lose a bay when too much of them is gone |
+| [0551](0551-street-things-and-walls-by-hand.md) | Street things come apart into their pieces, a wrench unbolts them and a sledgehammer breaks walls |
