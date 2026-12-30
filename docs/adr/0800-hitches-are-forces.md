@@ -31,7 +31,7 @@ engines behind the port treat a joint between two heavy bodies on their own whee
 - Trailers behave alike on every physics adapter, swing out and fold up when they are backed
   the wrong way.
 - A hitch is not saved and does not go over to a neighbouring server. What was hitched stands
-  where it was.
+  where it was, and is hitched again when a saved game goes on (0840).
 - The bed of a trailer is solid and takes a load, which nothing ties down.
 
 A light ball under a hung car would jam between its low end and the road, and hold it so fast

@@ -149,6 +149,7 @@ impl PlayServer {
     }
 
     /// The friend whose vehicle a player could get in: what it is, the seat, and who steers.
+    /// A car that nobody sits in comes first only where it is nearer.
     fn ride_near(&self, peer: PeerId, player: &Player) -> Option<(NetId, usize, PeerId)> {
         let may = player.is_on_own_feet()
             && on_foot(player)
@@ -159,6 +160,7 @@ impl PlayServer {
             return None;
         }
         let here = player.place.to_ecef();
+        let free_m = self.free_car_m(here);
         self.friends.of(peer).iter().find_map(|(friend, _)| {
             let id = self.driven_by(self.players.get(friend)?)?;
             let vehicle = self.vehicle(id)?;
@@ -179,7 +181,8 @@ impl PlayServer {
                 ),
             };
             let seat = self.free_seat(*friend, &vehicle, id)?;
-            (away_m <= within_m && vehicle.speed_m_s <= slow_m_s).then_some((id, seat, *friend))
+            (away_m <= within_m.min(free_m) && vehicle.speed_m_s <= slow_m_s)
+                .then_some((id, seat, *friend))
         })
     }
 

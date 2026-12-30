@@ -3295,7 +3295,7 @@ impl PlayServer {
         if !panel_open && (self.give_aid(peer, context) || self.treat(peer, context)) {
             return;
         }
-        if !in_a_car && !car_in_reach && !panel_open && self.get_in_with_friend(peer, context) {
+        if !in_a_car && !panel_open && self.get_in_with_friend(peer, context) {
             return;
         }
         if !in_a_car && self.use_craft(peer, context) {
@@ -3551,9 +3551,17 @@ impl PlayServer {
 
     /// Whether a car that nobody drives stands within a player's reach.
     fn has_car_near(&self, player: &Player) -> bool {
-        let here = player.place.to_ecef();
-        let mut cars = self.cars.iter();
-        cars.any(|unit| !unit.gone && unit.driver.is_none() && unit.away_m(here) <= CAR_REACH_M)
+        self.free_car_m(player.place.to_ecef()) <= CAR_REACH_M
+    }
+
+    /// How far it is to the nearest car with nobody at its wheel, in metres, or infinity
+    /// where there is none.
+    fn free_car_m(&self, here: DVec3) -> f64 {
+        self.cars
+            .iter()
+            .filter(|unit| !unit.gone && unit.driver.is_none())
+            .map(|unit| unit.away_m(here))
+            .fold(f64::INFINITY, f64::min)
     }
 
     fn prompt(
@@ -3660,9 +3668,7 @@ impl PlayServer {
         if let Some(prompt) = aid.filter(|_| plays.is_none()) {
             return prompt;
         }
-        if !self.has_car_near(player)
-            && let Some(prompt) = self.along_prompt(peer, player)
-        {
+        if let Some(prompt) = self.along_prompt(peer, player) {
             return prompt;
         }
         if let Some(prompt) = self.craft_prompt(player) {

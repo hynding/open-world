@@ -1656,6 +1656,7 @@ impl EarthViewer {
                 || status.planned.is_some()
                 || !status.panel.is_empty(),
             low_m: low_m(&followed.appearance),
+            towed_m: crate::client::towed_m(things, followed.id),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,
@@ -2120,6 +2121,7 @@ impl EarthViewer {
             elapsed_s,
             looks_past: false,
             low_m: 0.0,
+            towed_m: 0.0,
         };
         if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
             self.camera.set_pose(CameraPose {

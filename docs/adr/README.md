@@ -440,6 +440,10 @@ core crate, and any exception to the engineering standards.
 | [0820](0820-weather-warnings-come-on-the-phone.md) | Warnings of the weather come on the phone |
 | [0821](0821-films-are-cut-from-moments-of-play.md) | Films are cut from moments of play that the client keeps |
 | [0822](0822-the-core-is-given-copies-of-frames.md) | The core can ask for a copy of a frame, and for a focus |
+| [0840](0840-a-saved-hitch-is-found-again.md) | What was hitched when a game was saved is hitched when it goes on |
+| [0841](0841-a-car-stands-where-it-is-near-level.md) | A car left to itself stands where the ground is nearly level |
+| [0842](0842-the-camera-goes-back-for-what-is-towed.md) | The camera goes back for what is towed |
+| [0843](0843-the-nearer-seat-comes-first.md) | Between a friend's car and a free one, the nearer comes first |
 | [0850](0850-crews-fetch-whoever-is-stuck.md) | A helicopter, a boat or a lifeguard fetches whoever is stuck on a cliff or out at sea, players too |
 | [0851](0851-players-bring-others-to-safety.md) | Players can bring them to safety first, on foot, swimming, with a boat or with a helicopter and a line |
 | [0852](0852-engines-set-out-from-stations.md) | Ambulances and fire engines set out from the station nearest to the call |

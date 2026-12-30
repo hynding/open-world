@@ -44,6 +44,9 @@ pub struct HitchReport {
     pub lifted_rad: f64,
     /// How steep it stood once it was let down again, in radians.
     pub down_rad: f64,
+    /// How far apart the two were at most in a session carried on from the save of another, in
+    /// metres.
+    pub kept_apart_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -105,6 +108,15 @@ fn standing(
         other_cars: vec![saved(coast.place(AT_M.0, north_m), its_paint)],
         ..SaveGame::default()
     };
+    carried_on(physics, coast, save)
+}
+
+/// A session carried on from a save, with the player on the ground.
+fn carried_on(
+    physics: Box<dyn PhysicsPort>,
+    coast: Coast,
+    save: SaveGame,
+) -> Result<Session, String> {
     let mut session = Session::start(physics, coast, |config| {
         config.load = Some(save);
         for (rule, value) in [
@@ -120,6 +132,24 @@ fn standing(
     })?;
     session.run("the cars being put out", 2.0)?;
     Ok(session)
+}
+
+/// Carries on from the save of a session and says how far apart what was hitched in it is once
+/// it has been drawn together again, in metres. Something must be hitched.
+fn carry_on(physics: Box<dyn PhysicsPort>, session: &Session) -> Result<(f64, u32), String> {
+    let save: SaveGame = resource(session);
+    let save = SaveGame::decode(&save.encode()).map_err(|problem| problem.to_string())?;
+    let mut coast = Coast::new()?;
+    coast.bus_road = true;
+    let mut next = carried_on(physics, coast, save)?;
+    next.run("drawing them together again", 3.0)?;
+    let watch: HitchWatch = resource(&next);
+    let apart_m = watch.apart_m.first().filter(|_| watch.torn == 0);
+    let apart_m = *apart_m.ok_or(format!("a save has lost what was hitched: {watch:?}"))?;
+    expect(apart_m < APART_M, || {
+        format!("carried on from a save they are {apart_m:.2} m apart")
+    })?;
+    Ok((apart_m, next.frames))
 }
 
 fn get_in(session: &mut Session) -> Result<(), String> {
@@ -192,6 +222,7 @@ pub fn check_hitch(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HitchRe
     )?;
     get_in(&mut session)?;
     let (apart_m, pulled_m) = drive(&mut session)?;
+    let (kept_apart_m, its_frames) = carry_on(physics(), &session)?;
     let prompt = session.status().prompt;
     expect(prompt.contains("unhitch the trailer"), || {
         format!("with a trailer behind, the prompt is {prompt:?}")
@@ -206,7 +237,8 @@ pub fn check_hitch(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HitchRe
     let mut report = HitchReport {
         apart_m,
         pulled_m,
-        frames: session.frames,
+        kept_apart_m,
+        frames: session.frames + its_frames,
         ..HitchReport::default()
     };
 
@@ -225,6 +257,9 @@ pub fn check_hitch(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HitchRe
     let (apart_m, towed_m) = drive(&mut session)?;
     report.apart_m = report.apart_m.max(apart_m);
     report.towed_m = towed_m;
+    let (kept_apart_m, its_frames) = carry_on(physics(), &session)?;
+    report.kept_apart_m = report.kept_apart_m.max(kept_apart_m);
+    report.frames += its_frames;
     choose(&mut session, 1)?;
     session.run("letting it down", 3.0)?;
     report.down_rad = slope_rad(&session, car.0).ok_or("the car is gone")?;
