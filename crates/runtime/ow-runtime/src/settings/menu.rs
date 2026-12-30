@@ -27,6 +27,10 @@ enum Page {
     Saves,
     /// One of them, by its place in the list.
     Save(usize),
+    /// The ways to begin, for somebody who has just come.
+    Welcome,
+    /// What there is to do in the world.
+    Todo,
     /// What the player can do just now, from a number on.
     Here(usize),
     /// The settings.
@@ -71,8 +75,35 @@ pub enum Pressed {
     Press(Key),
     /// They were closed to do something with the saved games.
     Save(SaveWish),
+    /// They were closed to step into the world, and to be shown round if that is true.
+    StepIn(bool),
+    /// They were closed to be shown round from here, or not.
+    ShowRound(bool),
+    /// They were closed to leave out the first step the player is asked for.
+    LeaveOut,
+    /// They were closed to be led to one of the things there are to do, by its place.
+    Outing(usize),
     /// They were closed to leave the game.
     Leave,
+}
+
+/// Whether the player is taking their first steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Stands {
+    /// They are not.
+    #[default]
+    Off,
+    /// They are.
+    On,
+}
+
+/// What there is to do in the world.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Todo {
+    /// How the first steps stand.
+    pub(crate) steps: Stands,
+    /// What else there is near by, a line each.
+    pub(crate) outings: Vec<String>,
 }
 
 /// What the way to everything in the game depends on, when it is opened.
@@ -90,6 +121,8 @@ pub(crate) struct Whereabouts {
     pub(crate) names: Vec<(Key, String)>,
     /// The saved games to go back to, with the words for each.
     pub(crate) saved: Vec<(StoredGame, String)>,
+    /// What there is to do.
+    pub(crate) todo: Todo,
 }
 
 /// What a line of the way to everything does.
@@ -163,6 +196,21 @@ impl Menu {
         }
     }
 
+    /// The same, opened at the ways to begin.
+    pub(crate) fn at_welcome(self, whereabouts: Whereabouts) -> Self {
+        Self {
+            page: Page::Welcome,
+            root: Page::Welcome,
+            whereabouts,
+            ..self
+        }
+    }
+
+    /// Whether it is open at the way to everything in the game.
+    pub(crate) fn is_at_game(&self) -> bool {
+        self.page == Page::Game
+    }
+
     /// The same, opened at what the player can do just now.
     pub(crate) fn at_doable(self, whereabouts: Whereabouts) -> Self {
         Self {
@@ -189,13 +237,49 @@ impl Menu {
         let out = |words: &str, pressed: Pressed| (words.to_owned(), Way::Out(pressed));
         let mut ways = Vec::new();
         match (self.page, at.plays) {
+            (Page::Welcome, true) => ways.extend([
+                out("Show me how to play", Pressed::ShowRound(true)),
+                out("I will find out by myself", Pressed::ShowRound(false)),
+                page("Settings: text, sound, controls", Page::Main),
+            ]),
+            (Page::Welcome, false) => {
+                if let Some((game, words)) = at.saved.first() {
+                    // Whoever has been here wants to go on before anything else.
+                    let back = Pressed::Save(SaveWish::Back(game.slot));
+                    ways.push((words.clone(), Way::Out(back)));
+                }
+                ways.extend([
+                    out("Step in, and show me how to play", Pressed::StepIn(true)),
+                    out("Step in, and leave me to it", Pressed::StepIn(false)),
+                ]);
+                if at.saved.len() > 1 {
+                    ways.push(page("Saved games", Page::Saves));
+                }
+                ways.push(page("Settings: text, sound, controls", Page::Main));
+            }
+            (Page::Todo, _) => {
+                match at.todo.steps {
+                    Stands::Off => {
+                        ways.push(out("Take the first steps", Pressed::ShowRound(true)));
+                    }
+                    Stands::On => ways.extend([
+                        out("Leave this first step out", Pressed::LeaveOut),
+                        out("No more first steps", Pressed::ShowRound(false)),
+                    ]),
+                }
+                ways.push(press("Challenges", Key::U));
+                let outings = at.todo.outings.iter().enumerate();
+                ways.extend(
+                    outings.map(|(place, words)| (words.clone(), Way::Out(Pressed::Outing(place)))),
+                );
+            }
             (Page::Game, true) => ways.extend([
                 page("What you can do here", Page::Here(0)),
                 press("Belongings", Key::I),
                 press("Phone", Key::N),
                 press("Map", Key::M),
                 press("Find a place", Key::T),
-                press("Challenges", Key::U),
+                page("Things to do", Page::Todo),
                 press("Friends", Key::Y),
                 page("Settings", Page::Main),
                 page("Pictures, saving and leaving", Page::More),
@@ -273,7 +357,7 @@ impl Menu {
             Page::Here(from) if from > 0 => Some(Page::Here(from.saturating_sub(DOABLE_A_PAGE))),
             Page::Save(_) => Some(Page::Saves),
             Page::Saves if self.whereabouts.plays => Some(Page::More),
-            Page::Here(_) | Page::More | Page::Main | Page::Saves => Some(self.root),
+            Page::Here(_) | Page::More | Page::Main | Page::Saves | Page::Todo => Some(self.root),
             _ => Some(Page::Main),
         }
     }
@@ -297,6 +381,20 @@ impl Menu {
             Page::Game | Page::More => (
                 "Menu",
                 "Choose by number",
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
+            Page::Welcome => (
+                if self.whereabouts.saved.is_empty() {
+                    "Welcome"
+                } else {
+                    "Welcome back"
+                },
+                "Choose by number",
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
+            Page::Todo => (
+                "Things to do",
+                "Choose one to be shown the way",
                 self.ways().into_iter().map(|(words, _)| words).collect(),
             ),
             Page::Saves => (
@@ -574,7 +672,9 @@ impl Menu {
     }
 
     fn way_back(&self) -> &'static str {
-        if self.before().is_none() {
+        if self.page == Page::Welcome && !self.whereabouts.plays {
+            "0 Look at the world from above"
+        } else if self.before().is_none() {
             "0 Back to the game"
         } else {
             "0 Back"
@@ -660,7 +760,7 @@ impl Menu {
             return Pressed::Open;
         }
         match self.page {
-            Page::Game | Page::More | Page::Saves | Page::Save(_) => {
+            Page::Welcome | Page::Todo | Page::Game | Page::More | Page::Saves | Page::Save(_) => {
                 return match self.ways().get(number - 1) {
                     Some((_, Way::Out(pressed))) => *pressed,
                     Some((_, Way::Page(page))) => {
@@ -731,7 +831,11 @@ impl Menu {
             (Page::Main, 3) => self.page = Page::Controls,
             (Page::Main, 4) => self.page = Page::Keys(0),
             (Page::Main, 5) => {
-                *settings = Settings::default();
+                // How far somebody came with their first steps is no choice of theirs.
+                *settings = Settings {
+                    first_steps: std::mem::take(&mut settings.first_steps),
+                    ..Settings::default()
+                };
                 "Everything is as it was at first".clone_into(&mut self.said);
             }
             (Page::Main, 6) => {
@@ -1020,6 +1124,7 @@ mod tests {
             doable: crate::doable::doable(ow_session::PlayerActivity::OnFoot, &name),
             names: vec![(Key::M, "M".to_owned())],
             saved: Vec::new(),
+            todo: Todo::default(),
         }
     }
 
@@ -1147,5 +1252,86 @@ mod tests {
         }
         let closed = press(&mut menu, &mut settings, &[Key::Digit0]);
         assert_eq!(closed, Pressed::Closed);
+    }
+
+    #[test]
+    fn whoever_has_just_come_chooses_how_to_begin() {
+        let mut settings = Settings::default();
+        let new = whereabouts(false, DoorStands::Outside, false);
+        let mut menu = Menu::new().at_welcome(new.clone());
+        assert_eq!(
+            menu.lines(&settings),
+            [
+                "Welcome",
+                "Choose by number",
+                "1 Step in, and show me how to play",
+                "2 Step in, and leave me to it",
+                "3 Settings: text, sound, controls",
+                "0 Look at the world from above"
+            ]
+        );
+        press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit2]);
+        assert_eq!(menu.lines(&settings)[0], "Settings: sound");
+        press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[0], "Welcome");
+        let shown = press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(shown, Pressed::StepIn(true));
+        let closed = press(&mut menu, &mut settings, &[Key::Escape]);
+        assert_eq!(closed, Pressed::Closed);
+        // Whoever was here before goes on where they were.
+        let game = StoredGame {
+            slot: SaveSlot::Asked,
+            world_seconds: 0.0,
+            at_rad: (0.6, -2.0),
+            money_cents: 0,
+        };
+        let mut menu = Menu::new().at_welcome(Whereabouts {
+            saved: vec![(game, "Saved by you".to_owned())],
+            ..new
+        });
+        let lines = menu.lines(&settings);
+        assert_eq!((&*lines[0], &*lines[2]), ("Welcome back", "1 Saved by you"));
+        let back = press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(back, Pressed::Save(SaveWish::Back(SaveSlot::Asked)));
+        // In a world of others there is nothing to step into.
+        let joined = whereabouts(true, DoorStands::Shut, false);
+        let mut menu = Menu::new().at_welcome(joined);
+        assert_eq!(menu.lines(&settings)[5], "0 Back to the game");
+        let shown = press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(shown, Pressed::ShowRound(true));
+    }
+
+    #[test]
+    fn what_there_is_to_do_is_in_the_menu() {
+        let mut settings = Settings::default();
+        let open = |steps| {
+            Menu::new().at_game(Whereabouts {
+                todo: Todo {
+                    steps,
+                    outings: (0..6).map(|n| format!("Outing {n}: 210 m")).collect(),
+                },
+                ..whereabouts(true, DoorStands::Inside, false)
+            })
+        };
+        let mut menu = open(Stands::Off);
+        assert!(menu.is_at_game());
+        press(&mut menu, &mut settings, &[Key::Digit6]);
+        let lines = menu.lines(&settings);
+        assert_eq!(lines[2], "1 Take the first steps");
+        assert_eq!(lines[4], "3 Outing 0: 210 m");
+        let led = press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(led, Pressed::Outing(1));
+        // While first steps are taken there are the most lines, which still fit.
+        let mut menu = open(Stands::On);
+        press(&mut menu, &mut settings, &[Key::Digit6]);
+        assert_eq!(menu.lines(&settings).len(), 12);
+        let left_out = press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(left_out, Pressed::LeaveOut);
+        let challenges = press(&mut menu, &mut settings, &[Key::Digit3]);
+        assert_eq!(challenges, Pressed::Press(Key::U));
+        // How far somebody came stays when everything is set back.
+        settings.first_steps.begin();
+        press(&mut Menu::new(), &mut settings, &[Key::Digit5]);
+        assert!(settings.first_steps.is_on());
     }
 }

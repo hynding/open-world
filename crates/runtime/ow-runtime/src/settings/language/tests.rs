@@ -426,3 +426,68 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
         }
     }
 }
+
+#[test]
+fn the_first_hour_is_in_every_book() {
+    use crate::devices::Device;
+    use crate::first_steps::FirstStep;
+    use crate::settings::{Menu, Settings, Stands, Todo, Whereabouts};
+    use ow_port_platform::Key;
+    use ow_session::PlayerActivity;
+    for language in [Language::Spanish, Language::Arabic] {
+        let known = |line: &str| {
+            assert_ne!(language.line(line), line, "{language:?}");
+        };
+        let name = |_: Key| Some("7".to_owned());
+        for step in FirstStep::ALL {
+            for device in [Device::Keyboard, Device::Gamepad, Device::Touch] {
+                for activity in [
+                    PlayerActivity::OnFoot,
+                    PlayerActivity::Driving,
+                    PlayerActivity::Jetpack,
+                ] {
+                    for left_handed in [true, false] {
+                        let words = step.words(activity, device, left_handed, &name);
+                        let said = language.line(&words);
+                        for part in words.split(". ").flat_map(|part| part.split(": ")) {
+                            assert!(part == "7" || !said.contains(part), "{words} is {said}");
+                        }
+                    }
+                }
+            }
+        }
+        for (plays, steps) in [
+            (true, Stands::On),
+            (true, Stands::Off),
+            (false, Stands::Off),
+        ] {
+            let at = Whereabouts {
+                plays,
+                todo: Todo {
+                    steps,
+                    outings: vec!["Rides on the pier: 210 m".to_owned()],
+                },
+                ..Whereabouts::default()
+            };
+            let mut settings = Settings::default();
+            let menu = Menu::new().at_welcome(at.clone());
+            menu.lines(&settings).iter().for_each(|line| known(line));
+            let mut menu = Menu::new().at_game(at);
+            if plays {
+                menu.press(Key::Digit6, &mut settings);
+                menu.lines(&settings).iter().for_each(|line| known(line));
+            }
+        }
+        known("You are in the world. Menu: Escape");
+        known("You know your way now. The menu has things to do");
+    }
+    let spanish = |line: &str| Language::Spanish.line(line);
+    assert_eq!(
+        spanish("4 Rides on the pier: 210 m"),
+        "4 Atracciones del muelle: 210 m"
+    );
+    assert_eq!(
+        spanish("You have arrived at Rosa, who lost a ring in the sand"),
+        "Has llegado a Rosa, que perdió un anillo en la arena"
+    );
+}

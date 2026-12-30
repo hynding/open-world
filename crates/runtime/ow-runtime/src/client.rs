@@ -348,6 +348,12 @@ impl ClientContext<'_> {
         self.aside.presses.push(key);
     }
 
+    /// Says for this frame what the player is asked to do, where that is not the server's:
+    /// it is read aloud like a scenario's.
+    pub(crate) fn show_task(&mut self, status: &PlayerStatus) {
+        self.aside.task = Some((status.scenario_title.clone(), status.scenario_text.clone()));
+    }
+
     /// Tells the player something in the next frame, as [`Client::tell`] does.
     pub(crate) fn tell(&mut self, words: String) {
         self.aside.tells.push(words);
@@ -1591,6 +1597,7 @@ impl Client {
             at_line,
             session: context.session,
             status: context.status,
+            task: context.aside.task.as_ref(),
             pressed: input
                 .iter()
                 .any(|event| matches!(event, InputEvent::Key { pressed: true, .. })),

@@ -132,7 +132,7 @@ const CREDITS_PX: f32 = 40.0;
 
 /// The first line shown.
 const HINT: &str =
-    "Drag to turn the globe, wheel to come nearer, T to find a place, H for all keys";
+    "Drag to move, wheel to come nearer, Enter to step into the world, H for all keys";
 /// About how wide a line is, in logical pixels.
 fn width_px(line: &str, size_px: f32) -> f32 {
     line.chars().count() as f32 * size_px * LETTER_WIDTH
@@ -250,6 +250,13 @@ impl Roam {
     /// The kind of map the ground is drawn as.
     pub fn style(&self) -> MapStyle {
         self.style
+    }
+
+    /// Keeps the first hint for when whoever reads a list has done so.
+    pub fn hold_hint(&mut self) {
+        if self.said.0 == HINT {
+            self.said.1 = HINT_S;
+        }
     }
 
     /// Whether the keys are for a list or a name now.
@@ -500,17 +507,29 @@ impl Roam {
             beside_street(built.roads_around(around), at, pose.heading_rad)
         });
         let (at, heading_rad) = street.unwrap_or((at, pose.heading_rad));
+        Some(self.enter_at(at, heading_rad, sky, camera, sight))
+    }
+
+    /// Goes to where the player steps in, facing a compass direction in radians.
+    pub fn enter_at(
+        &mut self,
+        at: Geodetic,
+        heading_rad: f64,
+        sky: &SkyLayer,
+        camera: &FlyCamera,
+        sight: &Sight<'_>,
+    ) -> Entry {
         let to = look_at(at, ENTERS_FROM_M, heading_rad, sight);
-        self.explore.fly(pose, to, sight.ground_m);
+        self.explore.fly(camera.pose(), to, sight.ground_m);
         self.say("Stepping into the world");
-        Some(Entry {
+        Entry {
             as_left: false,
             latitude_rad: at.latitude_rad,
             longitude_rad: at.longitude_rad,
             heading_rad,
             world_seconds: sky.time().unix_seconds,
             weather: self.held_weather(),
-        })
+        }
     }
 
     /// What the view is of, in words.
@@ -579,7 +598,8 @@ impl Roam {
             },
         };
         let mut widgets = Vec::new();
-        if self.said.1 > 0.0 && !self.is_busy() {
+        let waits = is_plain && self.said.0 == HINT;
+        if self.said.1 > 0.0 && !self.is_busy() && !waits {
             widgets.push(text(
                 Anchor::BottomCenter,
                 [-width_px(&self.said.0, TEXT_PX) / 2.0, -SAID_ABOVE_PX],

@@ -5,7 +5,7 @@ use crate::client::ClientContext;
 use crate::dates::moment_text;
 use crate::devices::Device;
 use crate::doable::{doable, hint, way_word};
-use crate::settings::Whereabouts;
+use crate::settings::{Todo, Whereabouts};
 use crate::{SaveSlot, StoredGame};
 use ow_inventory::money_text;
 use ow_port_platform::Key;
@@ -106,6 +106,7 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
         doable: doable(activity, &name),
         names,
         saved: Vec::new(),
+        todo: Todo::default(),
     }
 }
 

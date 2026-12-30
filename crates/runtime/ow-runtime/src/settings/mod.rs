@@ -16,12 +16,13 @@ pub(crate) use buttons::{BUTTONS, button_name};
 pub use keys::{ACTIONS, KeyMap};
 pub(crate) use language::Interpreter;
 pub use language::Language;
-pub(crate) use menu::Whereabouts;
 pub use menu::{Menu, Pressed};
+pub(crate) use menu::{Stands, Todo, Whereabouts};
 pub use units::Units;
 pub use world::OwnWorld;
 
 use crate::devices::{Rig, Rigs};
+use crate::first_steps::FirstSteps;
 use crate::play::runs::Race;
 use crate::play::sound::Hearing;
 use ow_port_platform::Viewport;
@@ -113,6 +114,8 @@ pub struct Settings {
     pub hints: bool,
     /// What they were told them for already, a word each.
     pub hints_seen: BTreeSet<String>,
+    /// How far they have come with their first steps.
+    pub first_steps: FirstSteps,
     /// Someone who walks against a wall climbs it without being told to.
     pub climbs: bool,
     /// Which of their own runs of a challenge they race.
@@ -163,6 +166,7 @@ impl Default for Settings {
             mouse_looks: true,
             hints: true,
             hints_seen: BTreeSet::new(),
+            first_steps: FirstSteps::default(),
             climbs: false,
             race: Race::Best,
             pace_percent: 100,
@@ -283,6 +287,7 @@ impl Settings {
         for word in &self.hints_seen {
             let _ = writeln!(text, "hint_seen {word}");
         }
+        self.first_steps.write(&mut text);
         self.keys.write(&mut text);
         self.buttons.write(&mut text);
         self.rigs.wheel.write("wheel", &mut text);
@@ -321,6 +326,9 @@ impl Settings {
                 if self.hints_seen.len() < PlayerActivity::ALL.len() {
                     self.hints_seen.insert(value.trim().to_owned());
                 }
+                continue;
+            }
+            if self.first_steps.read(name, value) {
                 continue;
             }
             if name == "language" {

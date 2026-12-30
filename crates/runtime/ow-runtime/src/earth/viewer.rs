@@ -66,6 +66,7 @@ use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
+use crate::earth::welcome::{Newcomers, Outing, Welcome};
 use crate::earth::wisps::Wisps;
 use crate::earth::wrack::WrackLayer;
 use crate::earth::{
@@ -191,7 +192,10 @@ const NOTICE_FRAMES: u32 = 300;
 const BY_NUMBER: &str = "Choose by number";
 const TAP_ONE: &str = "Tap one to choose it";
 /// What somebody who has just stepped into the world is told.
-const STEPPED_IN: &str = "You are in the world. Z leads out again";
+const STEPPED_IN: &str = "You are in the world";
+const MENU: &str = "Menu";
+/// What somebody is told who has taken the last of their first steps.
+const KNOWS_THE_WAY: &str = "You know your way now. The menu has things to do";
 /// The colour of the line drawn along the way to a place.
 const GUIDE_COLORS: [[f32; 4]; 2] = [[0.1, 0.75, 1.0, 1.0], [1.0, 0.68, 0.0, 1.0]];
 /// How far the line along the way is pulled toward the camera, as a
@@ -259,6 +263,8 @@ pub struct EarthViewerConfig {
     /// Where nobody on the beach settles down and nothing wild grows, such as the courts there,
     /// each with how far round it, in metres.
     pub beach_kept_clear: Vec<(Geodetic, f64)>,
+    /// How somebody is received who has just come.
+    pub newcomers: Newcomers,
     /// Where fireworks are let off from on the nights that have them, such as a barge.
     pub fireworks_from: Option<Geodetic>,
     /// The ways airliners take over the world.
@@ -292,6 +298,7 @@ impl EarthViewerConfig {
             wheels: Vec::new(),
             landmarks: Vec::new(),
             beach_kept_clear: Vec::new(),
+            newcomers: Newcomers::default(),
             fireworks_from: None,
             air_routes: Vec::new(),
             sea_routes: Vec::new(),
@@ -320,6 +327,8 @@ pub struct EarthViewer {
     maker: MakerLayer,
     /// Who the player is together with.
     friends: FriendLayer,
+    /// Receiving the player, if they have just come.
+    welcome: Welcome,
     config: EarthViewerConfig,
     camera: FlyCamera,
     /// The units the player reads.
@@ -613,6 +622,20 @@ impl Play {
         }
     }
 
+    /// Shows the way to a place from the next frame on.
+    fn lead_to(&mut self, name: String, target: Geodetic) {
+        self.notice = (String::new(), 0);
+        self.guide = Some(Guide {
+            name,
+            target,
+            line: Vec::new(),
+            length_m: 0.0,
+            seconds: 0.0,
+            driving: false,
+        });
+        self.guide_age = GUIDE_REFRESH_FRAMES;
+    }
+
     /// Takes the drawn line away.
     fn erase_guide(&mut self, render: &mut dyn RenderPort) {
         if let Some((mesh, instance)) = self.guide_drawn.take() {
@@ -762,6 +785,7 @@ impl EarthViewer {
             friends: FriendLayer::default(),
             menu: None,
             hints: Hints::default(),
+            welcome: Welcome::default(),
             credits_aside: false,
             spells: None,
             camera: FlyCamera::new(config.start),
@@ -2532,6 +2556,14 @@ impl EarthViewer {
                         context.request_exit();
                         break;
                     }
+                    asked @ (Pressed::StepIn(_)
+                    | Pressed::ShowRound(_)
+                    | Pressed::LeaveOut
+                    | Pressed::Outing(_)) => {
+                        self.menu = None;
+                        self.receive(context, asked);
+                        break;
+                    }
                     Pressed::Spell(spelling) => {
                         self.menu = None;
                         // The key that chose it is not its first letter.
@@ -2540,6 +2572,10 @@ impl EarthViewer {
                     }
                 }
             }
+        } else if !busy && self.welcome.is_due(context, &self.config.newcomers) {
+            let mut at = whereabouts(context, self.play.is_some());
+            at.saved = self.saved_words(context);
+            self.menu = Some(Menu::with_told(context.told.iter()).at_welcome(at));
         } else if !busy {
             self.open_menu(context);
         }
@@ -2556,6 +2592,98 @@ impl EarthViewer {
             context.spell(spelling);
         }
         was_open
+    }
+
+    /// Does what the player chose of the ways to begin and the things there are to do.
+    fn receive(&mut self, context: &mut ClientContext<'_>, asked: Pressed) {
+        match asked {
+            Pressed::StepIn(shown_round) => {
+                if shown_round {
+                    self.welcome.begin(context);
+                } else {
+                    context.settings.first_steps.stop();
+                }
+                self.step_in(context);
+            }
+            Pressed::ShowRound(true) => self.welcome.begin(context),
+            Pressed::ShowRound(false) => context.settings.first_steps.stop(),
+            Pressed::LeaveOut => self.welcome.leave_out(context),
+            Pressed::Outing(place) => {
+                if let (Some(play), Some(outing)) = (&mut self.play, self.welcome.offered(place)) {
+                    play.lead_to(outing.words, outing.at);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Steps into the world where somebody new does, or where the camera looks if no place
+    /// is known for that.
+    fn step_in(&mut self, context: &mut ClientContext<'_>) {
+        let Some((at, heading_rad)) = self.config.newcomers.start else {
+            context.press_for_them(Key::Enter);
+            return;
+        };
+        let terrain = self.terrain.as_ref();
+        let sight = Sight {
+            viewport: context.viewport,
+            ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
+            is_map: false,
+        };
+        let entry = self
+            .roam
+            .enter_at(at, heading_rad, &self.sky, &self.camera, &sight);
+        self.enter_world(context, entry);
+    }
+
+    /// Watches the player take their first steps, and shows them the way where one has to go
+    /// somewhere for them.
+    fn step_welcome(&mut self, context: &mut ClientContext<'_>) {
+        let menu_open = self.menu.as_ref().is_some_and(Menu::is_at_game);
+        let Some(play) = &mut self.play else {
+            return;
+        };
+        let looks_rad = play.controls.rig().heading_rad;
+        let seen = (looks_rad, menu_open, self.map_on, play.photo.is_some());
+        if self.welcome.step(context, seen) {
+            play.notice = (KNOWS_THE_WAY.to_owned(), NOTICE_FRAMES);
+        }
+        if let Some(guide) = &play.guide
+            && self.welcome.is_past(&guide.name, context)
+        {
+            play.guide = None;
+            play.erase_guide(context.ports.render.as_mut());
+        }
+        let Some(here) = play.followed.filter(|_| play.guide.is_none()) else {
+            return;
+        };
+        let built = self.built.as_ref();
+        let shop = || {
+            let signs = built.into_iter().flat_map(BuiltLayer::signs);
+            let near = signs.min_by(|a, b| {
+                flat_distance_m(here, a.at).total_cmp(&flat_distance_m(here, b.at))
+            })?;
+            Some(Outing {
+                words: near.name.clone(),
+                at: near.at,
+            })
+        };
+        let leads = self
+            .welcome
+            .leads_to(context, &self.config.newcomers, here, &shop);
+        if let Some(place) = leads {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: shown the way to {} at {:.5}, {:.5}",
+                    place.words,
+                    place.at.latitude_deg(),
+                    place.at.longitude_deg()
+                ),
+            );
+            play.lead_to(place.words, place.at);
+        }
     }
 
     /// Opens the menu, the settings or what can be done, whichever the player asks for.
@@ -2580,6 +2708,8 @@ impl EarthViewer {
         self.menu = Some(if wants_out {
             let mut at = whereabouts(context, plays);
             at.saved = self.saved_words(context);
+            let here = self.play.as_ref().and_then(|play| play.followed);
+            at.todo = self.welcome.todo(context, &self.config.newcomers, here);
             menu.at_game(at)
         } else if asks {
             menu.at_doable(whereabouts(context, plays))
@@ -2744,6 +2874,9 @@ impl EarthViewer {
             built: self.built.as_ref(),
         };
         let busy = busy && !self.roam.is_busy() || self.menu.is_some();
+        if self.menu.is_some() {
+            self.roam.hold_hint();
+        }
         let roamed = self.roam.step(context, world, &sight, busy);
         if let Some(entry) = roamed.enters {
             self.enter_world(context, entry);
@@ -2765,7 +2898,12 @@ impl EarthViewer {
         self.set_map(false);
         self.touring = false;
         let mut play = Play::new(&self.config, entry.heading_rad);
-        play.notice = (STEPPED_IN.to_owned(), NOTICE_FRAMES);
+        // The button on a touch screen says by itself what it is.
+        let words = match context.name_of(Key::Escape).filter(|name| name != MENU) {
+            Some(name) => format!("{STEPPED_IN}. {MENU}: {name}"),
+            None => STEPPED_IN.to_owned(),
+        };
+        play.notice = (words, NOTICE_FRAMES);
         play.notices_seen = context.session.notice_count;
         play.talk.0 = context.session.chat_count;
         self.play = Some(play);
@@ -2917,6 +3055,7 @@ impl ClientModule for EarthViewer {
             }
         }
         let typing = typing || self.has_layer_keys();
+        self.step_welcome(context);
         let list_open = self.play.is_some()
             && context
                 .status
@@ -3047,7 +3186,11 @@ impl ClientModule for EarthViewer {
             if self.hints.is_past(&play.notice.0, context.status) {
                 play.notice = (String::new(), 0);
             }
-            let quiet = play.notice.1 > 0 || play.guide.is_some() || points;
+            let is_shown_how = self.welcome.is_guiding(context)
+                && context
+                    .status
+                    .is_some_and(|status| status.activity == PlayerActivity::OnFoot);
+            let quiet = play.notice.1 > 0 || play.guide.is_some() || points || is_shown_how;
             let wide_px = context.viewport.width_px as f32 / context.viewport.scale_factor.max(0.1);
             let interpreter = &self.interpreter;
             self.hints.step(context, quiet, &|line| {
@@ -3244,6 +3387,10 @@ impl ClientModule for EarthViewer {
                 }
                 lines
             });
+            let first_step = self.welcome.told(context);
+            if let Some(told) = &first_step {
+                context.show_task(told);
+            }
             let set_aside = context
                 .status
                 .zip(settings.as_ref())
@@ -3252,7 +3399,8 @@ impl ClientModule for EarthViewer {
                     prompt: String::new(),
                     ..status.clone()
                 })
-                .or_else(|| self.runs.told(context));
+                .or_else(|| self.runs.told(context))
+                .or(first_step);
             let list_open = settings.is_some()
                 || context
                     .status

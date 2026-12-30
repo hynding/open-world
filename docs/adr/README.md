@@ -389,3 +389,5 @@ core crate, and any exception to the engineering standards.
 | [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |
 | [0680](0680-the-client-hears-what-it-sees.md) | Sounds of the newest features follow from what is shown, and the server says only four new kinds of noise |
 | [0681](0681-voices-without-words.md) | People who talk have voices without words, each their own |
+| [0740](0740-first-steps-are-done-by-doing.md) | First steps are the player's own, and done by doing them |
+| [0741](0741-the-game-opens-with-ways-to-begin.md) | The game opens with the ways to begin, and the menu says what there is to do |
