@@ -367,9 +367,15 @@ impl Traffic {
                             && !all().any(|thing| {
                                 let ((along_m, aside_m), its_half_m) =
                                     thing.from(&frame, car.heading_rad);
-                                let behind_m = PULLS_OUT_ROOM_M + thing.speed_m_s * PULLS_OUT_GAP_S;
-                                along_m > -(behind_m + its_half_m.1)
-                                    && along_m < parks.long_m + half_m.1 + its_half_m.1
+                                let room_m = PULLS_OUT_ROOM_M + thing.speed_m_s * PULLS_OUT_GAP_S;
+                                // Somebody who goes round something may come the other way in
+                                // this lane.
+                                let faces = thing
+                                    .heading_rad
+                                    .is_some_and(|heading| (heading - car.heading_rad).cos() < 0.0);
+                                let ahead_m = if faces { room_m } else { 0.0 };
+                                along_m > -(room_m + its_half_m.1)
+                                    && along_m < parks.long_m + half_m.1 + its_half_m.1 + ahead_m
                                     && (aside_m - lane_aside_m).abs() < half_m.0 + its_half_m.0
                             }));
                     parks.waited_s += dt;

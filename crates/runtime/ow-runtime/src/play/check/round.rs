@@ -76,6 +76,9 @@ pub fn check_round(physics: Box<dyn PhysicsPort>) -> Result<RoundReport, String>
         config.set_local_hour(12.0);
         let _ = config.rules.set("traffic.density", 4.0);
         let _ = config.rules.set("conflict.enabled", 0.0);
+        // Drivers are alike, so that nobody is beside the player's car when it is driven into
+        // the lane: one who is has to stand on the wrong side of the road.
+        let _ = config.rules.set("traffic.manners", 0.0);
     })?;
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot

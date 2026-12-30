@@ -2064,6 +2064,8 @@ impl Traffic {
             // there are any, and none of them about to turn across that way.
             let by_the_edge_m = lane.half_wide_m - AT_THE_EDGE_M;
             let (mut rides_past, mut is_cut_off) = (false, false);
+            // Those who are slow to pick up need longer.
+            let takes_s = ROUND_TAKES_S / car.driver.manner.briskness.clamp(0.1, 1.0);
             for (other, placed) in places.iter().enumerate() {
                 if other == index {
                     continue;
@@ -2116,7 +2118,7 @@ impl Traffic {
                 let standing = placed.stays || (along < 0.0 && placed.speed_m_s < STANDING_M_S);
                 if !standing && along < -0.5 {
                     let (ahead_m, aside) = from_car(placed.at);
-                    let there_by_m = ROUND_AHEAD_M + placed.speed_m_s * ROUND_TAKES_S;
+                    let there_by_m = ROUND_AHEAD_M + placed.speed_m_s * takes_s;
                     if ahead_m > 0.0 && ahead_m < there_by_m {
                         coming.push(aside + aside_now);
                         if (going_round || was_m.is_some()) && aside.abs() < NARROW_REACH_M * 2.0 {
