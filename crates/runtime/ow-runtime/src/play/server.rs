@@ -122,6 +122,7 @@ mod water_mains;
 pub(crate) mod weather;
 mod wildlife;
 mod window_cleaners;
+mod wishes;
 
 pub use adrift::AdriftWatch;
 pub use bench::BenchWatch;
@@ -201,6 +202,7 @@ use weather::DEFAULT_START;
 pub use weather::TimeRules;
 pub use wildlife::WildlifeWatch;
 pub use window_cleaners::WindowCleanerWatch;
+pub use wishes::WishWatch;
 
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
@@ -1174,6 +1176,7 @@ pub struct PlayServer {
     collapses: collapse::Collapses,
     holes: dig::Holes,
     castles: sandcastle::Castles,
+    wishes: wishes::Wishes,
     carpentry: carpentry::Carpentry,
     detectors: detector::Detectors,
     medics: medics::Medics,
@@ -1661,6 +1664,7 @@ impl PlayServer {
             host: None,
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             castles: sandcastle::Castles::new(castle_rules),
+            wishes: wishes::Wishes::default(),
             carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
@@ -3106,6 +3110,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_bench(peer) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.toss_coin(peer, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.let_go_along(peer, context) {
             return;
         }
@@ -3396,6 +3403,7 @@ impl PlayServer {
                 .or_else(|| self.ice_cream_call(player))
                 .or_else(|| self.drink_prompt(player))
                 .or_else(|| self.bench_prompt(player))
+                .or_else(|| self.wish_prompt(player))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
@@ -4331,6 +4339,7 @@ impl ServerModule for PlayServer {
             self.step_slides(dt, context);
             self.step_holes(context);
             self.step_castles(context);
+            self.step_wishes(context);
             self.step_carpentry(context);
             self.step_detectors(context);
             self.step_surge(context);

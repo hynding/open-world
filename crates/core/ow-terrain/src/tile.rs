@@ -1,6 +1,6 @@
 //! The terrain tile and its file format.
 
-use crate::basin::{Basin, Footing, Site};
+use crate::basin::{Basin, Footing, Fountain, Site, fountain_beside};
 use crate::bore::{Bore, InBore};
 use crate::stream::{Stream, StreamAt, StreamRuns};
 use ow_geo::TileId;
@@ -264,6 +264,12 @@ impl TerrainTile {
         self.basins
             .iter()
             .find_map(|basin| basin.footing_at(&site, u, v))
+    }
+
+    /// The fountain whose water has an edge within `within_m` metres of a point inside the
+    /// tile, given as for [`TerrainTile::sample_height_m`]. `None` in the water itself.
+    pub fn fountain_beside(&self, u: f64, v: f64, within_m: f64) -> Option<Fountain> {
+        fountain_beside(self, (u, v), within_m)
     }
 
     /// The side of the stored grid, ring included.

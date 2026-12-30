@@ -185,6 +185,7 @@ mod wheel;
 #[cfg(test)]
 mod window_cleaners;
 mod windsurfer;
+mod wishes;
 mod works;
 mod yard_sale;
 
@@ -337,6 +338,7 @@ pub use water_main::{WaterMainReport, check_water_main};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
 pub use windsurfer::{WindsurferReport, check_windsurfer};
+pub use wishes::{WishReport, check_wishes};
 pub use works::{WorksReport, check_works};
 pub use yard_sale::{YardSaleReport, check_yard_sale};
 
@@ -747,6 +749,11 @@ impl Coast {
     /// Digs a swimming pool, `size_m` metres from west to east and from south to north,
     /// whose near side is `north_m` metres north of the start.
     fn dig_pool(&mut self, north_m: f64, size_m: (f64, f64), depth_m: f64) {
+        self.dig_basin(BasinKind::Pool, north_m, size_m, depth_m);
+    }
+
+    /// Digs a basin of some sort in the same way.
+    fn dig_basin(&mut self, kind: BasinKind, north_m: f64, size_m: (f64, f64), depth_m: f64) {
         let (half, far_m) = (size_m.0 * 0.5, north_m + size_m.1);
         let places = [
             (-half, north_m),
@@ -763,7 +770,7 @@ impl Coast {
                 ground_m,
             });
             let basin = Basin {
-                kind: BasinKind::Pool,
+                kind,
                 corners: corners.to_vec(),
                 level_m: pool_level_m(north_m, far_m),
                 depth_m,

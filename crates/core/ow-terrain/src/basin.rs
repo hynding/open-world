@@ -197,6 +197,35 @@ pub fn fountains_of(tile: &TerrainTile) -> Vec<Fountain> {
         .collect()
 }
 
+/// The fountain that has the edge of its water within `within_m` metres of a place beside
+/// it, given as shares of the tile's sides as for [`TerrainTile::sample_height_m`].
+pub(crate) fn fountain_beside(
+    tile: &TerrainTile,
+    (u, v): (f64, f64),
+    within_m: f64,
+) -> Option<Fountain> {
+    let site = Site::of(tile.id());
+    let at = site.at(u, v);
+    tile.basins()
+        .iter()
+        .filter(|basin| basin.kind == BasinKind::Fountain)
+        .find_map(|basin| {
+            let outline = basin.outline(&site);
+            let last = outline.last().copied()?;
+            let mut edges = std::iter::once(last)
+                .chain(outline.iter().copied())
+                .zip(outline.iter().copied());
+            let is_beside =
+                edges.any(|(a, b)| from_line_m(at, a, b) <= within_m) && !holds_point(&outline, at);
+            if !is_beside {
+                return None;
+            }
+            let (middle, room_m) = middle_of(&outline)?;
+            let place = site.place(middle, basin.level_m);
+            Some(Fountain { place, room_m })
+        })
+}
+
 /// How far a place is from the line between two others, in metres.
 fn from_line_m(at: At, a: At, b: At) -> f64 {
     let (along, from) = ((b.0 - a.0, b.1 - a.1), (at.0 - a.0, at.1 - a.1));

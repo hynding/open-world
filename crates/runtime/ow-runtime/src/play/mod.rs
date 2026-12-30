@@ -49,7 +49,8 @@ pub use server::{
     Seek, Shake, SkunkWatch, SlideWatch, Slip, SnakeWatch, SportWatch, Stable, StreetWatch,
     StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch, TheftWatch, ThicketWatch,
     TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch, VoyageWatch,
-    WheelWatch, WildlifeWatch, WindowCleanerWatch, WorksWatch, look_over_mod, permission_for,
+    WheelWatch, WildlifeWatch, WindowCleanerWatch, WishWatch, WorksWatch, look_over_mod,
+    permission_for,
 };
 pub(crate) use server::{CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, own_color};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;
