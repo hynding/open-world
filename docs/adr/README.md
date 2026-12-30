@@ -365,3 +365,7 @@ core crate, and any exception to the engineering standards.
 | [0611](0611-laws-of-a-world-change-while-it-is-played.md) | The laws of a world change while it is played |
 | [0612](0612-surfaces-in-the-physics-port.md) | The physics port can be told how well things grip and bounce |
 | [0613](0613-loose-things-float-and-cars-sink.md) | Loose things float and drift, and cars fill and sink |
+| [0620](0620-a-library-of-models.md) | Things have models made in code, in a crate that streets, items and mods share |
+| [0621](0621-broken-pieces-look-broken.md) | A broken piece looks like the material it is of, and what is knocked off whole keeps its shape |
+| [0622](0622-street-furniture-from-near-by.md) | Street furniture is drawn with all there is to it within 55 m |
+| [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |

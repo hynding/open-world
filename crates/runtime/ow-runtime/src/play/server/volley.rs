@@ -16,6 +16,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, PlayerInput, PrimitiveShape};
 use ow_sound::NoiseKind;
 
@@ -365,7 +366,7 @@ fn set_up(
     let start = Transform::from_translation(lie.middle);
     let size = Vec3::ONE * (rules.ball_m * 2.0) as f32;
     let ball = Appearance::Primitive {
-        shape: PrimitiveShape::Sphere,
+        shape: PrimitiveShape::Prop(Prop::Volleyball),
         size,
         color: BALL_COLOR,
     };

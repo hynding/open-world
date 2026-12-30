@@ -18,6 +18,9 @@ const HELD_UP_RAD: f32 = 0.6;
 const BEHIND_HAND_M: f32 = 0.1;
 /// How far up from its lower end something upright is held, as a share of its height.
 const HELD_AT: f32 = 0.3;
+/// How far below its top the handle of something that hangs from the hand is, as a share of its
+/// height.
+const HANDLE_AT: f32 = 0.04;
 /// How bright a torch is, in lumens.
 const TORCH_LUMENS: f32 = 3_000.0;
 /// The half-angle of a torch's cone, in radians.
@@ -26,10 +29,15 @@ const TORCH_CONE_RAD: f32 = 0.42;
 const TORCH_COLOR: [f32; 3] = [1.0, 0.93, 0.8];
 
 /// Where on a figure of `size` (width, height and depth, in metres) a thing
-/// of `thing` (width, height and length) goes, from the ground between the
+/// of `thing` (width, height and length), which hangs by its handle or not, goes, from the ground between the
 /// figure's feet, and how it is turned. The shares of the height follow the
 /// figure's own build. `None` when a figure of this kind shows no such thing.
-fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(Vec3, Quat)> {
+fn on_figure(
+    kind: StandIn,
+    size: Vec3,
+    at: CarriedAt,
+    (thing, hangs): (Vec3, bool),
+) -> Option<(Vec3, Quat)> {
     let h = size.y;
     let hat = |top_m: f32| Vec3::new(0.0, top_m - h * 0.011 + 0.05 - thing.y * 0.5, 0.0);
     if !matches!(
@@ -45,6 +53,10 @@ fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(V
         return (at == CarriedAt::Head).then(|| (hat(h - lower_m), Quat::IDENTITY));
     }
     Some(match at {
+        CarriedAt::Hand if hangs && kind != StandIn::Guarding => {
+            let handle_m = thing.y * (0.5 - HANDLE_AT);
+            (hand_of(kind, h) - Vec3::Y * handle_m, Quat::IDENTITY)
+        }
         CarriedAt::Hand => {
             let hand = hand_of(kind, h);
             let up_rad = match kind {
@@ -82,7 +94,7 @@ pub(crate) fn placed_on(
     snapshot: &Snapshot,
     by: NetId,
     at: CarriedAt,
-    thing: Vec3,
+    (thing, hangs): (Vec3, bool),
 ) -> Option<Transform> {
     let index = snapshot
         .entities
@@ -98,7 +110,7 @@ pub(crate) fn placed_on(
     else {
         return None;
     };
-    let (offset, turned) = on_figure(*kind, *size, at, thing)?;
+    let (offset, turned) = on_figure(*kind, *size, at, (thing, hangs))?;
     let offset = offset - Vec3::new(0.0, *ground_drop, 0.0);
     let rotation = holder.transform.rotation;
     Some(Transform {
@@ -141,7 +153,7 @@ mod tests {
 
     #[test]
     fn a_bat_goes_with_the_arm() {
-        let of = |kind| on_figure(kind, BUILD, CarriedAt::Hand, BAT).unwrap();
+        let of = |kind| on_figure(kind, BUILD, CarriedAt::Hand, (BAT, false)).unwrap();
         let (carried, _) = of(StandIn::Person);
         let (struck, along) = of(StandIn::Striking);
         let (guarding, _) = of(StandIn::Guarding);
@@ -149,13 +161,23 @@ mod tests {
         assert!(struck.z < carried.z - 0.5 && struck.y > carried.y);
         assert_eq!(along, Quat::IDENTITY);
         assert!(guarding.y > BUILD.y && guarding.z > struck.z);
-        assert!(on_figure(StandIn::Car, BUILD, CarriedAt::Hand, BAT).is_none());
+        assert!(on_figure(StandIn::Car, BUILD, CarriedAt::Hand, (BAT, false)).is_none());
+    }
+
+    #[test]
+    fn a_bag_hangs_from_the_hand() {
+        let bag = Vec3::new(0.13, 0.46, 0.28);
+        let of = |hangs| on_figure(StandIn::Person, BUILD, CarriedAt::Hand, (bag, hangs)).unwrap();
+        let ((hung, turned), (held, _)) = (of(true), of(false));
+        assert!(hung.y < held.y - 0.15 && hung.y > bag.y * 0.5, "{hung:?}");
+        assert_eq!(turned, Quat::IDENTITY);
     }
 
     #[test]
     fn a_golf_club_reaches_down_to_the_ground() {
         let club = Vec3::new(0.1, 0.014, 1.05);
-        let (middle, turned) = on_figure(StandIn::Person, BUILD, CarriedAt::Down, club).unwrap();
+        let (middle, turned) =
+            on_figure(StandIn::Person, BUILD, CarriedAt::Down, (club, false)).unwrap();
         let head = middle + turned.rotate(Vec3::Z * (-club.z * 0.5));
         assert!(head.y.abs() < 0.02 && head.z < -0.2, "{head:?}");
     }
@@ -163,7 +185,7 @@ mod tests {
     #[test]
     fn an_ice_cream_is_held_up_before_the_shoulder() {
         let cone = Vec3::new(0.08, 0.2, 0.08);
-        let at = |kind| on_figure(kind, BUILD, CarriedAt::Raised, cone);
+        let at = |kind| on_figure(kind, BUILD, CarriedAt::Raised, (cone, false));
         let (middle, turned) = at(StandIn::Person).unwrap();
         assert!(
             (1.1..1.6).contains(&middle.y) && middle.z < -0.1,
@@ -191,11 +213,11 @@ mod tests {
             dents: ow_session::Dents::NONE,
         });
         let hat = Vec3::new(0.34, 0.1, 0.34);
-        let placed = placed_on(&figure, NetId(4), CarriedAt::Head, hat).unwrap();
+        let placed = placed_on(&figure, NetId(4), CarriedAt::Head, (hat, false)).unwrap();
         assert!((placed.translation.x - 10.0).abs() < 1e-6 && placed.translation.y > 1.7);
         assert_eq!(placed.scale, hat);
-        assert!(placed_on(&figure, NetId(5), CarriedAt::Head, hat).is_none());
+        assert!(placed_on(&figure, NetId(5), CarriedAt::Head, (hat, false)).is_none());
         let hidden = holder(Appearance::Hidden);
-        assert!(placed_on(&hidden, NetId(4), CarriedAt::Head, hat).is_none());
+        assert!(placed_on(&hidden, NetId(4), CarriedAt::Head, (hat, false)).is_none());
     }
 }

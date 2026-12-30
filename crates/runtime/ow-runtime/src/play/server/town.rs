@@ -94,6 +94,7 @@ use ow_port_dialogue::{DialogueRequest, DialogueRequestId};
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 use riders::{AtStop, Rider};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,8 +128,6 @@ const KEEPER_DEPTHS_M: [f64; 3] = [2.6, 2.0, 1.5];
 const DOORWAY_KEEPER_M: f64 = 0.8;
 /// How far in front of the keeper the counter is, in metres.
 const COUNTER_AHEAD_M: f64 = 0.8;
-/// The counter's width, height and depth, in metres.
-const COUNTER_SIZE_M: Vec3 = Vec3::new(1.6, 1.0, 0.5);
 /// The counter's colour: wood.
 const COUNTER_COLOR: [f32; 4] = [0.42, 0.27, 0.14, 1.0];
 /// A shopkeeper's colour: a green apron.
@@ -821,14 +820,14 @@ impl Town {
                 &frame,
                 toward_door.0 * COUNTER_AHEAD_M,
                 toward_door.1 * COUNTER_AHEAD_M,
-                counter.height_m + f64::from(COUNTER_SIZE_M.y) * 0.5,
+                counter.height_m + f64::from(Prop::ShopCounter.size_m().y) * 0.5,
             );
             let (desk, _) = spawn_replicated(
                 world,
                 PlayServer::person_transform(middle, facing_door),
                 Appearance::Primitive {
-                    shape: PrimitiveShape::Cuboid,
-                    size: COUNTER_SIZE_M,
+                    shape: PrimitiveShape::Prop(Prop::ShopCounter),
+                    size: Prop::ShopCounter.size_m(),
                     color: COUNTER_COLOR,
                 },
             );

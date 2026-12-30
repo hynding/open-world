@@ -20,6 +20,7 @@ use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, PlayerInput, PrimitiveShape, StandIn};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -655,16 +656,24 @@ impl PlayServer {
     ) -> Playing {
         let world = &mut *context.world;
         let start = Transform::from_translation(lie.middle);
-        let (game, across_m, color) = if court.kind == PavedKind::Tennis {
+        let (game, across_m, (ball, color)) = if court.kind == PavedKind::Tennis {
             let game = Tennis::new(self.sports.tennis, seed);
-            (Match::Tennis(game), TENNIS_BALL_M, TENNIS_BALL_COLOR)
+            (
+                Match::Tennis(game),
+                TENNIS_BALL_M,
+                (Prop::TennisBall, TENNIS_BALL_COLOR),
+            )
         } else {
             let game = Basketball::new(self.sports.basketball, seed);
             let across_m = self.sports.basketball.ball_m as f32 * 2.0;
-            (Match::Hoops(game), across_m, BASKETBALL_COLOR)
+            (
+                Match::Hoops(game),
+                across_m,
+                (Prop::Basketball, BASKETBALL_COLOR),
+            )
         };
         let ball = Appearance::Primitive {
-            shape: PrimitiveShape::Sphere,
+            shape: PrimitiveShape::Prop(ball),
             size: Vec3::ONE * across_m,
             color,
         };

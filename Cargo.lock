@@ -32,6 +32,7 @@ version = "0.1.0"
 dependencies = [
  "ow-geo",
  "ow-math",
+ "ow-props",
  "ow-wire",
 ]
 
@@ -135,6 +136,9 @@ dependencies = [
 [[package]]
 name = "ow-inventory"
 version = "0.1.0"
+dependencies = [
+ "ow-props",
+]
 
 [[package]]
 name = "ow-math"
@@ -282,6 +286,13 @@ name = "ow-port-voice"
 version = "0.1.0"
 
 [[package]]
+name = "ow-props"
+version = "0.1.0"
+dependencies = [
+ "ow-math",
+]
+
+[[package]]
 name = "ow-routes"
 version = "0.1.0"
 
@@ -328,6 +339,7 @@ dependencies = [
  "ow-port-telemetry",
  "ow-port-ui",
  "ow-port-voice",
+ "ow-props",
  "ow-routes",
  "ow-rules",
  "ow-scenario",
@@ -363,6 +375,7 @@ dependencies = [
  "ow-geo",
  "ow-math",
  "ow-mods",
+ "ow-props",
  "ow-rules",
  "ow-scenario",
  "ow-sound",

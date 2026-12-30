@@ -20,6 +20,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, Throws};
 use ow_sound::NoiseKind;
 use ow_vehicles::{Held, has_flat_tyres, with_tyres_flat};
@@ -65,7 +66,7 @@ const TOLD_FOR_S: f64 = 4.0;
 const NET_ROOM_M: (f32, f32, f32) = (0.35, 0.1, 0.45);
 /// What an item with no look of its own looks like: a small brown parcel.
 const PARCEL: Look = Look {
-    shape: LookShape::Box,
+    shape: LookShape::Model(Prop::Carton),
     size_m: [0.22, 0.14, 0.16],
     color: [0.45, 0.32, 0.18],
 };
@@ -230,6 +231,7 @@ fn shape_of_look(look: &Look) -> PrimitiveShape {
         LookShape::Round => PrimitiveShape::Sphere,
         LookShape::Spade => PrimitiveShape::Spade,
         LookShape::Detector => PrimitiveShape::Detector,
+        LookShape::Model(prop) => PrimitiveShape::Prop(prop),
     }
 }
 
@@ -480,7 +482,11 @@ impl PlayServer {
             Transform::from_translation(frame.to_world(hand))
                 .with_rotation(frame.orientation().as_quat()),
             Appearance::Primitive {
-                shape: PrimitiveShape::Sphere,
+                // A ball flies as what it is, and anything else as a ball.
+                shape: match look.shape {
+                    LookShape::Model(Prop::TennisBall) => PrimitiveShape::Prop(Prop::TennisBall),
+                    _ => PrimitiveShape::Sphere,
+                },
                 size: Vec3::splat(flight.radius_m as f32 * 2.0),
                 color,
             },

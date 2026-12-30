@@ -3,6 +3,7 @@
 # record in docs/adr/.
 ow-math
 ow-geo
+ow-props
 ow-wire
 ow-terrain
 ow-built
