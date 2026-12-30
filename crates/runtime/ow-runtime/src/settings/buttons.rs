@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 /// Every button that can be chosen for something: what it does on foot, its name where
 /// settings are kept, what it is called on most gamepads, and which it is. Start is not
-/// among them: it always opens the settings, where buttons are put back.
+/// among them: it always opens the menu, whose settings put buttons back.
 pub(crate) const BUTTONS: [(&str, &str, &str, GamepadButton); 15] = [
     ("Jump or handbrake", "south", "A", GamepadButton::South),
     ("Crouch or dive", "east", "B", GamepadButton::East),
