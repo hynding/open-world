@@ -3,7 +3,7 @@
 use super::coarse::Fineness;
 use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
 use super::pose::{
-    Frames, Mount, PADDLES_M, PADDLES_RAD, PEDALS_TURN_M, Pose, STROKES_M, stride_m,
+    Frames, Mount, PADDLES_M, PADDLES_RAD, PEDALS_TURN_M, Pose, SHIMMIES_M, STROKES_M, stride_m,
 };
 use ow_built::Escalator;
 use ow_math::{DVec3, Transform, Vec3};
@@ -44,6 +44,17 @@ const TALK_WITHIN_M: (f64, f64) = (0.6, 1.9);
 const HAS_THE_WORD_S: f64 = 4.5;
 /// How straight each of them faces the other one, as the cosine of an angle.
 const FACES_COS: f64 = 0.9;
+/// How long somebody takes to roll over, in seconds.
+const ROLLS_S: f32 = 0.7;
+/// Slower than this nobody leans into a turn, in metres per second.
+const LEANS_FROM_M_S: f32 = 1.8;
+/// The share of what would hold them that runners lean into a turn and into speeding
+/// up, and the most they lean for either, in radians.
+const LEANS_SHARE: (f32, f32) = (0.55, 0.45);
+const LEANS_MOST_RAD: (f32, f32) = (0.2, 0.16);
+/// How quickly they come to lean, per second.
+const LEANS_PER_S: f32 = 7.0;
+const GRAVITY_M_S2: f32 = 9.81;
 /// A joint that turned less than this has not moved, in radians.
 const STILL_RAD: f32 = 0.004;
 
@@ -87,6 +98,8 @@ struct Drawn {
     told_rad: f32,
     /// How fast they look to go, in metres per second, backwards if below 0.
     speed_m_s: f32,
+    /// How far they lean on ahead and to the right for how they move, in radians.
+    sways_rad: (f32, f32),
 }
 
 /// The people drawn limb by limb.
@@ -281,6 +294,7 @@ impl People {
                 // Nobody walks in step with whoever is beside them.
                 turns_rad: (id.0 % 7) as f32,
                 speed_m_s: 0.0,
+                sways_rad: (0.0, 0.0),
                 tells: false,
                 told_rad: 0.0,
             },
@@ -351,6 +365,9 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::Struggling => Pose::struggling(turns_rad),
         StandIn::OnLadder => Pose::on_ladder(turns_rad),
         StandIn::Vaulting => Pose::vaulting(),
+        StandIn::Crouching => walks.crouching(),
+        StandIn::Rolling => Pose::rolling(turns_rad),
+        StandIn::Hanging => Pose::hanging(turns_rad),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
         StandIn::Paddling => Pose::paddling(turns_rad),
         StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
@@ -361,6 +378,29 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
 }
 
 impl Drawn {
+    /// Has somebody on their feet lean into a turn and into speeding up by
+    /// `gains_m_s2`, as runners do.
+    fn sways(&mut self, body: &Body, gains_m_s2: f32, dt: f32) {
+        let is_afoot = matches!(body.kind, StandIn::Person | StandIn::Crouching);
+        let wanted = if is_afoot && self.speed_m_s > LEANS_FROM_M_S {
+            let faced = body.at.rotation.rotate(-Vec3::Z);
+            let was = self.body.at.rotation.rotate(-Vec3::Z);
+            let up = body.at.rotation.rotate(Vec3::Y);
+            let right_rad_s = -was.cross(faced).dot(up).clamp(-1.0, 1.0).asin() / dt;
+            let (turning, speeding) = LEANS_SHARE;
+            let (aside, ahead) = LEANS_MOST_RAD;
+            (
+                (gains_m_s2 / GRAVITY_M_S2 * speeding).clamp(-ahead, ahead),
+                (self.speed_m_s * right_rad_s / GRAVITY_M_S2 * turning).clamp(-aside, aside),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let share = (LEANS_PER_S * dt).min(1.0);
+        self.sways_rad.0 += (wanted.0 - self.sways_rad.0) * share;
+        self.sways_rad.1 += (wanted.1 - self.sways_rad.1) * share;
+    }
+
     /// Moves them on to where they are now, `dt` seconds later, and says
     /// whether anything of them moved. `carried` is how far what they stand on took them
     /// meanwhile, in metres.
@@ -376,11 +416,15 @@ impl Drawn {
             let back = level.dot(ahead) < -0.5 * level.length();
             let along_m = level.length() as f32 * if back { -1.0 } else { 1.0 };
             let share = (SPEED_FOLLOWS_PER_S * dt).min(1.0);
+            let was_m_s = self.speed_m_s;
             self.speed_m_s += (along_m / dt - self.speed_m_s) * share;
+            self.sways(body, (self.speed_m_s - was_m_s) / dt, dt);
             let stride = if body.kind == StandIn::Swimming {
                 STROKES_M
             } else if body.kind == StandIn::Paddling {
                 PADDLES_M
+            } else if body.kind == StandIn::Hanging {
+                SHIMMIES_M
             } else if body.kind == StandIn::Riding {
                 PEDALS_TURN_M
             } else {
@@ -405,6 +449,15 @@ impl Drawn {
                 0.0
             };
         }
+        if body.kind == StandIn::Rolling {
+            // Once over from where they came down, and no farther.
+            let from = if self.body.kind == StandIn::Rolling {
+                self.turns_rad
+            } else {
+                0.0
+            };
+            self.turns_rad = (from + TAU / ROLLS_S * dt).min(TAU);
+        }
         if body.kind == StandIn::Strumming {
             self.turns_rad = (self.turns_rad + STRUMS_PER_S * TAU * dt).rem_euclid(TAU);
         }
@@ -423,11 +476,14 @@ impl Drawn {
             self.tells = tells;
             self.told_rad = 0.0;
             self.left = self.pose;
+            // Whoever has rolled over is the right way up again.
+            self.left.tips_rad = ow_math::wrap_angle(f64::from(self.left.tips_rad)) as f32;
             self.settled = 0.0;
         }
         self.settled = (self.settled + SETTLES_PER_S * dt).min(1.0);
         self.told_rad += TELLS_PER_S * TAU * dt;
-        let mut wanted = standing(body, self.speed_m_s, self.turns_rad);
+        let mut wanted = standing(body, self.speed_m_s, self.turns_rad)
+            .swayed(self.sways_rad.0, self.sways_rad.1);
         if tells {
             wanted = wanted.telling(self.told_rad);
         }

@@ -1106,6 +1106,10 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Filming
         | StandIn::Climbing
         | StandIn::Vaulting
+        | StandIn::Crouching
+        | StandIn::Sliding
+        | StandIn::Rolling
+        | StandIn::Hanging
         | StandIn::OnLadder
         | StandIn::OnRings
         | StandIn::Struggling

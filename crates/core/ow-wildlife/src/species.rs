@@ -23,6 +23,9 @@ rule_struct! {
         /// The share, 0 to 1, of the places on the hills a hawk might be that an owl has
         /// instead, to hunt over by night.
         owl_share: 0.45,
+        /// The share of the usual distance at which animals run from someone
+        /// who keeps low, 0 to 1.
+        crouched_share: 0.45,
     }
 }
 

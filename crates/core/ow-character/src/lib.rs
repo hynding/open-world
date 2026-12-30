@@ -13,10 +13,12 @@
 mod camera;
 mod climb;
 mod handling;
+mod hang;
 mod ladder;
 mod motor;
 mod rest;
 mod rope;
+mod stance;
 mod tuning;
 mod warmth;
 

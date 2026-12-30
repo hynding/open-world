@@ -3,6 +3,7 @@
 use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Spelling, Steering};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
+use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::SettingsKeeper;
 use crate::{ClientPorts, OriginTracker, Presenter, Settings};
@@ -510,6 +511,8 @@ pub struct Client {
     view: ClientView,
     /// The lead of this client's own player over a slow link.
     lead: OwnLead,
+    /// How the steps they go up and down are smoothed out.
+    treads: Treads,
     /// The lead of the car this client's own player drives over one.
     car_lead: CarLead,
     /// The lead of whatever else they move in over one.
@@ -571,6 +574,7 @@ impl Client {
             snapshot: Snapshot::default(),
             view: ClientView::new(),
             lead: OwnLead::new(),
+            treads: Treads::default(),
             car_lead: CarLead::new(CarRules::realistic()),
             craft_lead: CraftLead::new(),
             breaking: DestructionRules::default(),
@@ -1081,6 +1085,23 @@ impl Client {
         }
     }
 
+    /// Has this client's own player come up and down steps smoothly.
+    fn smooth_own_steps(&mut self, elapsed_seconds: f64) {
+        let Some(status) = &self.status else {
+            return;
+        };
+        let on_foot = status.activity == ow_session::PlayerActivity::OnFoot;
+        let entities = &mut self.snapshot.entities;
+        let Some(own) = entities
+            .iter_mut()
+            .find(|entity| Some(entity.id) == status.follow)
+        else {
+            return;
+        };
+        let at_m = own.transform.translation;
+        own.transform.translation = self.treads.drawn(at_m, on_foot, elapsed_seconds);
+    }
+
     /// Draws this client's own player, on foot, in the water or on a wave
     /// over a slow link, ahead of where the server last had them by the controls it
     /// has not yet answered.
@@ -1106,6 +1127,7 @@ impl Client {
         // tick; when one of the two is late or lost, the lead carries on
         // from the last pair.
         if tick == self.view.newest_tick() {
+            self.lead.is_over_ground(f64::from(status.above_m));
             self.lead
                 .heard(sequence, place_m, f64::from(status.climb_m_s));
         }
@@ -1198,6 +1220,7 @@ impl Client {
             let own = self.status.as_ref().and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
             self.lead_own_player(elapsed_seconds);
+            self.smooth_own_steps(elapsed_seconds);
             self.lead_own_car(elapsed_seconds);
             self.lead_own_craft(elapsed_seconds);
             for entity in &mut self.snapshot.entities {

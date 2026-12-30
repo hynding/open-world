@@ -466,6 +466,8 @@ struct Player {
     /// The weather there.
     weather: Weather,
     body: Option<BodyId>,
+    /// How far up from their feet that body reaches, in metres.
+    body_m: f64,
     /// The index of the car being driven.
     driving: Option<usize>,
     /// The index of the aeroplane, boat or motorcycle being ridden.
@@ -753,10 +755,15 @@ impl Around<'_> {
     /// What the physics adapter has in the way of a move, and which
     /// body it is.
     fn sweep_body(&self, feet: DVec3, motion: DVec3) -> Option<(Blocked, BodyId)> {
+        self.sweep_tall(feet, motion, self.rules.height_m)
+    }
+
+    /// The same for a body that reaches `height_m` up from its feet.
+    fn sweep_tall(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<(Blocked, BodyId)> {
         // The body from step height up, so kerbs and low steps do not block.
         let radius = self.rules.radius_m;
         let lift = self.rules.step_height_m;
-        let half = ((self.rules.height_m - lift) * 0.5 - radius).max(0.01);
+        let half = ((height_m - lift) * 0.5 - radius).max(0.01);
         let middle = feet + DVec3::new(0.0, lift + half + radius, 0.0);
         let body = Shape::Capsule {
             half_height_m: half as f32,
@@ -974,7 +981,25 @@ impl Surroundings for Around<'_> {
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
-        let solid = self.sweep_solid(feet, motion);
+        self.sweep_low(feet, motion, self.rules.height_m)
+    }
+
+    fn has_room(&self, feet: DVec3, from_m: f64, to_m: f64) -> bool {
+        // A ball a little narrower than the body goes up from where its top is.
+        let radius = self.rules.radius_m * 0.9;
+        let middle = feet + DVec3::new(0.0, from_m - radius, 0.0);
+        let ball = Shape::Sphere {
+            radius_m: radius as f32,
+        };
+        let up = DVec3::new(0.0, (to_m - from_m).max(0.0), 0.0);
+        self.sweep_shape(&ball, middle, self.frame.orientation(), up)
+            .is_none()
+    }
+
+    fn sweep_low(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<Blocked> {
+        let solid = self
+            .sweep_tall(feet, motion, height_m)
+            .map(|(blocked, _)| blocked);
         // Someone standing in the way: both are as wide as the rules say.
         let apart_m = self.rules.radius_m * 2.0;
         let person = self
@@ -1754,7 +1779,13 @@ impl PlayServer {
     }
 
     /// The capsule other things collide with where a person stands.
-    fn person_body(&self, physics: &mut dyn PhysicsPort, place: Geodetic) -> Option<BodyId> {
+    /// It reaches `height_m` up from their feet.
+    fn person_body(
+        &self,
+        physics: &mut dyn PhysicsPort,
+        place: Geodetic,
+        height_m: f64,
+    ) -> Option<BodyId> {
         if !physics.capabilities().collisions {
             return None;
         }
@@ -1767,7 +1798,7 @@ impl PlayServer {
             ))
             .ok()?;
         let radius = self.character_rules.radius_m as f32;
-        let half = (self.character_rules.height_m as f32 * 0.5 - radius).max(0.01);
+        let half = (height_m as f32 * 0.5 - radius).max(0.01);
         let mut collider = ColliderDesc::new(Shape::Capsule {
             half_height_m: half,
             radius_m: radius,
@@ -1939,6 +1970,7 @@ impl PlayServer {
                 place,
                 weather: Weather::fair(),
                 body: None,
+                body_m: 0.0,
                 driving: None,
                 riding: None,
                 air: None,
@@ -3028,6 +3060,9 @@ impl PlayServer {
         if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
             return prompt;
         }
+        if player.character.is_hanging() {
+            return "Press Space to climb up, or C to drop".to_owned();
+        }
         if let Some(prompt) = self.rescue_prompt(peer, player) {
             return prompt;
         }
@@ -3375,7 +3410,9 @@ impl PlayServer {
                         around.nudge(&mut player.character.position, &nudging, others(), dt);
                         // A hard landing on the ground that is survived
                         // knocks the player down.
-                        if let Some(landed_m_s) = report.landed_m_s
+                        // A roll takes some of it.
+                        let jolt_m_s = report.landed_m_s.map(|speed| speed - report.softened_m_s);
+                        if let Some(landed_m_s) = jolt_m_s
                             && landed_m_s >= conflict.fall_knock_m_s
                             && player.character.mode == Mode::OnFoot
                             && player.character.health > 0.0
@@ -3438,11 +3475,19 @@ impl PlayServer {
                 && player.hoist.is_none()
                 && player.world_known
                 && player.air.is_none();
+            // Whoever keeps low has a lower one.
+            let height_m = player.character.body_height_m(&self.character_rules);
+            if player.body_m != height_m
+                && let Some(body) = player.body.take()
+            {
+                let _ = physics.remove_body(body);
+            }
             if standing && player.body.is_none() {
+                player.body_m = height_m;
                 let place = player.place;
                 let body = {
                     let this = &*self;
-                    this.person_body(physics, place)
+                    this.person_body(physics, place, height_m)
                 };
                 if let Some(player) = self.players.get_mut(&peer) {
                     player.body = body;
@@ -3473,6 +3518,8 @@ impl PlayServer {
                     } else if player.character.mode == Mode::Climbing {
                         if player.character.is_on_ladder() {
                             StandIn::OnLadder
+                        } else if player.character.is_hanging() {
+                            StandIn::Hanging
                         } else if player.character.is_vaulting() {
                             StandIn::Vaulting
                         } else {
@@ -3480,6 +3527,14 @@ impl PlayServer {
                         }
                     } else if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
+                    } else if player.character.is_sliding() {
+                        StandIn::Sliding
+                    } else if player.character.is_rolling() {
+                        StandIn::Rolling
+                    } else if player.character.is_crouched()
+                        && player.fighter.figure(&strike) == StandIn::Person
+                    {
+                        StandIn::Crouching
                     } else {
                         if self.golf.is_striking(peer) {
                             StandIn::Striking

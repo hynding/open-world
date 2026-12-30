@@ -100,6 +100,7 @@ mod landmark;
 mod laps;
 mod law;
 mod lift;
+mod low;
 mod mail;
 mod market;
 mod medics;
@@ -251,6 +252,7 @@ pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, 
 pub use laps::{LapReport, check_laps};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
+pub use low::{LowReport, check_low};
 pub use mail::{MailReport, check_mail};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
@@ -618,6 +620,8 @@ pub(super) struct Coast {
     pier_north_m: Option<f64>,
     /// The height of the top of that deck, in metres above the ellipsoid.
     deck_top_m: f64,
+    /// How thick that deck is, in metres, if it is open below.
+    deck_thick_m: Option<f64>,
     /// A stair of a raised station, tall enough to move, that begins this many metres
     /// north of the start and climbs north to its platform.
     stair_north_m: Option<f64>,
@@ -713,6 +717,7 @@ impl Coast {
             palm_m: None,
             pier_north_m: None,
             deck_top_m: DECK_M,
+            deck_thick_m: None,
             stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
             has_many_houses: false,
@@ -1197,6 +1202,8 @@ impl Coast {
             let at = self.place(east_m, middle_north_m + north_m);
             GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
         };
+        let whole_m = self.deck_top_m - coast_height_m(middle_north_m - DECK_HALF_M);
+        let thick_m = self.deck_thick_m.unwrap_or(whole_m);
         Building {
             footprint: vec![
                 corner(-DECK_HALF_M, -DECK_HALF_M),
@@ -1204,8 +1211,8 @@ impl Coast {
                 corner(DECK_HALF_M, DECK_HALF_M),
                 corner(-DECK_HALF_M, DECK_HALF_M),
             ],
-            base_m: coast_height_m(middle_north_m - DECK_HALF_M) as f32,
-            height_m: (self.deck_top_m - coast_height_m(middle_north_m - DECK_HALF_M)) as f32,
+            base_m: (self.deck_top_m - thick_m) as f32,
+            height_m: thick_m as f32,
             roof: Roof::Deck,
             ..self.block(0.0, 0.0)
         }
@@ -1744,6 +1751,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Guarding
                                 | StandIn::Sitting
                                 | StandIn::Kneeling
+                                | StandIn::Crouching
                                 | StandIn::Hosing
                                 | StandIn::Riding
                                 | StandIn::Strumming
