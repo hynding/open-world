@@ -70,8 +70,9 @@ const HELICOPTER_PARKED_AT_M: (f64, f64) = (-18.0, 32.0);
 /// rotor, in metres.
 const HELICOPTER_ROOM_M: f64 = 7.0;
 /// How far from the middle of the parked aeroplane nothing may stand and no road may run, in
-/// metres: its wings are solid.
-const PLANE_ROOM_M: f64 = 6.5;
+/// metres: half of its wings, which are solid, and the width of a pavement, so that whoever
+/// walks along a street has their way.
+const PLANE_ROOM_M: f64 = 9.5;
 /// How often room for it is looked for until the ground is there, in ticks.
 const ROOM_LOOKED_FOR_EVERY_TICKS: u64 = 15;
 /// Where the motorcycle is parked: metres ahead and to the right of the start.
