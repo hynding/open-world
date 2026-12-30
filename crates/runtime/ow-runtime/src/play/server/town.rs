@@ -57,7 +57,7 @@ pub(super) use fares::Shift;
 pub(super) use film::Extra;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
-pub use law::{LawWatch, Seek};
+pub use law::{LawWatch, LookFrom, Seek, SeenFrom};
 pub(super) use missions::{Jobs, Missions};
 pub use missions::{MissionState, MissionWatch};
 pub use property::HouseWatch;

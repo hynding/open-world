@@ -698,6 +698,11 @@ impl Presenter {
                     | StandIn::Sliding
                     | StandIn::Rolling
                     | StandIn::Hanging
+                    | StandIn::InCover
+                    | StandIn::LookingLeft
+                    | StandIn::LookingRight
+                    | StandIn::LookingOver
+                    | StandIn::Leaping
                     | StandIn::OnLadder
                     | StandIn::OnRings
                     | StandIn::Struggling

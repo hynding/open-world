@@ -519,6 +519,7 @@ fn standing(
         StandIn::OnLadder => Pose::on_ladder(turns_rad),
         StandIn::Vaulting => Pose::vaulting(),
         StandIn::Crouching => walks.crouching(),
+        StandIn::InCover => Pose::in_cover(turns_rad),
         StandIn::Rolling => Pose::rolling(turns_rad),
         StandIn::Hanging => Pose::hanging(turns_rad),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
@@ -701,7 +702,7 @@ impl Drawn {
                 STROKES_M
             } else if body.kind == StandIn::Paddling {
                 PADDLES_M
-            } else if body.kind == StandIn::Hanging {
+            } else if body.kind == StandIn::Hanging || body.kind == StandIn::InCover {
                 SHIMMIES_M
             } else if body.kind == StandIn::Riding {
                 PEDALS_TURN_M

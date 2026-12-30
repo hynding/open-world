@@ -378,11 +378,23 @@ pub enum StandIn {
     /// What is put out for a wedding: rows of chairs with a way between them, and an arch
     /// towards -Z.
     Wedding,
+    /// A person who squats with their back to what they hide behind, measured as they are
+    /// standing. The client has them step sideways as they go along it.
+    InCover,
+    /// A person crouched before the left end of something who leans out past it to their
+    /// left, measured in the same way.
+    LookingLeft,
+    /// The same before its right end, to their right.
+    LookingRight,
+    /// A person who looks over something low before them, bent, with their hands on it.
+    LookingOver,
+    /// A person in the air on the way from one edge to another, hands ahead.
+    Leaping,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 125] = [
+    pub const ALL: [Self; 130] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -508,6 +520,11 @@ impl StandIn {
         Self::Litter,
         Self::Wallet,
         Self::Wedding,
+        Self::InCover,
+        Self::LookingLeft,
+        Self::LookingRight,
+        Self::LookingOver,
+        Self::Leaping,
     ];
 
     /// Whether it is a whole person, who has looks of their own.
@@ -535,6 +552,11 @@ impl StandIn {
                 | Self::Sliding
                 | Self::Rolling
                 | Self::Hanging
+                | Self::InCover
+                | Self::LookingLeft
+                | Self::LookingRight
+                | Self::LookingOver
+                | Self::Leaping
                 | Self::OnLadder
                 | Self::OnRings
                 | Self::Struggling
@@ -547,6 +569,14 @@ impl StandIn {
                 | Self::Wingsuit
                 | Self::Parachutist
                 | Self::Jetpacker
+        )
+    }
+
+    /// Whether it is somebody who looks out from behind something.
+    pub fn looks_out(self) -> bool {
+        matches!(
+            self,
+            Self::LookingLeft | Self::LookingRight | Self::LookingOver
         )
     }
 

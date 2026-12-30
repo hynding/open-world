@@ -529,6 +529,11 @@ impl Pose {
             StandIn::Sliding => Self::sliding(),
             StandIn::Rolling => Self::rolling(PI),
             StandIn::Hanging => Self::hanging(0.0),
+            StandIn::InCover => Self::in_cover(0.0),
+            StandIn::LookingLeft => Self::looking_round(-1.0),
+            StandIn::LookingRight => Self::looking_round(1.0),
+            StandIn::LookingOver => Self::looking_over(),
+            StandIn::Leaping => Self::leaping(),
             StandIn::Hosing => Self::hosing(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Paddling => Self::paddling(0.0),
@@ -842,6 +847,87 @@ impl Pose {
         }
         self.leans_rad = 0.72;
         self
+    }
+
+    /// Someone who squats with their back to what they hide behind and their hands on it,
+    /// and has gone `turns_rad` through a step to the side.
+    pub(crate) fn in_cover(turns_rad: f32) -> Self {
+        let step = turns_rad.sin();
+        let side = |step: f32| Side {
+            hip_rad: 1.86 + 0.12 * step,
+            knee_rad: 2.36 + 0.1 * step,
+            spread_rad: 0.16 + 0.16 * step,
+            foot_rad: 0.0,
+            shoulder_rad: -0.25,
+            out_rad: 0.42,
+            elbow_rad: 0.5,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side(step), side(-step)],
+            // Shoulders to the wall, and the head turned along it.
+            leans_rad: 0.05,
+            face_rad: (0.9, 0.0),
+            ..Self::default()
+        }
+    }
+
+    /// Someone low before the end of something who leans out past it: to the right where
+    /// `side` is 1, to the left where it is -1.
+    pub(crate) fn looking_round(side: f32) -> Self {
+        let mut pose = Self::standing().crouching();
+        let (inner, outer) = if side > 0.0 { (0, 1) } else { (1, 0) };
+        // The leg on that side is put out, and the other hand stays at the wall.
+        pose.sides[outer].hip_rad = 1.0;
+        pose.sides[outer].knee_rad = 1.75;
+        pose.sides[outer].spread_rad = 0.5;
+        pose.sides[inner].shoulder_rad = 1.2;
+        pose.sides[inner].elbow_rad = 0.9;
+        pose.leans_rad = 0.42;
+        pose.banks_rad = 0.36 * side;
+        pose.face_rad = (0.0, 0.25);
+        pose
+    }
+
+    /// Someone with bent knees who looks over something low, with both hands on it.
+    pub(crate) fn looking_over() -> Self {
+        let side = |hip_rad: f32| Side {
+            hip_rad,
+            knee_rad: 1.0,
+            spread_rad: 0.08,
+            foot_rad: 0.0,
+            shoulder_rad: 0.75,
+            out_rad: 0.18,
+            elbow_rad: 1.15,
+            in_rad: 0.3,
+        };
+        Self {
+            sides: [side(0.75), side(0.6)],
+            leans_rad: 0.3,
+            face_rad: (0.0, 0.2),
+            ..Self::default()
+        }
+    }
+
+    /// Someone in the air on the way to an edge: hands up ahead, one knee drawn up and the
+    /// other leg behind.
+    pub(crate) fn leaping() -> Self {
+        let side = |hip_rad: f32, knee_rad: f32, out_rad: f32| Side {
+            hip_rad,
+            knee_rad,
+            spread_rad: 0.12,
+            foot_rad: -0.6,
+            shoulder_rad: 2.35,
+            out_rad,
+            elbow_rad: 0.25,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side(1.0, 1.5, 0.3), side(-0.25, 0.7, 0.2)],
+            leans_rad: 0.22,
+            hips_up_m: Some(HIPS_UP_M + 0.05),
+            ..Self::default()
+        }
     }
 
     /// Someone sliding on a hip: a leg stretched out ahead, the other folded under
@@ -1514,6 +1600,15 @@ mod tests {
         }
         let over = Frames::of(&Pose::rolling(PI));
         assert!(over.neck.0.y < over.hips.0.y);
+        // Whoever hides is as low, and whoever looks out is where they look from.
+        let hides = Frames::of(&Pose::in_cover(1.0));
+        assert!((0.95..1.25).contains(&(hides.neck.0.y + 0.25)), "{hides:?}");
+        for side in [-1.0, 1.0] {
+            let looks = Frames::of(&Pose::looking_round(side));
+            assert!(looks.neck.0.x * side > 0.2, "{looks:?}");
+            assert!((0.9..1.3).contains(&(looks.neck.0.y + 0.25)), "{looks:?}");
+        }
+        assert!((1.45..1.7).contains(&head_m(&Pose::looking_over())));
         // Hands are where the edge is that somebody hangs from.
         let hands = [0, 1].map(|side| Frames::of(&Pose::hanging(0.0)).hand_on(side));
         assert!(

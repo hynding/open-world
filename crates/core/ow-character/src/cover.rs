@@ -35,7 +35,7 @@ const GOES_ON_M: f64 = 0.45;
 /// The push along it, at it or away from it that counts as one, 0 to 1.
 const PUSHES_FROM: f64 = 0.3;
 /// How far to the side somebody reaches who looks out round the end, in metres.
-const LEANS_OUT_M: f64 = 0.55;
+pub const LEANS_OUT_M: f64 = 0.55;
 /// How high somebody who looks over it is, in metres.
 const LOOKS_OVER_M: f64 = 1.6;
 

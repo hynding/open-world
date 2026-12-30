@@ -1789,6 +1789,10 @@ impl ClientModule for Scripted {
                                 | StandIn::Sitting
                                 | StandIn::Kneeling
                                 | StandIn::Crouching
+                                | StandIn::InCover
+                                | StandIn::LookingLeft
+                                | StandIn::LookingRight
+                                | StandIn::LookingOver
                                 | StandIn::Hosing
                                 | StandIn::Riding
                                 | StandIn::Strumming

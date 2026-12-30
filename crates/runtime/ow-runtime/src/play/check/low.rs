@@ -4,13 +4,17 @@
 //! walk under they are stopped, get in crouched, cannot stand up there and come out on
 //! the other side. From the edge of a pier they let themselves down, hang, go along it,
 //! climb up again and drop into the sea. Off a wall as high as a room they roll out of
-//! a landing that knocks somebody down who does not.
+//! a landing that knocks somebody down who does not. Before the wall of a house they get
+//! their back to it, stay behind it to its end and look out there. From its roof they hang,
+//! and go round the corner with one key held. Behind a parked car no officer sees them.
 
+use super::strike::resource;
 use super::traversal::walk_to;
 use super::{
-    Coast, DECK_HALF_M, DECK_M, HOUSE_EAST_M, HOUSE_HALF_DEPTH_M, HOUSE_NORTH_M, Moment, RATE_HZ,
-    Session, coast_height_m, expect,
+    Coast, DECK_HALF_M, DECK_M, HOUSE_EAST_M, HOUSE_HALF_DEPTH_M, HOUSE_HALF_WIDTH_M,
+    HOUSE_NORTH_M, Moment, RATE_HZ, Session, coast_height_m, expect,
 };
+use crate::play::{GoOff, LookFrom, SeenFrom};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{Climbing, Diving, Down, OnFoot, Swimming};
 use ow_session::StandIn;
@@ -28,6 +32,10 @@ const DECK_THICK_M: f64 = 0.5;
 /// lands on their feet, and not for whoever rolls.
 const WALL_M: f32 = 5.2;
 
+/// How strong what goes off near the player is, in joules: enough to throw down whoever is
+/// in the open a few metres off.
+const BLAST_J: f64 = 2.4e6;
+
 /// What the check of keeping low measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LowReport {
@@ -41,6 +49,8 @@ pub struct LowReport {
     pub along_m: f64,
     /// The health left after a drop with a roll and after one without, 0 to 1.
     pub health: (f64, f64),
+    /// How far along a wall the player went behind it, in metres.
+    pub covered_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -77,6 +87,7 @@ pub fn check_low(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LowReport
         hung_m: 0.0,
         along_m: 0.0,
         health: (1.0, 1.0),
+        covered_m: 0.0,
         frames: session.frames,
     };
     if !physics().capabilities().collisions {
@@ -86,6 +97,11 @@ pub fn check_low(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LowReport
     let (hung_m, along_m, frames) = hangs(physics())?;
     (report.hung_m, report.along_m) = (hung_m, along_m);
     report.frames += frames;
+    let (covered_m, frames) = takes_cover(physics())?;
+    report.covered_m = covered_m;
+    report.frames += frames;
+    report.frames += goes_round(physics())?;
+    report.frames += hides(physics())?;
     let (rolled, frames) = drops(physics(), true)?;
     report.frames += frames;
     let (landed, frames) = drops(physics(), false)?;
@@ -201,6 +217,138 @@ fn hangs(physics: Box<dyn PhysicsPort>) -> Result<(f64, f64, u32), String> {
         matches!(m.activity, Swimming | Diving)
     })?;
     Ok((DECK_M - hung.height_m, along_m, session.frames))
+}
+
+/// Crouches before the wall of a house, goes along it to its end and looks out there. Returns
+/// how far they went, in metres, and how many frames it took.
+fn takes_cover(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
+    let coast = Coast::new()?;
+    let front_m = HOUSE_NORTH_M - HOUSE_HALF_DEPTH_M;
+    let before = coast.place(HOUSE_EAST_M + 2.0, front_m - 2.0);
+    let mut session = Session::start(physics, coast, |config| {
+        let _ = config.rules.set("ecology.plants", 0.0);
+        config.start = before;
+    })?;
+    session.until("standing before the house", 20.0, |m| m.activity == OnFoot)?;
+    session.set(|input| (input.forward, input.heading_rad) = (1.0, 0.0));
+    session.run("walking up to it", 1.5)?;
+    session.set(|input| (input.forward, input.crouch) = (0.0, true));
+    let behind = session.until("getting behind it", 1.5, looks(StandIn::InCover))?;
+    session.set(|input| input.right = 1.0);
+    let end = session.until(
+        "looking out round its end",
+        6.0,
+        looks(StandIn::LookingRight),
+    )?;
+    let held = session.run("looking on", 1.0)?;
+    let east_m = held.east_m - HOUSE_EAST_M;
+    expect(
+        looks(StandIn::LookingRight)(&held)
+            && (HOUSE_HALF_WIDTH_M - 0.45..HOUSE_HALF_WIDTH_M).contains(&east_m),
+        || format!("does not stay before the end of the wall: {held:?}"),
+    )?;
+    session.set(|input| input.right = 0.0);
+    session.until("coming back in", 0.5, looks(StandIn::InCover))?;
+    // Something goes off round the corner, and then before the wall.
+    let corner_m = HOUSE_EAST_M + HOUSE_HALF_WIDTH_M;
+    let sheltered = goes_off(&mut session, (corner_m + 1.0, front_m + 4.0))?;
+    expect(sheltered.activity == OnFoot, || {
+        format!("is thrown down behind a wall: {sheltered:?}")
+    })?;
+    session.set(|input| (input.forward, input.right) = (-1.0, 0.0));
+    session.until("going away from it", 1.0, looks(StandIn::Crouching))?;
+    let open = goes_off(&mut session, (corner_m + 1.0, front_m - 4.0))?;
+    expect(open.activity == Down, || {
+        format!("stays on their feet in the open: {open:?}")
+    })?;
+    Ok((end.distance_m(&behind), session.frames))
+}
+
+/// Lets a player down from the roof of a house and has them go round its corner with one key
+/// held. Returns how many frames it took.
+fn goes_round(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let mut coast = Coast::new()?;
+    coast.house_height_m = WALL_M;
+    let front_m = HOUSE_NORTH_M - HOUSE_HALF_DEPTH_M;
+    let roof_m = coast_height_m(front_m) + f64::from(WALL_M);
+    let corner_m = HOUSE_EAST_M + HOUSE_HALF_WIDTH_M;
+    let roof = coast.place(corner_m - 1.5, front_m + 1.0);
+    let mut session = Session::start(physics, coast, |config| {
+        let _ = config.rules.set("ecology.plants", 0.0);
+        config.start = roof;
+        config.deck_m = Some(roof_m);
+    })?;
+    session.until("standing on the roof", 20.0, |m| m.activity == OnFoot)?;
+    session.set(|input| {
+        (input.crouch, input.forward) = (true, 1.0);
+        input.heading_rad = PI;
+    });
+    session.until("hanging from the roof", 5.0, looks(StandIn::Hanging))?;
+    // The view is to the north, at the wall: right is east.
+    session.set(|input| {
+        (input.crouch, input.forward) = (false, 0.0);
+        (input.right, input.heading_rad) = (1.0, 0.0);
+    });
+    let round = session.until("going round the corner", 9.0, |m| m.north_m > front_m + 1.0)?;
+    expect(
+        looks(StandIn::Hanging)(&round) && round.east_m > corner_m + 0.2,
+        || format!("does not hang at the side of the house: {round:?}"),
+    )?;
+    Ok(session.frames)
+}
+
+/// Crouches behind a parked car with an officer on the other side of it, who does not see
+/// the player until they stand up. Returns how many frames it took.
+fn hides(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let mut session = super::pursuit::beside_a_car(physics)?;
+    session.set(|input| (input.forward, input.heading_rad) = (1.0, 0.0));
+    session.run("walking up to the car", 1.5)?;
+    session.set(|input| (input.forward, input.crouch) = (0.0, true));
+    let behind = session.until("getting behind it", 1.5, looks(StandIn::InCover))?;
+    // From across the car nobody sees them there, and from beside them everybody.
+    let (over, beside) = ((0.0, 9.0), (-9.0, 0.0));
+    let is_hidden = !is_seen_from(&mut session, &behind, over)?;
+    let is_open = is_seen_from(&mut session, &behind, beside)?;
+    session.set(|input| input.forward = 1.0);
+    session.until("looking over it", 0.5, looks(StandIn::LookingOver))?;
+    let looks_over = is_seen_from(&mut session, &behind, over)?;
+    session.set(|input| (input.forward, input.crouch) = (0.0, false));
+    session.until("standing up", 0.5, looks(StandIn::Person))?;
+    let stands = is_seen_from(&mut session, &behind, over)?;
+    let all = (is_hidden, is_open, looks_over, stands);
+    expect(all == (true, true, true, true), || {
+        format!("hidden behind a car, seen beside it, over it and upright: {all:?}")
+    })?;
+    Ok(session.frames)
+}
+
+/// Whether somebody upright, so many metres east and north of where the player is, sees
+/// them.
+fn is_seen_from(
+    session: &mut Session,
+    player: &Moment,
+    (east_m, north_m): (f64, f64),
+) -> Result<bool, String> {
+    let mut eyes = session
+        .coast
+        .place(player.east_m + east_m, player.north_m + north_m);
+    eyes.height_m = player.height_m + 1.6;
+    let server = session.simulation.server_mut().ok_or("no server half")?;
+    server.world_mut().insert_resource(LookFrom(eyes));
+    session.run("being looked for", 0.1)?;
+    Ok(resource::<SeenFrom>(session).0)
+}
+
+/// Has something go off so many metres east and north of the start of a session.
+fn goes_off(session: &mut Session, (east_m, north_m): (f64, f64)) -> Result<Moment, String> {
+    let mut place = session.coast.place(east_m, north_m);
+    place.height_m = coast_height_m(north_m);
+    let server = session.simulation.server_mut().ok_or("no server half")?;
+    server.world_mut().insert_resource(GoOff {
+        place,
+        energy_j: BLAST_J,
+    });
+    session.run("something going off", 0.5)
 }
 
 /// Runs off the roof of a low house, and lands with a roll if it `rolls`. Returns the health

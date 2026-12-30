@@ -148,6 +148,7 @@ impl Here<'_> {
                 escalators: (&[], 0.0),
                 carried_m_s: DVec3::ZERO,
                 traffic: &[],
+                others: &[],
             };
             let surface_m = ow_character::Surroundings::water_m(&around, 0.0, 0.0)
                 .map(|water_m| water_m - place.height_m)

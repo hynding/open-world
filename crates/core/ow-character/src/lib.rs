@@ -26,7 +26,7 @@ mod tuning;
 mod warmth;
 
 pub use camera::{CameraKind, CameraRig, RigView};
-pub use cover::LooksOut;
+pub use cover::{LEANS_OUT_M, LooksOut};
 pub use handling::HandlingRules;
 pub use ladder::Ladder;
 pub use motor::{
