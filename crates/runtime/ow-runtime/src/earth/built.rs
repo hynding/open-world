@@ -78,6 +78,7 @@ const ROAD_GRAIN: Grain = Grain {
         boards_m: BOARD_M,
     }),
     bluffs: None,
+    shallows: None,
 };
 /// The lit ground under street lamps is on top of the roads.
 const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;

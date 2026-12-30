@@ -166,6 +166,9 @@ pub struct SeaDesc {
     /// How far the tide has the sea over where the meshes of its surface are made, in metres:
     /// so much deeper it is there than they say.
     pub tide_m: f32,
+    /// How much brighter and darker the waves make the light on the floor of the sea, 0 for
+    /// none to 1 for all that a clear sun high in the sky does: see [`crate::Shallows`].
+    pub dapples: f32,
     /// The way the wind blows over the land, along the world's axes, in
     /// metres per second: what [`crate::MaterialDesc::sway_m`] goes by.
     pub wind: Vec3,
@@ -179,6 +182,7 @@ impl Default for SeaDesc {
             ripple_scale: 1.0,
             white: 0.0,
             tide_m: 0.0,
+            dapples: 0.0,
             wind: Vec3::ZERO,
         }
     }

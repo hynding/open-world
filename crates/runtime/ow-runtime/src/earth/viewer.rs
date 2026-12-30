@@ -10,6 +10,7 @@ use crate::earth::bolts::Bolts;
 use crate::earth::burials::BurialLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
+use crate::earth::crawlers::{self, Crawlers};
 use crate::earth::deep;
 use crate::earth::docks::DockLayer;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal};
@@ -413,6 +414,7 @@ pub struct EarthViewer {
     pigeons: Pigeons,
     perchers: Perchers,
     waders: Waders,
+    crawlers: Crawlers,
     /// The sea that runs up the sand.
     swash: SwashLayer,
     /// What it leaves on the beach.
@@ -434,6 +436,8 @@ pub struct EarthViewer {
     lamps: StreetLamps,
     /// How high the sun was last drawn, in radians.
     sun_rad: f64,
+    /// How much the waves make of the light on the floor of the sea: see [`SeaDesc::dapples`].
+    dapples: f32,
     /// How high it would be for the light there is, in radians: lower in an eclipse.
     by_light_rad: f64,
     /// How far under the sea the eye is, in metres, when it is.
@@ -838,6 +842,7 @@ impl EarthViewer {
             pigeons: Pigeons::default(),
             perchers: Perchers::default(),
             waders: Waders::default(),
+            crawlers: Crawlers::default(),
             swash: SwashLayer::default(),
             wrack: WrackLayer::default(),
             squirrels: Squirrels::default(),
@@ -854,6 +859,7 @@ impl EarthViewer {
             viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
             sun_rad: 0.0,
+            dapples: 0.0,
             by_light_rad: 0.0,
             under_sea_m: None,
             trains: swell_trains(),
@@ -2445,6 +2451,7 @@ impl EarthViewer {
             ripple_scale: steeper.sqrt() as f32,
             white: white_share(wind_m_s) as f32,
             tide_m: (self.sea_level_m - MEAN_TIDE_M) as f32,
+            dapples: self.dapples,
             wind: (here.east * east_m_s + here.north * north_m_s).as_vec3(),
         }
     }
@@ -3427,6 +3434,7 @@ impl ClientModule for EarthViewer {
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
         self.sun_rad = light.sun_elevation_rad;
+        self.dapples = deep::dapples(&light);
         let by_light_rad = light.sun_by_light_rad();
         self.by_light_rad = by_light_rad;
         self.draw_heavens(context, &light);
@@ -3490,6 +3498,9 @@ impl ClientModule for EarthViewer {
             self.bay
                 .update(context.ports, eye, (now, season), &divers, &ground_m);
             let drawn_m = terrain.drawn_height_m();
+            let near = crawlers::who_is_near(context.snapshot, eye);
+            self.crawlers
+                .update(context.ports, eye, now, &near, &drawn_m);
             let now = (sea.seconds, self.sea_level_m, f64::from(sea.swell_m));
             self.swash
                 .update(context.ports, context.snapshot, eye, now, &drawn_m);
@@ -3532,6 +3543,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.wrack", self.wrack.count() as f64);
             telemetry.gauge("sea.swash", self.swash.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
+            telemetry.gauge("sea.crawlers", self.crawlers.count() as f64);
             telemetry.gauge("sea.fish", self.bay.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
@@ -3655,10 +3667,14 @@ impl ClientModule for EarthViewer {
                 matches!(fire.burns, Burns::Tree | Burns::Gas).then_some((fire.crown, reach_m))
             });
             self.marks.burn(burning, eye, &ground_m);
+            let shore = self
+                .swash
+                .waves()
+                .map(|waves| (waves, sea.seconds, self.sea_level_m));
             self.marks.update(
                 context.ports,
                 (context.status, context.snapshot),
-                underfoot,
+                (underfoot, eye, shore),
                 elapsed,
                 (&ground_m, &|at| {
                     self.built.as_ref().is_some_and(|built| built.is_paved(at))

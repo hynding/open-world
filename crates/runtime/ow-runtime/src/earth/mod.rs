@@ -20,6 +20,7 @@ mod camera;
 mod clear_view;
 mod climb_help;
 mod clouds;
+mod crawlers;
 mod deep;
 mod docks;
 mod drive_help;
