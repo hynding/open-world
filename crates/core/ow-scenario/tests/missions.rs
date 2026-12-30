@@ -1,0 +1,245 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Missions: read from text, looked over and followed to their endings.
+
+use ow_scenario::{
+    Activity, Checkpoint, Effect, Goal, Known, KnownMember, Leaves, Observation, Runner, Scenario,
+    ScenarioEvent,
+};
+
+const RING: &str = "scenario ring\ntitle The ring\n\
+    cast rosa 34 -118 90 | Rosa Delgado\n\
+    cast vern 34.001 -118 0 later on 12.5 | Vern Maddock\n\
+    thing ring 34.002 -118 | the ring\n\
+    hail Excuse me!\n\
+    step talk rosa | Talk to Rosa.\n\
+    say I lost my ring. Would you look for it?\n\
+    answer I will find it.\ndo come vern\ndo mark kind\n\
+    answer What is it worth to you?\ndo mark greedy\n\
+    answer Not today.\nthen leave\n\
+    stage search\nstep take ring | Look for the ring.\nway late wait 60\n\
+    stage found\nstep talk rosa | Take the ring back to Rosa.\n\
+    say You found it!\n\
+    answer Here you are.\nneed no greedy\ndo thank rosa\nthen returned\n\
+    answer Forty dollars.\nneed mark greedy\nthen paid\n\
+    answer I will think about it.\nthen found\n\
+    way sold near vern 5 2\ndo wrong rosa\n\
+    fail late | The tide took it.\n\
+    end returned | Rosa has her ring.\ndo pay 1000\n\
+    end paid | A deal is a deal.\ndo pay 4000\n\
+    end sold | Vern has it now.\ndo pay 9000\ndo dance vern\n";
+
+fn ring() -> Scenario {
+    Scenario::parse(RING).unwrap()
+}
+
+fn tick(latitude_deg: f64) -> Observation {
+    Observation {
+        dt_seconds: 0.5,
+        activity: Activity::OnFoot,
+        latitude_deg,
+        longitude_deg: -118.0,
+        ..Observation::default()
+    }
+}
+
+fn known(vern: Option<(f64, f64)>) -> Known {
+    let rosa = KnownMember {
+        at: Some((34.0, -118.0)),
+        ..KnownMember::default()
+    };
+    Known {
+        cast: vec![
+            rosa,
+            KnownMember {
+                at: vern,
+                ..KnownMember::default()
+            },
+        ],
+        ..Known::default()
+    }
+}
+
+#[test]
+fn a_mission_written_out_reads_back_the_same() {
+    let ring = ring();
+    assert!(ring.is_mission());
+    assert_eq!(ring.offered_by(), Some(0));
+    assert_eq!(Scenario::parse(&ring.to_text()).unwrap(), ring);
+    let vern = &ring.plot.cast[1];
+    assert!(vern.later && vern.deck_m == Some(12.5));
+}
+
+#[test]
+fn each_ending_has_a_way_to_it_that_heeds_what_was_said() {
+    let ring = ring();
+    let routes = ring.routes();
+    assert_eq!(routes.len(), 3);
+    assert_eq!(
+        routes[&0],
+        [
+            (0, Leaves::Answer(0)),
+            (1, Leaves::Done),
+            (2, Leaves::Answer(0))
+        ]
+    );
+    assert_eq!(
+        routes[&1],
+        [
+            (0, Leaves::Answer(1)),
+            (1, Leaves::Done),
+            (2, Leaves::Answer(1))
+        ]
+    );
+    assert_eq!(routes[&2][2], (2, Leaves::Way(0)));
+}
+
+#[test]
+fn what_was_answered_decides_what_can_be_answered_later() {
+    let mut runner = Runner::new(ring());
+    runner.know(known(None));
+    let events = runner.answer(1);
+    assert_eq!(events[0], ScenarioEvent::StepDone(0));
+    assert_eq!(
+        events[1],
+        ScenarioEvent::Does(Effect::Mark("greedy".into()))
+    );
+    assert_eq!(runner.thing(0), (false, true));
+    runner.pick_up(0);
+    assert_eq!(runner.observe(&tick(34.002)), [ScenarioEvent::StepDone(1)]);
+    let (member, talk, open) = runner.talk().unwrap();
+    assert_eq!((member, open.as_slice()), (0, [1, 2].as_slice()));
+    assert_eq!(talk.says, ["You found it!"]);
+    assert!(runner.answer(0).is_empty(), "it needs what was not said");
+    let events = runner.answer(1);
+    assert_eq!(
+        events[1..],
+        [
+            ScenarioEvent::Does(Effect::Pay(4000)),
+            ScenarioEvent::Ended(1)
+        ]
+    );
+    assert!(runner.is_finished());
+    assert_eq!(runner.told(34.0, -118.0), "A deal is a deal.");
+}
+
+#[test]
+fn a_mission_dropped_says_so() {
+    let mut runner = Runner::new(ring());
+    assert_eq!(runner.answer(2)[1], ScenarioEvent::Left);
+}
+
+#[test]
+fn what_goes_wrong_goes_on_from_the_checkpoint() {
+    let mut runner = Runner::new(ring());
+    runner.know(known(None));
+    runner.answer(0);
+    let events: Vec<_> = (0..120).flat_map(|_| runner.observe(&tick(34.0))).collect();
+    let late = ScenarioEvent::Failed("The tide took it.".into());
+    assert_eq!(events, [ScenarioEvent::StepDone(1), late]);
+    assert_eq!(runner.current_step(), Some(1));
+    assert!(
+        runner
+            .told(34.0, -118.0)
+            .starts_with("The tide took it. Look")
+    );
+    // Another minute is there.
+    assert!(runner.observe(&tick(34.0)).is_empty());
+    runner.pick_up(0);
+    runner.observe(&tick(34.0));
+    let mut harmed = known(None);
+    harmed.cast[0].harmed = true;
+    runner.know(harmed);
+    let hurt = ScenarioEvent::Failed("You hurt Rosa Delgado.".into());
+    assert_eq!(runner.observe(&tick(34.0)), [hurt]);
+    assert_eq!(runner.current_step(), Some(2));
+    assert_eq!(runner.observe(&tick(34.0)), []);
+    let kept = runner.checkpoint().clone();
+    assert!(kept.marks.contains("kind") && kept.taken.contains(&0));
+    let mut another_day = Runner::new(ring());
+    another_day.go_on_from(kept);
+    assert_eq!(another_day.current_step(), Some(2));
+    another_day.go_on_from(Checkpoint {
+        step: 90,
+        ..Checkpoint::default()
+    });
+    assert_eq!(another_day.current_step(), Some(0));
+}
+
+#[test]
+fn a_way_is_taken_by_what_the_player_does() {
+    let mut runner = Runner::new(ring());
+    runner.answer(0);
+    runner.pick_up(0);
+    runner.know(known(Some((34.001, -118.0))));
+    runner.observe(&tick(34.0));
+    for _ in 0..3 {
+        assert!(runner.observe(&tick(34.001)).is_empty());
+    }
+    // Whoever walks off has to stand there anew.
+    assert!(runner.observe(&tick(34.0)).is_empty());
+    let events: Vec<_> = (0..4).flat_map(|_| runner.observe(&tick(34.001))).collect();
+    assert_eq!(events.last(), Some(&ScenarioEvent::Ended(2)));
+    assert!(events.contains(&ScenarioEvent::Does(Effect::Wrong(0))));
+}
+
+#[test]
+fn somebody_who_is_followed_is_not_given_away() {
+    let text = "scenario tail\ncast gil 34 -118 0 | Gil\nstep talk gil | Talk.\nsay Bye.\n\
+                answer Bye.\ndo send gil 34.01 -118\nstep arrive gil 34.01 -118 5 | Follow him.\n\
+                way seen near gil 6 1\nway lost far gil 80\nfail seen | He saw you.\n\
+                fail lost | You lost him.\nend there | So that is where he goes.\n";
+    // The last step has nowhere to go on to.
+    let error = Scenario::parse(text).unwrap_err();
+    assert!(error.reason.contains("leads nowhere"), "{error}");
+    let text = text.replace("way seen", "then there\nway seen");
+    let mut runner = Runner::new(Scenario::parse(&text).unwrap());
+    runner.answer(0);
+    let gil = |latitude_deg, goes| Known {
+        cast: vec![KnownMember {
+            at: Some((latitude_deg, -118.0)),
+            goes,
+            ..KnownMember::default()
+        }],
+        ..Known::default()
+    };
+    runner.know(gil(34.0002, true));
+    assert!(runner.observe(&tick(34.0)).is_empty());
+    assert_eq!(runner.marker(), None);
+    assert_eq!(runner.told(34.0, -118.0), "Follow him. (22 m north)");
+    runner.know(gil(34.0008, true));
+    let lost = ScenarioEvent::Failed("You lost him.".into());
+    assert_eq!(runner.observe(&tick(34.0)).last(), Some(&lost));
+    runner.know(gil(34.01, false));
+    let events = runner.observe(&tick(34.0095));
+    assert_eq!(events.last(), Some(&ScenarioEvent::Ended(0)));
+}
+
+#[test]
+fn mistakes_in_a_mission_are_told() {
+    let but = |from: &str, to: &str| {
+        assert!(RING.contains(from), "{from}");
+        let error = Scenario::parse(&RING.replacen(from, to, 1)).unwrap_err();
+        (error.line, error.reason)
+    };
+    let line = |from: &str, to: &str| but(from, to).0;
+    assert_eq!(line("step talk rosa", "step talk rose"), 7);
+    assert_eq!(line("step take ring", "step take rings"), 17);
+    assert_eq!(line("then leave", "then away"), 15);
+    assert_eq!(line("do mark kind", "do march kind"), 11);
+    assert_eq!(line("need no greedy", "need not greedy"), 23);
+    assert_eq!(line("cast vern", "cast rosa"), 4);
+    assert_eq!(line("way late wait 60", "way late talk rosa"), 18);
+    assert_eq!(line("hail Excuse me!", "say Excuse me!"), 6);
+    let reason = |from: &str, to: &str| but(from, to).1;
+    assert!(reason("then paid", "then returned").contains("nothing leads to \"paid\""));
+    assert!(reason("way late wait 60\n", "").contains("\"late\""));
+    assert!(reason("step talk rosa", "step wait 1").contains("first step"));
+    assert!(reason("hail", "limit 30\nhail").contains("no limit"));
+    assert!(reason("stage found\n", "stage search\n").contains("two stages"));
+    let never = reason("need no greedy", "need mark nothing");
+    assert!(never.contains("\"returned\""), "{never}");
+    let plain = "scenario a\ncast rosa 34 -118 90 | Rosa\nstep wait 1 | Wait.";
+    assert!(Scenario::parse(plain).unwrap_err().reason.contains("`end`"));
+    assert!(Scenario::from_player(RING).unwrap_err().contains("mission"));
+    assert_eq!(ring().steps[1].goal, Goal::Take(0));
+}

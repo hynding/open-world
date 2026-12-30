@@ -355,3 +355,6 @@ core crate, and any exception to the engineering standards.
 | [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
 | [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
 | [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |
+| [0600](0600-missions-are-scenarios-with-a-plot.md) | A mission is a scenario with people, choices and several endings |
+| [0601](0601-missions-are-offered-in-the-street.md) | Townspeople offer missions, each to one player at a time |
+| [0602](0602-every-ending-is-played.md) | An automatic player goes to every ending of a mission |
