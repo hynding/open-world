@@ -40,6 +40,7 @@ mod leaves;
 mod lettering;
 mod lights;
 mod mesh;
+mod mural;
 mod own_walls;
 mod pads;
 mod paint;
