@@ -5,8 +5,8 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle, LightDesc,
     LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData,
-    MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Slabs, Swell, TextureData,
-    TextureFormat, TextureHandle,
+    MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Shallows, Slabs, Swell,
+    TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -306,6 +306,12 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 steep: [0.6, 1.1],
                 from_m: [200.0, 0.0],
             }),
+            shallows: Some(Shallows {
+                up: [0.0, 1.0, 0.0],
+                foot_m: -3.0,
+                metres_per_uv: [500.0, 600.0],
+                from_m: [12.0, 0.0],
+            }),
         };
         let grained = |grain: Grain| MaterialDesc {
             grain: Some(grain),
@@ -352,6 +358,18 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 ..grain
             })),
             "bluffs with no way up",
+        )?;
+        ensure_err(
+            port.create_material(grained(Grain {
+                shallows: Some(Shallows {
+                    up: [0.0, 1.0, 0.0],
+                    foot_m: f32::NAN,
+                    metres_per_uv: [500.0, 600.0],
+                    from_m: [12.0, 0.0],
+                }),
+                ..grain
+            })),
+            "a sea floor of no depth that can be",
         )?;
         let foaming = |share: f32| MaterialDesc {
             foam: Some(Foam {
@@ -509,6 +527,7 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             ripple_scale: 1.5,
             white: 0.03,
             tide_m: -0.6,
+            dapples: 0.7,
             wind: ow_math::Vec3::new(3.0, -2.0, 0.5),
         });
         port.set_origin(DVec3::new(-2.5e6, -4.6e6, 3.5e6));

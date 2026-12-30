@@ -27,4 +27,4 @@ line that did not move, and the sanderlings of record 0322 ran from waves nobody
 - Nothing is sent, saved or recorded, and nobody is moved or made wet by it.
 - Rules a server sets for its surf other than the usual ones are not known to the client,
   whose waves then keep another time than the breakers.
-- Footprints are not washed away.
+- Footprints are not washed away. (They are since record 0811.)

@@ -1,18 +1,21 @@
 //! The marks the player leaves on the ground: the tracks of tyres on earth and sand,
 //! black lines where they slid on a road, footprints on the beach, and the prints of a
-//! ridden horse's hooves. They wear away
-//! after a few minutes. Fires and blasts scorch the ground under them for longer.
+//! ridden horse's hooves. They wear away after a few minutes, or are gone with the next waves
+//! that run over them. Fires and blasts scorch the ground under them for longer.
 
 use crate::ClientPorts;
 use crate::horse_mesh::horse_stride_m;
 use crate::play::sound::Underfoot;
+use crate::sea::sea_map;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform};
+use ow_ocean::{Strand, Swash};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
-use ow_session::{Appearance, PlayerActivity, PlayerStatus, Snapshot, StandIn};
+use ow_session::{Appearance, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
 use ow_terrain::Ground;
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 /// How far a track goes on before the next piece of it is laid, in metres.
@@ -58,6 +61,7 @@ const HOOVES_BEHIND: [f64; 2] = [-0.2, 0.24];
 /// under it it hides.
 const ON_EARTH: [f32; 4] = [0.17, 0.12, 0.07, 0.6];
 const ON_SAND: [f32; 4] = [0.2, 0.155, 0.1, 0.5];
+const ON_WET_SAND: [f32; 4] = [0.05, 0.036, 0.024, 0.62];
 const ON_ROAD: [f32; 4] = [0.008, 0.008, 0.009, 0.6];
 /// The colour of scorched ground, and how much of what is under it that hides where it is
 /// blackest.
@@ -79,6 +83,27 @@ const SCORCHES_FROM_M: f64 = 40.0;
 const SCORCHES_SEEN_M: f64 = 250.0;
 /// How long the ground stays scorched, in seconds.
 const SCORCHED_S: f64 = 1200.0;
+/// How high over the still sea a mark may be for waves to be looked for there, in metres, how
+/// often that is done, in seconds, how much of a mark one wave leaves, and how little is
+/// nothing.
+const WAVES_REACH_M: f64 = 3.0;
+const WASHED_EVERY_S: f64 = 0.1;
+const WAVE_LEAVES: f32 = 0.3;
+const LEAST_LEFT: f32 = 0.1;
+/// Sand that a wave was on within so many seconds is still dark, and that is looked for in
+/// steps of so many.
+const DARK_FOR_S: f64 = 24.0;
+const DARK_STEP_S: f64 = 1.5;
+/// Others leave prints within so many metres of the eye, and no more of them than this, on
+/// sand no higher over the sea than this, in metres.
+const OTHERS_WITHIN_M: f64 = 30.0;
+const MOST_OTHERS: usize = 8;
+const BEACH_UP_TO_M: f64 = 4.0;
+/// How far one of them goes from one print to the next, in metres: people, and dogs, whose
+/// paws are so much smaller than feet.
+const STEP_M: f64 = 0.72;
+const DOG_STEP_M: f64 = 0.36;
+const PAW_SHARE: f64 = 0.35;
 /// The marks drawn as one thing, and the most such things: the oldest goes first.
 const IN_A_PATCH: usize = 60;
 const MOST_PATCHES: usize = 40;
@@ -100,10 +125,33 @@ type IsPaved<'a> = &'a dyn Fn(DVec3) -> bool;
 /// A flat four-sided mark: its corners in Earth-centred metres, and the colour of each.
 type Mark = ([DVec3; 4], [[f32; 4]; 4]);
 
+/// Where the waves may get at a mark.
+#[derive(Debug, Clone, Copy)]
+struct AtSea {
+    /// How high the sand is there, in metres above the ellipsoid.
+    height_m: f64,
+    strand: Strand,
+    /// Whether there is water over it now.
+    is_covered: bool,
+}
+
+/// A mark that lies on the ground.
+#[derive(Debug)]
+struct Laid {
+    mark: Mark,
+    /// How much of it the waves have left, 0 to 1.
+    left: f32,
+    at_sea: Option<AtSea>,
+}
+
+/// The sea by the marks: its waves on the sand, what its clock shows, in seconds, and how
+/// high it stands without them, in metres above the ellipsoid.
+pub(crate) type Shore = (Swash, f64, f64);
+
 /// Marks drawn as one.
 #[derive(Debug)]
 struct Patch {
-    marks: Vec<Mark>,
+    marks: Vec<Laid>,
     /// When the newest was made, by the layer's own clock, in seconds.
     newest_s: f64,
     /// How long after that they are gone, in seconds.
@@ -129,6 +177,12 @@ pub(crate) struct MarkLayer {
     was: Option<DVec3>,
     sliding_s: f64,
     footsteps: Option<u32>,
+    /// Where each of the others last left a print, and how many they left.
+    others: BTreeMap<NetId, (DVec3, u32)>,
+    /// The sea, while its waves run up any sand near, and when it was last looked at what it
+    /// has washed away, by the layer's own clock, in seconds.
+    shore: Option<Shore>,
+    washed_s: f64,
     /// How many half strides the ridden horse has gone, and where it was.
     ridden: Option<(f64, DVec3)>,
     /// Where something burns or burnt, in Earth-centred metres, when that was first seen,
@@ -195,10 +249,74 @@ impl MarkLayer {
                 drawn: None,
             });
         }
+        let at_sea = self.at_sea(mark.0[0]);
         if let Some(patch) = self.patches.last_mut() {
-            patch.marks.push(mark);
+            patch.marks.push(Laid {
+                mark,
+                left: 1.0,
+                at_sea,
+            });
             patch.newest_s = self.seconds;
             patch.faded = TO_DRAW;
+        }
+    }
+
+    /// Where the waves get at a mark with a corner at `at`, if they may.
+    fn at_sea(&self, at: DVec3) -> Option<AtSea> {
+        let (waves, _, level_m) = self.shore?;
+        let place = Geodetic::from_ecef(at);
+        let height_m = place.height_m - LIES_M;
+        let (east_m, north_m) = sea_map(place);
+        (height_m - level_m < WAVES_REACH_M).then(|| AtSea {
+            height_m,
+            strand: Strand::new(&waves.surf, east_m, north_m),
+            is_covered: false,
+        })
+    }
+
+    /// Whether sand at `at` is dark from a wave that was there a little while ago.
+    fn is_wet(&self, at: DVec3) -> bool {
+        let Some(((waves, seconds, level_m), place)) = self.shore.zip(self.at_sea(at)) else {
+            return false;
+        };
+        let steps = (DARK_FOR_S / DARK_STEP_S) as u32;
+        (0..steps)
+            .map(|step| seconds - f64::from(step) * DARK_STEP_S)
+            .any(|then| waves.at(&place.strand, then).edge_m > place.height_m - level_m)
+    }
+
+    /// Has the waves that run up the sand by now take what lies there: no mark is seen through
+    /// the water, little of it is left after a wave, and nothing where the sea stays.
+    fn wash(&mut self) {
+        let Some((waves, seconds, level_m)) = self.shore else {
+            return;
+        };
+        if (0.0..WASHED_EVERY_S).contains(&(self.seconds - self.washed_s)) {
+            return;
+        }
+        self.washed_s = self.seconds;
+        for patch in &mut self.patches {
+            let mut is_changed = false;
+            patch.marks.retain_mut(|laid| {
+                let Some(place) = &mut laid.at_sea else {
+                    return true;
+                };
+                let over_m = place.height_m - level_m;
+                let is_covered = waves.at(&place.strand, seconds).edge_m > over_m;
+                if is_covered != place.is_covered {
+                    is_changed = true;
+                    place.is_covered = is_covered;
+                    if is_covered {
+                        laid.left *= WAVE_LEAVES;
+                    }
+                }
+                let stays = over_m > 0.0 && laid.left > LEAST_LEFT;
+                is_changed |= !stays;
+                stays
+            });
+            if is_changed {
+                patch.faded = TO_DRAW;
+            }
         }
     }
 
@@ -353,16 +471,23 @@ impl MarkLayer {
         else {
             return;
         };
+        self.print(&entity.transform, status.footsteps, 1.0, ground_m);
+    }
+
+    /// Leaves one footprint of whoever is at `at`, on either side in turn, so large against
+    /// that of a grown person.
+    fn print(&mut self, at: &Transform, number: u32, large: f64, ground_m: GroundM<'_>) {
         let turned = |x: f64, z: f64| {
-            let own = DVec3::new(x, 0.0, z).as_vec3();
-            entity.transform.translation + entity.transform.rotation.rotate(own).as_dvec3()
+            let own = (DVec3::new(x, 0.0, z) * large).as_vec3();
+            at.translation + at.rotation.rotate(own).as_dvec3()
         };
-        let side = if status.footsteps.is_multiple_of(2) {
-            -1.0
-        } else {
-            1.0
-        };
+        let side = if number.is_multiple_of(2) { -1.0 } else { 1.0 };
         let middle = FOOT_ASIDE_M * side;
+        let color = if self.is_wet(at.translation) {
+            ON_WET_SAND
+        } else {
+            ON_SAND
+        };
         for (front, back, wide) in FOOT_M {
             let half = wide * 0.5;
             let corners = [
@@ -373,7 +498,59 @@ impl MarkLayer {
             ]
             .map(|(x, z)| on_ground(turned(x, z), TOUCHES_WITHIN_M + 1.0, ground_m));
             if let [Some(a), Some(b), Some(c), Some(d)] = corners {
-                self.lay(([a, b, c, d], [ON_SAND; 4]), LASTS_S);
+                self.lay(([a, b, c, d], [color; 4]), LASTS_S);
+            }
+        }
+    }
+
+    /// Leaves the prints of everyone else who walks on the beach near `eye`, and of dogs.
+    fn others_walk(
+        &mut self,
+        own: Option<NetId>,
+        snapshot: &Snapshot,
+        eye: DVec3,
+        (ground_m, is_paved): (GroundM<'_>, IsPaved<'_>),
+    ) {
+        let Some((_, _, level_m)) = self.shore else {
+            self.others.clear();
+            return;
+        };
+        let mut near: Vec<(f64, NetId, Transform, bool)> = snapshot
+            .entities
+            .iter()
+            .filter(|entity| Some(entity.id) != own)
+            .filter_map(|entity| {
+                let is_dog = match entity.appearance {
+                    Appearance::Figure { kind, .. } => match kind {
+                        StandIn::Person => false,
+                        StandIn::Dog => true,
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                let away_m = entity.transform.translation.distance(eye);
+                (away_m < OTHERS_WITHIN_M).then_some((away_m, entity.id, entity.transform, is_dog))
+            })
+            .collect();
+        near.sort_by(|one, other| one.0.total_cmp(&other.0));
+        near.truncate(MOST_OTHERS);
+        self.others
+            .retain(|id, _| near.iter().any(|(_, one, ..)| one == id));
+        for (_, id, at, is_dog) in near {
+            let now = at.translation;
+            let (was, number) = self.others.get(&id).copied().unwrap_or((now, 0));
+            let step_m = if is_dog { DOG_STEP_M } else { STEP_M };
+            let went_m = was.distance(now);
+            if self.others.contains_key(&id) && went_m < step_m {
+                continue;
+            }
+            self.others.insert(id, (now, number.wrapping_add(1)));
+            let place = Geodetic::from_ecef(now);
+            let is_on_beach = ground_m(place.latitude_rad, place.longitude_rad)
+                .is_some_and(|sand_m| (0.0..BEACH_UP_TO_M).contains(&(sand_m - level_m)));
+            if (step_m..PUT_ELSEWHERE_M).contains(&went_m) && is_on_beach && !is_paved(now) {
+                let large = if is_dog { PAW_SHARE } else { 1.0 };
+                self.print(&at, number, large, ground_m);
             }
         }
     }
@@ -451,17 +628,19 @@ impl MarkLayer {
     }
 
     /// Shows the marks, with those made since the last frame, `dt` seconds ago.
-    /// `underfoot` is what the player walks on. `is_paved` is asked for each wheel.
+    /// `underfoot` is what the player walks on, and `shore` the sea while its waves run up any
+    /// sand near `eye`. `is_paved` is asked for each wheel.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
         (status, snapshot): (Option<&PlayerStatus>, &Snapshot),
-        underfoot: Underfoot,
+        (underfoot, eye, shore): (Underfoot, DVec3, Option<Shore>),
         dt: f64,
         (ground_m, is_paved): (GroundM<'_>, IsPaved<'_>),
     ) {
         let dt = dt.clamp(0.0, 1.0);
         self.seconds += dt;
+        self.shore = shore;
         let wheels = status.and_then(|status| Some((status, on_wheels(status, snapshot)?)));
         if let Some((status, on)) = wheels {
             self.roll(status, &on, dt, (ground_m, is_paved));
@@ -472,6 +651,9 @@ impl MarkLayer {
             self.walk(status, snapshot, underfoot, ground_m);
             self.step(status, snapshot, ground_m);
         }
+        let own = status.and_then(|status| status.follow);
+        self.others_walk(own, snapshot, eye, (ground_m, is_paved));
+        self.wash();
         self.draw(ports.render.as_mut());
     }
 
@@ -481,7 +663,8 @@ impl MarkLayer {
         let mut index = 0;
         self.patches.retain_mut(|patch| {
             index += 1;
-            let stays = index > over && seconds - patch.newest_s < patch.lasts_s;
+            let is_fresh = seconds - patch.newest_s < patch.lasts_s;
+            let stays = index > over && is_fresh && !patch.marks.is_empty();
             if !stays {
                 patch.erase(render);
             }
@@ -527,12 +710,21 @@ impl Patch {
 
     /// Draws the marks, `strong` 0 to 1.
     fn show(&mut self, render: &mut dyn RenderPort, material: MaterialHandle, strong: f32) {
-        let Some(([first, ..], _)) = self.marks.first() else {
+        let Some(Laid {
+            mark: ([first, ..], _),
+            ..
+        }) = self.marks.first()
+        else {
             return;
         };
         let frame = LocalFrame::at(Geodetic::from_ecef(*first));
         let mut mesh = MeshData::default();
-        for (corners, colors) in &self.marks {
+        for laid in &self.marks {
+            // Nothing of it is seen through the water.
+            if laid.at_sea.is_some_and(|place| place.is_covered) {
+                continue;
+            }
+            let ((corners, colors), strong) = (&laid.mark, strong * laid.left);
             let base = mesh.positions.len() as u32;
             for (corner, [red, green, blue, hides]) in corners.iter().zip(colors) {
                 let at = frame.to_local(*corner).as_vec3();
@@ -542,6 +734,9 @@ impl Patch {
             }
             mesh.indices
                 .extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
+        }
+        if mesh.positions.is_empty() {
+            return;
         }
         let Ok(mesh) = render.create_mesh(mesh) else {
             return;
@@ -574,6 +769,7 @@ mod tests {
         status: PlayerStatus,
         /// Where a path begins, in metres south: north of that all is path.
         path_from_m: f64,
+        shore: Option<Shore>,
     }
 
     impl Scene {
@@ -589,6 +785,7 @@ mod tests {
                     ..PlayerStatus::default()
                 },
                 path_from_m: f64::NEG_INFINITY,
+                shore: None,
             }
         }
 
@@ -616,7 +813,7 @@ mod tests {
             self.layer.update(
                 &mut self.ports,
                 (Some(&self.status), &snapshot),
-                Underfoot::Sand,
+                (Underfoot::Sand, at, self.shore),
                 DT,
                 (&|_, _| Some(5.0), &|at| {
                     self.frame.to_local(at).z < self.path_from_m
@@ -683,7 +880,7 @@ mod tests {
         assert_eq!(scene.marks(), scorched * 2);
         let reaches_m = scene.layer.patches.iter().flat_map(|patch| &patch.marks);
         let reaches_m = reaches_m
-            .flat_map(|(corners, _)| corners)
+            .flat_map(|laid| &laid.mark.0)
             .map(|at| scene.frame.to_local(*at) - DVec3::new(3.0, 0.0, 0.0))
             .fold(0.0, |far: f64, at| far.max(at.length()));
         assert!((3.0..5.0).contains(&reaches_m), "{reaches_m}");
@@ -729,5 +926,82 @@ mod tests {
             scene.at(5.0, 0.0, StandIn::Person);
         }
         assert_eq!(scene.marks(), 0);
+    }
+
+    #[test]
+    fn waves_take_the_prints_they_run_over_and_leave_those_higher_up() {
+        let waves = Swash {
+            surf: ow_ocean::SurfRules::default(),
+            from_s: 0.0,
+            wave_m: 0.6,
+        };
+        let highest_m = waves.highest_m();
+        // The sand is at 5 m: just over the still sea, then higher than any wave gets, and
+        // then with the tide over it.
+        for (over_m, stays) in [(0.05, false), (highest_m + 0.1, true), (-0.2, false)] {
+            let mut scene = Scene::new(Ground::Sand, PlayerActivity::OnFoot);
+            scene.shore = Some((waves, 0.0, 5.0 - over_m));
+            for step in 0..60 {
+                scene.status.footsteps = step / 20;
+                scene.at(f64::from(step) * 0.05, 3.0, StandIn::Person);
+            }
+            for tick in 0..60 * 60 {
+                scene.shore = Some((waves, f64::from(tick) * DT, 5.0 - over_m));
+                scene.at(3.0, 0.0, StandIn::Person);
+            }
+            let expected = if stays { 4 } else { 0 };
+            assert_eq!(scene.marks(), expected, "{over_m} m over the sea");
+            assert_eq!(scene.layer.patches.is_empty(), !stays);
+        }
+    }
+
+    #[test]
+    fn a_print_is_hidden_under_the_first_wave_and_faint_after_it() {
+        let waves = Swash {
+            surf: ow_ocean::SurfRules::default(),
+            from_s: 0.0,
+            wave_m: 0.6,
+        };
+        let mut scene = Scene::new(Ground::Sand, PlayerActivity::OnFoot);
+        scene.shore = Some((waves, 0.0, 4.9));
+        for step in 0..40 {
+            scene.status.footsteps = step / 20;
+            scene.at(f64::from(step) * 0.05, 3.0, StandIn::Person);
+        }
+        let (mut hidden, mut faint) = (false, false);
+        for tick in 0..60 * 40 {
+            scene.shore = Some((waves, f64::from(tick) * DT, 4.9));
+            scene.at(2.0, 0.0, StandIn::Person);
+            for laid in scene.layer.patches.iter().flat_map(|patch| &patch.marks) {
+                let is_covered = laid.at_sea.is_some_and(|place| place.is_covered);
+                hidden |= is_covered;
+                faint |= !is_covered && laid.left < 0.5;
+            }
+        }
+        assert!(hidden && faint);
+    }
+
+    #[test]
+    fn others_and_their_dogs_leave_prints_on_the_beach() {
+        let waves = Swash {
+            surf: ow_ocean::SurfRules::default(),
+            from_s: 0.0,
+            wave_m: 0.3,
+        };
+        for (kind, level_m, expected) in [
+            (StandIn::Person, 2.0, 8..=14),
+            (StandIn::Dog, 2.0, 18..=28),
+            (StandIn::Person, -20.0, 0..=0),
+        ] {
+            let mut scene = Scene::new(Ground::Sand, PlayerActivity::OnFoot);
+            scene.shore = Some((waves, 0.0, level_m));
+            // The one seen is not the player.
+            scene.status.follow = Some(NetId(9));
+            for step in 0..100 {
+                scene.at(f64::from(step) * 0.05, 1.4, kind);
+            }
+            let marks = scene.marks();
+            assert!(expected.contains(&marks), "{kind:?}: {marks}");
+        }
     }
 }

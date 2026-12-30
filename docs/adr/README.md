@@ -426,3 +426,7 @@ core crate, and any exception to the engineering standards.
 | [0781](0781-trees-are-felled-by-hand.md) | An axe takes a share of a trunk with each blow, by how thick it is, and leaves lumber |
 | [0782](0782-binoculars-are-a-telescope-in-the-hand.md) | Binoculars are looked through as a telescope is, for as long as one stands still |
 | [0783](0783-the-dog-fetches-a-ball.md) | The dog runs after a tennis ball its owner throws, and brings it back into their bag |
+| [0810](0810-light-patterns-on-the-sea-floor.md) | The sun throws a net of light on the shallow sea floor |
+| [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
+| [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
+| [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |

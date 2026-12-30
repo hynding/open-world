@@ -34,7 +34,6 @@ use crate::snake_mesh::push_snake;
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
 use crate::surfboard_mesh::{push_paddleboard, push_surfboard};
-use crate::swimmer_mesh::push_swimmer;
 use crate::telescope_mesh::push_telescope;
 use crate::truck_mesh::push_food_truck;
 use crate::wind_board_mesh::push_wind_board;
@@ -1397,11 +1396,12 @@ pub(crate) fn figure_mesh_of(
             let is_coiled = kind == StandIn::SnakeRattling;
             push_snake(&mut mesh, size, floor, color, is_coiled);
         }
-        StandIn::Dolphin | StandIn::Whale | StandIn::SeaLion | StandIn::Shark => {
-            push_swimmer(&mut mesh, kind, size, floor, color);
-        }
         // What moves of these by itself is drawn apart.
         StandIn::Bird
+        | StandIn::Dolphin
+        | StandIn::Whale
+        | StandIn::SeaLion
+        | StandIn::Shark
         | StandIn::Dog
         | StandIn::Coyote
         | StandIn::Deer
@@ -1602,9 +1602,6 @@ mod figure_tests {
             (StandIn::Wingsuit, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
-            (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
-            (StandIn::Whale, Vec3::new(5.0, 2.6, 12.5), 0.0, 1.0),
-            (StandIn::SeaLion, Vec3::new(1.5, 0.75, 2.1), 0.0, 1.0),
             // Only the stub of its pipe is a mesh; the water is drawn apart.
             (
                 StandIn::BrokenHydrant,
@@ -1618,7 +1615,6 @@ mod figure_tests {
             (StandIn::GasFlame, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
             (StandIn::Snake, Vec3::new(0.3, 0.05, 1.1), 0.0, 1.0),
             (StandIn::SnakeRattling, Vec3::new(0.42, 0.3, 0.42), 0.0, 1.0),
-            (StandIn::Shark, Vec3::new(1.1, 0.8, 2.4), 0.0, 1.0),
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),

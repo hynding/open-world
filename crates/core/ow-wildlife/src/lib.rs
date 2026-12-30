@@ -13,12 +13,14 @@
 //! cormorants, pelicans and herons rest on posts by the water. As with [`Small`] animals nothing
 //! of them is sent.
 //!
-//! [`BayKind`] says what swims in the bay near a diver.
+//! [`BayKind`] says what swims in the bay near a diver, and [`crab`] and [`octopus`] how those
+//! go about on the floor of the sea and at its edge.
 //!
 //! A [`Dog`] is a pet: it follows its owner, sits, stays, waits where
 //! it cannot follow and cowers when the ground shakes.
 
 mod bay;
+mod bottom;
 mod dog;
 mod fishing;
 mod group;
@@ -35,6 +37,10 @@ mod species;
 mod squirrel;
 
 pub use bay::{Afloat, BayKind, opens_m};
+pub use bottom::{
+    CRAB_SHY_M, Crab, OCTOPUS_SHY_M, Octopus, Scare, crab, crab_is_calm, ink, octopus,
+    octopus_is_calm, octopus_may_flee,
+};
 pub use dog::{Dog, DogMood, DogRules, DogSees, Fetch};
 pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
 pub use group::{Animal, Group};
