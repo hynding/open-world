@@ -130,8 +130,9 @@ pub fn check_apart(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<ApartRe
         expect(holes < MOST_HOLES, || {
             format!("the cabin still stands without {holes} pieces of wall")
         })?;
-        // From one end of the wall to the other.
-        let along_m = HOLES_APART_M * (f64::from(holes) + 0.5);
+        // From one end of the wall to the other, with a second blow from each place: there the
+        // wall in front is gone, and what stands beside the hole goes.
+        let along_m = HOLES_APART_M * (f64::from(holes & !1) + 0.5);
         let east_m = SAPLINGS_EAST_M - HOUSE_HALF_WIDTH_M + along_m;
         let at = (east_m, wall_north_m - BEFORE_WALL_M);
         stand_at(&mut session, "walking along the wall", at)?;
