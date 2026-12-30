@@ -96,6 +96,8 @@ pub enum MessageKind {
     ChallengeNews,
     /// A [`crate::Modded`]: the mods of the server's world.
     Modded,
+    /// A [`crate::WorldLaws`]: rules asked for or told of while playing.
+    Laws,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -124,6 +126,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::CHALLENGE_ASK_MAGIC => Some(MessageKind::ChallengeAsk),
         magic if magic == crate::CHALLENGE_NEWS_MAGIC => Some(MessageKind::ChallengeNews),
         magic if magic == crate::MODDED_MAGIC => Some(MessageKind::Modded),
+        magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
         _ => None,
     }
 }

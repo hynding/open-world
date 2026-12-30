@@ -321,6 +321,7 @@ impl PlayServer {
         let rules = self.ragdoll_rules;
         let seconds = context.clock.simulated_seconds();
         let sea_m = self.config.ocean.level_m();
+        let gravity_m_s2 = self.nature().gravity_m_s2;
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
             let color = self
@@ -347,7 +348,9 @@ impl PlayServer {
                 player.place.longitude_rad,
                 player.place.height_m,
             );
-            let water = under.filter(|under| *under < sea_m).map(|_| sea_m);
+            let water = under
+                .filter(|under| *under < sea_m)
+                .map(|_| (sea_m, gravity_m_s2));
             let before = player.place.to_ecef();
             ragdoll.step(dt, under, water, &rules, physics, world);
             player.place = ragdoll.place();
@@ -358,7 +361,7 @@ impl PlayServer {
             player.climb_m_s = moved.y as f32;
             let floor = under
                 .unwrap_or(player.place.height_m)
-                .max(water.unwrap_or(f64::MIN));
+                .max(water.map_or(f64::MIN, |(water_m, _)| water_m));
             player.above_m = (player.place.height_m - floor).max(0.0) as f32;
             player.sprinting = false;
             // Nobody gets up before they have come to rest.

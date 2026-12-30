@@ -247,6 +247,11 @@ impl WeatherModel {
         self.rules.fixed = kind.map_or(-1.0, |kind| f64::from(kind.number()));
     }
 
+    /// Has the wind blow this many times as hard as the climate says from now on.
+    pub fn set_wind_scale(&mut self, scale: f64) {
+        self.rules.wind_scale = scale;
+    }
+
     /// The local solar time of a moment, as seconds since 1 January 1970
     /// at the region's longitude.
     fn local_seconds(&self, time: WorldTime) -> f64 {

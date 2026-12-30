@@ -1513,6 +1513,7 @@ impl EarthViewer {
             },
             wall_m: &wall_m,
             wind_m_s,
+            nature: context.session.nature,
         };
         play.aim.look(
             thrower.as_ref(),

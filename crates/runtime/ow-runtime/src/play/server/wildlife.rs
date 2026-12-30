@@ -705,6 +705,7 @@ impl PlayServer {
                         rules: self.ragdoll_rules,
                         room,
                         sea_m,
+                        gravity_m_s2: self.gear.nature.gravity_m_s2,
                         ground: &self.ground,
                         physics,
                         world: context.world,

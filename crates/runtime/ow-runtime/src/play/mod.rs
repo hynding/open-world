@@ -35,12 +35,12 @@ pub(crate) use hud::{TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px
 pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
-    BenchWatch, Blackout, BlastWatch, BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain,
-    CabStop, ChargingWatch, ChessWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch,
-    DailyWatch, DamageWatch, DetectorWatch, DigWatch, EquipmentWatch, FareWatch, FishingWatch,
-    Flood, GasWatch, GetIntoTrouble, GolfWatch, HOST_FUNCTIONS, HaulWatch, HauloutWatch,
-    HorseWatch, HouseWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch, LawWatch,
-    LeakGas, LiftWatch, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, ModLookedOver, ModWatch,
+    AdriftWatch, BenchWatch, Blackout, BlastWatch, BreakdownWatch, BrigadeWatch, BucketWatch,
+    BurstMain, CabStop, ChargingWatch, ChessWatch, CompanyWatch, ConflictWatch, CraftWatch,
+    CrossingWatch, DailyWatch, DamageWatch, DetectorWatch, DigWatch, EquipmentWatch, FareWatch,
+    FishingWatch, Flood, GasWatch, GetIntoTrouble, GolfWatch, HOST_FUNCTIONS, HaulWatch,
+    HauloutWatch, HorseWatch, HouseWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch,
+    LawWatch, LeakGas, LiftWatch, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, ModLookedOver, ModWatch,
     NoiseWatch, PetWatch, PlacedChessTable, PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig,
     PlayServer, PowerWatch, QuakeWatch, RefreshWatch, RescueWatch, RiderWatch, RingsWatch,
     RunWatch, ScooterWatch, Seek, Shake, SkunkWatch, SlideWatch, Slip, SnakeWatch, SportWatch,

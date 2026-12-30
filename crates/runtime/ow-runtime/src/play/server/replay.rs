@@ -11,11 +11,12 @@
 use super::PlayServer;
 use crate::play::course::{MARK_EVERY_TICKS, Mark};
 use crate::play::replay::{
-    Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
+    Begin, Change, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
 };
 use crate::{PlayerInputs, ServerContext};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_session::Wanted;
 
 /// A recording being played back.
 #[derive(Debug)]
@@ -24,6 +25,7 @@ pub(super) struct Playback {
     digests: Vec<(u64, u64)>,
     marks: Vec<Mark>,
     begins: Vec<Begin>,
+    changes: Vec<Change>,
     recorded_with: Maker,
     /// How many ticks have been played.
     at: usize,
@@ -38,6 +40,15 @@ impl Playback {
             .iter()
             .filter(|(tick, ..)| *tick == self.at as u64);
         now.map(|(_, peer, text)| (*peer, text.clone())).collect()
+    }
+
+    /// The other laws of the world that were asked for on the tick that is being played.
+    pub(super) fn changes_now(&self) -> Vec<Wanted> {
+        let now = self
+            .changes
+            .iter()
+            .filter(|(tick, _)| *tick == self.at as u64);
+        now.map(|(_, wanted)| wanted.clone()).collect()
     }
 }
 
@@ -65,6 +76,7 @@ impl PlayServer {
             digests: recording.digests.clone(),
             marks: recording.marks.clone(),
             begins: recording.begins.clone(),
+            changes: recording.changes.clone(),
             recorded_with: recording.maker.clone(),
             at: 0,
         });

@@ -1,7 +1,8 @@
 //! The whole application as a host sees it: one call per frame.
 
 use crate::{
-    Client, ClientPorts, DoorRequest, DoorStands, Entry, SaveKeeper, SaveNews, Server, ServerPorts,
+    Client, ClientPorts, DoorRequest, DoorStands, Entry, Moderators, SaveKeeper, SaveNews, Server,
+    ServerPorts,
 };
 use ow_null::{LoopbackNet, NullNet};
 use ow_port_net::NetPort;
@@ -246,10 +247,30 @@ impl Simulation {
         }
     }
 
+    /// Whoever keeps a game that others come into moderates it.
+    fn appoint_host(&mut self) {
+        let (Some(server), Some(client)) = (&mut self.server, &self.client) else {
+            return;
+        };
+        let Some((name, token)) = client.identity().filter(|_| !client.is_alone()) else {
+            return;
+        };
+        let world = server.world_mut();
+        let known = world.resource::<Moderators>();
+        if known.is_some_and(|known| known.0.holds(token)) {
+            return;
+        }
+        let mut moderators = known.cloned().unwrap_or_default();
+        if moderators.0.appoint(token, name) {
+            world.insert_resource(moderators);
+        }
+    }
+
     /// Advances by `elapsed_seconds` of real time: as many fixed server ticks
     /// as are due, then one client frame. While the player of a world of
     /// their own takes pictures, no ticks are, and there are fewer where they slowed it down.
     pub fn advance(&mut self, elapsed_seconds: f64) -> FrameControl {
+        self.appoint_host();
         let pace = self.client.as_ref().map_or(1.0, Client::pace);
         let ticks = self.fixed_step.update(elapsed_seconds * pace);
         let waits = self.client.as_ref().is_some_and(Client::is_waiting);

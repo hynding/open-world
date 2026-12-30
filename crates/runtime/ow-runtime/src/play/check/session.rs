@@ -381,6 +381,7 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
 
     check_blocking(&mut table)?;
     check_moderator(&mut table)?;
+    check_laws(&mut table)?;
     check_board(&mut table)?;
 
     // Ada walks to the car, takes the wheel, is cut off at it and comes
@@ -552,6 +553,36 @@ fn check_moderator(table: &mut Table) -> Result<(), String> {
     table.run(ANSWER_S);
     table.seats[1].say("/kick Cy");
     guest_out(table, RefusalReason::Kicked)
+}
+
+/// The laws of a shared world are a moderator's to change, and everybody in it hears of them.
+fn check_laws(table: &mut Table) -> Result<(), String> {
+    let wish = |table: &mut Table, seat: usize, percent: u32| {
+        let client = &mut table.seats[seat].client;
+        let mut settings = client.settings().clone();
+        settings.world.gravity_percent = percent;
+        client.set_settings(settings);
+    };
+    let pull = |table: &Table, seat: usize| {
+        let nature = table.seats[seat].client.session().nature;
+        (nature.pull_share() * 100.0).round() as u32
+    };
+    wish(table, 0, 50);
+    table.until("Ada being told she may not", ANSWER_S, |table| {
+        table.seats[0].client.session().notice == "Only a moderator can do that."
+    })?;
+    expect(pull(table, 0) == 100 && pull(table, 1) == 100, || {
+        "someone who is no moderator changed the gravity for all".to_owned()
+    })?;
+    wish(table, 1, 50);
+    table.until("everyone hearing of half the gravity", ANSWER_S, |table| {
+        pull(table, 0) == 50 && pull(table, 1) == 50
+    })?;
+    wish(table, 1, 100);
+    table.until("everyone hearing that it is as before", ANSWER_S, |table| {
+        pull(table, 0) == 100 && pull(table, 1) == 100
+    })?;
+    Ok(())
 }
 
 /// Someone who has not joined asks the server about itself, beside one

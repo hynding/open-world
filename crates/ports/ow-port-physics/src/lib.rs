@@ -11,7 +11,7 @@ mod shape;
 
 pub use body::{BodyDesc, BodyKind, BodyState, MassProperties};
 pub use joint::{JointDesc, JointKind};
-pub use shape::{ColliderDesc, ReadyShape, Shape, ShapeMaker};
+pub use shape::{ColliderDesc, ReadyShape, Shape, ShapeMaker, Surfaces};
 
 use ow_math::{DVec3, Transform, Vec3};
 use std::fmt;
@@ -119,6 +119,15 @@ pub trait PhysicsPort: Send {
 
     /// Sets gravity as an acceleration in metres per second squared.
     fn set_gravity(&mut self, gravity: Vec3);
+
+    /// Makes every surface more or less slippery and bouncy than what it is made of, for
+    /// the colliders there are and those still to come. Each keeps the friction and the
+    /// restitution of its description, and this says what they come to. Surfaces with a
+    /// number that is not finite are passed over. An engine whose bodies touch nothing has
+    /// no use for it.
+    fn set_surfaces(&mut self, surfaces: Surfaces) {
+        let _ = surfaces;
+    }
 
     /// Adds a body.
     fn create_body(&mut self, desc: BodyDesc) -> Result<BodyId, PhysicsError>;

@@ -291,7 +291,7 @@ impl PlayServer {
         self.noise.make(
             NoiseKind::Broke(material),
             wall_frame.origin,
-            mass_kg * super::GRAVITY_M_S2 * hole.height_m * 0.5,
+            mass_kg * self.nature().gravity_m_s2 * hole.height_m * 0.5,
         );
         // Turned so that the pieces' width runs along the wall.
         let turn = Quat::from_rotation_y(-hole.inward_rad as f32);

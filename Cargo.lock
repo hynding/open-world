@@ -40,6 +40,7 @@ name = "ow-character"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-nature",
  "ow-ocean",
  "ow-rules",
 ]
@@ -112,6 +113,7 @@ name = "ow-flight"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-nature",
  "ow-rules",
 ]
 
@@ -145,6 +147,14 @@ dependencies = [
  "ow-assembly",
  "ow-destruction",
  "ow-inventory",
+ "ow-math",
+ "ow-rules",
+]
+
+[[package]]
+name = "ow-nature"
+version = "0.1.0"
+dependencies = [
  "ow-math",
  "ow-rules",
 ]
@@ -298,6 +308,7 @@ dependencies = [
  "ow-inventory",
  "ow-math",
  "ow-mods",
+ "ow-nature",
  "ow-null",
  "ow-ocean",
  "ow-port-animation",
@@ -415,6 +426,7 @@ name = "ow-vehicles"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-nature",
  "ow-rules",
  "ow-terrain",
 ]

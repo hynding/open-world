@@ -1701,3 +1701,29 @@ Press {} to take hold of the ring = اضغط {} للإمساك بالحلقة
 Keep going forward to swing to the next ring = واصل التقدم للتأرجح إلى الحلقة التالية
 All {} rings in one go! = الحلقات الـ{} كلها دفعة واحدة!
 Let go = أفلت
+
+## Physics of a world of one's own
+Physics of a world of your own = فيزياء العالم الخاص بك
+Settings: physics = الإعدادات: الفيزياء
+Holds in your own world, or one you moderate = يسري في عالمك الخاص أو في عالم تشرف عليه
+Things handle: as the world was made = القيادة والحركة: كما صُنع العالم
+Things handle: as in life = القيادة والحركة: كما في الواقع
+Things handle: easily, as in a game = القيادة والحركة: سهلة كما في الألعاب
+Gravity and air of: the Earth = جاذبية وهواء: الأرض
+Gravity and air of: the Moon = جاذبية وهواء: القمر
+Gravity and air of: Mars = جاذبية وهواء: المريخ
+Gravity and air of: Titan = جاذبية وهواء: تيتان
+Gravity and air of: Jupiter = جاذبية وهواء: المشتري
+Gravity and air of: a place of your own = جاذبية وهواء: مكان من اختيارك
+Gravity: {}% = الجاذبية: {}%
+Air: {}% = الهواء: {}%
+Grip: {}% = التماسك: {}%
+Bounce: {}% = الارتداد: {}%
+Strength of walls and trees: {}% = متانة الجدران والأشجار: {}%
+Wind: {}% = الرياح: {}%
+Put it all back = إعادة كل شيء كما كان
+
+## Cars in the water
+Water is coming in = الماء يتسرب إلى الداخل
+The car is under water = السيارة تحت الماء
+The engine is wet: water is running out = المحرك مبلل: الماء يخرج

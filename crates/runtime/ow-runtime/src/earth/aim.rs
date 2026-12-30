@@ -10,6 +10,7 @@ use crate::ClientPorts;
 use ow_flight::{Shot, hits_person};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, hypot, wrap_angle};
+use ow_nature::NatureRules;
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
 };
@@ -83,6 +84,8 @@ pub(super) struct Around<'a> {
     pub wall_m: &'a dyn Fn(Geodetic, Geodetic) -> Option<f64>,
     /// How the wind blows, in metres per second east and north.
     pub wind_m_s: (f64, f64),
+    /// What the world is like.
+    pub nature: NatureRules,
 }
 
 /// Whoever throws, as they are now.
@@ -207,7 +210,7 @@ impl Throw<'_> {
     fn step(&self, shot: &mut Shot) {
         let wind = DVec3::new(self.around.wind_m_s.0, 0.0, -self.around.wind_m_s.1);
         let height_m = Geodetic::from_ecef(self.frame.origin).height_m;
-        shot.step(PIECE_S, wind, height_m);
+        shot.step(PIECE_S, &self.around.nature.aloft(wind, height_m));
     }
 
     /// Where it lands.
@@ -488,6 +491,7 @@ mod tests {
             ground_m: &|_| Some(10.0),
             wall_m: &wall,
             wind_m_s: (0.0, 0.0),
+            nature: NatureRules::default(),
         };
         let throw = Throw {
             frame,

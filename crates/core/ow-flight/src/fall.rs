@@ -1,7 +1,8 @@
 //! A body falling through the air.
 
-use crate::air::{GRAVITY_M_S2, ahead, control, right_of, substeps};
+use crate::air::{ahead, control, right_of, substeps};
 use ow_math::DVec3;
+use ow_nature::Aloft;
 use ow_rules::rule_struct;
 
 rule_struct! {
@@ -37,11 +38,11 @@ impl FreefallRules {
         }
     }
 
-    /// The speed a belly-to-earth fall settles at in air of a density, in
-    /// metres per second.
-    pub fn terminal_speed_m_s(&self, density_kg_m3: f64) -> f64 {
-        (2.0 * self.mass_kg * GRAVITY_M_S2
-            / (density_kg_m3.max(1e-6) * self.belly_drag_area_m2.max(1e-6)))
+    /// The speed a belly-to-earth fall settles at in this air, in metres per
+    /// second.
+    pub fn terminal_speed_m_s(&self, air: &Aloft) -> f64 {
+        (2.0 * self.mass_kg * air.gravity_m_s2
+            / (air.density_kg_m3.max(1e-6) * self.belly_drag_area_m2.max(1e-6)))
         .sqrt()
     }
 }
@@ -74,15 +75,13 @@ impl Freefall {
         Self { position, velocity }
     }
 
-    /// Advances the fall by `dt_seconds` in air of the given density
-    /// (kilograms per cubic metre) moving with `wind` (metres per second).
+    /// Advances the fall by `dt_seconds` in the `air` around it.
     pub fn step(
         &mut self,
         dt_seconds: f64,
         rules: &FreefallRules,
         controls: &FreefallControls,
-        wind: DVec3,
-        density_kg_m3: f64,
+        air: &Aloft,
     ) {
         let (count, dt) = substeps(dt_seconds);
         let area = if controls.dive {
@@ -99,11 +98,11 @@ impl Freefall {
         } else {
             wish
         };
-        let terminal = rules.terminal_speed_m_s(density_kg_m3);
+        let terminal = rules.terminal_speed_m_s(air);
         for _ in 0..count {
-            let through_air = self.velocity - wind;
+            let through_air = self.velocity - air.wind;
             let speed = through_air.length();
-            let drag = through_air * (-0.5 * density_kg_m3 * area * speed / mass);
+            let drag = through_air * (-0.5 * air.density_kg_m3 * area * speed / mass);
             // Tracking turns some of the fall into sideways speed, so it
             // only works once the air is rushing past.
             let grip = (speed / terminal.max(1.0)).clamp(0.0, 1.0).powi(2);
@@ -117,7 +116,7 @@ impl Freefall {
             } else {
                 gap / dt
             };
-            self.velocity += (drag + steer + DVec3::new(0.0, -GRAVITY_M_S2, 0.0)) * dt;
+            self.velocity += (drag + steer + air.pull()) * dt;
             self.position += self.velocity * dt;
         }
     }
@@ -131,7 +130,12 @@ mod tests {
         let rules = FreefallRules::realistic();
         let mut body = Freefall::new(DVec3::new(0.0, 4_000.0, 0.0), DVec3::ZERO);
         for _ in 0..(seconds * 60.0) as u32 {
-            body.step(1.0 / 60.0, &rules, &controls, DVec3::ZERO, 1.1);
+            body.step(
+                1.0 / 60.0,
+                &rules,
+                &controls,
+                &Aloft::on_earth(DVec3::ZERO, 1.1),
+            );
         }
         body
     }
@@ -140,7 +144,8 @@ mod tests {
     fn a_belly_to_earth_fall_settles_near_200_km_h() {
         let body = fall(20.0, FreefallControls::default());
         let speed = -body.velocity.y;
-        let expected = FreefallRules::realistic().terminal_speed_m_s(1.1);
+        let expected =
+            FreefallRules::realistic().terminal_speed_m_s(&Aloft::on_earth(DVec3::ZERO, 1.1));
         assert!((speed - expected).abs() < 0.5, "{speed} against {expected}");
         assert!((50.0..60.0).contains(&speed), "{speed}");
     }
@@ -181,7 +186,12 @@ mod tests {
         let mut body = Freefall::new(DVec3::ZERO, DVec3::ZERO);
         let wind = DVec3::new(0.0, 0.0, 8.0);
         for _ in 0..1_800 {
-            body.step(1.0 / 60.0, &rules, &FreefallControls::default(), wind, 1.2);
+            body.step(
+                1.0 / 60.0,
+                &rules,
+                &FreefallControls::default(),
+                &Aloft::on_earth(wind, 1.2),
+            );
         }
         assert!((body.velocity.z - 8.0).abs() < 0.2, "{:?}", body.velocity);
     }
@@ -194,10 +204,38 @@ mod tests {
             f64::NAN,
             &rules,
             &FreefallControls::default(),
-            DVec3::ZERO,
-            1.2,
+            &Aloft::on_earth(DVec3::ZERO, 1.2),
         );
-        body.step(-1.0, &rules, &FreefallControls::default(), DVec3::ZERO, 1.2);
+        body.step(
+            -1.0,
+            &rules,
+            &FreefallControls::default(),
+            &Aloft::on_earth(DVec3::ZERO, 1.2),
+        );
         assert_eq!(body.position, DVec3::ZERO);
+    }
+
+    #[test]
+    fn on_the_moon_a_fall_only_gets_faster() {
+        let rules = FreefallRules::realistic();
+        let moon = Aloft {
+            density_kg_m3: 0.0,
+            gravity_m_s2: 1.62,
+            wind: DVec3::new(30.0, 0.0, 0.0),
+        };
+        let ahead = FreefallControls {
+            forward: 1.0,
+            ..FreefallControls::default()
+        };
+        let mut body = Freefall::new(DVec3::ZERO, DVec3::ZERO);
+        for _ in 0..3_600 {
+            body.step(1.0 / 60.0, &rules, &ahead, &moon);
+        }
+        // A minute at 1.62 m/s2, with no air to hold on to and no wind.
+        assert!((body.velocity.y + 97.2).abs() < 1e-6, "{body:?}");
+        assert!(
+            body.velocity.z.abs() < 0.1 && body.velocity.x < 0.1,
+            "{body:?}"
+        );
     }
 }

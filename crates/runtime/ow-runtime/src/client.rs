@@ -10,6 +10,7 @@ use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
+use ow_nature::NatureRules;
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{FilePort, InputEvent, TakenFile, Viewport};
 use ow_port_render::CameraDesc;
@@ -19,8 +20,8 @@ use ow_rules::RuleSet;
 use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Hello, MessageKind, ModShown,
     Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus,
-    PrimitiveShape, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Welcome,
-    message_kind,
+    PrimitiveShape, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Wanted,
+    Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::CarRules;
@@ -77,6 +78,8 @@ pub struct SessionNews {
     pub challenges: Vec<ow_session::SharedChallenge>,
     /// The mods of the server's world.
     pub mods: ModsHere,
+    /// What the server's world itself is like: its gravity, its air and the rest.
+    pub nature: NatureRules,
 }
 
 /// The mods of a server's world, as it told of them.
@@ -546,6 +549,9 @@ pub struct Client {
     door: Door,
     aside: Aside,
     can_wait: bool,
+    /// The laws of the world this server was last asked for; nothing until it is known
+    /// whether they are to be asked for at all.
+    laws_asked: Option<Wanted>,
     settings: Settings,
     settings_keeper: Option<SettingsKeeper>,
     /// Where the player's runs of challenges are kept.
@@ -594,6 +600,7 @@ impl Client {
             door: Door::default(),
             aside: Aside::default(),
             can_wait: false,
+            laws_asked: None,
             settings: Settings::default(),
             settings_keeper: None,
             runs_store: None,
@@ -601,6 +608,12 @@ impl Client {
             narrator: Narrator::default(),
             interpreter: crate::settings::Interpreter::default(),
         }
+    }
+
+    /// The name this client joins under and the number of its device, once it has them.
+    pub(crate) fn identity(&self) -> Option<(&str, u64)> {
+        let (name, token) = self.identity.as_ref()?;
+        Some((name, *token))
     }
 
     /// Sets the name this client goes by and the private number that
@@ -737,6 +750,8 @@ impl Client {
         self.session.group = GroupNews::default();
         self.session.challenges.clear();
         self.session.mods.replace(Vec::new());
+        self.session.nature = NatureRules::default();
+        self.laws_asked = None;
     }
 
     fn say_hello(&mut self) {
@@ -867,22 +882,7 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Welcome) => Welcome::decode(&bytes)
                     .map(|welcome| {
-                        let told = RuleSet::parse(&welcome.rules).and_then(|rules| {
-                            self.breaking = DestructionRules::default();
-                            self.breaking.apply(&rules)?;
-                            self.session.escalators = ow_assembly::EscalatorRules::default();
-                            self.session.escalators.apply(&rules)?;
-                            self.car_lead.play_by(&rules)?;
-                            self.craft_lead.play_by(&rules)?;
-                            self.lead.play_by(&rules)
-                        });
-                        if let Err(error) = told {
-                            self.ports.telemetry.log(
-                                Severity::Warning,
-                                "session",
-                                &format!("the server's rules do not read here: {error}"),
-                            );
-                        }
+                        self.play_by(&welcome.rules);
                         self.session.refusal = None;
                         self.session.welcome = Some(welcome);
                         // Whoever comes back here is not sent by another server.
@@ -925,6 +925,18 @@ impl Client {
                 Some(MessageKind::Modded) => Modded::decode(&bytes)
                     .map(|modded| self.take_mods(modded))
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Laws) => WorldLaws::decode(&bytes)
+                    .map(|laws| match laws {
+                        WorldLaws::InForce(rules) => {
+                            self.play_by(&rules);
+                            if let Some(welcome) = &mut self.session.welcome {
+                                welcome.rules = rules;
+                            }
+                        }
+                        WorldLaws::Refused(why) => self.tell(&why),
+                        WorldLaws::Ask(_) => {}
+                    })
+                    .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
                 Some(
                     MessageKind::Input
@@ -947,6 +959,48 @@ impl Client {
                 );
             }
         }
+    }
+
+    /// Goes by the rules the server says are in force, given as the text of a rule set.
+    fn play_by(&mut self, rules: &str) {
+        let told = RuleSet::parse(rules).and_then(|rules| {
+            self.breaking = DestructionRules::default();
+            self.breaking.apply(&rules)?;
+            self.session.escalators = ow_assembly::EscalatorRules::default();
+            self.session.escalators.apply(&rules)?;
+            self.session.nature = NatureRules::default();
+            self.session.nature.apply(&rules)?;
+            self.car_lead.play_by(&rules)?;
+            self.craft_lead.play_by(&rules)?;
+            self.lead.play_by(&rules)
+        });
+        if let Err(error) = told {
+            self.ports.telemetry.log(
+                Severity::Warning,
+                "session",
+                &format!("the server's rules do not read here: {error}"),
+            );
+        }
+    }
+
+    /// Asks for the laws the player's settings say, where they have not been asked for yet.
+    /// A world of the player's own has them from the start. One that is shared is only asked
+    /// once the player chooses something there; the server grants it to its moderators.
+    fn ask_laws(&mut self) {
+        let is_in = self.session.welcome.is_some() || self.can_wait && self.status.is_some();
+        if !is_in {
+            return;
+        }
+        let wanted = self.settings.world.wanted();
+        let held = match &self.laws_asked {
+            Some(held) => held == &wanted,
+            None => !self.can_wait || wanted == Wanted::default(),
+        };
+        if !held {
+            let ask = WorldLaws::Ask(wanted.clone()).encode();
+            let _ = self.ports.net.broadcast(Delivery::ReliableOrdered, ask);
+        }
+        self.laws_asked = Some(wanted);
     }
 
     /// What the server last said about this player.
@@ -1165,6 +1219,11 @@ impl Client {
         self.can_wait = can_wait;
     }
 
+    /// Whether the world is kept by this process for this player alone.
+    pub(crate) fn is_alone(&self) -> bool {
+        self.can_wait
+    }
+
     /// Whether the world waits, because the player is taking pictures of it or
     /// is in their settings.
     pub(crate) fn is_waiting(&self) -> bool {
@@ -1187,6 +1246,7 @@ impl Client {
         let span = self.ports.telemetry.begin_span("client.receive");
         self.unheard_s += real_seconds.clamp(0.0, FRAME_COUNTS_S);
         self.receive();
+        self.ask_laws();
         // A world that waits is drawn as it was, with nothing on its way.
         let world_seconds = if self.is_waiting() {
             0.0

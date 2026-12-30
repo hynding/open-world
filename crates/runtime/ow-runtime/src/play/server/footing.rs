@@ -60,10 +60,11 @@ impl PlayServer {
                 .driver
                 .and_then(|peer| self.players.get(&peer))
                 .map_or(self.weather, |player| player.weather);
-            unit.car.footing =
-                self.garage
-                    .ground
-                    .footing(unit.ground, weather.wetness, weather.grip());
+            unit.car.footing = self.garage.ground.footing(
+                unit.ground,
+                weather.wetness,
+                self.gear.grip_in(&weather),
+            );
         }
     }
 

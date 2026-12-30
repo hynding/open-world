@@ -36,6 +36,7 @@ mod horse_mesh;
 mod ice_cream_truck_mesh;
 mod jet_ski_mesh;
 mod landmarks;
+mod laws;
 mod lobby;
 mod mail_truck_mesh;
 mod mods;
@@ -93,6 +94,7 @@ pub use errands::run_errand;
 pub use fairground::PlacedWheel;
 pub use groups::{Groups, HouseInvitation, SECRETS_KEPT, Secrets};
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
+pub use laws::LawAsks;
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
     Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,
@@ -112,7 +114,7 @@ pub use saves::{
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use settings::{
-    ACTIONS, ButtonMap, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings,
+    ACTIONS, ButtonMap, Hands, KeyMap, Language, Menu, OwnWorld, Pressed, SETTINGS_NAME, Settings,
 };
 pub use simulation::{Simulation, WorldMaker};
 pub use voice_relay::VoiceRules;

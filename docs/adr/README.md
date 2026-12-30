@@ -338,3 +338,7 @@ core crate, and any exception to the engineering standards.
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
 | [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
+| [0610](0610-what-a-world-is-like-is-one-rule-set.md) | What a world is like is one rule set |
+| [0611](0611-laws-of-a-world-change-while-it-is-played.md) | The laws of a world change while it is played |
+| [0612](0612-surfaces-in-the-physics-port.md) | The physics port can be told how well things grip and bounce |
+| [0613](0613-loose-things-float-and-cars-sink.md) | Loose things float and drift, and cars fill and sink |

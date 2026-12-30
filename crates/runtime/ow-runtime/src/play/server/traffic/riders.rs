@@ -437,7 +437,7 @@ impl Fallen {
             if let Some(ragdoll) = self.ragdoll.as_mut() {
                 let water = under_m
                     .filter(|under| *under < limp.sea_m)
-                    .map(|_| limp.sea_m);
+                    .map(|_| (limp.sea_m, limp.gravity_m_s2));
                 ragdoll.step(dt, under_m, water, &limp.rules, limp.physics, world);
                 self.place = ragdoll.place();
                 return false;
@@ -561,6 +561,7 @@ impl PlayServer {
             rules: self.ragdoll_rules,
             room: most.saturating_sub(self.limp_count()),
             sea_m: self.config.ocean.level_m(),
+            gravity_m_s2: self.gear.nature.gravity_m_s2,
             physics: context.ports.physics.as_mut(),
         };
         for car in &mut self.traffic.cars {
