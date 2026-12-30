@@ -53,6 +53,7 @@ mod piles;
 mod roof;
 mod room;
 mod ruin;
+mod runoff;
 mod shopfront;
 mod solid;
 mod species;
@@ -137,6 +138,7 @@ pub use parking::{
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
+pub use runoff::runoff_mesh;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use species::{Dress, TreeSpecies};
 pub use stock::add_stock;

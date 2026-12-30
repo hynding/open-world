@@ -54,6 +54,7 @@ use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
 use crate::earth::roam::{Roam, World};
 use crate::earth::run_layer::RunLayer;
+use crate::earth::runoff::{self, RunoffLayer};
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
@@ -413,6 +414,7 @@ pub struct EarthViewer {
     dust: DustLayer,
     marks: MarkLayer,
     puddles: PuddleLayer,
+    runoff: RunoffLayer,
     kelp: KelpLayer,
     seabed: SeabedLife,
     bay: BayLife,
@@ -864,6 +866,7 @@ impl EarthViewer {
             dust: DustLayer::default(),
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
+            runoff: RunoffLayer::default(),
             kelp: KelpLayer::default(),
             seabed: SeabedLife::default(),
             bay: BayLife::default(),
@@ -4081,6 +4084,25 @@ impl ClientModule for EarthViewer {
                     &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
                 ),
             );
+            let place = Geodetic::from_ecef(eye);
+            let over_m = terrain
+                .ground_height_m(place.latitude_rad, place.longitude_rad)
+                .map_or(f64::MAX, |ground| place.height_m - ground);
+            self.runoff.update(
+                context.ports,
+                (eye, over_m),
+                elapsed,
+                weather.map_or(0.0, |now| now.rain_mm_h),
+                || {
+                    let near = GeoRect::around(place, runoff::SEEN_M);
+                    let built = self.built.iter();
+                    built.flat_map(move |built| built.roads_around(near))
+                },
+            );
+            context
+                .ports
+                .telemetry
+                .gauge("gutters run", self.runoff.much());
             let wetness = weather.map_or(0.0, |now| now.wetness);
             if let Some(terrain) = &mut self.terrain {
                 terrain.dampen(context.ports.render.as_mut(), wetness);
