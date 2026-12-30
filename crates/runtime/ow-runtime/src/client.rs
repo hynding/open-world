@@ -25,7 +25,7 @@ use ow_session::{
     Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
-use ow_vehicles::{CarKind, CarRules};
+use ow_vehicles::{CarKind, CarRules, HitchRules, Hung};
 use std::collections::BTreeMap;
 
 /// Where the number begins that a player's first look follows from.
@@ -1204,6 +1204,7 @@ impl Client {
         let Some((place_m, rotation)) = self.car_lead.place(elapsed_seconds) else {
             return;
         };
+        lead_what_goes_with(&mut self.snapshot.entities, own, (place_m, rotation));
         if let Some(entity) = self
             .snapshot
             .entities
@@ -1251,8 +1252,8 @@ impl Client {
                     kind: StandIn::Horse,
                     ..
                 } => Wheels::Hooves,
-                Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
-                _ => self.craft_lead.wheels_of(0.0),
+                Appearance::Figure { size, .. } => self.craft_lead.wheels_of(*size),
+                _ => self.craft_lead.wheels_of(Vec3::ZERO),
             };
             let worn = match &entity.appearance {
                 Appearance::Figure { kind, dents, .. } => {
@@ -1837,12 +1838,82 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
         .collect()
 }
 
+/// How far from a car what goes along with it may be, in metres, and how far its hitch may be
+/// from what it holds.
+const GOES_WITH_WITHIN_M: f64 = 12.0;
+const HITCHED_WITHIN_M: f64 = 0.4;
+
+/// Has what a car pulls, and whoever sits on it in the open, keep up with it as it is drawn
+/// at `at`.
+fn lead_what_goes_with(entities: &mut [ReplicatedEntity], own: NetId, at: (DVec3, Quat)) {
+    let as_car = |entity: &ReplicatedEntity| match &entity.appearance {
+        Appearance::Figure {
+            kind: StandIn::Car,
+            size,
+            ground_drop,
+            ..
+        } => {
+            // All that a hitch goes by is how long and how high up a car is.
+            let rules = CarRules {
+                length_m: size.z.into(),
+                balance_height_m: (*ground_drop).into(),
+                ..CarRules::default()
+            };
+            Some((CarKind::of_size(*size), rules, entity.transform, *size))
+        }
+        _ => None,
+    };
+    let own_car = entities.iter().find(|entity| entity.id == own);
+    let Some((kind, rules, was, size)) = own_car.and_then(as_car) else {
+        return;
+    };
+    let ground_drop = rules.balance_height_m as f32;
+    let turned = at.1 * was.rotation.inverse();
+    let moved = |point: DVec3| {
+        at.0 + turned
+            .rotate((point - was.translation).as_vec3())
+            .as_dvec3()
+    };
+    let hitches = HitchRules::default();
+    for entity in entities.iter_mut().filter(|entity| entity.id != own) {
+        let place_m = entity.transform.translation;
+        if place_m.distance(was.translation) > GOES_WITH_WITHIN_M {
+            continue;
+        }
+        if kind.is_open()
+            && sits(entity)
+            && sits_on(&entity.transform, &was, StandIn::Car, size, ground_drop)
+        {
+            entity.transform.translation = moved(place_m);
+            entity.transform.rotation = (turned * entity.transform.rotation).normalize();
+        } else if let Some((its_kind, its_rules, its, _)) = as_car(entity) {
+            // It goes where the hitch goes, and turns after it as the server says.
+            let point =
+                |of: &Transform, at_m: Vec3| of.translation + of.rotation.rotate(at_m).as_dvec3();
+            let ball = [false, true].into_iter().find_map(|by_tail| {
+                let hung =
+                    Hung::between((kind, &rules), (its_kind, &its_rules), by_tail, &hitches)?;
+                let ball = point(&was, hung.ball_m);
+                let is_held = ball.distance(point(&its, hung.eye_m)) < HITCHED_WITHIN_M;
+                is_held.then_some(ball)
+            });
+            if let Some(ball) = ball {
+                entity.transform.translation += moved(ball) - ball;
+            }
+        }
+    }
+}
+
 /// Whether an entity is somebody who sits.
 fn sits(entity: &ReplicatedEntity) -> bool {
     matches!(
         entity.appearance,
         Appearance::Figure {
-            kind: StandIn::Sitting | StandIn::Riding | StandIn::Paddling | StandIn::Windsurfing,
+            kind: StandIn::Sitting
+                | StandIn::Riding
+                | StandIn::Paddling
+                | StandIn::Kayaking
+                | StandIn::Windsurfing,
             ..
         }
     )

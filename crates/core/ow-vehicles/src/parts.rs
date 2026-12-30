@@ -650,6 +650,8 @@ pub struct Fixings {
     /// How much more or less than others of its kind each stands.
     stands: [f64; MOST_PARTS],
     parts: Parts,
+    /// Whether nothing of it ever comes off.
+    is_one_piece: bool,
 }
 
 impl Fixings {
@@ -665,6 +667,7 @@ impl Fixings {
             strain: [0.0; MOST_PARTS],
             stands,
             parts: Parts::WHOLE,
+            is_one_piece: false,
         };
         for (number, kind) in build.parts().iter().enumerate() {
             let held = parts.held(number);
@@ -676,6 +679,15 @@ impl Fixings {
             };
         }
         fixings
+    }
+
+    /// Those of a vehicle that is built in one piece, such as a trailer: no blow takes
+    /// anything off it.
+    pub fn one_piece(build: Build) -> Self {
+        Self {
+            is_one_piece: true,
+            ..Self::new(build, 0, Parts::WHOLE)
+        }
     }
 
     /// How the parts are held now.
@@ -726,7 +738,7 @@ impl Fixings {
     /// Strains each part by so much, and gives the parts that came off.
     fn strained(&mut self, rules: &PartRules, by: impl Fn(&PartKind, Held) -> f64) -> Vec<usize> {
         let mut off = Vec::new();
-        if rules.enabled < 0.5 {
+        if rules.enabled < 0.5 || self.is_one_piece {
             return off;
         }
         let strength = rules.strength.max(1e-3);
@@ -758,7 +770,8 @@ impl Fixings {
 
     /// Takes a part off at once, whatever holds it. Says whether it was still on.
     pub fn tear_off(&mut self, number: usize) -> bool {
-        let Some(kind) = self.build.parts().get(number) else {
+        let kinds = self.build.parts();
+        let Some(kind) = kinds.get(number).filter(|_| !self.is_one_piece) else {
             return false;
         };
         let was_on = !self.parts.is_off(number);
@@ -822,6 +835,14 @@ mod tests {
         Build::Helicopter,
     ];
     const AHEAD: Vec3 = Vec3::new(0.0, 0.0, -1.0);
+
+    #[test]
+    fn nothing_comes_off_what_is_one_piece() {
+        let mut fixings = Fixings::one_piece(Build::Car);
+        let off = fixings.struck(Vec3::Z, 5.0, &PartRules::default());
+        assert!(off.is_empty() && !fixings.tear_off(0));
+        assert_eq!(fixings.parts(), Parts::WHOLE);
+    }
 
     #[test]
     fn every_part_can_come_off_and_its_state_reads_back() {

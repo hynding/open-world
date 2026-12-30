@@ -157,7 +157,7 @@ impl PlayServer {
             unit.fuel = f64::from(fit.fuel).clamp(0.0, 1.0);
             unit.stages = garage.tune.held_to(fit.stages);
             unit.car.rules = garage.tune.tuned(&unit.made, unit.stages);
-            if fit.parts != unit.fixings.parts() {
+            if fit.parts != unit.fixings.parts() && unit.kind.comes_apart() {
                 unit.fixings = Fixings::new(Build::Car, unit.net_id.0, fit.parts);
                 unit.car.parts = unit.fixings.parts();
             }

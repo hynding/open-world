@@ -2334,6 +2334,11 @@ impl PlayServer {
         }
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
+            Panel::Closed if player.driving.is_some() => {
+                if line == 0 {
+                    self.hitch_from_seat(peer, context);
+                }
+            }
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Job => self.answer_job(peer, line, context),
             Panel::Friend { friend, page, .. } => {

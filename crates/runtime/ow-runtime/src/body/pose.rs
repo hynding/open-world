@@ -171,6 +171,8 @@ const PADDLE_STROKE: [Held; 3] = [
 /// the spot, in radians.
 pub(crate) const PADDLES_M: f32 = 2.15;
 pub(crate) const PADDLES_RAD: f32 = 0.9;
+/// How far a kayak goes with a stroke on the right and one on the left, in metres.
+pub(crate) const KAYAKS_M: f32 = 4.2;
 /// How far a swimmer goes with one stroke of each arm, in metres.
 pub(crate) const STROKES_M: f32 = 1.9;
 /// How many times each leg kicks meanwhile.
@@ -278,6 +280,33 @@ fn two_bones(ahead_m: f32, down_m: f32, (upper_m, lower_m): (f32, f32), folds: f
     (swung, PI - corner(upper_m, lower_m, far))
 }
 
+/// How the arm of somebody who leans ahead by `leans_rad` is held for its hand to be so far
+/// ahead of their hips, below them and aside, in metres: how far it is swung ahead at the
+/// shoulder and out, and how far the elbow bends.
+fn reaching(
+    leans_rad: f32,
+    (hands_ahead_m, hands_down_m, hands_out_m): (f32, f32, f32),
+) -> (f32, f32, f32) {
+    let (sin, cos) = leans_rad.sin_cos();
+    let ahead_m = hands_ahead_m - SHOULDERS_UP_M * sin;
+    let down_m = hands_down_m + SHOULDERS_UP_M * cos;
+    // The same as whoever leans has it, and aside.
+    let (ahead_m, down_m) = (ahead_m * cos + down_m * sin, down_m * cos - ahead_m * sin);
+    let aside_m = hands_out_m - SHOULDER_OUT_M;
+    let out_rad = aside_m.atan2(down_m);
+    let bones_m = (UPPER_ARM_M, FOREARM_M);
+    let (shoulder_rad, elbow_rad) = two_bones(ahead_m, down_m.hypot(aside_m), bones_m, -1.0);
+    (shoulder_rad, out_rad, elbow_rad)
+}
+
+/// How somebody in a kayak holds their paddle: how far ahead of their hips, over them and
+/// aside each hand is with the paddle level, how far one goes down and the other up for a
+/// blade to go in, and how far each goes ahead and back, in metres.
+const KAYAK_HANDS_M: (f32, f32, f32) = (0.42, 0.24, 0.31);
+const KAYAK_DIPS_M: f32 = 0.2;
+const KAYAK_PULLS_M: f32 = 0.13;
+const KAYAK_LEANS_RAD: f32 = 0.08;
+
 impl Pose {
     /// Where a joint of somebody `height_m` tall is, in metres from the middle between their
     /// feet.
@@ -301,17 +330,7 @@ impl Pose {
         } else {
             0.0
         };
-        let (sin, cos) = reach.leans_rad.sin_cos();
-        // From the shoulders to the bars.
-        let (hands_ahead_m, hands_down_m, hands_out_m) = reach.hands_m;
-        let ahead_m = hands_ahead_m - SHOULDERS_UP_M * sin;
-        let down_m = hands_down_m + SHOULDERS_UP_M * cos;
-        // The same as whoever leans has it, and aside.
-        let (ahead_m, down_m) = (ahead_m * cos + down_m * sin, down_m * cos - ahead_m * sin);
-        let aside_m = hands_out_m - SHOULDER_OUT_M;
-        let out_rad = aside_m.atan2(down_m);
-        let bones_m = (UPPER_ARM_M, FOREARM_M);
-        let (shoulder_rad, elbow_rad) = two_bones(ahead_m, down_m.hypot(aside_m), bones_m, -1.0);
+        let (shoulder_rad, out_rad, elbow_rad) = reaching(reach.leans_rad, reach.hands_m);
         let side = |turns_rad: f32| {
             // The upper pedal goes ahead.
             let (up, on) = (-turns_rad).sin_cos();
@@ -532,6 +551,7 @@ impl Pose {
             StandIn::Hosing => Self::hosing(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Paddling => Self::paddling(0.0),
+            StandIn::Kayaking => Self::kayaking(0.0),
             StandIn::Windsurfing => Self::hanging_on(),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
@@ -683,6 +703,38 @@ impl Pose {
             ..Self::default()
         };
         pose(from).toward(&pose(to), share)
+    }
+
+    /// Someone who sits in a kayak, `turns_rad` through a stroke on the right and one on the
+    /// left: each blade goes in ahead of them and is pulled back past their hips.
+    pub(crate) fn kayaking(turns_rad: f32) -> Self {
+        let (dips, pulls) = turns_rad.sin_cos();
+        let (ahead_m, up_m, out_m) = KAYAK_HANDS_M;
+        let side = |of: f32| {
+            let hand_m = (
+                ahead_m + of * pulls * KAYAK_PULLS_M,
+                -(up_m - of * dips * KAYAK_DIPS_M),
+                out_m,
+            );
+            let (shoulder_rad, out_rad, elbow_rad) = reaching(KAYAK_LEANS_RAD, hand_m);
+            Side {
+                hip_rad: 1.62,
+                knee_rad: 0.5,
+                spread_rad: 0.12,
+                foot_rad: 0.3,
+                shoulder_rad,
+                out_rad,
+                elbow_rad,
+                in_rad: 0.0,
+            }
+        };
+        Self {
+            sides: [side(-1.0), side(1.0)],
+            leans_rad: KAYAK_LEANS_RAD,
+            twists_rad: 0.0,
+            hips_up_m: Some(SITS_UP_M),
+            ..Self::default()
+        }
     }
 
     /// Someone who holds on to something at the height of their shoulders and hangs back from

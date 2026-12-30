@@ -14,6 +14,7 @@ use ow_port_telemetry::Severity;
 use ow_rules::rule_struct;
 use ow_session::{MAX_SIGNALS, NetId, Signal};
 use ow_sound::NoiseKind;
+use ow_vehicles::CarKind;
 
 /// Sets the draw of which cars have an alarm apart from the others made from the same number.
 const ALARM_SALT: u64 = 0x616c_6172_6d00_0001;
@@ -69,6 +70,9 @@ impl PlayServer {
         let Some(unit) = self.cars.get(index).filter(|unit| !unit.gone) else {
             return false;
         };
+        if matches!(unit.kind, CarKind::Trailer | CarKind::GolfCart) {
+            return false;
+        }
         if !self.alarms.has_one(seed) || self.alarms.rules.sounds_s <= 0.0 {
             return false;
         }

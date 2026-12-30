@@ -427,6 +427,9 @@ core crate, and any exception to the engineering standards.
 | [0790](0790-what-takes-long-about-a-tile-is-done-beside-the-tick.md) | What takes long about a tile is worked out beside the tick, or in counted turns |
 | [0791](0791-first-on-the-map-then-in-metres.md) | Searches pass over what cannot be near by degrees first, and measure in metres second |
 | [0792](0792-first-uses-do-not-hold-up-a-frame.md) | Sounds and bodies are made beside the frame that first needs them |
+| [0800](0800-hitches-are-forces.md) | What is towed is held by forces, and nothing is joined |
+| [0801](0801-dirt-bikes-and-kayaks.md) | A dirt bike flies when the ground falls away, and a kayak is a board with a hollow |
+| [0802](0802-yards.md) | Vehicles wait in yards that the game names |
 | [0810](0810-light-patterns-on-the-sea-floor.md) | The sun throws a net of light on the shallow sea floor |
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |

@@ -72,7 +72,13 @@ impl PlayServer {
                 place: unit.place,
                 speed_m_s: f64::from(unit.car.speed_m_s.abs()),
                 room: match unit.kind {
-                    CarKind::Sports | CarKind::Pickup | CarKind::Van | CarKind::BoxTruck => 1,
+                    CarKind::Sports
+                    | CarKind::Pickup
+                    | CarKind::Van
+                    | CarKind::BoxTruck
+                    | CarKind::TowTruck
+                    | CarKind::GolfCart => 1,
+                    CarKind::Trailer => 0,
                     CarKind::Saloon | CarKind::Hatchback | CarKind::Estate | CarKind::Electric => 3,
                 },
             });
@@ -87,7 +93,11 @@ impl PlayServer {
             speed_m_s: unit.craft.velocity().length(),
             room: match unit.craft {
                 Craft::Boat(_) | Craft::Helicopter { .. } => 3,
-                Craft::Bike(_) | Craft::JetSki(_) | Craft::Plane { .. } | Craft::Sub(_) => 1,
+                Craft::Bike(_)
+                | Craft::DirtBike { .. }
+                | Craft::JetSki(_)
+                | Craft::Plane { .. }
+                | Craft::Sub(_) => 1,
                 Craft::Cycle(_)
                 | Craft::DockCycle(_)
                 | Craft::Scooter(_)
@@ -95,6 +105,7 @@ impl PlayServer {
                 | Craft::Horse { .. }
                 | Craft::Dinghy(_)
                 | Craft::Paddleboard(_)
+                | Craft::Kayak(_)
                 | Craft::Windsurfer(_) => 0,
             },
         })

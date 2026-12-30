@@ -56,6 +56,7 @@ mod grunion;
 mod handover;
 mod haul;
 mod haulout;
+mod hitch;
 mod hurt;
 mod hydrants;
 mod kept;
@@ -131,6 +132,7 @@ pub(crate) mod weather;
 mod wildlife;
 mod window_cleaners;
 mod wishes;
+mod yards;
 
 pub use adrift::AdriftWatch;
 pub use bench::BenchWatch;
@@ -153,6 +155,7 @@ pub use gas::{GasWatch, LeakGas};
 pub use golf::GolfWatch;
 pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
+pub use hitch::HitchWatch;
 pub use horses::{HorseWatch, Stable};
 pub use hurt::{HurtWatch, Refuge};
 pub use hydrants::HydrantWatch;
@@ -162,6 +165,7 @@ pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
+pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews and lifeguards.
 pub(crate) const UNIFORM_COLORS: [[f32; 4]; 2] = [brigade::CREW_COLOR, rescue::GUARD_COLOR];
 pub use medics::{MedicsWatch, TakeIll};
@@ -433,6 +437,8 @@ pub struct PlayConfig {
     pub tram_stations: Vec<(String, Geodetic)>,
     /// The stables of the world, where horses wait to be ridden.
     pub stables: Vec<Stable>,
+    /// The yards of the world, where dirt bikes, kayaks and golf carts wait.
+    pub yards: Vec<Yard>,
     /// The ways boats take over the sea.
     pub sea_routes: Vec<crate::SeaRoute>,
     /// The coin telescopes of the world.
@@ -491,6 +497,7 @@ impl PlayConfig {
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),
             stables: Vec::new(),
+            yards: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
             chess_tables: Vec::new(),
@@ -753,9 +760,8 @@ struct CarUnit {
     gone: bool,
 }
 
-/// The two solids of a car, a floor and a cabin: half the size of each, and how far over the
-/// balance point its middle is, in metres.
-fn car_solids(kind: CarKind, rules: &CarRules) -> (Vec3, f32, Vec3, f32) {
+/// The solids of a car: a floor and a cabin, or the bed and the boards of a trailer.
+fn car_solids(kind: CarKind, rules: &CarRules) -> Vec<CarSolid> {
     let (wide, long) = (rules.width_m as f32, rules.length_m as f32);
     let balance_m = rules.balance_height_m as f32;
     // From as far over the road as its wheels let it go to a little over the balance point.
@@ -770,13 +776,68 @@ fn car_solids(kind: CarKind, rules: &CarRules) -> (Vec3, f32, Vec3, f32) {
     };
     let top_m = (rules.height_m as f32 - balance_m - roof_m).max(FLOOR_OVER_M + 0.3);
     let cabin_low_m = FLOOR_OVER_M + 0.02;
-    (
-        Vec3::new(wide * 0.5, floor_half_m, long * 0.5),
-        floor_y,
-        Vec3::new(wide * 0.45, (top_m - cabin_low_m) * 0.5, long * cabin_long),
-        (top_m + cabin_low_m) * 0.5,
-    )
+    let sized = |half: Vec3, y: f32| CarSolid {
+        half_m: half,
+        middle_m: Vec3::new(0.0, y, 0.0),
+        mass_share: 0.0,
+    };
+    let floor = Vec3::new(wide * 0.5, floor_half_m, long * 0.5);
+    let cabin_half = Vec3::new(wide * 0.45, (top_m - cabin_low_m) * 0.5, long * cabin_long);
+    let mut solids = vec![
+        sized(floor, floor_y),
+        sized(cabin_half, (top_m + cabin_low_m) * 0.5),
+    ];
+    if kind == CarKind::Trailer {
+        // A bed that takes a load, between boards.
+        let bed_m = rules.height_m as f32 * ow_vehicles::TRAILER_BED_UP - balance_m;
+        let half_wide = wide * ow_vehicles::TRAILER_BED_WIDE * 0.5;
+        let board_half_m = ((rules.height_m as f32 - balance_m - bed_m) * 0.5).max(0.05);
+        let boards_y = bed_m + board_half_m;
+        let bed_half_m = BED_THICK_M * 0.5;
+        let board = |half: Vec3, middle: Vec3| CarSolid {
+            half_m: half,
+            middle_m: middle,
+            mass_share: 0.0,
+        };
+        let long_side = Vec3::new(BOARD_THICK_M * 0.5, board_half_m, long * 0.5);
+        let short_side = Vec3::new(half_wide, board_half_m, BOARD_THICK_M * 0.5);
+        solids = vec![sized(
+            Vec3::new(wide * 0.5, bed_half_m, long * 0.5),
+            bed_m - bed_half_m,
+        )];
+        for side in [-1.0, 1.0] {
+            let beside = Vec3::new(side * half_wide, boards_y, 0.0);
+            let across = Vec3::new(0.0, boards_y, side * (long - BOARD_THICK_M) * 0.5);
+            solids.extend([board(long_side, beside), board(short_side, across)]);
+        }
+    }
+    // The floor times its drop equals what is over it times its lift, so that the body
+    // balances at its origin.
+    let over = solids.get(1).map_or(0.0, |solid| solid.middle_m.y);
+    let under = solids.first().map_or(0.0, |solid| -solid.middle_m.y);
+    let above = under / (over + under).max(1e-3);
+    let others = (solids.len() - 1).max(1) as f32;
+    for (index, solid) in solids.iter_mut().enumerate() {
+        solid.mass_share = if index == 0 {
+            1.0 - above
+        } else {
+            above / others
+        };
+    }
+    solids
 }
+
+/// One solid of a car: half its size and where its middle is from the balance point, in
+/// metres, and its share of what the car weighs.
+struct CarSolid {
+    half_m: Vec3,
+    middle_m: Vec3,
+    mass_share: f32,
+}
+
+/// How thick the bed of a trailer and the boards around it are, in metres.
+const BED_THICK_M: f32 = 0.2;
+const BOARD_THICK_M: f32 = 0.06;
 
 /// How far over the road the floor of a car is, and how far over its balance point that floor
 /// reaches, in metres.
@@ -1255,6 +1316,8 @@ pub struct PlayServer {
     houses: town::Houses,
     missions: town::Missions,
     haul: haul::Haul,
+    hitches: hitch::Hitches,
+    yards: yards::Yards,
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
@@ -1528,6 +1591,7 @@ impl PlayServer {
         let mut rest_rules = ow_character::RestRules::default();
         let mut refresh_rules = ow_character::RefreshRules::default();
         let mut warmth_rules = ow_character::WarmthRules::default();
+        let mut hitch_rules = ow_vehicles::HitchRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
         let mut line_rules = ow_character::LineRules::default();
         let mut felling_rules = ow_destruction::FellingRules::default();
@@ -1636,6 +1700,7 @@ impl PlayServer {
             .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| line_rules.apply(&rules))
             .and_then(|()| felling_rules.apply(&rules))
+            .and_then(|()| hitch_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
@@ -1783,6 +1848,8 @@ impl PlayServer {
             haul: haul::Haul::new(handling_rules),
             lines: lines::Lines::new(line_rules),
             felling: felling_rules,
+            hitches: hitch::Hitches::new(hitch_rules),
+            yards: yards::Yards::default(),
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
@@ -1908,6 +1975,7 @@ impl PlayServer {
             self.haul.rules.rule_set(),
             self.lines.rules.rule_set(),
             self.felling.rule_set(),
+            self.hitches.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
             self.trains.rules.rule_set(),
@@ -2541,21 +2609,14 @@ impl PlayServer {
         // A heavy floor and a light cabin, sized so the body balances
         // at its origin and weighs what the rules say.
         let (w, l) = (rules.width_m as f32, rules.length_m as f32);
-        let (floor_half, floor_y, cabin_half, cabin_y) = car_solids(kind, &rules);
-        let mass = rules.mass_kg as f32;
-        // Balance: floor mass times its drop equals cabin mass times its lift.
-        let cabin_mass = mass * (-floor_y) / (cabin_y - floor_y);
-        let floor_mass = mass - cabin_mass;
-        let volume = |half: Vec3| 8.0 * half.x * half.y * half.z;
-        for (half, y, part_mass) in [
-            (floor_half, floor_y, floor_mass),
-            (cabin_half, cabin_y, cabin_mass),
-        ] {
+        for solid in car_solids(kind, &rules) {
+            let half = solid.half_m;
+            let volume_m3 = 8.0 * half.x * half.y * half.z;
             let mut collider = ColliderDesc::new(Shape::Cuboid {
                 half_extents_m: half,
             });
-            collider.offset_m = Vec3::new(0.0, y, 0.0);
-            collider.density_kg_m3 = part_mass / volume(half);
+            collider.offset_m = solid.middle_m;
+            collider.density_kg_m3 = rules.mass_kg as f32 * solid.mass_share / volume_m3;
             collider.friction = 0.4;
             let _ = physics.add_collider(body, collider);
         }
@@ -2582,11 +2643,12 @@ impl PlayServer {
             heading_rad,
             health,
             blows: [0.0; 4],
-            fixings: ow_vehicles::Fixings::new(
-                ow_vehicles::Build::Car,
-                net_id.0,
-                ow_vehicles::Parts::WHOLE,
-            ),
+            fixings: if kind.comes_apart() {
+                let whole = ow_vehicles::Parts::WHOLE;
+                ow_vehicles::Fixings::new(ow_vehicles::Build::Car, net_id.0, whole)
+            } else {
+                ow_vehicles::Fixings::one_piece(ow_vehicles::Build::Car)
+            },
             look: CarLook::as_made([color[0], color[1], color[2]]),
             electric,
             ground: ow_terrain::Ground::default(),
@@ -2984,7 +3046,8 @@ impl PlayServer {
     }
 
     fn drive(&mut self, inputs: &PlayerInputs, dt: f32, context: &mut ServerContext<'_>) {
-        let towed = self.towed_cars(context.ports.physics.as_ref());
+        let mut towed: Vec<(BodyId, CarControls)> = self.hitched_cars().collect();
+        towed.extend(self.towed_cars(context.ports.physics.as_ref()));
         let gravity_m_s2 = self.nature().gravity_m_s2;
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
@@ -3187,6 +3250,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && self.use_craft(peer, context) {
+            return;
+        }
+        if !in_a_car && !panel_open && self.use_hitch(peer, context) {
             return;
         }
         if !in_a_car
@@ -3394,6 +3460,12 @@ impl PlayServer {
 
     /// Puts a player on foot into a car nobody is driving.
     fn enter_car(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
+        // Nobody drives a trailer, nor a car that hangs on a hook.
+        if (self.cars.get(index))
+            .is_some_and(|unit| !unit.kind.is_driven() || self.is_hitched_behind(unit))
+        {
+            return;
+        }
         let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
         else {
             return;
@@ -3452,6 +3524,7 @@ impl PlayServer {
                 return words.to_owned();
             }
             let flat = ow_vehicles::has_flat_tyres(unit.stages);
+            let hitch = (player.driving).and_then(|index| self.hitch_prompt_seated(index));
             return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
                 true if unit.electric && unit.fuel < self.garage.electric.low_below => {
                     self.low_battery_words(unit)
@@ -3460,6 +3533,7 @@ impl PlayServer {
                     "The tank is empty. Press E to get out".to_owned()
                 }
                 true if flat => "The tyres are flat. Press E to get out".to_owned(),
+                true if hitch.is_some() => hitch.unwrap_or_default().to_owned(),
                 true => match self.way_to_go(peer, player) {
                     Some(fare) => format!("{fare}. Press E to get out"),
                     None => "Press E to get out".to_owned(),
@@ -3547,6 +3621,9 @@ impl PlayServer {
                 Some(way) if prompt.starts_with("Press E to ") => format!("{way}. {prompt}"),
                 _ => prompt,
             };
+        }
+        if let Some(prompt) = self.hitch_prompt(player) {
+            return prompt.to_owned();
         }
         if let Some(prompt) = self.surf_prompt(peer) {
             return prompt;
@@ -4046,8 +4123,12 @@ impl PlayServer {
                     .with_rotation(LocalFrame::at(player.place).orientation().as_quat());
                 let _ = physics.set_body_transform(body, upright);
             }
-            // Whoever is seen on what a friend rides is put there already.
-            let is_placed = player.ragdoll.is_some() || player.along.is_some_and(|it| it.is_shown);
+            // Whoever is seen on what a friend rides is put there already, and so is whoever
+            // drives what is open to view.
+            let car = player.driving.and_then(|index| self.cars.get(index));
+            let is_placed = player.ragdoll.is_some()
+                || player.along.is_some_and(|it| it.is_shown)
+                || car.is_some_and(|unit| unit.kind.is_open());
             if !is_placed && let Some(held) = context.world.get_mut::<Transform>(player.entity) {
                 *held = transform;
             }
@@ -4505,10 +4586,12 @@ impl ServerModule for PlayServer {
         context.timed("play.vehicles", |context| {
             self.step_footing(context);
             self.drive(&inputs, dt as f32, context);
+            self.step_hitches(dt, context);
             self.step_adrift(dt, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
             self.step_horses(context);
+            self.step_yards(context);
             self.step_charging(dt, context);
             self.step_skateboards(context);
             self.ram_piles(dt, context);

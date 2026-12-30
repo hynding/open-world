@@ -190,6 +190,7 @@ fn hulls(
                     | StandIn::Dinghy
                     | StandIn::JetSki
                     | StandIn::Paddleboard
+                    | StandIn::Kayak
                     | StandIn::WindBoardSailed,
                 size,
                 ..

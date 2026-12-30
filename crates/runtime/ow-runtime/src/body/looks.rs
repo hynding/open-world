@@ -47,6 +47,8 @@ pub(crate) struct Looks {
     helmet: bool,
     guitar: bool,
     paddle: bool,
+    /// The paddle in both hands has a blade at each end.
+    two_blades: bool,
     phone: bool,
     /// Whether they have a phone in the left hand, to read what is on it.
     reads: bool,
@@ -89,6 +91,7 @@ impl Looks {
             helmet: false,
             guitar: false,
             paddle: false,
+            two_blades: false,
             phone: false,
             reads: false,
             costume: None,
@@ -189,6 +192,11 @@ impl Looks {
         Self { guitar, ..self }
     }
 
+    /// The same person with the paddle of a kayak, or without.
+    pub(crate) fn with_two_blades(self, two_blades: bool) -> Self {
+        Self { two_blades, ..self }
+    }
+
     /// The same person with a paddle, or without.
     pub(crate) fn with_paddle(self, paddle: bool) -> Self {
         Self { paddle, ..self }
@@ -238,6 +246,10 @@ impl Looks {
 
     pub(super) fn has_guitar(&self) -> bool {
         self.guitar
+    }
+
+    pub(super) fn has_two_blades(&self) -> bool {
+        self.two_blades
     }
 
     pub(super) fn has_paddle(&self) -> bool {
@@ -350,8 +362,12 @@ impl Looks {
     }
 
     pub(super) fn bag(&self) -> Bag {
-        let has_none =
-            self.suit || self.uniform || self.guitar || self.paddle || self.costume.is_some();
+        let has_none = self.suit
+            || self.uniform
+            || self.guitar
+            || self.paddle
+            || self.two_blades
+            || self.costume.is_some();
         if has_none {
             Bag::Bare
         } else {

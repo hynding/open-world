@@ -24,6 +24,12 @@ pub enum CarKind {
     Van,
     /// A truck with a box behind its cab.
     BoxTruck,
+    /// A truck that lifts one end of another car and takes it along.
+    TowTruck,
+    /// An electric cart for two without doors, as golfers have.
+    GolfCart,
+    /// An open trailer with a drawbar, which goes nowhere by itself.
+    Trailer,
 }
 
 /// What sports cars, delivery vans and box trucks are painted, in linear red, green and
@@ -38,6 +44,12 @@ pub const SPORTS_PAINTS: [[f32; 3]; 4] = [
 pub const VAN_PAINTS: [[f32; 3]; 3] = [[0.84, 0.88, 0.86], [0.24, 0.17, 0.1], [0.1, 0.24, 0.36]];
 /// The paints of box trucks.
 pub const BOX_TRUCK_PAINTS: [[f32; 3]; 2] = [[0.8, 0.86, 0.9], [0.74, 0.42, 0.06]];
+/// The paints of tow trucks.
+pub const TOW_TRUCK_PAINTS: [[f32; 3]; 2] = [[0.7, 0.03, 0.05], [0.05, 0.3, 0.16]];
+/// The paints of golf carts.
+pub const GOLF_CART_PAINTS: [[f32; 3]; 2] = [[0.78, 0.79, 0.68], [0.03, 0.2, 0.09]];
+/// The paints of trailers.
+pub const TRAILER_PAINTS: [[f32; 3]; 2] = [[0.07, 0.065, 0.055], [0.3, 0.32, 0.4]];
 
 /// How far the shares of two colours may be apart that are the same paint.
 const SAME_SHARE: f32 = 0.0015;
@@ -47,7 +59,7 @@ const NUMBERS: u32 = 7;
 
 impl CarKind {
     /// Every kind.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Saloon,
         Self::Hatchback,
         Self::Estate,
@@ -56,6 +68,9 @@ impl CarKind {
         Self::Sports,
         Self::Van,
         Self::BoxTruck,
+        Self::TowTruck,
+        Self::GolfCart,
+        Self::Trailer,
     ];
 
     /// The kind of a car that was made in a paint of so much red, green and blue. Only
@@ -72,14 +87,19 @@ impl CarKind {
                     .all(|(part, share)| (part / whole - share).abs() < SAME_SHARE)
             })
         };
-        if is_one_of(&SPORTS_PAINTS) {
-            return Self::Sports;
-        }
-        if is_one_of(&VAN_PAINTS) {
-            return Self::Van;
-        }
-        if is_one_of(&BOX_TRUCK_PAINTS) {
-            return Self::BoxTruck;
+        let of_their_own: [(&[[f32; 3]], Self); 6] = [
+            (&SPORTS_PAINTS, Self::Sports),
+            (&VAN_PAINTS, Self::Van),
+            (&BOX_TRUCK_PAINTS, Self::BoxTruck),
+            (&TOW_TRUCK_PAINTS, Self::TowTruck),
+            (&GOLF_CART_PAINTS, Self::GolfCart),
+            (&TRAILER_PAINTS, Self::Trailer),
+        ];
+        let own = of_their_own
+            .into_iter()
+            .find(|(paints, _)| is_one_of(paints));
+        if let Some((_, kind)) = own {
+            return kind;
         }
         let [red, green, _] = shares.map(|share| (share * STEPS).round() as u32);
         match (red * 31 + green * 17) % NUMBERS {
@@ -93,8 +113,14 @@ impl CarKind {
 
     /// The kind of a car of a width, height and length in metres.
     pub fn of_size(size_m: Vec3) -> Self {
-        if size_m.y > 2.9 {
+        if size_m.z < 3.0 {
+            Self::GolfCart
+        } else if size_m.y > 2.9 {
             Self::BoxTruck
+        } else if size_m.y > 2.1 && size_m.z > 5.9 {
+            Self::TowTruck
+        } else if size_m.y < 1.1 {
+            Self::Trailer
         } else if size_m.y > 2.1 {
             Self::Van
         } else if size_m.y < 1.32 {
@@ -123,6 +149,9 @@ impl CarKind {
             Self::Sports => Vec3::new(1.05, 0.84, 1.0),
             Self::Van => Vec3::new(1.13, 1.72, 1.27),
             Self::BoxTruck => Vec3::new(1.26, 2.2, 1.6),
+            Self::TowTruck => Vec3::new(1.2, 1.6, 1.4),
+            Self::GolfCart => Vec3::new(0.68, 1.26, 0.57),
+            Self::Trailer => Vec3::new(1.08, 0.7, 0.8),
         }
     }
 
@@ -135,12 +164,33 @@ impl CarKind {
 
     /// Whether an electric motor drives it.
     pub fn is_electric(self) -> bool {
-        self == Self::Electric
+        matches!(self, Self::Electric | Self::GolfCart)
     }
 
     /// Whether it carries goods in a closed box.
     pub fn is_large(self) -> bool {
         matches!(self, Self::Van | Self::BoxTruck)
+    }
+
+    /// Whether it needs more of a kerb than a car does: it is longer, or something has to get
+    /// to its front.
+    pub fn needs_room(self) -> bool {
+        matches!(self, Self::BoxTruck | Self::TowTruck | Self::Trailer)
+    }
+
+    /// Whether somebody can drive it.
+    pub fn is_driven(self) -> bool {
+        self != Self::Trailer
+    }
+
+    /// Whether parts of it come off in a crash.
+    pub fn comes_apart(self) -> bool {
+        !matches!(self, Self::GolfCart | Self::Trailer)
+    }
+
+    /// Whether whoever is in it is open to view.
+    pub fn is_open(self) -> bool {
+        self == Self::GolfCart
     }
 
     /// How many times as heavy as a saloon it is.
@@ -158,6 +208,9 @@ impl CarKind {
             Self::Sports => "this sports car",
             Self::Van => "this van",
             Self::BoxTruck => "this truck",
+            Self::TowTruck => "this tow truck",
+            Self::GolfCart => "this golf cart",
+            Self::Trailer => "this trailer",
         }
     }
 
@@ -264,6 +317,51 @@ impl CarKind {
                 brake_force_n: made.brake_force_n * 2.3,
                 ..heavier(4.4)
             },
+            Self::TowTruck => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 3.2,
+                red_line_rpm: made.red_line_rpm * 0.55,
+                rear_drive: 1.0,
+                balance_height_m: made.balance_height_m * 1.6,
+                wheel_radius_m: made.wheel_radius_m * 1.26,
+                suspension_travel_m: made.suspension_travel_m * 1.3,
+                wheelbase_m: made.wheelbase_m * 1.45,
+                track_m: made.track_m * 1.18,
+                // Weight in front, for what hangs on it behind.
+                front_weight_share: 0.55,
+                drag_area_m2: made.drag_area_m2 * 3.0,
+                tyre_grip: made.tyre_grip * 0.85,
+                steer_rate_rad_s: made.steer_rate_rad_s * 0.7,
+                max_steer_rad: made.max_steer_rad * 1.1,
+                ..heavier(2.9)
+            },
+            Self::GolfCart => CarRules {
+                // It gives up at 24 km/h or so.
+                red_line_rpm: made.red_line_rpm * 0.28,
+                engine_torque_n_m: made.engine_torque_n_m * 0.09,
+                drag_area_m2: made.drag_area_m2 * 1.7,
+                rolling_resistance: made.rolling_resistance * 2.0,
+                rear_drive: 1.0,
+                balance_height_m: made.balance_height_m * 0.87,
+                wheel_radius_m: made.wheel_radius_m * 0.75,
+                wheelbase_m: made.wheelbase_m * 0.63,
+                track_m: made.track_m * 0.62,
+                front_weight_share: 0.42,
+                tyre_grip: made.tyre_grip * 0.85,
+                ..heavier(0.4)
+            },
+            Self::Trailer => CarRules {
+                engine_torque_n_m: 0.0,
+                // Two axles close together under its middle, and none of them steers.
+                wheelbase_m: made.wheelbase_m * 0.32,
+                front_weight_share: 0.5,
+                max_steer_rad: 0.0,
+                steers_into_slide: 0.0,
+                stability: 0.0,
+                balance_height_m: made.balance_height_m * 1.08,
+                wheel_radius_m: made.wheel_radius_m * 0.95,
+                drag_area_m2: made.drag_area_m2 * 0.7,
+                ..heavier(0.48)
+            },
         }
     }
 }
@@ -289,6 +387,9 @@ mod tests {
             .chain(SPORTS_PAINTS)
             .chain(VAN_PAINTS)
             .chain(BOX_TRUCK_PAINTS)
+            .chain(TOW_TRUCK_PAINTS)
+            .chain(GOLF_CART_PAINTS)
+            .chain(TRAILER_PAINTS)
         {
             let kind = CarKind::of_paint(paint);
             assert_eq!(CarKind::of_paint(paint.map(|part| part * 0.25)), kind);
