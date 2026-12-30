@@ -16,6 +16,7 @@ mod collection;
 mod emergency;
 mod ice_cream;
 mod junctions;
+mod lines;
 mod passing;
 mod riders;
 mod signals;
@@ -32,12 +33,13 @@ use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
 pub use breakdowns::BreakdownWatch;
 pub(super) use breakdowns::Breakdowns;
-use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
+use buses::{BUS_LOOKS_M, BUS_WEIGHS, BusRun};
 pub(super) use buses::{BusSeat, Carrier, OpenBus, PATH_WITHIN_M};
 pub(crate) use collection::round_of_tile;
 pub(super) use emergency::{BESIDE_ROAD_M, Responder, Service};
 use emergency::{Errand, PULLS_OVER_M, PULLS_OVER_M_S};
 pub(crate) use junctions::road_marks;
+use lines::{Serves, Service as LineService};
 use junctions::{
     GOES_ON_RAD, Junctions, Light, Order, Turn, before_corner_m_s, class_of, is_corner, is_first,
     is_left, light_for, order,
@@ -54,7 +56,7 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use ow_traffic::{
-    Ahead, CollectionRules, Driver, EmergencyRules, IceCreamRules, RoadClass, TrafficRules,
+    Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, RoadClass, TrafficRules,
     height_on, length_of, place_on, share_on_road, weather_speed_factor,
 };
 use ow_vehicles::{BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, VAN_PAINTS};
@@ -408,6 +410,8 @@ struct Lane {
     slots: Vec<Slot>,
     /// Where buses stop on it, as how far from where it starts, in metres.
     bus_stops: Vec<f64>,
+    /// The bus lines it is part of.
+    serves: Vec<Serves>,
     /// Where the front of a garbage truck stands for the bins beside it, in the same way.
     bins_m: Vec<f64>,
     /// Where the front of an ice cream truck comes to when it stops there of itself, in
@@ -622,6 +626,8 @@ struct TrafficCar {
     ride: Ride,
     /// What it is doing at its stops, if it is a bus.
     bus: Option<BusRun>,
+    /// The line it runs on, if it is a bus of one.
+    line: Option<LineService>,
     /// Where it is wanted, if it is an ambulance.
     errand: Option<Errand>,
     /// How long its driver has made way for a siren, in seconds: 0 when there
@@ -672,6 +678,9 @@ pub(super) struct Traffic {
     /// Whether the lights are out for want of power.
     dark: bool,
     settled: BTreeSet<TileId>,
+    /// The bus lines there are, and the buses somebody waits for.
+    bus_lines: Vec<BusLine>,
+    called: lines::Called,
     /// The stretches that road works close.
     closed: Vec<works::Closure>,
     /// How fast everybody goes for the grip there is in this world, as a share of usual.
@@ -693,6 +702,8 @@ pub(super) struct Traffic {
     /// Where people from the street stand or are to stand who buy from one, in Earth-centred
     /// metres.
     buying: Vec<DVec3>,
+    /// Where streets with different names cross, for the names of stops.
+    corners: BTreeMap<TileId, Vec<lines::Corner>>,
     since_filled: u64,
     /// The player's cars and the cars in traffic that are touching: the
     /// number of the one and the id of the other.
@@ -1055,6 +1066,7 @@ fn put_out(
         ground_drop: shape.ground_drop,
         ride,
         bus: ride.has_stops().then(BusRun::default),
+        line: None,
         errand: None,
         makes_way_s: 0.0,
         rider,
@@ -1101,9 +1113,13 @@ impl Traffic {
         emergency: EmergencyRules,
         collection: CollectionRules,
         ice_cream: IceCreamRules,
+        bus_lines: Vec<BusLine>,
     ) -> Self {
         Self {
             rules,
+            bus_lines,
+            called: lines::Called::default(),
+            corners: BTreeMap::new(),
             collection,
             collecting: BTreeSet::new(),
             sweeping: BTreeSet::new(),
@@ -1333,6 +1349,7 @@ impl Traffic {
                     end_back_m: back_m(stop),
                     slots,
                     bus_stops: Vec::new(),
+                    serves: lines::served_by(&self.bus_lines, class, start, end),
                     bins_m: Vec::new(),
                     ice_cream_m: Vec::new(),
                 });
@@ -1344,6 +1361,7 @@ impl Traffic {
         sweeping::add_rounds(&mut lanes, tile_seed);
         ice_cream::add_rounds(&mut lanes, tile_seed);
         self.lanes.insert(tile.id, lanes);
+        self.corners.insert(tile.id, lines::corners_of(tile));
         self.lights.insert(tile.id, lights);
     }
 
@@ -1379,6 +1397,7 @@ impl Traffic {
         });
         for tile in &gone {
             self.lanes.remove(tile);
+            self.corners.remove(tile);
             self.lights_go(*tile, world, physics);
         }
         for (tile, worked) in ground.built_worked() {
@@ -1436,6 +1455,7 @@ impl Traffic {
                 .is_none_or(|slot| !PlayServer::is_ceded(ceded, slot.home));
             let stays = ours
                 && (car.is_wanted()
+                    || (car.is_sent_for() && away <= VANISH_BEYOND_M)
                     || (away <= VANISH_BEYOND_M && (wanted || away <= PARK_BEYOND_M)));
             if !stays {
                 Self::remove(car, world, physics);
@@ -1546,6 +1566,9 @@ impl Traffic {
                         slot.out = true;
                     }
                     taken.push((home, (*tile, number)));
+                    if ride == Ride::Bus {
+                        car.take_line(&lane.serves, &self.bus_lines, world);
+                    }
                     if ride == Ride::GarbageTruck {
                         trucks.push(home);
                     }
@@ -1624,7 +1647,10 @@ impl Traffic {
             let tile = *tile;
             numbers.iter().map(move |number| (tile, *number))
         });
-        if let Some(way) = car.way_there(leads_on) {
+        if let Some(way) = car.way_there(leads_on.clone()) {
+            return Some(way);
+        }
+        if let Some(way) = self.way_along_line(car, leads_on) {
             return Some(way);
         }
         if onward.is_empty() {
@@ -1777,6 +1803,13 @@ impl Traffic {
             if known || !near || car.turn.is_some() {
                 continue;
             }
+            let to_line = self.back_to_line(car);
+            if let Some((service, car)) = to_line.zip(self.cars.get_mut(index)) {
+                car.line = Some(service);
+            }
+            let Some(car) = self.cars.get(index) else {
+                continue;
+            };
             let next = self.next_lane(car);
             if let Some(car) = self.cars.get_mut(index) {
                 car.next = next;
@@ -2656,10 +2689,19 @@ impl PlayServer {
         let (waiting, buying) = (self.who_waits(), self.who_buys());
         self.traffic.see_who_waits(are_out, waiting, buying);
         let shapes = self.traffic_shapes();
+        let (waits, watchers) = (self.who_waits_for_buses(), self.watchers());
         let physics = &mut *context.ports.physics;
         let settled = self.traffic.settle(&self.ground, context.world, physics);
         self.traffic.since_filled += 1;
         if self.traffic.since_filled >= FILL_EVERY_TICKS {
+            self.traffic.send_buses(
+                &waits,
+                &watchers,
+                &shapes,
+                dt * FILL_EVERY_TICKS as f64,
+                context.world,
+                physics,
+            );
             self.traffic.since_filled = 0;
             let players = self.watchers();
             let share = share_on_road(hour) * self.traffic.rules.density.max(0.0);

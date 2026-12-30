@@ -62,6 +62,9 @@ rule_struct! {
         stops_per_bus: 3.0,
         /// How long a bus stands at a stop, in seconds.
         bus_stands_s: 12.0,
+        /// How long somebody who waits at a stop of a bus line waits for its next bus
+        /// at most, but for what holds it up, in seconds.
+        bus_comes_within_s: 90.0,
         /// What a ride on a bus costs, in dollars.
         bus_fare: 1.25,
         /// The share of the places along a lane that hold a motorcycle

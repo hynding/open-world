@@ -197,7 +197,7 @@ pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
 pub use bucket::{BucketReport, check_bucket};
-pub use bus::{BusReport, check_bus};
+pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
 pub use carousel::{CarouselReport, check_carousel};

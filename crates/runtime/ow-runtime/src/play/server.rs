@@ -390,6 +390,10 @@ pub struct PlayConfig {
     pub missions: Vec<Scenario>,
     /// Where cabs that are called go.
     pub cab_stops: Vec<CabStop>,
+    /// The bus lines there are. Without any, buses go where there are stops.
+    pub bus_lines: Vec<ow_traffic::BusLine>,
+    /// What the stops of the trams are called, and where they are.
+    pub tram_stations: Vec<(String, Geodetic)>,
     /// The stables of the world, where horses wait to be ridden.
     pub stables: Vec<Stable>,
     /// The ways boats take over the sea.
@@ -442,6 +446,8 @@ impl PlayConfig {
             courts: Vec::new(),
             missions: Vec::new(),
             cab_stops: Vec::new(),
+            bus_lines: Vec::new(),
+            tram_stations: Vec::new(),
             stables: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
@@ -1259,6 +1265,7 @@ fn opaque([red, green, blue]: [f32; 3]) -> [f32; 4] {
 impl PlayServer {
     /// A play session that has not started yet.
     pub fn new(mut config: PlayConfig) -> Self {
+        let bus_lines = config.bus_lines.clone();
         // A mission is offered on the street, and nothing a session is about.
         let mut given_mission = None;
         if !config.scenario.is_mission() && !config.scenario.steps.is_empty() {
@@ -1557,6 +1564,7 @@ impl PlayServer {
                 emergency_rules,
                 collection_rules,
                 ice_cream_rules,
+                bus_lines,
             ),
             brigade: brigade::Brigade::new(brigade_rules),
             hydrants: hydrants::Hydrants::new(hydrant_rules),
@@ -3264,6 +3272,7 @@ impl PlayServer {
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
                 .or_else(|| Self::errand_prompt(player))
+                .or_else(|| self.bus_stop_prompt(player))
                 .unwrap_or_default()
         }
     }
