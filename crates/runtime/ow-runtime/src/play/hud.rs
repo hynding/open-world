@@ -659,7 +659,8 @@ impl Hud {
         }
     }
 
-    /// Breaks the lines of the task, at the top left of a window `wide_px` logical pixels
+    /// Moves what the player is told to the left where it would reach the money and the time of
+    /// day, and breaks the lines of the task, at the top left of a window `wide_px` logical pixels
     /// wide, between their words where they would reach the money and the time of day. What
     /// is under them moves down, but for an open list: that stays, and the task is cut to
     /// what there is room for over it. `scale` is how much larger than usual it is drawn.
@@ -688,6 +689,16 @@ impl Hud {
         let mut fitted = Vec::with_capacity(widgets.len());
         for mut placed in std::mem::take(widgets) {
             let [x, y] = placed.offset_px;
+            // What the player is told keeps clear of the time of day as well.
+            if placed.anchor == Anchor::TopCenter
+                && y < TOP_LINES_PX * scale
+                && let Widget::Text { text, size_px, .. } = &placed.widget
+            {
+                let ends_px = wide_px * 0.5 - corner_px - BESIDE_MAP_PX;
+                let most_px = (ends_px - text_width_px(text, *size_px))
+                    .max(MARGIN_PX * scale - wide_px * 0.5);
+                placed.offset_px[0] = x.min(most_px);
+            }
             if placed.anchor != Anchor::TopLeft || (list_open && y >= list_px) {
                 fitted.push(placed);
                 continue;
@@ -1941,6 +1952,30 @@ mod tests {
                 assert!(map_px > HIGH_MAP_TOP_PX && map_px > bottom_px);
             }
         }
+    }
+
+    #[test]
+    fn what_a_player_is_told_keeps_clear_of_the_time_of_day() {
+        let clock = PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-200.0, 30.0],
+            widget: Widget::Text {
+                text: "12:39".to_owned(),
+                size_px: 16.0,
+                color: WHITE,
+            },
+        };
+        let left_px = |wide_px: f32| {
+            let words = "On foot. Walk: W A S D";
+            let mut widgets = vec![clock.clone(), Hud::told(words.to_owned())];
+            Hud::new().fit_task(&mut widgets, wide_px, 1.0, 0);
+            let from_px = wide_px * 0.5 + widgets[1].offset_px[0];
+            let ends_px = from_px + text_width_px(words, TEXT_PX);
+            assert!(ends_px < wide_px - 200.0 - text_width_px("12:39", 16.0));
+            from_px
+        };
+        assert!(left_px(560.0) >= MARGIN_PX);
+        assert_eq!(left_px(1_280.0), 640.0);
     }
 
     #[test]
