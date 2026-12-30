@@ -102,6 +102,7 @@ mod dig;
 mod gas;
 mod golf;
 mod laps;
+mod occasions;
 mod sport;
 mod telescopes;
 mod trail;
@@ -143,6 +144,7 @@ pub use mods::{
     permission_for,
 };
 pub use noise::NoiseWatch;
+pub use occasions::OccasionWatch;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
@@ -1075,6 +1077,7 @@ pub struct PlayServer {
     sports: sport::Sports,
     golf: golf::Courses,
     laps: laps::Laps,
+    occasions: occasions::Occasions,
     /// The boats on the berths of harbours.
     berths: berths::Berths,
     power: power::Power,
@@ -1232,6 +1235,9 @@ impl PlayServer {
         let mut run_rules = ow_agents::RunRules::default();
         let mut daily_rules = ow_agents::DailyRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
+        let mut holiday_rules = ow_agents::HolidayRules::default();
+        let mut beach_rules = ow_agents::BeachRules::default();
+        let mut find_rules = ow_agents::FindRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
@@ -1319,6 +1325,9 @@ impl PlayServer {
             .and_then(|()| run_rules.apply(&rules))
             .and_then(|()| daily_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
+            .and_then(|()| holiday_rules.apply(&rules))
+            .and_then(|()| beach_rules.apply(&rules))
+            .and_then(|()| find_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
@@ -1405,6 +1414,10 @@ impl PlayServer {
             config.weather_seed,
         );
         let laps = laps::Laps::new(lap_rules, config.weather_seed);
+        let occasions = occasions::Occasions::new(
+            (holiday_rules, beach_rules, find_rules),
+            config.weather_seed,
+        );
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
@@ -1492,6 +1505,7 @@ impl PlayServer {
             sports,
             golf: golf::Courses::new(golf_rules),
             laps,
+            occasions,
             berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(
@@ -1607,6 +1621,9 @@ impl PlayServer {
             self.sports.basketball.rule_set(),
             self.golf.rules.rule_set(),
             self.laps.rules.rule_set(),
+            self.occasions.holiday.rule_set(),
+            self.occasions.beach.rule_set(),
+            self.occasions.finds.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
@@ -2767,6 +2784,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.help_driver(peer, seconds) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_occasion(peer, context) {
+            return;
+        }
         // What lies at their feet comes before who stands about.
         if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
             return;
@@ -3071,6 +3091,7 @@ impl PlayServer {
         } else {
             self.ride_prompt(peer)
                 .or_else(|| self.breakdown_prompt(peer, player))
+                .or_else(|| self.occasion_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.mod_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
@@ -3594,6 +3615,7 @@ impl PlayServer {
             let unit = player.driving.and_then(|index| self.cars.get(index));
             let steps = player.runner.scenario().steps.len() as u16;
             let craft = self.ridden(player);
+            let dressed_for = self.dressed_for(seconds);
             let status = PlayerStatus {
                 tick,
                 follow: Some(craft.map_or_else(
@@ -3670,6 +3692,8 @@ impl PlayServer {
                     .traffic
                     .collection()
                     .bins_out(self.local_hours(seconds)),
+                holiday: dressed_for.0,
+                dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
                 has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
                 line: Self::line(player),
@@ -3973,6 +3997,7 @@ impl ServerModule for PlayServer {
             self.step_sports(&inputs, dt, context);
             self.step_golf(&inputs, dt, context);
             self.step_laps(dt, context);
+            self.step_occasions(dt, context);
             self.step_berths(context);
             self.step_quake(context);
             self.step_slides(dt, context);

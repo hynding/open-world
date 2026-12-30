@@ -500,6 +500,14 @@ fn whoever_plays_on_the_street_is_heard_near_by_and_not_far_off() {
     let stations = heard(&listener);
     assert_eq!(stations.len(), 1, "the nearer of two");
     assert_eq!(stations[0].1, ow_sound::Station::Street);
+    listener.put(6, StandIn::Drumming, person, aside(40.0));
+    listener.run(0.3);
+    let stations = heard(&listener);
+    assert_eq!(
+        stations[0].1,
+        ow_sound::Station::Drums,
+        "a parade is louder"
+    );
     listener.snapshot.entities.clear();
     listener.run(0.3);
     assert!(heard(&listener).is_empty());

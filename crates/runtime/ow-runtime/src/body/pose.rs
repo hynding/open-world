@@ -470,6 +470,9 @@ impl Pose {
             StandIn::Guarding => Self::guarding(stands),
             StandIn::Strumming => stands.strumming(0.0),
             StandIn::Dancing => Self::dancing(0.0),
+            StandIn::Drumming => stands.drumming(0.0),
+            StandIn::BearingFlag => stands.holding(true),
+            StandIn::Gowned => stands.holding(false),
             StandIn::Filming => Self::filming(),
             StandIn::Climbing => Self::climbing(0.0),
             StandIn::Struggling => Self::struggling(0.0),
@@ -860,6 +863,36 @@ impl Pose {
         let down = 0.5 - 0.5 * turns_rad.cos();
         *right = arm(right, OVER_THE_STRINGS.0).toward(&arm(right, OVER_THE_STRINGS.1), down);
         self.leans_rad = 0.04;
+        self.twists_rad = 0.0;
+        self
+    }
+
+    /// The same with a drum before them, `turns_rad` through a stride: each hand comes down
+    /// on it in its turn, four times in a stride.
+    pub(crate) fn drumming(mut self, turns_rad: f32) -> Self {
+        let beats = (turns_rad * 2.0).sin();
+        for (side, way) in self.sides.iter_mut().zip([-1.0, 1.0]) {
+            side.shoulder_rad = 0.3;
+            side.out_rad = 0.32;
+            side.elbow_rad = 1.3 + 0.28 * way * beats;
+            side.in_rad = 0.5;
+        }
+        self.twists_rad = 0.0;
+        self
+    }
+
+    /// The same with both hands before them, one over the other round the pole of a flag, or
+    /// side by side round flowers.
+    pub(crate) fn holding(mut self, is_flag: bool) -> Self {
+        let hands = if is_flag {
+            [(0.35, 0.05, 1.5), (0.75, 0.1, 1.65)]
+        } else {
+            [(0.12, 0.1, 1.45); 2]
+        };
+        for (side, (shoulder_rad, out_rad, elbow_rad)) in self.sides.iter_mut().zip(hands) {
+            (side.shoulder_rad, side.out_rad, side.elbow_rad) = (shoulder_rad, out_rad, elbow_rad);
+            side.in_rad = 0.62;
+        }
         self.twists_rad = 0.0;
         self
     }

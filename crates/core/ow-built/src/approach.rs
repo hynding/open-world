@@ -308,8 +308,14 @@ struct PavedWall {
 /// The ways from the front doors of the houses of a tile that nobody trades in to their
 /// roads, each from the wall to the end at the road.
 pub fn front_paths(tile: &BuiltTile) -> Vec<(GeoPoint, GeoPoint)> {
+    let paths = front_paths_of_houses(tile).into_iter();
+    paths.map(|(_, door, road)| (door, road)).collect()
+}
+
+/// The same, each after the place of its house among the buildings of the tile.
+pub fn front_paths_of_houses(tile: &BuiltTile) -> Vec<(u32, GeoPoint, GeoPoint)> {
     let mut paths = Vec::new();
-    each_house(tile, &mut |_, lot, doors, _| {
+    each_house(tile, &mut |index, lot, doors, _| {
         let front = doors.front.as_ref();
         let way = front.and_then(|door| lot.way(door, Some(PATH_WIDE_M), false, DRIVES[0]));
         paths.extend(way.map(|way| {
@@ -320,7 +326,7 @@ pub fn front_paths(tile: &BuiltTile) -> Vec<(GeoPoint, GeoPoint)> {
                 )
             };
             let [a, b, c, d] = way.corners;
-            (between(a, b), between(c, d))
+            (index, between(a, b), between(c, d))
         }));
     });
     paths

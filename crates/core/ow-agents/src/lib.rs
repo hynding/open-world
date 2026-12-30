@@ -8,9 +8,11 @@
 //! them their lines. All of it is plain maths and text, the same on every
 //! machine.
 
+mod beat;
 mod composure;
 mod crossing;
 mod daily;
+mod holidays;
 mod identity;
 mod law;
 mod regard;
@@ -22,9 +24,11 @@ mod street;
 mod theft;
 mod walker;
 
+pub use beat::{Beat, BeatPlace, BeatStop};
 pub use composure::{Composure, ConflictRules, Thrown};
 pub use crossing::{Crossing, Oncoming};
 pub use daily::{DailyRules, Seen, ShopVisit, meal_appeal};
+pub use holidays::{BeachRules, FindRules, Holiday, HolidayRules};
 pub use identity::{Identity, Occupation, Traits, identity};
 pub use law::{Attention, LawRules, SearchEnd, Standing};
 pub use regard::{Deed, Regard, RegardRules, Stance};

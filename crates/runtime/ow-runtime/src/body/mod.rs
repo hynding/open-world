@@ -7,8 +7,10 @@ mod form;
 mod mesh;
 mod people;
 mod pose;
+mod worn;
 
 pub(crate) use coarse::Fineness;
 pub(crate) use mesh::{Cloth, Looks, Part, body_mesh, head_mesh, limb_mesh, torso_mesh};
 pub(crate) use people::{Body, People};
 pub(crate) use pose::{Joint, Mount, Pose, hand_of, raised_hand_of, sits_lower_m, sleeve_ends};
+pub(crate) use worn::Costume;

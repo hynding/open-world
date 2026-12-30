@@ -338,3 +338,7 @@ core crate, and any exception to the engineering standards.
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
 | [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
+| [0570](0570-streets-are-dressed-for-holidays.md) | The server says in one byte which holiday it is, and the client dresses the houses for it |
+| [0571](0571-people-on-a-round.md) | Trick-or-treaters and the parade go by the clock along a line with stops |
+| [0572](0572-beach-clean-ups-and-weddings.md) | On weekends people clean the beach and marry there, by turns along the coast |
+| [0573](0573-wallets-and-lost-dogs.md) | People drop wallets and dogs run off, and the player chooses what to do |
