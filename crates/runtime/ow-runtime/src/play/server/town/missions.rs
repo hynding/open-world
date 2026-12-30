@@ -1370,7 +1370,10 @@ impl PlayServer {
                 return Some(format!("{line} {title}: somebody else is on it"));
             }
             let (far_m, compass) = way(player.place, offer.giver_at()?);
-            Some(format!("{line} {title}: {} to the {compass}", roughly(far_m)))
+            Some(format!(
+                "{line} {title}: {} to the {compass}",
+                roughly(far_m)
+            ))
         };
         (1..).zip(&listed).filter_map(line).collect()
     }
