@@ -24,14 +24,10 @@ const WAVERS: f64 = 0.22;
 const WAVERS_OVER_M: (f64, f64) = (3.7, 1.3);
 /// How high over the bottom of the gutter it lies, in metres.
 const DEEP_M: f64 = 0.012;
-/// How much of what is under it the water hides where it is deepest, 0 to 1.
-const HIDES: f64 = 0.62;
 /// How far into the mouth of another street it goes on, in metres.
 const INTO_STREETS_M: f64 = 0.4;
 /// Over how many metres it thins out toward where it stops and toward how far it is drawn.
 const THINS_M: f64 = 6.0;
-/// The colour of water over concrete, linear.
-const WATER: [f32; 3] = [0.09, 0.095, 0.1];
 
 /// A place in a gutter: where the kerb is, which way the street is from there, and how high
 /// the bottom is, in metres.
@@ -48,8 +44,8 @@ struct Place {
 
 /// The water in the gutters of `roads` within `within_m` metres of a place, or as much as
 /// there is with rain that brings `much` of the most, 0 to 1. Its texture coordinates are
-/// metres down the gutter and metres from the kerb, and the alpha of its colours how much it
-/// hides of what is under it.
+/// metres down the gutter and metres from the kerb. Its colours are white, for whoever draws it
+/// to say what colour water is, and their alpha is how much of it there is.
 pub fn runoff_mesh<'a>(
     roads: impl IntoIterator<Item = &'a Road>,
     around: Geodetic,
@@ -181,15 +177,14 @@ fn flow(
             * (1.0 + WAVERS * (0.6 * slow + 0.4 * quick));
         let from_end_m = (count - 1 - index).min(index) as f64 * STEP_M;
         let shown = place.shown * (from_end_m / THINS_M * 4.0).min(1.0);
-        let hides = (HIDES * (0.4 + 0.6 * much) * shown) as f32;
+        let hides = ((0.4 + 0.6 * much) * shown) as f32;
         let corners = [(0.0, hides), (0.55, hides), (1.0, 0.0)].map(|(out, hides)| {
             let out_m = wide_m * out;
             let at = (
                 place.kerb.0 + place.inward.0 * out_m,
                 place.kerb.1 + place.inward.1 * out_m,
             );
-            let [red, green, blue] = WATER;
-            let corner = mesh.vertex(world(at, place.height_m), up, [red, green, blue, hides])?;
+            let corner = mesh.vertex(world(at, place.height_m), up, [1.0, 1.0, 1.0, hides])?;
             mesh.uvs.push([place.from_top_m as f32, out_m as f32]);
             Some(corner)
         });

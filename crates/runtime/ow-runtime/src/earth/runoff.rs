@@ -28,6 +28,9 @@ const RUNS_OFF_IN_S: f64 = 90.0;
 const STEPS: f64 = 10.0;
 const DRAWN_EVERY_S: f64 = 0.5;
 const LOOKS_AGAIN_S: f64 = 5.0;
+/// Its colour, and how much it hides of what is under it: what moves by ripples has one for
+/// all of it, whatever its corners say.
+const COLOR: [f32; 4] = [0.05, 0.055, 0.06, 0.5];
 /// How rough it is, and how much nearer the eye it is taken to be than it is.
 const ROUGHNESS: f32 = 0.12;
 const DEPTH_BIAS_FRACTION: f32 = 0.005;
@@ -137,6 +140,7 @@ impl RunoffLayer {
         if self.material.is_none() {
             let ripples = RIPPLES.iter().zip(0_u8..);
             let water = MaterialDesc {
+                base_color: COLOR,
                 roughness: ROUGHNESS,
                 double_sided: true,
                 alpha_blend: true,
