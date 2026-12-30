@@ -1916,6 +1916,11 @@ impl BuiltLayer {
         self.tiles.is_settled()
     }
 
+    /// Whether the source of the tiles could not be reached when last asked.
+    pub fn is_cut_off(&self) -> bool {
+        self.tiles.is_cut_off()
+    }
+
     /// Whether the finest there is of what is built at a place has been made.
     pub(crate) fn has_finest_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
         self.tiles.has_finest_at(latitude_rad, longitude_rad)

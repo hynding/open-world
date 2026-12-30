@@ -74,6 +74,7 @@ mod shows;
 mod stage;
 mod stands;
 mod struck;
+mod stuck;
 mod surf;
 mod surge;
 mod swell;
@@ -476,6 +477,8 @@ struct Player {
     push_presses: u32,
     phone_presses: u32,
     phone: phone::Phone,
+    /// Whether they get on, and what is done if they do not.
+    stuck: stuck::Stuck,
     strike_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
@@ -1939,6 +1942,7 @@ impl PlayServer {
                 push_presses: 0,
                 phone_presses: 0,
                 phone: phone::Phone::default(),
+                stuck: stuck::Stuck::default(),
                 strike_presses: 0,
                 digs_from_s: 0.0,
                 fighter,
@@ -2572,6 +2576,24 @@ impl PlayServer {
             };
             let center = mass.center_of_mass;
             let rotation = state.transform.rotation;
+            // A body the physics has lost its numbers for is put back where it was.
+            if !(center.is_finite()
+                && state.linear_velocity.is_finite()
+                && state.angular_velocity.is_finite())
+            {
+                let frame = LocalFrame::at(unit.place);
+                let turned = frame.orientation() * DQuat::from_rotation_y(-unit.heading_rad);
+                let back =
+                    Transform::from_translation(frame.origin).with_rotation(turned.as_quat());
+                let _ = physics.set_body_transform(unit.body, back);
+                let _ = physics.set_body_velocity(unit.body, Vec3::ZERO, Vec3::ZERO);
+                context.ports.telemetry.log(
+                    Severity::Warning,
+                    "play",
+                    "a car that was at no place at all was put back where it was",
+                );
+                continue;
+            }
             let frame = LocalFrame::at_ecef(center);
             let down = rotation.rotate(-Vec3::Y);
 
@@ -3772,11 +3794,13 @@ impl ServerModule for PlayServer {
             MakeTiles::AsTheyCome
         };
         self.ground.set_sea(self.tide_level_m());
+        let step_s = context.clock.step_seconds();
         let finished = context.timed("play.ground", |context| {
             let ports = &mut *context.ports;
             self.ground.update(
                 &places,
                 how,
+                step_s,
                 GroundPorts {
                     geodata: ports.geodata.as_mut(),
                     physics: ports.physics.as_mut(),
@@ -3942,6 +3966,7 @@ impl ServerModule for PlayServer {
             self.settle_ladders();
             self.step_limp_players(dt, context);
             self.walk(&inputs, dt, context);
+            self.step_stuck(&inputs, dt, context);
         });
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);

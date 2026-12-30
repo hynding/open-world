@@ -9,7 +9,7 @@ use super::{PlayServer, SEA_REACHES_M};
 use crate::ServerContext;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
-use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_math::DVec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::NetId;
@@ -146,32 +146,13 @@ impl PlayServer {
             Room::Nowhere => return Some(false),
             Room::At(spot) => spot,
         };
-        let unit = self.cars.get_mut(index)?;
-        let rest_m = f64::from(unit.car.rest_height_m());
-        let at = Geodetic::new(
-            spot.latitude_rad,
-            spot.longitude_rad,
-            spot.height_m + rest_m + 0.05,
-        );
-        let frame = LocalFrame::at(at);
-        let turned = frame.orientation() * DQuat::from_rotation_y(-facing_rad);
-        let transform = Transform::from_translation(frame.origin).with_rotation(turned.as_quat());
-        let physics = context.ports.physics.as_mut();
-        let _ = physics.set_body_transform(unit.body, transform);
-        let _ = physics.set_body_velocity(unit.body, Vec3::ZERO, Vec3::ZERO);
-        unit.place = at;
-        unit.heading_rad = facing_rad;
-        if let Some(drawn) = context.world.get_mut::<Transform>(unit.entity) {
-            *drawn = transform;
-        }
-        // Being put down is not a crash.
-        self.car_put_down_going(index, Vec3::ZERO);
+        self.stand_car_at(index, spot, facing_rad, context);
         Some(true)
     }
 
     /// Dry, level room beside a place for one of the cars: ahead of whoever faces
     /// `facing_rad` there if it can be, else to another side.
-    fn beside(&self, place: Geodetic, facing_rad: f64, car: usize) -> Room {
+    pub(super) fn beside(&self, place: Geodetic, facing_rad: f64, car: usize) -> Room {
         let frame = LocalFrame::at(place);
         let dry_m = self.config.ocean.level_m() + SEA_REACHES_M;
         for way in 0..WAYS_ROUND {

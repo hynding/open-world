@@ -1,5 +1,6 @@
 //! The phone in a player's pocket: the weather to come, the tide and the sky, the
-//! last messages, a cab to somewhere else, and the car you left.
+//! last messages, a cab to somewhere else, the car you left, and a way out for
+//! whoever is stuck.
 //!
 //! A cab that is called comes along the roads: see [`super::cabs`]. Where no road leads the
 //! ride is not driven: the player waits for it, pays, and gets out where they wanted to go.
@@ -205,6 +206,7 @@ impl PlayServer {
                     .map(str::to_owned),
                 );
                 lines.extend(self.shift_line(player).map(str::to_owned));
+                lines.push("7 I am stuck".to_owned());
             }
             Page::Weather | Page::Cab if !has_signal => lines.push(NO_SIGNAL.to_owned()),
             Page::Weather => {
@@ -318,6 +320,15 @@ impl PlayServer {
             }
             (Page::Home, 5) => {
                 self.turn_shift(peer, context.clock.simulated_seconds());
+                return;
+            }
+            (Page::Home, 6) => {
+                let Err(why) = self.ask_to_be_freed(peer, context.clock.simulated_seconds()) else {
+                    return;
+                };
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.panel = Panel::Phone { page, said: why };
+                }
                 return;
             }
             (_, 8) => (Page::Home, String::new()),

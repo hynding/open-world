@@ -328,6 +328,11 @@ core crate, and any exception to the engineering standards.
 | [0511](0511-low-cloud-off-the-sea.md) | Low cloud off the sea is a deck with an edge and a top, which hills stand out of |
 | [0512](0512-lightning-is-seen.md) | Lightning is dealt out by time and place, so that it is seen, heard and strikes the same for all |
 | [0513](0513-high-thin-cloud.md) | High thin cloud takes the colours of the sun after it has set on the ground |
+| [0520](0520-lost-tiles-are-asked-for-again.md) | Tiles that could not be had are asked for again |
+| [0521](0521-a-way-out-for-the-stuck.md) | Whoever is stuck has themselves put on open ground |
+| [0522](0522-a-save-that-does-not-read-is-kept.md) | A saved game that does not read is kept and told of |
+| [0523](0523-coming-back-to-a-server.md) | The client goes back to a server it lost by itself |
+| [0524](0524-a-save-at-hand.md) | A save is kept at hand for a program that is ended without a turn |
 | [0530](0530-waves-run-up-the-sand.md) | Waves run up the sand by a published formula, on the client alone, and leave it wet |
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |

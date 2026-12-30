@@ -7,6 +7,7 @@
 //! through the network port, so single player, a dedicated server and a remote
 //! client are the same code with different adapters.
 
+mod again;
 mod airliners;
 mod apart;
 mod bike_mesh;
@@ -50,6 +51,7 @@ mod ports;
 mod presentation;
 mod primitives;
 mod race_arch_mesh;
+mod rejoin;
 mod ring_mesh;
 mod sail_mesh;
 mod saves;
@@ -102,8 +104,10 @@ pub use primitives::{
     club_mesh, cuboid_mesh, detector_mesh, figure_mesh, plane_mesh, racket_mesh, spade_mesh,
     sphere_mesh,
 };
+pub use rejoin::Rejoin;
 pub use saves::{
-    AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveKeeper, SaveNews, newest_save,
+    AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveAtHand, SaveKeeper, SaveNews,
+    SavedGames, Unreadable, saved_games,
 };
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
