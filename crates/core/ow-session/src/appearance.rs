@@ -325,6 +325,13 @@ pub enum StandIn {
     /// A stone table with a chessboard on top and a stool to each side of it, before and
     /// behind.
     ChessTable,
+    /// The posts and the beam a row of rings hangs from, along -Z.
+    RingFrame,
+    /// A ring on its chain, from the hand that holds it up to the beam.
+    HandRing,
+    /// Somebody who hangs from a ring by the right hand and reaches ahead with the left.
+    /// Their right hand is over the middle of the figure.
+    OnRings,
     /// A striped skunk with its tail up, measured as a deer is.
     Skunk,
     /// An opossum, measured as a deer is, with its tail in its length.
@@ -333,7 +340,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 108] = [
+    pub const ALL: [Self; 111] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -440,6 +447,9 @@ impl StandIn {
         Self::SeaplanePart,
         Self::HelicopterPart,
         Self::ChessTable,
+        Self::RingFrame,
+        Self::HandRing,
+        Self::OnRings,
         Self::Skunk,
         Self::Opossum,
     ];

@@ -120,6 +120,8 @@ mod replay;
 mod rescue;
 mod rewind;
 mod riders;
+#[cfg(test)]
+mod rings;
 mod rip;
 mod round;
 mod sail;

@@ -227,6 +227,7 @@ impl Recording {
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
             chess_tables: Vec::new(),
+            rings: Vec::new(),
             mods: self
                 .mods
                 .iter()

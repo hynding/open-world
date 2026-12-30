@@ -288,6 +288,7 @@ core crate, and any exception to the engineering standards.
 | [0331](0331-thieves-snatch-bags-and-can-be-caught.md) | Now and then somebody snatches a bag near a player, who can stop the thief and bring it back |
 | [0332](0332-skunks-opossums-and-owls-by-night.md) | Skunks, opossums and owls are about by night, and a skunk sprays whoever comes too near |
 | [0333](0333-chess-tables-outdoors.md) | People play chess at tables outdoors, and a player may sit down with them |
+| [0334](0334-rings-to-swing-along.md) | Rows of rings hang on the beach, and anybody may swing along them by hand |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

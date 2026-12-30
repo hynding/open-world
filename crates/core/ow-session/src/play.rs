@@ -337,11 +337,13 @@ pub enum PlayerActivity {
     Paddling,
     /// Standing on a windsurfing board.
     Windsurfing,
+    /// Swinging along a row of rings by hand.
+    OnRings,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -370,6 +372,7 @@ impl PlayerActivity {
         Self::OnLift,
         Self::Paddling,
         Self::Windsurfing,
+        Self::OnRings,
     ];
 
     /// The activity's code on the wire.
@@ -416,6 +419,7 @@ impl PlayerActivity {
             Self::OnLift => "riding a lift",
             Self::Paddling => "on a paddleboard",
             Self::Windsurfing => "windsurfing",
+            Self::OnRings => "on the rings",
         }
     }
 

@@ -355,6 +355,7 @@ impl Player {
             || self.bus.is_some()
             || self.sits.is_some()
             || self.at_chess.is_some()
+            || self.on_rings.is_some()
             || self.hoist.is_some()
     }
 }

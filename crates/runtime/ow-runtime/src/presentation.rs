@@ -621,6 +621,7 @@ impl Presenter {
                     | StandIn::Climbing
                     | StandIn::Vaulting
                     | StandIn::OnLadder
+                    | StandIn::OnRings
                     | StandIn::Struggling
                     | StandIn::Floating
                     | StandIn::Kneeling
@@ -882,6 +883,7 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
         | StandIn::Climbing
         | StandIn::Vaulting
         | StandIn::OnLadder
+        | StandIn::OnRings
         | StandIn::Struggling
         | StandIn::Floating
         | StandIn::Kneeling

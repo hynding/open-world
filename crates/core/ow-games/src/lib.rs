@@ -8,6 +8,7 @@ mod basketball;
 mod chess;
 mod golf;
 mod laps;
+mod rings;
 mod tennis;
 mod volleyball;
 
@@ -17,6 +18,7 @@ pub use basketball::{
 pub use chess::{Chess, ChessMove, ChessPiece, ChessRules, ChessSide, ChessState, square_name};
 pub use golf::{Club, Golf, GolfEvent, GolfPhase, GolfRules, Links, Turf, putt_power, score_name};
 pub use laps::{LapClock, LapNews, LapRules, Runner};
+pub use rings::{RING_HANGS_M, RINGS, RINGS_APART_M, RingSwing, RingSwinger, RingsRules};
 pub use tennis::{
     RALLIERS, Rallier, Stroke, Tennis, TennisEvent, TennisFault, TennisPhase, TennisRules,
 };

@@ -1681,3 +1681,9 @@ now a knight = وأصبح الحصان
 now a bishop = وأصبح الفيل
 now a rook = وأصبح القلعة
 now a queen = وأصبح الوزير
+
+## Rings
+Press {} to take hold of the ring = اضغط {} للإمساك بالحلقة
+Keep going forward to swing to the next ring = واصل التقدم للتأرجح إلى الحلقة التالية
+All {} rings in one go! = الحلقات الـ{} كلها دفعة واحدة!
+Let go = أفلت
