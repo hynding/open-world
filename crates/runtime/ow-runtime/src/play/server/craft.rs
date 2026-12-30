@@ -97,7 +97,7 @@ const WATER_IMPACT_SHARE: f64 = 0.4;
 /// The height of the hand that holds the grappling line above the feet, in metres.
 pub(crate) const GRIP_HEIGHT_M: f64 = 1.3;
 /// The spacing of the points tried along a grappling line's flight, in metres.
-const RAY_STEP_M: f64 = 0.5;
+pub(super) const RAY_STEP_M: f64 = 0.5;
 /// How much of the slope of the water under it a boat's hull takes on.
 const HULL_FOLLOWS: f64 = 0.8;
 /// Water deeper than this stops a motorcycle, in metres.

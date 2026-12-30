@@ -111,6 +111,7 @@ mod laps;
 mod lasting;
 mod law;
 mod lift;
+mod lines;
 #[cfg(test)]
 mod looks;
 mod low;
@@ -286,6 +287,7 @@ pub use laps::{LapReport, check_laps};
 pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
+pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
 pub use mail::{MailReport, check_mail};
 pub use manners::{MannersReport, check_manners};

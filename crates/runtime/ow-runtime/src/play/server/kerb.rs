@@ -182,6 +182,13 @@ impl Kerb {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// The place of the parked car whose body this is.
+    pub(super) fn key_of(&self, body: BodyId) -> Option<PlaceKey> {
+        let mut out = self.out.iter();
+        out.find(|(_, car)| car.body == Some(body))
+            .map(|(key, _)| *key)
+    }
+
     /// The places with a car in them in each tile, each also in Earth-centred
     /// metres.
     pub(super) fn places(

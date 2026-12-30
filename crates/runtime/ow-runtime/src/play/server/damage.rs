@@ -161,6 +161,8 @@ pub struct DamageWatch {
     pub pieces: usize,
     /// How many trees have come down in this session.
     pub felled: u32,
+    /// How many of those players brought down with an axe.
+    pub felled_by_hand: u32,
     /// How many street lights have come down in this session.
     pub lights_down: u32,
     /// How many street lamps have been broken by something thrown or fired in
@@ -563,6 +565,8 @@ pub(super) struct Damage {
     told: BTreeMap<PeerId, u64>,
     /// How many trees have come down in this session.
     felled: u32,
+    /// How many of those players brought down with an axe.
+    felled_by_hand: u32,
     /// How many street lights have come down in this session.
     lights_down: u32,
     /// How many street lamps something thrown or fired has broken.
@@ -595,6 +599,7 @@ impl Damage {
             ticks: 0,
             told: BTreeMap::new(),
             felled: 0,
+            felled_by_hand: 0,
             lights_down: 0,
             lamps_broken: 0,
             windows_broken: 0,
@@ -1762,6 +1767,7 @@ impl PlayServer {
                 trunks: self.damage.trunk_count(),
                 pieces: self.damage.piece_count(),
                 felled: self.damage.felled,
+                felled_by_hand: self.damage.felled_by_hand,
                 lights_down: self.damage.lights_down,
                 lamps_broken: self.damage.lamps_broken,
                 windows_broken: self.damage.windows_broken,
