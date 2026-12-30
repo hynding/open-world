@@ -43,7 +43,7 @@ const RIB_M: (f64, f64, f64) = (0.42, 0.24, 0.85);
 const TALL_RIB_M: (f64, f64) = (0.9, 0.24);
 const RIBS_EVERY: usize = 3;
 /// The shortest wall with ribs, in metres.
-const RIBBED_WALL_M: f64 = 7.0;
+const RIBBED_WALL_M: f64 = 10.0;
 /// How high the lip of a cornice is above the roof and how thick, in metres.
 const LIP_M: (f64, f64) = (0.3, 0.2);
 /// How much the lips of two buildings side by side may differ, in metres, so
@@ -138,10 +138,26 @@ fn add_strip(
     less: &[usize],
 ) {
     let pairs = low.iter().zip(high);
+    let count = low.len().min(high.len());
+    if low_m == high_m {
+        // A level one looks the same way all round, so its faces share their corners. It is
+        // seen from above where it runs inward, for the corners run counter-clockwise.
+        let is_inward = signed_area_m2(high) < signed_area_m2(low);
+        let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+        let looks = if is_inward { up } else { -up };
+        let round = pairs.cycle().take(count + 1).map(|(low, high)| {
+            (
+                site.world(low.0, low.1, low_m),
+                site.world(high.0, high.1, high_m),
+            )
+        });
+        mesh.ribbon(round, &|_| looks, color, less);
+        return;
+    }
     for (wall, ((a, d), (b, c))) in pairs
         .clone()
         .zip(pairs.cycle().skip(1))
-        .take(low.len().min(high.len()))
+        .take(count)
         .enumerate()
     {
         if less.contains(&wall) {

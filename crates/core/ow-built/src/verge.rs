@@ -24,15 +24,15 @@ const DRY: f64 = 28.0;
 const GRASSES: [[u8; 3]; 3] = [[84, 104, 56], [98, 116, 62], [118, 118, 72]];
 const BARE: [[u8; 3]; 2] = [[108, 86, 66], [164, 146, 116]];
 /// How long a stretch of one shade is, in metres, and how much the shades differ.
-const SHADE_M: f64 = 2.4;
+const SHADE_M: f64 = 5.0;
 const UNEVEN: f64 = 0.09;
 /// How far apart plants stand, how far from the middle of the strip at most, how high and how
 /// wide the least and the greatest is, in metres, how many leaves one has and its colours.
-const PLANTS_EVERY_M: f64 = 1.7;
+const PLANTS_EVERY_M: f64 = 2.5;
 const PLANT_ASIDE_M: f64 = 0.3;
 const PLANT_M: [(f64, f64); 2] = [(0.25, 0.6), (0.4, 0.8)];
-const LEAVES: usize = 6;
-const LEAF_WIDE_M: f64 = 0.09;
+const LEAVES: usize = 4;
+const LEAF_WIDE_M: f64 = 0.12;
 const PLANTS: [[u8; 3]; 4] = [
     [112, 134, 116],
     [96, 116, 72],

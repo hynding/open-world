@@ -11,7 +11,6 @@
 use crate::covering::Skin;
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
-use crate::solid::add_beam;
 use ow_math::polygon::{holds_origin, signed_area_m2};
 use ow_math::{DVec3, hypot};
 
@@ -211,7 +210,18 @@ impl Wings {
                 under.add_boards(mesh, (middle, ridge_m), is_hipped, color);
             }
             if past.has_rafters {
-                under.add_rafters(mesh, (start, end), roof.color);
+                // None is seen where another wing of the house goes on.
+                let is_inside = |ahead: f64, aside: f64| {
+                    let (x, y) = if is_long {
+                        (ahead, aside)
+                    } else {
+                        (-aside, ahead)
+                    };
+                    self.parts.iter().any(|(least, most)| {
+                        (least.0..most.0).contains(&x) && (least.1..most.1).contains(&y)
+                    })
+                };
+                under.add_rafters(mesh, (start, end), &is_inside, roof.color);
             }
             if is_hipped {
                 roof.face(mesh, &[eaves[1], eaves[2], ridge[1]]);
@@ -229,8 +239,8 @@ impl Wings {
 const EDGE_BOARD_M: f64 = 0.17;
 /// How far apart rafters are, how wide and high the end of one is, how far under the roof its
 /// top is and how far short of the edge it ends, in metres.
-const RAFTERS_APART_M: f64 = 0.75;
-const RAFTER_M: Plan = (0.09, 0.14);
+const RAFTERS_APART_M: f64 = 1.0;
+const RAFTER_M: Plan = (0.12, 0.15);
 const RAFTER_UNDER_M: f64 = 0.01;
 const RAFTER_SHORT_M: f64 = 0.08;
 /// How much of the colour of the roof its rafters keep, which lie in its shade.
@@ -295,8 +305,15 @@ impl Under<'_> {
         mesh.bare_from_here();
     }
 
-    /// Adds the ends of the rafters under both eaves, from the walls outward.
-    fn add_rafters(&self, mesh: &mut BuiltMesh, (start, end): Plan, color: [f32; 4]) {
+    /// Adds the ends of the rafters under both eaves, from the walls outward, but where the
+    /// house goes on there.
+    fn add_rafters(
+        &self,
+        mesh: &mut BuiltMesh,
+        (start, end): Plan,
+        is_inside: &dyn Fn(f64, f64) -> bool,
+        color: [f32; 4],
+    ) {
         let [red, green, blue, alpha] = color;
         let color = [
             red * RAFTER_KEEPS,
@@ -307,6 +324,11 @@ impl Under<'_> {
         let count = ((end - start) / RAFTERS_APART_M).floor().max(1.0);
         let apart = (end - start) / count;
         let (wide, high) = RAFTER_M;
+        let origin = (self.at)(0.0, 0.0, 0.0);
+        let (ahead, up) = (
+            (self.at)(1.0, 0.0, 0.0) - origin,
+            (self.at)(0.0, 0.0, 1.0) - origin,
+        );
         for (wall, edge) in [
             (self.walls.0, self.sides.0 + RAFTER_SHORT_M),
             (self.walls.1, self.sides.1 - RAFTER_SHORT_M),
@@ -315,10 +337,19 @@ impl Under<'_> {
             let top = |aside: f64| self.eaves_m + self.slope * out_m(aside) - RAFTER_UNDER_M;
             for step in 0..count as u32 {
                 let middle = start + (f64::from(step) + 0.5) * apart;
-                let along = (middle - wide * 0.5, middle + wide * 0.5);
-                let across = (wall.min(edge), wall.max(edge));
-                let rises = |aside: f64| (top(aside) - high, top(aside));
-                add_beam(mesh, self.at, (along, across), &rises, color);
+                if is_inside(middle, f64::midpoint(wall, edge)) {
+                    continue;
+                }
+                // It ends in an edge below: two faces that share it are enough.
+                let lines = [(-0.5, 0.0), (0.0, high), (0.5, 0.0)].map(|(aside, under)| {
+                    let place = |at: f64| {
+                        let ahead = middle + wide * aside;
+                        (self.at)(ahead, at, top(at) - under)
+                    };
+                    (place(wall), place(edge))
+                });
+                let looks = |line: usize| [-ahead, -up, ahead].get(line).copied().unwrap_or(-up);
+                mesh.ribbon(lines.into_iter(), &looks, color, &[]);
             }
         }
         mesh.bare_from_here();

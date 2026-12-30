@@ -11,6 +11,7 @@ use crate::paint::Plan;
 use crate::solid::half_round;
 use crate::style::Style;
 use crate::tile::Building;
+use ow_math::DVec3;
 
 /// How far the arch over a door and the frame round it stand out from the wall, in metres, and
 /// how much wider than the door the frame is on each side.
@@ -100,11 +101,11 @@ fn add_door_arch(
     ] {
         let color = linear(color, 1.0);
         let curve: Vec<Plan> = half_round(hung.middle_m, top_m, radius).collect();
-        for pair in curve.windows(2) {
-            let [from, to] = pair else { continue };
-            let at = |place: Plan| hung.at(place.0, place.1, out_m);
-            mesh.triangle([at((hung.middle_m, top_m)), at(*from), at(*to)], color);
-        }
+        let corners: Vec<DVec3> = curve
+            .iter()
+            .map(|place| hung.at(place.0, place.1, out_m))
+            .collect();
+        mesh.fan(&corners, color);
     }
 }
 
@@ -166,7 +167,7 @@ mod tests {
     use crate::covering::Eaves;
     use crate::mesh::BuiltMesh;
     use crate::tile::{BuiltTile, Purpose, Roof};
-    use crate::{Style, add_entrances, buildings_mesh};
+    use crate::{Style, add_entrances, buildings_look_as, buildings_mesh};
     use ow_geo::Geodetic;
     use ow_math::DVec3;
 
@@ -218,6 +219,20 @@ mod tests {
                 own > plain && own < plain + 600,
                 "{style:?}: {own}, not {plain}"
             );
+        }
+    }
+
+    /// Rafters of five faces each once took more memory than all else on a street.
+    #[test]
+    fn a_house_in_a_style_is_not_much_heavier_than_a_plain_one() {
+        let corners = |style| {
+            let tile = styled(style, 5.6, Roof::Gabled);
+            buildings_look_as(&tile, &|_| 0).positions.len()
+        };
+        let plain = corners(Style::Plain);
+        for style in Style::ALL {
+            let own = corners(style);
+            assert!(own < plain + 400, "{style:?}: {own}, not {plain}");
         }
     }
 

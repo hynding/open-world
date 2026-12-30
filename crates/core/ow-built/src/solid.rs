@@ -11,7 +11,7 @@ pub(crate) type At<'a> = &'a dyn Fn(f64, f64, f64) -> DVec3;
 pub(crate) type Span = (f64, f64);
 
 /// How many flat pieces the curve of an arch is made of.
-const ARCH_STEPS: u32 = 8;
+const ARCH_STEPS: u32 = 6;
 
 /// Adds a beam seen from all sides but from above, with level ends. `rises` gives its underside
 /// and its top at a distance along its second direction, so that it may slope that way.
@@ -96,30 +96,46 @@ pub(crate) fn add_arched_wall(
     let middle = f64::midpoint(x0, x1);
     let radius = (open * 0.5).min(high - springs).max(0.0);
     let (left, right) = (middle - open * 0.5, middle + open * 0.5);
-    // The face looks away from the building where `y` grows, and the back towards it.
-    let mut faces = |corners: [Span; 4]| {
-        let [a, b, c, d] = corners;
-        mesh.quad([b, a, d, c].map(|(x, up)| at(x, y, up)), color);
-        mesh.quad([a, b, c, d].map(|(x, up)| at(x, y - thick, up)), color);
-    };
-    faces([(x0, low), (left, low), (left, high), (x0, high)]);
-    faces([(right, low), (x1, low), (x1, high), (right, high)]);
     let curve: Vec<Span> = half_round(middle, springs, radius)
         .map(|(x, up)| (middle + (x - middle) * open * 0.5 / radius.max(1e-6), up))
         .collect();
-    for pair in curve.windows(2) {
-        let [from, to] = pair else { continue };
-        faces([*to, *from, (from.0, high), (to.0, high)]);
-    }
-    // Under the arch and beside it, and the two ends of the wall.
+    // The edge of the opening, from the foot of its right side over the top to its left.
     let mut round = vec![(right, low)];
     round.extend(&curve);
     round.push((left, low));
-    for pair in round.windows(2) {
-        let [from, to] = pair else { continue };
-        let corners = [(from, y), (from, y - thick), (to, y - thick), (to, y)];
-        mesh.quad(corners.map(|(place, y)| at(place.0, y, place.1)), color);
+    let origin = at(0.0, 0.0, 0.0);
+    let (ahead, out, up) = (
+        at(1.0, 0.0, 0.0) - origin,
+        at(0.0, 1.0, 0.0) - origin,
+        at(0.0, 0.0, 1.0) - origin,
+    );
+    // The face looks away from the building, and the back towards it.
+    let over = |edge: &Span| (edge.0, high);
+    let right_side = [((x1, low), (x1, high)), ((right, low), (right, high))];
+    let left_side = [((left, low), (left, high)), ((x0, low), (x0, high))];
+    let arch: Vec<(Span, Span)> = curve.iter().map(|edge| (*edge, over(edge))).collect();
+    for side in [&right_side[..], &arch, &left_side] {
+        let place = |place: Span, y: f64| at(place.0, y, place.1);
+        let face = side
+            .iter()
+            .map(|(low, high)| (place(*low, y), place(*high, y)));
+        mesh.ribbon(face, &|_| out, color, &[]);
+        let back = side
+            .iter()
+            .rev()
+            .map(|(low, high)| (place(*low, y - thick), place(*high, y - thick)));
+        mesh.ribbon(back, &|_| -out, color, &[]);
     }
+    // Under the arch and beside it, and the two ends of the wall.
+    let under = round
+        .iter()
+        .map(|place| (at(place.0, y, place.1), at(place.0, y - thick, place.1)));
+    let inward = |index: usize| {
+        let (x, height) = round.get(index).copied().unwrap_or_default();
+        ahead * (middle - x) + up * (springs - height).min(0.0)
+    };
+    let inward = |index: usize| inward(index).try_normalize().unwrap_or(-up);
+    mesh.ribbon(under, &inward, color, &[]);
     for (x, first, second) in [(x0, y, y - thick), (x1, y - thick, y)] {
         mesh.quad(
             [

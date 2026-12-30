@@ -33,3 +33,6 @@ strips of wood, and old hotels with ribs and zigzags. The map does not say any o
   before may be other ones after it.
 - The picture of all walls is 2048 by 3712 dots.
 - A new style is a line in the table and its code, and a new wall picture is a function.
+- What is drawn for every house of the finest tiles is kept light: a rafter is two faces and not
+  five, for as beams the rafters took more memory than the rest of a street, and far tiles lost
+  their detail for it. A test holds the weight of each style to a limit.
