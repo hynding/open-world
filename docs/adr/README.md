@@ -302,6 +302,7 @@ core crate, and any exception to the engineering standards.
 | [0345](0345-the-land-bends-the-wind.md) | Slopes, crests and buildings bend the wind near them, as part of a player's weather |
 | [0346](0346-rain-runs-along-the-kerbs.md) | Rain water runs down the gutters into the drains, drawn near the eye alone |
 | [0347](0347-parking-meters-take-money.md) | Parking meters take money, and cars get tickets |
+| [0348](0348-rain-is-seen-far-off.md) | Rain is seen far off, before it comes and after it has gone |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
