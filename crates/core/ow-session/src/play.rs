@@ -417,7 +417,7 @@ pub enum PlayerActivity {
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
