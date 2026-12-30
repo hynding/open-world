@@ -20,7 +20,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId, StandIn};
-use ow_vehicles::{CarKind, CarRules};
+use ow_vehicles::{CarKind, CarRules, TRAILER_PAINTS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -71,6 +71,8 @@ const SHOVED_WITHIN_S: f64 = 1.5;
 const TOLD_FOR_S: f64 = 6.0;
 /// How far from the middle of a car its length counts for how near somebody is, in metres.
 const LONG_M: f64 = 2.5;
+/// The share of the places with something in them where a trailer stands.
+const TRAILERS_SHARE: f64 = 0.025;
 /// A truck needs this much of the kerb to itself, in metres from middle to middle. Where cars
 /// stand side by side, this near, there is room for neither a truck nor a van.
 const TRUCK_ROOM_M: f64 = 7.4;
@@ -103,6 +105,16 @@ pub struct KerbWatch {
 /// A place's tile and its number there.
 pub(super) type PlaceKey = (TileId, u32);
 
+/// The number that what is so of the car at a place is made from.
+fn seed_of(key: PlaceKey) -> u64 {
+    tile_seed(key.0) ^ (u64::from(key.1) << 32)
+}
+
+/// What somebody is told when a car's alarm goes off, with a space before it, if it does.
+fn alarm_words(goes_off: bool) -> &'static str {
+    if goes_off { " Its alarm goes off." } else { "" }
+}
+
 /// A place with a car in it, whether or not the car is out.
 struct Kept {
     /// The number the car is made from.
@@ -116,6 +128,7 @@ struct Kept {
 
 /// A parked car that is out.
 struct Out {
+    kind: CarKind,
     /// Its width, height and length, in metres.
     size: Vec3,
     ground_drop: f32,
@@ -147,6 +160,8 @@ struct Awake {
     /// Who is about to run into it, and until when that counts, in
     /// simulated seconds.
     run_into: Option<(Option<PeerId>, f64)>,
+    /// The number that what is so of it is made from.
+    seed: u64,
 }
 
 /// The cars parked at the kerbs around the players.
@@ -197,6 +212,13 @@ impl Kerb {
         })
     }
 
+    /// Every car that is out: its place, its kind, where its middle is and the compass
+    /// direction it faces, in radians.
+    pub(super) fn standing(&self) -> impl Iterator<Item = (PlaceKey, CarKind, Geodetic, f64)> {
+        let out = self.out.iter();
+        out.map(|(key, car)| (*key, car.kind, car.place, car.heading_rad))
+    }
+
     /// What room each tile leaves at its kerbs.
     pub(super) fn rooms(&self) -> impl Iterator<Item = (TileId, &ParkingRoom)> {
         self.kept.iter().map(|(tile, (room, _))| (*tile, &**room))
@@ -223,7 +245,7 @@ impl Kerb {
     /// Whether no car stands in a place, or is to, or so near that there is no room.
     pub(super) fn is_free(&self, key: PlaceKey, at: DVec3) -> bool {
         self.kept.values().flat_map(|(_, kept)| kept).all(|kept| {
-            let apart_m = if kept.kind.is_large() {
+            let apart_m = if kept.kind.is_large() || kept.kind.needs_room() {
                 TRUCK_ROOM_M
             } else {
                 CAR_ROOM_M
@@ -241,7 +263,8 @@ impl Kerb {
             kept.iter().filter_map(move |kept| {
                 let key = (*tile, kept.place.number);
                 let out = self.out.get(&key)?;
-                let is_ordinary = !kept.kind.is_large() && car_paint(kept.id) == kept.color;
+                let is_ordinary = !(kept.kind.is_large() || kept.kind.needs_room())
+                    && car_paint(kept.id) == kept.color;
                 let half_m = (f64::from(out.size.x) * 0.5, f64::from(out.size.z) * 0.5);
                 is_ordinary.then_some((key, &kept.place, out.place, half_m))
             })
@@ -285,7 +308,17 @@ impl Kerb {
     }
 }
 
-/// Clears the places before and behind each box truck, and puts a smaller car where one would
+/// The paint of what is parked in a place, made from a number, where `lot` from 0 to 1 is
+/// drawn for it: now and then somebody's trailer.
+fn parked_paint(id: u64, lot: f64) -> [f32; 4] {
+    let trailers = TRAILER_PAINTS.len() as u64;
+    match TRAILER_PAINTS.get((id % trailers) as usize) {
+        Some([r, g, b]) if lot < TRAILERS_SHARE => [*r, *g, *b, 1.0],
+        _ => car_paint(id),
+    }
+}
+
+/// Clears the places before and behind each truck and each trailer, and puts a smaller car where one would
 /// stand side by side with others, in the bays of a car park.
 fn make_room_for_trucks(kept: &mut Vec<Kept>) {
     let places: Vec<DVec3> = kept.iter().map(|kept| kept.at).collect();
@@ -294,7 +327,8 @@ fn make_room_for_trucks(kept: &mut Vec<Kept>) {
             .iter()
             .any(|other| (0.1..SIDE_BY_SIDE_M).contains(&other.distance(at)))
     };
-    for car in kept.iter_mut().filter(|car| car.kind.is_large()) {
+    let is_big = |kind: CarKind| kind.is_large() || kind.needs_room();
+    for car in kept.iter_mut().filter(|car| is_big(car.kind)) {
         if is_beside(car.at) {
             car.color = plain_paint(u64::from(car.place.number));
             let [r, g, b, _] = car.color;
@@ -302,7 +336,7 @@ fn make_room_for_trucks(kept: &mut Vec<Kept>) {
         }
     }
     let mut trucks: Vec<DVec3> = Vec::new();
-    for car in kept.iter().filter(|car| car.kind == CarKind::BoxTruck) {
+    for car in kept.iter().filter(|car| car.kind.needs_room()) {
         if trucks.iter().all(|at| at.distance(car.at) > TRUCK_ROOM_M) {
             trucks.push(car.at);
         }
@@ -365,6 +399,7 @@ impl Kerb {
         self.empty.remove(&key);
         self.swept.remove(&key);
         let out = Out {
+            kind: car.kind,
             size: shape.size,
             ground_drop: shape.ground_drop,
             entity: car.entity,
@@ -440,7 +475,7 @@ impl PlayServer {
                     // The first number drawn said that there is a car.
                     let _ = rng.next_f64();
                     let id = rng.next_u64();
-                    let color = car_paint(id);
+                    let color = parked_paint(id, rng.next_f64());
                     let at = Geodetic::from_degrees(
                         place.point.latitude_deg,
                         place.point.longitude_deg,
@@ -568,6 +603,7 @@ impl PlayServer {
             arrived.push((
                 key,
                 Out {
+                    kind: kept.kind,
                     size,
                     ground_drop,
                     entity,
@@ -635,6 +671,7 @@ impl PlayServer {
                 index,
                 net_id: unit.net_id,
                 run_into: None,
+                seed: 0,
             });
         }
     }
@@ -659,7 +696,7 @@ impl PlayServer {
         let least = self.garage.fuel.found_least.clamp(0.0, 1.0);
         if let Some(unit) = self.cars.get_mut(index) {
             // Nobody leaves every car with a full tank.
-            let seed = tile_seed(key.0) ^ TANK_SALT ^ (u64::from(key.1) << 32);
+            let seed = seed_of(key) ^ TANK_SALT;
             let share = (SeededRng::new(seed).next_u64() >> 32) as f64 / f64::from(u32::MAX);
             unit.fuel = least + (1.0 - least) * share;
         }
@@ -711,6 +748,7 @@ impl PlayServer {
                 && let Some(awake) = self.kerb.awake.last_mut()
             {
                 awake.run_into = Some((driver, until));
+                awake.seed = seed_of(key);
             }
         }
     }
@@ -735,21 +773,25 @@ impl PlayServer {
                 .as_vec3();
             if velocity.x.hypot(velocity.z) >= SHOVED_FROM_M_S {
                 awake.run_into = None;
-                drivers.push(driver);
+                drivers.push((driver, awake.index, awake.seed));
             } else if now > until {
                 awake.run_into = None;
             }
         }
-        for driver in drivers {
+        for (driver, index, seed) in drivers {
             self.kerb.struck += 1;
             context
                 .ports
                 .telemetry
                 .log(Severity::Info, "play", "a car ran into a parked car");
+            let alarm = alarm_words(self.set_off_alarm(index, seed, context));
             let Some(peer) = driver else { continue };
             let law = self.offend_if_seen(peer, ow_agents::Offence::Collision, context);
             if let Some(player) = self.players.get_mut(&peer) {
-                player.said = Some((format!("You ran into a parked car.{law}"), now + TOLD_FOR_S));
+                player.said = Some((
+                    format!("You ran into a parked car.{alarm}{law}"),
+                    now + TOLD_FOR_S,
+                ));
             }
         }
     }
@@ -759,7 +801,8 @@ impl PlayServer {
         self.kerb
             .in_reach(here)
             .and_then(|(key, _)| self.kerb.out.get(&key))
-            .map(|car| format!("Press E to take {}", CarKind::of_size(car.size).name()))
+            .filter(|car| car.kind.is_driven())
+            .map(|car| format!("Press E to take {}", car.kind.name()))
     }
 
     /// Has a player on foot drive off in the parked car within reach.
@@ -774,6 +817,9 @@ impl PlayServer {
         let Some((key, _)) = self.kerb.in_reach(player.place.to_ecef()) else {
             return false;
         };
+        if (self.kerb.out.get(&key)).is_none_or(|car| !car.kind.is_driven()) {
+            return false;
+        }
         let Some(index) = self.wake(key, context) else {
             return false;
         };
@@ -784,10 +830,17 @@ impl PlayServer {
             "play",
             "a player drove off in someone's parked car",
         );
-        let law = self.offend_if_seen(peer, ow_agents::Offence::TakeCar, context);
+        // Everybody around hears an alarm.
+        let is_heard = self.set_off_alarm(index, seed_of(key), context);
+        let law = if is_heard {
+            self.offend(peer, ow_agents::Offence::TakeCar, context)
+        } else {
+            self.offend_if_seen(peer, ow_agents::Offence::TakeCar, context)
+        };
+        let alarm = alarm_words(is_heard);
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
         if let Some(player) = self.players.get_mut(&peer) {
-            player.said = Some((format!("This is someone's car.{law}"), until));
+            player.said = Some((format!("This is someone's car.{alarm}{law}"), until));
         }
         true
     }

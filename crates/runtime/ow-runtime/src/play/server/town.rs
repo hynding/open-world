@@ -9,6 +9,7 @@
 
 mod aim;
 mod asking;
+mod block;
 mod brawl;
 mod buskers;
 mod chats;
@@ -20,6 +21,7 @@ mod drivers;
 mod fares;
 pub(super) mod festive;
 mod film;
+mod fixtures;
 mod grip;
 pub(super) mod guises;
 mod halls;
@@ -64,10 +66,13 @@ pub use doings::DailyWatch;
 pub use fares::FareWatch;
 pub(super) use fares::Shift;
 pub(super) use film::Extra;
+pub use fixtures::FixtureWatch;
+pub(super) use fixtures::Fixtures;
 pub use halls::HallWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
-pub use law::{LawWatch, Seek};
+pub use law::{LawWatch, LookFrom, Seek, SeenFrom};
+pub(in crate::play) use mail::mail_on_foot;
 pub(super) use missions::{Jobs, Missions};
 pub use missions::{MissionState, MissionWatch};
 pub use property::HouseWatch;
@@ -76,6 +81,8 @@ pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
+pub use sleep::SleepWatch;
+pub(super) use sleep::{Asleep, sleep_prompt};
 pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
@@ -616,6 +623,8 @@ pub(super) struct Town {
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
+    /// The footpaths that are being looked over for where one can be.
+    market_search: Option<market::Search>,
     /// Where water comes up out of the ground, which people walk round.
     wet: Vec<Geodetic>,
     /// Places along the walls that players have built.
@@ -647,12 +656,14 @@ pub(super) struct Town {
     strike_watch: StrikeWatch,
     /// How many blows have landed or missed, for drawing where they land.
     blows: u64,
+    /// The roads the police have closed, and how long each player has driven on with the
+    /// police after them, in seconds.
+    blocks: Vec<block::Block>,
+    driven_on_s: BTreeMap<PeerId, f64>,
     /// The officers out looking for players.
     officers: Vec<law::Officer>,
     /// Where the police saw each player last whom they look for.
     last_seen: BTreeMap<PeerId, Geodetic>,
-    /// Who lies asleep, at home or in a hotel.
-    asleep: BTreeSet<PeerId>,
     /// How each player who is at the wheel drives, for the police on patrol.
     driven: BTreeMap<PeerId, patrol::Driven>,
     /// Their helicopters.
@@ -706,7 +717,7 @@ pub(crate) fn inside(corners: &[(f64, f64)], point: (f64, f64)) -> bool {
 }
 
 /// The place a distance east and north of a frame's origin, at a height.
-fn offset(frame: &LocalFrame, east_m: f64, north_m: f64, height_m: f64) -> Geodetic {
+pub(super) fn offset(frame: &LocalFrame, east_m: f64, north_m: f64, height_m: f64) -> Geodetic {
     let at = Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, -north_m)));
     Geodetic::new(at.latitude_rad, at.longitude_rad, height_m)
 }
@@ -857,6 +868,7 @@ impl Town {
             looks_for_yard_sales: BTreeMap::new(),
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
+            market_search: None,
             wet: Vec::new(),
             parked: Vec::new(),
             shops: Vec::new(),
@@ -872,9 +884,10 @@ impl Town {
             strike,
             strike_watch: StrikeWatch::default(),
             blows: 0,
+            blocks: Vec::new(),
+            driven_on_s: BTreeMap::new(),
             officers: Vec::new(),
             last_seen: BTreeMap::new(),
-            asleep: BTreeSet::new(),
             driven: BTreeMap::new(),
             eyes: Vec::new(),
             law_watch: LawWatch::default(),
@@ -1871,6 +1884,7 @@ impl PlayServer {
         }
         self.step_halls(context);
         let turn = self.street_turn(context.clock.simulated_seconds());
+        self.town.search_for_markets(&self.ceded, &self.ground);
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;
@@ -1923,8 +1937,7 @@ impl PlayServer {
             }
             let on_stage = turn.on_stage();
             if turn.has_market || on_stage.is_some() {
-                self.town
-                    .look_for_markets(&players, &self.ceded, &self.ground);
+                self.town.look_for_markets(&players);
             }
             let market = self.town.set_markets_out(
                 turn.has_market,
@@ -2068,9 +2081,10 @@ impl PlayServer {
         }
 
         self.step_knocks(dt, context);
-        self.step_sleep(context);
+        self.step_sleep(dt, context);
         self.step_patrols(context);
         self.step_law(dt, context);
+        self.step_blocks(context);
         self.step_company(dt, context);
         self.step_fares(dt, context);
         self.step_rounds(context);
@@ -2357,6 +2371,11 @@ impl PlayServer {
         }
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
+            Panel::Closed if player.driving.is_some() => {
+                if line == 0 {
+                    self.hitch_from_seat(peer, context);
+                }
+            }
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Job => self.answer_job(peer, line, context),
             Panel::Friend { friend, page, .. } => {

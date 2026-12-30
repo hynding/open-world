@@ -365,6 +365,28 @@ impl Town {
         self.people.push(person);
     }
 
+    /// How somebody with a number looks out of doors.
+    pub(in crate::play::server) fn looks_of(&self, id: u64) -> Appearance {
+        on_the_street(id, self.person_size)
+    }
+
+    /// Has somebody who was elsewhere go about the town as everyone does, from a place and
+    /// facing a compass direction in radians.
+    pub(in crate::play::server) fn goes_on(
+        &mut self,
+        id: u64,
+        at: Geodetic,
+        facing_rad: f64,
+        world: &mut World,
+    ) {
+        let mut person = self.someone_at(id, at, facing_rad, world);
+        if self.stretches.contains_key(&person.tile) {
+            // Over to the path first, as from a bus.
+            person.at_stop = Some(super::AtStop::Leaving);
+        }
+        self.people.push(person);
+    }
+
     /// Someone who belongs to no place on the streets, put out at a place.
     /// They walk on from there along the nearest road, or to and fro where
     /// there is none.
@@ -752,7 +774,7 @@ impl PlayServer {
                     | Craft::Plane { .. }
                     | Craft::Helicopter { .. } => (GETS_ABOARD_WITHIN_M, usize::MAX),
                     // One sits behind whoever rides a motorcycle or jet ski.
-                    Craft::Bike(_) | Craft::JetSki(_) => (
+                    Craft::Bike(_) | Craft::DirtBike { .. } | Craft::JetSki(_) => (
                         GETS_IN_WITHIN_M,
                         usize::from(self.friends_aboard(player) == 0),
                     ),
@@ -763,6 +785,7 @@ impl PlayServer {
                     | Craft::Horse { .. }
                     | Craft::Dinghy(_)
                     | Craft::Paddleboard(_)
+                    | Craft::Kayak(_)
                     | Craft::Windsurfer(_) => return None,
                 };
             } else if player.along.is_some() {

@@ -19,6 +19,9 @@ const SETTLE_SECONDS: f64 = 10.0;
 /// How near someone must be on the player's screen for them to press, in
 /// metres: just within the reach of a push, which is 1.6 m.
 const PRESS_WITHIN_M: f64 = 1.5;
+/// How far off the way the player faces on their own screen someone may be for them to press,
+/// in radians. A push only reaches forward, and turning round to somebody takes a moment.
+const PRESS_AHEAD_RAD: f64 = 0.8;
 /// How long a press is given to be answered before another, in seconds.
 const ANSWER_S: f64 = 1.5;
 /// People this near someone just pushed over are left alone, in metres.
@@ -102,7 +105,8 @@ pub fn check_rewind(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Rewind
         shared.input.heading_rad = east.atan2(north) as f32;
         shared.input.forward = 1.0;
         shared.input.sprint = away_m > 4.0;
-        if away_m < PRESS_WITHIN_M && wait == 0 {
+        let off_rad = ow_math::wrap_angle(east.atan2(north) - shared.facing_rad);
+        if away_m < PRESS_WITHIN_M && off_rad.abs() < PRESS_AHEAD_RAD && wait == 0 {
             shared.input.push_presses += 1;
             presses += 1;
             wait = (ANSWER_S * RATE_HZ) as u32;

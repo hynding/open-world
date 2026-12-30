@@ -10,6 +10,7 @@ use crate::billboard::add_billboards;
 use crate::dressing::{add_dressing, has_strip};
 use crate::facade::is_house;
 use crate::fittings::FittingKind;
+use crate::garage::{GarageIn, garage_up_m};
 use crate::hall::{HallIn, add_hall_doors, hall_doorway};
 use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, EIGHT_STEPS_UP, Hole, LESS_DEEP, MOST_LESS_DEEP, OPEN_DOOR, Site,
@@ -133,11 +134,45 @@ struct Stretch {
     verge_m: Option<Plan>,
 }
 
+impl Stretch {
+    /// The corner least east and north of what holds it, and the one opposite.
+    fn area(&self) -> (Plan, Plan) {
+        widened((self.from, self.from), self.to)
+    }
+}
+
 /// The streets and alleys of a tile, in metres east and north of `middle`.
 pub(crate) struct Streets {
     middle: GeoPoint,
     metres_per_degree: Plan,
     stretches: Vec<Stretch>,
+    /// The corner least east and north, and the one opposite, of what holds each
+    /// [`TOGETHER`] stretches that follow one another. They are often of one road, so most of
+    /// a tile's are passed over at once.
+    bounds: Vec<(Plan, Plan)>,
+    /// How far the widest road ends from its line, in metres.
+    widest_m: f64,
+}
+
+/// How many stretches are looked at, or passed over, together.
+const TOGETHER: usize = 16;
+/// An area that holds nothing, to be widened.
+const NOWHERE: (Plan, Plan) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+
+/// An area, by its corners least and most east and north, widened to hold a place.
+fn widened((least, most): (Plan, Plan), at: Plan) -> (Plan, Plan) {
+    (
+        (least.0.min(at.0), least.1.min(at.1)),
+        (most.0.max(at.0), most.1.max(at.1)),
+    )
+}
+
+/// Whether two areas are within so many metres of each other each way.
+fn are_near(one: (Plan, Plan), other: (Plan, Plan), within_m: f64) -> bool {
+    let meet = |least: f64, most: f64, its_least: f64, its_most: f64| {
+        least <= its_most + within_m && most >= its_least - within_m
+    };
+    meet(one.0.0, one.1.0, other.0.0, other.1.0) && meet(one.0.1, one.1.1, other.0.1, other.1.1)
 }
 
 impl Streets {
@@ -152,6 +187,8 @@ impl Streets {
             middle,
             metres_per_degree: (east, METRES_PER_DEGREE),
             stretches: Vec::new(),
+            bounds: Vec::new(),
+            widest_m: 0.0,
         };
         streets.add(&tile.roads);
         Some(streets)
@@ -181,30 +218,54 @@ impl Streets {
 
     /// Only the streets for people on foot of a tile and of the roads `beside` it.
     pub(crate) fn on_foot(&self, tile: &BuiltTile, beside: &[&Road]) -> Self {
-        let mut streets = Self {
-            stretches: Vec::new(),
-            ..*self
-        };
+        let mut streets = self.none();
         streets.add_on_foot(tile.roads.iter().chain(beside.iter().copied()));
         streets
     }
 
     /// Only those that a way ahead from inside an area can come to within so many metres. The
     /// area goes from its corner least east and north to the one opposite.
-    pub(crate) fn within(&self, (least, most): (Plan, Plan), within_m: f64) -> Self {
-        let is_near = |stretch: &&Stretch| {
-            // The least square a road is met, the farther its line is behind its edge.
-            let reach_m = within_m + stretch.edge_m / LOOKS_AT;
-            let meets = |a: f64, b: f64, least: f64, most: f64| {
-                a.min(b) <= most + reach_m && a.max(b) >= least - reach_m
-            };
-            meets(stretch.from.0, stretch.to.0, least.0, most.0)
-                && meets(stretch.from.1, stretch.to.1, least.1, most.1)
-        };
+    pub(crate) fn within(&self, area: (Plan, Plan), within_m: f64) -> Self {
+        // The least square a road is met, the farther its line is behind its edge.
+        let reach_m = |edge_m: f64| within_m + edge_m / LOOKS_AT;
+        let mut streets = self.none();
+        for stretch in self.near(area, reach_m(self.widest_m)) {
+            if are_near(stretch.area(), area, reach_m(stretch.edge_m)) {
+                streets.push(*stretch);
+            }
+        }
+        streets
+    }
+
+    /// Streets in the same frame, with none in it.
+    fn none(&self) -> Self {
         Self {
-            stretches: self.stretches.iter().filter(is_near).copied().collect(),
+            stretches: Vec::new(),
+            bounds: Vec::new(),
+            widest_m: 0.0,
             ..*self
         }
+    }
+
+    fn push(&mut self, stretch: Stretch) {
+        if self.stretches.len().is_multiple_of(TOGETHER) {
+            self.bounds.push(NOWHERE);
+        }
+        if let Some(bounds) = self.bounds.last_mut() {
+            *bounds = widened(widened(*bounds, stretch.from), stretch.to);
+        }
+        self.widest_m = self.widest_m.max(stretch.edge_m);
+        self.stretches.push(stretch);
+    }
+
+    /// Those within so many metres of an area each way, in their order.
+    fn near(&self, area: (Plan, Plan), within_m: f64) -> impl Iterator<Item = &Stretch> {
+        self.stretches
+            .chunks(TOGETHER)
+            .zip(&self.bounds)
+            .filter(move |(_, bounds)| are_near(**bounds, area, within_m))
+            .flat_map(|(stretches, _)| stretches)
+            .filter(move |stretch| are_near(stretch.area(), area, within_m))
     }
 
     fn add_road(&mut self, road: &Road, is_alley: bool) {
@@ -222,7 +283,7 @@ impl Streets {
                 edge_m,
                 verge_m,
             };
-            self.stretches.push(stretch);
+            self.push(stretch);
         }
     }
 
@@ -284,22 +345,32 @@ impl Streets {
             .min_by(|a, b| hypot(a.0, a.1).total_cmp(&hypot(b.0, b.1)))
     }
 
+    /// The streets, or the alleys, that may be near enough for a wall between these corners
+    /// of a building to look on. The corners are in metres from the place `offset`.
+    fn around(&self, offset: Plan, corners: &[Plan], alleys: bool) -> Vec<&Stretch> {
+        let area = corners.iter().fold(NOWHERE, |area, corner| {
+            widened(area, (offset.0 + corner.0, offset.1 + corner.1))
+        });
+        self.near(area, looks_within_m(alleys) * NEARLY)
+            .filter(|stretch| stretch.is_alley == alleys)
+            .collect()
+    }
+
     /// How far the nearest street, or alley, is that a wall looks on from its
-    /// middle, and the height of the road there, both in metres.
-    fn seen_from(&self, middle: Plan, outward: Plan, alleys: bool) -> Option<(f64, f64)> {
-        let within = if alleys {
-            ALLEY_WITHIN_M
-        } else {
-            STREET_WITHIN_M
-        };
+    /// middle, and the height of the road there, both in metres. `around` are
+    /// those [near enough](Self::around).
+    fn seen_from(
+        around: &[&Stretch],
+        middle: Plan,
+        outward: Plan,
+        alleys: bool,
+    ) -> Option<(f64, f64)> {
+        let within = looks_within_m(alleys);
         let mut nearest: Option<(f64, f64)> = None;
         // Nothing farther than this is asked how far exactly, a little more
         // than what can still be the nearest.
         let mut farthest_m2 = within * within * NEARLY;
-        for stretch in &self.stretches {
-            if stretch.is_alley != alleys {
-                continue;
-            }
+        for stretch in around {
             let way = (stretch.to.0 - stretch.from.0, stretch.to.1 - stretch.from.1);
             let to = (middle.0 - stretch.from.0, middle.1 - stretch.from.1);
             let square = (way.0 * way.0 + way.1 * way.1).max(1e-9);
@@ -318,6 +389,15 @@ impl Streets {
             }
         }
         nearest
+    }
+}
+
+/// How far a wall looks for a street, or for an alley, in metres.
+fn looks_within_m(alleys: bool) -> f64 {
+    if alleys {
+        ALLEY_WITHIN_M
+    } else {
+        STREET_WITHIN_M
     }
 }
 
@@ -343,6 +423,7 @@ fn wall_on(
     alleys: bool,
 ) -> Option<Wall> {
     let offset = streets.plan(first);
+    let around = streets.around(offset, corners, alleys);
     let walls: Vec<Wall> = corners
         .iter()
         .zip(corners.iter().cycle().skip(1))
@@ -363,7 +444,7 @@ fn wall_on(
                 along,
                 out,
                 length_m,
-                road_m: streets.seen_from(middle, out, alleys)?,
+                road_m: Streets::seen_from(&around, middle, out, alleys)?,
             })
         })
         .collect();
@@ -412,7 +493,7 @@ fn add_on_walls(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32)
         let whole = lost & ((1 << OPEN_DOOR) - 1) == 0;
         let open = door_steps(lost);
         if !trades && whole && building.roof != Roof::Deck {
-            add_entrance(mesh, &streets, building, open);
+            add_entrance(mesh, &streets, building, (open, garage_up_m(lost)));
         }
     }
     add_hall_doors(mesh, tile, lost_walls);
@@ -522,7 +603,12 @@ pub(crate) fn corners_of(building: &Building, site: &Site) -> Vec<Plan> {
     corners
 }
 
-fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, open: Option<u32>) {
+fn add_entrance(
+    mesh: &mut BuiltMesh,
+    streets: &Streets,
+    building: &Building,
+    (open, garage_up): (Option<u32>, Option<f64>),
+) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -553,7 +639,16 @@ fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, op
                 middle_m: *middle_m,
                 size_m: *size_m,
             }
-            .add(mesh, kind, color, open.filter(|_| kind == Kind::Single));
+            .add(
+                mesh,
+                kind,
+                color,
+                match kind {
+                    Kind::Single => open.map(|steps| f64::from(steps) * DOOR_STEP_M),
+                    Kind::Garage => garage_up,
+                    Kind::Double => None,
+                },
+            );
         }
     };
     hang(&doors.alley, Kind::Garage, doors.garage_color);
@@ -620,6 +715,8 @@ pub(crate) struct Doorway {
     pub(crate) aside_m: f64,
     /// What people walk into here, if it is not a house.
     pub(crate) hall: Option<HallIn>,
+    /// Its garage, if that is to be a room.
+    pub(crate) garage: Option<GarageIn>,
 }
 
 /// The houses of a tile whose front doors stand open, and its halls.
@@ -694,9 +791,30 @@ impl<'a> OpenDoors<'a> {
             deep_m: home_deep_m(lost),
             aside_m: ASIDE_M,
             hall: None,
+            garage: garage_up_m(lost).and_then(|up_m| {
+                let (wall, middle_m, size_m) = doors.garage.as_ref().or(doors.alley.as_ref())?;
+                let hung = Hung {
+                    site: &site,
+                    building: house,
+                    wall,
+                    middle_m: *middle_m,
+                    size_m: *size_m,
+                };
+                GarageIn::of(&hung, &corners, hung.foot_m(Kind::Garage)?, up_m)
+            }),
         };
         take(&hung, &doorway, steps);
         Some((site, corners, doorway))
+    }
+
+    /// The colour of a house's garage door.
+    pub(crate) fn garage_color(&mut self, index: u32) -> Option<[f32; 4]> {
+        let tile = self.tile;
+        let house = tile.buildings.get(index as usize)?;
+        let streets = self.streets.get_or_insert_with(|| Streets::of(tile));
+        let site = Site::at(house.footprint.first().copied()?, f64::from(house.base_m));
+        let doors = doors_of(streets.as_ref()?, house, &corners_of(house, &site))?;
+        Some(linear(doors.garage_color, 1.0))
     }
 
     /// Adds the steps up to the front door of a house that stands open to the tile's mesh, for
@@ -977,11 +1095,11 @@ impl Hung<'_> {
         Some(ground + if kind == Kind::Single { STEP_M } else { 0.0 })
     }
 
-    fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3], open: Option<u32>) {
+    fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3], open: Option<f64>) {
         let Some(foot) = self.foot_m(kind) else {
             return;
         };
-        let foot = foot + f64::from(open.unwrap_or(0)) * DOOR_STEP_M;
+        let foot = foot + open.unwrap_or(0.0);
         let open = open.is_some();
         let half = self.size_m.0 / 2.0;
         let (start, end) = (self.middle_m - half, self.middle_m + half);
@@ -1006,7 +1124,8 @@ impl Hung<'_> {
             }
             let leaf = |along: f64, up: f64| self.at(along, up, -WALL_THICKNESS_M - DOOR_OUT_M);
             let hung = start - self.size_m.0;
-            if hung > 0.0 {
+            // The door of a garage goes up, and is hung by whoever runs the world.
+            if hung > 0.0 && kind == Kind::Single {
                 mesh.quad(
                     [
                         leaf(start, foot),
@@ -1339,6 +1458,43 @@ pub(crate) mod tests {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |range, height| {
                 (range.0.min(height), range.1.max(height))
             })
+    }
+
+    #[test]
+    fn streets_are_passed_over_together_only_where_none_of_them_is_near() {
+        let mut streets = Streets::of(&street()).unwrap().none();
+        let mut rng = SeededRng::new(5);
+        let mut at = (0.0, 0.0);
+        for number in 0..200 {
+            // Now and then the next road begins somewhere else.
+            if number % 23 == 0 {
+                at = (rng.range(-900.0, 900.0), rng.range(-900.0, 900.0));
+            }
+            let to = (at.0 + rng.range(-60.0, 60.0), at.1 + rng.range(-60.0, 60.0));
+            streets.push(Stretch {
+                from: at,
+                to,
+                heights_m: (0.0, 0.0),
+                is_alley: number % 5 == 0,
+                edge_m: rng.range(3.0, 12.0),
+                verge_m: None,
+            });
+            at = to;
+        }
+        let mut some = 0;
+        for _ in 0..200 {
+            let corner = (rng.range(-900.0, 900.0), rng.range(-900.0, 900.0));
+            let area = widened((corner, corner), (corner.0 + 20.0, corner.1 + 15.0));
+            let found: Vec<Plan> = streets.near(area, 60.0).map(|one| one.from).collect();
+            let all = streets.stretches.iter();
+            let are: Vec<Plan> = all
+                .filter(|one| are_near(one.area(), area, 60.0))
+                .map(|one| one.from)
+                .collect();
+            some += usize::from(!found.is_empty());
+            assert_eq!(found, are);
+        }
+        assert!((20..200).contains(&some), "{some}");
     }
 
     #[test]

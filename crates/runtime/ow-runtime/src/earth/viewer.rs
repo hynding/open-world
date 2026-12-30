@@ -1,6 +1,8 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::airliners::AirRoute;
+use crate::body::Fineness;
+use crate::dates::moment_text;
 use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
@@ -52,6 +54,7 @@ use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
 use crate::earth::roam::{Roam, World};
 use crate::earth::run_layer::RunLayer;
+use crate::earth::runoff::{self, RunoffLayer};
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
@@ -63,6 +66,7 @@ use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
 use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
+use crate::earth::studio::{Ask, Studio};
 use crate::earth::swash::SwashLayer;
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
@@ -89,21 +93,24 @@ use crate::telescope_mesh::LOOKS_FROM_M;
 use crate::voyages::SeaRoute;
 use crate::{
     ClientContext, ClientModule, Device, DoorRequest, DoorStands, Entry, Menu, PlacedLandmark,
-    PlacedWheel, Pressed, Settings, Spelling, StoredGame,
+    PlacedWheel, Pressed, Settings, Spelling, Steering, StoredGame,
 };
 use ow_agents::Holiday;
 use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
-use ow_built::{Building, LabelKind, PavedArea, Road};
+use ow_built::{Building, Label, LabelKind, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope, white_share};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort, SeaDesc,
+    Focus, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort,
+    SeaDesc,
 };
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
-use ow_session::{Appearance, Dents, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
+use ow_session::{
+    Appearance, Dents, NetId, PlayerActivity, PlayerStatus, ReplicatedEntity, Snapshot, StandIn,
+};
 use ow_sky::WorldTime;
 use ow_sound::NoiseKind;
 use ow_terrain::TerrainTile;
@@ -125,6 +132,11 @@ const FOUNTAIN_HEARD_M: f64 = 60.0;
 const TALK_SHOWN_S: f64 = 10.0;
 /// How tall most of what shadows fall on is, in metres.
 const TALL_M: f64 = 40.0;
+/// How far off what is sharp in a picture is taken to be when nothing is in the middle of it,
+/// in metres.
+const FAR_FOCUS_M: f64 = 300.0;
+/// How near a name on the map has to be to say where a picture was taken, in metres.
+const NAMED_WITHIN_M: f64 = 120.0;
 /// Something no farther than this over or under the land, in metres, stands on it.
 const ON_LAND_WITHIN_M: f64 = 0.9;
 /// Once detail is this many times coarser than the tier's own, because the
@@ -139,6 +151,10 @@ const SHADOWS_BACK_AFTER_S: f64 = 60.0;
 const TOLD_EVERY_M: f64 = 50.0;
 /// The least time between two such lines, in seconds.
 const TOLD_EVERY_S: f64 = 2.0;
+/// How long the eyes of somebody who falls asleep take to shut, in seconds, and how much darker
+/// everything is to shut ones, in stops.
+const EYES_SHUT_IN_S: f64 = 1.2;
+const SHUT_STOPS: f32 = 14.0;
 /// How many times a second the view moves up and down in an earthquake.
 const SHAKE_HZ: f64 = 2.3;
 /// How far the view turns for each metre the ground travels in an
@@ -337,6 +353,8 @@ pub struct EarthViewer {
     play: Option<Play>,
     /// The player's own runs of a challenge.
     runs: RunLayer,
+    /// Their pictures, and the films they make of what happened.
+    studio: Studio,
     /// The player's challenges, and the one they are making.
     maker: MakerLayer,
     /// Who the player is together with.
@@ -400,6 +418,7 @@ pub struct EarthViewer {
     dust: DustLayer,
     marks: MarkLayer,
     puddles: PuddleLayer,
+    runoff: RunoffLayer,
     kelp: KelpLayer,
     seabed: SeabedLife,
     bay: BayLife,
@@ -415,6 +434,8 @@ pub struct EarthViewer {
     /// The dark edge of what is seen through a telescope, and whether the player looks
     /// through one.
     scope: (ScopeEdge, bool),
+    /// How far the player's eyes are shut in sleep, 0 to 1.
+    eyes_shut: f64,
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -806,6 +827,7 @@ impl EarthViewer {
                 .play
                 .then(|| Play::new(&config, config.start.heading_rad)),
             runs: RunLayer::default(),
+            studio: Studio::default(),
             maker: MakerLayer::default(),
             friends: FriendLayer::default(),
             menu: None,
@@ -850,6 +872,7 @@ impl EarthViewer {
             dust: DustLayer::default(),
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
+            runoff: RunoffLayer::default(),
             kelp: KelpLayer::default(),
             seabed: SeabedLife::default(),
             bay: BayLife::default(),
@@ -861,6 +884,7 @@ impl EarthViewer {
             airliners: AirlinerLayer::default(),
             voyages: VoyageLayer::default(),
             scope: (ScopeEdge::default(), false),
+            eyes_shut: 0.0,
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             kites: KiteLayer::default(),
             flags: FlagLayer::default(),
@@ -1343,7 +1367,24 @@ impl EarthViewer {
         }
         // While pictures are taken the camera has the controls, and the
         // player stands as they were.
-        let input = if play.photo.is_some() || is_choosing {
+        let walks = (play.photo.as_ref())
+            .is_some_and(|photo| photo.is_in_hand() && !photo.is_of_self() && !is_choosing);
+        let input = if walks {
+            // The phone turns the view; the feet still do as they are told.
+            play.controls.steer(Steering {
+                forward: context.steering.forward,
+                right: context.steering.right,
+                ..Steering::default()
+            });
+            let feet: Vec<InputEvent> = (context.input.iter().copied())
+                .filter(|event| {
+                    let goes =
+                        |key| matches!(key, Key::W | Key::A | Key::S | Key::D | Key::ShiftLeft);
+                    matches!(event, InputEvent::Key { key, .. } if goes(*key))
+                })
+                .collect();
+            play.controls.handle(&feet, context.elapsed_seconds)
+        } else if play.photo.is_some() || is_choosing {
             play.controls.let_go();
             play.controls.handle(&[], 0.0)
         } else {
@@ -1622,10 +1663,13 @@ impl EarthViewer {
                 || status.planned.is_some()
                 || !status.panel.is_empty(),
             low_m: low_m(&followed.appearance),
+            towed_m: crate::client::towed_m(things, followed.id),
+            leans: leans_out(followed).dot(heads_right(place, play.controls.rig().heading_rad)),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,
             place,
+            leans_m: leans_out(followed),
             throws,
             is_helped: context.settings.aim_help,
         });
@@ -1691,8 +1735,10 @@ impl EarthViewer {
                         .as_ref()
                         .is_none_or(|built| built.has_finest_at(latitude_rad, longitude_rad)))
         });
-        let changed = play.activity != Some(status.activity);
-        let above = (drawn && (changed || !play.height_logged))
+        // Where a film goes is not where the player is.
+        let is_present = !context.is_another_moment();
+        let changed = is_present && play.activity != Some(status.activity);
+        let above = (is_present && drawn && (changed || !play.height_logged))
             .then_some(place)
             .and_then(|place| ground_m(place.latitude_rad, place.longitude_rad))
             .map(|ground| {
@@ -1725,9 +1771,9 @@ impl EarthViewer {
         let here = followed.transform.translation;
         let since_s = play.told_at.map_or(0.0, |told| told.1) + context.elapsed_seconds;
         let went_m = play.told_at.map_or(0.0, |told| told.0.distance(here));
-        if changed || play.told_at.is_none() {
+        if changed || (is_present && play.told_at.is_none()) {
             play.told_at = Some((here, 0.0));
-        } else if went_m >= TOLD_EVERY_M && since_s >= TOLD_EVERY_S {
+        } else if is_present && went_m >= TOLD_EVERY_M && since_s >= TOLD_EVERY_S {
             play.told_at = Some((here, 0.0));
             context.ports.telemetry.log(
                 Severity::Info,
@@ -1898,7 +1944,10 @@ impl EarthViewer {
         let taking = Self::pressed(context.input, Key::P)
             && play.photo.is_none()
             && self.menu.is_none()
-            && !(self.runs.has_keys() || self.maker.has_keys() || self.friends.has_keys())
+            && !(self.runs.has_keys()
+                || self.maker.has_keys()
+                || self.friends.has_keys()
+                || self.studio.has_keys())
             && !play.controls.is_typing()
             && status.panel.is_empty()
             && !self.map_on;
@@ -1912,15 +1961,38 @@ impl EarthViewer {
                 followed.transform.translation,
                 &ground_m,
             );
+            if photo.is_in_hand() {
+                if !photo.is_of_self() {
+                    let (heading_rad, pitch_rad) = (photo.pose.heading_rad, photo.pose.pitch_rad);
+                    let away_m = play.controls.rig().distance_m;
+                    play.controls.aim_at(heading_rad, pitch_rad, away_m);
+                }
+                let transform = &followed.transform;
+                let eyes = play.controls.eyes(transform, status.activity, &room);
+                let frame = LocalFrame::at(place);
+                let ahead = frame.direction_to_local((transform.rotation * -Vec3::Z).as_dvec3());
+                photo.hold(eyes, ahead.x.atan2(-ahead.z));
+            }
             self.camera.set_pose(photo.pose);
             self.camera.set_lens(Some((photo.lens_rad, photo.lean_rad)));
+            let here = || {
+                let built = self.built.as_ref();
+                told_here(built, &self.atlas, place, status.world_seconds)
+            };
             match asked {
                 Asked::Nothing => {}
                 Asked::Picture => {
                     let hour = Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours;
-                    let words = match context.ports.render.take_picture(&photo.name(hour)) {
-                        Ok(place) => format!("The picture goes to {place}"),
-                        Err(error) => format!("No picture was taken: {error}"),
+                    let name = photo.name(hour);
+                    let kept = self.studio.picture(context, here(), name.clone());
+                    let words = match kept {
+                        // The phone keeps it; the other camera makes a file as well.
+                        Ok(()) if photo.is_in_hand() => "The picture is in your phone".to_owned(),
+                        Err(why) if photo.is_in_hand() => why,
+                        _ => match context.ports.render.take_picture(&name) {
+                            Ok(place) => format!("The picture goes to {place}"),
+                            Err(error) => format!("No picture was taken: {error}"),
+                        },
                     };
                     context.ports.telemetry.log(
                         Severity::Info,
@@ -1935,8 +2007,15 @@ impl EarthViewer {
                 }
             }
         }
-        if play.photo.is_some() {
-            context.take_pictures();
+        match &play.photo {
+            Some(photo) if photo.is_in_hand() => {
+                let own = !photo.is_of_self() && status.activity == PlayerActivity::OnFoot;
+                context.film_in_hand(own.then_some(followed.id));
+            }
+            Some(_) => {
+                context.take_pictures();
+            }
+            None => {}
         }
         if play.hud.map_is_due() {
             let cars = play.cars_on_map(context.snapshot, followed.id);
@@ -2051,12 +2130,80 @@ impl EarthViewer {
             elapsed_s,
             looks_past: false,
             low_m: 0.0,
+            towed_m: 0.0,
+            leans: 0.0,
         };
         if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
             self.camera.set_pose(CameraPose {
                 position,
                 heading_rad,
                 pitch_rad,
+            });
+        }
+    }
+
+    /// Takes the keys that are for the player's pictures and films. `busy` is whether the keys
+    /// are for something else.
+    fn step_studio(&mut self, context: &mut ClientContext<'_>, busy: bool) {
+        let settled = self.is_settled();
+        let at = (self.play.as_ref()).and_then(|play| play.followed);
+        let world_s = context.status.map_or(0.0, |status| status.world_seconds);
+        let here = || {
+            at.map_or_else(String::new, |at| {
+                told_here(self.built.as_ref(), &self.atlas, at, world_s)
+            })
+        };
+        if let Some(words) = self.studio.step(context, busy, settled, &here) {
+            self.tell(words);
+        }
+        if let Some(Ask::Camera(front)) = self.studio.take_ask()
+            && let Some(play) = &mut self.play
+        {
+            play.photo = Some(Photo::in_hand(self.camera.pose(), front));
+        }
+        if self.studio.is_up() && self.map_on {
+            self.set_map(false);
+        }
+    }
+
+    /// What is sharp in the picture the player is about to take, if not all of it is.
+    fn photo_focus(&self, context: &ClientContext<'_>) -> Option<Focus> {
+        let photo = self.play.as_ref()?.photo.as_ref()?;
+        // What is looked at is not looked for when everything is sharp.
+        photo.blur.focus(FAR_FOCUS_M)?;
+        let view = self.camera.view(context.viewport);
+        let ahead = view.forward.try_normalize()?;
+        let eye = view.position;
+        let thing_m = middle_m(eye, ahead, &context.snapshot.entities);
+        let place = self.place_looked_at(context.viewport);
+        let place_m = place.map(|place| place.to_ecef().distance(eye));
+        let at_m = thing_m.into_iter().chain(place_m).min_by(f64::total_cmp);
+        photo.blur.focus(at_m.unwrap_or(FAR_FOCUS_M))
+    }
+
+    /// Puts the camera where that of a shot is, if one is seen.
+    fn watch_moment(&mut self, context: &ClientContext<'_>) {
+        let Some(place) = self.studio.looked_at() else {
+            return;
+        };
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let ground_m = |latitude_rad: f64, longitude_rad: f64| {
+            terrain?.ground_under_m(latitude_rad, longitude_rad, place.height_m)
+        };
+        let room = CameraRoom {
+            ground_m: &ground_m,
+            wall_m: &|from, to| built?.wall_between(from, to),
+            elapsed_s: context.elapsed_seconds,
+            looks_past: false,
+            low_m: 0.0,
+            towed_m: 0.0,
+            leans: 0.0,
+        };
+        if let Some(sight) = self.studio.sight(&room) {
+            self.camera.set_pose(CameraPose {
+                position: sight.at,
+                heading_rad: sight.heading_rad,
+                pitch_rad: sight.pitch_rad,
             });
         }
     }
@@ -2612,6 +2759,11 @@ impl EarthViewer {
                         }
                         break;
                     }
+                    Pressed::Studio => {
+                        self.menu = None;
+                        self.studio.open();
+                        break;
+                    }
                     Pressed::Press(key) => {
                         self.menu = None;
                         context.press_for_them(key);
@@ -2841,7 +2993,10 @@ impl EarthViewer {
 
     /// Whether the keys are for one of the player's lists or for a run they watch.
     fn has_layer_keys(&self) -> bool {
-        self.runs.has_keys() || self.maker.has_keys() || self.friends.has_keys()
+        self.runs.has_keys()
+            || self.maker.has_keys()
+            || self.friends.has_keys()
+            || self.studio.has_keys()
     }
 
     /// Takes the keys that are for the player's friends, and tells what is new of them.
@@ -3013,6 +3168,7 @@ impl EarthViewer {
         play.sound.end(context.ports.audio.as_mut());
         play.erase_guide(context.ports.render.as_mut());
         self.runs.leave();
+        self.studio.leave();
         self.set_map(false);
         self.scope.1 = false;
         self.camera.set_near_cap(None);
@@ -3197,9 +3353,18 @@ impl ClientModule for EarthViewer {
             play.controls.is_typing() || play.photo.is_some()
         });
         // Neither do the settings open over a run that is watched.
-        let is_busy = typing || self.runs.is_up() || self.maker.is_up() || self.friends.is_up();
+        let is_busy = typing
+            || self.runs.is_up()
+            || self.maker.is_up()
+            || self.friends.is_up()
+            || self.studio.is_up();
         let typing = self.step_menu(context, is_busy) || typing;
         if self.play.is_some() {
+            let others = self.runs.is_up() || self.maker.is_up() || self.friends.is_up();
+            self.step_studio(context, typing || others);
+        }
+        // What they follow is the present.
+        if self.play.is_some() && !(self.studio.is_up() || context.is_another_moment()) {
             self.step_challenges(context, typing || self.friends.is_up());
             self.step_friends(
                 context,
@@ -3282,9 +3447,11 @@ impl ClientModule for EarthViewer {
             if let Some(play) = &mut self.play {
                 // Before the first sound is made, so that none is made here.
                 play.sound.make_beside(context.ports, &mut self.inbox);
+                Fineness::make_beside(context.ports.task.as_mut());
             }
             self.advance_play(context);
             self.watch_run(context.elapsed_seconds);
+            self.watch_moment(context);
         } else if self.map_on {
             let left = self.step_roam(context, typing);
             self.advance_map(context, &left, ground);
@@ -3330,8 +3497,12 @@ impl ClientModule for EarthViewer {
             let chosen_rad = (chosen != Settings::default().view_deg)
                 .then(|| (f64::from(chosen).to_radians(), 0.0));
             let is_scope = self.scope.1 && self.play.is_some();
-            self.camera
-                .set_lens(is_scope.then_some((SCOPE_LENS_RAD, 0.0)).or(chosen_rad));
+            let of_shot = self.studio.lens_rad().map(|lens_rad| (lens_rad, 0.0));
+            self.camera.set_lens(
+                of_shot
+                    .or(is_scope.then_some((SCOPE_LENS_RAD, 0.0)))
+                    .or(chosen_rad),
+            );
         }
         let points = self.map_on
             || self.menu.is_some()
@@ -3369,6 +3540,7 @@ impl ClientModule for EarthViewer {
                 .as_ref()
                 .map(Photo::is_looking)
                 .or(self.runs.is_looking())
+                .or(self.studio.is_looking())
                 .unwrap_or(play.controls.is_looking()),
             None => self.camera.is_looking(),
         };
@@ -3497,6 +3669,7 @@ impl ClientModule for EarthViewer {
         if let Some(play) = &mut self.play {
             play.hud.fit(context.settings.text_scale(context.viewport));
             play.hud.set_easy_colors(context.settings.easy_colors);
+            play.hud.set_past(self.studio.is_showing());
             play.hud.set_crowded(Hud::is_crowded(
                 !context.on_screen.is_empty(),
                 context.viewport,
@@ -3526,6 +3699,15 @@ impl ClientModule for EarthViewer {
                 widgets,
                 ..UiFrame::default()
             }
+        } else if self.studio.is_bare() {
+            let mut widgets: Vec<PlacedWidget> =
+                self.credits(context.viewport).into_iter().collect();
+            widgets.extend(self.studio.bare_widgets(context));
+            self.interpreter.reword(widgets.iter_mut());
+            UiFrame {
+                widgets,
+                ..UiFrame::default()
+            }
         } else {
             self.units = context.settings.units;
             let text_scale = context.settings.text_scale(context.viewport);
@@ -3536,6 +3718,7 @@ impl ClientModule for EarthViewer {
                     .runs
                     .list(context)
                     .or_else(|| self.maker.list(context))
+                    .or_else(|| self.studio.list(context))
                     .or_else(|| self.friends.list(context)),
             };
             let settings = list.map(|mut lines| {
@@ -3627,6 +3810,7 @@ impl ClientModule for EarthViewer {
                     TEXT_SHADE
                 },
             };
+            interface.widgets.extend(self.studio.beside(context));
             interface.widgets.extend_from_slice(context.on_screen);
             interface
         };
@@ -3914,6 +4098,25 @@ impl ClientModule for EarthViewer {
                     &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
                 ),
             );
+            let place = Geodetic::from_ecef(eye);
+            let over_m = terrain
+                .ground_height_m(place.latitude_rad, place.longitude_rad)
+                .map_or(f64::MAX, |ground| place.height_m - ground);
+            self.runoff.update(
+                context.ports,
+                (eye, over_m),
+                elapsed,
+                weather.map_or(0.0, |now| now.rain_mm_h),
+                || {
+                    let near = GeoRect::around(place, runoff::SEEN_M);
+                    let built = self.built.iter();
+                    built.flat_map(move |built| built.roads_around(near))
+                },
+            );
+            context
+                .ports
+                .telemetry
+                .gauge("gutters run", self.runoff.much());
             let wetness = weather.map_or(0.0, |now| now.wetness);
             if let Some(terrain) = &mut self.terrain {
                 terrain.dampen(context.ports.render.as_mut(), wetness);
@@ -4060,14 +4263,58 @@ impl ClientModule for EarthViewer {
             .as_ref()
             .and_then(|play| play.photo.as_ref())
             .map_or(0.0, |photo| photo.stops);
-        let exposure_ev100 = light.exposure_ev100 - opened - stops as f32;
-        let desc = self.camera.camera_desc(ground, exposure_ev100);
+        let asleep = context
+            .status
+            .is_some_and(|status| status.activity == PlayerActivity::Sleeping);
+        let shuts = if asleep { 1.0 } else { -1.0 } * elapsed / EYES_SHUT_IN_S;
+        self.eyes_shut = (self.eyes_shut + shuts).clamp(0.0, 1.0);
+        // The hours go by behind shut eyes.
+        let shut = self.eyes_shut as f32 * SHUT_STOPS;
+        let exposure_ev100 = light.exposure_ev100 - opened - stops as f32 + shut;
+        let mut desc = self.camera.camera_desc(ground, exposure_ev100);
+        desc.focus = self.studio.focus().or_else(|| self.photo_focus(context));
+        self.studio.copy_frame(context);
         let through = self.scope.1 && self.play.is_some();
         self.scope
             .0
             .update(context.ports, through.then_some(desc.transform));
         context.set_camera(desc);
     }
+}
+
+/// When and where something is, in one line.
+fn told_here(built: Option<&BuiltLayer>, atlas: &AtlasLayer, at: Geodetic, world_s: f64) -> String {
+    let near = built.and_then(|built| named_near(built.labels(), at));
+    let when = moment_text(world_s, at.longitude_rad);
+    match near.or_else(|| atlas.whereabouts(at)) {
+        Some(words) => format!("{when}, {words}"),
+        None => when,
+    }
+}
+
+/// How far off what is in the middle of a view is, in metres: the first thing or person of
+/// those `things`, whose middle is within a hand's breadth of it.
+fn middle_m(eye: DVec3, ahead: DVec3, things: &[ReplicatedEntity]) -> Option<f64> {
+    let up = eye.normalize_or(DVec3::Y);
+    things
+        .iter()
+        .filter(|thing| thing.appearance != Appearance::Hidden)
+        .filter_map(|thing| {
+            let to = thing.transform.translation + up * 0.9 - eye;
+            let far_m = to.dot(ahead);
+            let beside_m = (to - ahead * far_m).length();
+            (far_m > 0.4 && beside_m < 0.8 + far_m * 0.03).then_some(far_m)
+        })
+        .min_by(f64::total_cmp)
+}
+
+/// The name on the map that belongs nearest to a place, if one is near.
+fn named_near<'a>(labels: impl Iterator<Item = &'a Label>, at: Geodetic) -> Option<String> {
+    labels
+        .map(|label| (flat_distance_m(at, floats_at(label)), label))
+        .filter(|(away_m, _)| *away_m < NAMED_WITHIN_M)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, label)| label.text.clone())
 }
 
 /// How high the letters of the credits are in a window, in logical pixels.
@@ -4103,13 +4350,37 @@ fn credits_once<'a>(credits: impl IntoIterator<Item = Option<&'a str>>) -> Vec<&
     kept
 }
 
+/// How far from over their feet the head and the hands of somebody are who leans out from
+/// behind something, in Earth-centred metres.
+fn leans_out(entity: &ow_session::ReplicatedEntity) -> DVec3 {
+    let side = match entity.appearance {
+        ow_session::Appearance::Figure { kind, .. } => match kind {
+            ow_session::StandIn::LookingLeft => -1.0,
+            ow_session::StandIn::LookingRight => 1.0,
+            _ => return DVec3::ZERO,
+        },
+        _ => return DVec3::ZERO,
+    };
+    (entity.transform.rotation * Vec3::X).as_dvec3() * (side * ow_character::LEANS_OUT_M)
+}
+
+/// The unit direction to the right of a view along a compass heading, Earth-centred.
+fn heads_right(place: Geodetic, heading_rad: f64) -> DVec3 {
+    let (sin, cos) = heading_rad.sin_cos();
+    LocalFrame::at(place).direction_to_world(DVec3::new(cos, 0.0, sin))
+}
+
 /// How much lower than usual somebody holds their head, in metres.
 fn low_m(appearance: &ow_session::Appearance) -> f64 {
     let ow_session::Appearance::Figure { kind, .. } = appearance else {
         return 0.0;
     };
     match kind {
-        ow_session::StandIn::Crouching => 0.55,
+        ow_session::StandIn::Crouching
+        | ow_session::StandIn::InCover
+        | ow_session::StandIn::LookingLeft
+        | ow_session::StandIn::LookingRight => 0.55,
+        ow_session::StandIn::LookingOver => 0.15,
         ow_session::StandIn::Rolling => 0.65,
         ow_session::StandIn::Sliding => 0.75,
         _ => 0.0,

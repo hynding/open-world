@@ -1,6 +1,8 @@
 //! The names of the models.
 
-use crate::models::{balls, food, gear, home, rooms, sand, street, tools, trade, wear, workshop};
+use crate::models::{
+    balls, food, gear, home, house, rooms, sand, street, tools, trade, wear, workshop,
+};
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
 
@@ -235,6 +237,16 @@ props! {
     Binoculars "binoculars" (0.17, 0.07, 0.16) tools::binoculars;
     /// A launcher with a barbed hook in its mouth and a drum of line under it.
     LineLauncher "line-launcher" (0.12, 0.17, 0.6) tools::line_launcher;
+    /// A garage door of four boards. It and the next one are doors that stand shut.
+    GarageDoor "garage-door" (2.7, 2.15, 0.08) house::garage_door;
+    /// A door between two rooms, with a handle on both sides.
+    InsideDoor "inside-door" (0.82, 2.0, 0.13) house::inside_door;
+    /// A small bathroom with walls of its own, open toward the hand's far side.
+    Bathroom "bathroom" (2.3, 2.2, 1.9) house::bathroom;
+    /// Water that falls from a tap.
+    RunningWater "running-water" (0.032, 0.2, 0.032) house::running_water;
+    /// The box of an alarm with its lamp, as it hangs on a wall.
+    AlarmBox "alarm-box" (0.26, 0.28, 0.12) house::alarm_box;
 }
 
 impl Prop {
@@ -274,6 +286,17 @@ impl Prop {
             Self::TennisBall | Self::Basketball | Self::Volleyball | Self::BeachBall
         )
     }
+}
+
+/// The colour of the lamp of a burglar alarm and of that of a fire alarm, as linear red, green,
+/// blue and alpha. It tells which of the two an [`Prop::AlarmBox`] is.
+pub const BURGLAR_ALARM: [f32; 4] = [0.12, 0.3, 1.0, 1.0];
+/// See [`BURGLAR_ALARM`].
+pub const FIRE_ALARM: [f32; 4] = [1.0, 0.04, 0.02, 1.0];
+
+/// Whether an [`Prop::AlarmBox`] with a lamp of this colour is a fire alarm.
+pub fn is_fire_alarm(color: [f32; 4]) -> bool {
+    color[0] > color[2]
 }
 
 #[cfg(test)]

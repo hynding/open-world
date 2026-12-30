@@ -35,7 +35,7 @@ pub struct HallReport {
 }
 
 /// Starts a session before a building and walks into it, up to its desk.
-fn at_the_desk(physics: Box<dyn PhysicsPort>, hall: Hall) -> Result<Session, String> {
+pub(super) fn at_the_desk(physics: Box<dyn PhysicsPort>, hall: Hall) -> Result<Session, String> {
     let mut server_ports = ServerPorts::null();
     server_ports.physics = physics;
     at_the_desk_on(server_ports, hall, |_| {})

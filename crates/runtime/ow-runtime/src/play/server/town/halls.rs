@@ -11,7 +11,7 @@ use super::{
     KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, guises, identity,
     on_the_street,
 };
-use crate::play::server::{PlayServer, Player};
+use crate::play::server::{BellKind, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::Identity;
 use ow_built::{Hall, HallInside, hall_inside};
@@ -371,6 +371,15 @@ impl Open {
         }
     }
 
+    /// Those who are in it, who from now on are nobody's here.
+    fn leave(&mut self) -> Vec<Entity> {
+        let mut all = std::mem::take(&mut self.entities);
+        all.append(&mut self.seated.entities);
+        self.seated.taken.clear();
+        self.works = false;
+        all
+    }
+
     fn empty(&mut self, world: &mut World) {
         for entity in self.entities.drain(..) {
             world.despawn(entity);
@@ -507,8 +516,9 @@ impl PlayServer {
             sitting: 0,
             ..self.town.halls.watch.clone()
         };
-        for open in self.town.halls.open.values_mut() {
-            let should = is_open(open.inside.hall, hour);
+        for (key, open) in &mut self.town.halls.open {
+            let is_alarmed = self.bells.rings(BellKind::Fire, *key);
+            let should = is_open(open.inside.hall, hour) && !is_alarmed;
             if should && !open.works {
                 open.fill(&rules, &players, context.world, size);
             } else if !should && open.works {
@@ -532,19 +542,63 @@ impl PlayServer {
         self.town.halls.watch = watch;
     }
 
+    /// The halls near the players: the building of each, its door and the way out of it, as a
+    /// compass direction in radians.
+    pub(in crate::play::server) fn halls_near(&self) -> Vec<(HallKey, Geodetic, f64)> {
+        let halls = self.town.halls.open.iter();
+        halls
+            .map(|(key, open)| {
+                let door = Geodetic::from_ecef(open.inside.door);
+                (*key, door, open.inside.inward_rad + std::f64::consts::PI)
+            })
+            .collect()
+    }
+
+    /// The door of a hall, the way out of it in the same way, and whether it is open at an hour.
+    pub(in crate::play::server) fn hall_door(
+        &self,
+        key: HallKey,
+        hour: f64,
+    ) -> Option<(Geodetic, f64, bool)> {
+        let open = self.town.halls.open.get(&key)?;
+        let door = Geodetic::from_ecef(open.inside.door);
+        let outward = open.inside.inward_rad + std::f64::consts::PI;
+        Some((door, outward, is_open(open.inside.hall, hour)))
+    }
+
+    /// Has everybody in a hall be somebody else's to look after: returns them.
+    pub(in crate::play::server) fn leave_hall(&mut self, key: HallKey) -> Vec<Entity> {
+        let open = self.town.halls.open.get_mut(&key);
+        open.map(Open::leave).unwrap_or_default()
+    }
+
+    /// Whether the shop with this number in a tile trades at an hour. One that is not known
+    /// does not.
+    pub(in crate::play::server) fn trades_at(&self, tile: TileId, seed: u32, hour: f64) -> bool {
+        let mut shops = self.town.shops.iter();
+        shops
+            .find(|unit| unit.tile == tile && unit.seed == seed)
+            .is_some_and(|unit| unit.shop.is_open(hour, &self.town.economy))
+    }
+
     /// What the use control would do at the desk of a hall.
     pub(super) fn hall_prompt(&self, player: &Player) -> Option<String> {
         let (_, open) = self.town.halls.near(player.place)?;
         if self.is_at_a_seat(player) {
             return None;
         }
-        Some(if open.works {
-            format!("Press E to ask at the {}", open.inside.hall.title())
-        } else {
-            let (from, until) = hours(open.inside.hall);
-            let name = &open.name;
-            format!("{name} is closed. It is open from {from:.0} to {until:.0}.")
-        })
+        let hall = self.town.halls.near(player.place).map(|(key, _)| key);
+        Some(
+            if hall.is_some_and(|key| self.bells.rings(BellKind::Fire, key)) {
+                "The fire alarm rings, and everyone has gone out".to_owned()
+            } else if open.works {
+                format!("Press E to ask at the {}", open.inside.hall.title())
+            } else {
+                let (from, until) = hours(open.inside.hall);
+                let name = &open.name;
+                format!("{name} is closed. It is open from {from:.0} to {until:.0}.")
+            },
+        )
     }
 
     /// The use control at the desk of a hall. Returns whether the press was used up.
@@ -671,7 +725,10 @@ impl PlayServer {
             (None, 1) => self.way_to_a_shop(&who, Geodetic::from_ecef(desk)),
             _ => return,
         };
-        if let Some(player) = self.players.get_mut(&peer) {
+        // Whoever has gone to bed is done at the desk.
+        if let Some(player) = self.players.get_mut(&peer)
+            && player.asleep.is_none()
+        {
             player.panel = Panel::Hall {
                 hall,
                 asks: next,
@@ -710,6 +767,8 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> String {
         let full = self.character_rules;
+        let hour = self.hour(context.clock.simulated_seconds());
+        let until = (kind == Hall::Hotel && self.has_nights()).then(|| self.sleeps_until(hour));
         let Some(player) = self.players.get_mut(&peer) else {
             return String::new();
         };
@@ -721,6 +780,15 @@ impl PlayServer {
         if player.inventory.money_cents < cents {
             return "You do not have the money for that.".to_owned();
         }
+        if let Some(until) = until
+            && let Some(cannot) = self.falls_asleep(peer, until)
+        {
+            return cannot;
+        }
+        let Some(player) = self.players.get_mut(&peer) else {
+            return String::new();
+        };
+        let character = &mut player.character;
         player.inventory.money_cents -= cents;
         if matches!(kind, Hall::Clinic | Hall::Hotel) {
             character.health = full.health;
@@ -731,17 +799,11 @@ impl PlayServer {
             player.warmth = ow_character::Warmth::default();
         }
         self.town.halls.watch.paid += 1;
-        let night = (kind == Hall::Hotel)
-            .then(|| self.go_to_sleep(peer))
-            .flatten();
         context.ports.telemetry.log(
             Severity::Info,
             "play",
             &format!("a player paid {} at a {}", money_text(cents), kind.title()),
         );
-        if let Some(said) = night {
-            return said;
-        }
         match kind {
             Hall::Clinic => "There, all bandaged up. Take care of yourself.",
             Hall::Hotel => "You sleep like a stone, and feel as good as new.",

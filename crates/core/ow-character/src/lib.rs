@@ -10,8 +10,11 @@
 //! heading of zero faces north along -Z. The runtime places that frame on
 //! the Earth and keeps it near the character.
 
+#[cfg(test)]
+mod blocks;
 mod camera;
 mod climb;
+mod cover;
 mod handling;
 mod hang;
 mod ladder;
@@ -24,6 +27,7 @@ mod tuning;
 mod warmth;
 
 pub use camera::{CameraKind, CameraRig, RigView};
+pub use cover::{LEANS_OUT_M, LooksOut};
 pub use handling::HandlingRules;
 pub use ladder::Ladder;
 pub use line::{HOLDS_FAST_KG, Line, LineRules};

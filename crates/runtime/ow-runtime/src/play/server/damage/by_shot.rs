@@ -316,6 +316,7 @@ impl PlayServer {
             }
         };
         self.damage.windows_broken += 1;
+        self.burglar_alarm((pane.tile, pane.building), context);
         if shards {
             self.noise
                 .make(NoiseKind::Broke(Material::Glass), at, energy_j);
@@ -350,7 +351,7 @@ impl PlayServer {
             return false;
         }
         self.let_through_broken_windows();
-        let _ = self.offend_if_seen(by, ow_agents::Offence::Damage, context);
+        let _ = self.offend_at_building(by, (pane.tile, pane.building), context);
         context.ports.telemetry.log(
             Severity::Info,
             "play",

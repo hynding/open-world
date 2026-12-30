@@ -285,6 +285,12 @@ impl PlayServer {
             &mut *context.ports.physics,
         )?;
         self.brigade.watch.sent += 1;
+        let station = self.traffic.station_for(to);
+        if let Some(words) =
+            station.map(|(name, _)| format!("A fire engine has set out from {name}."))
+        {
+            self.tell_near(to, &words, context);
+        }
         let from_m = self
             .traffic
             .responder(sent)

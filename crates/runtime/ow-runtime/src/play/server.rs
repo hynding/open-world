@@ -5,7 +5,9 @@ use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
 use lasting::PUT_OUT_WITHIN_M;
 use ow_built::{Building, Roof};
-use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
+use ow_character::{
+    Blocked, Character, CharacterRules, Gait, Ground, Intent, LooksOut, Mode, Surroundings,
+};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
@@ -26,8 +28,10 @@ use std::collections::BTreeMap;
 
 mod aboard;
 mod adrift;
+mod alarms;
 mod balls;
 mod beast;
+mod bells;
 mod bench;
 mod berths;
 mod blast;
@@ -45,6 +49,7 @@ mod decks;
 mod eclipses;
 mod equipment;
 mod escalators;
+mod far_rescue;
 mod fetch;
 mod fire;
 mod fishing;
@@ -55,11 +60,13 @@ mod grunion;
 mod handover;
 mod haul;
 mod haulout;
+mod hitch;
 mod hurt;
 mod hydrants;
 mod kept;
 mod kerb;
 mod ladders;
+mod land_wind;
 mod landmarks;
 mod lasting;
 pub(crate) mod laws;
@@ -94,6 +101,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_beside, posts_of};
+pub(in crate::play) use town::mail_on_foot;
 mod atop;
 mod charging;
 mod horses;
@@ -124,11 +132,13 @@ mod trail;
 mod volley;
 mod voyages;
 mod warmth;
+mod warnings;
 mod water_mains;
 pub(crate) mod weather;
 mod wildlife;
 mod window_cleaners;
 mod wishes;
+mod yards;
 
 pub use adrift::AdriftWatch;
 pub use bench::BenchWatch;
@@ -151,6 +161,7 @@ pub use gas::{GasWatch, LeakGas};
 pub use golf::GolfWatch;
 pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
+pub use hitch::HitchWatch;
 pub use horses::{HorseWatch, Stable};
 pub use hurt::{HurtWatch, Refuge};
 pub use hydrants::HydrantWatch;
@@ -160,8 +171,16 @@ pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
-/// The colours of the tops of uniforms that are not dark: of fire crews and lifeguards.
-pub(crate) const UNIFORM_COLORS: [[f32; 4]; 2] = [brigade::CREW_COLOR, rescue::GUARD_COLOR];
+pub use yards::{Yard, YardKind, YardWatch};
+/// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
+/// whoever comes down from a rescue helicopter.
+pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
+    brigade::CREW_COLOR,
+    rescue::GUARD_COLOR,
+    far_rescue::crew::WINCHMAN_COLOR,
+];
+pub use bells::{BellKind, BellWatch};
+pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
 pub use mods::{
@@ -196,9 +215,9 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    AskingWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HallWatch,
-    HouseWatch, LawWatch, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch, Seek,
-    StreetWatch, StrikeWatch, TheftWatch, TillWatch,
+    AskingWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch,
+    HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, RiderWatch, RoundWatch,
+    RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -232,6 +251,8 @@ const EXIT_SIDE_M: f32 = 1.9;
 /// and half the height of the room they need there, without the round ends.
 const EXIT_ABOVE_M: f32 = 0.6;
 const EXIT_HALF_M: f32 = 0.2;
+/// How far they stay from the car and from what is beside it, in metres.
+const EXIT_CLEAR_M: f64 = 0.03;
 /// How many players stand abreast in each row behind the start.
 const JOINING_ROW: usize = 4;
 /// The gap between players abreast at the start, in metres.
@@ -432,8 +453,12 @@ pub struct PlayConfig {
     pub bus_lines: Vec<ow_traffic::BusLine>,
     /// What the stops of the trams are called, and where they are.
     pub tram_stations: Vec<(String, Geodetic)>,
+    /// Where fire engines, ambulances, rescue helicopters and rescue boats set out from.
+    pub stations: RescueStations,
     /// The stables of the world, where horses wait to be ridden.
     pub stables: Vec<Stable>,
+    /// The yards of the world, where dirt bikes, kayaks and golf carts wait.
+    pub yards: Vec<Yard>,
     /// The ways boats take over the sea.
     pub sea_routes: Vec<crate::SeaRoute>,
     /// The coin telescopes of the world.
@@ -491,7 +516,9 @@ impl PlayConfig {
             lifeguard_posts: Vec::new(),
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),
+            stations: RescueStations::default(),
             stables: Vec::new(),
+            yards: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
             chess_tables: Vec::new(),
@@ -520,6 +547,8 @@ struct Player {
     place: Geodetic,
     /// The weather there.
     weather: Weather,
+    /// What the land there does to the wind now, and what it is on the way to.
+    land_wind: (ow_weather::LandWind, ow_weather::LandWind),
     body: Option<BodyId>,
     /// How far up from their feet that body reaches, in metres.
     body_m: f64,
@@ -581,6 +610,8 @@ struct Player {
     painted: Option<([f32; 4], f64)>,
     /// How they lie there with no health left, while they do.
     hurt: Option<hurt::Hurt>,
+    /// How they sleep, while they do.
+    asleep: Option<town::Asleep>,
     /// The attention of the law the player has drawn.
     attention: ow_agents::Attention,
     /// What the player carries, and their money.
@@ -649,6 +680,8 @@ struct Player {
     bus: Option<traffic::BusSeat>,
     /// The lift they ride, if they ride one.
     hoist: Option<lifts::LiftRide>,
+    /// The rescue crew that has them, if one does.
+    fetched: Option<far_rescue::Fetched>,
     /// The film they are or were in last.
     extra: Option<town::Extra>,
     /// The race they are in, or the last they were in.
@@ -754,9 +787,8 @@ struct CarUnit {
     gone: bool,
 }
 
-/// The two solids of a car, a floor and a cabin: half the size of each, and how far over the
-/// balance point its middle is, in metres.
-fn car_solids(kind: CarKind, rules: &CarRules) -> (Vec3, f32, Vec3, f32) {
+/// The solids of a car: a floor and a cabin, or the bed and the boards of a trailer.
+fn car_solids(kind: CarKind, rules: &CarRules) -> Vec<CarSolid> {
     let (wide, long) = (rules.width_m as f32, rules.length_m as f32);
     let balance_m = rules.balance_height_m as f32;
     // From as far over the road as its wheels let it go to a little over the balance point.
@@ -771,13 +803,68 @@ fn car_solids(kind: CarKind, rules: &CarRules) -> (Vec3, f32, Vec3, f32) {
     };
     let top_m = (rules.height_m as f32 - balance_m - roof_m).max(FLOOR_OVER_M + 0.3);
     let cabin_low_m = FLOOR_OVER_M + 0.02;
-    (
-        Vec3::new(wide * 0.5, floor_half_m, long * 0.5),
-        floor_y,
-        Vec3::new(wide * 0.45, (top_m - cabin_low_m) * 0.5, long * cabin_long),
-        (top_m + cabin_low_m) * 0.5,
-    )
+    let sized = |half: Vec3, y: f32| CarSolid {
+        half_m: half,
+        middle_m: Vec3::new(0.0, y, 0.0),
+        mass_share: 0.0,
+    };
+    let floor = Vec3::new(wide * 0.5, floor_half_m, long * 0.5);
+    let cabin_half = Vec3::new(wide * 0.45, (top_m - cabin_low_m) * 0.5, long * cabin_long);
+    let mut solids = vec![
+        sized(floor, floor_y),
+        sized(cabin_half, (top_m + cabin_low_m) * 0.5),
+    ];
+    if kind == CarKind::Trailer {
+        // A bed that takes a load, between boards.
+        let bed_m = rules.height_m as f32 * ow_vehicles::TRAILER_BED_UP - balance_m;
+        let half_wide = wide * ow_vehicles::TRAILER_BED_WIDE * 0.5;
+        let board_half_m = ((rules.height_m as f32 - balance_m - bed_m) * 0.5).max(0.05);
+        let boards_y = bed_m + board_half_m;
+        let bed_half_m = BED_THICK_M * 0.5;
+        let board = |half: Vec3, middle: Vec3| CarSolid {
+            half_m: half,
+            middle_m: middle,
+            mass_share: 0.0,
+        };
+        let long_side = Vec3::new(BOARD_THICK_M * 0.5, board_half_m, long * 0.5);
+        let short_side = Vec3::new(half_wide, board_half_m, BOARD_THICK_M * 0.5);
+        solids = vec![sized(
+            Vec3::new(wide * 0.5, bed_half_m, long * 0.5),
+            bed_m - bed_half_m,
+        )];
+        for side in [-1.0, 1.0] {
+            let beside = Vec3::new(side * half_wide, boards_y, 0.0);
+            let across = Vec3::new(0.0, boards_y, side * (long - BOARD_THICK_M) * 0.5);
+            solids.extend([board(long_side, beside), board(short_side, across)]);
+        }
+    }
+    // The floor times its drop equals what is over it times its lift, so that the body
+    // balances at its origin.
+    let over = solids.get(1).map_or(0.0, |solid| solid.middle_m.y);
+    let under = solids.first().map_or(0.0, |solid| -solid.middle_m.y);
+    let above = under / (over + under).max(1e-3);
+    let others = (solids.len() - 1).max(1) as f32;
+    for (index, solid) in solids.iter_mut().enumerate() {
+        solid.mass_share = if index == 0 {
+            1.0 - above
+        } else {
+            above / others
+        };
+    }
+    solids
 }
+
+/// One solid of a car: half its size and where its middle is from the balance point, in
+/// metres, and its share of what the car weighs.
+struct CarSolid {
+    half_m: Vec3,
+    middle_m: Vec3,
+    mass_share: f32,
+}
+
+/// How thick the bed of a trailer and the boards around it are, in metres.
+const BED_THICK_M: f32 = 0.2;
+const BOARD_THICK_M: f32 = 0.06;
 
 /// How far over the road the floor of a car is, and how far over its balance point that floor
 /// reaches, in metres.
@@ -871,6 +958,8 @@ struct Around<'a> {
     carried_m_s: DVec3,
     /// The bodies of the cars in traffic and of trams, which come up to people of themselves.
     traffic: &'a [BodyId],
+    /// The bodies of the players, behind whom nobody hides.
+    others: &'a [BodyId],
 }
 
 /// What is nearer than this to where a look begins has that in it, in metres.
@@ -952,6 +1041,17 @@ impl Around<'_> {
 
     fn geodetic(&self, east_m: f64, south_m: f64) -> Geodetic {
         Geodetic::from_ecef(self.frame.to_world(DVec3::new(east_m, 0.0, south_m)))
+    }
+}
+
+/// The figure of somebody who keeps low on their feet.
+fn crouches_as(character: &Character) -> StandIn {
+    match character.looks_out() {
+        Some(LooksOut::Left) => StandIn::LookingLeft,
+        Some(LooksOut::Right) => StandIn::LookingRight,
+        Some(LooksOut::Over) => StandIn::LookingOver,
+        None if character.is_in_cover() => StandIn::InCover,
+        None => StandIn::Crouching,
     }
 }
 
@@ -1140,6 +1240,12 @@ impl Surroundings for Around<'_> {
             .is_none()
     }
 
+    fn shelter(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<Blocked> {
+        self.sweep_tall(feet, motion, height_m)
+            .filter(|(_, body)| !self.traffic.contains(body) && !self.others.contains(body))
+            .map(|(blocked, _)| blocked)
+    }
+
     fn sweep_low(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<Blocked> {
         let solid = self
             .sweep_tall(feet, motion, height_m)
@@ -1204,6 +1310,8 @@ pub struct PlayServer {
     scooters: scooters::Scooters,
     horses: horses::Horses,
     kerb: kerb::Kerb,
+    /// The alarms of the cars there.
+    alarms: alarms::Alarms,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
     noise: noise::Hearsay,
@@ -1229,6 +1337,7 @@ pub struct PlayServer {
     medics: medics::Medics,
     /// What has come of players who were badly hurt.
     hurt_watch: hurt::HurtWatch,
+    sleep_watch: SleepWatch,
     haulouts: haulout::Haulouts,
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
@@ -1241,6 +1350,7 @@ pub struct PlayServer {
     snakes: snakes::Snakes,
     skunks: skunks::Skunks,
     rescues: rescue::Rescues,
+    far: far_rescue::FarRescues,
     pets: pet::Pets,
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
@@ -1249,11 +1359,17 @@ pub struct PlayServer {
     /// How many cabs have come along the roads.
     cabs_sent: u64,
     signal_rules: ow_assembly::SignalRules,
+    /// When phones warn of the weather.
+    warning_rules: ow_weather::WarningRules,
     /// The masts the phones talk to.
     masts: ow_assembly::Masts,
     houses: town::Houses,
+    /// The doors, taps and beds in those that stand open.
+    fixtures: town::Fixtures,
     missions: town::Missions,
     haul: haul::Haul,
+    hitches: hitch::Hitches,
+    yards: yards::Yards,
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
@@ -1267,6 +1383,8 @@ pub struct PlayServer {
     /// The boats on the berths of harbours.
     berths: berths::Berths,
     power: power::Power,
+    /// The burglar and fire alarms of buildings.
+    bells: bells::Bells,
     surges: surge::Surges,
     /// The sea's waves and what raises them.
     swell: swell::Swell,
@@ -1468,6 +1586,7 @@ impl PlayServer {
         let mut trade_rules = ow_economy::TradeRules::default();
         let mut mission_rules = ow_scenario::MissionRules::default();
         let mut theft_rules = ow_agents::TheftRules::default();
+        let mut alarms = alarms::Alarms::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
@@ -1514,6 +1633,7 @@ impl PlayServer {
         let mut snake_rules = ow_wildlife::SnakeRules::default();
         let mut skunk_rules = ow_wildlife::SkunkRules::default();
         let mut rescue_rules = ow_ocean::RescueRules::default();
+        let mut far_rescue_rules = ow_traffic::FarRescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
@@ -1526,6 +1646,7 @@ impl PlayServer {
         let mut rest_rules = ow_character::RestRules::default();
         let mut refresh_rules = ow_character::RefreshRules::default();
         let mut warmth_rules = ow_character::WarmthRules::default();
+        let mut hitch_rules = ow_vehicles::HitchRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
         let mut line_rules = ow_character::LineRules::default();
         let mut felling_rules = ow_destruction::FellingRules::default();
@@ -1540,11 +1661,13 @@ impl PlayServer {
         let mut lap_rules = ow_games::LapRules::default();
         let mut basketball_rules = ow_games::BasketballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
+        let mut bell_rules = ow_assembly::BellRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut tsunami_rules = ow_ocean::TsunamiRules::default();
         let mut current_rules = ow_ocean::CurrentRules::default();
         let mut rip_rules = ow_ocean::RipRules::default();
         let mut signal_rules = ow_assembly::SignalRules::default();
+        let mut warning_rules = ow_weather::WarningRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
         let mut grunion_rules = ow_wildlife::GrunionRules::default();
         let mut tide_rules = ow_ocean::TideRules::default();
@@ -1574,6 +1697,7 @@ impl PlayServer {
             .and_then(|()| trade_rules.apply(&rules))
             .and_then(|()| mission_rules.apply(&rules))
             .and_then(|()| theft_rules.apply(&rules))
+            .and_then(|()| alarms.rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
@@ -1618,6 +1742,7 @@ impl PlayServer {
             .and_then(|()| snake_rules.apply(&rules))
             .and_then(|()| skunk_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
+            .and_then(|()| far_rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
@@ -1633,6 +1758,7 @@ impl PlayServer {
             .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| line_rules.apply(&rules))
             .and_then(|()| felling_rules.apply(&rules))
+            .and_then(|()| hitch_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
@@ -1644,11 +1770,13 @@ impl PlayServer {
             .and_then(|()| lap_rules.apply(&rules))
             .and_then(|()| basketball_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
+            .and_then(|()| bell_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| current_rules.apply(&rules))
             .and_then(|()| rip_rules.apply(&rules))
             .and_then(|()| tsunami_rules.apply(&rules))
             .and_then(|()| signal_rules.apply(&rules))
+            .and_then(|()| warning_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
             .and_then(|()| tide_rules.apply(&rules))
             .and_then(|()| grunion_rules.apply(&rules))
@@ -1716,13 +1844,18 @@ impl PlayServer {
                 ),
             )
             .with_halls(hall_rules),
-            traffic: traffic::Traffic::new(
-                traffic_rules,
-                emergency_rules,
-                collection_rules,
-                ice_cream_rules,
-                bus_lines,
-            ),
+            traffic: {
+                let mut traffic = traffic::Traffic::new(
+                    traffic_rules,
+                    emergency_rules,
+                    collection_rules,
+                    ice_cream_rules,
+                    bus_lines,
+                );
+                let stations = config_at_start.stations.fire.iter();
+                traffic.set_stations(stations.map(|it| (it.name.clone(), it.place)));
+                traffic
+            },
             brigade: brigade::Brigade::new(brigade_rules),
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             buckets: bucket::Buckets::new(bucket_rules),
@@ -1740,6 +1873,7 @@ impl PlayServer {
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             hurt_watch: hurt::HurtWatch::default(),
+            sleep_watch: SleepWatch::default(),
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
@@ -1750,6 +1884,7 @@ impl PlayServer {
             snakes: snakes::Snakes::new(snake_rules),
             skunks: skunks::Skunks::new(skunk_rules),
             rescues: rescue::Rescues::new(rescue_rules),
+            far: far_rescue::FarRescues::new(far_rescue_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
             ladders: ladders::Ladders::default(),
@@ -1759,6 +1894,7 @@ impl PlayServer {
             scooters: scooters::Scooters::default(),
             horses: horses::Horses::default(),
             kerb: kerb::Kerb::default(),
+            alarms,
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             noise: noise::Hearsay::default(),
@@ -1773,12 +1909,16 @@ impl PlayServer {
             cab_rules,
             cabs_sent: 0,
             signal_rules,
+            warning_rules,
             masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
+            fixtures: town::Fixtures::default(),
             missions: town::Missions::new(mission_rules, &config_at_start),
             haul: haul::Haul::new(handling_rules),
             lines: lines::Lines::new(line_rules),
             felling: felling_rules,
+            hitches: hitch::Hitches::new(hitch_rules),
+            yards: yards::Yards::default(),
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
@@ -1791,6 +1931,7 @@ impl PlayServer {
             occasions,
             berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
+            bells: bells::Bells::new(bell_rules),
             surges: surge::Surges::new(
                 surge_rules,
                 tsunami_rules,
@@ -1858,6 +1999,7 @@ impl PlayServer {
             self.town.hire.rule_set(),
             self.town.fares.rule_set(),
             self.theft_rules(),
+            self.alarms.rules.rule_set(),
             self.missions.rules.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
@@ -1893,6 +2035,7 @@ impl PlayServer {
             self.rings.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
+            self.far.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
@@ -1903,6 +2046,7 @@ impl PlayServer {
             self.haul.rules.rule_set(),
             self.lines.rules.rule_set(),
             self.felling.rule_set(),
+            self.hitches.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
             self.trains.rules.rule_set(),
@@ -1921,6 +2065,7 @@ impl PlayServer {
             self.surges.inflow.rips.rule_set(),
             self.warmth_rules.rule_set(),
             self.signal_rules.rule_set(),
+            self.warning_rules.rule_set(),
             self.swell.rules.rule_set(),
             self.swell.tide.rule_set(),
             self.runs.rules.rule_set(),
@@ -2008,6 +2153,8 @@ impl PlayServer {
             PlayerActivity::Waiting
         } else if player.composure.is_down() {
             PlayerActivity::Down
+        } else if player.asleep.is_some() {
+            PlayerActivity::Sleeping
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
         } else if player.on_rings.is_some() {
@@ -2020,6 +2167,8 @@ impl PlayServer {
             }
         } else if player.hoist.is_some() {
             PlayerActivity::OnLift
+        } else if player.fetched.is_some() {
+            PlayerActivity::Rescued
         } else if player.bus.is_some() {
             PlayerActivity::OnBus
         } else if player.surf.is_some() {
@@ -2264,6 +2413,7 @@ impl PlayServer {
                 net_id,
                 character,
                 place,
+                land_wind: Default::default(),
                 weather: Weather::fair(),
                 body: None,
                 body_m: 0.0,
@@ -2296,6 +2446,7 @@ impl PlayServer {
                 painted: None,
                 attention: lasting::attention_of(heat, &self.town.law),
                 hurt: None,
+                asleep: None,
                 inventory,
                 panel: Panel::Closed,
                 tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
@@ -2335,6 +2486,7 @@ impl PlayServer {
                 bus: None,
                 shift: None,
                 hoist: None,
+                fetched: None,
                 extra: None,
                 race: None,
                 surfed: None,
@@ -2426,8 +2578,8 @@ impl PlayServer {
             self.parked.insert(
                 token,
                 Parked {
-                    place: player.place,
-                    deck_m: player.world_known.then_some(player.place.height_m),
+                    place: player.stood_at(),
+                    deck_m: player.world_known.then_some(player.stood_at().height_m),
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
                     injuries: player.fighter.injuries,
@@ -2536,21 +2688,14 @@ impl PlayServer {
         // A heavy floor and a light cabin, sized so the body balances
         // at its origin and weighs what the rules say.
         let (w, l) = (rules.width_m as f32, rules.length_m as f32);
-        let (floor_half, floor_y, cabin_half, cabin_y) = car_solids(kind, &rules);
-        let mass = rules.mass_kg as f32;
-        // Balance: floor mass times its drop equals cabin mass times its lift.
-        let cabin_mass = mass * (-floor_y) / (cabin_y - floor_y);
-        let floor_mass = mass - cabin_mass;
-        let volume = |half: Vec3| 8.0 * half.x * half.y * half.z;
-        for (half, y, part_mass) in [
-            (floor_half, floor_y, floor_mass),
-            (cabin_half, cabin_y, cabin_mass),
-        ] {
+        for solid in car_solids(kind, &rules) {
+            let half = solid.half_m;
+            let volume_m3 = 8.0 * half.x * half.y * half.z;
             let mut collider = ColliderDesc::new(Shape::Cuboid {
                 half_extents_m: half,
             });
-            collider.offset_m = Vec3::new(0.0, y, 0.0);
-            collider.density_kg_m3 = part_mass / volume(half);
+            collider.offset_m = solid.middle_m;
+            collider.density_kg_m3 = rules.mass_kg as f32 * solid.mass_share / volume_m3;
             collider.friction = 0.4;
             let _ = physics.add_collider(body, collider);
         }
@@ -2577,11 +2722,12 @@ impl PlayServer {
             heading_rad,
             health,
             blows: [0.0; 4],
-            fixings: ow_vehicles::Fixings::new(
-                ow_vehicles::Build::Car,
-                net_id.0,
-                ow_vehicles::Parts::WHOLE,
-            ),
+            fixings: if kind.comes_apart() {
+                let whole = ow_vehicles::Parts::WHOLE;
+                ow_vehicles::Fixings::new(ow_vehicles::Build::Car, net_id.0, whole)
+            } else {
+                ow_vehicles::Fixings::one_piece(ow_vehicles::Build::Car)
+            },
             look: CarLook::as_made([color[0], color[1], color[2]]),
             electric,
             ground: ow_terrain::Ground::default(),
@@ -2992,7 +3138,8 @@ impl PlayServer {
     }
 
     fn drive(&mut self, inputs: &PlayerInputs, dt: f32, context: &mut ServerContext<'_>) {
-        let towed = self.towed_cars(context.ports.physics.as_ref());
+        let mut towed: Vec<(BodyId, CarControls)> = self.hitched_cars().collect();
+        towed.extend(self.towed_cars(context.ports.physics.as_ref()));
         let gravity_m_s2 = self.nature().gravity_m_s2;
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
@@ -3113,6 +3260,9 @@ impl PlayServer {
         if self.leave_friend(peer, context) {
             return;
         }
+        if self.wakes(peer) {
+            return;
+        }
         let in_a_car = self
             .players
             .get(&peer)
@@ -3184,17 +3334,26 @@ impl PlayServer {
         if self.leave_court(peer, context) || self.leave_sport(peer, context) {
             return;
         }
-        if !in_a_car && !panel_open && self.use_swimmer(peer, context) {
+        if !in_a_car
+            && !panel_open
+            && (self.use_swimmer(peer, context) || self.use_far(peer, context))
+        {
             return;
         }
         // Someone taken ill, or hurt and with a kit at hand, comes before whatever stands beside them.
         if !panel_open && (self.give_aid(peer, context) || self.treat(peer, context)) {
             return;
         }
-        if !in_a_car && !car_in_reach && !panel_open && self.get_in_with_friend(peer, context) {
+        if !in_a_car && !panel_open && self.get_in_with_friend(peer, context) {
+            return;
+        }
+        if !in_a_car && !panel_open && self.use_fixture(peer, context) {
             return;
         }
         if !in_a_car && self.use_craft(peer, context) {
+            return;
+        }
+        if !in_a_car && !panel_open && self.use_hitch(peer, context) {
             return;
         }
         if !in_a_car
@@ -3348,23 +3507,48 @@ impl PlayServer {
         }
         let left = state.transform.rotation.rotate(-Vec3::X);
         let side = if by_left { left } else { -left };
-        let has_room = |out: Vec3| {
+        // How far out there is room to stand one way, in metres, up to what is asked.
+        let radius_m = self.character_rules.radius_m;
+        let room_m = |out: Vec3, reach_m: f64| {
             let standing = Shape::Capsule {
                 half_height_m: EXIT_HALF_M,
-                radius_m: self.character_rules.radius_m as f32,
+                radius_m: radius_m as f32,
             };
             let mut from = state.transform;
             from.translation += (from.rotation.rotate(Vec3::Y) * EXIT_ABOVE_M).as_dvec3();
-            let reach_m = f64::from(EXIT_SIDE_M);
             let hit = physics.cast_shape(&standing, from, out, reach_m, Some(car));
-            hit.is_none()
+            // Not the body of whoever sits in it.
+            let sits = |body: BodyId| {
+                let mut players = self.players.values();
+                players.any(|player| player.is_in_car() && player.body == Some(body))
+            };
+            hit.filter(|hit| !sits(hit.body))
+                .map_or(reach_m, |hit| hit.distance_m)
         };
-        let out = if !has_room(side) && has_room(-side) {
-            -side
+        let full_m = f64::from(EXIT_SIDE_M);
+        let (near_m, far_m) = (room_m(side, full_m), room_m(-side, full_m));
+        let (width_m, length_m) = self
+            .cars
+            .iter()
+            .find(|unit| unit.body == car)
+            .map(|unit| (unit.car.rules.width_m, unit.car.rules.length_m))?;
+        let squeezes_m = width_m * 0.5 + radius_m + EXIT_CLEAR_M;
+        let back = state.transform.rotation.rotate(Vec3::Z);
+        let behind_m = length_m * 0.5 + radius_m + EXIT_CLEAR_M;
+        // Between two walls they squeeze out beside it, or climb out behind.
+        let (out, out_m) = if near_m >= full_m {
+            (side, full_m)
+        } else if far_m >= full_m {
+            (-side, full_m)
+        } else if near_m.max(far_m) >= squeezes_m {
+            let way = if near_m >= far_m { side } else { -side };
+            (way, near_m.max(far_m) - EXIT_CLEAR_M)
+        } else if room_m(back, behind_m) >= behind_m {
+            (back, behind_m)
         } else {
-            side
+            (side, full_m)
         };
-        Some(state.transform.translation + (out * EXIT_SIDE_M).as_dvec3())
+        Some(state.transform.translation + out.as_dvec3() * out_m)
     }
 
     /// Has a player get out of the car they drive, if it goes slowly enough.
@@ -3402,6 +3586,12 @@ impl PlayServer {
 
     /// Puts a player on foot into a car nobody is driving.
     fn enter_car(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
+        // Nobody drives a trailer, nor a car that hangs on a hook.
+        if (self.cars.get(index))
+            .is_some_and(|unit| !unit.kind.is_driven() || self.is_hitched_behind(unit))
+        {
+            return;
+        }
         let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
         else {
             return;
@@ -3438,9 +3628,17 @@ impl PlayServer {
 
     /// Whether a car that nobody drives stands within a player's reach.
     fn has_car_near(&self, player: &Player) -> bool {
-        let here = player.place.to_ecef();
-        let mut cars = self.cars.iter();
-        cars.any(|unit| !unit.gone && unit.driver.is_none() && unit.away_m(here) <= CAR_REACH_M)
+        self.free_car_m(player.place.to_ecef()) <= CAR_REACH_M
+    }
+
+    /// How far it is to the nearest car with nobody at its wheel, in metres, or infinity
+    /// where there is none.
+    fn free_car_m(&self, here: DVec3) -> f64 {
+        self.cars
+            .iter()
+            .filter(|unit| !unit.gone && unit.driver.is_none())
+            .map(|unit| unit.away_m(here))
+            .fold(f64::INFINITY, f64::min)
     }
 
     fn prompt(
@@ -3454,12 +3652,16 @@ impl PlayServer {
         if let Some(prompt) = hurt::prompt(player) {
             return prompt;
         }
+        if let Some(prompt) = town::sleep_prompt(player, self.rest_rules.falls_asleep_s) {
+            return prompt;
+        }
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
             if let Some(words) = unit.water_words() {
                 return words.to_owned();
             }
             let flat = ow_vehicles::has_flat_tyres(unit.stages);
+            let hitch = (player.driving).and_then(|index| self.hitch_prompt_seated(index));
             return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
                 true if unit.electric && unit.fuel < self.garage.electric.low_below => {
                     self.low_battery_words(unit)
@@ -3468,6 +3670,7 @@ impl PlayServer {
                     "The tank is empty. Press E to get out".to_owned()
                 }
                 true if flat => "The tyres are flat. Press E to get out".to_owned(),
+                true if hitch.is_some() => hitch.unwrap_or_default().to_owned(),
                 true => match self.way_to_go(peer, player) {
                     Some(fare) => format!("{fare}. Press E to get out"),
                     None => "Press E to get out".to_owned(),
@@ -3518,6 +3721,9 @@ impl PlayServer {
         if let Some(prompt) = self.rescue_prompt(peer, player) {
             return prompt;
         }
+        if let Some(prompt) = self.far_prompt(peer, player) {
+            return prompt;
+        }
         if let Some(prompt) = self.lift_prompt(player) {
             return prompt;
         }
@@ -3542,9 +3748,10 @@ impl PlayServer {
         if let Some(prompt) = aid.filter(|_| plays.is_none()) {
             return prompt;
         }
-        if !self.has_car_near(player)
-            && let Some(prompt) = self.along_prompt(peer, player)
-        {
+        if let Some(prompt) = self.along_prompt(peer, player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.fixture_prompt(player, hour) {
             return prompt;
         }
         if let Some(prompt) = self.craft_prompt(player) {
@@ -3555,6 +3762,9 @@ impl PlayServer {
                 Some(way) if prompt.starts_with("Press E to ") => format!("{way}. {prompt}"),
                 _ => prompt,
             };
+        }
+        if let Some(prompt) = self.hitch_prompt(player) {
+            return prompt.to_owned();
         }
         if let Some(prompt) = self.surf_prompt(peer) {
             return prompt;
@@ -3625,6 +3835,7 @@ impl PlayServer {
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         let traffic: Vec<BodyId> = self.traffic.bodies().chain(self.trams.bodies()).collect();
+        let others_bodies: Vec<BodyId> = self.players.values().filter_map(|p| p.body).collect();
         let nudging = self.nudging();
         let stems: Vec<ladders::Stem> = self.damage.stems().collect();
         let conflict = self.town.conflict;
@@ -3711,6 +3922,9 @@ impl PlayServer {
                 if player.holds.is_some() || player.lifts.is_some() || is_by_someone {
                     rules.climb_reach_m = 0.0;
                 }
+                if player.holds.is_some() || player.lifts.is_some() {
+                    rules.cover_reach_m = 0.0;
+                }
                 if player.stands.is_new_at(tick) {
                     player.character.forget_floor();
                 }
@@ -3739,6 +3953,7 @@ impl PlayServer {
                     escalators: (self.ladders.escalators(), escalators_m_s),
                     carried_m_s: frame.direction_to_local(carried) + off_m_s,
                     traffic: &traffic,
+                    others: &others_bodies,
                 };
                 // Nobody moves until everything solid around them is there.
                 let mut ready = self
@@ -3951,6 +4166,7 @@ impl PlayServer {
                 && player.along.is_none()
                 && player.bus.is_none()
                 && player.hoist.is_none()
+                && player.fetched.is_none()
                 && player.world_known
                 && player.air.is_none();
             // Whoever keeps low has a lower one.
@@ -3996,6 +4212,8 @@ impl PlayServer {
                     } else if player.character.mode == Mode::Climbing {
                         if player.character.is_on_ladder() {
                             StandIn::OnLadder
+                        } else if player.character.is_leaping() {
+                            StandIn::Leaping
                         } else if player.character.is_hanging() {
                             StandIn::Hanging
                         } else if player.character.is_vaulting() {
@@ -4012,7 +4230,7 @@ impl PlayServer {
                     } else if player.character.is_crouched()
                         && player.fighter.figure(&strike) == StandIn::Person
                     {
-                        StandIn::Crouching
+                        crouches_as(&player.character)
                     } else {
                         if self.golf.is_striking(peer) {
                             StandIn::Striking
@@ -4054,8 +4272,12 @@ impl PlayServer {
                     .with_rotation(LocalFrame::at(player.place).orientation().as_quat());
                 let _ = physics.set_body_transform(body, upright);
             }
-            // Whoever is seen on what a friend rides is put there already.
-            let is_placed = player.ragdoll.is_some() || player.along.is_some_and(|it| it.is_shown);
+            // Whoever is seen on what a friend rides is put there already, and so is whoever
+            // drives what is open to view.
+            let car = player.driving.and_then(|index| self.cars.get(index));
+            let is_placed = player.ragdoll.is_some()
+                || player.along.is_some_and(|it| it.is_shown)
+                || car.is_some_and(|unit| unit.kind.is_open());
             if !is_placed && let Some(held) = context.world.get_mut::<Transform>(player.entity) {
                 *held = transform;
             }
@@ -4229,7 +4451,10 @@ impl PlayServer {
                     .and_then(|index| self.cars.get(index))
                     .map_or([0; ow_vehicles::TUNED_PARTS], |unit| unit.stages),
                 growth: self.year.growth(),
-                signals: self.traffic.signals_near(player.place, context.world),
+                signals: self.with_alarms(
+                    player.place,
+                    self.traffic.signals_near(player.place, context.world),
+                ),
                 throws: self.throws(player),
                 planned: looks
                     .get(peer)
@@ -4306,6 +4531,7 @@ impl ServerModule for PlayServer {
         let dt = context.clock.scaled_step_seconds();
         let (mut inputs, peers, gone) = self.take_inputs(context);
         self.still_the_hurt(&mut inputs);
+        self.still_the_sleepers(&mut inputs);
         for peer in gone {
             self.leave(peer, context);
         }
@@ -4433,6 +4659,10 @@ impl ServerModule for PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
+            if player.asleep.is_some() {
+                player.count_from(&input);
+                continue;
+            }
             if input.gear_presses != player.gear_presses {
                 player.gear_presses = input.gear_presses;
                 if !self.bucket_pressed(peer, context) {
@@ -4510,10 +4740,12 @@ impl ServerModule for PlayServer {
         context.timed("play.vehicles", |context| {
             self.step_footing(context);
             self.drive(&inputs, dt as f32, context);
+            self.step_hitches(dt, context);
             self.step_adrift(dt, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
             self.step_horses(context);
+            self.step_yards(context);
             self.step_charging(dt, context);
             self.step_skateboards(context);
             self.ram_piles(dt, context);
@@ -4585,13 +4817,17 @@ impl ServerModule for PlayServer {
             self.step_snakes(dt, context);
             self.step_skunks(dt, context);
             self.step_rescues(dt, context);
+            self.step_far_rescues(dt, context);
             self.step_phones(dt, context);
             self.step_cabs(dt, context);
             self.step_fetches(dt, context);
             self.step_breakdowns(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
+            self.step_alarms(dt);
             self.step_houses(context);
+            self.step_fixtures(dt, context);
+            self.step_bells(dt, context);
         });
         context.timed("play.animals", |context| {
             self.step_thicket(context);

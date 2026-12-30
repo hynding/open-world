@@ -94,6 +94,9 @@ pub(super) struct Thrower {
     pub id: NetId,
     /// Where their feet are.
     pub place: Geodetic,
+    /// How far from over their feet their hand is who leans out from behind something, in
+    /// Earth-centred metres.
+    pub leans_m: DVec3,
     /// What is in their hand.
     pub throws: Throws,
     /// Whether their aim is helped.
@@ -361,7 +364,12 @@ impl Aim {
             _ => DVec3::ZERO,
         };
         self.was = Some((here, walks));
-        let frame = LocalFrame::at(thrower.place);
+        let reaches = Geodetic::from_ecef(here + thrower.leans_m);
+        let frame = LocalFrame::at(Geodetic::new(
+            reaches.latitude_rad,
+            reaches.longitude_rad,
+            thrower.place.height_m,
+        ));
         let bodies: Vec<Body> = entities
             .iter()
             .filter(|entity| entity.id != thrower.id)

@@ -297,6 +297,10 @@ core crate, and any exception to the engineering standards.
 | [0340](0340-mud-runs-out-from-under-a-bank.md) | Mud runs out from under a bank after much rain, and tyres slip on it |
 | [0341](0341-police-on-patrol.md) | Police cars drive in traffic, and stop players they see speeding or going over a red light |
 | [0342](0342-sleep-passes-the-night.md) | Sleep at home or in a hotel puts the clock forward to the morning once everybody sleeps |
+| [0343](0343-parked-cars-have-alarms.md) | Some cars at the kerb sound their horn and flash when they are taken or run into |
+| [0344](0344-the-police-close-the-road-ahead.md) | The police close the road ahead of whoever drives on for long |
+| [0345](0345-the-land-bends-the-wind.md) | Slopes, crests and buildings bend the wind near them, as part of a player's weather |
+| [0346](0346-rain-runs-along-the-kerbs.md) | Rain water runs down the gutters into the drains, drawn near the eye alone |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -410,10 +414,10 @@ core crate, and any exception to the engineering standards.
 | [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
 | [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
 | [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
-| [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
-| [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
 | [0740](0740-first-steps-are-done-by-doing.md) | First steps are the player's own, and done by doing them |
 | [0741](0741-the-game-opens-with-ways-to-begin.md) | The game opens with the ways to begin, and the menu says what there is to do |
+| [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
+| [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
 | [0770](0770-friends-ride-along.md) | Friends ride along in what one of them drives |
 | [0771](0771-friends-do-a-mission-together.md) | Friends near whoever took a mission on do it with them, and each is paid |
 | [0772](0772-friends-bring-orders-together.md) | Friends bring a shop's orders together and share what is paid |
@@ -423,10 +427,32 @@ core crate, and any exception to the engineering standards.
 | [0781](0781-trees-are-felled-by-hand.md) | An axe takes a share of a trunk with each blow, by how thick it is, and leaves lumber |
 | [0782](0782-binoculars-are-a-telescope-in-the-hand.md) | Binoculars are looked through as a telescope is, for as long as one stands still |
 | [0783](0783-the-dog-fetches-a-ball.md) | The dog runs after a tennis ball its owner throws, and brings it back into their bag |
+| [0790](0790-what-takes-long-about-a-tile-is-done-beside-the-tick.md) | What takes long about a tile is worked out beside the tick, or in counted turns |
+| [0791](0791-first-on-the-map-then-in-metres.md) | Searches pass over what cannot be near by degrees first, and measure in metres second |
+| [0792](0792-first-uses-do-not-hold-up-a-frame.md) | Sounds and bodies are made beside the frame that first needs them |
+| [0800](0800-hitches-are-forces.md) | What is towed is held by forces, and nothing is joined |
+| [0801](0801-dirt-bikes-and-kayaks.md) | A dirt bike flies when the ground falls away, and a kayak is a board with a hollow |
+| [0802](0802-yards.md) | Vehicles wait in yards that the game names |
 | [0810](0810-light-patterns-on-the-sea-floor.md) | The sun throws a net of light on the shallow sea floor |
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
 | [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |
+| [0820](0820-weather-warnings-come-on-the-phone.md) | Warnings of the weather come on the phone |
+| [0821](0821-films-are-cut-from-moments-of-play.md) | Films are cut from moments of play that the client keeps |
+| [0822](0822-the-core-is-given-copies-of-frames.md) | The core can ask for a copy of a frame, and for a focus |
+| [0830](0830-sleepers-lie-down.md) | Whoever sleeps lies down with shut eyes, until the morning or the evening |
+| [0831](0831-garages-driven-into.md) | The garage of a house a player owns is a room with a door that opens |
+| [0832](0832-doors-taps-and-beds.md) | Doors, taps and beds in a house are worked where they are |
+| [0833](0833-alarms-of-buildings.md) | Buildings have burglar alarms and halls have fire alarms |
+| [0840](0840-a-saved-hitch-is-found-again.md) | What was hitched when a game was saved is hitched when it goes on |
+| [0841](0841-a-car-stands-where-it-is-near-level.md) | A car left to itself stands where the ground is nearly level |
+| [0842](0842-the-camera-goes-back-for-what-is-towed.md) | The camera goes back for what is towed |
+| [0843](0843-the-nearer-seat-comes-first.md) | Between a friend's car and a free one, the nearer comes first |
+| [0850](0850-crews-fetch-whoever-is-stuck.md) | A helicopter, a boat or a lifeguard fetches whoever is stuck on a cliff or out at sea, players too |
+| [0851](0851-players-bring-others-to-safety.md) | Players can bring them to safety first, on foot, swimming, with a boat or with a helicopter and a line |
+| [0852](0852-engines-set-out-from-stations.md) | Ambulances and fire engines set out from the station nearest to the call |
+| [0860](0860-cover-behind-whatever-is-solid.md) | Whoever crouches before something solid keeps behind it, looks out from it and is hidden by it |
+| [0861](0861-round-corners-and-from-edge-to-edge.md) | Whoever hangs goes round corners and leaps to an edge beside, behind or over them |
 | [0880](0880-asking-people-things.md) | Anybody can be asked the same things, at desks and on seats too, and says what is so |
 | [0881](0881-typed-words-change-only-what-is-said.md) | Words a player types to somebody change what is said and nothing else |
 | [0882](0882-other-words-from-a-dialogue-adapter.md) | A dialogue adapter may reword small talk, never facts |

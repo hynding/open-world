@@ -59,6 +59,8 @@ const WHEEL_NEAR_M: f64 = 0.7;
 /// far behind the glass it goes on from, in metres.
 const KEPT_THROUGH_GLASS: f64 = 0.4;
 const BEHIND_GLASS_M: f64 = 0.4;
+/// How long somebody behind something low stays up over it after a throw, in seconds.
+const THROWS_UP_S: f64 = 0.7;
 /// How long a player is told something, in seconds.
 const TOLD_FOR_S: f64 = 4.0;
 /// How much wider, taller and deeper than someone a net round them is, in
@@ -491,12 +493,15 @@ impl PlayServer {
         }
         let heading_rad = f64::from(input.heading_rad);
         player.character.facing_rad = heading_rad;
+        // From behind something they come up over it, or reach out round its end.
+        player.character.comes_up(heading_rad, THROWS_UP_S);
         let frame = LocalFrame::at(Geodetic::new(
             player.place.latitude_rad,
             player.place.longitude_rad,
             0.0,
         ));
-        let hand = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0);
+        let hand = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0)
+            + player.character.leans_out();
         let pitch = f64::from(input.pitch_rad);
         let aim = ow_character::heading_vector(heading_rad) * pitch.cos() + DVec3::Y * pitch.sin();
         let shot = Shot::new(

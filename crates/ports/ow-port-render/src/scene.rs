@@ -127,6 +127,17 @@ pub struct CameraDesc {
     /// How sensitive the camera is to light, as an exposure value at ISO 100.
     /// About 15 suits full sun, 12 an overcast day and 7 a lit room.
     pub exposure_ev100: f32,
+    /// What is sharp, if not all of it is. A renderer that cannot blur draws all of it sharp.
+    pub focus: Option<Focus>,
+}
+
+/// What a camera's lens is set to, so that things nearer and farther off are blurred.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Focus {
+    /// How far off what is sharp is, in metres.
+    pub at_m: f32,
+    /// How wide a point far behind it becomes, as a share of the picture's height, 0 to 1.
+    pub spot: f32,
 }
 
 impl CameraDesc {
@@ -144,6 +155,7 @@ impl Default for CameraDesc {
                 far_m: 100_000.0,
             },
             exposure_ev100: Self::SUNLIGHT_EV100,
+            focus: None,
         }
     }
 }

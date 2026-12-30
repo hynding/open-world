@@ -14,8 +14,9 @@ use ow_weather::WeatherKind;
 /// Where the board is moored in the made-up sea, in metres east and north of
 /// the start.
 const MOORED_AT_M: (f64, f64) = (27.0, -80.0);
-/// How far off the wind it is sailed, in radians.
-const ACROSS_RAD: f64 = 1.7;
+/// How far off the wind it is sailed, in radians: a little against it, for the wind is off the
+/// sea and the boat is moored on the way along the shore.
+const ACROSS_RAD: f64 = 1.4;
 
 /// What the check of the windsurfing board measured.
 #[derive(Debug, Clone, Copy, PartialEq)]

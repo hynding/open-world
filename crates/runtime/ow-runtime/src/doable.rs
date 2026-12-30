@@ -34,6 +34,8 @@ const SIDES: &[Key] = &[Key::A, Key::D];
 const AHEAD: &[Key] = &[Key::W, Key::S];
 const UP: &[Key] = &[Key::Space];
 const DOWN: &[Key] = &[Key::C];
+const COVER: &[Key] = &[Key::C, Key::W, Key::A, Key::D];
+const LEAP: &[Key] = &[Key::Space, Key::A, Key::D, Key::S];
 const USE: &[Key] = &[Key::E];
 
 const GET_OUT: Doing = ("Get out", USE, Use::Press);
@@ -70,6 +72,8 @@ fn ways(activity: PlayerActivity) -> Ways {
                     ("Use what is near", USE, Use::Press),
                     ("Crouch or slide from a run", DOWN, Use::Hold),
                     ("Roll on landing or hang off an edge", DOWN, Use::Hold),
+                    ("Take cover by a wall and look out", COVER, Use::Hold),
+                    ("Leap to another edge while hanging", LEAP, Use::Hold),
                 ],
                 on_foot: true,
             };
@@ -145,7 +149,10 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Get off", USE, Use::Press),
             ],
         ),
-        PlayerActivity::Boating | PlayerActivity::JetSkiing | PlayerActivity::Paddling => (
+        PlayerActivity::Boating
+        | PlayerActivity::JetSkiing
+        | PlayerActivity::Paddling
+        | PlayerActivity::Kayaking => (
             "On the water",
             &[
                 ("Go and go back", AHEAD, Use::Hold),
@@ -202,12 +209,14 @@ fn ways(activity: PlayerActivity) -> Ways {
             "On the rings",
             &[("Swing", AHEAD, Use::Hold), ("Let go", USE, Use::Press)],
         ),
+        PlayerActivity::Sleeping => ("Asleep", &[("Get up", USE, Use::Press)]),
         PlayerActivity::OnBus
         | PlayerActivity::Passenger
         | PlayerActivity::OnTrain
         | PlayerActivity::OnCarousel
         | PlayerActivity::OnWheel
         | PlayerActivity::OnLift
+        | PlayerActivity::Rescued
         | PlayerActivity::Waiting => ("Along for the ride", &[GET_OUT]),
     };
     Ways {

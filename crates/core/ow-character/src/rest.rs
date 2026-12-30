@@ -17,6 +17,12 @@ rule_struct! {
         health_per_minute: 0.25,
         /// The time in which everything that aches is gone, in seconds.
         eases_in_s: 40.0,
+        /// The hour that somebody who sleeps the day wakes at, 0 to 24.
+        evening_hour: 19.0,
+        /// How long somebody lies there before the hours go by, in seconds.
+        falls_asleep_s: 2.5,
+        /// How long they lie there after that before they are up again, in seconds.
+        wakes_in_s: 1.5,
     }
 }
 

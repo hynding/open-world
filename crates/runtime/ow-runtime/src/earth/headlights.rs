@@ -94,11 +94,18 @@ struct Lamps {
     tail: (f32, f32),
 }
 
+/// Where the headlamps are of what has none.
+const NO_LAMP: (f32, f32) = (0.0, -1.0);
+
 /// The lamps of something, if it has any.
 fn lamps_of(kind: StandIn, size: Vec3) -> Option<Lamps> {
     let (head, tail) = match kind {
         StandIn::Car if CarKind::of_size(size) == CarKind::Van => ((0.37, 0.3), (0.46, 0.4)),
         StandIn::Car if CarKind::of_size(size) == CarKind::BoxTruck => ((0.35, 0.3), (0.42, 0.27)),
+        StandIn::Car if CarKind::of_size(size) == CarKind::TowTruck => ((0.37, 0.3), (0.42, 0.4)),
+        StandIn::Car if CarKind::of_size(size) == CarKind::GolfCart => ((0.3, 0.3), (0.28, 0.3)),
+        // What pulls it lights its lamps for it.
+        StandIn::Car if CarKind::of_size(size) == CarKind::Trailer => (NO_LAMP, (0.31, 0.5)),
         StandIn::Car
         | StandIn::PoliceCar
         | StandIn::PoliceCarHurrying
@@ -307,7 +314,7 @@ impl Shining {
                 is_on || self.brakes,
             ),
         ] {
-            if !shines {
+            if !shines || place == NO_LAMP {
                 continue;
             }
             let ahead = self.at.rotation.rotate(Vec3::Z * end);
@@ -322,6 +329,7 @@ impl Shining {
         for (side, (beside, end)) in lit
             .filter(|(_, is_lit)| *is_lit)
             .flat_map(|(side, _)| ends.map(|end| (side, end)))
+            .filter(|(_, (place, _))| *place != NO_LAMP)
         {
             let across = if beside.0 > 0.0 {
                 beside.0 + SIGNAL_BESIDE.0
@@ -391,6 +399,7 @@ impl HeadlightLayer {
         shining.sort_by(|a, b| a.away_m.total_cmp(&b.away_m));
         let beams: Vec<LightDesc> = shining
             .iter()
+            .filter(|vehicle| vehicle.lamps.head != NO_LAMP)
             .take_while(|vehicle| vehicle.away_m < BEAMS_WITHIN_M)
             .take(if is_on { BEAMS } else { 0 })
             .map(Shining::beam)

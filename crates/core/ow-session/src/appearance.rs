@@ -381,11 +381,29 @@ pub enum StandIn {
     /// Mud that has run out over the ground, thin at its edge. The size is width, height in
     /// the middle and depth; the origin is under its middle.
     Mud,
+    /// A kayak with nobody in it, measured as a boat is.
+    Kayak,
+    /// A person who sits low with their legs ahead of them and a paddle with two blades in
+    /// their hands, measured as they are standing. The client has them make strokes as they
+    /// go.
+    Kayaking,
+    /// A person who squats with their back to what they hide behind, measured as they are
+    /// standing. The client has them step sideways as they go along it.
+    InCover,
+    /// A person crouched before the left end of something who leans out past it to their
+    /// left, measured in the same way.
+    LookingLeft,
+    /// The same before its right end, to their right.
+    LookingRight,
+    /// A person who looks over something low before them, bent, with their hands on it.
+    LookingOver,
+    /// A person in the air on the way from one edge to another, hands ahead.
+    Leaping,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 126] = [
+    pub const ALL: [Self; 133] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -512,6 +530,13 @@ impl StandIn {
         Self::Wallet,
         Self::Wedding,
         Self::Mud,
+        Self::Kayak,
+        Self::Kayaking,
+        Self::InCover,
+        Self::LookingLeft,
+        Self::LookingRight,
+        Self::LookingOver,
+        Self::Leaping,
     ];
 
     /// Whether it is a whole person, who has looks of their own.
@@ -525,6 +550,7 @@ impl StandIn {
                 | Self::Riding
                 | Self::Paddling
                 | Self::Windsurfing
+                | Self::Kayaking
                 | Self::Drumming
                 | Self::BearingFlag
                 | Self::Gowned
@@ -539,6 +565,11 @@ impl StandIn {
                 | Self::Sliding
                 | Self::Rolling
                 | Self::Hanging
+                | Self::InCover
+                | Self::LookingLeft
+                | Self::LookingRight
+                | Self::LookingOver
+                | Self::Leaping
                 | Self::OnLadder
                 | Self::OnRings
                 | Self::Struggling
@@ -551,6 +582,14 @@ impl StandIn {
                 | Self::Wingsuit
                 | Self::Parachutist
                 | Self::Jetpacker
+        )
+    }
+
+    /// Whether it is somebody who looks out from behind something.
+    pub fn looks_out(self) -> bool {
+        matches!(
+            self,
+            Self::LookingLeft | Self::LookingRight | Self::LookingOver
         )
     }
 
@@ -760,11 +799,11 @@ pub enum Appearance {
 
 impl PrimitiveShape {
     /// Whether something that looks so holds up whoever walks into it as a box of its size
-    /// does. A ball rolls away, and leaves give way.
+    /// does. A ball rolls away, and leaves and water give way.
     pub fn is_like_a_box(self) -> bool {
         match self {
             Self::Cuboid => true,
-            Self::Prop(prop) => !prop.is_ball(),
+            Self::Prop(prop) => !prop.is_ball() && prop != Prop::RunningWater,
             Self::Broken(broken) => !matches!(broken, Broken::Leaves | Broken::Fronds),
             _ => false,
         }

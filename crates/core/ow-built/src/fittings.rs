@@ -7,6 +7,7 @@
 
 use crate::lights::{Clear, street_lights};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
+use crate::nearby::Nearby;
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
 use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
@@ -563,9 +564,13 @@ fn mapped(
         let at = local(thing.point);
         let turn = SeededRng::new(u64::from(number)).range(0.0, 2.0 * PI);
         let (mut at, mut base_m, mut heading_rad) = (at, thing.base_m, turn);
-        let near = nearest(tile, at, local, FACES_ROAD_M, |kind| along(kind).is_some());
+        let near = nearest(tile, thing.point, local, FACES_ROAD_M, |kind| {
+            along(kind).is_some()
+        });
         if near.is_none()
-            && let Some(path) = nearest(tile, at, local, FACES_PATH_M, |k| k == RoadKind::Path)
+            && let Some(path) = nearest(tile, thing.point, local, FACES_PATH_M, |k| {
+                k == RoadKind::Path
+            })
         {
             heading_rad = path.side.0.atan2(path.side.1) + PI;
         }
@@ -624,20 +629,28 @@ pub(crate) struct NearRoad {
 }
 
 /// The road of a kind that `is_meant` nearest to a place, by its edge, if one is within so
-/// many metres of it.
+/// many metres of it. `local` gives places in metres east and north.
 pub(crate) fn nearest(
     tile: &BuiltTile,
-    at: (f64, f64),
+    point: GeoPoint,
     local: &dyn Fn(GeoPoint) -> (f64, f64),
     within_m: f64,
     is_meant: impl Fn(RoadKind) -> bool,
 ) -> Option<NearRoad> {
+    let at = local(point);
+    let widest_m = tile.roads.iter().map(|road| road.width_m);
+    let widest_m = f64::from(widest_m.fold(0.0, f32::max));
+    let on_map = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+    let nearby = Nearby::new(on_map, within_m + widest_m * 0.5);
     let mut best: Option<NearRoad> = None;
     let roads = tile.roads.iter().enumerate();
     for (number, road) in roads.filter(|(_, road)| is_meant(road.kind)) {
         let half_m = f64::from(road.width_m) * 0.5;
         for pair in road.points.windows(2) {
             let [from, to] = pair else { continue };
+            if !nearby.may_meet([&from.point, &to.point]) {
+                continue;
+            }
             let (a, b) = (local(from.point), local(to.point));
             let way = (b.0 - a.0, b.1 - a.1);
             let length_m = hypot(way.0, way.1);

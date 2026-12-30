@@ -11,7 +11,8 @@ use crate::horse_mesh::horse_stride_m;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::AudioBus;
-use ow_session::{Appearance, NetId, PlayerActivity, ReplicatedEntity, StandIn};
+use ow_props::{Prop, is_fire_alarm};
+use ow_session::{Appearance, NetId, PlayerActivity, PrimitiveShape, ReplicatedEntity, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
 use ow_vehicles::CarKind;
@@ -81,6 +82,9 @@ const GALLOPS_FROM_M_S: f32 = 5.7;
 /// heard at all.
 const STRIDE_M: f64 = 0.76;
 const STEPS_WITHIN_M: f64 = 25.0;
+/// How far off running water and the alarm of a building are heard, in metres.
+const WATER_WITHIN_M: f64 = 25.0;
+const ALARM_WITHIN_M: f64 = 500.0;
 /// How near people have to be to be heard talking, in metres, and how many
 /// of them it takes.
 const TALK_WITHIN_M: f64 = 30.0;
@@ -248,9 +252,13 @@ pub(super) fn begins(was: StandIn, now: StandIn) -> Option<Sounding> {
     match now {
         StandIn::Striking => Some(Sounding::here(Recipe::Whoosh)),
         StandIn::Rolling => Some(Sounding::here(Recipe::Rustle).louder(ROLLS_DB)),
-        StandIn::Hanging | StandIn::Climbing | StandIn::Vaulting => {
-            Some(Sounding::here(Recipe::Rustle))
-        }
+        // Not as they come back in from looking out.
+        StandIn::InCover if was.looks_out() => None,
+        StandIn::Hanging
+        | StandIn::Climbing
+        | StandIn::Vaulting
+        | StandIn::Leaping
+        | StandIn::InCover => Some(Sounding::here(Recipe::Rustle)),
         _ => None,
     }
 }
@@ -327,6 +335,7 @@ impl Others {
                 kind, size, color, ..
             } = &entity.appearance
             else {
+                fitting(entity, ear, mixer);
                 continue;
             };
             let at = entity.transform.translation;
@@ -511,6 +520,28 @@ impl Others {
     }
 }
 
+/// The water that runs in a house, and the alarm of a building that rings.
+fn fitting(entity: &ReplicatedEntity, ear: DVec3, mixer: &mut Mixer) {
+    let Appearance::Primitive {
+        shape: PrimitiveShape::Prop(prop),
+        color,
+        ..
+    } = entity.appearance
+    else {
+        return;
+    };
+    let (recipe, within_m) = match prop {
+        Prop::RunningWater => (Recipe::RunningTap, WATER_WITHIN_M),
+        Prop::AlarmBox if is_fire_alarm(color) => (Recipe::FireHorn, ALARM_WITHIN_M),
+        Prop::AlarmBox => (Recipe::AlarmBell, ALARM_WITHIN_M),
+        _ => return,
+    };
+    let at = entity.transform.translation;
+    if at.distance(ear) < within_m {
+        mixer.hold(("fitting", entity.id.0), Sounding::at(recipe, at));
+    }
+}
+
 /// How far a horse goes from one beat of its hooves to the next, in metres: four to a
 /// stride at a walk, two at a trot, and three at a gallop.
 pub(super) fn hoof_beat_m(speed_m_s: f32) -> f32 {
@@ -545,10 +576,18 @@ pub(super) fn board(speed_m_s: f32) -> Option<Sounding> {
     (speed_m_s > 0.4).then_some(sounding)
 }
 
+/// Whether a kind of car has a diesel engine.
+pub(super) fn has_a_diesel(kind: CarKind) -> bool {
+    matches!(kind, CarKind::BoxTruck | CarKind::TowTruck)
+}
+
 /// Whether something beeps as it goes backwards.
 pub(super) fn beeps(kind: StandIn, size: Vec3) -> bool {
     match kind {
-        StandIn::Car => matches!(CarKind::of_size(size), CarKind::BoxTruck | CarKind::Van),
+        StandIn::Car => matches!(
+            CarKind::of_size(size),
+            CarKind::BoxTruck | CarKind::TowTruck | CarKind::Van
+        ),
         StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching
         | StandIn::GarbageTruckTipping
@@ -598,9 +637,11 @@ fn vehicle(
     match kind {
         StandIn::Car if runs => {
             let kind = CarKind::of_size(size);
-            if kind.is_electric() {
+            if !kind.is_driven() {
+                // A trailer only rolls.
+            } else if kind.is_electric() {
                 hold("engine", motor(speed));
-            } else if kind == CarKind::BoxTruck {
+            } else if has_a_diesel(kind) {
                 hold("engine", diesel(turns_at(speed) * DIESEL_SHARE));
             } else {
                 for (sounding, _) in engine(kind, turns_at(speed), from) {
@@ -756,9 +797,11 @@ fn vehicle(
             hold("cloth", Sounding::here(Recipe::Flutter).louder(6.0))
         }
         StandIn::Parachutist => hold("cloth", Sounding::here(Recipe::Flutter).louder(-8.0)),
-        StandIn::Surfer | StandIn::Dinghy | StandIn::Paddleboard | StandIn::WindBoardSailed => {
-            hold("wash", wash(speed))
-        }
+        StandIn::Surfer
+        | StandIn::Dinghy
+        | StandIn::Paddleboard
+        | StandIn::Kayak
+        | StandIn::WindBoardSailed => hold("wash", wash(speed)),
         _ => {}
     }
 }

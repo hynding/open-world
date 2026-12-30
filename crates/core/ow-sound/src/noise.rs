@@ -81,12 +81,14 @@ pub enum NoiseKind {
     Says,
     /// Somebody asked a player something.
     Asks,
+    /// A garage door began to open or shut.
+    GarageDoor,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 20] = [
+    const PLAIN: [(Self, Recipe); 21] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -107,6 +109,7 @@ impl NoiseKind {
         (Self::Ratchet, Recipe::Ratchet),
         (Self::Says, Recipe::Talk),
         (Self::Asks, Recipe::Ask),
+        (Self::GarageDoor, Recipe::GarageMotor),
     ];
 
     fn numbers(self) -> [u8; 3] {

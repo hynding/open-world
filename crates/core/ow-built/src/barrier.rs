@@ -3,7 +3,7 @@
 //! The map says where each runs and, now and then, how high it is. The rest is
 //! put as one of its kind would have it.
 
-use crate::bridge::{Bar, add_bar, between};
+use crate::bridge::{Bar, add_bar, beside, between};
 use crate::cladding::{Cladding, add_clad_bar, plain_from_here};
 use crate::docks::FIRST_BOAT;
 use crate::mesh::{BuiltMesh, linear};
@@ -363,10 +363,33 @@ fn add_post(
 ) {
     let total_m = laid.points.last().map_or(0.0, |last| last.along_m);
     let from_m = (at_m - POST_M * 0.5).clamp(0.0, (total_m - POST_M).max(0.0));
-    let along = between(laid, from_m, from_m + POST_M);
-    let bar = middle_bar(POST_M, -SUNK_M, high_m);
-    let world = |at: Plan, height_m: f64| ground.world(at, height_m);
-    add_bar(mesh, &world, &along, &bar, linear(color, 1.0));
+    let (Some(from), Some(to)) = (laid.at(from_m), laid.at(from_m + POST_M)) else {
+        return;
+    };
+    // A street has hundreds: the sides share their corners, and nobody sees the foot.
+    let half_m = POST_M * 0.5;
+    let middle = ground.world(beside(&from, 0.0), from.height_m);
+    let rings = [-SUNK_M, high_m].map(|up_m| {
+        [
+            (&from, -half_m),
+            (&to, -half_m),
+            (&to, half_m),
+            (&from, half_m),
+        ]
+        .map(|(end, out_m)| {
+            let at = ground.world(beside(end, out_m), from.height_m);
+            let top = ground.world(beside(end, out_m), from.height_m + up_m);
+            mesh.vertex(top, at - middle, linear(color, 1.0))
+        })
+    });
+    let [foot, top] = rings;
+    for side in 0..4 {
+        let next = (side + 1) % 4;
+        mesh.join([foot[side], foot[next], top[next]]);
+        mesh.join([foot[side], top[next], top[side]]);
+    }
+    mesh.join([top[0], top[1], top[2]]);
+    mesh.join([top[0], top[2], top[3]]);
 }
 
 /// Adds the panels for whose numbers `stands` says so.
@@ -696,6 +719,19 @@ mod tests {
         assert!((high - f64::from(wires_at)).abs() < 0.05, "{high}");
     }
 
+    /// How many bars there are in a mesh, and how many posts, by their corners and triangles.
+    fn bars_and_posts(mesh: &BuiltMesh) -> (usize, usize) {
+        let (corners, triangles) = (mesh.positions.len(), mesh.indices.len() / 3);
+        // 24 corners and 12 triangles a bar, 8 and 10 a post.
+        let posts = (triangles - corners / 2) / 6;
+        let bars = (corners - posts * 8) / 24;
+        assert_eq!(
+            (bars * 24 + posts * 8, bars * 12 + posts * 10),
+            (corners, triangles)
+        );
+        (bars, posts)
+    }
+
     #[test]
     fn a_fence_is_panels_and_a_gap_is_left_where_one_is_down() {
         let mut tile = BuiltTile::empty(sample_id());
@@ -714,19 +750,21 @@ mod tests {
         assert!((second.ends.0.height_m - 10.5).abs() < 0.02, "{second:?}");
         assert!((second.ends.1.height_m - 11.0).abs() < 0.02, "{second:?}");
         assert_eq!(all[2].ends.0, second.ends.1);
-        let boxes = |mesh: &BuiltMesh| mesh.indices.len() / 36;
         // One run of panels and five posts of fence, and one of hedge.
-        assert_eq!(boxes(&barriers_mesh_as(&tile, &|_| true)), 7);
+        assert_eq!(bars_and_posts(&barriers_mesh_as(&tile, &|_| true)), (2, 5));
         // A panel that is down leaves the posts of those beside it.
         let gap = barriers_mesh_as(&tile, &|number| number != second.number);
         let mut without = tile.clone();
         assert_eq!(without.leave_out_fences(at(0.0, 0.0), 0.1), 0);
         assert!(without.leave_out_fences(at(0.0, 0.0), 1_000.0) > 0);
         assert!(panels(&without).is_empty());
-        assert_eq!(boxes(&barriers_mesh_as(&without, &|_| true)), 0);
-        assert_eq!(boxes(&gap), 8);
+        assert_eq!(
+            bars_and_posts(&barriers_mesh_as(&without, &|_| true)),
+            (0, 0)
+        );
+        assert_eq!(bars_and_posts(&gap), (3, 5));
         let end = barriers_mesh_as(&tile, &|number| number != FIRST_PANEL);
-        assert_eq!(boxes(&end), 6);
+        assert_eq!(bars_and_posts(&end), (2, 4));
     }
 
     #[test]
@@ -757,12 +795,11 @@ mod tests {
             numbers(BarrierKind::GuardRail),
             from(FIRST_STRONG_PANEL + 4, 3)
         );
-        let boxes = |mesh: &BuiltMesh| mesh.indices.len() / 36;
         // Wall and stone, fence as before, and a rail on four posts. A gap leaves two runs.
         let all = barriers_mesh_as(&tile, &|_| true);
-        assert_eq!(boxes(&all), 2 + 6 + 5);
+        assert_eq!(bars_and_posts(&all), (4, 9));
         let gap = barriers_mesh_as(&tile, &|number| number != FIRST_STRONG_PANEL + 1);
-        assert_eq!(boxes(&gap), 4 + 6 + 5);
+        assert_eq!(bars_and_posts(&gap), (6, 9));
     }
 
     #[test]

@@ -39,9 +39,10 @@ use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideK
 use ow_terrain::Ground;
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Build, Dinghy,
-    DinghyControls, DinghyRules, DockRules, FuelRules, Handling, HorseRules, JetSki, JetSkiRules,
-    Leap, Pace, Paddleboard, PaddleboardRules, PartRules, Parts, ScooterRules, SkateboardRules,
-    Sub, SubControls, SubRules, Windsurfer, WindsurferRules, helicopter_part, plane_part,
+    DinghyControls, DinghyRules, DirtBikeRules, DockRules, Flight, FuelRules, Handling, HorseRules,
+    JetSki, JetSkiRules, KayakRules, Leap, Pace, Paddleboard, PaddleboardRules, PartRules, Parts,
+    ScooterRules, SkateboardRules, Sub, SubControls, SubRules, Windsurfer, WindsurferRules,
+    helicopter_part, plane_part,
 };
 use ow_weather::Weather;
 
@@ -127,6 +128,20 @@ const PADDLEBOARD_BESIDE_M: f64 = 20.0;
 const WINDSURFER_BESIDE_M: f64 = 27.0;
 /// The colour of the windsurfing board and its sail.
 const WINDSURFER_COLOR: [f32; 4] = [0.85, 0.33, 0.02, 1.0];
+/// The same for the kayak, past the seaplane on the other side, in metres.
+const KAYAK_BESIDE_M: f64 = 43.0;
+/// The colours of kayaks.
+const KAYAK_COLORS: [[f32; 4]; 3] = [
+    [0.92, 0.42, 0.02, 1.0],
+    [0.75, 0.07, 0.05, 1.0],
+    [0.02, 0.32, 0.62, 1.0],
+];
+/// The colours of dirt bikes.
+const DIRT_BIKE_COLORS: [[f32; 4]; 3] = [
+    [0.02, 0.16, 0.62, 1.0],
+    [0.88, 0.2, 0.01, 1.0],
+    [0.08, 0.42, 0.06, 1.0],
+];
 /// The colour of the paddleboard.
 const PADDLEBOARD_COLOR: [f32; 4] = [0.05, 0.42, 0.5, 1.0];
 /// The colour of the jet ski.
@@ -362,7 +377,9 @@ pub(crate) struct GearRules {
     pub(crate) jet_ski: JetSkiRules,
     pub(crate) paddleboard: PaddleboardRules,
     pub(crate) windsurfer: WindsurferRules,
+    pub(crate) kayak: KayakRules,
     pub(crate) bike: BikeRules,
+    pub(crate) dirt_bike: DirtBikeRules,
     pub(crate) bicycle: BicycleRules,
     pub(crate) scooter: ScooterRules,
     pub(crate) dock: DockRules,
@@ -395,7 +412,9 @@ impl GearRules {
                 jet_ski: JetSkiRules::arcade(),
                 paddleboard: PaddleboardRules::arcade(),
                 windsurfer: WindsurferRules::arcade(),
+                kayak: KayakRules::arcade(),
                 bike: BikeRules::arcade(),
+                dirt_bike: DirtBikeRules::arcade(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
                 dock: DockRules::default(),
@@ -421,7 +440,9 @@ impl GearRules {
                 jet_ski: JetSkiRules::realistic(),
                 paddleboard: PaddleboardRules::realistic(),
                 windsurfer: WindsurferRules::realistic(),
+                kayak: KayakRules::realistic(),
                 bike: BikeRules::realistic(),
+                dirt_bike: DirtBikeRules::realistic(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
                 dock: DockRules::default(),
@@ -478,11 +499,18 @@ impl GearRules {
             // Each wheel of a car is reckoned with by itself.
             Build::Car => {}
             Build::Motorcycle => {
+                let leans = |most_rad: f64| (most_rad.clamp(0.0, 1.4).tan() * left.grip).atan();
                 let bike = &mut worn.bike;
                 bike.power_w *= left.power;
                 bike.drive_n *= left.power;
                 bike.braking_m_s2 *= left.grip;
-                bike.max_lean_rad = (bike.max_lean_rad.clamp(0.0, 1.4).tan() * left.grip).atan();
+                bike.max_lean_rad = leans(bike.max_lean_rad);
+                bike.rolling_drag += left.scrapes;
+                let bike = &mut worn.dirt_bike;
+                bike.power_w *= left.power;
+                bike.drive_n *= left.power;
+                bike.braking_m_s2 *= left.grip;
+                bike.max_lean_rad = leans(bike.max_lean_rad);
                 bike.rolling_drag += left.scrapes;
             }
             Build::Boat => {
@@ -542,6 +570,8 @@ impl GearRules {
         self.jet_ski.apply(rules)?;
         self.paddleboard.apply(rules)?;
         self.windsurfer.apply(rules)?;
+        self.kayak.apply(rules)?;
+        self.dirt_bike.apply(rules)?;
         self.sub.apply(rules)?;
         self.parts.apply(rules)?;
         self.nature.apply(rules)?;
@@ -569,6 +599,8 @@ impl GearRules {
             self.jet_ski.rule_set(),
             self.paddleboard.rule_set(),
             self.windsurfer.rule_set(),
+            self.kayak.rule_set(),
+            self.dirt_bike.rule_set(),
             self.bike.rule_set(),
             self.bicycle.rule_set(),
             self.scooter.rule_set(),
@@ -663,7 +695,14 @@ pub(super) enum Craft {
     Paddleboard(Paddleboard),
     /// A board somebody stands on who holds on to its sail.
     Windsurfer(Windsurfer),
+    /// A kayak: a narrower hull that is paddled as a paddleboard is.
+    Kayak(Paddleboard),
     Bike(Bike),
+    /// A dirt bike, which leaves the ground over a hump.
+    DirtBike {
+        bike: Bike,
+        flight: Flight,
+    },
     /// A bicycle: it moves as a motorcycle does, on its rider's legs.
     Cycle(Bike),
     /// A bicycle on hire from a dock.
@@ -691,6 +730,7 @@ impl Craft {
             | Self::Paddleboard(_)
             | Self::Windsurfer(_)
             | Self::Bike(_)
+            | Self::DirtBike { .. }
             | Self::Cycle(_)
             | Self::DockCycle(_)
             | Self::Scooter(_)
@@ -708,7 +748,9 @@ impl Craft {
             Self::JetSki(_) => PlayerActivity::JetSkiing,
             Self::Paddleboard(_) => PlayerActivity::Paddling,
             Self::Windsurfer(_) => PlayerActivity::Windsurfing,
+            Self::Kayak(_) => PlayerActivity::Kayaking,
             Self::Bike(_)
+            | Self::DirtBike { .. }
             | Self::Cycle(_)
             | Self::DockCycle(_)
             | Self::Scooter(_)
@@ -725,8 +767,12 @@ impl Craft {
             Self::Boat(boat) => boat.velocity(),
             Self::Dinghy(dinghy) => dinghy.hull.velocity(),
             Self::JetSki(ski) => ski.hull.velocity(),
-            Self::Paddleboard(board) => board.hull.velocity(),
+            Self::Paddleboard(board) | Self::Kayak(board) => board.hull.velocity(),
             Self::Windsurfer(surfer) => surfer.board.hull.velocity(),
+            Self::DirtBike { bike, flight } => {
+                let climb_m_s = if flight.is_up { flight.climb_m_s } else { 0.0 };
+                bike.velocity() + DVec3::Y * climb_m_s
+            }
             Self::Bike(bike)
             | Self::Cycle(bike)
             | Self::DockCycle(bike)
@@ -747,6 +793,8 @@ impl Craft {
             Self::JetSki(_) => "ride the jet ski",
             Self::Paddleboard(_) => "stand up on the paddleboard",
             Self::Windsurfer(_) => "go windsurfing",
+            Self::Kayak(_) => "take the kayak",
+            Self::DirtBike { .. } => "ride the dirt bike",
             Self::Bike(_) => "ride",
             Self::Cycle(_) | Self::DockCycle(_) => "ride the bicycle",
             Self::Scooter(_) => "ride the scooter",
@@ -811,11 +859,13 @@ impl Craft {
             | Self::Dinghy(Dinghy { hull: boat, .. })
             | Self::JetSki(JetSki { hull: boat, .. })
             | Self::Paddleboard(Paddleboard { hull: boat, .. })
+            | Self::Kayak(Paddleboard { hull: boat, .. })
             | Self::Windsurfer(Windsurfer {
                 board: Dinghy { hull: boat, .. },
                 ..
             }) => boat.heading_rad,
             Self::Bike(bike)
+            | Self::DirtBike { bike, .. }
             | Self::Cycle(bike)
             | Self::DockCycle(bike)
             | Self::Scooter(bike)
@@ -833,6 +883,7 @@ impl Craft {
             Self::JetSki(_) => Some((gear.jet_ski.width_m, gear.jet_ski.length_m)),
             Self::Paddleboard(_) => Some((gear.paddleboard.width_m, gear.paddleboard.length_m)),
             Self::Windsurfer(_) => Some((gear.windsurfer.width_m, gear.windsurfer.length_m)),
+            Self::Kayak(_) => Some((gear.kayak.width_m, gear.kayak.length_m)),
             _ => None,
         }
     }
@@ -844,6 +895,7 @@ impl Craft {
             Self::Dinghy(_) => gear.dinghy.mass_kg,
             Self::JetSki(_) => gear.jet_ski.mass_kg,
             Self::Paddleboard(_) => gear.paddleboard.mass_kg,
+            Self::Kayak(_) => gear.kayak.mass_kg,
             _ => 0.0,
         }
     }
@@ -854,7 +906,8 @@ impl Craft {
             Self::Boat(hull)
             | Self::Dinghy(Dinghy { hull, .. })
             | Self::JetSki(JetSki { hull, .. })
-            | Self::Paddleboard(Paddleboard { hull, .. }) => hull,
+            | Self::Paddleboard(Paddleboard { hull, .. })
+            | Self::Kayak(Paddleboard { hull, .. }) => hull,
             _ => return,
         };
         hull.speed_m_s *= keeps;
@@ -1009,7 +1062,7 @@ impl CraftUnit {
     /// How much its tank holds, in litres. Nothing for what burns no petrol.
     pub(super) fn tank_l(&self, rules: &FuelRules) -> Option<f64> {
         let holds_l = match self.craft {
-            Craft::Bike(_) => rules.bike_tank_l,
+            Craft::Bike(_) | Craft::DirtBike { .. } => rules.bike_tank_l,
             Craft::Boat(_) => rules.boat_tank_l,
             Craft::JetSki(_) => rules.jet_ski_tank_l,
             Craft::Plane { .. } => rules.plane_tank_l,
@@ -1017,6 +1070,7 @@ impl CraftUnit {
             Craft::Dinghy(_)
             | Craft::Paddleboard(_)
             | Craft::Windsurfer(_)
+            | Craft::Kayak(_)
             | Craft::Cycle(_)
             | Craft::DockCycle(_)
             | Craft::Scooter(_)
@@ -1318,9 +1372,15 @@ impl PlayServer {
         Some(format!("Press E to {}", self.crafts[index].craft.name()))
     }
 
+    /// How fast what a player rides goes, in metres a second, if they ride something.
+    pub(super) fn ridden_at_m_s(&self, player: &Player) -> Option<f32> {
+        self.ridden(player)
+            .map(|unit| unit.craft.velocity().length() as f32)
+    }
+
     /// The nearest free vehicle of these the player can reach, and how far
     /// it is in metres.
-    fn craft_in_reach(&self, player: &Player) -> Option<(usize, f64)> {
+    pub(super) fn craft_in_reach(&self, player: &Player) -> Option<(usize, f64)> {
         let here = player.place.to_ecef();
         self.crafts
             .iter()
@@ -1512,6 +1572,10 @@ impl PlayServer {
                     let board = |at| Craft::Windsurfer(Windsurfer::new(at, bearing));
                     self.moor_beside(context, place, bearing, -WINDSURFER_BESIDE_M, board);
                 }
+                if self.gear.kayak.present >= 0.5 && !self.has_one(RideKind::Kayak) {
+                    let kayak = |at| Craft::Kayak(Paddleboard::new(at, bearing));
+                    self.moor_beside(context, place, bearing, KAYAK_BESIDE_M, kayak);
+                }
                 if self.gear.floats.present >= 0.5 && !self.has_one(RideKind::Seaplane) {
                     let stands_m = self.gear.floats.stands_m;
                     let seaplane = |at| Craft::moored_seaplane(at, stands_m, bearing);
@@ -1657,6 +1721,17 @@ impl PlayServer {
                 ground_drop: self.gear.windsurfer.draught_m as f32,
                 dents: ow_session::Dents::NONE,
             },
+            Craft::Kayak(_) => Appearance::Figure {
+                kind: StandIn::Kayak,
+                size: Vec3::new(
+                    self.gear.kayak.width_m as f32,
+                    self.gear.kayak.height_m as f32,
+                    self.gear.kayak.length_m as f32,
+                ),
+                color: self.one_of(&KAYAK_COLORS),
+                ground_drop: self.gear.kayak.draught_m as f32,
+                dents: ow_session::Dents::NONE,
+            },
             Craft::Dinghy(_) => Appearance::Figure {
                 kind: StandIn::Dinghy,
                 size: Vec3::new(
@@ -1687,6 +1762,17 @@ impl PlayServer {
                     self.gear.bike.length_m as f32,
                 ),
                 color: BIKE_COLOR,
+                ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
+            },
+            Craft::DirtBike { .. } => Appearance::Figure {
+                kind: StandIn::Bike,
+                size: Vec3::new(
+                    self.gear.dirt_bike.width_m as f32,
+                    self.gear.dirt_bike.height_m as f32,
+                    self.gear.dirt_bike.length_m as f32,
+                ),
+                color: self.one_of(&DIRT_BIKE_COLORS),
                 ground_drop: 0.0,
                 dents: ow_session::Dents::NONE,
             },
@@ -1770,6 +1856,12 @@ impl PlayServer {
             used_s: None,
         });
         self.crafts.len() - 1
+    }
+
+    /// The colour of the next vehicle that is put out, so that those side by side differ.
+    fn one_of(&self, colors: &[[f32; 4]]) -> [f32; 4] {
+        let number = self.crafts.len() % colors.len().max(1);
+        colors.get(number).copied().unwrap_or([1.0; 4])
     }
 
     /// Gives a vehicle the strength and the parts that were kept of it.
@@ -2000,7 +2092,9 @@ impl PlayServer {
             | Craft::JetSki(_)
             | Craft::Paddleboard(_)
             | Craft::Windsurfer(_)
+            | Craft::Kayak(_)
             | Craft::Bike(_)
+            | Craft::DirtBike { .. }
             | Craft::Cycle(_)
             | Craft::DockCycle(_)
             | Craft::Scooter(_)
@@ -2161,6 +2255,7 @@ impl PlayServer {
             escalators: (&[], 0.0),
             carried_m_s: DVec3::ZERO,
             traffic: &[],
+            others: &[],
         };
         let hand = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0);
         let pitch = f64::from(input.pitch_rad);
@@ -2246,6 +2341,7 @@ impl PlayServer {
                 escalators: (&[], 0.0),
                 carried_m_s: DVec3::ZERO,
                 traffic: &[],
+                others: &[],
             };
             let input = unit.rider.and_then(|peer| inputs.of(peer)).copied();
             let dry = unit.is_dry(&self.garage.fuel);
@@ -2271,7 +2367,18 @@ impl PlayServer {
                 Craft::Scooter(_) => Wheels::Scooter,
                 Craft::Skateboard(_) => Wheels::Skateboard,
                 Craft::Horse { .. } => Wheels::Hooves,
+                Craft::DirtBike { .. } => Wheels::DirtBike,
                 _ => Wheels::Motorcycle,
+            };
+            let footing = if wheels == Wheels::DirtBike {
+                gear.dirt_bike.grips(footing)
+            } else {
+                footing
+            };
+            // How a dirt bike is off the ground.
+            let mut flown = match unit.craft {
+                Craft::DirtBike { flight, .. } => Some(flight),
+                _ => None,
             };
             let mut rose_m = 0.0;
             if let Craft::Horse { horse, leap, .. } = &mut unit.craft {
@@ -2577,6 +2684,7 @@ impl PlayServer {
                 | Craft::Dinghy(_)
                 | Craft::JetSki(_)
                 | Craft::Paddleboard(_)
+                | Craft::Kayak(_)
                 | Craft::Windsurfer(_)) => {
                     let at = unit.place;
                     let Some(bottom) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
@@ -2595,6 +2703,7 @@ impl PlayServer {
                             .unwrap_or_else(|| self.config.ocean.level_m());
                     let from = DVec3::new(0.0, height, 0.0);
                     let faced_rad = craft.heading_rad();
+                    let is_kayak = matches!(craft, Craft::Kayak(_));
                     let (boat, heel_rad, hull, draught_m) = match craft {
                         Craft::Dinghy(dinghy) => {
                             let rules = &gear.dinghy;
@@ -2668,8 +2777,12 @@ impl PlayServer {
                             };
                             (&mut ski.hull, ski.lean_rad, hull, rules.draught_m)
                         }
-                        Craft::Paddleboard(board) => {
-                            let rules = &gear.paddleboard;
+                        Craft::Paddleboard(board) | Craft::Kayak(board) => {
+                            let rules = if is_kayak {
+                                &gear.kayak.moving()
+                            } else {
+                                &gear.paddleboard
+                            };
                             let controls = input
                                 .as_ref()
                                 .map_or(BoatControls::default(), boat_controls);
@@ -2794,6 +2907,7 @@ impl PlayServer {
                     (sub.position, attitude(&frame, sub.heading_rad, 0.0, 0.0))
                 }
                 Craft::Bike(bike)
+                | Craft::DirtBike { bike, .. }
                 | Craft::Cycle(bike)
                 | Craft::DockCycle(bike)
                 | Craft::Scooter(bike)
@@ -2802,6 +2916,7 @@ impl PlayServer {
                     let moving = match wheels {
                         // A horse goes by its own rules, below.
                         Wheels::Motorcycle | Wheels::Floats | Wheels::Hooves => gear.bike,
+                        Wheels::DirtBike => gear.dirt_bike.moving(),
                         Wheels::Scooter => gear.scooter.moving(bike.speed_m_s),
                         Wheels::Skateboard => gear.skateboard.moving(bike.speed_m_s),
                         Wheels::Bicycle => {
@@ -2833,10 +2948,15 @@ impl PlayServer {
                         if is_horse { reins } else { bike_controls },
                     );
                     let moving = moving.over(footing);
-                    if wheels == Wheels::Motorcycle {
+                    let is_up = flown.is_some_and(|flight| flight.is_up);
+                    if matches!(wheels, Wheels::Motorcycle | Wheels::DirtBike) {
                         power_w = bike.power_w(&controls, &moving);
                     }
-                    let (east, south) = if is_horse {
+                    let (east, south) = if is_up {
+                        // Nothing pushes, holds or turns it there.
+                        let went = bike.velocity() * dt;
+                        (went.x, went.z)
+                    } else if is_horse {
                         let pace = input.as_ref().map_or(Pace::Walk, pace_of);
                         gear.horse
                             .step(bike, dt, &controls, pace, slope, &gear.nature)
@@ -2849,7 +2969,8 @@ impl PlayServer {
                         moving.mass_kg
                     };
                     let mut motion = DVec3::new(east, 0.0, south);
-                    let feet = DVec3::new(0.0, here, 0.0);
+                    let up_m = if is_up { height.max(here) } else { here };
+                    let feet = DVec3::new(0.0, up_m, 0.0);
                     let blocked = around
                         .sweep(feet, motion)
                         .filter(|blocked| blocked.distance_m < motion.length());
@@ -2884,28 +3005,49 @@ impl PlayServer {
                         }
                     }
                     let (next, water) =
-                        surface(&around, motion.x, motion.z, here + 1.5).unwrap_or((here, None));
+                        surface(&around, motion.x, motion.z, up_m + 1.5).unwrap_or((here, None));
+                    let mut y = if motion == DVec3::ZERO { here } else { next };
+                    let mut nose_rad = 0.0;
+                    if let Some(flight) = &mut flown {
+                        // It went on from where it was as the ground went down under it.
+                        let gravity_m_s2 = gear.nature.gravity_m_s2;
+                        let (at_m, met_m_s) = flight.step(dt, height, y, gravity_m_s2);
+                        flight.tilt(dt, slope, bike.speed_m_s);
+                        (y, nose_rad) = (at_m, flight.nose_rad);
+                        let lands_at_m_s = gear.dirt_bike.lands_at_m_s;
+                        if let Some(met_m_s) = met_m_s.filter(|met| *met > lands_at_m_s) {
+                            blows.push((-Vec3::Y, crash(met_m_s)));
+                            told.push(format!("a dirt bike came down at {met_m_s:.0} m/s"));
+                            bike.speed_m_s = bike.speed_m_s.min(DISMOUNT_SPEED_M_S * 0.5);
+                            if let Some(peer) = unit.rider {
+                                thrown.push((peer, index, met_m_s));
+                            }
+                        }
+                    }
                     let wades_m = if is_horse {
                         gear.horse.wades_m
                     } else {
                         BIKE_WADE_M
                     };
-                    if water.is_some_and(|level| level - next > wades_m) {
+                    if water.is_some_and(|level| level - next > wades_m && y < level) {
                         // Too deep to ride: it stops where it was.
                         bike.speed_m_s = 0.0;
                         motion = DVec3::ZERO;
+                        y = here;
                         // A horse goes no further in, and keeps its rider.
                         if let Some(peer) = unit.rider.filter(|_| !is_horse) {
                             thrown.push((peer, index, 0.0));
                         }
                     }
-                    let y = if motion == DVec3::ZERO { here } else { next };
                     (
                         DVec3::new(motion.x, y, motion.z),
-                        attitude(&frame, bike.heading_rad, 0.0, bike.lean_rad),
+                        attitude(&frame, bike.heading_rad, nose_rad, bike.lean_rad),
                     )
                 }
             };
+            if let (Craft::DirtBike { flight, .. }, Some(flown)) = (&mut unit.craft, flown) {
+                *flight = flown;
+            }
             for (towards, share) in blows {
                 unit.wear.crashed(towards, share, &gear.parts, &mut off);
             }
@@ -3066,6 +3208,7 @@ impl PlayServer {
                 escalators: (&[], 0.0),
                 carried_m_s: DVec3::ZERO,
                 traffic: &[],
+                others: &[],
             };
             let here = DVec3::new(0.0, player.place.height_m, 0.0);
             let aloft = gear.nature.aloft(wind, here.y);

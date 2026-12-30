@@ -107,6 +107,8 @@ impl RenderPort for SharedRender {
         set_sharpness(&mut self, s: f32) -> ();
         set_origin(&mut self, o: ow_math::DVec3) -> ();
         take_picture(&mut self, n: &str) -> Result<String, ow_port_render::RenderError>;
+        copy_picture(&mut self, p: u32) -> Result<ow_port_render::PictureRequest, ow_port_render::RenderError>;
+        copied_pictures(&mut self) -> Vec<ow_port_render::CopiedPicture>;
     }
 }
 

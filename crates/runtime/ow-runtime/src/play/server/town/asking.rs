@@ -895,7 +895,7 @@ impl PlayServer {
                     return;
                 };
                 let told = Self::directions(&asked.who, asked.at, Some(place));
-                self.tell_player(peer, whom, &asked, (told, false), context);
+                self.show_answer(peer, whom, &asked, (told, false), context);
                 return;
             }
             (AskPage::Questions, 0) => Question::Work,
@@ -920,7 +920,7 @@ impl PlayServer {
             _ => return,
         };
         let told = self.answered(peer, (whom, &asked), question, seconds);
-        self.tell_player(peer, whom, &asked, told, context);
+        self.show_answer(peer, whom, &asked, told, context);
     }
 
     /// The answer to a question, or a refusal, and whether it may be put in other words.
@@ -939,7 +939,7 @@ impl PlayServer {
     }
 
     /// Shows what somebody answered to a line chosen from the list.
-    fn tell_player(
+    fn show_answer(
         &mut self,
         peer: PeerId,
         whom: Whom,

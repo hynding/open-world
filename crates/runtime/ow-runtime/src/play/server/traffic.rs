@@ -9,6 +9,7 @@
 //! vanish out of the players' way, so the same streets are busy wherever
 //! the players go without the whole city being driven.
 
+mod block;
 mod breakdowns;
 mod buses;
 mod cabs;
@@ -33,6 +34,7 @@ use crate::dates::clock_text;
 use crate::play::GroundTiles;
 use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
+pub(super) use block::placed;
 pub use breakdowns::BreakdownWatch;
 pub(super) use breakdowns::Breakdowns;
 use buses::{BUS_LOOKS_M, BUS_WEIGHS, BusRun};
@@ -61,12 +63,15 @@ use ow_traffic::{
     Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, Manner, RoadClass,
     TrafficRules, height_on, length_of, place_on, share_on_road, weather_speed_factor,
 };
-use ow_vehicles::{BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, VAN_PAINTS};
+use ow_vehicles::{
+    BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS, VAN_PAINTS,
+};
 use ow_weather::Weather;
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
 pub(super) use riders::shape_of;
 use riders::{Ride, Rider, Shapes};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use works::Works;
 pub use works::WorksWatch;
@@ -372,6 +377,7 @@ const KIND_LOTS: u64 = 60;
 const SPORTS_LOTS: u64 = 4;
 const VAN_LOTS: u64 = 5;
 const BOX_TRUCK_LOTS: u64 = 2;
+const TOW_TRUCK_LOTS: u64 = 1;
 
 /// How much more red and more blue there is in the paint of some cars.
 const TINTS: [[f32; 2]; 5] = [
@@ -701,6 +707,8 @@ struct TrafficCar {
     lean_rad: f64,
     /// How steeply the road rises ahead of it, in radians.
     slope_rad: f64,
+    /// How far it stands turned across its lane, in radians, if it blocks the road.
+    across_rad: f64,
 }
 
 /// The traffic.
@@ -723,6 +731,9 @@ pub(super) struct Traffic {
     pub(super) patrol_share: f64,
     /// How drivers make way for a siren.
     emergency: EmergencyRules,
+    /// Where ambulances and fire engines have their stations: what each is called, and its
+    /// place, Earth-centred.
+    stations: Vec<(String, DVec3)>,
     /// When garbage trucks come, and the tiles they come to now.
     collection: CollectionRules,
     collecting: BTreeSet<TileId>,
@@ -775,6 +786,8 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
         &VAN_PAINTS
     } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS {
         &BOX_TRUCK_PAINTS
+    } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS + TOW_TRUCK_LOTS {
+        &TOW_TRUCK_PAINTS
     } else {
         return plain_paint(id);
     };
@@ -1147,6 +1160,7 @@ fn put_out(
         aside_m: keeps_m,
         lean_rad: 0.0,
         slope_rad: 0.0,
+        across_rad: 0.0,
     }
 }
 
@@ -1192,6 +1206,7 @@ impl Traffic {
             waiting: Vec::new(),
             buying: Vec::new(),
             emergency,
+            stations: Vec::new(),
             lanes: BTreeMap::new(),
             cars: Vec::new(),
             lights: BTreeMap::new(),
@@ -1247,7 +1262,9 @@ impl Traffic {
     /// metres, and how fast it goes. Returns where they were.
     pub(super) fn let_tyres_down(&mut self, is_over: impl Fn(DVec3, f64) -> bool) -> Vec<DVec3> {
         let mut over = Vec::new();
-        for car in self.cars.iter_mut().filter(|car| !car.is_flat) {
+        // The police know where theirs lie.
+        let minds = |car: &&mut TrafficCar| !car.is_flat && car.ride != Ride::PoliceCar;
+        for car in self.cars.iter_mut().filter(minds) {
             let frame = LocalFrame::at(car.place);
             let (sin, cos) = car.heading_rad.sin_cos();
             // Half way out to the sides and to the ends or beyond, where
@@ -1942,22 +1959,30 @@ impl Traffic {
             // How far ahead of the car and how far to its right a place is.
             // What is on a road above or below is nowhere near.
             let rise = car.slope_rad.tan();
-            let same_road = |at: DVec3| {
-                let local = frame.to_local(at);
+            let is_level = |local: DVec3| {
                 let ahead = local.x * facing.0 - local.z * facing.1;
                 let room_m = LEVELS_APART_M + hypot(local.x, local.z) * LEVELS_APART_SHARE;
                 (local.y - ahead * rise).abs() < room_m
             };
+            let same_road = |at: DVec3| is_level(frame.to_local(at));
+            // The same place is asked for many times one after another, so the last is kept.
+            let asked: Cell<Option<(DVec3, (f64, f64))>> = Cell::new(None);
             let from_car = |at: DVec3| {
-                let local = frame.to_local(at);
-                if !same_road(at) {
-                    return (f64::MIN, f64::MIN);
+                if let Some((_, known)) = asked.get().filter(|(last, _)| *last == at) {
+                    return known;
                 }
+                let local = frame.to_local(at);
                 let (east, north) = (local.x, -local.z);
-                (
-                    east * facing.0 + north * facing.1,
-                    east * facing.1 - north * facing.0,
-                )
+                let seen = if is_level(local) {
+                    (
+                        east * facing.0 + north * facing.1,
+                        east * facing.1 - north * facing.0,
+                    )
+                } else {
+                    (f64::MIN, f64::MIN)
+                };
+                asked.set(Some((at, seen)));
+                seen
             };
             let turn = car.turn;
             // On a way that goes straight on, a driver sees what is ahead,
@@ -2837,11 +2862,12 @@ impl Traffic {
         let step_m = hypot(step.x, step.z);
         car.place = place;
         car.slope_rad = pitch_rad;
-        car.heading_rad = heading_rad;
+        let across_rad = car.turned_across(step_m);
+        car.heading_rad = heading_rad + across_rad;
         let transform = car_transform(
             stood_on(place, car.ground_drop),
-            heading_rad + car.lean_rad,
-            pitch_rad,
+            car.heading_rad + car.lean_rad,
+            pitch_rad * across_rad.cos(),
         );
         if let Some(shown) = world.get_mut::<Transform>(car.entity) {
             *shown = transform;

@@ -68,6 +68,15 @@ const PICTURING: &[(&str, Key)] = &[
     ("Dark", Key::B),
 ];
 
+/// The same with a phone in the hand.
+const WITH_PHONE: &[(&str, Key)] = &[
+    ("Take", Key::Space),
+    ("Closer", Key::R),
+    ("Wider", Key::X),
+    ("Turn", Key::V),
+    ("Blur", Key::G),
+];
+
 /// What the right thumb has to press while watching a run again.
 const WATCHING: &[(&str, Key)] = &[("Pause", Key::Space), ("On", Key::G), ("Back", Key::Q)];
 
@@ -116,6 +125,7 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
             ("Down", Key::C),
         ],
         PlayerActivity::OnRings => &[("Let go", Key::E)],
+        PlayerActivity::Sleeping => &[("Get up", Key::E)],
         PlayerActivity::Surfing => &[("Jump", Key::Space), ("Off", Key::C)],
         PlayerActivity::Driving | PlayerActivity::Riding => &[
             ("Go", Key::W),
@@ -123,9 +133,10 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
             ("Out", Key::E),
             ("Drift", Key::Space),
         ],
-        PlayerActivity::Boating | PlayerActivity::JetSkiing | PlayerActivity::Paddling => {
-            &[("Go", Key::W), ("Back", Key::S), ("Out", Key::E)]
-        }
+        PlayerActivity::Boating
+        | PlayerActivity::JetSkiing
+        | PlayerActivity::Paddling
+        | PlayerActivity::Kayaking => &[("Go", Key::W), ("Back", Key::S), ("Out", Key::E)],
         PlayerActivity::Sailing | PlayerActivity::Windsurfing => {
             &[("Haul", Key::W), ("Ease", Key::S), ("Out", Key::E)]
         }
@@ -138,7 +149,7 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
         | PlayerActivity::OnTrain
         | PlayerActivity::OnCarousel
         | PlayerActivity::OnWheel => &[("Out", Key::E)],
-        PlayerActivity::Waiting | PlayerActivity::OnLift => &[],
+        PlayerActivity::Waiting | PlayerActivity::OnLift | PlayerActivity::Rescued => &[],
         PlayerActivity::OnFoot | PlayerActivity::Down | PlayerActivity::Climbing => &[
             ("Jump", Key::Space),
             ("Use", Key::E),
@@ -188,12 +199,15 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     if !moment.panel.is_empty() {
         return top(&[("Close", Key::Digit0)]);
     }
-    let mut labels: Vec<(&str, Key)> = if moment.picturing {
+    let mut labels: Vec<(&str, Key)> = if moment.in_hand {
+        vec![("Leave", Key::P)]
+    } else if moment.picturing {
         vec![
             ("Leave", Key::P),
             ("Reset", Key::Digit0),
             ("Hour-", Key::Comma),
             ("Hour+", Key::Period),
+            ("Blur", Key::G),
         ]
     } else if moment.watching {
         vec![("Leave", Key::U), ("View", Key::V)]
@@ -235,7 +249,9 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             });
         }
     };
-    let thumb = if moment.picturing {
+    let thumb = if moment.in_hand {
+        WITH_PHONE
+    } else if moment.picturing {
         PICTURING
     } else if moment.watching {
         WATCHING

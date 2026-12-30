@@ -1,6 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Spelling, Steering};
+use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Shown, Spelling, Steering};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
 use crate::play::treads::Treads;
@@ -25,7 +25,7 @@ use ow_session::{
     Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
-use ow_vehicles::{CarKind, CarRules};
+use ow_vehicles::{CarKind, CarRules, HitchRules, Hung};
 use std::collections::BTreeMap;
 
 /// Where the number begins that a player's first look follows from.
@@ -209,6 +209,11 @@ pub struct ClientContext<'a> {
     door: &'a mut Door,
     aside: &'a mut Aside,
     runs_store: &'a mut Option<Box<dyn ow_port_storage::StoragePort>>,
+    album_store: &'a mut Option<Box<dyn ow_port_storage::StoragePort>>,
+    /// The time the waves of another moment that is drawn were drawn at, in seconds.
+    film_sea_s: Option<f64>,
+    /// Whether the world waited for the player in this frame.
+    waited: bool,
     files: &'a mut Option<Box<dyn FilePort>>,
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
@@ -278,6 +283,35 @@ impl ClientContext<'_> {
     pub fn take_pictures(&mut self) -> bool {
         self.aside.picturing = true;
         self.can_wait
+    }
+
+    /// Says for this frame that the player takes pictures with what they have in the hand:
+    /// the world goes on. `unseen` is their own figure, if it would be in the way.
+    pub(crate) fn film_in_hand(&mut self, unseen: Option<NetId>) {
+        self.aside.picturing = true;
+        self.aside.in_hand = true;
+        self.aside.unseen = unseen.into_iter().collect();
+    }
+
+    /// Has another moment drawn in the next frame, in place of the world, which waits if it
+    /// can. All that is asked of this context then is answered as it was in that moment.
+    pub(crate) fn show_moment(&mut self, shown: Shown) {
+        self.aside.film = Some(shown);
+    }
+
+    /// Whether what is drawn is another moment than the present.
+    pub(crate) fn is_another_moment(&self) -> bool {
+        self.film_sea_s.is_some()
+    }
+
+    /// Whether the world waited for the player in this frame.
+    pub(crate) fn has_waited(&self) -> bool {
+        self.waited
+    }
+
+    /// The store for the player's pictures and films, once.
+    pub(crate) fn take_album_store(&mut self) -> Option<Box<dyn ow_port_storage::StoragePort>> {
+        self.album_store.take()
     }
 
     /// Says for this frame that a list of the client's own is open, with its
@@ -437,7 +471,8 @@ impl ClientContext<'_> {
     /// The server's time at the moment this player is drawn at, in seconds
     /// of play. `None` before the server has said anything of them.
     pub fn play_seconds(&self) -> Option<f64> {
-        self.status.map(|_| self.view.seconds(true))
+        let now_s = self.status.map(|_| self.view.seconds(true));
+        self.film_sea_s.or(now_s)
     }
 
     /// Sends this player's controls to the server. A message that is lost
@@ -632,6 +667,9 @@ pub struct Client {
     settings_keeper: Option<SettingsKeeper>,
     /// Where the player's runs of challenges are kept.
     runs_store: Option<Box<dyn ow_port_storage::StoragePort>>,
+    album_store: Option<Box<dyn ow_port_storage::StoragePort>>,
+    /// Whether another moment was drawn in the last frame.
+    showed_film: bool,
     /// How files are passed on and taken in.
     files: Option<Box<dyn FilePort>>,
     narrator: Narrator,
@@ -685,6 +723,8 @@ impl Client {
             settings: Settings::default(),
             settings_keeper: None,
             runs_store: None,
+            album_store: None,
+            showed_film: false,
             files: None,
             narrator: Narrator::default(),
             interpreter: crate::settings::Interpreter::default(),
@@ -1204,6 +1244,7 @@ impl Client {
         let Some((place_m, rotation)) = self.car_lead.place(elapsed_seconds) else {
             return;
         };
+        lead_what_goes_with(&mut self.snapshot.entities, own, (place_m, rotation));
         if let Some(entity) = self
             .snapshot
             .entities
@@ -1251,8 +1292,8 @@ impl Client {
                     kind: StandIn::Horse,
                     ..
                 } => Wheels::Hooves,
-                Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
-                _ => self.craft_lead.wheels_of(0.0),
+                Appearance::Figure { size, .. } => self.craft_lead.wheels_of(*size),
+                _ => self.craft_lead.wheels_of(Vec3::ZERO),
             };
             let worn = match &entity.appearance {
                 Appearance::Figure { kind, dents, .. } => {
@@ -1396,6 +1437,12 @@ impl Client {
         self.runs_store = Some(store);
     }
 
+    /// Keeps the player's pictures and films in a store, and brings back what is there. Without
+    /// one they last until the game is left.
+    pub fn keep_pictures(&mut self, store: Box<dyn ow_port_storage::StoragePort>) {
+        self.album_store = Some(store);
+    }
+
     /// Says whether the world is kept by this process alone, so that it can
     /// wait while the player takes pictures.
     pub(crate) fn set_can_wait(&mut self, can_wait: bool) {
@@ -1410,7 +1457,7 @@ impl Client {
     /// Whether the world waits, because the player is taking pictures of it or
     /// is in their settings.
     pub(crate) fn is_waiting(&self) -> bool {
-        self.can_wait && self.aside.is_away()
+        self.can_wait && self.aside.has_it_wait()
     }
 
     /// How fast the world goes, as a share of the usual: slower where a player with a world
@@ -1434,7 +1481,12 @@ impl Client {
 
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, real_seconds: f64) {
-        let elapsed_seconds = real_seconds * self.pace();
+        let waits = self.is_waiting();
+        let mut film = self.aside.film.take();
+        let elapsed_seconds = match &film {
+            Some(film) => film.elapsed_s,
+            None => real_seconds * self.pace(),
+        };
         let span = self.ports.telemetry.begin_span("client.receive");
         self.unheard_s += real_seconds.clamp(0.0, FRAME_COUNTS_S);
         self.receive();
@@ -1442,12 +1494,20 @@ impl Client {
         self.ask_laws();
         self.ask_look();
         // A world that waits is drawn as it was, with nothing on its way.
-        let world_seconds = if self.is_waiting() {
+        let world_seconds = if waits && film.is_none() {
             0.0
         } else {
             elapsed_seconds
         };
-        if self.view.updates() > 0 && !self.is_waiting() {
+        let comes_back = film.is_none() && std::mem::take(&mut self.showed_film);
+        if let Some(film) = &mut film {
+            self.showed_film = true;
+            self.snapshot = std::mem::take(&mut film.snapshot);
+            if !waits {
+                self.view.advance(real_seconds);
+            }
+        } else if self.view.updates() > 0 && (!waits || comes_back) {
+            let elapsed_seconds = world_seconds;
             self.view.advance(elapsed_seconds);
             let own = self.status.as_ref().and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
@@ -1465,15 +1525,17 @@ impl Client {
         self.wear_own_look();
         self.ports.telemetry.end_span(span);
         let span = self.ports.telemetry.begin_span("client.present");
-        if let Some(status) = &self.status {
+        let shown_status = film
+            .as_ref()
+            .map(|film| &film.status)
+            .or(self.status.as_ref());
+        if let Some(status) = shown_status {
             self.presenter.blow_from(status.weather.wind_from_rad());
             self.presenter
                 .rain_on(status.weather.rain_mm_h, status.follow);
         }
         // The camera is never far from what it follows.
-        let eye = self
-            .status
-            .as_ref()
+        let eye = shown_status
             .and_then(|status| status.follow)
             .and_then(|own| {
                 self.snapshot
@@ -1592,6 +1654,7 @@ impl Client {
             settings,
             settings_keeper,
             runs_store,
+            album_store,
             files,
             challenge_news,
             mod_sounds,
@@ -1603,7 +1666,11 @@ impl Client {
             own_look,
             ports,
             snapshot,
-            status: reworded.as_ref().or(status.as_ref()),
+            status: (film.as_ref().map(|film| &film.status))
+                .or(reworded.as_ref())
+                .or(status.as_ref()),
+            film_sea_s: film.as_ref().map(|film| film.sea_s),
+            waited: waits,
             damage: (damage, *damage_news),
             session,
             speech,
@@ -1630,6 +1697,7 @@ impl Client {
             door,
             aside,
             runs_store,
+            album_store,
             files,
             can_wait: *can_wait,
             device: devices.using(),
@@ -1737,6 +1805,14 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
             };
             match &entity.appearance {
                 Appearance::Primitive { shape, size, .. } if shape.is_like_a_box() => {
+                    // The door of a garage lies under its ceiling while it is open.
+                    let is_door =
+                        *shape == ow_session::PrimitiveShape::Prop(ow_props::Prop::GarageDoor);
+                    let up =
+                        frame.direction_to_local((entity.transform.rotation * Vec3::Y).as_dvec3());
+                    if is_door && up.y < UPRIGHT_LEAST {
+                        return None;
+                    }
                     let half = (
                         f64::from(size.x * scale.x) * 0.5,
                         f64::from(size.y * scale.y) * 0.5,
@@ -1837,12 +1913,107 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
         .collect()
 }
 
+/// How far from a car what goes along with it may be, in metres, and how far its hitch may be
+/// from what it holds.
+const GOES_WITH_WITHIN_M: f64 = 12.0;
+const HITCHED_WITHIN_M: f64 = 0.4;
+
+/// A car as a client sees it: its kind, what a hitch goes by, where it is and how large.
+type SeenCar = (CarKind, CarRules, Transform, Vec3);
+
+fn car_in(entity: &ReplicatedEntity) -> Option<SeenCar> {
+    let Appearance::Figure {
+        kind: StandIn::Car,
+        size,
+        ground_drop,
+        ..
+    } = &entity.appearance
+    else {
+        return None;
+    };
+    // All that a hitch goes by is how long and how high up a car is.
+    let rules = CarRules {
+        length_m: size.z.into(),
+        balance_height_m: (*ground_drop).into(),
+        ..CarRules::default()
+    };
+    Some((CarKind::of_size(*size), rules, entity.transform, *size))
+}
+
+/// Where a car holds another behind it, or nothing where it does not.
+fn held_at(ahead: &SeenCar, behind: &SeenCar) -> Option<DVec3> {
+    let (kind, rules, at, _) = ahead;
+    let (its_kind, its_rules, its, _) = behind;
+    let point = |of: &Transform, at_m: Vec3| of.translation + of.rotation.rotate(at_m).as_dvec3();
+    let hitches = HitchRules::default();
+    [false, true].into_iter().find_map(|by_tail| {
+        let hung = Hung::between((*kind, rules), (*its_kind, its_rules), by_tail, &hitches)?;
+        let ball = point(at, hung.ball_m);
+        (ball.distance(point(its, hung.eye_m)) < HITCHED_WITHIN_M).then_some(ball)
+    })
+}
+
+/// How long what a car has behind it on its hitch is, in metres, or 0 with nothing there.
+pub(crate) fn towed_m(entities: &[ReplicatedEntity], own: NetId) -> f64 {
+    let own_car = entities.iter().find(|entity| entity.id == own);
+    let Some(ahead) = own_car.and_then(car_in) else {
+        return 0.0;
+    };
+    let others = entities.iter().filter(|entity| {
+        let at = entity.transform.translation;
+        entity.id != own && at.distance(ahead.2.translation) <= GOES_WITH_WITHIN_M
+    });
+    others
+        .filter_map(car_in)
+        .find(|behind| held_at(&ahead, behind).is_some())
+        .map_or(0.0, |(_, rules, ..)| rules.length_m)
+}
+
+/// Has what a car pulls, and whoever sits on it in the open, keep up with it as it is drawn
+/// at `at`.
+fn lead_what_goes_with(entities: &mut [ReplicatedEntity], own: NetId, at: (DVec3, Quat)) {
+    let own_car = entities.iter().find(|entity| entity.id == own);
+    let Some((kind, rules, was, size)) = own_car.and_then(car_in) else {
+        return;
+    };
+    let ground_drop = rules.balance_height_m as f32;
+    let turned = at.1 * was.rotation.inverse();
+    let moved = |point: DVec3| {
+        at.0 + turned
+            .rotate((point - was.translation).as_vec3())
+            .as_dvec3()
+    };
+    let own_car = (kind, rules, was, size);
+    for entity in entities.iter_mut().filter(|entity| entity.id != own) {
+        let place_m = entity.transform.translation;
+        if place_m.distance(was.translation) > GOES_WITH_WITHIN_M {
+            continue;
+        }
+        if kind.is_open()
+            && sits(entity)
+            && sits_on(&entity.transform, &was, StandIn::Car, size, ground_drop)
+        {
+            entity.transform.translation = moved(place_m);
+            entity.transform.rotation = (turned * entity.transform.rotation).normalize();
+        } else if let Some(its) = car_in(entity) {
+            // It goes where the hitch goes, and turns after it as the server says.
+            if let Some(ball) = held_at(&own_car, &its) {
+                entity.transform.translation += moved(ball) - ball;
+            }
+        }
+    }
+}
+
 /// Whether an entity is somebody who sits.
 fn sits(entity: &ReplicatedEntity) -> bool {
     matches!(
         entity.appearance,
         Appearance::Figure {
-            kind: StandIn::Sitting | StandIn::Riding | StandIn::Paddling | StandIn::Windsurfing,
+            kind: StandIn::Sitting
+                | StandIn::Riding
+                | StandIn::Paddling
+                | StandIn::Kayaking
+                | StandIn::Windsurfing,
             ..
         }
     )
@@ -1968,5 +2139,46 @@ mod tests {
         assert!(is_seen(PrimitiveShape::Broken(Broken::Brick)));
         assert!(!is_seen(PrimitiveShape::Prop(Prop::BeachBall)));
         assert!(!is_seen(PrimitiveShape::Broken(Broken::Leaves)));
+    }
+
+    #[test]
+    fn what_is_on_the_hitch_is_told_from_what_stands_behind() {
+        let made = CarRules::default();
+        let car = |id: u64, kind: CarKind, south_m: f64| {
+            let rules = kind.rules(&made);
+            let size = Vec3::new(
+                rules.width_m as f32,
+                rules.height_m as f32,
+                rules.length_m as f32,
+            );
+            ReplicatedEntity {
+                id: NetId(id),
+                transform: Transform::from_translation(DVec3::new(0.0, 0.0, south_m)),
+                appearance: Appearance::Figure {
+                    kind: StandIn::Car,
+                    size,
+                    ground_drop: rules.balance_height_m as f32,
+                    color: [0.5, 0.5, 0.5, 1.0],
+                    dents: Default::default(),
+                },
+                guise: Default::default(),
+            }
+        };
+        let own = car(1, CarKind::Pickup, 0.0);
+        let (kind, rules, ..) = car_in(&own).unwrap();
+        let (its_kind, its_rules, _, its_size) = car_in(&car(2, CarKind::Trailer, 0.0)).unwrap();
+        assert_eq!((kind, its_kind), (CarKind::Pickup, CarKind::Trailer));
+        let hitches = HitchRules::default();
+        let ends = Hung::between((kind, &rules), (its_kind, &its_rules), false, &hitches);
+        let ends = ends.unwrap();
+        let on_the_ball_m = f64::from(ends.ball_m.z - ends.eye_m.z);
+        let seen = |south_m: f64| {
+            let all = [own.clone(), car(2, CarKind::Trailer, south_m)];
+            towed_m(&all, NetId(1))
+        };
+        assert!((seen(on_the_ball_m) - f64::from(its_size.z)).abs() < 1e-6);
+        assert_eq!(seen(on_the_ball_m + 1.0), 0.0);
+        assert_eq!(towed_m(std::slice::from_ref(&own), NetId(1)), 0.0);
+        assert_eq!(towed_m(std::slice::from_ref(&own), NetId(9)), 0.0);
     }
 }

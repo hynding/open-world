@@ -14,7 +14,7 @@ use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_scenario::{Prop, PropKind, Scenario, ScenarioEvent};
 use ow_session::{Appearance, AttemptStatus, Finish, NetId, PrimitiveShape};
-use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Paddleboard, Windsurfer};
+use ow_vehicles::{Bike, Boat, Dinghy, Flight, JetSki, Paddleboard, Windsurfer};
 
 /// How often the markers are looked over, in ticks.
 const MARKERS_EVERY_TICKS: u64 = 30;
@@ -159,9 +159,11 @@ fn floats(kind: PropKind) -> bool {
         | PropKind::JetSki
         | PropKind::Paddleboard
         | PropKind::Windsurfer
+        | PropKind::Kayak
         | PropKind::Seaplane => true,
         PropKind::Car
         | PropKind::Motorcycle
+        | PropKind::DirtBike
         | PropKind::Bicycle
         | PropKind::Aeroplane
         | PropKind::Helicopter => false,
@@ -188,6 +190,7 @@ impl PlayServer {
             | PropKind::JetSki
             | PropKind::Paddleboard
             | PropKind::Windsurfer
+            | PropKind::Kayak
             | PropKind::Seaplane
                 if sea_m - ground_m < BOAT_NEEDS_M =>
             {
@@ -210,7 +213,15 @@ impl PlayServer {
                 let board = Windsurfer::new(up(sea_m), heading);
                 (Craft::Windsurfer(board), sea_m)
             }
+            PropKind::Kayak => {
+                let kayak = Paddleboard::new(up(sea_m), heading);
+                (Craft::Kayak(kayak), sea_m)
+            }
             _ if ground_m < sea_m => return None,
+            PropKind::DirtBike => {
+                let (bike, flight) = (Bike::new(heading), Flight::default());
+                (Craft::DirtBike { bike, flight }, ground_m)
+            }
             PropKind::Motorcycle => (Craft::Bike(Bike::new(heading)), ground_m),
             PropKind::Bicycle => (Craft::Cycle(Bike::new(heading)), ground_m),
             PropKind::Helicopter => {

@@ -31,6 +31,8 @@ mod apart;
 mod asking;
 mod attempt;
 mod attempt_mission;
+#[cfg(test)]
+mod bells;
 mod bench;
 mod berth;
 mod blackout;
@@ -74,12 +76,14 @@ mod drive_lead;
 mod drop;
 mod equipment;
 mod escalator;
+mod far_rescue;
 mod fares;
 mod fence;
 mod fetch;
 mod film;
 mod fire;
 mod fishing;
+mod fixtures;
 mod friends;
 mod friends_share;
 mod garage;
@@ -92,6 +96,7 @@ mod handover;
 mod haul;
 mod haulout;
 mod helicopter;
+mod hitch;
 mod home;
 mod horse;
 mod hurt;
@@ -161,6 +166,8 @@ mod sharing;
 mod shove;
 mod skateboard;
 mod skunks;
+#[cfg(test)]
+mod sleep;
 mod slide;
 mod snakes;
 mod solid;
@@ -201,6 +208,7 @@ mod windsurfer;
 mod wishes;
 mod works;
 mod yard_sale;
+mod yards;
 
 pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
@@ -249,6 +257,7 @@ pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use escalator::{EscalatorReport, check_escalator};
+pub use far_rescue::{FarRescueReport, check_far_rescue, check_rescuers, check_stations};
 pub use fares::{FaresReport, check_fares};
 pub use fence::{
     FenceReport, GardenWallReport, check_fence, check_fence_by_hand, check_garden_wall,
@@ -258,6 +267,7 @@ pub use fetch::{FetchReport, check_fetch};
 pub use film::{FilmReport, check_film};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
+pub use fixtures::{FixturesReport, check_fixtures};
 pub use friends::{FriendsReport, check_friends};
 pub use friends_share::{FriendsShareReport, check_friends_share};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
@@ -268,6 +278,7 @@ pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
 pub use haulout::{HauloutReport, check_haulout};
 pub use helicopter::{HelicopterReport, check_helicopter};
+pub use hitch::{HitchReport, check_hitch};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
 pub use hurt::{HurtReport, check_hurt};
@@ -310,7 +321,9 @@ pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
 pub use pile::{PileReport, check_pile};
 pub use pool::{PoolReport, check_pool};
-pub use pursuit::{PatrolReport, PursuitReport, check_patrol, check_pursuit};
+pub use pursuit::{
+    BlockReport, PatrolReport, PursuitReport, check_block, check_patrol, check_pursuit,
+};
 pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
@@ -366,6 +379,7 @@ pub use windsurfer::{WindsurferReport, check_windsurfer};
 pub use wishes::{WishReport, check_wishes};
 pub use works::{WorksReport, check_works};
 pub use yard_sale::{YardSaleReport, check_yard_sale};
+pub use yards::{YardReport, check_yards};
 
 /// How many houses stand behind the first where there are many, and how far apart their
 /// middles are, in metres.
@@ -1850,6 +1864,10 @@ impl ClientModule for Scripted {
                                 | StandIn::Sitting
                                 | StandIn::Kneeling
                                 | StandIn::Crouching
+                                | StandIn::InCover
+                                | StandIn::LookingLeft
+                                | StandIn::LookingRight
+                                | StandIn::LookingOver
                                 | StandIn::Hosing
                                 | StandIn::Riding
                                 | StandIn::Strumming

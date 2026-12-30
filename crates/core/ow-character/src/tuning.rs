@@ -70,6 +70,19 @@ rule_struct! {
         shimmy_speed_m_s: 0.7,
         /// Seconds of stamina that a second of hanging takes.
         hang_stamina_per_s: 0.25,
+        /// How far to the side someone who hangs leaps to another edge, in metres.
+        /// With 0 nobody leaps.
+        leap_m: 2.2,
+        /// How far behind them an edge is that they turn round and leap to, in metres
+        /// from wall to wall.
+        leap_back_m: 2.8,
+        /// How far up someone who hangs leaps to an edge over them, in metres.
+        leap_up_m: 0.9,
+        /// Seconds of stamina that a leap takes.
+        leap_stamina_s: 1.5,
+        /// How far away a wall is that someone who crouches gets behind, in metres.
+        /// With 0 nobody does.
+        cover_reach_m: 0.6,
         /// The steepest slope that can be walked up, in radians.
         max_slope_rad: 0.87,
         /// How far the ground may drop under the feet in one step before the
@@ -132,6 +145,9 @@ impl CharacterRules {
             slide_friction: 0.4,
             roll_saves_m_s: 6.0,
             shimmy_speed_m_s: 1.4,
+            leap_m: 3.2,
+            leap_back_m: 4.5,
+            leap_up_m: 1.4,
             ground_acceleration_m_s2: 30.0,
             air_acceleration_m_s2: 8.0,
             jump_height_m: 1.2,

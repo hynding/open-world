@@ -31,6 +31,8 @@ rule_struct! {
         windows_kpa: 3.5,
         /// The pressure that knocks people off their feet, in kilopascals.
         knocks_kpa: 12.0,
+        /// The share of the pressure that is left behind a wall, 0 to 1.
+        behind_share: 0.3,
         /// The pressure that brings down lamp posts, fences and trees that stand in
         /// it, in kilopascals.
         fells_kpa: 40.0,
