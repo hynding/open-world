@@ -7,6 +7,7 @@ use crate::body::{
 };
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{push_car, push_open_hood, push_police_car};
+use crate::chess_mesh::push_chess_table;
 use crate::cleaners_mesh::{push_platform, push_ropes};
 use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
@@ -1188,6 +1189,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::YardSale => push_yard_sale(&mut mesh, size, floor, color),
         StandIn::Telescope => push_telescope(&mut mesh, floor),
+        StandIn::ChessTable => push_chess_table(&mut mesh, floor),
         StandIn::FoodTruck => push_food_truck(&mut mesh, size, floor, color),
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
         StandIn::FilmSet => push_film_set(&mut mesh, size, floor, color),
@@ -1693,6 +1695,12 @@ mod figure_tests {
             (
                 StandIn::Telescope,
                 crate::telescope_mesh::TELESCOPE_M,
+                0.0,
+                1.0,
+            ),
+            (
+                StandIn::ChessTable,
+                crate::chess_mesh::CHESS_TABLE_M,
                 0.0,
                 1.0,
             ),

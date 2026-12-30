@@ -287,6 +287,7 @@ core crate, and any exception to the engineering standards.
 | [0330](0330-a-metal-detector-finds-what-people-lost.md) | A metal detector tells where things lie in the ground, which follow from a number, and a spade brings them up |
 | [0331](0331-thieves-snatch-bags-and-can-be-caught.md) | Now and then somebody snatches a bag near a player, who can stop the thief and bring it back |
 | [0332](0332-skunks-opossums-and-owls-by-night.md) | Skunks, opossums and owls are about by night, and a skunk sprays whoever comes too near |
+| [0333](0333-chess-tables-outdoors.md) | People play chess at tables outdoors, and a player may sit down with them |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

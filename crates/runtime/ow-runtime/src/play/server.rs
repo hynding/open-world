@@ -33,6 +33,7 @@ mod brigade;
 mod bucket;
 mod cabs;
 mod challenges;
+mod chess;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -115,6 +116,7 @@ pub use blast::BlastWatch;
 pub use brigade::BrigadeWatch;
 pub use bucket::BucketWatch;
 pub use charging::ChargingWatch;
+pub use chess::{ChessWatch, PlacedChessTable};
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
@@ -384,6 +386,8 @@ pub struct PlayConfig {
     pub sea_routes: Vec<crate::SeaRoute>,
     /// The coin telescopes of the world.
     pub telescopes: Vec<PlacedTelescope>,
+    /// The chess tables of the world.
+    pub chess_tables: Vec<PlacedChessTable>,
     /// The mods laid over it, in the order they were chosen.
     pub mods: Vec<ow_mods::Mod>,
 }
@@ -428,6 +432,7 @@ impl PlayConfig {
             stables: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
+            chess_tables: Vec::new(),
             mods: Vec::new(),
         }
     }
@@ -550,6 +555,8 @@ struct Player {
     sits: Option<bench::Sits>,
     /// The telescope they look through.
     looks: Option<telescopes::Looks>,
+    /// The seat at a chess table they sit on: which table, and 0 for white and 1 for black.
+    at_chess: Option<(usize, usize)>,
     /// The bus they ride, if they ride one.
     bus: Option<traffic::BusSeat>,
     /// The lift they ride, if they ride one.
@@ -1031,6 +1038,7 @@ pub struct PlayServer {
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
     telescopes: telescopes::Telescopes,
+    chess: chess::Tables,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
     skunks: skunks::Skunks,
@@ -1258,6 +1266,7 @@ impl PlayServer {
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
+        let mut chess_rules = ow_games::ChessRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
         let mut lap_rules = ow_games::LapRules::default();
@@ -1346,6 +1355,7 @@ impl PlayServer {
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
+            .and_then(|()| chess_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
@@ -1428,6 +1438,7 @@ impl PlayServer {
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
+            chess: chess::Tables::new(chess_rules),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
             skunks: skunks::Skunks::new(skunk_rules),
@@ -1562,6 +1573,7 @@ impl PlayServer {
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
+            self.chess.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
             self.pets.rules.rule_set(),
@@ -1955,6 +1967,7 @@ impl PlayServer {
                 bag_pace: 1.0,
                 sits: None,
                 looks: None,
+                at_chess: None,
                 bus: None,
                 shift: None,
                 hoist: None,
@@ -2666,6 +2679,14 @@ impl PlayServer {
         if self
             .players
             .get(&peer)
+            .is_some_and(|player| player.at_chess.is_some())
+        {
+            self.use_chess(peer, context);
+            return;
+        }
+        if self
+            .players
+            .get(&peer)
             .is_some_and(|player| player.looks.is_some())
         {
             self.use_telescope(peer, context);
@@ -2732,6 +2753,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_telescope(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_chess(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
@@ -2933,6 +2957,12 @@ impl PlayServer {
         {
             return prompt;
         }
+        if let Some(prompt) = self
+            .chess_prompt(player)
+            .filter(|_| player.at_chess.is_some())
+        {
+            return prompt;
+        }
         // Nobody on a wave gets into the boat it carries them past.
         if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
             return prompt;
@@ -2998,6 +3028,7 @@ impl PlayServer {
                 .or_else(|| self.golf_prompt(player, peer))
                 .or_else(|| self.golf_offer(player))
                 .or_else(|| self.telescope_prompt(player))
+                .or_else(|| self.chess_prompt(player))
                 .or_else(|| self.detector_prompt(peer))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
@@ -3368,7 +3399,10 @@ impl PlayServer {
                 {
                     *kind = if let Some(berth) = player.berth {
                         self.trains.pose(berth)
-                    } else if player.sits.is_some() || player.seat.is_some() {
+                    } else if player.sits.is_some()
+                        || player.seat.is_some()
+                        || player.at_chess.is_some()
+                    {
                         StandIn::Sitting
                     } else if player.character.mode == Mode::Swimming {
                         StandIn::Swimming
@@ -3854,6 +3888,7 @@ impl ServerModule for PlayServer {
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);
             self.step_telescopes(&inputs, dt, context);
+            self.step_chess(&inputs, dt, context);
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);
             self.step_warmth(dt, context);

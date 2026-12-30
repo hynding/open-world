@@ -16,6 +16,7 @@ mod breaker_mesh;
 mod car_mesh;
 mod carried;
 mod challenges;
+mod chess_mesh;
 mod cleaners_mesh;
 mod client;
 mod cone_mesh;

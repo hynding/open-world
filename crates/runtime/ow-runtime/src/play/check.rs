@@ -45,6 +45,8 @@ mod cab;
 mod carousel;
 mod challenge;
 mod charging;
+#[cfg(test)]
+mod chess;
 mod chosen;
 mod climb;
 mod collection;

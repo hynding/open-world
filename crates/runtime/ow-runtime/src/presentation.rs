@@ -95,6 +95,8 @@ enum Shape {
     /// The mast and the sail of a windsurfing board, by the bits of its colour, and whether
     /// the wind goes to the left.
     BoardRig([u32; 4], bool),
+    /// The pieces on a chessboard, and the squares of the last move.
+    Chessmen([u8; 32], [u8; 2]),
     /// A part of the leg of a horse, by the bits of the colour of its coat.
     Leg(LegPart, [u32; 4]),
 }
@@ -330,6 +332,7 @@ impl Presenter {
                 breaker_mesh([r, g, b, 1.0])
             }
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
+            (Shape::Chessmen(squares, last), _) => crate::chess_mesh::chessmen_mesh(&squares, last),
             (Shape::Leg(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::BoardRig(color, is_left), _) => {
@@ -432,6 +435,9 @@ impl Presenter {
                         FIGURE_MATERIAL
                     },
                 ))
+            }
+            Appearance::Chessmen { squares, last } => {
+                Some((Shape::Chessmen(*squares, *last), Vec3::ONE, FIGURE_MATERIAL))
             }
             Appearance::Model { .. } => Some((
                 Shape::Solid(PrimitiveShape::Cuboid),
