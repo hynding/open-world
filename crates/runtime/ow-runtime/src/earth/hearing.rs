@@ -311,6 +311,7 @@ impl Surroundings {
             space: Space::default(),
             shut: Shut::Out,
             creek: None,
+            run_up: None,
             fountains: Vec::new(),
             bells: built.map_or_else(Vec::new, |built| built.bells_near(world, BELLS_WITHIN_M)),
             underfoot: underfoot(&standing, &flat, ground, deck, sea_m),

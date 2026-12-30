@@ -1912,6 +1912,8 @@ impl EarthViewer {
                 .collect(),
             _ => Vec::new(),
         };
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        around.run_up = self.swash.run_up(ear.translation, seconds);
         let around = &*around;
         let turning = self.config.wheels.iter().zip(&status.wheels);
         let rides: Vec<Ride> = turning
@@ -1921,7 +1923,6 @@ impl EarthViewer {
             })
             .chain(self.landmarks.trains().map(Ride::Train))
             .collect();
-        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
         play.sound.turn_dial(play.controls.take_dial());
         play.sound.update(
             context.ports.audio.as_mut(),

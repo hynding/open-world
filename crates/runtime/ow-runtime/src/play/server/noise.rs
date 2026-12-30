@@ -32,7 +32,7 @@ const FARTHEST_M: f64 = 2_500.0;
 /// they sound the horn, in seconds.
 const HORN_AFTER_S: f64 = 2.0;
 /// How long something takes to come to rest where it is put, in seconds.
-const LANDS_IN_S: f64 = 1.0;
+pub(super) const LANDS_IN_S: f64 = 1.0;
 /// Of this many drivers, one never sounds it.
 const PATIENT_ONE_IN: u64 = 3;
 
@@ -47,8 +47,10 @@ pub(super) struct HeardCar {
 }
 
 /// How a player stood at the last tick, as far as it is heard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Stood {
+    /// What somebody last said to them, and whether it was a question.
+    told: Option<String>,
     in_car: bool,
     under_canopy: bool,
     on_line: bool,
@@ -268,18 +270,29 @@ impl PlayServer {
     fn hear_players(&mut self) {
         let mut stand = BTreeMap::new();
         for (peer, player) in &self.players {
+            let told = (self.town.told(&player.panel)).or_else(|| self.told_in_job(player));
             let now = Stood {
+                told: told.map(|(_, said)| said.to_owned()),
                 in_car: player.driving.is_some(),
                 under_canopy: matches!(player.air, Some(Air::Parachute(_))),
                 on_line: matches!(player.air, Some(Air::Swinging { .. })),
                 is_down: player.composure.is_down(),
                 splashes: player.splashes,
             };
-            stand.insert(*peer, now);
+            let before = self.noise.players.get(peer).cloned();
+            stand.insert(*peer, now.clone());
             // Someone who has only just come has done nothing yet.
-            let Some(before) = self.noise.players.get(peer).copied() else {
+            let Some(before) = before else {
                 continue;
             };
+            if let Some((by, said)) = told.filter(|_| now.told != before.told) {
+                let kind = if said.trim_end().ends_with('?') {
+                    NoiseKind::Asks
+                } else {
+                    NoiseKind::Says
+                };
+                self.noise.make(kind, by.to_ecef(), 0.0);
+            }
             let at = player.place.to_ecef();
             let car = player.driving.and_then(|index| self.cars.get(index));
             let is_electric = car.is_some_and(|unit| unit.electric);

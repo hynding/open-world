@@ -509,3 +509,31 @@ pub(super) fn hum() -> Tape {
         0.25,
     )
 }
+
+/// An engine with six cylinders and little in its pipes, which sings where another drones.
+pub(super) fn sporty(rpm: f32) -> Tape {
+    engine(
+        &Engine {
+            rpm,
+            fires: 3.0,
+            uneven: 0.16,
+            pipes: &[
+                (140.0, 0.01, 0.7),
+                (320.0, 0.009, 1.0),
+                (780.0, 0.005, 1.0),
+                (1_700.0, 0.003, 0.6),
+            ],
+            rattle: (0.3, 4_200.0),
+            hum: 0.5,
+            breath: 0.3,
+        },
+        1_801,
+    )
+    .driven(1.1)
+}
+
+pub(super) fn backing() -> Tape {
+    // Half a second on, half a second off.
+    Tape::tone(1.0, |_| 1_250.0, &[1.0, 0.12, 0.3, 0.05, 0.1])
+        .shaped(|t| ((t - 0.02) / 0.006).clamp(0.0, 1.0) * ((0.5 - t) / 0.008).clamp(0.0, 1.0))
+}

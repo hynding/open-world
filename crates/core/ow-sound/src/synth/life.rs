@@ -474,3 +474,65 @@ pub(super) fn cheer() -> Tape {
     }
     out
 }
+
+/// How the pitch goes over a few words: to where, as a share of where it began, over how much
+/// of their end.
+type Lilt = (f32, f32);
+
+/// A few words of one person, without any that could be made out. The pitch drifts down as
+/// the breath goes, and does as `lilt` says at the end.
+fn words(syllables: &[(f32, Mouth, Mouth)], lilt: Lilt, seed: u64) -> Tape {
+    const EACH_S: f32 = 0.155;
+    /// A voice between a low one and a high one, in hertz: whoever plays it moves it to
+    /// where the speaker's is.
+    const HZ: f32 = 155.0;
+    let seconds = syllables.len() as f32 * EACH_S + 0.2;
+    let mut out = Tape::blank(seconds);
+    let many = syllables.len() as f32;
+    for (at, (stress, from, to)) in syllables.iter().enumerate() {
+        let along = at as f32 / (many - 1.0).max(1.0);
+        let end = ((along - (1.0 - lilt.1)) / lilt.1).clamp(0.0, 1.0);
+        let hz = HZ * (1.1 - 0.16 * along) * (1.0 + 0.13 * stress) * (1.0 + (lilt.0 - 1.0) * end);
+        let voice = syllable(hz, (*from, *to), seed + at as u64);
+        // Most syllables begin with the lips or the tongue.
+        let start = Tape::noise(0.035, seed + 40 + at as u64)
+            .band(if at % 3 == 0 { 3_600.0 } else { 1_900.0 }, 0.8)
+            .struck(0.003, 0.009);
+        let at_s = at as f32 * EACH_S + 0.02;
+        out = out
+            .with_at(&voice, at_s + 0.012, 0.6 + 0.4 * stress)
+            .with_at(&start, at_s, 0.05 + 0.03 * stress);
+    }
+    out
+}
+
+pub(super) fn talk() -> Tape {
+    words(
+        &[
+            (0.4, EH, AH),
+            (1.0, AH, OH),
+            (0.2, EH, EE),
+            (0.7, OH, OO),
+            (0.3, EH, EH),
+            (1.0, EE, AH),
+            (0.1, AH, EH),
+            (0.6, OH, OH),
+        ],
+        (0.8, 0.3),
+        1_601,
+    )
+}
+
+pub(super) fn ask() -> Tape {
+    words(
+        &[
+            (0.8, AH, OO),
+            (0.2, EH, AH),
+            (0.9, OO, EE),
+            (0.4, EE, EH),
+            (0.8, AH, EE),
+        ],
+        (1.45, 0.45),
+        1_701,
+    )
+}
