@@ -412,3 +412,8 @@ core crate, and any exception to the engineering standards.
 | [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
 | [0740](0740-first-steps-are-done-by-doing.md) | First steps are the player's own, and done by doing them |
 | [0741](0741-the-game-opens-with-ways-to-begin.md) | The game opens with the ways to begin, and the menu says what there is to do |
+| [0770](0770-friends-ride-along.md) | Friends ride along in what one of them drives |
+| [0771](0771-friends-do-a-mission-together.md) | Friends near whoever took a mission on do it with them, and each is paid |
+| [0772](0772-friends-bring-orders-together.md) | Friends bring a shop's orders together and share what is paid |
+| [0773](0773-the-police-and-a-friend-at-the-wheel.md) | The police follow a friend's car, and whoever drives on is sought too |
+| [0774](0774-friends-hand-each-other-things.md) | Friends hand each other money and things |

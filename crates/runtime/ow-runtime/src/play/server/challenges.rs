@@ -384,6 +384,7 @@ impl PlayServer {
         };
         player.surf = None;
         player.air = None;
+        player.along = None;
         let (driving, riding) = (player.driving.take(), player.riding.take());
         if let Some(unit) = driving.and_then(|index| self.cars.get_mut(index)) {
             unit.driver = None;

@@ -3848,7 +3848,7 @@ impl ClientModule for EarthViewer {
             .filter(|status| {
                 matches!(
                     status.activity,
-                    PlayerActivity::Driving | PlayerActivity::Riding
+                    PlayerActivity::Driving | PlayerActivity::Riding | PlayerActivity::Passenger
                 )
             })
             .and_then(|status| status.follow);
