@@ -22,6 +22,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub const REQUESTED_SAVE: &str = "saved.owsv";
 /// How many saves made by themselves are kept.
 pub const AUTOSAVES: u32 = 3;
+/// How many saves the player can have kept apart.
+pub const SAVES_APART: u32 = 4;
 /// How often a session saves itself unless told otherwise, in seconds of
 /// real time.
 pub const AUTOSAVE_EVERY_S: f64 = 120.0;
@@ -47,11 +49,79 @@ fn slot_after(slot: u32) -> u32 {
     slot % AUTOSAVES + 1
 }
 
+/// The place of a saved game among those that are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SaveSlot {
+    /// The one that the player asks for with a key, written over each time.
+    Asked,
+    /// One of those the game makes by itself in turn, numbered from 1.
+    ByItself(u32),
+    /// One that the player had kept apart, numbered from 1. Nothing is written over it
+    /// unless they ask for that.
+    Apart(u32),
+}
+
+impl SaveSlot {
+    /// The name it is stored under.
+    pub fn name(self) -> String {
+        match self {
+            Self::Asked => REQUESTED_SAVE.to_owned(),
+            Self::ByItself(slot) => autosave_name(slot),
+            Self::Apart(slot) => format!("apart-{slot}.owsv"),
+        }
+    }
+
+    /// Every place there is.
+    pub fn all() -> impl Iterator<Item = Self> {
+        std::iter::once(Self::Asked)
+            .chain((1..=AUTOSAVES).map(Self::ByItself))
+            .chain((1..=SAVES_APART).map(Self::Apart))
+    }
+}
+
+/// What a list of saved games says of one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StoredGame {
+    /// Its place among them.
+    pub slot: SaveSlot,
+    /// The moment of the world's clock it was saved at, in seconds since 1 January 1970 at
+    /// 00:00 UTC.
+    pub world_seconds: f64,
+    /// Where the player was: latitude and longitude, in radians.
+    pub at_rad: (f64, f64),
+    /// The player's money, in cents.
+    pub money_cents: i64,
+}
+
+impl StoredGame {
+    fn of(slot: SaveSlot, game: &SaveGame) -> Self {
+        Self {
+            slot,
+            world_seconds: game.world_seconds,
+            at_rad: (game.latitude_rad, game.longitude_rad),
+            money_cents: game.money_cents,
+        }
+    }
+}
+
+/// What a player wants done with their saved games.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveWish {
+    /// The game is to be saved now.
+    Now,
+    /// It is to be kept apart, where nothing is written over it.
+    Apart,
+    /// It is to be saved in the place of one that was kept.
+    Over(SaveSlot),
+    /// The player wants to go on from one that was kept.
+    Back(SaveSlot),
+}
+
 /// Why a save is being made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Why {
-    /// The player asked.
-    Asked,
+    /// The player asked, for this place.
+    Asked(SaveSlot),
     /// It was time.
     Due,
 }
@@ -62,6 +132,7 @@ struct Writing {
     name: String,
     why: Why,
     size_bytes: usize,
+    game: StoredGame,
 }
 
 /// What became of a save, for whoever tells the player.
@@ -170,7 +241,10 @@ pub struct SaveKeeper {
     /// The first look at the note has been taken, so `next_slot` is right.
     looked: bool,
     writing: Option<Writing>,
-    asked: bool,
+    asked: Option<SaveSlot>,
+    /// The saved games there are, once they have been looked for, and whether anything has
+    /// changed since they were given out.
+    stored: Option<(Vec<StoredGame>, bool)>,
     /// The names this keeper has written to, or found free to write to.
     own: BTreeSet<String>,
     /// Where a save is kept ready between those that are stored, and how old it is,
@@ -194,7 +268,8 @@ impl SaveKeeper {
             next_slot: 1,
             looked: false,
             writing: None,
-            asked: false,
+            asked: None,
+            stored: None,
             own: BTreeSet::new(),
             at_hand: None,
         }
@@ -210,7 +285,79 @@ impl SaveKeeper {
 
     /// Asks for a save at the next step.
     pub fn ask(&mut self) {
-        self.asked = true;
+        self.asked = Some(SaveSlot::Asked);
+    }
+
+    /// Asks for a save at the next step that is kept apart, or gives the words for why it
+    /// cannot be.
+    pub fn ask_apart(&mut self) -> Result<(), String> {
+        let games = self.stored();
+        let free = SaveSlot::all()
+            .filter(|slot| matches!(slot, SaveSlot::Apart(_)))
+            .find(|slot| games.iter().all(|game| game.slot != *slot));
+        let Some(free) = free else {
+            return Err(format!(
+                "There are {SAVES_APART} games kept apart, which is all there is room for. \
+                 Choose one of them to save over it"
+            ));
+        };
+        self.asked = Some(free);
+        Ok(())
+    }
+
+    /// Asks for a save at the next step in the place of another.
+    pub fn ask_over(&mut self, slot: SaveSlot) {
+        self.asked = Some(slot);
+    }
+
+    /// Looks which saved games there are, the first time.
+    fn look(&mut self) {
+        if self.stored.is_some() {
+            return;
+        }
+        self.gather();
+        let store = self.store.as_mut();
+        let games = SaveSlot::all()
+            .filter_map(|slot| {
+                let bytes = read_now(store, &slot.name()).ok()?;
+                Some(StoredGame::of(slot, &SaveGame::decode(&bytes).ok()?))
+            })
+            .collect();
+        self.stored = Some((games, true));
+    }
+
+    /// The saved games there are, if any has come or changed since the last time this was
+    /// called.
+    pub fn changed_games(&mut self) -> Option<Vec<StoredGame>> {
+        self.look();
+        let (games, is_changed) = self.stored.as_mut()?;
+        std::mem::take(is_changed).then(|| games.clone())
+    }
+
+    /// The saved games there are.
+    pub fn stored(&mut self) -> &[StoredGame] {
+        self.look();
+        self.stored.as_ref().map_or(&[], |(games, _)| games)
+    }
+
+    /// Reads one of the saved games, or gives the words for why it cannot be read.
+    pub fn read(&mut self, slot: SaveSlot) -> Result<SaveGame, String> {
+        self.gather();
+        let bytes = read_now(self.store.as_mut(), &slot.name());
+        let game = bytes.map(|bytes| SaveGame::decode(&bytes));
+        match game {
+            Ok(Ok(game)) => Ok(game),
+            _ => Err("That saved game cannot be read".to_owned()),
+        }
+    }
+
+    /// Waits for a save on its way, as far as the store can be waited for: reading drops
+    /// the answer to it.
+    fn gather(&mut self) {
+        if self.writing.is_some() {
+            self.store.settle();
+            self.collect();
+        }
     }
 
     /// One frame of `elapsed_s` seconds. `game` gives the session as it
@@ -234,23 +381,23 @@ impl SaveKeeper {
         }
         let due = self.every_s > 0.0 && self.since_s >= self.every_s;
         let why = match (self.asked, due) {
-            (true, _) => Why::Asked,
-            (false, true) => Why::Due,
-            (false, false) => {
+            (Some(slot), _) => Why::Asked(slot),
+            (None, true) => Why::Due,
+            (None, false) => {
                 self.lay_ready(game);
                 return news;
             }
         };
-        self.asked = false;
+        self.asked = None;
         match game() {
             // Nobody is stood up again at the moment they went down by a
             // save they did not ask for.
-            Some(game) if why == Why::Asked || game.health > 0.0 => {
+            Some(game) if why != Why::Due || game.health > 0.0 => {
                 self.since_s = 0.0;
                 self.write(&game, why);
                 news
             }
-            None if why == Why::Asked => Some(SaveNews {
+            None if why != Why::Due => Some(SaveNews {
                 words: "There is no game to save yet".to_owned(),
                 failed: true,
             }),
@@ -263,12 +410,11 @@ impl SaveKeeper {
     pub fn finish(&mut self, game: Option<SaveGame>) -> Option<SaveNews> {
         self.store.settle();
         let mut news = self.collect();
-        let last = game.filter(|game| self.asked || game.health > 0.0);
+        let last = game.filter(|game| self.asked.is_some() || game.health > 0.0);
         if let Some(game) = last
             && self.writing.is_none()
         {
-            let why = if self.asked { Why::Asked } else { Why::Due };
-            self.asked = false;
+            let why = self.asked.take().map_or(Why::Due, Why::Asked);
             self.write(&game, why);
             self.store.settle();
             news = self.collect().or(news);
@@ -276,6 +422,13 @@ impl SaveKeeper {
             self.store.settle();
         }
         news
+    }
+
+    fn slot_for(&self, why: Why) -> SaveSlot {
+        match why {
+            Why::Asked(slot) => slot,
+            Why::Due => SaveSlot::ByItself(self.next_slot),
+        }
     }
 
     /// The name the next save goes under, free to be written to.
@@ -286,10 +439,7 @@ impl SaveKeeper {
                 self.next_slot = next;
             }
         }
-        let name = match why {
-            Why::Asked => REQUESTED_SAVE.to_owned(),
-            Why::Due => autosave_name(self.next_slot),
-        };
+        let name = self.slot_for(why).name();
         if self.own.insert(name.clone()) {
             put_aside(self.store.as_mut(), &name);
         }
@@ -335,6 +485,7 @@ impl SaveKeeper {
             name,
             why,
             size_bytes,
+            game: StoredGame::of(self.slot_for(why), game),
         });
     }
 
@@ -350,11 +501,24 @@ impl SaveKeeper {
                     if writing.why == Why::Due {
                         self.next_slot = slot_after(self.next_slot);
                     }
-                    let note = format!("{} {}", writing.name, self.next_slot);
-                    self.store.write(NEWEST_NOTE, note.into_bytes());
+                    let is_apart = matches!(writing.why, Why::Asked(SaveSlot::Apart(_)));
+                    if !is_apart {
+                        // The next session goes on with the one that is being played.
+                        let note = format!("{} {}", writing.name, self.next_slot);
+                        self.store.write(NEWEST_NOTE, note.into_bytes());
+                    }
+                    if let Some((games, is_changed)) = &mut self.stored {
+                        games.retain(|game| game.slot != writing.game.slot);
+                        games.push(writing.game);
+                        games.sort_by_key(|game| game.slot);
+                        *is_changed = true;
+                    }
                     SaveNews {
                         words: match writing.why {
-                            Why::Asked => format!("Game saved ({} bytes)", writing.size_bytes),
+                            Why::Asked(SaveSlot::Apart(_)) => {
+                                "Kept apart. The menu has it under saved games".to_owned()
+                            }
+                            Why::Asked(_) => format!("Game saved ({} bytes)", writing.size_bytes),
                             Why::Due => "Game saved by itself".to_owned(),
                         },
                         failed: false,
@@ -551,6 +715,36 @@ mod tests {
             health,
             ..SaveGame::default()
         })
+    }
+
+    #[test]
+    fn a_game_kept_apart_is_written_over_only_when_asked() {
+        let mut store = Shared::default();
+        let mut keeper = SaveKeeper::new(Box::new(store.clone()), 0.0);
+        for number in 1..=SAVES_APART {
+            keeper.ask_apart().unwrap();
+            keeper.step(0.1, || game(f64::from(number), 1.0));
+            keeper.step(0.1, || None);
+        }
+        assert!(keeper.ask_apart().unwrap_err().contains("over it"));
+        keeper.ask();
+        keeper.step(0.1, || game(50.0, 1.0));
+        keeper.step(0.1, || None);
+        assert_eq!(keeper.stored().len() as u32, SAVES_APART + 1);
+        assert_eq!(keeper.stored()[0].slot, SaveSlot::Asked);
+        let apart = SaveSlot::Apart(2);
+        assert_eq!(keeper.read(apart).unwrap().world_seconds, 2.0);
+        // The next session goes on with the one that was played last.
+        assert_eq!(saved_games(&mut store).newest.unwrap().name, REQUESTED_SAVE);
+        keeper.ask_over(apart);
+        keeper.step(0.1, || game(60.0, 1.0));
+        keeper.step(0.1, || None);
+        assert_eq!(keeper.read(apart).unwrap().world_seconds, 60.0);
+        assert_eq!(saved_games(&mut store).newest.unwrap().name, REQUESTED_SAVE);
+        // Another keeper finds them.
+        let mut later = SaveKeeper::new(Box::new(store), 0.0);
+        assert_eq!(later.changed_games().unwrap(), keeper.stored());
+        assert_eq!(later.changed_games(), None);
     }
 
     #[test]

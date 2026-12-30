@@ -504,6 +504,7 @@ impl Roam {
         self.explore.fly(pose, to, sight.ground_m);
         self.say("Stepping into the world");
         Some(Entry {
+            as_left: false,
             latitude_rad: at.latitude_rad,
             longitude_rad: at.longitude_rad,
             heading_rad,
