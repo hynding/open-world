@@ -296,6 +296,7 @@ core crate, and any exception to the engineering standards.
 | [0339](0339-sandcastles.md) | A sandcastle is parts on the sand without bodies, and does not last |
 | [0340](0340-mud-runs-out-from-under-a-bank.md) | Mud runs out from under a bank after much rain, and tyres slip on it |
 | [0341](0341-police-on-patrol.md) | Police cars drive in traffic, and stop players they see speeding or going over a red light |
+| [0342](0342-sleep-passes-the-night.md) | Sleep at home or in a hotel puts the clock forward to the morning once everybody sleeps |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

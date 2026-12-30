@@ -656,11 +656,17 @@ impl PlayServer {
             player.warmth = ow_character::Warmth::default();
         }
         self.town.halls.watch.paid += 1;
+        let night = (kind == Hall::Hotel)
+            .then(|| self.go_to_sleep(peer))
+            .flatten();
         context.ports.telemetry.log(
             Severity::Info,
             "play",
             &format!("a player paid {} at a {}", money_text(cents), kind.title()),
         );
+        if let Some(said) = night {
+            return said;
+        }
         match kind {
             Hall::Clinic => "There, all bandaged up. Take care of yourself.",
             Hall::Hotel => "You sleep like a stone, and feel as good as new.",

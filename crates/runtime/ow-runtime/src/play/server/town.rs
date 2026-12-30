@@ -39,6 +39,7 @@ mod riders;
 mod rounds;
 mod shelves;
 mod sitters;
+mod sleep;
 mod tables;
 mod thieves;
 mod till;
@@ -640,6 +641,8 @@ pub(super) struct Town {
     officers: Vec<law::Officer>,
     /// Where the police saw each player last whom they look for.
     last_seen: BTreeMap<PeerId, Geodetic>,
+    /// Who lies asleep, at home or in a hotel.
+    asleep: BTreeSet<PeerId>,
     /// How each player who is at the wheel drives, for the police on patrol.
     driven: BTreeMap<PeerId, patrol::Driven>,
     /// Their helicopters.
@@ -859,6 +862,7 @@ impl Town {
             blows: 0,
             officers: Vec::new(),
             last_seen: BTreeMap::new(),
+            asleep: BTreeSet::new(),
             driven: BTreeMap::new(),
             eyes: Vec::new(),
             law_watch: LawWatch::default(),
@@ -2047,6 +2051,7 @@ impl PlayServer {
         }
 
         self.step_knocks(dt, context);
+        self.step_sleep(context);
         self.step_patrols(context);
         self.step_law(dt, context);
         self.step_company(dt, context);
