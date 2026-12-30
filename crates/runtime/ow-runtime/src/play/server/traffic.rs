@@ -918,6 +918,20 @@ impl Beside {
     }
 }
 
+impl InTheWay {
+    /// The middle, the front and the back of it, in Earth-centred metres, when its
+    /// middle is `at`: a car that stands across the road is in the way with its nose.
+    /// `of_a_car_m` is half the width and half the length of a saloon, in metres.
+    fn ends(&self, at: DVec3, of_a_car_m: (f64, f64)) -> [DVec3; 3] {
+        let half_m = self.half_m.unwrap_or(of_a_car_m).1;
+        let facing = self.heading_rad.map_or(DVec3::ZERO, |heading| {
+            DVec3::new(heading.sin(), 0.0, -heading.cos()) * half_m
+        });
+        let frame = LocalFrame::at(self.place);
+        [at, frame.to_world(facing), frame.to_world(-facing)]
+    }
+}
+
 /// What a driver who may have to go round something sees of the road.
 struct Standing {
     /// The nearest standing thing in the lane: how far off it is, how far
@@ -2262,11 +2276,11 @@ impl Traffic {
             // The junction at the end of the lane, and the corner there.
             let left_m = lane.left_m(car.driver.along_m);
             let front_m = left_m - half_length;
-            let onward = car
+            let entry = car
                 .next
                 .and_then(|(tile, number)| self.lanes.get(&tile)?.get(number))
-                .and_then(|next| next.place(next.entry_m(), 0.0))
-                .map(|(_, heading)| heading);
+                .and_then(|next| next.place(next.entry_m(), car.place.height_m));
+            let onward = entry.map(|(_, heading)| heading);
             // A bus has its stop to come to first, if that is before the line.
             let bus_stop = turn
                 .is_none()
@@ -2327,7 +2341,23 @@ impl Traffic {
                         &junctions,
                         &players,
                     );
-                    let order = if is_full { Order::Stop } else { order };
+                    // On red nobody turns into whoever stands on the way round, such as
+                    // somebody who has just crashed there.
+                    let turns_into_someone = order == Order::LetGo
+                        && stop.has_lights()
+                        && entry.is_some_and(|to| {
+                            let round = Turn::between(None, (car.place, car.heading_rad), to, 0.0);
+                            !round.is_clear(
+                                others
+                                    .iter()
+                                    .flat_map(|(at, thing)| thing.ends(*at, of_a_car_m)),
+                            )
+                        });
+                    let order = if is_full || turns_into_someone {
+                        Order::Stop
+                    } else {
+                        order
+                    };
                     if order == Order::LetGo {
                         junctions.let_go(&stop, car.id);
                     }

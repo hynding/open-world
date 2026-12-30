@@ -446,6 +446,12 @@ impl Turn {
         (place, facing.x.atan2(-facing.z))
     }
 
+    /// Whether nothing at any of these places, in Earth-centred metres, is in the
+    /// way or close beyond its end.
+    pub(super) fn is_clear(&self, places: impl IntoIterator<Item = DVec3>) -> bool {
+        places.into_iter().all(|at| self.ahead_m(at).is_none())
+    }
+
     /// How far on along the way something at `at` is, in metres, if it is
     /// in the way or close beyond its end.
     pub(super) fn ahead_m(&self, at: DVec3) -> Option<f64> {
@@ -960,5 +966,18 @@ mod tests {
         assert!(turn.ahead_m(place(-14.0, 2.0).to_ecef()).is_some());
         assert_eq!(turn.ahead_m(place(-12.0, -2.0).to_ecef()), None);
         assert_eq!(turn.ahead_m(place(2.0, 8.0).to_ecef()), None);
+    }
+
+    #[test]
+    fn a_way_is_not_clear_with_somebody_standing_on_it() {
+        // Coming north, then east.
+        let from = (place(2.0, -8.0), 0.0);
+        let turn = Turn::between(None, from, (place(8.0, -2.0), FRAC_PI_2), 0.0);
+        let clear = |east_m, north_m| turn.is_clear([place(east_m, north_m).to_ecef()]);
+        assert!(!clear(8.0, -2.0), "at its end");
+        assert!(!clear(13.0, -2.0), "just beyond it");
+        assert!(clear(-8.0, 2.0), "on the other side of the junction");
+        assert!(clear(8.0, 2.0), "in the lane that comes the other way");
+        assert!(turn.is_clear([]));
     }
 }
