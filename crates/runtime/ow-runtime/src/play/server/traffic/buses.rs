@@ -348,7 +348,7 @@ impl TrafficCar {
 
 impl Player {
     /// Whether something else says where they are: a big wheel, a train, a
-    /// bus or a bench.
+    /// bus, a bench or a rescue crew.
     pub(in crate::play::server) fn is_carried(&self) -> bool {
         self.seat.is_some()
             || self.berth.is_some()
@@ -357,6 +357,7 @@ impl Player {
             || self.at_chess.is_some()
             || self.on_rings.is_some()
             || self.hoist.is_some()
+            || self.fetched.is_some()
     }
 }
 

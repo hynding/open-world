@@ -7,7 +7,8 @@
 //! hour of the day says how many are out, and [`controls`] who goes first
 //! where roads meet. [`WorksRules`] say which roads have works,
 //! [`BreakdownRules`] how often a car breaks down, and [`EmergencyRules`] when an
-//! ambulance is needed. [`CollectionRules`] say when garbage trucks come and
+//! ambulance is needed; [`FarRescueRules`] say when a crew has to fetch somebody no road
+//! leads to. [`CollectionRules`] say when garbage trucks come and
 //! [`IceCreamRules`] when ice cream trucks do. All of it is plain maths, the same on every
 //! machine.
 
@@ -15,6 +16,7 @@ mod breakdown;
 mod collection;
 mod driver;
 mod emergency;
+mod far_rescue;
 mod flow;
 mod ice_cream;
 mod junction;
@@ -26,6 +28,7 @@ pub use breakdown::BreakdownRules;
 pub use collection::{CollectionRules, ROUNDS, round_of};
 pub use driver::{Ahead, Driver, DriverStep};
 pub use emergency::EmergencyRules;
+pub use far_rescue::FarRescueRules;
 pub use flow::{RoadClass, TrafficRules, TramRules, share_on_road, weather_speed_factor};
 pub use ice_cream::IceCreamRules;
 pub use junction::{Arm, Control, Lamp, controls};

@@ -19,6 +19,9 @@ const LEVEL_M: (f64, f64) = (3.0, 0.65);
 /// The most the ground at the edge may be higher than the middle, in metres.
 const EDGE_RISES_M: f64 = 1.0;
 
+/// How far apart the corners of what is built can be, in metres.
+const CORNERS_APART_M: f64 = 80.0;
+
 /// What came of looking for room.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Room {
@@ -79,7 +82,30 @@ impl Taken {
     }
 }
 
+/// What takes up room around a frame, looked up once for many places.
+pub(super) struct Clear(Taken);
+
+impl Clear {
+    /// Whether no building, pier, road or tree is within `clear_m` metres of a place.
+    pub(super) fn is_free(&self, frame: &LocalFrame, at: Geodetic, clear_m: f64) -> bool {
+        let local = frame.to_local(at.to_ecef());
+        self.0.is_free((local.x, -local.z), clear_m)
+    }
+}
+
 impl PlayServer {
+    /// Everything that takes up room within `reach_m` metres of a frame's origin.
+    pub(super) fn clear_around(&self, frame: &LocalFrame, reach_m: f64) -> Clear {
+        let mut taken = self.taken_around(frame);
+        let is_near = |at: &(f64, f64)| hypot(at.0, at.1) < reach_m + CORNERS_APART_M;
+        taken.outlines.retain(|corners| corners.iter().any(is_near));
+        taken
+            .roads
+            .retain(|(a, b, half_m)| from_side_m((0.0, 0.0), *a, *b) < reach_m + half_m);
+        taken.trees.retain(is_near);
+        Clear(taken)
+    }
+
     /// The first place with nothing within `clear_m` metres of it: `first`,
     /// or else the nearest to it that is found by looking round.
     pub(super) fn room_near(&self, first: Geodetic, clear_m: f64) -> Room {

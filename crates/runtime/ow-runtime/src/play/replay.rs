@@ -244,6 +244,7 @@ impl Recording {
             hospitals: Vec::new(),
             police_stations: Vec::new(),
             lifeguard_posts: Vec::new(),
+            stations: super::server::RescueStations::default(),
             stables: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),

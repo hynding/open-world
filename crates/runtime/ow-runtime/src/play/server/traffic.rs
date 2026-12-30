@@ -678,6 +678,9 @@ pub(super) struct Traffic {
     pub(super) pace: f64,
     /// How drivers make way for a siren.
     emergency: EmergencyRules,
+    /// Where ambulances and fire engines have their stations: what each is called, and its
+    /// place, Earth-centred.
+    stations: Vec<(String, DVec3)>,
     /// When garbage trucks come, and the tiles they come to now.
     collection: CollectionRules,
     collecting: BTreeSet<TileId>,
@@ -1113,6 +1116,7 @@ impl Traffic {
             waiting: Vec::new(),
             buying: Vec::new(),
             emergency,
+            stations: Vec::new(),
             lanes: BTreeMap::new(),
             cars: Vec::new(),
             lights: BTreeMap::new(),

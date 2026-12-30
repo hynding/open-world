@@ -207,7 +207,7 @@ impl PlayServer {
                     .map(str::to_owned),
                 );
                 lines.extend(self.shift_line(player).map(str::to_owned));
-                lines.push("7 I am stuck".to_owned());
+                lines.push(self.way_out_line(player).to_owned());
                 if self.missions.has_any() {
                     lines.push("8 Jobs".to_owned());
                 }
@@ -328,6 +328,10 @@ impl PlayServer {
                 return;
             }
             (Page::Home, 6) => {
+                // Up a cliff or out at sea somebody has to come, if they can be rung.
+                if has_signal && self.call_for_rescue(peer, context) {
+                    return;
+                }
                 let Err(why) = self.ask_to_be_freed(peer, context.clock.simulated_seconds()) else {
                     return;
                 };

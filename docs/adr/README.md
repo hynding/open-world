@@ -403,3 +403,6 @@ core crate, and any exception to the engineering standards.
 | [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |
 | [0720](0720-town-trees-have-a-species-and-seasons.md) | A tree of the town has a species from its tile, and a table says how it looks through the year |
 | [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |
+| [0850](0850-crews-fetch-whoever-is-stuck.md) | A helicopter, a boat or a lifeguard fetches whoever is stuck on a cliff or out at sea, players too |
+| [0851](0851-players-bring-others-to-safety.md) | Players can bring them to safety first, on foot, swimming, with a boat or with a helicopter and a line |
+| [0852](0852-engines-set-out-from-stations.md) | Ambulances and fire engines set out from the station nearest to the call |

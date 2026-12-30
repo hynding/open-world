@@ -123,8 +123,11 @@ impl PlayServer {
                 continue;
             };
             hurt.since_s += dt;
-            let is_over = hurt.since_s >= waits_s;
-            if player.character.mode == Mode::OnFoot && player.driving.is_none() {
+            // A crew that is on its way is given as long again.
+            let comes = self.far.comes_for(peer);
+            let is_over = hurt.since_s >= if comes { waits_s * 2.0 } else { waits_s };
+            let lies = player.character.mode == Mode::OnFoot && player.fetched.is_none();
+            if lies && player.driving.is_none() {
                 player.composure = Composure::Down {
                     left_s: KEPT_DOWN_S,
                 };
@@ -154,6 +157,7 @@ impl PlayServer {
         }
         let place = player.place;
         let can_come = self.medics.rules.enabled >= 0.5 && self.traffic.can_reach(place);
+        let is_fetched = !can_come && self.fetch_the_hurt(peer, context);
         if can_come && !self.medics.is_called_for(Patient::Player(peer)) {
             self.call_for(Patient::Player(peer), place);
         }
@@ -167,6 +171,8 @@ impl PlayServer {
                 place.longitude_deg(),
                 if can_come {
                     "an ambulance has been called"
+                } else if is_fetched {
+                    "a rescue crew has been called"
                 } else {
                     "no ambulance can come there"
                 }
