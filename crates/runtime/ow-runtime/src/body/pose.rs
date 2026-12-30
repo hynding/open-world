@@ -883,7 +883,7 @@ impl Pose {
         pose.sides[outer].spread_rad = 0.5;
         pose.sides[inner].shoulder_rad = 1.2;
         pose.sides[inner].elbow_rad = 0.9;
-        pose.leans_rad = 0.42;
+        pose.leans_rad = 0.62;
         pose.banks_rad = 0.36 * side;
         pose.face_rad = (0.0, 0.25);
         pose
