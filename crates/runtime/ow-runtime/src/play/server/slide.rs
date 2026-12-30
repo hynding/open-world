@@ -672,13 +672,7 @@ fn mud_lies(
     let side = on_ground(out_m, half_m.0 * 0.7)? - on_ground(out_m, -half_m.0 * 0.7)?;
     let up = across.cross(side);
     let up = if up.y < 0.0 { up * -1.0 } else { up }.normalize_or(DVec3::Y);
-    let axis = DVec3::Y.cross(up);
-    let tilt = if axis.length() > 1e-6 {
-        DQuat::from_axis_angle(axis.normalize_or(DVec3::X), axis.length().min(1.0).asin())
-    } else {
-        DQuat::IDENTITY
-    };
-    let turned = tilt * DQuat::from_rotation_y(-down_rad);
+    let turned = DQuat::leaning_to(up) * DQuat::from_rotation_y(-down_rad);
     let middle = on_ground(out_m, 0.0)? - DVec3::new(0.0, MUD_UNDER_M, 0.0);
     Some(
         Transform::from_translation(frame.to_world(middle))

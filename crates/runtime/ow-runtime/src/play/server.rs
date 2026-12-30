@@ -2409,6 +2409,32 @@ impl PlayServer {
         }
     }
 
+    /// The normal of the ground under something that faces a compass direction in radians and is
+    /// so wide and so long, in metres, by the ground under its corners: east, up and south.
+    /// Straight up where some of that has not arrived.
+    fn slope_under(&self, at: Geodetic, heading_rad: f64, size_m: (f64, f64)) -> DVec3 {
+        let frame = LocalFrame::at(at);
+        let ahead = ow_character::heading_vector(heading_rad);
+        let right = ow_character::heading_vector(heading_rad + std::f64::consts::FRAC_PI_2);
+        let ground = |right_m: f64, ahead_m: f64| {
+            let to = right * right_m + ahead * ahead_m;
+            let place = Geodetic::from_ecef(frame.to_world(to));
+            self.ground
+                .height_m(place.latitude_rad, place.longitude_rad)
+        };
+        let (half_w, half_l) = (size_m.0 * 0.5, size_m.1 * 0.35);
+        let corners = [(-1.0, 1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+        let mut rises = (0.0, 0.0);
+        for (side, end) in corners {
+            let Some(height_m) = ground(side * half_w, end * half_l) else {
+                return DVec3::Y;
+            };
+            rises.0 += side * height_m / (4.0 * half_w);
+            rises.1 += end * height_m / (4.0 * half_l);
+        }
+        (DVec3::Y - right * rises.0 - ahead * rises.1).normalize_or(DVec3::Y)
+    }
+
     /// Stands a car on the ground at a place, facing a compass direction
     /// in radians, with a share of its strength from 0 to 1, painted
     /// `color`. It stands on
@@ -2435,14 +2461,17 @@ impl PlayServer {
         let rules = kind.rules(&self.car_rules);
         let mut car = Car::new(rules);
         car.electric = electric;
-        let place = Geodetic::new(
-            at.latitude_rad,
-            at.longitude_rad,
-            height + f64::from(car.rest_height_m()) + 0.05,
-        );
-        let car_frame = LocalFrame::at(place);
-        let rotation = (car_frame.orientation() * DQuat::from_rotation_y(-heading_rad)).as_quat();
-        let transform = Transform::from_translation(car_frame.origin).with_rotation(rotation);
+        let foot = LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, height));
+        let up = if height > terrain {
+            DVec3::Y
+        } else {
+            self.slope_under(at, heading_rad, (rules.width_m, rules.length_m))
+        };
+        let turn = DQuat::leaning_to(up) * DQuat::from_rotation_y(-heading_rad);
+        let over_m = f64::from(car.rest_height_m()) + 0.05;
+        let transform = Transform::from_translation(foot.to_world(up * over_m))
+            .with_rotation((foot.orientation() * turn).as_quat());
+        let place = Geodetic::from_ecef(transform.translation);
         let mut desc = BodyDesc::new(BodyKind::Dynamic, transform);
         desc.continuous_collision = true;
         desc.angular_damping = 0.3;
