@@ -192,6 +192,11 @@ const EAR_MOST_M_S: f64 = 150.0;
 const GUIDE_REFRESH_FRAMES: u32 = 90;
 /// How near the place a player must come to have arrived, in metres.
 const ARRIVED_WITHIN_M: f64 = 12.0;
+/// How far somebody on foot is moved from one frame to the next, in metres, when they did not
+/// go there but were brought.
+const SET_DOWN_BEYOND_M: f64 = 60.0;
+/// How little they go from one frame to the next once they are there, in metres.
+const SET_DOWN_WITHIN_M: f64 = 1.0;
 /// How long a line about the search stays up once there is no way to
 /// show, in frames.
 const NOTICE_FRAMES: u32 = 300;
@@ -559,6 +564,8 @@ struct Play {
     /// Whether the last line logged for `activity` could say how high the
     /// player was.
     height_logged: bool,
+    /// Whether the player is being brought somewhere.
+    brought: Brought,
     /// The way to a place the player asked for.
     guide: Option<Guide>,
     /// What helps the player drive, if they want it.
@@ -608,6 +615,7 @@ impl Play {
             told_at: None,
             activity: None,
             height_logged: false,
+            brought: Brought::default(),
             guide: None,
             drive_help: DriveHelp::default(),
             climb_help: ClimbHelp::default(),
@@ -1490,6 +1498,14 @@ impl EarthViewer {
         let shows_look = self.menu.as_ref().is_some_and(Menu::shows_look);
         play.controls.show_self(shows_look);
         play.controls.turn_with(carried);
+        // Whoever is brought somewhere else, to a hospital or the start of a challenge, looks the
+        // way they were set down, and not at the wall behind them.
+        let at = followed.transform.translation;
+        if play.brought.is_set_down(at, status.activity) {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let ahead = LocalFrame::at(place).direction_to_local(ahead);
+            play.controls.face(ahead.x.atan2(-ahead.z));
+        }
         if context.settings.drive_help && status.activity == PlayerActivity::Driving {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
             let ahead = LocalFrame::at(place).direction_to_local(ahead);
@@ -2139,6 +2155,7 @@ impl EarthViewer {
             let haunts = Haunts {
                 plants: self.flora.homes_near(eye, within_m),
                 trees,
+                day_of_year: day.day_of_year,
                 lamps,
             };
             let terrain = self.terrain.as_ref();
@@ -2888,6 +2905,39 @@ impl EarthViewer {
     }
 }
 
+/// Notices when a player has been brought somewhere else. They wait there until the ground has
+/// come, and stand the way they were set down only then.
+#[derive(Debug, Default)]
+struct Brought {
+    /// Where they were in the last frame, in Earth-centred metres.
+    was: Option<DVec3>,
+    is_on_the_way: bool,
+}
+
+impl Brought {
+    /// Whether they have just been set down, at a place in Earth-centred metres.
+    fn is_set_down(&mut self, now: DVec3, activity: PlayerActivity) -> bool {
+        let went_m = self.was.replace(now).map_or(0.0, |was| was.distance(now));
+        let is_there = match activity {
+            PlayerActivity::Waiting => {
+                self.is_on_the_way |= went_m > SET_DOWN_BEYOND_M;
+                false
+            }
+            PlayerActivity::OnFoot => {
+                self.is_on_the_way |= went_m > SET_DOWN_BEYOND_M;
+                self.is_on_the_way && went_m < SET_DOWN_WITHIN_M
+            }
+            // Whoever falls or drives goes as far by themselves.
+            _ => {
+                self.is_on_the_way = false;
+                false
+            }
+        };
+        self.is_on_the_way &= !is_there;
+        is_there
+    }
+}
+
 /// How much of its tile memory the terrain can lend, in steps, when it needs `in_use_bytes`
 /// of `tier_bytes` and lends `lent` steps now. It takes back at once what it needs, and lends
 /// more only once that is two steps, so that it does not go to and fro.
@@ -3383,6 +3433,7 @@ impl ClientModule for EarthViewer {
                     .map_or(0, |status| status.panel.len());
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
+            Hud::fit_lines(&mut own, wide_px);
             Hud::break_lines(&mut own, (wide_px, high_px));
             Hud::clear_task(&mut own, wide_px);
             // On a touch screen it goes by the hand, for the buttons are in the way.
@@ -3894,6 +3945,33 @@ mod tests {
         assert_eq!(after([0.016, 0.1, 0.05, 0.016, 0.1]), 1);
         assert_eq!(after([0.25; 5]), FASTEST_PACE);
         assert_eq!(after([0.016, 0.25, 0.016, 0.016, 0.016]), 1);
+    }
+
+    #[test]
+    fn who_is_brought_somewhere_is_set_down_once_they_are_there() {
+        use PlayerActivity::{Down, Freefall, OnFoot, Waiting};
+        let mut brought = Brought::default();
+        let mut set_down = |(east_m, activity): (f64, PlayerActivity)| {
+            brought.is_set_down(DVec3::new(east_m, 0.0, 0.0), activity)
+        };
+        let walks = [0.0, 0.1, 0.2, 5.0, 5.1].map(|at| set_down((at, OnFoot)));
+        assert_eq!(walks, [false; 5]);
+        // To a hospital, where they wait for the ground and then stand on it.
+        let hurt = [
+            (5.1, Down),
+            (1_600.0, Waiting),
+            (1_600.0, Waiting),
+            (1_649.0, OnFoot),
+            (1_649.0, OnFoot),
+            (1_649.1, OnFoot),
+        ];
+        assert_eq!(
+            hurt.map(&mut set_down),
+            [false, false, false, false, true, false]
+        );
+        // A long fall in slow frames is no such thing.
+        let falls = [(1_720.0, Freefall), (1_790.0, Freefall), (1_790.0, OnFoot)];
+        assert_eq!(falls.map(&mut set_down), [false; 3]);
     }
 
     #[test]
