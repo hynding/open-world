@@ -22,8 +22,8 @@ use ow_built::{
     add_street_signs, barriers_mesh_as, begin_sites, clear_of, clear_ruins, dock_piles, door_of,
     door_steps, escalators, fittings, frontages, hedges_mesh, house_doors, is_a_boat, is_a_pile,
     is_fallen, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
-    shop_awnings, street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as,
-    trees_mesh_as, trunk_of, trunk_tapers,
+    shop_awnings, street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh,
+    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -1283,6 +1283,20 @@ impl DrawnBuilt {
     }
 }
 
+/// What stands along the streets of a tile, whose roads end at `marks`: what is put there and
+/// what its shops put out before their doors.
+pub(crate) fn street_things(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
+    let mut things = fittings(tile, marks);
+    let tables = street_tables(tile, &things, &|kind| {
+        matches!(
+            ShopKind::from_index(kind),
+            Some(ShopKind::Food | ShopKind::Cafe)
+        )
+    });
+    things.extend(tables);
+    things
+}
+
 /// What the windows of a shop show, by the number tiles store for its kind.
 fn goods_of(kind: u8) -> Goods {
     match ShopKind::from_index(kind) {
@@ -1436,7 +1450,7 @@ const LOOKING: [Act<Making>; 2] = [
         making.marks = road_marks(&making.tile);
     },
     |making| {
-        making.things = fittings(&making.tile, &making.marks);
+        making.things = street_things(&making.tile, &making.marks);
         making.street_names = street_signs(&making.tile);
     },
 ];

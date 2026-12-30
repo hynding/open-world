@@ -51,6 +51,7 @@ mod shopfront;
 mod stock;
 mod street_sign;
 mod tall_walls;
+mod terrace;
 mod tile;
 mod tree;
 mod trim;
@@ -115,6 +116,7 @@ pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};
 pub use tall_walls::{TallWall, tall_walls};
+pub use terrace::{CHAIR_OUT_M, street_tables};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,

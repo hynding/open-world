@@ -731,7 +731,11 @@ impl Damage {
             let foot = by_bench(&table, TABLE_SEAT_OUT_M, 0.0);
             Bench { foot, ..table }
         });
-        self.of_kind(FittingKind::Bench).chain(tables)
+        let cafes = self.of_kind(FittingKind::CafeTable).map(|table| Bench {
+            is_a_table: true,
+            ..table
+        });
+        self.of_kind(FittingKind::Bench).chain(tables).chain(cafes)
     }
 
     /// The things of one kind along the streets near the players: where each is and which way
@@ -744,6 +748,7 @@ impl Damage {
                     key: *key,
                     foot: trunk.foot,
                     heading_rad,
+                    is_a_table: false,
                 }),
                 _ => None,
             })

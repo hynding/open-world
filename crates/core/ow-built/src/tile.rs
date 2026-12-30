@@ -629,7 +629,7 @@ coded!(FittingKind {
     Bench = 0, Bin = 1, Hydrant = 2, LetterBox = 3, Meter = 4, BusShelter = 5, StopSign = 6,
     BusStop = 7, Fountain = 8, BicycleStand = 9, TramStop = 10,
     Helipad = 11, Pump = 12, FlagPole = 13, Bollard = 14, VendingMachine = 15, InformationBoard = 16,
-    PicnicTable = 17,
+    PicnicTable = 17, CafeTable = 18, Planter = 19,
 });
 coded!(BarrierKind { Wall = 0, RetainingWall = 1, Fence = 2, Hedge = 3, GuardRail = 4 });
 coded!(PoleKind { Timber = 0, Tower = 1 });

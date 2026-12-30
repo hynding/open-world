@@ -10,12 +10,13 @@
 use super::road_marks;
 use super::server::{Post, posts_beside, posts_of};
 use crate::again::Again;
+use crate::earth::street_things;
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Fitting, FittingKind, GeoPoint, HouseDoor, KerbBins, Lift, ParkingRoom, ShopWindow,
     StreetLight, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
-    fittings, has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows,
-    solid_as, street_lights,
+    has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
+    street_lights,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -132,7 +133,7 @@ impl Collidable for BuiltTile {
     const WORKING: &'static [Work<Self>] = &[
         |tile, work| {
             let lights = street_lights(tile);
-            let things = fittings(tile, &road_marks(tile));
+            let things = street_things(tile, &road_marks(tile));
             work.posts = posts_of(&lights, &things);
             work.chargers = lights.into_iter().filter(|light| light.charges).collect();
             let is_stop = |thing: &&Fitting| {

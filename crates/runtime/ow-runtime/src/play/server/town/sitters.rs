@@ -4,7 +4,7 @@
 //! way, sit for a minute or two, get up and walk on. Whatever startles them
 //! gets them up at once.
 
-use super::super::bench::{Bench, STANDS_AHEAD_M, by_bench, end_along_m};
+use super::super::bench::{Bench, seat_at};
 use super::super::damage::StandingKey;
 use super::{Person, Town, apart};
 use crate::play::GroundTiles;
@@ -76,7 +76,7 @@ impl Person {
 
     /// Stands before the bench they sit on.
     fn gets_up(&mut self, rest: &Rest, ground: &GroundTiles, world: &mut World) {
-        self.place = by_bench(&rest.bench, STANDS_AHEAD_M, end_along_m(rest.end));
+        self.place = seat_at(&rest.bench, rest.end).before;
         self.stand_on(ground);
         self.pose(StandIn::Person, world);
         self.show(world);
@@ -124,7 +124,9 @@ impl Town {
                 && person.music.is_none();
             let Some(mut rest) = person.rest else {
                 let free = calm && person.crossing.is_none() && person.at_stop.is_none();
-                if !free || !person.takes_a_seat() {
+                // Whoever comes out of a cafe with a cup sits down with it, if they can.
+                let takes_a_seat = person.takes_a_seat();
+                if !free || !(takes_a_seat || person.has_bought()) {
                     continue;
                 }
                 let here = person.place;
@@ -139,6 +141,7 @@ impl Town {
                 }
                 let seat = benches
                     .iter()
+                    .filter(|bench| takes_a_seat || bench.is_a_table)
                     .filter(|bench| {
                         let (away_m, up_m) = apart(here, bench.foot);
                         away_m <= BENCH_WITHIN_M && up_m.abs() <= BENCH_WITHIN_M
@@ -170,14 +173,14 @@ impl Town {
             }
             match rest.stage {
                 Stage::Going => {
-                    let before = by_bench(&rest.bench, STANDS_AHEAD_M, end_along_m(rest.end));
+                    let seat = seat_at(&rest.bench, rest.end);
                     if !there {
                         rest.stage = Stage::Leaving;
-                    } else if person.go_toward(before, dt, ground, world) {
+                    } else if person.go_toward(seat.before, dt, ground, world) {
                         let longer = (person.id >> 40) % SITS_LENGTHS;
                         rest.stage = Stage::Sitting(SITS_LEAST_S + SITS_LONGER_S * longer as f64);
-                        person.place = by_bench(&rest.bench, 0.0, end_along_m(rest.end));
-                        person.heading_rad = rest.bench.heading_rad;
+                        person.place = seat.place;
+                        person.heading_rad = seat.heading_rad;
                         person.pose(StandIn::Sitting, world);
                         person.show(world);
                     }

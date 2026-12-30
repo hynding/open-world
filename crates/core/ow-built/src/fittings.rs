@@ -8,6 +8,7 @@
 use crate::lights::{Clear, street_lights};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
+use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot};
@@ -88,6 +89,10 @@ pub enum FittingKind {
     InformationBoard,
     /// A table with a seat fixed to it on either side.
     PicnicTable,
+    /// A small table before a cafe with two chairs and a parasol.
+    CafeTable,
+    /// A box with flowers.
+    Planter,
 }
 
 impl FittingKind {
@@ -112,6 +117,8 @@ impl FittingKind {
             Self::VendingMachine => "vending machine",
             Self::InformationBoard => "information board",
             Self::PicnicTable => "picnic table",
+            Self::CafeTable => "cafe table",
+            Self::Planter => "flower box",
         }
     }
 
@@ -144,6 +151,8 @@ impl FittingKind {
             Self::VendingMachine => 280.0,
             Self::InformationBoard => 60.0,
             Self::PicnicTable => 120.0,
+            Self::CafeTable => 55.0,
+            Self::Planter => 420.0,
             Self::TramStop | Self::Helipad => 0.0,
         }
     }
@@ -169,6 +178,8 @@ impl FittingKind {
             Self::VendingMachine => (0.95, 0.8, 1.85),
             Self::InformationBoard => (1.5, 0.14, 2.0),
             Self::PicnicTable => (1.8, 1.65, 0.76),
+            Self::CafeTable => (1.0, 0.7, CANOPY_M.1),
+            Self::Planter => (1.8, 0.7, 0.98),
             Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
         }
     }
@@ -578,6 +589,8 @@ const GLASS: [u8; 3] = [132, 156, 164];
 const CONCRETE: [u8; 3] = [170, 168, 162];
 const PUMP_WHITE: [u8; 3] = [226, 226, 222];
 const PUMP_DARK: [u8; 3] = [40, 42, 46];
+/// The box flowers stand in.
+const TERRACOTTA: [u8; 3] = [158, 124, 98];
 
 /// The boxes a thing is made of.
 fn blocks(kind: FittingKind) -> &'static [Block] {
@@ -672,6 +685,39 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((-TABLE_SEAT_OUT_M, -0.6, 0.13), (0.08, 0.08, 0.56), IRON),
             ((-TABLE_SEAT_OUT_M, 0.6, 0.13), (0.08, 0.08, 0.56), IRON),
         ],
+        FittingKind::CafeTable => &[
+            ((0.0, 0.0, 0.73), (0.64, 0.64, 0.04), TIMBER),
+            ((0.0, 0.0, 1.17), (0.05, 0.05, 2.68), STEEL),
+            ((0.0, 0.0, 0.0), (0.46, 0.46, 0.12), IRON),
+            ((0.0, CHAIR_OUT_M, 0.44), (0.42, 0.42, 0.04), TIMBER),
+            ((0.0, -CHAIR_OUT_M, 0.44), (0.42, 0.42, 0.04), TIMBER),
+            ((0.0, CHAIR_OUT_M + 0.2, 0.74), (0.04, 0.4, 0.24), TIMBER),
+            ((0.0, -CHAIR_OUT_M - 0.2, 0.74), (0.04, 0.4, 0.24), TIMBER),
+            ((-0.18, CHAIR_OUT_M + 0.2, 0.36), (0.035, 0.035, 1.02), IRON),
+            ((0.18, CHAIR_OUT_M + 0.2, 0.36), (0.035, 0.035, 1.02), IRON),
+            (
+                (-0.18, -CHAIR_OUT_M - 0.2, 0.36),
+                (0.035, 0.035, 1.02),
+                IRON,
+            ),
+            ((0.18, -CHAIR_OUT_M - 0.2, 0.36), (0.035, 0.035, 1.02), IRON),
+            (
+                (-0.18, CHAIR_OUT_M - 0.18, 0.14),
+                (0.035, 0.035, 0.58),
+                IRON,
+            ),
+            ((0.18, CHAIR_OUT_M - 0.18, 0.14), (0.035, 0.035, 0.58), IRON),
+            (
+                (-0.18, 0.18 - CHAIR_OUT_M, 0.14),
+                (0.035, 0.035, 0.58),
+                IRON,
+            ),
+            ((0.18, 0.18 - CHAIR_OUT_M, 0.14), (0.035, 0.035, 0.58), IRON),
+        ],
+        FittingKind::Planter => &[
+            ((0.0, 0.0, 0.2), (1.8, 0.7, 0.7), TERRACOTTA),
+            ((0.0, 0.0, 0.52), (1.88, 0.78, 0.08), CONCRETE),
+        ],
         FittingKind::BicycleStand => &[
             ((0.0, -0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
             ((0.0, 0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
@@ -712,6 +758,8 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
             }
             FittingKind::Hydrant => add_hydrant(mesh, &site, heading),
             FittingKind::FlagPole => add_flagpole(mesh, &site, heading),
+            FittingKind::CafeTable => add_parasol(mesh, &site, fitting.number, -heading),
+            FittingKind::Planter => add_plants(mesh, &site, fitting.number, heading),
             _ => {}
         }
     }
@@ -974,7 +1022,7 @@ mod tests {
     #[test]
     fn what_is_drawn_fits_the_room_it_takes_and_what_is_down_is_gone() {
         use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter, StopSign};
-        use FittingKind::{BicycleStand, BusStop, Fountain};
+        use FittingKind::{BicycleStand, BusStop, CafeTable, Fountain, Planter};
         let kinds = [
             Bench,
             Bin,
@@ -986,6 +1034,8 @@ mod tests {
             BusStop,
             Fountain,
             BicycleStand,
+            CafeTable,
+            Planter,
         ];
         for kind in kinds {
             let tile = main_road();

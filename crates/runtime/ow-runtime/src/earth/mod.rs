@@ -88,8 +88,8 @@ mod wrack;
 pub const BASE_STATE: &str = "base";
 
 pub use atlas::AtlasLayer;
-pub(crate) use built::town_errand;
 pub use built::{BUILT_LAYER, BuiltLayer};
+pub(crate) use built::{street_things, town_errand};
 pub use camera::{CameraPose, FlyCamera};
 pub use clouds::CloudLayer;
 pub use flora::{FloraLayer, FloraStats};
