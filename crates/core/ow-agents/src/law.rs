@@ -31,6 +31,21 @@ rule_struct! {
         damage_heat: 1.0,
         /// The attention driving on when told to pull over draws.
         flee_heat: 1.0,
+        /// The attention driving too fast in front of the police draws.
+        speeding_heat: 3.0,
+        /// The attention driving over a red light in front of them draws.
+        red_light_heat: 3.0,
+        /// The share of the cars on the roads that are police on patrol, 0 to 1.
+        patrol_share: 0.02,
+        /// How far off a police car on patrol sees how somebody drives, in metres.
+        patrol_sees_m: 90.0,
+        /// How many times the usual speed of a road is too fast; 0 has nobody mind.
+        too_fast_times: 1.4,
+        /// How long somebody has to drive as fast as that to be stopped for it, in seconds.
+        too_fast_s: 1.5,
+        /// Whoever goes over the line at a red light slower than this is let be, in
+        /// metres per second: they may turn right there.
+        red_light_from_m_s: 5.0,
         /// 1 has harm to things go unnoticed when nobody is there to see it; 0 has
         /// all of it noticed.
         witnesses: 1.0,
@@ -80,6 +95,10 @@ rule_struct! {
         damage_dollars: 100.0,
         /// What driving on when told to pull over adds, in dollars.
         flee_dollars: 150.0,
+        /// What driving too fast adds, in dollars.
+        speeding_dollars: 100.0,
+        /// What driving over a red light adds, in dollars.
+        red_light_dollars: 150.0,
         /// A player farther than this from an officer is out of
         /// sight by day, in metres.
         lose_beyond_m: 160.0,
@@ -113,13 +132,17 @@ pub enum Offence {
     TakeCar,
     /// Broke what belongs to somebody.
     Damage,
+    /// Drove over a red light.
+    RedLight,
+    /// Drove too fast.
+    Speeding,
     /// Drove on when told to pull over.
     Flee,
 }
 
 impl Offence {
     /// How many kinds there are.
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 9;
     /// All of them, the worst first.
     pub const ALL: [Self; Self::COUNT] = [
         Self::KnockDown,
@@ -128,6 +151,8 @@ impl Offence {
         Self::Push,
         Self::Damage,
         Self::Collision,
+        Self::RedLight,
+        Self::Speeding,
         Self::Flee,
     ];
 
@@ -140,6 +165,8 @@ impl Offence {
             Self::Collision => rules.collision_heat,
             Self::TakeCar => rules.take_car_heat,
             Self::Damage => rules.damage_heat,
+            Self::RedLight => rules.red_light_heat,
+            Self::Speeding => rules.speeding_heat,
             Self::Flee => rules.flee_heat,
         }
     }
@@ -153,6 +180,8 @@ impl Offence {
             Self::Collision => rules.collision_dollars,
             Self::TakeCar => rules.take_car_dollars,
             Self::Damage => rules.damage_dollars,
+            Self::RedLight => rules.red_light_dollars,
+            Self::Speeding => rules.speeding_dollars,
             Self::Flee => rules.flee_dollars,
         }
     }
@@ -166,6 +195,8 @@ impl Offence {
             Self::Collision => "running into cars",
             Self::TakeCar => "taking a car",
             Self::Damage => "breaking things",
+            Self::RedLight => "driving over a red light",
+            Self::Speeding => "driving too fast",
             Self::Flee => "driving on",
         }
     }

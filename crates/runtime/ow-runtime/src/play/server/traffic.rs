@@ -19,6 +19,7 @@ mod junctions;
 mod lines;
 mod parking;
 mod passing;
+mod patrol;
 mod riders;
 mod signals;
 mod sweeping;
@@ -718,6 +719,8 @@ pub(super) struct Traffic {
     closed: Vec<works::Closure>,
     /// How fast everybody goes for the grip there is in this world, as a share of usual.
     pub(super) pace: f64,
+    /// The share of the cars that are police on patrol, 0 to 1.
+    pub(super) patrol_share: f64,
     /// How drivers make way for a siren.
     emergency: EmergencyRules,
     /// When garbage trucks come, and the tiles they come to now.
@@ -1195,6 +1198,7 @@ impl Traffic {
             dark: false,
             settled: BTreeSet::new(),
             pace: 1.0,
+            patrol_share: 0.0,
             closed: Vec::new(),
             since_filled: FILL_EVERY_TICKS,
             since_parked: 0,
@@ -1605,7 +1609,15 @@ impl Traffic {
                     {
                         continue;
                     }
-                    let (id, along_m, ride) = (slot.id, slot.along_m, slot.ride);
+                    let (id, along_m) = (slot.id, slot.along_m);
+                    let ride = match slot.ride {
+                        Ride::Car if patrol::is_on_patrol(id, self.patrol_share) => Ride::PoliceCar,
+                        ride => ride,
+                    };
+                    let shape = match ride {
+                        Ride::PoliceCar => shapes.car,
+                        _ => shape,
+                    };
                     let home = slot.home;
                     let Some((at, heading_rad)) = lane.place(along_m, lane.height_m(along_m))
                     else {

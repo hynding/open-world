@@ -540,6 +540,14 @@ impl Traffic {
         Some(id)
     }
 
+    /// The police cars on patrol: the number of each and where it is.
+    pub(in crate::play::server) fn patrols(&self) -> impl Iterator<Item = (u64, Geodetic)> {
+        self.cars
+            .iter()
+            .filter(|car| car.ride == Ride::PoliceCar && car.wreck_s.is_none() && !car.is_wanted())
+            .map(|car| (car.id, car.place))
+    }
+
     /// Where the responder of a number is, unless it is gone or a wreck.
     pub(in crate::play::server) fn responder(&self, id: u64) -> Option<Responder> {
         let car = self

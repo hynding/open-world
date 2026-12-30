@@ -41,7 +41,7 @@ fn count(session: &Session, of: StandIn) -> usize {
 }
 
 /// Starts the player beside a car by the kerb and has them get in.
-fn seated(physics: Box<dyn PhysicsPort>) -> Result<Session, String> {
+fn seated(physics: Box<dyn PhysicsPort>, more: &[(&str, f64)]) -> Result<Session, String> {
     let coast = Coast::with_crossroads()?;
     let here = coast.place(PLAYER_AT_M.0, PLAYER_AT_M.1);
     let car = coast.place(CAR_AT_M.0, CAR_AT_M.1);
@@ -73,6 +73,9 @@ fn seated(physics: Box<dyn PhysicsPort>) -> Result<Session, String> {
             ("ecology.plants", 0.0),
         ] {
             let _ = config.rules.set(rule, value);
+        }
+        for (rule, value) in more {
+            let _ = config.rules.set(rule, *value);
         }
     })?;
     session.until("standing on the ground", 20.0, |m| {
@@ -120,7 +123,7 @@ fn until_stopped(session: &mut Session) -> Result<(f64, bool), String> {
 /// Has a player in a car sought on `physics`, twice, and reports how they were
 /// stopped, or says what went wrong.
 pub fn check_pursuit(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PursuitReport, String> {
-    let mut session = seated(physics())?;
+    let mut session = seated(physics(), &[])?;
     let money = session.status().money_cents;
     seek(&mut session)?;
     let (_, siren) = until_stopped(&mut session)?;
@@ -180,6 +183,70 @@ pub fn check_pursuit(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Pursu
     })
 }
 
+/// What the check of police cars on patrol measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PatrolReport {
+    /// What driving over a red light cost, in cents.
+    pub red_light_cents: i64,
+    /// What driving too fast cost, in cents.
+    pub too_fast_cents: i64,
+    /// How long the police car that saw the player over the red light took to stop them, in
+    /// seconds.
+    pub took_s: f64,
+}
+
+/// Drives a player along the wide road, past its lights, for so many seconds or until the
+/// police on patrol see something. Returns what the law has done.
+fn drive_past(session: &mut Session, for_s: f64) -> Result<LawWatch, String> {
+    session.set(|input| input.forward = 1.0);
+    let mut driven_s = 0.0;
+    while driven_s < for_s && resource::<LawWatch>(session).seen_driving == 0 {
+        session.run("driving along", 0.25)?;
+        driven_s += 0.25;
+    }
+    session.set(|input| input.forward = -1.0);
+    session.until("stopping", 10.0, |m| m.speed_m_s < 0.5)?;
+    session.set(|input| input.forward = 0.0);
+    Ok(resource(session))
+}
+
+/// Has a player drive over a red light and too fast on `physics`, with every car on the
+/// roads a police car on patrol, and then with none. Fails with a description if the police
+/// that see it do not stop them for it, or if anybody comes when none does.
+pub fn check_patrol(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PatrolReport, String> {
+    let stopped_for = |rules: &[(&str, f64)]| -> Result<(i64, f64), String> {
+        let mut session = seated(physics(), rules)?;
+        let seen = drive_past(&mut session, 20.0)?;
+        expect(seen.seen_driving == 1 && seen.searches == 1, || {
+            format!("the police on patrol did not mind it: {seen:?}")
+        })?;
+        until_stopped(&mut session)?;
+        let after: LawWatch = resource(&session);
+        expect(after.stopped == 1 && after.cars_sent == 0, || {
+            format!("whoever saw it should have come: {after:?}")
+        })?;
+        Ok((after.penalties_cents, after.last_arrival_s))
+    };
+    // Every light is red but for a moment.
+    let (red, everybody) = (("traffic.all_red_s", 1_000.0), ("law.patrol_share", 1.0));
+    let (red_light_cents, took_s) = stopped_for(&[red, everybody, ("law.too_fast_times", 0.0)])?;
+    let (too_fast_cents, _) = stopped_for(&[everybody, ("law.too_fast_times", 0.4)])?;
+    expect(red_light_cents > too_fast_cents, || {
+        format!("{red_light_cents} cents for a red light and {too_fast_cents} for driving too fast")
+    })?;
+    let nobody = ("law.patrol_share", 0.0);
+    let mut session = seated(physics(), &[red, nobody, ("law.too_fast_times", 0.4)])?;
+    let watch = drive_past(&mut session, 12.0)?;
+    expect(watch.seen_driving == 0 && watch.searches == 0, || {
+        format!("nobody was there to see it: {watch:?}")
+    })?;
+    Ok(PatrolReport {
+        red_light_cents,
+        too_fast_cents,
+        took_s,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +256,12 @@ mod tests {
     fn a_police_car_comes_after_a_player_who_drives() {
         let report = check_pursuit(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.took_s > 5.0, "{report:?}");
+    }
+
+    #[test]
+    fn police_on_patrol_stop_who_drives_over_a_red_light_or_too_fast() {
+        let report = check_patrol(|| Box::new(NullPhysics::new())).unwrap();
+        assert_eq!(report.red_light_cents, 25_000, "{report:?}");
+        assert_eq!(report.too_fast_cents, 20_000, "{report:?}");
     }
 }

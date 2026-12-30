@@ -306,7 +306,7 @@ pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
 pub use pile::{PileReport, check_pile};
 pub use pool::{PoolReport, check_pool};
-pub use pursuit::{PursuitReport, check_pursuit};
+pub use pursuit::{PatrolReport, PursuitReport, check_patrol, check_pursuit};
 pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};

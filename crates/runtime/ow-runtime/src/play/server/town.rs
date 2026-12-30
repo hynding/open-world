@@ -32,6 +32,7 @@ pub(super) mod market;
 mod missions;
 mod onlook;
 mod onward;
+mod patrol;
 mod property;
 mod race;
 mod riders;
@@ -639,6 +640,8 @@ pub(super) struct Town {
     officers: Vec<law::Officer>,
     /// Where the police saw each player last whom they look for.
     last_seen: BTreeMap<PeerId, Geodetic>,
+    /// How each player who is at the wheel drives, for the police on patrol.
+    driven: BTreeMap<PeerId, patrol::Driven>,
     /// Their helicopters.
     eyes: Vec<lookout::Eye>,
     /// What the law has done in this session.
@@ -856,6 +859,7 @@ impl Town {
             blows: 0,
             officers: Vec::new(),
             last_seen: BTreeMap::new(),
+            driven: BTreeMap::new(),
             eyes: Vec::new(),
             law_watch: LawWatch::default(),
             boarded: Vec::new(),
@@ -2043,6 +2047,7 @@ impl PlayServer {
         }
 
         self.step_knocks(dt, context);
+        self.step_patrols(context);
         self.step_law(dt, context);
         self.step_company(dt, context);
         self.step_fares(dt, context);
