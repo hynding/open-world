@@ -39,6 +39,8 @@ const OFFICER_STAYS_S: f64 = 6.0;
 const TOLD_FOR_S: f64 = 8.0;
 /// How far from someone on foot an officer gets out of their car, in metres.
 const GETS_OUT_WITHIN_M: f64 = 45.0;
+/// A police car this near someone on foot stops wherever it is, in metres.
+const PULLS_UP_WITHIN_M: f64 = 25.0;
 /// A police car slower than this has stopped, for an officer to get out, in
 /// seconds of standing still.
 const STOOD_S: f64 = 0.4;
@@ -737,7 +739,12 @@ impl PlayServer {
             && let Some(number) = officer.car
             && !(car.is_there && away_m < GETS_OUT_WITHIN_M * 0.5)
         {
-            self.traffic.redirect(number, target);
+            let passes = driving_m_s.is_none() && officer.sees && away_m < PULLS_UP_WITHIN_M;
+            if passes && !car.is_there {
+                self.traffic.pull_up(number);
+            } else {
+                self.traffic.redirect(number, target);
+            }
         }
         let rules = self.town.law;
         let slow = driving_m_s.is_some_and(|speed| speed < PULLED_OVER_M_S);
