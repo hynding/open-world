@@ -172,8 +172,13 @@ pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
 pub use yards::{Yard, YardKind, YardWatch};
-/// The colours of the tops of uniforms that are not dark: of fire crews and lifeguards.
-pub(crate) const UNIFORM_COLORS: [[f32; 4]; 2] = [brigade::CREW_COLOR, rescue::GUARD_COLOR];
+/// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
+/// whoever comes down from a rescue helicopter.
+pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
+    brigade::CREW_COLOR,
+    rescue::GUARD_COLOR,
+    far_rescue::crew::WINCHMAN_COLOR,
+];
 pub use bells::{BellKind, BellWatch};
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use medics::{MedicsWatch, TakeIll};

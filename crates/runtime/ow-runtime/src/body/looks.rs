@@ -65,7 +65,7 @@ pub(crate) struct Looks {
 }
 
 /// Whether a shirt of a colour is that of a uniform: the police and the ambulance wear dark ones,
-/// and fire crews and lifeguards their own.
+/// and fire crews, lifeguards and helicopter crews their own.
 fn is_of_a_uniform(shirt: [f32; 4]) -> bool {
     let is_theirs = |worn: &[f32; 4]| {
         let mut channels = worn.iter().zip(shirt).take(3);

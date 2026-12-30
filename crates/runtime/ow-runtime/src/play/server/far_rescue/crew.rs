@@ -15,7 +15,7 @@ use ow_traffic::FarRescueRules;
 /// What the helicopters and boats are painted, and what who goes down on the line wears.
 const HELICOPTER_PAINT: [f32; 4] = [0.62, 0.05, 0.02, 1.0];
 const BOAT_PAINT: [f32; 4] = [0.75, 0.42, 0.02, 1.0];
-const WINCHMAN_COLOR: [f32; 4] = [0.78, 0.2, 0.02, 1.0];
+pub(in crate::play::server) const WINCHMAN_COLOR: [f32; 4] = [0.78, 0.2, 0.02, 1.0];
 /// How thick the line is drawn, in metres, and its colour.
 const LINE_THICK_M: f32 = 0.035;
 const LINE_COLOR: [f32; 4] = [0.06, 0.06, 0.05, 1.0];

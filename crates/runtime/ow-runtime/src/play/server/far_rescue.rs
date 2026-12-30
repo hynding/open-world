@@ -11,7 +11,7 @@
 //! is badly hurt where no ambulance can drive, and by day a lifeguard swims out to one who
 //! is in trouble off a beach. Nobody dies of any of it.
 
-mod crew;
+pub(super) mod crew;
 mod helper;
 mod spots;
 
