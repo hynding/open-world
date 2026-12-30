@@ -23,6 +23,7 @@ mod client;
 mod cone_mesh;
 mod dents;
 mod devices;
+mod doable;
 pub mod earth;
 mod errands;
 mod fairground;

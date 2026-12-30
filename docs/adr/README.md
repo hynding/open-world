@@ -358,3 +358,7 @@ core crate, and any exception to the engineering standards.
 | [0600](0600-missions-are-scenarios-with-a-plot.md) | A mission is a scenario with people, choices and several endings |
 | [0601](0601-missions-are-offered-in-the-street.md) | Townspeople offer missions, each to one player at a time |
 | [0602](0602-every-ending-is-played.md) | An automatic player goes to every ending of a mission |
+| [0640](0640-a-menu-that-leads-to-everything.md) | Escape, Start and a Menu button open a menu that leads to everything, by pressing the keys for it |
+| [0641](0641-lists-are-pointed-at.md) | Lists are chosen from with a mouse, or with the arrows and Enter |
+| [0642](0642-hints-and-what-can-be-done.md) | One table says what can be done at each activity, for a list and for first-time hints |
+| [0643](0643-the-mouse-looks-around-by-itself.md) | The mouse looks around from a click on, and a device says when it lets go of the pointer |

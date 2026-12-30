@@ -358,3 +358,45 @@ fn a_mission_is_told_in_spanish() {
         assert_eq!(spanish(text), said);
     }
 }
+
+#[test]
+fn the_menu_and_all_that_can_be_done_are_in_every_book() {
+    use crate::doable::{doable, hint};
+    use crate::settings::{Menu, Settings, Whereabouts};
+    use crate::{DoorStands, Pressed};
+    use ow_port_platform::Key;
+    use ow_session::PlayerActivity;
+    for language in [Language::Spanish, Language::Arabic] {
+        let known = |line: &str| {
+            assert_ne!(language.line(line), line, "{language:?}");
+        };
+        let name = |key: Key| Some(key.words().to_owned());
+        for activity in PlayerActivity::ALL {
+            // Without the names of controls, which may be the same everywhere.
+            let (title, _) = doable(activity, &name);
+            known(title);
+            for one in doable(activity, &name).1 {
+                known(one.words.split(": ").next().unwrap());
+                known(&one.words);
+            }
+            let hint = hint(activity, &name, &|_| true);
+            for part in hint.split(". ").filter(|part| !part.is_empty()) {
+                known(part);
+                assert!(!language.line(&hint).contains(part), "{hint}");
+            }
+        }
+        for (plays, door) in [(true, DoorStands::Inside), (false, DoorStands::Outside)] {
+            let whereabouts = Whereabouts {
+                plays,
+                door,
+                ..Whereabouts::default()
+            };
+            let mut settings = Settings::default();
+            let mut menu = Menu::new().at_game(whereabouts);
+            menu.lines(&settings).iter().for_each(|line| known(line));
+            let more = menu.press(Key::Digit9, &mut settings);
+            assert_eq!(more, Pressed::Open);
+            menu.lines(&settings).iter().for_each(|line| known(line));
+        }
+    }
+}

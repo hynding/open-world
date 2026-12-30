@@ -7,6 +7,7 @@
 //! player really has in their hands.
 
 mod board;
+mod list;
 mod pad;
 mod rig;
 mod rumble;
@@ -15,6 +16,7 @@ mod words;
 
 use crate::{DoorStands, Settings};
 use board::Board;
+use list::Marker;
 use ow_built::Escalator;
 use ow_math::DVec3;
 use ow_port_platform::{GamepadButton, InputEvent, Key, PointerButton, TouchPhase, Viewport};
@@ -92,8 +94,6 @@ pub(crate) struct Moment<'a> {
     pub(crate) races: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
-    /// Whether there are friends to play with, or can be.
-    pub(crate) friends: bool,
     /// Whether somebody can step into the world or out of it.
     pub(crate) door: DoorStands,
     /// What the player is spelling out, if they are.
@@ -111,8 +111,6 @@ pub(crate) struct Aside {
     pub(crate) watching: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
-    /// Whether there are friends to play with, or can be.
-    pub(crate) friends: bool,
     /// Whether somebody can step into the world or out of it.
     pub(crate) door: DoorStands,
     /// Who is not to be drawn.
@@ -131,6 +129,10 @@ pub(crate) struct Aside {
     pub(crate) carrying: Vec<(Escalator, DVec3)>,
     /// How much higher than it is each thing is drawn that stands on a street, in metres.
     pub(crate) raised_m: BTreeMap<NetId, f32>,
+    /// Keys to be pressed for the player in the next frame, as what they usually mean.
+    pub(crate) presses: Vec<Key>,
+    /// What to tell the player in the next frame.
+    pub(crate) tells: Vec<String>,
     /// The figures of the client's own that are drawn beside the server's.
     pub(crate) figures: Vec<ReplicatedEntity>,
 }
@@ -162,7 +164,6 @@ impl<'a> Moment<'a> {
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
                 making: false,
-                friends: false,
                 door: DoorStands::Shut,
                 spelling: aside.spelling,
                 text_scale: 1.0,
@@ -177,7 +178,6 @@ impl<'a> Moment<'a> {
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
-            friends: aside.friends,
             door: aside.door,
             spelling: aside.spelling,
             text_scale: 1.0,
@@ -276,6 +276,8 @@ pub struct Devices {
     levers: Levers,
     touches: Touches,
     board: Board,
+    /// Where a keyboard or a mouse is in an open list.
+    marker: Marker,
     /// The keys that are down on behalf of a gamepad or a touch screen.
     down: Vec<Key>,
     /// The keys that are down on the keyboard, with what each was pressed as:
@@ -405,6 +407,19 @@ impl Devices {
                             self.going.clear();
                         }
                         _ => {}
+                    }
+                    // Not while a key is being chosen, or a word is spelt over the list.
+                    if !raw_keys && moment.spelling.is_none() {
+                        let from_right = settings.language.is_from_the_right();
+                        let (taken, chosen) = self.marker.take(&other, moment, from_right);
+                        if let Some(key) = chosen {
+                            for pressed in [true, false] {
+                                out.push(InputEvent::Key { key, pressed });
+                            }
+                        }
+                        if taken {
+                            continue;
+                        }
                     }
                     match other {
                         InputEvent::Key { key, pressed } => {
@@ -564,7 +579,7 @@ impl Devices {
     }
 
     /// The status as the player should read it: prompts that name the
-    /// buttons in use, and a mark at the line of a list a gamepad is at.
+    /// buttons in use, and a mark at the line of a list the player is at.
     /// `None` when it reads well as it is.
     pub(crate) fn reword(
         &self,
@@ -572,11 +587,12 @@ impl Devices {
         viewport: Viewport,
         settings: &Settings,
     ) -> Option<PlayerStatus> {
-        if self.using == Device::Keyboard && settings.keys.is_usual() {
-            return None;
-        }
         let aside = Aside::default();
         let moment = Moment::of(Some(status), viewport, &aside);
+        let at_line = self.at_line(&moment);
+        if self.using == Device::Keyboard && settings.keys.is_usual() && at_line.is_none() {
+            return None;
+        }
         let name = |key: Key| match self.using {
             Device::Keyboard => {
                 let on = settings.keys.key_for(key);
@@ -589,8 +605,7 @@ impl Devices {
         let mut told = status.clone();
         told.prompt = words::reword(&status.prompt, verb, &name);
         told.scenario_text = words::reword(&status.scenario_text, verb, &name);
-        if self.using == Device::Gamepad
-            && let Some(line) = self.pad.at_line(&moment)
+        if let Some(line) = at_line
             && let Some(text) = told.panel.get_mut(line)
         {
             text.insert_str(0, "> ");
@@ -598,11 +613,34 @@ impl Devices {
         Some(told)
     }
 
-    /// The line of an open list of the client's own that a gamepad is at.
+    /// What the player calls the control that does what a key usually does, at an activity.
+    /// `None` when their device has none for it.
+    pub(crate) fn name_of(
+        &self,
+        key: Key,
+        activity: PlayerActivity,
+        viewport: Viewport,
+        settings: &Settings,
+    ) -> Option<String> {
+        let aside = Aside::default();
+        let moment = Moment {
+            activity: Some(activity),
+            ..Moment::of(None, viewport, &aside)
+        };
+        match self.using {
+            Device::Keyboard => Some(settings.keys.key_for(key).words().to_owned()),
+            Device::Gamepad => pad::name_of(key, &moment, settings),
+            Device::Touch => touch::name_of(key, &moment),
+        }
+    }
+
+    /// The line of an open list that the mark is at, if there is one.
     pub(crate) fn at_line(&self, moment: &Moment<'_>) -> Option<usize> {
-        (self.using == Device::Gamepad)
-            .then(|| self.pad.at_line(moment))
-            .flatten()
+        match self.using {
+            Device::Gamepad => self.pad.at_line(moment),
+            Device::Keyboard => self.marker.at_line(moment),
+            Device::Touch => None,
+        }
     }
 
     /// What to draw over the scene for the device in use: the buttons of a touch
@@ -1047,7 +1085,7 @@ mod tests {
             "",
             &["Cafe", "Welcome", "1 Coffee", "2 Pie", "0 Leave"],
         );
-        let at = crate::play::panel_line_middle_px(3);
+        let at = crate::play::panel_line_middle_px(3, shop.panel.len());
         let (keys, _) = read(
             &mut devices,
             &shop,
@@ -1345,7 +1383,62 @@ mod tests {
         );
         assert!(!has(&labels(None, DoorStands::Shut), "Go in"));
         let walking = status(PlayerActivity::OnFoot, "", &[]);
-        assert!(has(&labels(Some(&walking), DoorStands::Inside), "Go out"));
-        assert!(!has(&labels(Some(&walking), DoorStands::Shut), "Go out"));
+        // Out of it, and to all else, leads the menu.
+        assert!(has(&labels(Some(&walking), DoorStands::Inside), "Menu"));
+    }
+
+    #[test]
+    fn a_mouse_and_the_arrows_choose_from_a_list_in_play() {
+        let shop = status(
+            PlayerActivity::OnFoot,
+            "",
+            &["Shop", "Hats", "1 Red hat", "2 Blue hat", "0 Leave"],
+        );
+        let mut devices = Devices::default();
+        let (keys, _) = read(
+            &mut devices,
+            &shop,
+            &[
+                key(Key::ArrowDown, true),
+                key(Key::ArrowDown, false),
+                key(Key::ArrowDown, true),
+            ],
+        );
+        assert!(
+            keys.iter()
+                .all(|event| !matches!(event, InputEvent::Key { pressed: true, .. })),
+            "the view does not turn: {keys:?}"
+        );
+        let told = devices
+            .reword(&shop, Viewport::default(), &Settings::default())
+            .unwrap();
+        assert_eq!(told.panel[3], "> 2 Blue hat");
+        let (keys, _) = read(&mut devices, &shop, &[key(Key::Enter, true)]);
+        assert_eq!(keys, [key(Key::Digit2, true), key(Key::Digit2, false)]);
+        // With no list open they are the keys they were.
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let (keys, _) = read(&mut devices, &walking, &[key(Key::ArrowDown, true)]);
+        assert_eq!(keys, [key(Key::ArrowDown, true)]);
+    }
+
+    #[test]
+    fn every_way_to_play_opens_the_menu() {
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let mut pad = Devices::default();
+        let (keys, _) = read(&mut pad, &walking, &[button(GamepadButton::Start, true)]);
+        assert_eq!(keys, [key(Key::Escape, true)]);
+        let screen = Devices::new(true);
+        let name = |of: Key| {
+            screen.name_of(
+                of,
+                PlayerActivity::OnFoot,
+                Viewport::default(),
+                &Settings::default(),
+            )
+        };
+        assert_eq!(name(Key::Escape).as_deref(), Some("Menu"));
+        // What has no button of its own is in there.
+        assert_eq!(name(Key::Y).as_deref(), Some("Menu"));
+        assert_eq!(name(Key::E).as_deref(), Some("Use"));
     }
 }

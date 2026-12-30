@@ -40,6 +40,7 @@ mod guide;
 mod headlights;
 mod hearing;
 mod heavens;
+mod hints;
 mod holidays;
 mod hoses;
 mod kelp;
