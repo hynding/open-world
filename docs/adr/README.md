@@ -407,5 +407,7 @@ core crate, and any exception to the engineering standards.
 | [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
 | [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
 | [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
+| [0740](0740-first-steps-are-done-by-doing.md) | First steps are the player's own, and done by doing them |
+| [0741](0741-the-game-opens-with-ways-to-begin.md) | The game opens with the ways to begin, and the menu says what there is to do |
 | [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
 | [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
