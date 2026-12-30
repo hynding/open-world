@@ -187,6 +187,9 @@ const ARRIVED_WITHIN_M: f64 = 12.0;
 /// How long a line about the search stays up once there is no way to
 /// show, in frames.
 const NOTICE_FRAMES: u32 = 300;
+/// How a list tells players to choose, and what those with only a screen are told instead.
+const BY_NUMBER: &str = "Choose by number";
+const TAP_ONE: &str = "Tap one to choose it";
 /// What somebody who has just stepped into the world is told.
 const STEPPED_IN: &str = "You are in the world. Z leads out again";
 /// The colour of the line drawn along the way to a place.
@@ -452,6 +455,8 @@ pub struct EarthViewer {
     /// The settings, while they are open.
     menu: Option<Menu>,
     hints: Hints,
+    /// Whether an open list needs the room of the credits.
+    credits_aside: bool,
     /// What the player chose to spell out, from the next frame on.
     spells: Option<Spelling>,
 }
@@ -754,6 +759,7 @@ impl EarthViewer {
             friends: FriendLayer::default(),
             menu: None,
             hints: Hints::default(),
+            credits_aside: false,
             spells: None,
             camera: FlyCamera::new(config.start),
             units: crate::settings::Units::default(),
@@ -1222,6 +1228,9 @@ impl EarthViewer {
 
     /// Whom the map is owed to, which every picture of it shows.
     fn credits(&self, viewport: ow_port_platform::Viewport) -> Option<PlacedWidget> {
+        if self.credits_aside {
+            return None;
+        }
         let credits = credits_once([
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
             self.built.as_ref().and_then(BuiltLayer::attribution),
@@ -3155,6 +3164,7 @@ impl ClientModule for EarthViewer {
                 context.viewport,
             ));
         }
+        self.credits_aside = false;
         let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
         self.interpreter.speak(context.settings.language);
         let interface = if let Some(photo) = picturing {
@@ -3194,6 +3204,11 @@ impl ClientModule for EarthViewer {
                 if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
                     line.insert_str(0, "> ");
                 }
+                if let Some(line) = lines.get_mut(1).filter(|_| context.device == Device::Touch)
+                    && line == BY_NUMBER
+                {
+                    TAP_ONE.clone_into(line);
+                }
                 for line in &mut lines {
                     self.interpreter.turn(line);
                 }
@@ -3208,6 +3223,12 @@ impl ClientModule for EarthViewer {
                     ..status.clone()
                 })
                 .or_else(|| self.runs.told(context));
+            let list_open = settings.is_some()
+                || context
+                    .status
+                    .is_some_and(|status| !status.panel.is_empty());
+            self.credits_aside =
+                list_open && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
             let (mut widgets, mut own) = self.interface(
                 &view,
                 context.viewport,
@@ -3235,11 +3256,11 @@ impl ClientModule for EarthViewer {
             let room_px = [context.viewport.width_px, context.viewport.height_px];
             let [wide_px, high_px] = room_px.map(|side| side as f32 / logical);
             if let Some(play) = &self.play {
-                let list_open = set_aside
+                let list_lines = set_aside
                     .as_ref()
                     .or(context.status)
-                    .is_some_and(|status| !status.panel.is_empty());
-                play.hud.fit_task(&mut own, wide_px, text_scale, list_open);
+                    .map_or(0, |status| status.panel.len());
+                play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
             Hud::break_lines(&mut own, (wide_px, high_px));
             Hud::clear_task(&mut own, wide_px);

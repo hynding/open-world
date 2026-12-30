@@ -95,6 +95,9 @@ const PANEL_TOP_PX: f32 = 150.0;
 /// And where a touch screen's buttons are shown, which may be a phone's: ten
 /// lines have to fit.
 const HIGH_PANEL_TOP_PX: f32 = 92.0;
+/// How many lines of a list fit under what stands there on such a screen. A longer one starts
+/// higher up, and covers the news.
+const LINES_FIT: usize = 10;
 /// Below how much height a window is laid out like a phone's screen, in logical
 /// pixels.
 const LOW_SCREEN_PX: f32 = 480.0;
@@ -156,23 +159,29 @@ fn cut_to(line: &str, room_px: f32, size_px: f32) -> String {
     format!("{kept}{DOTS}")
 }
 
-/// Which line of an open list is at a distance from the top of the screen in
-/// logical pixels, counted from 0. `crowded` is as in [`Hud::set_crowded`].
-pub(crate) fn panel_line_at_px(y_px: f32, crowded: bool) -> Option<usize> {
-    let top_px = if crowded {
-        HIGH_PANEL_TOP_PX
+/// How far down the screen a list of so many lines starts, in logical pixels.
+fn panel_top_px(crowded: bool, lines: usize) -> f32 {
+    if crowded {
+        let above = lines.saturating_sub(LINES_FIT) as f32;
+        (HIGH_PANEL_TOP_PX - PANEL_LINE_PX * above).max(MARGIN_PX)
     } else {
         PANEL_TOP_PX
-    };
-    let line = (y_px - top_px) / PANEL_LINE_PX;
+    }
+}
+
+/// Which line of an open list is at a distance from the top of the screen in
+/// logical pixels, counted from 0. `crowded` is as in [`Hud::set_crowded`], and the list has
+/// `lines`.
+pub(crate) fn panel_line_at_px(y_px: f32, crowded: bool, lines: usize) -> Option<usize> {
+    let line = (y_px - panel_top_px(crowded, lines)) / PANEL_LINE_PX;
     (line >= 0.0).then_some(line as usize)
 }
 
 /// How far down the middle of a line of an open list on a touch screen is, in
 /// logical pixels.
 #[cfg(test)]
-pub(crate) fn panel_line_middle_px(line: usize) -> f32 {
-    HIGH_PANEL_TOP_PX + PANEL_LINE_PX * (line as f32 + 0.5)
+pub(crate) fn panel_line_middle_px(line: usize, lines: usize) -> f32 {
+    panel_top_px(true, lines) + PANEL_LINE_PX * (line as f32 + 0.5)
 }
 
 /// What a sign on the small map stands for. Each has a shape of its own.
@@ -647,14 +656,10 @@ impl Hud {
         widgets: &mut Vec<PlacedWidget>,
         wide_px: f32,
         scale: f32,
-        list_open: bool,
+        list_lines: usize,
     ) {
-        let list_px = scale
-            * if self.crowded {
-                HIGH_PANEL_TOP_PX
-            } else {
-                PANEL_TOP_PX
-            };
+        let list_open = list_lines > 0;
+        let list_px = scale * panel_top_px(self.crowded, list_lines);
         let corner_px = widgets
             .iter()
             .filter(|placed| {
@@ -957,11 +962,7 @@ impl Hud {
 
     /// The widgets of an open list: a heading, what was said, and the choices.
     pub fn list_widgets(&self, lines: &[String]) -> Vec<PlacedWidget> {
-        let top_px = if self.crowded {
-            HIGH_PANEL_TOP_PX
-        } else {
-            PANEL_TOP_PX
-        };
+        let top_px = panel_top_px(self.crowded, lines.len());
         lines
             .iter()
             .enumerate()
@@ -1070,7 +1071,9 @@ impl Hud {
             Some(name) => format!("Find: {name}_"),
             None => guidance.to_owned(),
         };
-        if !finding.is_empty() {
+        // A long list on a low screen is where the news would be.
+        let covered = self.crowded && status.panel.len() > LINES_FIT;
+        if !finding.is_empty() && !covered {
             widgets.push(Self::told(finding));
         }
 
@@ -1703,6 +1706,31 @@ mod tests {
     }
 
     #[test]
+    fn a_long_list_fits_a_phone_and_is_found_where_it_is_drawn() {
+        let mut hud = Hud::new();
+        hud.set_crowded(true);
+        for count in [4, LINES_FIT, 12] {
+            let lines: Vec<String> = (0..count).map(|line| format!("{line} Pie")).collect();
+            let drawn = hud.list_widgets(&lines);
+            let bottom_px = drawn[count - 1].offset_px[1] + PANEL_LINE_PX;
+            assert!(bottom_px <= 360.0, "{bottom_px}");
+            for (line, placed) in drawn.iter().enumerate() {
+                let middle_px = panel_line_middle_px(line, count);
+                assert_eq!(panel_line_at_px(middle_px, true, count), Some(line));
+                assert!((middle_px - placed.offset_px[1] - 13.0).abs() < 0.1);
+            }
+            // The news is not written over it.
+            let status = PlayerStatus {
+                panel: lines,
+                ..PlayerStatus::default()
+            };
+            let mut told = hud.widgets(&status, None, "To the pier").into_iter();
+            let is_told = |placed: PlacedWidget| matches!(placed.widget, Widget::Text { text, .. } if text == "To the pier");
+            assert_eq!(told.any(is_told), count <= LINES_FIT);
+        }
+    }
+
+    #[test]
     fn a_long_task_leaves_the_clock_alone_and_an_open_list_where_it_is() {
         let mut hud = Hud::new();
         hud.set_crowded(true);
@@ -1722,7 +1750,7 @@ mod tests {
             let mut widgets = hud.widgets(&status, None, "");
             widgets.push(Hud::sky_line(&status, 0.0));
             let before = widgets.clone();
-            hud.fit_task(&mut widgets, 640.0, 1.0, list_open);
+            hud.fit_task(&mut widgets, 640.0, 1.0, status.panel.len());
             let clock_from_px = 640.0 - MARGIN_PX - text_width_px("00:00  clear, 20 C", 16.0);
             let mut bottom_px = 0.0_f32;
             for placed in &widgets {

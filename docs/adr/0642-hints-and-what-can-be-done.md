@@ -16,7 +16,8 @@ and for a reference of controls.
 - H, or the first line of the menu, lists it. What takes one press can be chosen there, which
   does it. What is held down is only told.
 - Whoever has been at something new for a second and a half is told its four most needed
-  controls, once. Which were told is kept with the settings (`hint_seen`). It waits for other
+  controls, or as many as fit the screen, once, until they turn to something else. Which were
+  told is kept with the settings (`hint_seen`). It waits for other
   news, for a way being followed and for open lists, and there is none in the lessons.
 - Hints can be switched off under Controls, Help. Switching them on again brings all back.
 

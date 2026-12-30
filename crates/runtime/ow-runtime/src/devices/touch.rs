@@ -384,7 +384,7 @@ impl Touches {
             return Role::Press(key, false);
         }
         if !moment.panel.is_empty() && at.0 < width * LIST_WIDTH {
-            let line = panel_line_at_px(at.1 / moment.text_scale, true);
+            let line = panel_line_at_px(at.1 / moment.text_scale, true, moment.panel.len());
             if let Some((_, key)) = moment
                 .choices()
                 .into_iter()

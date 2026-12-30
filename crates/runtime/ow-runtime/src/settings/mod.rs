@@ -527,9 +527,9 @@ mod tests {
             large.text_scale(screen(480, 270, 1.0)),
             270.0 / FITS_FROM_PX
         );
-        // A heading, a hint and nine choices reach the bottom of a phone on its side.
+        // A heading, a hint, nine choices and the way back fit a phone on its side.
         let scale = large.text_scale(screen(740, 360, 1.0));
-        assert!(crate::play::panel_line_middle_px(10) * scale < 360.0 - 10.0);
+        assert!(crate::play::panel_line_middle_px(11, 12) * scale < 360.0 - 10.0);
         assert_eq!(large.text_scale(screen(480, 60, 1.0)), SMALLEST);
     }
 }
