@@ -756,11 +756,11 @@ pub enum Appearance {
 
 impl PrimitiveShape {
     /// Whether something that looks so holds up whoever walks into it as a box of its size
-    /// does. A ball rolls away, and leaves give way.
+    /// does. A ball rolls away, and leaves and water give way.
     pub fn is_like_a_box(self) -> bool {
         match self {
             Self::Cuboid => true,
-            Self::Prop(prop) => !prop.is_ball(),
+            Self::Prop(prop) => !prop.is_ball() && prop != Prop::RunningWater,
             Self::Broken(broken) => !matches!(broken, Broken::Leaves | Broken::Fronds),
             _ => false,
         }

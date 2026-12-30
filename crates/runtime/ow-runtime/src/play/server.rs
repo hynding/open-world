@@ -192,9 +192,9 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HallWatch, HouseWatch,
-    LawWatch, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch, Seek, StreetWatch,
-    StrikeWatch, TheftWatch, TillWatch,
+    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch, HallWatch,
+    HouseWatch, LawWatch, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch, Seek,
+    StreetWatch, StrikeWatch, TheftWatch, TillWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -1226,6 +1226,8 @@ pub struct PlayServer {
     /// The masts the phones talk to.
     masts: ow_assembly::Masts,
     houses: town::Houses,
+    /// The doors, taps and beds in those that stand open.
+    fixtures: town::Fixtures,
     missions: town::Missions,
     haul: haul::Haul,
     surf: surf::Surfing,
@@ -1742,6 +1744,7 @@ impl PlayServer {
             signal_rules,
             masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
+            fixtures: town::Fixtures::default(),
             missions: town::Missions::new(mission_rules, &config_at_start),
             haul: haul::Haul::new(handling_rules),
             surf: surf::Surfing::new(surf_rules),
@@ -3115,6 +3118,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.help_driver(peer, seconds) {
             return;
         }
+        if !in_a_car && !panel_open && self.use_fixture(peer, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && !panel_open && self.use_occasion(peer, context) {
             return;
         }
@@ -3434,6 +3440,9 @@ impl PlayServer {
             return self.train_prompt(player, seconds).unwrap_or_default();
         }
         if let Some(prompt) = plays {
+            return prompt;
+        }
+        if let Some(prompt) = self.fixture_prompt(player, hour) {
             return prompt;
         }
         let here = player.place.to_ecef();
@@ -4453,6 +4462,7 @@ impl ServerModule for PlayServer {
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
             self.step_houses(context);
+            self.step_fixtures(dt, context);
         });
         context.timed("play.animals", |context| {
             self.step_thicket(context);

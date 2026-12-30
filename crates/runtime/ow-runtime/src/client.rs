@@ -1725,6 +1725,14 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
             };
             match &entity.appearance {
                 Appearance::Primitive { shape, size, .. } if shape.is_like_a_box() => {
+                    // The door of a garage lies under its ceiling while it is open.
+                    let is_door =
+                        *shape == ow_session::PrimitiveShape::Prop(ow_props::Prop::GarageDoor);
+                    let up =
+                        frame.direction_to_local((entity.transform.rotation * Vec3::Y).as_dvec3());
+                    if is_door && up.y < UPRIGHT_LEAST {
+                        return None;
+                    }
                     let half = (
                         f64::from(size.x * scale.x) * 0.5,
                         f64::from(size.y * scale.y) * 0.5,

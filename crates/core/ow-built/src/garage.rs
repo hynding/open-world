@@ -772,7 +772,11 @@ mod tests {
     fn every_door_between_rooms_has_a_doorway() {
         // In a low house nothing but furniture is in the way of a door to the garage.
         let (tile, lost, parts) = so_high(4.0, 0);
-        assert_eq!(parts.doors.len(), 2, "one to the garage, one to the bathroom");
+        assert_eq!(
+            parts.doors.len(),
+            2,
+            "one to the garage, one to the bathroom"
+        );
         for mesh in [
             solid_as(&tile, &|_| lost, &|_| &[]),
             buildings_look_as(&tile, &|_| lost),
