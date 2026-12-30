@@ -15,19 +15,21 @@
 
 use super::script::{Caller, Host};
 use super::{PlayConfig, PlayServer, Player};
+use crate::mod_files::{FileDesk, ModAsks};
 use crate::mods::{Added, added_by};
 use crate::{Members, ServerContext};
 use ow_character::Mode;
 use ow_geo::Geodetic;
 use ow_inventory::Catalogue;
 use ow_math::SeededRng;
-use ow_mods::{Mod, Permission, allowed_rules, arrange, conflicts};
+use ow_mods::{FileDigest, FileKind, HEARD_M, Mod, Permission, allowed_rules, arrange, conflicts};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_script::{ScriptError, ScriptHandle, ScriptPort, ScriptValue};
 use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
-use ow_session::{ModShown, Modded};
+use ow_session::{FileShown, ModShown, Modded};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The most operations one call into a mod's script may use.
 const OPERATION_BUDGET: u64 = 5_000;
@@ -37,6 +39,8 @@ const CALLS_A_SECOND: u32 = 64;
 /// lines it may write to the server's log in a second.
 const ASKS_A_CALL: u32 = 256;
 const LINES_A_SECOND: u32 = 16;
+/// How many sounds it may have played in a second.
+const SOUNDS_A_SECOND: u32 = 8;
 /// After this many calls that ran too long a mod's script is stopped, and
 /// after this many that failed in any way.
 const MOST_OVERRUNS: u32 = 3;
@@ -56,7 +60,7 @@ pub const CALLED: [&str; 5] = ["start", "joined", "tick", "used", "used_item"];
 
 /// The functions a mod's script may call besides those of a scenario's,
 /// with what each takes and gives.
-pub const MOD_FUNCTIONS: [(&str, &str); 9] = [
+pub const MOD_FUNCTIONS: [(&str, &str); 11] = [
     ("name()", "what the player is called"),
     ("players()", "how many players are in the world"),
     (
@@ -74,6 +78,14 @@ pub const MOD_FUNCTIONS: [(&str, &str); 9] = [
     (
         "send_to(latitude, longitude)",
         "puts the player on the ground at a place given in degrees; false while they ride, drive or are carried",
+    ),
+    (
+        "play_sound(file)",
+        "has the player hear one of the mod's sounds; false if there were too many in this second",
+    ),
+    (
+        "play_sound_at(place, file, metres)",
+        "the same from one of the mod's places, for everyone within that many metres",
     ),
     ("random()", "a number from 0 up to 1, another each time"),
     (
@@ -114,6 +126,11 @@ pub(super) struct Loaded {
     overruns: u32,
     calls_left: u32,
     lines_left: u32,
+    sounds_left: u32,
+    /// The number of its first file among those of all mods.
+    first_file: usize,
+    /// What players are told of its files.
+    files: Vec<FileShown>,
     /// What it keeps for each player, by their device or else connection.
     kept: BTreeMap<u64, Kept>,
     pub(super) kept_for_all: Kept,
@@ -125,6 +142,29 @@ impl Loaded {
         let may = self.lines_left > 0;
         self.lines_left = self.lines_left.saturating_sub(1);
         may
+    }
+
+    /// One of its sounds, once, as players are told of it, if there may be one
+    /// more this second.
+    pub(super) fn sound(
+        &mut self,
+        file: &str,
+        place: Option<usize>,
+        within_m: f64,
+    ) -> Result<Option<Modded>, String> {
+        let mut files = self.it.things.files.iter();
+        let number = files
+            .position(|note| note.name == file && note.kind == FileKind::Sound)
+            .ok_or_else(|| format!("the mod brings no sound called {file:?}"))?;
+        if self.sounds_left == 0 {
+            return Ok(None);
+        }
+        self.sounds_left -= 1;
+        Ok(Some(Modded::Sound {
+            file: (self.first_file + number) as u32,
+            place: place.map(|place| (self.first_place + place) as u32),
+            within_m: within_m.clamp(HEARD_M.0, HEARD_M.1) as f32,
+        }))
     }
 
     /// What it keeps for a player. `None` when it remembers too many already.
@@ -150,6 +190,11 @@ pub(super) struct Mods {
     told: BTreeSet<PeerId>,
     /// How high the feet of the places are that are known, by number.
     feet: BTreeMap<u32, f64>,
+    /// Hands out the files they bring.
+    desk: FileDesk,
+    /// The sounds that scripts have had played since they were last sent, and
+    /// to whom each goes.
+    pub(super) sounds: Vec<(PeerId, Modded)>,
     pub(super) random: SeededRng,
 }
 
@@ -163,6 +208,8 @@ pub struct ModWatch {
     pub stopped: Vec<String>,
     /// How many of their places stand.
     pub standing: usize,
+    /// How many files they bring.
+    pub files: usize,
 }
 
 /// The rules of mods, those they may set, one laid over the other, and what
@@ -212,11 +259,12 @@ fn held_by(it: &Mod) -> String {
         .map(|permission| permission.allows())
         .collect();
     format!(
-        "{} rules, {} items, {} models, {} places, {}",
+        "{} rules, {} items, {} models, {} places, {} files, {}",
         it.rules.len(),
         it.items.len(),
         it.things.models.len(),
         it.things.places.len(),
+        it.things.files.len(),
         match (it.script.is_empty(), may.is_empty()) {
             (true, _) => "no script".to_owned(),
             (false, true) => "a script that may change nothing".to_owned(),
@@ -262,12 +310,22 @@ pub fn look_over(it: &Mod, script: &mut dyn ScriptPort) -> ModLookedOver {
 
 impl Mods {
     pub(super) fn new(mods: &[Mod], problems: Vec<String>, seed: u64) -> Self {
-        let mut first_place = 0;
+        let (mut first_place, mut first_file) = (0, 0);
+        let contents = |it: &Mod| -> Vec<Arc<[u8]>> {
+            let notes = it.things.files.iter();
+            // One without its files is left out before it comes here.
+            notes
+                .map(|note| it.files.get(&note.name).map(Arc::clone).unwrap_or_default())
+                .collect()
+        };
+        let desk = FileDesk::new(mods.iter().flat_map(contents).collect());
         let loaded = mods
             .iter()
             .map(|it| {
                 let first = first_place;
                 first_place += it.things.places.len();
+                let before = first_file;
+                first_file += it.things.files.len();
                 Loaded {
                     it: it.clone(),
                     first_place: first,
@@ -278,6 +336,14 @@ impl Mods {
                     overruns: 0,
                     calls_left: CALLS_A_SECOND,
                     lines_left: LINES_A_SECOND,
+                    sounds_left: SOUNDS_A_SECOND,
+                    first_file: before,
+                    files: (contents(it).iter())
+                        .map(|bytes| FileShown {
+                            bytes: bytes.len() as u32,
+                            digest: FileDigest::of(bytes),
+                        })
+                        .collect(),
                     kept: BTreeMap::new(),
                     kept_for_all: Kept::new(),
                 }
@@ -291,6 +357,8 @@ impl Mods {
             joined: BTreeSet::new(),
             told: BTreeSet::new(),
             feet: BTreeMap::new(),
+            desk,
+            sounds: Vec::new(),
             random: SeededRng::new(seed).fork(0x006d_6f64),
         }
     }
@@ -324,6 +392,7 @@ impl Mods {
             version: loaded.it.version,
             things_text: loaded.it.things_text.clone(),
             things: loaded.it.things.clone(),
+            files: loaded.files.clone(),
         });
         Modded::World(shown.collect()).encode()
     }
@@ -441,6 +510,7 @@ impl PlayServer {
             return;
         }
         self.tell_mods(context);
+        self.hand_out_files(context);
         let players = &self.players;
         self.mods.joined.retain(|peer| players.contains_key(peer));
         let present: Vec<PeerId> = players
@@ -455,6 +525,7 @@ impl PlayServer {
             for loaded in &mut self.mods.loaded {
                 loaded.calls_left = CALLS_A_SECOND;
                 loaded.lines_left = LINES_A_SECOND;
+                loaded.sounds_left = SOUNDS_A_SECOND;
             }
         }
         let new: Vec<PeerId> = present
@@ -494,6 +565,7 @@ impl PlayServer {
                 .map(|it| it.it.id.clone())
                 .collect(),
             standing: self.mods.feet.len(),
+            files: loaded.iter().map(|it| it.files.len()).sum(),
         };
         context.world.insert_resource(watch);
     }
@@ -523,6 +595,24 @@ impl PlayServer {
             let feet = self.mods.feet.iter().map(|(place, m)| (*place, *m));
             let feet = Modded::Feet(feet.collect()).encode();
             let _ = net.send(*peer, Delivery::ReliableOrdered, feet);
+        }
+    }
+
+    /// Gives players the parts of files they have asked for, and sends the
+    /// sounds that scripts had played.
+    fn hand_out_files(&mut self, context: &mut ServerContext<'_>) {
+        let asks = context
+            .world
+            .resource_mut::<ModAsks>()
+            .map(|asks| std::mem::take(&mut asks.0))
+            .unwrap_or_default();
+        self.mods.desk.hear(asks);
+        let told = &self.mods.told;
+        let given = self.mods.desk.hand_out(|peer| told.contains(&peer));
+        let sounds = std::mem::take(&mut self.mods.sounds);
+        for (peer, message) in given.into_iter().chain(sounds) {
+            // One that cannot be sent to is on its way out.
+            let _ = (context.ports.net).send(peer, Delivery::ReliableOrdered, message.encode());
         }
     }
 
@@ -641,6 +731,8 @@ mod tests {
             "tell_all",
             "metres_to",
             "random",
+            "play_sound",
+            "play_sound_at",
             "keep_for_all",
             "kept_for_all",
         ];

@@ -862,9 +862,10 @@ mod tests {
                 version: ow_mods::Version(1, 0, 0),
                 things_text: text.to_owned(),
                 things: ow_mods::Things::parse(text).unwrap(),
+                files: Vec::new(),
             }],
             count: 1,
-            feet: std::collections::BTreeMap::new(),
+            ..ModsHere::default()
         };
         let mut drawn = |here: &ModsHere| {
             layer.take_mods(&mut ports, here);

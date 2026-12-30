@@ -36,6 +36,7 @@ mod jet_ski_mesh;
 mod landmarks;
 mod lobby;
 mod mail_truck_mesh;
+mod mod_files;
 mod mods;
 mod narrator;
 mod night_mesh;
@@ -93,6 +94,7 @@ pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
     Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,
 };
+pub use mod_files::FilesHere;
 pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;
