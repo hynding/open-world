@@ -405,3 +405,6 @@ core crate, and any exception to the engineering standards.
 | [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |
 | [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
 | [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
+| [0831](0831-garages-driven-into.md) | The garage of a house a player owns is a room with a door that opens |
+| [0832](0832-doors-taps-and-beds.md) | Doors, taps and beds in a house are worked where they are |
+| [0833](0833-alarms-of-buildings.md) | Buildings have burglar alarms and halls have fire alarms |
