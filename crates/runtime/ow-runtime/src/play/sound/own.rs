@@ -2,7 +2,9 @@
 //! their ears, and the lists they open.
 
 use super::mixer::{Mixer, Sounding};
-use super::others::{beeps, begins, board, diesel, engine, hoof_beat, hoof_beat_m, motor, slide};
+use super::others::{
+    beeps, begins, board, diesel, engine, has_a_diesel, hoof_beat, hoof_beat_m, motor, slide,
+};
 use super::scene::{SoundScene, Underfoot};
 use super::worn::worn;
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
@@ -270,7 +272,7 @@ impl Own {
                     if runs {
                         hold("own engine", motor(speed).louder(IN_CAR_DB));
                     }
-                } else if rides_a(scene, |_, size| CarKind::of_size(size) == CarKind::BoxTruck) {
+                } else if rides_a(scene, |_, size| has_a_diesel(CarKind::of_size(size))) {
                     if runs {
                         let turns = diesel(status.engine_rpm.max(IDLES_AT_RPM));
                         hold("own engine", turns.louder(IN_CAR_DB));
@@ -359,7 +361,10 @@ impl Own {
                 hold("own wash", wash(speed));
                 air_db = Some(-2.0);
             }
-            PlayerActivity::Sailing | PlayerActivity::Paddling | PlayerActivity::Windsurfing => {
+            PlayerActivity::Sailing
+            | PlayerActivity::Paddling
+            | PlayerActivity::Kayaking
+            | PlayerActivity::Windsurfing => {
                 hold("own wash", wash(speed));
             }
             PlayerActivity::Jetpack => {

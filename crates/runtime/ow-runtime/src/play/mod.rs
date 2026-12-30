@@ -40,9 +40,9 @@ pub use server::{
     BurstMain, COURT_KEPT_CLEAR_M, CabStop, CarpentryWatch, ChargingWatch, ChessWatch,
     CollapseWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DailyWatch, DamageWatch,
     DetectorWatch, DigWatch, EquipmentWatch, FareWatch, FishingWatch, Flood, GasWatch,
-    GetIntoTrouble, GoOff, GolfWatch, HOST_FUNCTIONS, HaulWatch, HauloutWatch, HorseWatch,
-    HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch, Lasting,
-    LawWatch, LeakGas, LiftWatch, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, MendingWatch,
+    GetIntoTrouble, GoOff, GolfWatch, HOST_FUNCTIONS, HaulWatch, HauloutWatch, HitchWatch,
+    HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch,
+    Lasting, LawWatch, LeakGas, LiftWatch, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, MendingWatch,
     MissionState, MissionWatch, ModLookedOver, ModWatch, NoiseWatch, OccasionWatch, PetWatch,
     PlacedChessTable, PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer,
     PowerWatch, QuakeWatch, RefreshWatch, Refuge, RescueWatch, RiderWatch, RingsWatch, RoundWatch,
@@ -50,7 +50,7 @@ pub use server::{
     SportWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch,
     TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch,
     TsunamiWave, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch,
-    WishWatch, WorksWatch, look_over_mod, permission_for,
+    WishWatch, WorksWatch, Yard, YardKind, YardWatch, look_over_mod, permission_for,
 };
 pub(crate) use server::{CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, own_color};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;

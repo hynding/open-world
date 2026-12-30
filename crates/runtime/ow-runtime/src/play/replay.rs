@@ -247,6 +247,7 @@ impl Recording {
             police_stations: Vec::new(),
             lifeguard_posts: Vec::new(),
             stables: Vec::new(),
+            yards: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
             chess_tables: Vec::new(),

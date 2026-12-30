@@ -1109,6 +1109,37 @@ mod tests {
         rig
     }
 
+    /// Whether it goes as fast as traffic does.
+    fn on_roads(kind: &CarKind) -> bool {
+        kind.is_driven() && *kind != CarKind::GolfCart
+    }
+
+    #[test]
+    fn a_golf_cart_is_slow_and_a_trailer_rolls_and_stands_level() {
+        let mut rig = Rig::new(CarKind::GolfCart.rules(&CarRules::realistic()));
+        rig.car.electric = true;
+        rig.run(1.0, CarControls::default());
+        rig.run(12.0, full_throttle());
+        let top_km_h = rig.forward_speed() * 3.6;
+        assert!((20.0..28.0).contains(&top_km_h), "{top_km_h}");
+        let from = rig.position;
+        let turn = CarControls {
+            steer: 1.0,
+            ..full_throttle()
+        };
+        rig.run(4.0, turn);
+        assert!(rig.rotation.rotate(Vec3::Y).y > 0.97);
+        assert!((rig.position - from).length() < 14.0);
+        let mut rig = Rig::new(CarKind::Trailer.rules(&CarRules::realistic()));
+        rig.run(1.0, CarControls::default());
+        assert!(rig.rotation.rotate(Vec3::Y).y > 0.999);
+        rig.run(2.0, full_throttle());
+        assert!(rig.velocity.length() < 0.05, "it has no motor");
+        rig.velocity = Vec3::new(0.0, 0.0, -10.0);
+        rig.run(3.0, CarControls::default());
+        assert!(rig.velocity.length() > 5.0, "{:?}", rig.velocity);
+    }
+
     fn try_out(kind: CarKind) -> Tried {
         let mut tried = Tried::default();
         let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
@@ -1163,6 +1194,7 @@ mod tests {
             (CarKind::Sports, 3.5..5.5, 240.0..300.0, 27.0..34.0),
             (CarKind::Van, 9.0..15.0, 140.0..180.0, 36.0..47.0),
             (CarKind::BoxTruck, 17.0..32.0, 100.0..140.0, 44.0..60.0),
+            (CarKind::TowTruck, 11.0..25.0, 130.0..170.0, 36.0..55.0),
         ] {
             let tried = try_out(kind);
             assert!(to_60_s.contains(&tried.to_60_s), "{kind:?} {tried:?}");
@@ -1215,14 +1247,14 @@ mod tests {
         };
         let (pulled, pushed) = (slides_for_s(CarKind::Saloon), slides_for_s(CarKind::Sports));
         assert!(pushed > pulled + 0.5, "{pushed} s against {pulled} s");
-        for kind in CarKind::ALL {
+        for kind in CarKind::ALL.into_iter().filter(on_roads) {
             let _ = slides_for_s(kind);
         }
     }
 
     #[test]
     fn the_handbrake_with_the_wheel_straight_stops_a_car_straight() {
-        for kind in CarKind::ALL {
+        for kind in CarKind::ALL.into_iter().filter(on_roads) {
             let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
             rig.run(1.0, CarControls::default());
             rig.velocity = Vec3::new(0.0, 0.0, -45.0);
@@ -1243,7 +1275,7 @@ mod tests {
 
     #[test]
     fn a_car_goes_straight_back() {
-        for kind in CarKind::ALL {
+        for kind in CarKind::ALL.into_iter().filter(|kind| kind.is_driven()) {
             let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
             rig.car.electric = kind.is_electric();
             rig.run(1.0, CarControls::default());
@@ -1256,7 +1288,12 @@ mod tests {
             rig.run(4.0, back);
             rig.spin += Vec3::new(0.0, 0.1, 0.0);
             rig.run(16.0, back);
-            assert!(rig.forward_speed() < -5.0, "{kind:?}");
+            let fast = if on_roads(&kind) { 5.0 } else { 2.0 };
+            assert!(
+                rig.forward_speed() < -fast,
+                "{kind:?} {}",
+                rig.forward_speed()
+            );
             assert!(rig.spin.y.abs() < 0.05, "{kind:?} {:?}", rig.spin);
             let ahead = rig.rotation.rotate(-Vec3::Z);
             assert!(ahead.z < -0.9, "{kind:?} {ahead:?}");

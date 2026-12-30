@@ -378,11 +378,17 @@ pub enum StandIn {
     /// What is put out for a wedding: rows of chairs with a way between them, and an arch
     /// towards -Z.
     Wedding,
+    /// A kayak with nobody in it, measured as a boat is.
+    Kayak,
+    /// A person who sits low with their legs ahead of them and a paddle with two blades in
+    /// their hands, measured as they are standing. The client has them make strokes as they
+    /// go.
+    Kayaking,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 125] = [
+    pub const ALL: [Self; 127] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -508,6 +514,8 @@ impl StandIn {
         Self::Litter,
         Self::Wallet,
         Self::Wedding,
+        Self::Kayak,
+        Self::Kayaking,
     ];
 
     /// Whether it is a whole person, who has looks of their own.
@@ -521,6 +529,7 @@ impl StandIn {
                 | Self::Riding
                 | Self::Paddling
                 | Self::Windsurfing
+                | Self::Kayaking
                 | Self::Drumming
                 | Self::BearingFlag
                 | Self::Gowned

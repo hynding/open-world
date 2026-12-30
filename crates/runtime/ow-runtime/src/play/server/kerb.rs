@@ -20,7 +20,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId, StandIn};
-use ow_vehicles::{CarKind, CarRules};
+use ow_vehicles::{CarKind, CarRules, TRAILER_PAINTS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -71,6 +71,8 @@ const SHOVED_WITHIN_S: f64 = 1.5;
 const TOLD_FOR_S: f64 = 6.0;
 /// How far from the middle of a car its length counts for how near somebody is, in metres.
 const LONG_M: f64 = 2.5;
+/// The share of the places with something in them where a trailer stands.
+const TRAILERS_SHARE: f64 = 0.025;
 /// A truck needs this much of the kerb to itself, in metres from middle to middle. Where cars
 /// stand side by side, this near, there is room for neither a truck nor a van.
 const TRUCK_ROOM_M: f64 = 7.4;
@@ -116,6 +118,7 @@ struct Kept {
 
 /// A parked car that is out.
 struct Out {
+    kind: CarKind,
     /// Its width, height and length, in metres.
     size: Vec3,
     ground_drop: f32,
@@ -190,6 +193,13 @@ impl Kerb {
         })
     }
 
+    /// Every car that is out: its place, its kind, where its middle is and the compass
+    /// direction it faces, in radians.
+    pub(super) fn standing(&self) -> impl Iterator<Item = (PlaceKey, CarKind, Geodetic, f64)> {
+        let out = self.out.iter();
+        out.map(|(key, car)| (*key, car.kind, car.place, car.heading_rad))
+    }
+
     /// What room each tile leaves at its kerbs.
     pub(super) fn rooms(&self) -> impl Iterator<Item = (TileId, &ParkingRoom)> {
         self.kept.iter().map(|(tile, (room, _))| (*tile, &**room))
@@ -216,7 +226,7 @@ impl Kerb {
     /// Whether no car stands in a place, or is to, or so near that there is no room.
     pub(super) fn is_free(&self, key: PlaceKey, at: DVec3) -> bool {
         self.kept.values().flat_map(|(_, kept)| kept).all(|kept| {
-            let apart_m = if kept.kind.is_large() {
+            let apart_m = if kept.kind.is_large() || kept.kind.needs_room() {
                 TRUCK_ROOM_M
             } else {
                 CAR_ROOM_M
@@ -234,7 +244,8 @@ impl Kerb {
             kept.iter().filter_map(move |kept| {
                 let key = (*tile, kept.place.number);
                 let out = self.out.get(&key)?;
-                let is_ordinary = !kept.kind.is_large() && car_paint(kept.id) == kept.color;
+                let is_ordinary = !(kept.kind.is_large() || kept.kind.needs_room())
+                    && car_paint(kept.id) == kept.color;
                 let half_m = (f64::from(out.size.x) * 0.5, f64::from(out.size.z) * 0.5);
                 is_ordinary.then_some((key, &kept.place, out.place, half_m))
             })
@@ -278,7 +289,17 @@ impl Kerb {
     }
 }
 
-/// Clears the places before and behind each box truck, and puts a smaller car where one would
+/// The paint of what is parked in a place, made from a number, where `lot` from 0 to 1 is
+/// drawn for it: now and then somebody's trailer.
+fn parked_paint(id: u64, lot: f64) -> [f32; 4] {
+    let trailers = TRAILER_PAINTS.len() as u64;
+    match TRAILER_PAINTS.get((id % trailers) as usize) {
+        Some([r, g, b]) if lot < TRAILERS_SHARE => [*r, *g, *b, 1.0],
+        _ => car_paint(id),
+    }
+}
+
+/// Clears the places before and behind each truck and each trailer, and puts a smaller car where one would
 /// stand side by side with others, in the bays of a car park.
 fn make_room_for_trucks(kept: &mut Vec<Kept>) {
     let places: Vec<DVec3> = kept.iter().map(|kept| kept.at).collect();
@@ -287,7 +308,8 @@ fn make_room_for_trucks(kept: &mut Vec<Kept>) {
             .iter()
             .any(|other| (0.1..SIDE_BY_SIDE_M).contains(&other.distance(at)))
     };
-    for car in kept.iter_mut().filter(|car| car.kind.is_large()) {
+    let is_big = |kind: CarKind| kind.is_large() || kind.needs_room();
+    for car in kept.iter_mut().filter(|car| is_big(car.kind)) {
         if is_beside(car.at) {
             car.color = plain_paint(u64::from(car.place.number));
             let [r, g, b, _] = car.color;
@@ -295,7 +317,7 @@ fn make_room_for_trucks(kept: &mut Vec<Kept>) {
         }
     }
     let mut trucks: Vec<DVec3> = Vec::new();
-    for car in kept.iter().filter(|car| car.kind == CarKind::BoxTruck) {
+    for car in kept.iter().filter(|car| car.kind.needs_room()) {
         if trucks.iter().all(|at| at.distance(car.at) > TRUCK_ROOM_M) {
             trucks.push(car.at);
         }
@@ -358,6 +380,7 @@ impl Kerb {
         self.empty.remove(&key);
         self.swept.remove(&key);
         let out = Out {
+            kind: car.kind,
             size: shape.size,
             ground_drop: shape.ground_drop,
             entity: car.entity,
@@ -433,7 +456,7 @@ impl PlayServer {
                     // The first number drawn said that there is a car.
                     let _ = rng.next_f64();
                     let id = rng.next_u64();
-                    let color = car_paint(id);
+                    let color = parked_paint(id, rng.next_f64());
                     let at = Geodetic::from_degrees(
                         place.point.latitude_deg,
                         place.point.longitude_deg,
@@ -561,6 +584,7 @@ impl PlayServer {
             arrived.push((
                 key,
                 Out {
+                    kind: kept.kind,
                     size,
                     ground_drop,
                     entity,
@@ -752,7 +776,8 @@ impl PlayServer {
         self.kerb
             .in_reach(here)
             .and_then(|(key, _)| self.kerb.out.get(&key))
-            .map(|car| format!("Press E to take {}", CarKind::of_size(car.size).name()))
+            .filter(|car| car.kind.is_driven())
+            .map(|car| format!("Press E to take {}", car.kind.name()))
     }
 
     /// Has a player on foot drive off in the parked car within reach.
@@ -767,6 +792,9 @@ impl PlayServer {
         let Some((key, _)) = self.kerb.in_reach(player.place.to_ecef()) else {
             return false;
         };
+        if (self.kerb.out.get(&key)).is_none_or(|car| !car.kind.is_driven()) {
+            return false;
+        }
         let Some(index) = self.wake(key, context) else {
             return false;
         };

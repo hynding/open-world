@@ -89,6 +89,7 @@ mod handover;
 mod haul;
 mod haulout;
 mod helicopter;
+mod hitch;
 mod home;
 mod horse;
 mod hurt;
@@ -193,6 +194,7 @@ mod windsurfer;
 mod wishes;
 mod works;
 mod yard_sale;
+mod yards;
 
 pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
@@ -257,6 +259,7 @@ pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
 pub use haulout::{HauloutReport, check_haulout};
 pub use helicopter::{HelicopterReport, check_helicopter};
+pub use hitch::{HitchReport, check_hitch};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
 pub use hurt::{HurtReport, check_hurt};
@@ -351,6 +354,7 @@ pub use windsurfer::{WindsurferReport, check_windsurfer};
 pub use wishes::{WishReport, check_wishes};
 pub use works::{WorksReport, check_works};
 pub use yard_sale::{YardSaleReport, check_yard_sale};
+pub use yards::{YardReport, check_yards};
 
 /// How many houses stand behind the first where there are many, and how far apart their
 /// middles are, in metres.

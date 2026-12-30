@@ -20,8 +20,10 @@ mod car;
 mod electric;
 mod fuel;
 mod ground;
+mod hitch;
 mod horse;
 mod jet_ski;
+mod kayak;
 mod kind;
 mod paddleboard;
 mod parts;
@@ -32,16 +34,22 @@ mod tyre;
 mod windsurfer;
 
 pub use bike::{
-    BicycleRules, Bike, BikeControls, BikeRules, DockRules, ScooterRules, SkateboardRules,
+    BicycleRules, Bike, BikeControls, BikeRules, DirtBikeRules, DockRules, Flight, ScooterRules,
+    SkateboardRules,
 };
 pub use boat::{Boat, BoatControls, BoatRules};
 pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};
 pub use electric::ElectricRules;
 pub use fuel::FuelRules;
 pub use ground::{Footing, GroundRules};
+pub use hitch::{DRAWBAR_M, FORK_M, HitchRules, Hung, TRAILER_BED_UP, TRAILER_BED_WIDE, draws};
 pub use horse::{HorseRules, Leap, Pace};
 pub use jet_ski::{JetSki, JetSkiRules};
-pub use kind::{BOX_TRUCK_PAINTS, CarKind, SPORTS_PAINTS, VAN_PAINTS};
+pub use kayak::KayakRules;
+pub use kind::{
+    BOX_TRUCK_PAINTS, CarKind, GOLF_CART_PAINTS, SPORTS_PAINTS, TOW_TRUCK_PAINTS, TRAILER_PAINTS,
+    VAN_PAINTS,
+};
 pub use paddleboard::{Paddleboard, PaddleboardRules};
 pub use parts::{
     Build, Fixings, Handling, Held, MOST_PARTS, PartKind, PartRules, Parts, bike_part, boat_part,

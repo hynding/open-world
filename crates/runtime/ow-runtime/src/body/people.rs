@@ -6,7 +6,8 @@ use super::looks::{Cloth, Looks};
 use super::manner::{Arms, Hands, Manner, Stance, waving};
 use super::mesh::{MADE_FOR_M, Part, built};
 use super::pose::{
-    Frames, Mount, PADDLES_M, PADDLES_RAD, PEDALS_TURN_M, Pose, SHIMMIES_M, STROKES_M, stride_m,
+    Frames, KAYAKS_M, Mount, PADDLES_M, PADDLES_RAD, PEDALS_TURN_M, Pose, SHIMMIES_M, STROKES_M,
+    stride_m,
 };
 use super::worn::Costume;
 use ow_built::Escalator;
@@ -322,6 +323,7 @@ impl People {
     ) -> Result<(), RenderError> {
         let plays = |body: &Body| body.kind == StandIn::Strumming;
         let paddles = |body: &Body| body.kind == StandIn::Paddling;
+        let kayaks = |body: &Body| body.kind == StandIn::Kayaking;
         let (seconds, dt) = (self.seconds, self.dt);
         let company = self.company(id, &body);
         // Whoever has been standing for a while stands about.
@@ -345,6 +347,7 @@ impl People {
             .in_helmet(body.mount.is_some())
             .with_guitar(plays(&body))
             .with_paddle(paddles(&body))
+            .with_two_blades(kayaks(&body))
             .with_phone(body.kind == StandIn::Filming)
             .in_costume(Costume::of(body.kind))
             .under_umbrella(body.umbrella)
@@ -360,7 +363,7 @@ impl People {
         let holds = |body: &Body| {
             (
                 plays(body),
-                paddles(body),
+                (paddles(body), kayaks(body)),
                 body.kind == StandIn::Filming,
                 Costume::of(body.kind),
                 body.umbrella,
@@ -523,6 +526,7 @@ fn standing(
         StandIn::Hanging => Pose::hanging(turns_rad),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
         StandIn::Paddling => Pose::paddling(turns_rad),
+        StandIn::Kayaking => Pose::kayaking(turns_rad),
         StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
             Pose::on(mount, turns_rad)
         }),
@@ -583,6 +587,7 @@ impl Drawn {
                 | StandIn::BearingFlag
                 | StandIn::Riding
                 | StandIn::Paddling
+                | StandIn::Kayaking
         );
         let near = company
             .sees
@@ -701,6 +706,8 @@ impl Drawn {
                 STROKES_M
             } else if body.kind == StandIn::Paddling {
                 PADDLES_M
+            } else if body.kind == StandIn::Kayaking {
+                KAYAKS_M
             } else if body.kind == StandIn::Hanging {
                 SHIMMIES_M
             } else if body.kind == StandIn::Riding {
@@ -710,7 +717,7 @@ impl Drawn {
                 stride_m(self.speed_m_s / size) * self.manner.long * size
             };
             let mut turns = along_m / stride * TAU;
-            if body.kind == StandIn::Paddling {
+            if matches!(body.kind, StandIn::Paddling | StandIn::Kayaking) {
                 // Turning a board takes strokes as well.
                 let faced = body.at.rotation.rotate(-Vec3::Z);
                 let was = self.body.at.rotation.rotate(-Vec3::Z);

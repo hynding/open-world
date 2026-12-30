@@ -26,7 +26,9 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::JetSki(_) => RideKind::JetSki,
         Craft::Paddleboard(_) => RideKind::Paddleboard,
         Craft::Windsurfer(_) => RideKind::Windsurfer,
+        Craft::Kayak(_) => RideKind::Kayak,
         Craft::Bike(_) => RideKind::Motorcycle,
+        Craft::DirtBike { .. } => RideKind::DirtBike,
         Craft::Cycle(_) => RideKind::Bicycle,
         Craft::Scooter(_) => RideKind::Scooter,
         Craft::DockCycle(_) => RideKind::DockBicycle,
@@ -51,6 +53,8 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
         | RideKind::JetSki
         | RideKind::Paddleboard
         | RideKind::Windsurfer
+        | RideKind::Kayak
+        | RideKind::DirtBike
         | RideKind::Seaplane
         | RideKind::Scooter
         | RideKind::DockBicycle

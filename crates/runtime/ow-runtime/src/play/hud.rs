@@ -1254,7 +1254,7 @@ impl Hud {
                 (-status.above_m).max(0.0),
                 status.climb_m_s
             ),
-            PlayerActivity::Paddling => {
+            PlayerActivity::Paddling | PlayerActivity::Kayaking => {
                 format!("Paddling  {:.1} km/h", status.speed_m_s.abs() * 3.6)
             }
             PlayerActivity::Sailing => sailing("Sailing", status),

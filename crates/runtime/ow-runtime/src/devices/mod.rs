@@ -256,6 +256,7 @@ impl Way {
             | PlayerActivity::Sailing
             | PlayerActivity::JetSkiing
             | PlayerActivity::Paddling
+            | PlayerActivity::Kayaking
             | PlayerActivity::Windsurfing => Self::Wheels,
             PlayerActivity::Flying => Self::Plane,
             PlayerActivity::Helicopter | PlayerActivity::Submerged => Self::Hover,

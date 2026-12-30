@@ -317,6 +317,7 @@ impl PlayServer {
             .map(|unit| self.saved_car(unit));
         let mut others: Vec<(f64, SavedCar)> = here
             .filter(|unit| self.would_be_missed(unit.used_s, unit.place.to_ecef()))
+            .filter(|unit| !self.yards.owns(unit.net_id))
             .map(|unit| (unit.used_s.unwrap_or_default(), self.saved_car(unit)))
             .collect();
         others.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -330,14 +331,16 @@ impl PlayServer {
 
     /// The motorcycles, boats and aircraft as they are kept, the last used first. A
     /// helicopter that waits on a helipad is the pad's, a scooter or a dock's bicycle is only
-    /// on hire, and a horse belongs to its stables.
+    /// on hire, and a horse belongs to its stables as what waits in a yard does to it.
     fn crafts_as_kept(&self) -> Vec<KeptCraft> {
         let mut here: Vec<(f64, KeptCraft)> = self
             .crafts
             .iter()
             .filter(|unit| {
                 let at = unit.place.to_ecef();
-                self.would_be_missed(unit.used_s, at) && !self.is_anothers(&unit.craft, at)
+                self.would_be_missed(unit.used_s, at)
+                    && !self.is_anothers(&unit.craft, at)
+                    && !self.yards.owns(unit.net_id)
             })
             .filter_map(|unit| Some((unit.used_s.unwrap_or_default(), self.kept_craft(unit)?)))
             .collect();
@@ -419,6 +422,7 @@ impl PlayServer {
                     && unit.driver.is_none()
                     && unit.used_s.is_some()
                     && !unit.mending
+                    && !self.yards.owns(unit.net_id)
                     && unit.charging.is_none()
                     && is_far(unit.place)
                     && !waits_for.contains(index)
@@ -441,6 +445,7 @@ impl PlayServer {
                     && is_far(unit.place)
                     && !self.berths.sent_out(unit.entity)
                     && !self.is_anothers(&unit.craft, unit.place.to_ecef())
+                    && !self.yards.owns(unit.net_id)
             })
             .collect();
         // From the last, as the numbers of those after it change.

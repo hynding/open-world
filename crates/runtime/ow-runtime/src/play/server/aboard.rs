@@ -1,5 +1,5 @@
 //! Showing the people on what is open to view, each on their seat: whoever
-//! steers a boat, sails a dinghy or rides, and whoever they have along.
+//! steers a boat, sails a dinghy, rides or drives a golf cart, and whoever they have along.
 
 use super::craft::Craft;
 use super::{PlayServer, Player};
@@ -70,6 +70,13 @@ fn posed(mut look: Appearance, pose: StandIn) -> Appearance {
 impl PlayServer {
     /// What a player rides, sails or steers.
     fn mount_of(&self, player: &Player, context: &ServerContext<'_>) -> Option<Mount> {
+        if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+            return Some(Mount {
+                at: *context.world.get::<Transform>(unit.entity)?,
+                look: context.world.get::<Appearance>(unit.entity)?.clone(),
+                heel_rad: 0.0,
+            });
+        }
         let unit = self.crafts.get(player.riding?)?;
         Some(Mount {
             at: *context.world.get::<Transform>(unit.entity)?,
@@ -77,7 +84,7 @@ impl PlayServer {
             heel_rad: match &unit.craft {
                 Craft::Dinghy(dinghy) => dinghy.heel_rad as f32,
                 Craft::JetSki(ski) => ski.lean_rad as f32,
-                Craft::Paddleboard(board) => board.tips_rad as f32,
+                Craft::Paddleboard(board) | Craft::Kayak(board) => board.tips_rad as f32,
                 Craft::Windsurfer(surfer) => surfer.boom_rad as f32,
                 _ => 0.0,
             },
@@ -88,7 +95,9 @@ impl PlayServer {
     /// and hides whoever is out of sight inside.
     pub(super) fn show_aboard(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
         for player in self.players.values() {
-            if player.riding.is_none() {
+            let car = player.driving.and_then(|index| self.cars.get(index));
+            let is_seen = car.is_some_and(|unit| unit.kind.is_open());
+            if player.riding.is_none() && !is_seen {
                 continue;
             }
             let at = self
@@ -99,6 +108,8 @@ impl PlayServer {
                 let pose = match on.map(|unit| &unit.craft) {
                     Some(Craft::Paddleboard(_)) => StandIn::Paddling,
                     Some(Craft::Windsurfer(_)) => StandIn::Windsurfing,
+                    Some(Craft::Kayak(_)) => StandIn::Kayaking,
+                    None => StandIn::Sitting,
                     _ => StandIn::Riding,
                 };
                 let mut look = posed(self.person_appearance(), pose);

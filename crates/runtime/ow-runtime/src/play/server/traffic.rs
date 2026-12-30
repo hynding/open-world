@@ -60,7 +60,9 @@ use ow_traffic::{
     Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, Manner, RoadClass,
     TrafficRules, height_on, length_of, place_on, share_on_road, weather_speed_factor,
 };
-use ow_vehicles::{BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, VAN_PAINTS};
+use ow_vehicles::{
+    BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS, VAN_PAINTS,
+};
 use ow_weather::Weather;
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
@@ -371,6 +373,7 @@ const KIND_LOTS: u64 = 60;
 const SPORTS_LOTS: u64 = 4;
 const VAN_LOTS: u64 = 5;
 const BOX_TRUCK_LOTS: u64 = 2;
+const TOW_TRUCK_LOTS: u64 = 1;
 
 /// How much more red and more blue there is in the paint of some cars.
 const TINTS: [[f32; 2]; 5] = [
@@ -772,6 +775,8 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
         &VAN_PAINTS
     } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS {
         &BOX_TRUCK_PAINTS
+    } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS + TOW_TRUCK_LOTS {
+        &TOW_TRUCK_PAINTS
     } else {
         return plain_paint(id);
     };

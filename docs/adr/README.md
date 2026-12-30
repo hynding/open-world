@@ -407,3 +407,6 @@ core crate, and any exception to the engineering standards.
 | [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
 | [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
 | [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
+| [0800](0800-hitches-are-forces.md) | What is towed is held by forces, and nothing is joined |
+| [0801](0801-dirt-bikes-and-kayaks.md) | A dirt bike flies when the ground falls away, and a kayak is a board with a hollow |
+| [0802](0802-yards.md) | Vehicles wait in yards that the game names |
