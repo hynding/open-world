@@ -262,6 +262,8 @@ pub(crate) struct DrawnBuilt {
     /// The least rectangle that holds every point of those roads, when
     /// there are any.
     roads_extent: Option<GeoRect>,
+    /// The least rectangle that holds every corner of its buildings, when there are any.
+    buildings_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
     /// The awnings over its shops.
@@ -1314,14 +1316,22 @@ pub(crate) struct MadeBuilt {
     high_m: f64,
 }
 
-/// The least rectangle that holds every point of some roads.
-fn extent_of(roads: &[Road]) -> Option<GeoRect> {
-    roads
-        .iter()
-        .flat_map(|road| &road.points)
-        .map(|point| {
-            let latitude_rad = point.point.latitude_deg.to_radians();
-            let longitude_rad = point.point.longitude_deg.to_radians();
+/// The points of a road.
+fn points_of(road: &Road) -> impl Iterator<Item = GeoPoint> + '_ {
+    road.points.iter().map(|point| point.point)
+}
+
+/// The corners of a building.
+fn corners_of(building: &Building) -> impl Iterator<Item = GeoPoint> + '_ {
+    building.footprint.iter().copied()
+}
+
+/// The least rectangle that holds some places.
+fn extent_of(places: impl Iterator<Item = GeoPoint>) -> Option<GeoRect> {
+    places
+        .map(|place| {
+            let latitude_rad = place.latitude_deg.to_radians();
+            let longitude_rad = place.longitude_deg.to_radians();
             GeoRect {
                 west_rad: longitude_rad,
                 south_rad: latitude_rad,
@@ -1715,6 +1725,7 @@ fn made_of(making: Making) -> MadeBuilt {
             parts: Vec::new(),
             trees: Arc::new(tile.trees),
             felled,
+            buildings_extent: extent_of(tile.buildings.iter().flat_map(corners_of)),
             buildings: Arc::new(tile.buildings),
             places: Arc::new(tile.places),
             standing: Arc::new(tile.standing),
@@ -1732,7 +1743,7 @@ fn made_of(making: Making) -> MadeBuilt {
             lights_down,
             lamps_out,
             labels: tile.labels,
-            roads_extent: extent_of(&tile.roads),
+            roads_extent: extent_of(tile.roads.iter().flat_map(points_of)),
             roads: Arc::new(tile.roads),
             signs,
             awnings,
@@ -2276,7 +2287,10 @@ impl BuiltLayer {
     ) -> Option<f64> {
         self.tiles
             .held()
-            .filter(|(_, _, shown)| *shown)
+            .filter(|(_, drawn, shown)| {
+                let extent = drawn.buildings_extent;
+                *shown && extent.is_some_and(|it| it.contains(latitude_rad, longitude_rad))
+            })
             .filter_map(|(_, drawn, _)| {
                 flat_top_under(&drawn.buildings, latitude_rad, longitude_rad, feet_m)
             })
@@ -2287,13 +2301,23 @@ impl BuiltLayer {
     /// of the buildings being drawn is, in metres, when one is in the way.
     pub fn wall_between(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
         let (start, end) = (from.to_ecef(), to.to_ecef());
+        let between = GeoRect {
+            west_rad: from.longitude_rad.min(to.longitude_rad),
+            south_rad: from.latitude_rad.min(to.latitude_rad),
+            east_rad: from.longitude_rad.max(to.longitude_rad),
+            north_rad: from.latitude_rad.max(to.latitude_rad),
+        };
         self.tiles
             .held()
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| {
                 let met = drawn.awnings.iter().filter_map(|it| it.met(start, end));
-                met.map(|share| share * start.distance(end))
-                    .chain(wall_between(&drawn.buildings, from, to))
+                met.map(|share| share * start.distance(end)).chain(
+                    drawn
+                        .buildings_extent
+                        .filter(|extent| extent.intersects(&between))
+                        .and_then(|_| wall_between(&drawn.buildings, from, to)),
+                )
             })
             .min_by(f64::total_cmp)
     }
