@@ -654,6 +654,8 @@ struct Room {
     floor_m: f64,
     /// The height of its ceiling, in the same.
     ceiling_m: f64,
+    /// The height of the underside of its ceiling, in the same: over that is the next floor.
+    under_m: f64,
     /// Where its lamp is, or one of them, in Earth-centred metres.
     lamp: DVec3,
     /// Where the light that falls out of its windows comes from, in the same.
@@ -669,6 +671,7 @@ impl Room {
             building,
             floor_m: f64::from(door.floor_m),
             ceiling_m: f64::from(door.floor_m) + ROOM_HEIGHT_M,
+            under_m: f64::from(door.floor_m) + ROOM_HEIGHT_M,
             lamp: from_door(
                 door,
                 ROOM_LAMP_IN_M,
@@ -677,6 +680,16 @@ impl Room {
             before: from_door(door, -BEFORE_WINDOWS_M.0, BEFORE_WINDOWS_M.1),
             is_a_door: false,
         }
+    }
+
+    /// How far along the way from a place in the room to another the ceiling is, 0 to 1, if that
+    /// is higher.
+    fn ceiling_met(&self, from: &Geodetic, to: &Geodetic) -> Option<f64> {
+        // The eye keeps so far under it that it is not cut off, in metres.
+        const CLEAR_M: f64 = 0.2;
+        let up_m = to.height_m - from.height_m;
+        let most_m = self.under_m - CLEAR_M;
+        (up_m > 0.0 && to.height_m > most_m).then(|| ((most_m - from.height_m) / up_m).max(0.0))
     }
 
     /// Whether a place is in the room, given the tile's buildings.
@@ -803,6 +816,7 @@ fn home_rooms(tile: &BuiltTile, breached: &Breached) -> Vec<Room> {
             building: room.building,
             floor_m: room.floor_m,
             ceiling_m,
+            under_m: room.ceiling_m,
             lamp: *lamp,
             before: *lamp,
             is_a_door: false,
@@ -2617,6 +2631,16 @@ impl BuiltLayer {
                     let share = it.met(start, end)?;
                     (!drawn.is_by_a_ruin(Geodetic::from_ecef(it.middle))).then_some(share)
                 });
+                let rooms = drawn.rooms.iter().chain(&drawn.home_rooms);
+                let ceilings = rooms.filter_map(move |room| {
+                    (!room.is_a_door
+                        && room.lamp.distance(start) < ROOM_ACROSS_M
+                        && drawn.stands(room.building)
+                        && room.has(&drawn.buildings, &from))
+                    .then(|| room.ceiling_met(&from, &to))
+                    .flatten()
+                });
+                let met = met.chain(ceilings);
                 met.map(|share| share * start.distance(end)).chain(
                     drawn
                         .buildings_extent

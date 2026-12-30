@@ -220,17 +220,27 @@ impl Home {
         let stairs = (rise_m > 0.0)
             .then(|| stairs_in(&outline, behind.door, rise_m))
             .flatten();
-        if stairs.is_none() {
-            // There is no way up.
-            levels.truncate(1);
-        }
-        Some(Self {
+        let mut home = Self {
             outline,
             levels,
             door: behind.door,
             inward: behind.inward,
             stairs,
-        })
+        };
+        let is_whole = |level: usize| {
+            let floor = home.floor_of(level);
+            let cut: f64 = triangulate(&floor)
+                .iter()
+                .map(|three| signed_area_m2(&three.map(|corner| floor[corner])).max(0.0))
+                .sum();
+            (cut - signed_area_m2(&floor)).abs() < 0.05
+        };
+        if stairs.is_none() || !(1..home.levels.len()).all(is_whole) {
+            // There is no way up, or no floor there with a gap over the stairs.
+            home.levels.truncate(1);
+            home.stairs = None;
+        }
+        Some(home)
     }
 
     /// The outline of the floor of a storey, with a gap over the stairs that come up to it. The
@@ -842,6 +852,38 @@ mod tests {
     use ow_math::Vec3;
 
     const OPEN: u64 = 1 << OPEN_DOOR;
+
+    #[test]
+    fn a_floor_covers_all_but_its_gap_however_the_stairs_lie_along_the_wall() {
+        // The door at a wall that does not run along the axes, so that nothing lies quite on a
+        // line with anything else.
+        for turn in 0..40 {
+            let (east, north) = (f64::from(turn) * 0.157).sin_cos();
+            let place = |x: f64, y: f64| (x * north - y * east, x * east + y * north);
+            let outline =
+                [(0.0, 0.0), (13.7, 0.0), (13.7, 11.3), (0.0, 11.3)].map(|(x, y)| place(x, y));
+            for (from_m, wide_m) in [(4.1, 1.13), (0.0, 1.0), (7.3, 0.97)] {
+                let gap = [
+                    place(from_m, 0.0),
+                    place(from_m, wide_m),
+                    place(from_m + 3.3, wide_m),
+                    place(from_m + 3.3, 0.0),
+                ];
+                let mut floor = outline.to_vec();
+                floor.splice(1..1, gap);
+                let area_m2: f64 = ow_math::polygon::triangulate(&floor)
+                    .iter()
+                    .map(|corners| signed_area_m2(&corners.map(|corner| floor[corner])))
+                    .inspect(|area_m2| assert!(*area_m2 > -1e-6, "{turn} {from_m}: {area_m2}"))
+                    .sum();
+                let covered = 13.7 * 11.3 - 3.3 * wide_m;
+                assert!(
+                    (area_m2 - covered).abs() < 1e-3,
+                    "{turn} {from_m}: {area_m2}"
+                );
+            }
+        }
+    }
 
     /// A house of two storeys north of a street.
     fn tall() -> BuiltTile {
