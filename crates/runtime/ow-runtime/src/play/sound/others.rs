@@ -76,6 +76,8 @@ const HOOVES_WITHIN_M: f64 = 60.0;
 /// the speed that sliding was made to sound at, in metres per second.
 const ROLLS_DB: f32 = 7.0;
 const SLIDES_AT_M_S: f32 = 5.0;
+/// A kayak that goes slower than this is not paddled, in metres per second.
+const PADDLED_FROM_M_S: f64 = 0.7;
 /// How far off what people do is heard, in metres.
 const MOVES_WITHIN_M: f64 = 40.0;
 /// The speeds a horse goes over from a walk to a trot at, and from a trot to a gallop, in
@@ -453,7 +455,9 @@ impl Others {
                     self.steps(entity, &mover, scene, mixer);
                 }
                 StandIn::Kayak | StandIn::Paddleboard => {
-                    if mover.stride_m > f64::from(dips_every_m(*kind)) {
+                    // One that lies at its mooring only sways.
+                    let is_paddled = mover.velocity.length() > PADDLED_FROM_M_S;
+                    if is_paddled && mover.stride_m > f64::from(dips_every_m(*kind)) {
                         if let Some(held) = self.movers.get_mut(&(false, entity.id.0)) {
                             held.stride_m = 0.0;
                         }

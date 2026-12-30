@@ -5,7 +5,7 @@
 
 use crate::devices::Shown;
 use crate::play::films::album::{Album, MOST_SHOTS};
-use crate::play::films::avi::Avi;
+use crate::play::films::avi::{Avi, MOMENT_BYTES};
 use crate::play::films::keeper::{Keeper, Standing};
 use crate::play::films::minutes;
 use crate::play::films::shot::{Angle, Operator, SHORTEST_SHOT_S, Shot, Sight};
@@ -1154,24 +1154,23 @@ impl Studio {
         })
     }
 
-    /// Has the frame that is drawn now heard onto the film that is written. `live` is what the
-    /// player hears the world with through `audio`, and `velocity` how fast the ear moves, in
-    /// metres per second.
-    pub(super) fn record(
-        &mut self,
-        audio: &mut dyn AudioPort,
-        live: &WorldSound,
-        scene: &SoundScene<'_>,
-        velocity: Vec3,
-        fixed: &[FixedSound],
-    ) {
+    /// Has the film that is about to be written heard, if there are tapes. `live` is what the
+    /// player hears the world with through `audio`.
+    pub(super) fn open_tape(&mut self, audio: &mut dyn AudioPort, live: &WorldSound) {
+        let is_new = self.page == Page::Making && !self.making.has_looked;
+        if is_new {
+            self.making.has_looked = true;
+            self.making.sound = FilmSound::new(audio, live);
+        }
+    }
+
+    /// Has the frame that is drawn now heard onto the film that is written, by an ear that
+    /// moves at `velocity` metres per second.
+    pub(super) fn record(&mut self, scene: &SoundScene<'_>, velocity: Vec3, fixed: &[FixedSound]) {
         let Some(now) = self.now.as_ref().filter(|_| self.page == Page::Making) else {
             return;
         };
         let making = &mut self.making;
-        if !std::mem::replace(&mut making.has_looked, true) {
-            making.sound = FilmSound::new(audio, live);
-        }
         let Some(sound) = &mut making.sound else {
             return;
         };
@@ -1194,7 +1193,13 @@ impl Studio {
             return;
         }
         match context.ports.render.copy_picture(PICTURE_PX) {
-            Ok(request) => self.making.asked.push_back(request),
+            Ok(request) => {
+                self.making.asked.push_back(request);
+                // Nothing is heard where whoever is filmed is not there yet.
+                let moments = (FILM_SOUND_HZ / PICTURES_A_SECOND) as usize;
+                let silence = || vec![0; moments * MOMENT_BYTES as usize];
+                (self.making.heard).resize_with(self.making.asked.len(), silence);
+            }
             Err(why) => {
                 context.tell(format!("The film was not finished: {why}"));
                 self.back_to(Page::Film(0));

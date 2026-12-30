@@ -2147,7 +2147,7 @@ impl EarthViewer {
         if film.as_ref().is_some_and(|film| film.is_made) {
             let fixed = &self.config.fixed_sounds;
             let ear_m_s = velocity.as_vec3();
-            (self.studio).record(audio, &play.sound, &scene, ear_m_s, fixed);
+            self.studio.record(&scene, ear_m_s, fixed);
             // One frame of it takes as long as it takes, so nobody listens meanwhile.
             play.sound.rest(audio, &scene);
         } else {
@@ -2196,6 +2196,9 @@ impl EarthViewer {
         };
         if let Some(words) = self.studio.step(context, busy, settled, &here) {
             self.tell(words);
+        }
+        if let Some(play) = &self.play {
+            (self.studio).open_tape(context.ports.audio.as_mut(), &play.sound);
         }
         if let Some(Ask::Camera(front)) = self.studio.take_ask()
             && let Some(play) = &mut self.play

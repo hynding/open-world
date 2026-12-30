@@ -11,7 +11,7 @@ pub(crate) const MOST_BYTES: usize = 240 * 1024 * 1024;
 const BEFORE_PICTURES: usize = 224;
 const FOR_SOUND: usize = 102;
 /// The bytes of one moment of sound: two samples of 16 bits.
-const MOMENT_BYTES: u32 = 4;
+pub(crate) const MOMENT_BYTES: u32 = 4;
 /// What pictures and sound are called in the file.
 const PICTURE: [u8; 4] = *b"00dc";
 const SOUND: [u8; 4] = *b"01wb";
