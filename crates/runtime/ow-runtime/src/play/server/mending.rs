@@ -69,7 +69,7 @@ fn thing_of(key: ObjectKey) -> ObjectKey {
 }
 
 /// Where the things of a tile stand, by their kind and number, in radians.
-fn places_in(tile: &BuiltTile, worked: &BuiltWork) -> BTreeMap<ObjectKey, (f64, f64)> {
+fn places_in(tile: &BuiltTile, worked: &BuiltWork) -> Places {
     let trees = (0_u32..).zip(&tile.trees).map(|(number, tree)| {
         let key = ObjectKey::new(ObjectKind::Tree, number);
         (key, (tree.point.latitude_deg, tree.point.longitude_deg))
@@ -104,11 +104,7 @@ fn apart_m(one: (f64, f64), other: (f64, f64)) -> f64 {
 }
 
 /// The thing of a kind that stands where one with this number stood.
-fn found_again(
-    key: ObjectKey,
-    stood: (f64, f64),
-    places: &BTreeMap<ObjectKey, (f64, f64)>,
-) -> Option<ObjectKey> {
+fn found_again(key: ObjectKey, stood: (f64, f64), places: &Places) -> Option<ObjectKey> {
     let within_m = if key.kind == ObjectKind::Building {
         SAME_BUILDING_WITHIN_M
     } else {
@@ -221,6 +217,9 @@ impl Mending {
     }
 }
 
+/// The latitude and longitude, in radians, at which the things of one tile stand.
+type Places = BTreeMap<ObjectKey, (f64, f64)>;
+
 impl PlayServer {
     /// Holds the records of a save against the tiles that have come: each goes to what stands
     /// where the thing stood.
@@ -228,7 +227,7 @@ impl PlayServer {
         if self.mending.unsettled.is_empty() {
             return;
         }
-        let come: Vec<(TileId, BTreeMap<ObjectKey, (f64, f64)>)> = self
+        let come: Vec<(TileId, Places)> = self
             .ground
             .built_worked()
             .filter(|(tile, _)| self.mending.unsettled.contains(&tile.id))
