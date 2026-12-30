@@ -196,8 +196,9 @@ pub struct PatrolReport {
 }
 
 /// Drives a player along the wide road, past its lights, for so many seconds or until the
-/// police on patrol see something. Returns what the law has done.
-fn drive_past(session: &mut Session, for_s: f64) -> Result<LawWatch, String> {
+/// police on patrol see something. Returns what the law has done, and how far east of the start
+/// that brought them, in metres.
+fn drive_past(session: &mut Session, for_s: f64) -> Result<(LawWatch, f64), String> {
     session.set(|input| input.forward = 1.0);
     let mut driven_s = 0.0;
     while driven_s < for_s && resource::<LawWatch>(session).seen_driving == 0 {
@@ -205,9 +206,9 @@ fn drive_past(session: &mut Session, for_s: f64) -> Result<LawWatch, String> {
         driven_s += 0.25;
     }
     session.set(|input| input.forward = -1.0);
-    session.until("stopping", 10.0, |m| m.speed_m_s < 0.5)?;
+    let at_m = session.until("stopping", 10.0, |m| m.speed_m_s < 0.5)?.east_m;
     session.set(|input| input.forward = 0.0);
-    Ok(resource(session))
+    Ok((resource(session), at_m))
 }
 
 /// Has a player drive over a red light and too fast on `physics`, with every car on the
@@ -216,9 +217,10 @@ fn drive_past(session: &mut Session, for_s: f64) -> Result<LawWatch, String> {
 pub fn check_patrol(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PatrolReport, String> {
     let stopped_for = |rules: &[(&str, f64)]| -> Result<(i64, f64), String> {
         let mut session = seated(physics(), rules)?;
-        let seen = drive_past(&mut session, 20.0)?;
+        let (seen, at_m) = drive_past(&mut session, 20.0)?;
         expect(seen.seen_driving == 1 && seen.searches == 1, || {
-            format!("the police on patrol did not mind it: {seen:?}")
+            let cars = session.traffic();
+            format!("nobody on patrol minded it by {at_m:.0} m east, with {cars:.0?}: {seen:?}")
         })?;
         until_stopped(&mut session)?;
         let after: LawWatch = resource(&session);
@@ -236,7 +238,7 @@ pub fn check_patrol(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Patrol
     })?;
     let nobody = ("law.patrol_share", 0.0);
     let mut session = seated(physics(), &[red, nobody, ("law.too_fast_times", 0.4)])?;
-    let watch = drive_past(&mut session, 12.0)?;
+    let (watch, _) = drive_past(&mut session, 12.0)?;
     expect(watch.seen_driving == 0 && watch.searches == 0, || {
         format!("nobody was there to see it: {watch:?}")
     })?;
