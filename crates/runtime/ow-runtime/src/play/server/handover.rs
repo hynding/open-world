@@ -23,7 +23,7 @@ use ow_session::{
     Across, Appearance, Guise, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn,
 };
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
-use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Leap, Paddleboard, Sub, Windsurfer};
+use ow_vehicles::{Bike, Boat, Dinghy, Flight, JetSki, Leap, Paddleboard, Sub, Windsurfer};
 use std::collections::BTreeMap;
 
 /// How far past the edge of this server's area a player is before they
@@ -920,8 +920,10 @@ impl PlayServer {
                                 | RideKind::JetSki
                                 | RideKind::Paddleboard
                                 | RideKind::Windsurfer
+                                | RideKind::DirtBike
                                 | RideKind::Horse,
                             ) => " riding",
+                            Some(RideKind::Kayak) => " in a kayak",
                             Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
                             Some(RideKind::Aeroplane | RideKind::Seaplane) => " flying",
@@ -1025,19 +1027,22 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
     Some(match craft {
         // It goes in its rider's bag.
         Craft::Skateboard(_) => return None,
-        Craft::Bike(bike) | Craft::Cycle(bike) | Craft::DockCycle(bike) | Craft::Scooter(bike) => {
-            HandedRide {
-                kind: match craft {
-                    Craft::Cycle(_) => RideKind::Bicycle,
-                    Craft::DockCycle(_) => RideKind::DockBicycle,
-                    Craft::Scooter(_) => RideKind::Scooter,
-                    _ => RideKind::Motorcycle,
-                },
-                heading_rad: bike.heading_rad,
-                speed_m_s: bike.speed_m_s.max(0.0) as f32,
-                ..still
-            }
-        }
+        Craft::Bike(bike)
+        | Craft::DirtBike { bike, .. }
+        | Craft::Cycle(bike)
+        | Craft::DockCycle(bike)
+        | Craft::Scooter(bike) => HandedRide {
+            kind: match craft {
+                Craft::Cycle(_) => RideKind::Bicycle,
+                Craft::DockCycle(_) => RideKind::DockBicycle,
+                Craft::Scooter(_) => RideKind::Scooter,
+                Craft::DirtBike { .. } => RideKind::DirtBike,
+                _ => RideKind::Motorcycle,
+            },
+            heading_rad: bike.heading_rad,
+            speed_m_s: bike.speed_m_s.max(0.0) as f32,
+            ..still
+        },
         Craft::Horse { horse, coat, .. } => HandedRide {
             kind: RideKind::Horse,
             heading_rad: horse.heading_rad,
@@ -1057,8 +1062,12 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
             speed_m_s: ski.hull.speed_m_s as f32,
             ..still
         },
-        Craft::Paddleboard(board) => HandedRide {
-            kind: RideKind::Paddleboard,
+        Craft::Paddleboard(board) | Craft::Kayak(board) => HandedRide {
+            kind: if matches!(craft, Craft::Kayak(_)) {
+                RideKind::Kayak
+            } else {
+                RideKind::Paddleboard
+            },
             heading_rad: board.hull.heading_rad,
             speed_m_s: board.hull.speed_m_s as f32,
             ..still
@@ -1139,6 +1148,10 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
     };
     match ride.kind {
         RideKind::Motorcycle => Craft::Bike(bike),
+        RideKind::DirtBike => Craft::DirtBike {
+            bike,
+            flight: Flight::default(),
+        },
         RideKind::Bicycle => Craft::Cycle(bike),
         RideKind::DockBicycle => Craft::DockCycle(bike),
         RideKind::Scooter => Craft::Scooter(bike),
@@ -1157,10 +1170,14 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             ski.hull.speed_m_s = speed_m_s;
             Craft::JetSki(ski)
         }
-        RideKind::Paddleboard => {
+        RideKind::Paddleboard | RideKind::Kayak => {
             let mut board = Paddleboard::new(at, ride.heading_rad);
             board.hull.speed_m_s = speed_m_s;
-            Craft::Paddleboard(board)
+            if ride.kind == RideKind::Kayak {
+                Craft::Kayak(board)
+            } else {
+                Craft::Paddleboard(board)
+            }
         }
         RideKind::Windsurfer => {
             let mut surfer = Windsurfer::new(at, ride.heading_rad);
@@ -1236,9 +1253,14 @@ mod tests {
             Craft::Dinghy(dinghy),
             Craft::JetSki(ski),
             Craft::Paddleboard(board),
+            Craft::Kayak(board),
             Craft::Windsurfer(surfer),
             Craft::Sub(sub),
             Craft::Bike(bike),
+            Craft::DirtBike {
+                bike,
+                flight: Flight::default(),
+            },
             Craft::Cycle(bike),
             Craft::DockCycle(bike),
             Craft::Scooter(bike),

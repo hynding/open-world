@@ -387,20 +387,33 @@ impl PeerView {
         self.allowance = (self.allowance + rules.budget_bytes_s * every as f64 / tick_hz)
             .min(rules.budget_bytes_s.max(0.0));
 
-        let mut wanted: BTreeMap<NetId, ()> = BTreeMap::new();
+        // Both are in the order of the identifiers, so one walk along them together finds
+        // what was sent of each and which are there no more.
+        let mut entities: Vec<&ReplicatedEntity> = snapshot.entities.iter().collect();
+        if !entities.is_sorted_by_key(|entity| entity.id) {
+            entities.sort_by_key(|entity| entity.id);
+        }
+        let mut sent = self.sent.iter().peekable();
+        let mut gone: Vec<NetId> = Vec::new();
         let mut due: Vec<Due<'_>> = Vec::new();
-        for entity in &snapshot.entities {
+        for entity in entities {
             let distance = eye.map_or(0.0, |eye| (entity.transform.translation - eye).length());
             if distance > rules.interest_m && extent_m(entity) < rules.large_m {
                 continue;
             }
-            wanted.insert(entity.id, ());
+            while let Some((id, _)) = sent.next_if(|(id, _)| **id < entity.id) {
+                gone.push(*id);
+            }
+            let known = sent.next_if(|(id, _)| **id == entity.id);
+            // Whatever has come back is not to be forgotten after all.
+            if known.is_none() && !self.farewells.is_empty() {
+                self.farewells.remove(&entity.id);
+            }
             let millimetres = (distance * 1000.0).min(1e15) as u64;
             // What has waited so long that the client has forgotten it
             // is new to the client again.
-            let held = self
-                .sent
-                .get(&entity.id)
+            let held = known
+                .map(|(_, sent)| sent)
                 .filter(|sent| tick.saturating_sub(sent.told) < keep_ticks);
             match held {
                 None => due.push(Due {
@@ -453,18 +466,11 @@ impl PeerView {
         }
         due.sort_by_key(|due| (due.rank, due.entity.id));
 
-        let gone: Vec<NetId> = self
-            .sent
-            .keys()
-            .filter(|id| !wanted.contains_key(id))
-            .copied()
-            .collect();
+        gone.extend(sent.map(|(id, _)| *id));
         for id in &gone {
             self.sent.remove(id);
             self.farewells.insert(*id, FAREWELLS);
         }
-        // Whatever has come back is not to be forgotten after all.
-        self.farewells.retain(|id, _| !wanted.contains_key(id));
         let gone: Vec<NetId> = self.farewells.keys().copied().collect();
         self.farewells.retain(|_, left| {
             *left -= 1;

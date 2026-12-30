@@ -8,10 +8,10 @@ use ow_math::Vec3;
 use ow_port_render::MeshData;
 use ow_vehicles::car_part;
 
-const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
+pub(crate) const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const RIM: [f32; 4] = [0.42, 0.43, 0.45, 1.0];
-const STEEL: [f32; 4] = [0.3, 0.31, 0.32, 1.0];
-const PLATE: [f32; 4] = [0.85, 0.85, 0.82, 1.0];
+pub(crate) const STEEL: [f32; 4] = [0.3, 0.31, 0.32, 1.0];
+pub(crate) const PLATE: [f32; 4] = [0.85, 0.85, 0.82, 1.0];
 const BLINKER: [f32; 4] = [0.8, 0.32, 0.03, 1.0];
 /// The box of a truck, and what is in it when its door is gone.
 const BOX: [f32; 4] = [0.74, 0.75, 0.76, 1.0];
@@ -32,24 +32,24 @@ const ARCH_SIDES: u32 = 12;
 /// The body of a van or the cab of a truck, by how high up it is: each place says how high,
 /// as a share of the height, how far back its front is there, as a share of the length, and
 /// how far out its sides are, as a share of the half width.
-type Level = (f32, f32, f32);
+pub(crate) type Level = (f32, f32, f32);
 
 /// Where the parts of one are.
-struct Plan {
-    levels: &'static [Level],
+pub(crate) struct Plan {
+    pub(crate) levels: &'static [Level],
     /// Where the body ends, as a share of the length.
-    back: f32,
+    pub(crate) back: f32,
     /// The levels the hood and the windscreen reach between.
-    hood: (usize, usize),
-    screen: (usize, usize),
+    pub(crate) hood: (usize, usize),
+    pub(crate) screen: (usize, usize),
     /// Where the side windows and the doors begin and end along the length, and how high the
     /// foot and the top of the windows are.
-    door: (f32, f32),
-    window: (f32, f32),
+    pub(crate) door: (f32, f32),
+    pub(crate) window: (f32, f32),
     /// Where the axles are along the length.
-    axles: (f32, f32),
+    pub(crate) axles: (f32, f32),
     /// The radius of the wheels, as a share of the height.
-    wheel: f32,
+    pub(crate) wheel: f32,
 }
 
 const VAN: Plan = Plan {
@@ -94,18 +94,18 @@ const BOX_FROM: f32 = 0.285;
 const BOX_FLOOR: f32 = 0.31;
 
 /// Places on a body of a size that stands on `floor`.
-struct Body {
-    plan: &'static Plan,
-    size: Vec3,
-    floor: f32,
+pub(crate) struct Body {
+    pub(crate) plan: &'static Plan,
+    pub(crate) size: Vec3,
+    pub(crate) floor: f32,
 }
 
 impl Body {
-    fn z(&self, along: f32) -> f32 {
+    pub(crate) fn z(&self, along: f32) -> f32 {
         (along - 0.5) * self.size.z
     }
 
-    fn y(&self, up: f32) -> f32 {
+    pub(crate) fn y(&self, up: f32) -> f32 {
         self.floor + self.size.y * up
     }
 
@@ -190,7 +190,7 @@ fn push_part(
 }
 
 /// Adds the body itself: a ring of eight corners at each level, joined to the next.
-fn push_shell(mesh: &mut MeshData, body: &Body, color: [f32; 4]) {
+pub(crate) fn push_shell(mesh: &mut MeshData, body: &Body, color: [f32; 4]) {
     let back = body.z(body.plan.back);
     let ring = |level: &Level| {
         let (front, half) = (body.z(level.1), body.size.x * 0.5 * level.2);
@@ -244,7 +244,7 @@ fn push_arch(mesh: &mut MeshData, middle: Vec3, radius: f32, lowest: f32, side: 
     }
 }
 
-fn push_wheels(mesh: &mut MeshData, body: &Body, half: f32, marks: &mut Marks) {
+pub(crate) fn push_wheels(mesh: &mut MeshData, body: &Body, half: f32, marks: &mut Marks) {
     let radius = body.size.y * body.plan.wheel;
     for side in [-1.0_f32, 1.0] {
         for (number, axle) in [body.plan.axles.0, body.plan.axles.1]
@@ -271,7 +271,7 @@ fn push_wheels(mesh: &mut MeshData, body: &Body, half: f32, marks: &mut Marks) {
 }
 
 /// Adds the windows, the doors, the lamps and what else is on a van or on the cab of a truck.
-fn push_fittings(mesh: &mut MeshData, body: &Body, color: [f32; 4], marks: &mut Marks) {
+pub(crate) fn push_fittings(mesh: &mut MeshData, body: &Body, color: [f32; 4], marks: &mut Marks) {
     let plan = body.plan;
     let up = |index: usize| plan.levels.get(index).map_or(0.5, |level| level.0);
     let (w, h) = (body.size.x, body.size.y);
@@ -406,7 +406,12 @@ fn push_van_back(mesh: &mut MeshData, body: &Body, color: [f32; 4], marks: &mut 
     }
 }
 
-fn push_rear_bumper(mesh: &mut MeshData, at: Vec3, (wide, high): (f32, f32), marks: &mut Marks) {
+pub(crate) fn push_rear_bumper(
+    mesh: &mut MeshData,
+    at: Vec3,
+    (wide, high): (f32, f32),
+    marks: &mut Marks,
+) {
     if marks.is_open(car_part::REAR_BUMPER) {
         let beam = at - Vec3::Z * 0.05;
         push_box(mesh, beam, Vec3::new(wide * 0.6, high * 0.4, 0.05), STEEL);

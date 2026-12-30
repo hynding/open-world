@@ -545,10 +545,18 @@ pub(super) fn board(speed_m_s: f32) -> Option<Sounding> {
     (speed_m_s > 0.4).then_some(sounding)
 }
 
+/// Whether a kind of car has a diesel engine.
+pub(super) fn has_a_diesel(kind: CarKind) -> bool {
+    matches!(kind, CarKind::BoxTruck | CarKind::TowTruck)
+}
+
 /// Whether something beeps as it goes backwards.
 pub(super) fn beeps(kind: StandIn, size: Vec3) -> bool {
     match kind {
-        StandIn::Car => matches!(CarKind::of_size(size), CarKind::BoxTruck | CarKind::Van),
+        StandIn::Car => matches!(
+            CarKind::of_size(size),
+            CarKind::BoxTruck | CarKind::TowTruck | CarKind::Van
+        ),
         StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching
         | StandIn::GarbageTruckTipping
@@ -598,9 +606,11 @@ fn vehicle(
     match kind {
         StandIn::Car if runs => {
             let kind = CarKind::of_size(size);
-            if kind.is_electric() {
+            if !kind.is_driven() {
+                // A trailer only rolls.
+            } else if kind.is_electric() {
                 hold("engine", motor(speed));
-            } else if kind == CarKind::BoxTruck {
+            } else if has_a_diesel(kind) {
                 hold("engine", diesel(turns_at(speed) * DIESEL_SHARE));
             } else {
                 for (sounding, _) in engine(kind, turns_at(speed), from) {
@@ -756,9 +766,11 @@ fn vehicle(
             hold("cloth", Sounding::here(Recipe::Flutter).louder(6.0))
         }
         StandIn::Parachutist => hold("cloth", Sounding::here(Recipe::Flutter).louder(-8.0)),
-        StandIn::Surfer | StandIn::Dinghy | StandIn::Paddleboard | StandIn::WindBoardSailed => {
-            hold("wash", wash(speed))
-        }
+        StandIn::Surfer
+        | StandIn::Dinghy
+        | StandIn::Paddleboard
+        | StandIn::Kayak
+        | StandIn::WindBoardSailed => hold("wash", wash(speed)),
         _ => {}
     }
 }

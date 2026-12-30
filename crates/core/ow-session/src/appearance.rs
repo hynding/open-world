@@ -381,11 +381,17 @@ pub enum StandIn {
     /// Mud that has run out over the ground, thin at its edge. The size is width, height in
     /// the middle and depth; the origin is under its middle.
     Mud,
+    /// A kayak with nobody in it, measured as a boat is.
+    Kayak,
+    /// A person who sits low with their legs ahead of them and a paddle with two blades in
+    /// their hands, measured as they are standing. The client has them make strokes as they
+    /// go.
+    Kayaking,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 126] = [
+    pub const ALL: [Self; 128] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -512,6 +518,8 @@ impl StandIn {
         Self::Wallet,
         Self::Wedding,
         Self::Mud,
+        Self::Kayak,
+        Self::Kayaking,
     ];
 
     /// Whether it is a whole person, who has looks of their own.
@@ -525,6 +533,7 @@ impl StandIn {
                 | Self::Riding
                 | Self::Paddling
                 | Self::Windsurfing
+                | Self::Kayaking
                 | Self::Drumming
                 | Self::BearingFlag
                 | Self::Gowned

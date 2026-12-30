@@ -19,6 +19,7 @@ use crate::helicopter_mesh::{hub, push_helicopter, rotor_mesh};
 use crate::horse_mesh::push_horse;
 use crate::ice_cream_truck_mesh::push_ice_cream_truck;
 use crate::jet_ski_mesh::push_jet_ski;
+use crate::kayak_mesh::push_kayak;
 use crate::occasion_mesh::{push_clean_up, push_float, push_litter, push_wallet, push_wedding};
 use crate::plane_mesh::push_plane;
 use crate::play::lamps::shown_by;
@@ -1195,6 +1196,7 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Hosing
         | StandIn::Paddling
         | StandIn::Windsurfing
+        | StandIn::Kayaking
         | StandIn::Drumming
         | StandIn::BearingFlag
         | StandIn::Gowned
@@ -1204,6 +1206,7 @@ pub(crate) fn figure_mesh_of(
             let looks = looks
                 .with_guitar(kind == StandIn::Strumming)
                 .with_paddle(kind == StandIn::Paddling)
+                .with_two_blades(kind == StandIn::Kayaking)
                 .with_phone(kind == StandIn::Filming)
                 .in_costume(Costume::of(kind));
             let mut pose = Pose::of(kind);
@@ -1272,6 +1275,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Paddleboard | StandIn::WindBoardSailed => {
             push_paddleboard(&mut mesh, size, floor, color);
         }
+        StandIn::Kayak => push_kayak(&mut mesh, size, floor, color),
         StandIn::WindBoard => push_wind_board(&mut mesh, size, floor, color),
         StandIn::Boat => mesh = boat_mesh(size, color, ground_drop, &mut marks),
         StandIn::Bike => push_bike(&mut mesh, size, floor, color, &mut marks),
@@ -1591,7 +1595,9 @@ mod figure_tests {
                 0.05,
                 1.0,
             ),
+            (StandIn::Kayak, Vec3::new(0.62, 0.34, 4.4), 0.13, 1.4),
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.65),
+            (StandIn::Bike, Vec3::new(0.82, 1.6, 2.0), 0.0, 0.67),
             (StandIn::Bike, Vec3::new(0.62, 1.6, 1.8), 0.0, 0.63),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Wingsuit, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),

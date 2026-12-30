@@ -91,6 +91,169 @@ impl BikeRules {
 }
 
 rule_struct! {
+    /// One dirt bike with its rider: light, high on long springs and with knobbly tyres. The
+    /// defaults are a trail bike of 250 cubic centimetres.
+    pub struct DirtBikeRules under "dirt_bike" {
+        /// Mass with a rider and fuel, in kilograms.
+        mass_kg: 195.0,
+        /// Overall length in metres.
+        length_m: 2.0,
+        /// Width at the handlebars in metres.
+        width_m: 0.82,
+        /// Height at the rider's head in metres.
+        height_m: 1.6,
+        /// Distance between the wheel centres, in metres.
+        wheelbase_m: 1.45,
+        /// Engine power at the wheel, in watts.
+        power_w: 24_000.0,
+        /// The hardest the rear tyre can push, in newtons.
+        drive_n: 1_950.0,
+        /// The hardest braking, in metres per second squared.
+        braking_m_s2: 7.0,
+        /// Drag area of bike and rider, in square metres.
+        drag_area_m2: 0.7,
+        /// Rolling resistance as a share of the weight.
+        rolling_drag: 0.028,
+        /// The furthest the bars turn, in radians.
+        max_steer_rad: 0.7,
+        /// The furthest the bike leans, in radians.
+        max_lean_rad: 0.7,
+        /// How much soft ground holds it back, against what it does to a car.
+        sinks: 0.3,
+        /// How much of the grip that loose ground takes from a road tyre its own tyres keep,
+        /// 0 to 1.
+        knobs: 0.6,
+        /// How fast it may come down on the ground and its rider stay on, in metres per
+        /// second.
+        lands_at_m_s: 8.5,
+    }
+}
+
+impl DirtBikeRules {
+    /// A trail bike, in real units.
+    pub fn realistic() -> Self {
+        Self::default()
+    }
+
+    /// More power, more lean, and harder landings.
+    pub fn arcade() -> Self {
+        Self {
+            power_w: 60_000.0,
+            drive_n: 3_800.0,
+            braking_m_s2: 11.0,
+            max_lean_rad: 0.95,
+            lands_at_m_s: 14.0,
+            ..Self::default()
+        }
+    }
+
+    /// The dirt bike as something `Bike` can move.
+    pub fn moving(&self) -> BikeRules {
+        BikeRules {
+            mass_kg: self.mass_kg,
+            length_m: self.length_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
+            wheelbase_m: self.wheelbase_m,
+            power_w: self.power_w,
+            drive_n: self.drive_n,
+            braking_m_s2: self.braking_m_s2,
+            drag_area_m2: self.drag_area_m2,
+            rolling_drag: self.rolling_drag,
+            max_steer_rad: self.max_steer_rad,
+            max_lean_rad: self.max_lean_rad,
+            sinks: self.sinks,
+        }
+    }
+
+    /// What ground does for its tyres that does `footing` for road tyres.
+    pub fn grips(&self, footing: Footing) -> Footing {
+        let lost = (1.0 - footing.grip).max(0.0);
+        Footing {
+            grip: footing.grip + lost * self.knobs.clamp(0.0, 1.0) as f32,
+            ..footing
+        }
+    }
+}
+
+/// How fast the ground may fall away under the wheels and the springs still follow it down,
+/// in metres per second.
+const SPRINGS_FOLLOW_M_S: f64 = 0.8;
+/// The fastest rise that the wheels hand on to the bike, in metres per second: a kerb is
+/// taken up by the springs.
+const HANDS_ON_M_S: f64 = 6.0;
+/// How quickly how fast the ground rises under the wheels is taken in, per second.
+const TAKES_IN_PER_S: f64 = 14.0;
+
+/// How quickly its front follows the ground, and its way in the air, per second.
+const NOSE_ON_GROUND_PER_S: f64 = 12.0;
+const NOSE_IN_AIR_PER_S: f64 = 1.6;
+
+/// How something on two wheels is off the ground: over the lip of a slope it goes on as it
+/// went up.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Flight {
+    /// How fast it rises, in metres per second, or falls when below 0.
+    pub climb_m_s: f64,
+    /// Whether its wheels are off the ground.
+    pub is_up: bool,
+    /// How far its front is up, in radians.
+    pub nose_rad: f64,
+}
+
+impl Flight {
+    /// Moves on by `dt_seconds` from `height_m` over ground that is at `ground_m` where it
+    /// gets to. Gives how high it is then, in metres, and how fast it met the ground if it
+    /// came down, in metres per second.
+    pub fn step(
+        &mut self,
+        dt_seconds: f64,
+        height_m: f64,
+        ground_m: f64,
+        gravity_m_s2: f64,
+    ) -> (f64, Option<f64>) {
+        if !(dt_seconds > 0.0 && dt_seconds.is_finite()) {
+            return (height_m, None);
+        }
+        let falls_to =
+            height_m + self.climb_m_s * dt_seconds - 0.5 * gravity_m_s2 * dt_seconds * dt_seconds;
+        if self.is_up {
+            self.climb_m_s -= gravity_m_s2 * dt_seconds;
+            if falls_to > ground_m {
+                return (falls_to, None);
+            }
+            // The slope it comes down on takes it in as fast as it falls away.
+            let slopes_m_s = (ground_m - height_m) / dt_seconds;
+            let met_m_s = slopes_m_s.min(0.0).max(self.climb_m_s) - self.climb_m_s;
+            (self.climb_m_s, self.is_up) = (0.0, false);
+            return (ground_m, Some(met_m_s));
+        }
+        if falls_to > ground_m + SPRINGS_FOLLOW_M_S * dt_seconds {
+            self.is_up = true;
+            self.climb_m_s -= gravity_m_s2 * dt_seconds;
+            return (falls_to, None);
+        }
+        let rises_m_s = ((ground_m - height_m) / dt_seconds).clamp(-HANDS_ON_M_S, HANDS_ON_M_S);
+        self.climb_m_s += (rises_m_s - self.climb_m_s) * (TAKES_IN_PER_S * dt_seconds).min(1.0);
+        (ground_m, None)
+    }
+
+    /// Turns its front up or down for `dt_seconds` at `speed_m_s`: with the ground, which
+    /// rises by `slope` for each metre ahead, and in the air slowly along its way.
+    pub fn tilt(&mut self, dt_seconds: f64, slope: f64, speed_m_s: f64) {
+        let (to_rad, per_s) = if self.is_up {
+            (self.climb_m_s.atan2(speed_m_s.max(1.0)), NOSE_IN_AIR_PER_S)
+        } else {
+            (slope.atan(), NOSE_ON_GROUND_PER_S)
+        };
+        let step = (per_s * dt_seconds).clamp(0.0, 1.0);
+        if to_rad.is_finite() {
+            self.nose_rad += (to_rad - self.nose_rad) * step;
+        }
+    }
+}
+
+rule_struct! {
     /// One bicycle with its rider. The defaults are a beach cruiser with
     /// gears and an everyday rider.
     pub struct BicycleRules under "bicycle" {
@@ -452,6 +615,18 @@ mod tests {
     };
 
     #[test]
+    fn a_bike_that_flies_into_rising_ground_meets_it_as_it_climbs() {
+        let mut flight = Flight {
+            climb_m_s: 3.0,
+            is_up: true,
+            nose_rad: 0.0,
+        };
+        let (height_m, met) = flight.step(1.0 / 60.0, 10.0, 11.0, 9.81);
+        assert_eq!((height_m, met), (11.0, Some(0.0)));
+        assert!(!flight.is_up);
+    }
+
+    #[test]
     fn it_reaches_100_km_h_in_a_few_seconds_and_tops_out() {
         let mut bike = Bike::new(0.0);
         let mut seconds = 0.0;
@@ -654,5 +829,77 @@ mod tests {
         assert!(after(&moon, 50.0, GO) > after(&earth, 50.0, GO) * 2.0);
         let tight = |gravity| rules.tightest_turn_per_m(20.0, gravity);
         assert!(tight(gravity_m_s2) < tight(EARTH_GRAVITY_M_S2) * 0.2);
+    }
+
+    /// Rides over a hump at a steady speed. Gives how long it was off the ground, in
+    /// seconds, how high over it, in metres, and how hard it landed, in metres per second.
+    fn over_a_hump(speed_m_s: f64, high_m: f64) -> (f64, f64, f64) {
+        let hump = |x: f64| {
+            if (0.0..12.0).contains(&x) {
+                high_m * (std::f64::consts::PI * x / 12.0).sin()
+            } else {
+                0.0
+            }
+        };
+        let (mut flight, mut height, mut x) = (Flight::default(), 0.0, -10.0);
+        let (mut up_s, mut over_m, mut met) = (0.0, 0.0_f64, 0.0_f64);
+        while x < 60.0 {
+            x += speed_m_s * DT;
+            let (now, landed) = flight.step(DT, height, hump(x), EARTH_GRAVITY_M_S2);
+            height = now;
+            assert!(height >= hump(x) - 1e-9);
+            if flight.is_up {
+                up_s += DT;
+                over_m = over_m.max(height - hump(x));
+            }
+            met = met.max(landed.unwrap_or(0.0));
+        }
+        assert!(!flight.is_up && height == 0.0);
+        (up_s, over_m, met)
+    }
+
+    #[test]
+    fn a_dirt_bike_flies_off_a_hump_when_it_is_fast() {
+        let (slow_s, ..) = over_a_hump(3.0, 1.0);
+        assert_eq!(slow_s, 0.0);
+        let (up_s, over_m, met) = over_a_hump(15.0, 1.5);
+        assert!((0.3..1.6).contains(&up_s), "{up_s}");
+        assert!((0.3..3.0).contains(&over_m), "{over_m}");
+        assert!((1.0..8.0).contains(&met), "{met}");
+        // A kerb is no more than a hop.
+        let (mut flight, mut height, mut highest_m) = (Flight::default(), 0.0, 0.0_f64);
+        for step in 0..60 {
+            let ground = if step > 10 { 0.15 } else { 0.0 };
+            height = flight.step(DT, height, ground, EARTH_GRAVITY_M_S2).0;
+            highest_m = highest_m.max(height);
+        }
+        assert!(highest_m < 0.3 && !flight.is_up, "{highest_m}");
+        // Off the edge of a wall it falls as a stone does.
+        let (mut flight, mut fell_s) = (Flight::default(), 0.0);
+        let mut height = 5.0;
+        while height > 0.0 {
+            height = flight.step(DT, height, 0.0, EARTH_GRAVITY_M_S2).0;
+            fell_s += DT;
+        }
+        assert!((0.95..1.05).contains(&fell_s), "{fell_s}");
+    }
+
+    #[test]
+    fn a_dirt_bike_climbs_and_holds_loose_ground_better_than_a_motorcycle() {
+        let ground = crate::GroundRules::default();
+        let loose = ground.footing(Ground::Earth, 0.0, 1.0);
+        let dirt = DirtBikeRules::realistic();
+        assert!(dirt.grips(loose).grip > loose.grip);
+        assert_eq!(dirt.grips(Footing::default()), Footing::default());
+        let goes = |rules: BikeRules| {
+            let mut bike = Bike::new(0.0);
+            for _ in 0..300 {
+                bike.step(DT, &rules, &GO, 0.45, &NatureRules::default());
+            }
+            bike.speed_m_s
+        };
+        let dirt = goes(dirt.moving().over(dirt.grips(loose)));
+        assert!(dirt > 8.0, "{dirt}");
+        assert!(dirt > goes(BikeRules::realistic().over(loose)));
     }
 }

@@ -42,6 +42,8 @@ const SPLASH_SHARE: f64 = 0.12;
 pub struct AdriftWatch {
     /// How many loose things are in the water.
     pub things: usize,
+    /// How many pieces of what broke are, which a flood may have carried out to sea.
+    pub pieces: usize,
     /// The cars in the water: where, how full of water each is and how much of it is under,
     /// both 0 to 1.
     pub cars: Vec<(Geodetic, f64, f64)>,
@@ -240,7 +242,7 @@ impl PlayServer {
                 watch.things += usize::from(here.push(prop.body, loose, true, physics) > 0.0);
             }
         }
-        watch.things += self
+        watch.pieces = self
             .damage
             .drift(|body, loose| here.push(body, loose, true, physics) > 0.0);
         for unit in &mut self.cars {

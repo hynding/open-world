@@ -1,6 +1,7 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::airliners::AirRoute;
+use crate::body::Fineness;
 use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
@@ -1622,6 +1623,7 @@ impl EarthViewer {
                 || status.planned.is_some()
                 || !status.panel.is_empty(),
             low_m: low_m(&followed.appearance),
+            towed_m: crate::client::towed_m(things, followed.id),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,
@@ -2051,6 +2053,7 @@ impl EarthViewer {
             elapsed_s,
             looks_past: false,
             low_m: 0.0,
+            towed_m: 0.0,
         };
         if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
             self.camera.set_pose(CameraPose {
@@ -3282,6 +3285,7 @@ impl ClientModule for EarthViewer {
             if let Some(play) = &mut self.play {
                 // Before the first sound is made, so that none is made here.
                 play.sound.make_beside(context.ports, &mut self.inbox);
+                Fineness::make_beside(context.ports.task.as_mut());
             }
             self.advance_play(context);
             self.watch_run(context.elapsed_seconds);

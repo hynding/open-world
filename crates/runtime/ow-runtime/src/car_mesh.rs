@@ -2,7 +2,10 @@
 //! wheels in their arches, lamps, and what else a car has on its outside.
 
 use crate::apart::Marks;
+use crate::golf_cart_mesh::push_golf_cart;
 use crate::primitives::{push_box, push_wheel, shade};
+use crate::tow_truck_mesh::push_tow_truck;
+use crate::trailer_mesh::push_trailer;
 use crate::van_mesh::{push_box_truck, push_van};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
@@ -79,7 +82,8 @@ struct Cabin {
     posts: &'static [f32],
 }
 
-/// How the body of a kind of car is drawn. Vans and trucks have a mesh of their own.
+/// How the body of a kind of car is drawn. Vans, trucks, golf carts and trailers have a mesh of
+/// their own.
 trait Body: Sized {
     fn stations(self) -> &'static [Station];
     fn along(self) -> Vec<Station>;
@@ -100,7 +104,12 @@ impl Body for CarKind {
                 (0.99, 0.93, 0.70),
                 (1.0, 0.86, 0.58),
             ],
-            Self::Saloon | Self::Van | Self::BoxTruck => &[
+            Self::Saloon
+            | Self::Van
+            | Self::BoxTruck
+            | Self::TowTruck
+            | Self::GolfCart
+            | Self::Trailer => &[
                 (0.0, 0.84, 0.40),
                 (0.015, 0.93, 0.47),
                 (0.09, 0.99, 0.53),
@@ -198,7 +207,12 @@ impl Body for CarKind {
                 roof: (0.48, 0.66),
                 posts: &[0.8],
             },
-            Self::Saloon | Self::Van | Self::BoxTruck => Cabin {
+            Self::Saloon
+            | Self::Van
+            | Self::BoxTruck
+            | Self::TowTruck
+            | Self::GolfCart
+            | Self::Trailer => Cabin {
                 foot: (0.27, 0.87),
                 roof: (0.43, 0.72),
                 posts: &[0.42],
@@ -381,6 +395,9 @@ pub(crate) fn push_car(
     match body {
         CarKind::Van => return push_van(mesh, (size, floor), color, marks),
         CarKind::BoxTruck => return push_box_truck(mesh, (size, floor), color, marks),
+        CarKind::TowTruck => return push_tow_truck(mesh, (size, floor), color, marks),
+        CarKind::GolfCart => return push_golf_cart(mesh, size, floor, color),
+        CarKind::Trailer => return push_trailer(mesh, size, floor, color),
         _ => {}
     }
     // Sports cars have two doors, and their boot has a lid like that of a saloon.
@@ -1222,7 +1239,11 @@ mod tests {
     fn a_car_stays_within_its_size_but_for_its_mirrors() {
         for kind in CarKind::ALL {
             let size = kind.size_m(Vec3::new(1.8, 1.45, 4.4));
-            let reach = if kind.is_large() { 0.26 } else { 0.16 };
+            let reach = if kind.is_large() || kind == CarKind::TowTruck {
+                0.26
+            } else {
+                0.16
+            };
             let mut mesh = MeshData::default();
             let mut marks = Marks::new(Parts::WHOLE);
             push_car(
@@ -1239,9 +1260,21 @@ mod tests {
                     .fold(0.0, f32::max)
             };
             assert!(most(0) < size.x * 0.5 + reach, "{}", most(0));
-            assert!(most(2) < size.z * 0.5 + 0.12, "{}", most(2));
+            // A drawbar and a fork reach out beyond that.
+            let beyond = match kind {
+                CarKind::Trailer => ow_vehicles::DRAWBAR_M,
+                CarKind::TowTruck => ow_vehicles::FORK_M,
+                _ => 0.0,
+            };
+            assert!(most(2) < size.z * 0.5 + 0.12 + beyond, "{}", most(2));
+            // A tow truck carries a boom, a winch and a fork, and there are few of them.
+            let allowed = if kind == CarKind::TowTruck {
+                1_100
+            } else {
+                900
+            };
             assert!(
-                mesh.triangle_count() < 900,
+                mesh.triangle_count() < allowed,
                 "{kind:?} {}",
                 mesh.triangle_count()
             );

@@ -64,6 +64,7 @@ pub use halls::HallWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
 pub use law::{LawWatch, Seek};
+pub(in crate::play) use mail::mail_on_foot;
 pub(super) use missions::{Jobs, Missions};
 pub use missions::{MissionState, MissionWatch};
 pub use property::HouseWatch;
@@ -606,6 +607,8 @@ pub(super) struct Town {
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
+    /// The footpaths that are being looked over for where one can be.
+    market_search: Option<market::Search>,
     /// Where water comes up out of the ground, which people walk round.
     wet: Vec<Geodetic>,
     /// Places along the walls that players have built.
@@ -845,6 +848,7 @@ impl Town {
             looks_for_yard_sales: BTreeMap::new(),
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
+            market_search: None,
             wet: Vec::new(),
             parked: Vec::new(),
             shops: Vec::new(),
@@ -1854,6 +1858,7 @@ impl PlayServer {
         }
         self.step_halls(context);
         let turn = self.street_turn(context.clock.simulated_seconds());
+        self.town.search_for_markets(&self.ceded, &self.ground);
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;
@@ -1906,8 +1911,7 @@ impl PlayServer {
             }
             let on_stage = turn.on_stage();
             if turn.has_market || on_stage.is_some() {
-                self.town
-                    .look_for_markets(&players, &self.ceded, &self.ground);
+                self.town.look_for_markets(&players);
             }
             let market = self.town.set_markets_out(
                 turn.has_market,
@@ -2330,6 +2334,11 @@ impl PlayServer {
         }
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
+            Panel::Closed if player.driving.is_some() => {
+                if line == 0 {
+                    self.hitch_from_seat(peer, context);
+                }
+            }
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Job => self.answer_job(peer, line, context),
             Panel::Friend { friend, page, .. } => {

@@ -61,12 +61,15 @@ use ow_traffic::{
     Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, Manner, RoadClass,
     TrafficRules, height_on, length_of, place_on, share_on_road, weather_speed_factor,
 };
-use ow_vehicles::{BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, VAN_PAINTS};
+use ow_vehicles::{
+    BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS, VAN_PAINTS,
+};
 use ow_weather::Weather;
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
 pub(super) use riders::shape_of;
 use riders::{Ride, Rider, Shapes};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use works::Works;
 pub use works::WorksWatch;
@@ -372,6 +375,7 @@ const KIND_LOTS: u64 = 60;
 const SPORTS_LOTS: u64 = 4;
 const VAN_LOTS: u64 = 5;
 const BOX_TRUCK_LOTS: u64 = 2;
+const TOW_TRUCK_LOTS: u64 = 1;
 
 /// How much more red and more blue there is in the paint of some cars.
 const TINTS: [[f32; 2]; 5] = [
@@ -775,6 +779,8 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
         &VAN_PAINTS
     } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS {
         &BOX_TRUCK_PAINTS
+    } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS + TOW_TRUCK_LOTS {
+        &TOW_TRUCK_PAINTS
     } else {
         return plain_paint(id);
     };
@@ -1942,22 +1948,30 @@ impl Traffic {
             // How far ahead of the car and how far to its right a place is.
             // What is on a road above or below is nowhere near.
             let rise = car.slope_rad.tan();
-            let same_road = |at: DVec3| {
-                let local = frame.to_local(at);
+            let is_level = |local: DVec3| {
                 let ahead = local.x * facing.0 - local.z * facing.1;
                 let room_m = LEVELS_APART_M + hypot(local.x, local.z) * LEVELS_APART_SHARE;
                 (local.y - ahead * rise).abs() < room_m
             };
+            let same_road = |at: DVec3| is_level(frame.to_local(at));
+            // The same place is asked for many times one after another, so the last is kept.
+            let asked: Cell<Option<(DVec3, (f64, f64))>> = Cell::new(None);
             let from_car = |at: DVec3| {
-                let local = frame.to_local(at);
-                if !same_road(at) {
-                    return (f64::MIN, f64::MIN);
+                if let Some((_, known)) = asked.get().filter(|(last, _)| *last == at) {
+                    return known;
                 }
+                let local = frame.to_local(at);
                 let (east, north) = (local.x, -local.z);
-                (
-                    east * facing.0 + north * facing.1,
-                    east * facing.1 - north * facing.0,
-                )
+                let seen = if is_level(local) {
+                    (
+                        east * facing.0 + north * facing.1,
+                        east * facing.1 - north * facing.0,
+                    )
+                } else {
+                    (f64::MIN, f64::MIN)
+                };
+                asked.set(Some((at, seen)));
+                seen
             };
             let turn = car.turn;
             // On a way that goes straight on, a driver sees what is ahead,

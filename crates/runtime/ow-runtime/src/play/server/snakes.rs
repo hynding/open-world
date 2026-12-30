@@ -10,7 +10,7 @@ use super::beast::beast_transform;
 use super::wildlife::{cell_of, cell_rng, spot_of};
 use crate::{ServerContext, spawn_replicated};
 use ow_bodies::Region;
-use ow_built::RoadKind;
+use ow_built::{Nearby, RoadKind};
 use ow_character::Mode;
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
@@ -121,11 +121,14 @@ impl PlayServer {
             let at = frame.to_local(place.to_ecef());
             DVec3::new(at.x, 0.0, at.z)
         };
+        let nearby = Nearby::new(spot, PATH_WITHIN_M);
         let paths = self.ground.built_tiles().flat_map(|tile| {
             let paths = tile.roads.iter().filter(|road| road.kind == RoadKind::Path);
             paths.flat_map(|road| {
                 road.points.windows(2).filter_map(|pair| match pair {
-                    [a, b] => Some((a.point, b.point, f64::from(road.width_m))),
+                    [a, b] if nearby.may_meet([&a.point, &b.point]) => {
+                        Some((a.point, b.point, f64::from(road.width_m)))
+                    }
                     _ => None,
                 })
             })

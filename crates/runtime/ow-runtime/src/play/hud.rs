@@ -124,6 +124,11 @@ const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
 /// How far down the screen the small map is where the bottom right corner is
 /// taken, in logical pixels.
 const HIGH_MAP_TOP_PX: f32 = 96.0;
+/// How far over it the speed is there: lower on such a screen it would lie over the bars and
+/// what the player is offered.
+const SPEED_OVER_MAP_PX: f32 = 26.0;
+/// How much farther down both go to clear the bar of a task, in logical pixels.
+const UNDER_BAR_PX: f32 = 24.0;
 
 /// How long a bar is drawn, in logical pixels.
 const BAR_WIDE_PX: f32 = 140.0;
@@ -1221,6 +1226,9 @@ impl Hud {
         }
 
         // Speed, above the map.
+        let has_bar = widgets.iter().any(|placed| {
+            placed.anchor == Anchor::TopLeft && matches!(placed.widget, Widget::Progress { .. })
+        });
         // The map keeps its size when the rest is drawn smaller, so there it counts for more.
         let side = self.map.side as f32 / (1.0 - self.smaller);
         let speed = match status.activity {
@@ -1272,7 +1280,7 @@ impl Hud {
                 (-status.above_m).max(0.0),
                 status.climb_m_s
             ),
-            PlayerActivity::Paddling => {
+            PlayerActivity::Paddling | PlayerActivity::Kayaking => {
                 format!("Paddling  {:.1} km/h", status.speed_m_s.abs() * 3.6)
             }
             PlayerActivity::Sailing => sailing("Sailing", status),
@@ -1328,10 +1336,11 @@ impl Hud {
             _ => format!("{:.1} m/s", status.speed_m_s),
         };
         let (anchor, speed_px, map_px) = if self.crowded {
+            let top_px = HIGH_MAP_TOP_PX + if has_bar { UNDER_BAR_PX } else { 0.0 };
             (
                 Anchor::TopLeft,
-                [MARGIN_PX, HIGH_MAP_TOP_PX + side + 6.0],
-                [MARGIN_PX, HIGH_MAP_TOP_PX],
+                [MARGIN_PX, top_px - SPEED_OVER_MAP_PX],
+                [MARGIN_PX, top_px],
             )
         } else {
             (
@@ -1761,7 +1770,13 @@ mod tests {
             .iter()
             .find(|placed| matches!(&placed.widget, Widget::Text { text, .. } if text == "0.0 m/s"))
             .unwrap();
-        assert!(speed.offset_px[1] >= map[1], "{map:?} {speed:?}");
+        let map_top_px = HIGH_MAP_TOP_PX * scale;
+        let speed_px = speed.offset_px[1];
+        assert!(
+            speed_px + TEXT_PX * scale * LINE_SHARE <= map_top_px,
+            "{speed:?}"
+        );
+        assert!(speed_px >= TASK_ENDS_PX * scale, "{speed:?}");
         for placed in &widgets {
             let from_px = match placed.anchor {
                 Anchor::BottomCenter => wide_px / 2.0 + placed.offset_px[0],
@@ -1786,6 +1801,48 @@ mod tests {
         Hud::break_lines(&mut usual, (1280.0, 720.0));
         usual.sort_by_key(|placed| format!("{placed:?}"));
         assert_eq!(usual, as_it_was);
+    }
+
+    #[test]
+    fn on_a_phone_how_a_vehicle_goes_lies_over_nothing() {
+        let mut hud = Hud::new();
+        hud.set_crowded(true);
+        for steps in [0, 5] {
+            let status = PlayerStatus {
+                activity: PlayerActivity::Driving,
+                engine_rpm: 3_858.0,
+                gear: 2,
+                fuel: 1.0,
+                vehicle_damage: 0.4,
+                scenario_title: "Pier run".to_owned(),
+                scenario_text: "Drive to the pier".to_owned(),
+                scenario_step: (u16::from(steps > 0), steps),
+                ..PlayerStatus::default()
+            };
+            let mut widgets = hud.widgets(&status, None, "To the pier");
+            Hud::break_lines(&mut widgets, (640.0, 360.0));
+            let is_speed = |placed: &&PlacedWidget| matches!(&placed.widget, Widget::Text { text, .. } if text.contains("km/h"));
+            let from_px = widgets.iter().find(is_speed).unwrap().offset_px[1];
+            let to_px = from_px + TEXT_PX * LINE_SHARE;
+            for placed in widgets.iter().filter(|placed| !is_speed(placed)) {
+                let y = placed.offset_px[1];
+                let tall_px = match &placed.widget {
+                    Widget::Text { size_px, .. } => size_px * LINE_SHARE,
+                    Widget::Image { height_px, .. } => *height_px as f32,
+                    Widget::Progress { .. } => TEXT_PX,
+                    _ => 0.0,
+                };
+                let top_px = match placed.anchor {
+                    Anchor::TopLeft | Anchor::TopCenter => y,
+                    Anchor::BottomCenter => 360.0 + y - tall_px,
+                    _ => continue,
+                };
+                assert!(
+                    top_px + tall_px <= from_px + 0.5 || top_px >= to_px,
+                    "{placed:?}"
+                );
+            }
+        }
     }
 
     #[test]

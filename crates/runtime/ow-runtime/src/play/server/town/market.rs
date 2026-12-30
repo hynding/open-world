@@ -6,15 +6,15 @@
 
 use super::buskers::{Music, Stage, StageKind, is_in_one, is_looked_at, number_of};
 use super::{
-    APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, Person, Premises, ShopUnit,
-    Stretch, Town, VANISH_BEYOND_M, apart, offset,
+    APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, POPULATE_EVERY_TICKS, Person,
+    Premises, ShopUnit, Stretch, Town, VANISH_BEYOND_M, apart, offset,
 };
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::spawn_replicated;
 use crate::stall_mesh::{TABLE_AHEAD_M, TABLE_M, TABLE_UP_M, stall_solids};
 use ow_agents::identity;
-use ow_built::{Building, RoadKind};
+use ow_built::{Building, Nearby, RoadKind};
 use ow_economy::{Shop, ShopKind};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -22,6 +22,7 @@ use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
+use std::collections::BTreeMap;
 
 /// How far apart the middles of two stalls beside each other are, how far
 /// they are from the middle of the footpath, and how far from its ends, in
@@ -80,6 +81,15 @@ pub(super) struct Market {
     seen: Option<bool>,
     /// What makes the stalls that are out solid.
     solid: Vec<BodyId>,
+}
+
+/// The footpaths that are looked over for where a market can be held, one a tick.
+pub(super) struct Search {
+    /// Those still to be looked over, the next one last: the tile, the place among its
+    /// stretches, and the doors of the shops that may be near.
+    footpaths: Vec<(TileId, usize, Vec<Geodetic>)>,
+    /// The best place found so far in each tile, after how many shops are by it.
+    found: BTreeMap<TileId, (usize, Vec<Pitch>)>,
 }
 
 impl Market {
@@ -212,14 +222,12 @@ impl Town {
         put_out
     }
 
-    /// Finds where a market can be held in the tiles near `players` that
-    /// have not been looked over yet.
-    pub(super) fn look_for_markets(
-        &mut self,
-        players: &[DVec3],
-        ceded: &[ServerArea],
-        ground: &GroundTiles,
-    ) {
+    /// Begins to look for where a market can be held in the tiles near `players` that
+    /// have not been looked over yet, unless others are still being looked over.
+    pub(super) fn look_for_markets(&mut self, players: &[DVec3]) {
+        if self.market_search.is_some() {
+            return;
+        }
         let near: Vec<TileId> = self
             .stretches
             .iter()
@@ -245,32 +253,59 @@ impl Town {
             .filter(|unit| unit.is_indoors())
             .map(|unit| (unit.door, unit.door.to_ecef()))
             .collect();
-        let mut found: Vec<(usize, TileId, Vec<Pitch>)> = Vec::new();
+        let least = self.street.market_shops_least;
+        let mut footpaths = Vec::new();
         for tile in near {
             self.looked_for_markets.insert(tile);
-            let best = self
-                .stretches
-                .get(&tile)
-                .into_iter()
-                .flatten()
-                .filter(|stretch| {
-                    stretch.kind == RoadKind::Path && stalls_beside(stretch) * 2 >= STALLS_LEAST
-                })
-                .filter_map(|stretch| {
-                    let doors = doors_by(stretch, &doors);
-                    // There are never more shops by a market than these.
-                    let is_enough = doors.len() as f64 >= self.street.market_shops_least;
-                    is_enough.then(|| (self.pitches_along(stretch, &doors, ground), doors))
-                })
-                .filter(|(pitches, _)| pitches.len() >= STALLS_LEAST)
-                .map(|(pitches, doors)| best_part(&pitches, &doors))
-                .max_by_key(|(shops, pitches)| (*shops, pitches.len()));
-            if let Some((shops, pitches)) =
-                best.filter(|(shops, _)| *shops as f64 >= self.street.market_shops_least)
-            {
-                found.push((shops, tile, pitches));
+            for (index, stretch) in self.stretches.get(&tile).into_iter().flatten().enumerate() {
+                if stretch.kind != RoadKind::Path || stalls_beside(stretch) * 2 < STALLS_LEAST {
+                    continue;
+                }
+                let doors = doors_by(stretch, &doors);
+                // There are never more shops by a market than these.
+                if doors.len() as f64 >= least {
+                    footpaths.push((tile, index, doors));
+                }
             }
         }
+        // The first is taken from the end.
+        footpaths.reverse();
+        self.market_search = Some(Search {
+            footpaths,
+            found: BTreeMap::new(),
+        });
+    }
+
+    /// Looks over the next footpath that a market may be held on, and once it was the last
+    /// chooses where the markets are. One takes milliseconds, so there is one a tick.
+    pub(super) fn search_for_markets(&mut self, ceded: &[ServerArea], ground: &GroundTiles) {
+        let Some(mut search) = self.market_search.take() else {
+            return;
+        };
+        if let Some((tile, index, doors)) = search.footpaths.pop() {
+            let stretch = self.stretches.get(&tile).and_then(|list| list.get(index));
+            if let Some(stretch) = stretch {
+                let pitches = self.pitches_along(stretch, &doors, ground);
+                if pitches.len() >= STALLS_LEAST {
+                    let (shops, pitches) = best_part(&pitches, &doors);
+                    let best = search.found.get(&tile);
+                    let is_best = best
+                        .is_none_or(|(most, best)| (shops, pitches.len()) >= (*most, best.len()));
+                    if is_best {
+                        search.found.insert(tile, (shops, pitches));
+                    }
+                }
+            }
+            self.market_search = Some(search);
+            return;
+        }
+        let least = self.street.market_shops_least;
+        let mut found: Vec<(usize, TileId, Vec<Pitch>)> = search
+            .found
+            .into_iter()
+            .filter(|(_, (shops, _))| *shops as f64 >= least)
+            .map(|(tile, (shops, pitches))| (shops, tile, pitches))
+            .collect();
         // The streets with the most shops are chosen first.
         found.sort_by_key(|(shops, tile, _)| (std::cmp::Reverse(*shops), *tile));
         for (_, tile, best) in found {
@@ -314,6 +349,8 @@ impl Town {
                 seen: None,
                 solid: Vec::new(),
             });
+            // Whether it is held now is found out at once.
+            self.since_populated = POPULATE_EVERY_TICKS;
         }
     }
 
@@ -575,8 +612,10 @@ pub(in crate::play::server) fn is_by_tree(
     at: Geodetic,
     within_m: f64,
 ) -> bool {
+    let nearby = Nearby::new(at, within_m);
     ground.built_tiles().any(|tile| {
-        tile.trees.iter().any(|tree| {
+        let mut trees = tile.trees.iter().filter(|tree| nearby.has(tree.point));
+        trees.any(|tree| {
             let point = tree.point;
             let foot = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, at.height_m);
             is_within(at, foot, within_m)

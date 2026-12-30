@@ -77,7 +77,7 @@ pub fn kerb_bins_before(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<KerbBins> 
     for door in doors {
         let at = local(door.point);
         let is_street = |kind| kind == RoadKind::Residential;
-        let Some(near) = nearest(tile, at, &local, HOUSE_WITHIN_M, is_street) else {
+        let Some(near) = nearest(tile, door.point, &local, HOUSE_WITHIN_M, is_street) else {
             continue;
         };
         let Some(road) = tile.roads.get(near.number) else {

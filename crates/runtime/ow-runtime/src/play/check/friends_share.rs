@@ -211,8 +211,16 @@ fn get_away(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
         input.right = 0.0;
         input.jump = true;
     });
-    two.until("an officer stopping Ada", ADA, POLICE_S, |told| {
-        told.prompt.starts_with("An officer stopped you")
+    // They go round so slowly that the officer may have reached her by now.
+    if watch::<LawWatch>(&two).stopped == 0 {
+        two.until("an officer stopping Ada", ADA, POLICE_S, |told| {
+            told.prompt.starts_with("An officer stopped you")
+        })?;
+    }
+    two.run(0.5);
+    let done: LawWatch = watch(&two);
+    expect(done.stopped == 1 && done.lost == 0, || {
+        format!("Ada was not stopped, or more than once: {done:?}")
     })?;
     Ok((sought_s, two.table.frames))
 }
