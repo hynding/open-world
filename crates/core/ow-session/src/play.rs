@@ -15,9 +15,11 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning and the low cloud off the sea.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 6] = [1, 8, 9, 11, 12, 13];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 78;
+pub const PLAY_FORMAT_VERSION: u32 = 79;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
+/// How many steps the share of the houses that are dressed up is sent in.
+const DRESSED_STEPS: f32 = 63.0;
 /// The most lines a status's panel carries; more are refused.
 pub const MAX_PANEL_LINES: usize = 12;
 /// The most big wheels a status tells of.
@@ -545,6 +547,10 @@ pub struct PlayerStatus {
     /// Which rounds of the garbage trucks have their bins at the kerb, one bit for each of
     /// the five, the first round the lowest.
     pub bins_out: u8,
+    /// The number of the holiday that houses are dressed up for now, 1 to 3, or 0 for none.
+    pub holiday: u8,
+    /// The share of the houses that are, 0 to 1.
+    pub dressed_share: f32,
     /// Whether fireworks are let off now.
     pub has_fireworks: bool,
     /// Whether the player looks through a telescope.
@@ -692,6 +698,8 @@ impl PlayerStatus {
             | u8::from(self.has_fireworks) << 1
             | (self.bins_out & 31) << 2
             | u8::from(self.looks_through) << 7);
+        let dressed = (self.dressed_share.clamp(0.0, 1.0) * DRESSED_STEPS).round() as u8;
+        w.u8(self.holiday & 3 | dressed << 2);
         w.u8(u8::from(self.line.is_some()));
         if let Some(line) = self.line {
             w.f32(line.to_hook_m.x);
@@ -786,6 +794,8 @@ impl PlayerStatus {
             sea_glow: 0.0,
             power_on: true,
             bins_out: 0,
+            holiday: 0,
+            dressed_share: 0.0,
             has_fireworks: false,
             looks_through: false,
             line: None,
@@ -886,6 +896,9 @@ impl PlayerStatus {
         status.bins_out = flags >> 2 & 31;
         status.has_fireworks = flags & 2 != 0;
         status.looks_through = flags & 128 != 0;
+        let dressed = r.u8()?;
+        status.holiday = dressed & 3;
+        status.dressed_share = f32::from(dressed >> 2) / DRESSED_STEPS;
         if r.u8()? != 0 {
             let line = HeldLine {
                 to_hook_m: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
@@ -1034,6 +1047,8 @@ mod tests {
             sea_level_m: -0.625,
             grunion: 0.4,
             bins_out: 0b10010,
+            holiday: 2,
+            dressed_share: 21.0 / 63.0,
             sea_glow: 0.6,
             power_on: false,
             has_fireworks: true,

@@ -2,6 +2,7 @@
 
 use crate::apart::Marks;
 use crate::bike_mesh::push_bike;
+use crate::body::Costume;
 use crate::body::{
     Cloth, Fineness, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh,
 };
@@ -18,6 +19,7 @@ use crate::horse_mesh::push_horse;
 use crate::ice_cream_truck_mesh::push_ice_cream_truck;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::night_mesh::{push_bobcat, push_mountain_lion, push_opossum, push_raccoon, push_skunk};
+use crate::occasion_mesh::{push_clean_up, push_float, push_litter, push_wallet, push_wedding};
 use crate::plane_mesh::push_plane;
 use crate::play::lamps::shown_by;
 use crate::race_arch_mesh::push_race_arch;
@@ -1118,11 +1120,17 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Hosing
         | StandIn::Paddling
         | StandIn::Windsurfing
+        | StandIn::Drumming
+        | StandIn::BearingFlag
+        | StandIn::Gowned
+        | StandIn::Ghost
+        | StandIn::Witch
         | StandIn::Swimming => {
             let looks = looks
                 .with_guitar(kind == StandIn::Strumming)
                 .with_paddle(kind == StandIn::Paddling)
-                .with_phone(kind == StandIn::Filming);
+                .with_phone(kind == StandIn::Filming)
+                .in_costume(Costume::of(kind));
             let mut pose = Pose::of(kind);
             if looks.is_under_umbrella() {
                 pose = pose.under_umbrella();
@@ -1194,6 +1202,11 @@ pub(crate) fn figure_mesh_of(
         StandIn::Bike => push_bike(&mut mesh, size, floor, color, &mut marks),
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::YardSale => push_yard_sale(&mut mesh, size, floor, color),
+        StandIn::Float => push_float(&mut mesh, size, floor, color),
+        StandIn::CleanUpTent => push_clean_up(&mut mesh, size, floor, color),
+        StandIn::Litter => push_litter(&mut mesh, size, floor, color),
+        StandIn::Wallet => push_wallet(&mut mesh, size, floor),
+        StandIn::Wedding => push_wedding(&mut mesh, size, floor, color),
         StandIn::Telescope => push_telescope(&mut mesh, floor),
         StandIn::ChessTable => push_chess_table(&mut mesh, floor),
         StandIn::RingFrame => push_ring_frame(&mut mesh, floor),
@@ -1714,6 +1727,16 @@ mod figure_tests {
                 0.0,
                 1.0,
             ),
+            (StandIn::Float, crate::occasion_mesh::FLOAT_M, 0.0, 1.0),
+            (StandIn::CleanUpTent, crate::occasion_mesh::TENT_M, 0.0, 1.0),
+            (StandIn::Litter, crate::occasion_mesh::LITTER_M, 0.0, 1.0),
+            (StandIn::Wallet, crate::occasion_mesh::WALLET_M, 0.0, 1.0),
+            (StandIn::Wedding, crate::occasion_mesh::WEDDING_M, 0.0, 1.0),
+            (StandIn::Drumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::BearingFlag, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.87),
+            (StandIn::Gowned, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Ghost, Vec3::new(0.5, 1.3, 0.3), 0.0, 1.04),
+            (StandIn::Witch, Vec3::new(0.5, 1.3, 0.3), 0.0, 1.2),
             (StandIn::FoodTruck, crate::truck_mesh::TRUCK_M, 0.0, 1.0),
             (StandIn::Stage, Vec3::new(7.0, 5.2, 4.5), 0.0, 1.0),
             (StandIn::RaceArch, Vec3::new(7.2, 4.4, 1.0), 0.0, 1.0),

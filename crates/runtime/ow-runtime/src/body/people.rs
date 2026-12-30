@@ -5,6 +5,7 @@ use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
 use super::pose::{
     Frames, Mount, PADDLES_M, PADDLES_RAD, PEDALS_TURN_M, Pose, SHIMMIES_M, STROKES_M, stride_m,
 };
+use super::worn::Costume;
 use ow_built::Escalator;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::RenderPort;
@@ -235,6 +236,7 @@ impl People {
             .with_guitar(plays(&body))
             .with_paddle(paddles(&body))
             .with_phone(body.kind == StandIn::Filming)
+            .in_costume(Costume::of(body.kind))
             .under_umbrella(body.umbrella)
             .dressed_in(body.shirt);
         let holds = |body: &Body| {
@@ -242,6 +244,7 @@ impl People {
                 plays(body),
                 paddles(body),
                 body.kind == StandIn::Filming,
+                Costume::of(body.kind),
                 body.umbrella,
             )
         };
@@ -361,6 +364,10 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::Guarding => walks.guarding(),
         StandIn::Strumming => walks.strumming(turns_rad),
         StandIn::Dancing => Pose::dancing(turns_rad),
+        StandIn::Drumming => walks.drumming(turns_rad),
+        StandIn::BearingFlag => walks.holding(true),
+        StandIn::Gowned => walks.holding(false),
+        StandIn::Ghost | StandIn::Witch => walks,
         StandIn::Climbing => Pose::climbing(turns_rad),
         StandIn::Struggling => Pose::struggling(turns_rad),
         StandIn::OnLadder => Pose::on_ladder(turns_rad),

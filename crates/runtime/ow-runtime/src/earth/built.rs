@@ -5,6 +5,7 @@ use crate::Cleared;
 use crate::ClientPorts;
 use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
+use crate::earth::holidays::{Facade, Trunk};
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
@@ -296,6 +297,8 @@ pub(crate) struct DrawnBuilt {
     home_rooms: Vec<Room>,
     /// The fronts of its houses.
     fronts: Vec<HouseFront>,
+    /// The walls their front doors are in.
+    facades: Vec<Facade>,
     /// Where its houses put their bins out.
     bins: Vec<KerbBins>,
     /// Its escalators.
@@ -1478,6 +1481,7 @@ struct Found {
     rooms: Vec<Room>,
     home_rooms: Vec<Room>,
     fronts: Vec<HouseFront>,
+    facades: Vec<Facade>,
     bins: Vec<KerbBins>,
     escalators: Vec<Escalator>,
 }
@@ -1540,7 +1544,7 @@ const DRAWING: [Act<Making>; 3 + BUILDING_PARTS] = [
 ];
 
 /// Last comes what there is about its shops and houses.
-const FINDING: [Act<Making>; 4] = [
+const FINDING: [Act<Making>; 5] = [
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
@@ -1556,6 +1560,11 @@ const FINDING: [Act<Making>; 4] = [
         let (tile, doors) = (&making.tile, making.doors.as_slice());
         making.found.home_rooms = home_rooms(tile, &making.damaged.breached);
         making.found.fronts = fronts_of(tile, doors);
+    },
+    |making| {
+        let (buildings, doors) = (&making.tile.buildings, making.doors.iter());
+        let facades = doors.filter_map(|door| Facade::of(door, buildings));
+        making.found.facades = facades.collect();
     },
     |making| making.found.bins = kerb_bins_before(&making.tile, &making.doors),
 ];
@@ -1813,6 +1822,7 @@ fn made_of(making: Making) -> MadeBuilt {
         rooms,
         home_rooms,
         fronts,
+        facades,
         bins,
         escalators,
     } = found;
@@ -1847,6 +1857,7 @@ fn made_of(making: Making) -> MadeBuilt {
             rooms,
             home_rooms,
             fronts,
+            facades,
             bins,
             escalators,
             near: false,
@@ -2311,6 +2322,16 @@ impl BuiltLayer {
             })
     }
 
+    /// The walls with front doors of the houses within so many metres of `eye`.
+    pub(crate) fn facades_near(&self, eye: DVec3, within_m: f64) -> Vec<Facade> {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown
+            .flat_map(|(_, drawn, _)| drawn.facades.iter())
+            .filter(|facade| facade.door.distance(eye) < within_m)
+            .copied()
+            .collect()
+    }
+
     /// The escalators of the tiles that are drawn.
     pub(crate) fn escalators(&self) -> impl Iterator<Item = Escalator> {
         self.tiles
@@ -2610,11 +2631,7 @@ impl BuiltLayer {
 
     /// The trees with a crown that stand within some metres of an eye: the foot of each, and
     /// the radius of its trunk in metres with how much less that is for each metre up.
-    pub(crate) fn crowned_trees_near(
-        &self,
-        eye: DVec3,
-        within_m: f64,
-    ) -> Vec<(Geodetic, (f64, f64))> {
+    pub(crate) fn crowned_trees_near(&self, eye: DVec3, within_m: f64) -> Vec<Trunk> {
         let mut near = Vec::new();
         for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
             for (index, tree) in drawn.trees.iter().enumerate() {
@@ -2840,6 +2857,11 @@ impl BuiltLayer {
     pub(crate) fn tiles_with_bins(&self) -> usize {
         let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
         shown.filter(|(_, drawn, _)| !drawn.bins.is_empty()).count()
+    }
+
+    /// How many tiles are drawn.
+    pub(crate) fn tiles_shown(&self) -> usize {
+        self.tiles.held().filter(|(_, _, shown)| *shown).count()
     }
 
     /// The tops of the flagpoles that stand near a place, as far as they are drawn.

@@ -39,6 +39,7 @@ mod guide;
 mod headlights;
 mod hearing;
 mod heavens;
+mod holidays;
 mod hoses;
 mod kelp;
 mod kerb_bins;

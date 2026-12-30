@@ -346,3 +346,7 @@ core crate, and any exception to the engineering standards.
 | [0560](0560-keeping-low.md) | Keeping low |
 | [0561](0561-hanging-from-edges.md) | Hanging from edges |
 | [0562](0562-smoother-steps-turns-and-jumps.md) | Smoother steps, turns and jumps |
+| [0570](0570-streets-are-dressed-for-holidays.md) | The server says in one byte which holiday it is, and the client dresses the houses for it |
+| [0571](0571-people-on-a-round.md) | Trick-or-treaters and the parade go by the clock along a line with stops |
+| [0572](0572-beach-clean-ups-and-weddings.md) | On weekends people clean the beach and marry there, by turns along the coast |
+| [0573](0573-wallets-and-lost-dogs.md) | People drop wallets and dogs run off, and the player chooses what to do |

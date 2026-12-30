@@ -50,6 +50,8 @@ pub enum Station {
     /// A band on a stage, which plays what Undertow does. It does not speak
     /// either, and is on no dial.
     Stage,
+    /// The drums of a parade, which do not speak and are on no dial either.
+    Drums,
 }
 
 /// What a station can speak of besides itself.
@@ -81,6 +83,7 @@ impl Station {
             Self::LampRoom => "The Lamp Room",
             Self::Street => "Someone with a guitar",
             Self::Stage => "A band",
+            Self::Drums => "Drums",
         }
     }
 
@@ -94,6 +97,7 @@ impl Station {
             Self::LampRoom => "jazz",
             Self::Street => "guitar by itself",
             Self::Stage => "surf guitar on a stage",
+            Self::Drums => "a march on drums",
         }
     }
 
@@ -106,6 +110,7 @@ impl Station {
             Self::Halogen => 0.45,
             Self::LampRoom => 0.39,
             Self::Street => 0.3,
+            Self::Drums => 0.62,
         }
     }
 }
@@ -180,7 +185,10 @@ impl Radio {
         self.song = Song::new(self.station, slot);
         self.notes.clear();
         self.next_bar = 0;
-        if matches!(self.station, Station::Street | Station::Stage) {
+        if matches!(
+            self.station,
+            Station::Street | Station::Stage | Station::Drums
+        ) {
             self.said.clear();
             self.speaker = None;
             return;
@@ -316,14 +324,20 @@ mod tests {
 
     #[test]
     fn who_plays_on_the_street_is_as_loud_and_waits_between_its_songs() {
-        let [street, stage] = [Station::Street, Station::Stage];
-        assert!(!Station::ALL.contains(&street) && !Station::ALL.contains(&stage));
+        let [street, stage, drums] = [Station::Street, Station::Stage, Station::Drums];
+        assert!(
+            [street, stage, drums]
+                .iter()
+                .all(|it| !Station::ALL.contains(it))
+        );
         for (station, number) in [
             (street, 5),
             (street, 6),
             (street, 7),
             (street, 8),
             (stage, 5),
+            (drums, 5),
+            (drums, 6),
         ] {
             let begins_s = slot_s(station, number);
             let waits = heard(station, begins_s, 9.9, 2_000);

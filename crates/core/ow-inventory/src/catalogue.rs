@@ -371,6 +371,12 @@ price 22.00
 effect none
 sold-by clothing general sport yard-sale
 
+item sweets
+name Bag of sweets
+mass 0.1
+price 3.00
+effect eat 0.05 15
+
 item parcel
 name Parcel
 mass 3
@@ -1127,7 +1133,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 53);
+        assert_eq!(catalogue.len(), 54);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1226,7 +1232,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 54);
+        assert_eq!(catalogue.len(), 55);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

@@ -5,7 +5,7 @@ use super::buskers::{Music, Stage, StageKind, is_in_building};
 use super::{Person, Town, apart, is_by_a_car, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
-use ow_built::{Building, BuiltTile, GeoPoint, front_paths};
+use ow_built::{Building, BuiltTile, GeoPoint, front_paths, front_paths_of_houses};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, hypot};
@@ -48,6 +48,8 @@ enum Way {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct House {
     pub(super) number: u64,
+    /// The number of its building, which players' own programs know it by too.
+    pub(super) building: u64,
     pub(super) home: Home,
     /// Where its path comes to the street, in Earth-centred metres.
     pub(super) gate: DVec3,
@@ -170,11 +172,12 @@ impl Town {
             return;
         };
         // How high the ground is there is seen to when somebody comes or goes.
-        let houses = front_paths(tile).into_iter().filter_map(|(door, gate)| {
-            let (number, base_m) = nearest_building(tile, door)?;
-            if ground.has_fallen(tile.id, number) {
+        let houses = front_paths_of_houses(tile).into_iter();
+        let houses = houses.filter_map(|(index, door, gate)| {
+            if ground.has_fallen(tile.id, index) {
                 return None;
             }
+            let (_, base_m) = nearest_building(tile, door)?;
             let place_of = |point: GeoPoint| {
                 Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, base_m)
             };
@@ -189,6 +192,7 @@ impl Town {
             let before = offset(&frame, way.x * share, -way.z * share, base_m);
             Some(House {
                 number: number_of(door),
+                building: tile.buildings.get(index as usize)?.number(),
                 home: Home {
                     door: before,
                     gate: at_street,
