@@ -391,8 +391,8 @@ impl FriendLayer {
                         context.settings.keys.key_for(Key::Y).words()
                     )
                 }
-                Device::Touch => " Tap Friends".to_owned(),
-                Device::Gamepad => String::new(),
+                Device::Touch => " Tap Menu to see your friends".to_owned(),
+                Device::Gamepad => " Press Start to see your friends".to_owned(),
             };
             let lines = news(self.was.as_ref(), group, &own, here(context), &key);
             self.was = Some(group.clone());
@@ -401,7 +401,6 @@ impl FriendLayer {
             }
             told = lines.into_iter().next_back();
         }
-        context.offer_friends(is_open);
         let presses: Vec<Key> = context
             .input
             .iter()

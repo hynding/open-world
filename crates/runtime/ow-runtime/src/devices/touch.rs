@@ -181,6 +181,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         if moment.door == DoorStands::Outside {
             labels.push(("Go in", Key::Enter));
         }
+        labels.push(("Menu", Key::Escape));
         return top(&labels);
     };
     if !moment.panel.is_empty() {
@@ -201,9 +202,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Map", Key::M),
             ("View", Key::V),
             ("Radio", Key::Period),
-            ("Photo", Key::P),
-            ("Set", Key::O),
             ("Find", Key::T),
+            ("Menu", Key::Escape),
         ]
     } else {
         vec![
@@ -212,22 +212,14 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("View", Key::V),
             ("Phone", Key::N),
             ("Talk", Key::B),
-            ("Photo", Key::P),
-            ("Set", Key::O),
-            ("Find", Key::T),
+            ("Menu", Key::Escape),
         ]
     };
-    // At the end, so that no other button moves.
-    if moment.friends && !moment.picturing && !moment.watching {
-        labels.push(("Friends", Key::Y));
-    }
+    // At the end, so that no other button moves. All else is in the menu.
     if moment.making {
         labels.push(("Make", Key::U));
     } else if moment.races {
         labels.push(("Runs", Key::U));
-    }
-    if moment.door == DoorStands::Inside {
-        labels.push(("Go out", Key::Z));
     }
     let mut buttons = top(&labels);
     let mut place = |slot: usize, label: &str, key: Key| {
@@ -265,6 +257,10 @@ pub(super) fn name_of(key: Key, moment: &Moment<'_>) -> Option<String> {
     let button = buttons(moment).into_iter().find(|button| button.key == key);
     if let Some(button) = button {
         return Some(button.label);
+    }
+    // What has no button of its own is chosen from the menu.
+    if matches!(key, Key::T | Key::P | Key::Y | Key::O | Key::U | Key::Z) {
+        return Some("Menu".to_owned());
     }
     matches!(key, Key::W | Key::A | Key::S | Key::D).then(|| "the stick".to_owned())
 }
@@ -388,7 +384,7 @@ impl Touches {
             return Role::Press(key, false);
         }
         if !moment.panel.is_empty() && at.0 < width * LIST_WIDTH {
-            let line = panel_line_at_px(at.1 / moment.text_scale);
+            let line = panel_line_at_px(at.1 / moment.text_scale, true, moment.panel.len());
             if let Some((_, key)) = moment
                 .choices()
                 .into_iter()

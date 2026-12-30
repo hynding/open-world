@@ -27,6 +27,7 @@ use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
+use crate::earth::hints::{Hints, whereabouts};
 use crate::earth::holidays::{self, HolidayLayer};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
@@ -82,8 +83,8 @@ use crate::sea::swell_trains;
 use crate::telescope_mesh::LOOKS_FROM_M;
 use crate::voyages::SeaRoute;
 use crate::{
-    ClientContext, ClientModule, DoorRequest, DoorStands, Entry, Menu, PlacedLandmark, PlacedWheel,
-    Pressed, Settings, Spelling,
+    ClientContext, ClientModule, Device, DoorRequest, DoorStands, Entry, Menu, PlacedLandmark,
+    PlacedWheel, Pressed, Settings, Spelling,
 };
 use ow_agents::Holiday;
 use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
@@ -187,6 +188,9 @@ const ARRIVED_WITHIN_M: f64 = 12.0;
 /// How long a line about the search stays up once there is no way to
 /// show, in frames.
 const NOTICE_FRAMES: u32 = 300;
+/// How a list tells players to choose, and what those with only a screen are told instead.
+const BY_NUMBER: &str = "Choose by number";
+const TAP_ONE: &str = "Tap one to choose it";
 /// What somebody who has just stepped into the world is told.
 const STEPPED_IN: &str = "You are in the world. Z leads out again";
 /// The colour of the line drawn along the way to a place.
@@ -304,7 +308,8 @@ impl EarthViewerConfig {
 /// flies faster, T finds a place by its name, Enter steps into the world where its host has a
 /// way in, H lists every other key, M opens and closes the map view, a click in it puts a pin in or takes
 /// one out, K puts one in under the camera or the player, L shows and hides place
-/// names, Tab starts or stops the tour and Escape closes the application.
+/// names, Tab starts or stops the tour and Escape opens the menu, which leads to everything
+/// else and out of the application. While playing, H lists what can be done just then.
 ///
 /// When playing, the movement keys belong to the character instead; see
 /// [`PlayControls`].
@@ -450,6 +455,9 @@ pub struct EarthViewer {
     frames: u64,
     /// The settings, while they are open.
     menu: Option<Menu>,
+    hints: Hints,
+    /// Whether an open list needs the room of the credits.
+    credits_aside: bool,
     /// What the player chose to spell out, from the next frame on.
     spells: Option<Spelling>,
 }
@@ -753,6 +761,8 @@ impl EarthViewer {
             maker: MakerLayer::default(),
             friends: FriendLayer::default(),
             menu: None,
+            hints: Hints::default(),
+            credits_aside: false,
             spells: None,
             camera: FlyCamera::new(config.start),
             units: crate::settings::Units::default(),
@@ -1221,6 +1231,9 @@ impl EarthViewer {
 
     /// Whom the map is owed to, which every picture of it shows.
     fn credits(&self, viewport: ow_port_platform::Viewport) -> Option<PlacedWidget> {
+        if self.credits_aside {
+            return None;
+        }
         let credits = credits_once([
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
             self.built.as_ref().and_then(BuiltLayer::attribution),
@@ -2501,6 +2514,16 @@ impl EarthViewer {
                         }
                         break;
                     }
+                    Pressed::Press(key) => {
+                        self.menu = None;
+                        context.press_for_them(key);
+                        break;
+                    }
+                    Pressed::Leave => {
+                        self.menu = None;
+                        context.request_exit();
+                        break;
+                    }
                     Pressed::Spell(spelling) => {
                         self.menu = None;
                         // The key that chose it is not its first letter.
@@ -2509,14 +2532,8 @@ impl EarthViewer {
                     }
                 }
             }
-        } else {
-            let list_open = self.play.is_some()
-                && context
-                    .status
-                    .is_some_and(|status| !status.panel.is_empty());
-            if !busy && !list_open && Self::pressed(context.input, Key::O) {
-                self.menu = Some(Menu::with_told(context.told.iter()));
-            }
+        } else if !busy {
+            self.open_menu(context);
         }
         if let Some(menu) = &self.menu {
             context.show_list(&menu.lines(context.settings));
@@ -2531,6 +2548,34 @@ impl EarthViewer {
             context.spell(spelling);
         }
         was_open
+    }
+
+    /// Opens the menu, the settings or what can be done, whichever the player asks for.
+    fn open_menu(&mut self, context: &ClientContext<'_>) {
+        let plays = self.play.is_some();
+        let list_open = plays
+            && context
+                .status
+                .is_some_and(|status| !status.panel.is_empty());
+        // From outside the world the key has a list of its own.
+        let asks = plays && Self::pressed(context.input, Key::H);
+        // A browser takes the pointer back with the same key, and keeps that to itself.
+        let freed = context
+            .input
+            .iter()
+            .any(|event| matches!(event, InputEvent::PointerFreed { by_player: true }));
+        let wants_out = freed || Self::pressed(context.input, Key::Escape);
+        if list_open || !(asks || wants_out || Self::pressed(context.input, Key::O)) {
+            return;
+        }
+        let menu = Menu::with_told(context.told.iter());
+        self.menu = Some(if wants_out {
+            menu.at_game(whereabouts(context, plays))
+        } else if asks {
+            menu.at_doable(whereabouts(context, plays))
+        } else {
+            menu
+        });
     }
 
     /// Takes the keys that are for the player's runs and challenges, and tells them what came
@@ -2832,8 +2877,7 @@ impl ClientModule for EarthViewer {
 
     fn frame(&mut self, context: &mut ClientContext<'_>) {
         self.frames += 1;
-        // While a name is being typed the keys spell it, and Escape closes
-        // an open list before it closes the game.
+        // While a name is being typed the keys spell it.
         let typing = self.play.as_ref().map_or(self.roam.is_busy(), |play| {
             play.controls.is_typing() || play.photo.is_some()
         });
@@ -2855,9 +2899,6 @@ impl ClientModule for EarthViewer {
             && context
                 .status
                 .is_some_and(|status| !status.panel.is_empty());
-        if Self::pressed(context.input, Key::Escape) && !typing && !list_open {
-            context.request_exit();
-        }
         if Self::pressed(context.input, Key::Tab) && self.config.tour.is_some() {
             self.touring = !self.touring;
         }
@@ -2966,6 +3007,32 @@ impl ClientModule for EarthViewer {
             let is_scope = self.scope.1 && self.play.is_some();
             self.camera
                 .set_lens(is_scope.then_some((SCOPE_LENS_RAD, 0.0)).or(chosen_rad));
+        }
+        let points = self.map_on
+            || self.menu.is_some()
+            || self.has_layer_keys()
+            || !context.session.board.is_empty()
+            || context
+                .status
+                .is_some_and(|status| !status.panel.is_empty());
+        if let Some(play) = &mut self.play {
+            let free = context.settings.mouse_looks
+                && context.device == Device::Keyboard
+                && !points
+                && !play.controls.is_typing()
+                && play.photo.is_none();
+            play.controls.free_pointer(free);
+            if self.hints.is_past(&play.notice.0, context.status) {
+                play.notice = (String::new(), 0);
+            }
+            let quiet = play.notice.1 > 0 || play.guide.is_some() || points;
+            let wide_px = context.viewport.width_px as f32 / context.viewport.scale_factor.max(0.1);
+            let interpreter = &self.interpreter;
+            self.hints.step(context, quiet, &|line| {
+                let mut line = line.to_owned();
+                interpreter.turn(&mut line);
+                Hud::told_fits(&line, wide_px)
+            });
         }
         let looking = match &self.play {
             Some(play) => play
@@ -3105,6 +3172,7 @@ impl ClientModule for EarthViewer {
                 context.viewport,
             ));
         }
+        self.credits_aside = false;
         let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
         self.interpreter.speak(context.settings.language);
         let interface = if let Some(photo) = picturing {
@@ -3144,6 +3212,11 @@ impl ClientModule for EarthViewer {
                 if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
                     line.insert_str(0, "> ");
                 }
+                if let Some(line) = lines.get_mut(1).filter(|_| context.device == Device::Touch)
+                    && line == BY_NUMBER
+                {
+                    TAP_ONE.clone_into(line);
+                }
                 for line in &mut lines {
                     self.interpreter.turn(line);
                 }
@@ -3158,6 +3231,12 @@ impl ClientModule for EarthViewer {
                     ..status.clone()
                 })
                 .or_else(|| self.runs.told(context));
+            let list_open = settings.is_some()
+                || context
+                    .status
+                    .is_some_and(|status| !status.panel.is_empty());
+            self.credits_aside =
+                list_open && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
             let (mut widgets, mut own) = self.interface(
                 &view,
                 context.viewport,
@@ -3169,7 +3248,12 @@ impl ClientModule for EarthViewer {
             if self.play.is_none()
                 && let Some(lines) = settings.or_else(|| self.roam_list())
             {
-                own.extend(Hud::new().list_widgets(&lines));
+                let mut hud = Hud::new();
+                hud.set_crowded(Hud::is_crowded(
+                    !context.on_screen.is_empty(),
+                    context.viewport,
+                ));
+                own.extend(hud.list_widgets(&lines));
             }
             Hud::enlarge(&mut own, text_scale);
             let credits = self.credits(context.viewport);
@@ -3180,11 +3264,11 @@ impl ClientModule for EarthViewer {
             let room_px = [context.viewport.width_px, context.viewport.height_px];
             let [wide_px, high_px] = room_px.map(|side| side as f32 / logical);
             if let Some(play) = &self.play {
-                let list_open = set_aside
+                let list_lines = set_aside
                     .as_ref()
                     .or(context.status)
-                    .is_some_and(|status| !status.panel.is_empty());
-                play.hud.fit_task(&mut own, wide_px, text_scale, list_open);
+                    .map_or(0, |status| status.panel.len());
+                play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
             Hud::break_lines(&mut own, (wide_px, high_px));
             Hud::clear_task(&mut own, wide_px);
