@@ -29,8 +29,8 @@ const STEPS: f64 = 10.0;
 const DRAWN_EVERY_S: f64 = 0.5;
 const LOOKS_AGAIN_S: f64 = 5.0;
 /// Its colour, and how much it hides of what is under it: what moves by ripples has one for
-/// all of it, whatever its corners say.
-const COLOR: [f32; 4] = [0.05, 0.055, 0.06, 0.5];
+/// all of it, whatever its corners say. It is little, for that is how much it mirrors as well.
+const COLOR: [f32; 4] = [0.05, 0.055, 0.06, 0.2];
 /// How rough it is, and how much nearer the eye it is taken to be than it is.
 const ROUGHNESS: f32 = 0.12;
 const DEPTH_BIAS_FRACTION: f32 = 0.005;
