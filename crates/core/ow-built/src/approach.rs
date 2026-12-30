@@ -156,8 +156,10 @@ pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
         return paved;
     };
     streets.add(beside.iter().copied());
-    let mut paved_streets = streets.clone();
-    paved_streets.add_on_foot(tile.roads.iter().chain(beside.iter().copied()));
+    // Before a house is a garden, but not in a street for people on foot.
+    let on_foot = streets.on_foot(tile, beside);
+    let mut all = streets.clone();
+    all.add_on_foot(tile.roads.iter().chain(beside.iter().copied()));
     let trades: BTreeSet<u32> = tile.places.iter().map(|place| place.building).collect();
     for (index, building) in (0_u32..).zip(&tile.buildings) {
         let Some(first) = building.footprint.first().copied() else {
@@ -169,12 +171,10 @@ pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
         let site = Site::at(first, f64::from(building.base_m));
         let corners = corners_of(building, &site);
         let is_house = || doors_of(&streets, building, &corners).is_none_or(|doors| doors.house);
-        if !trades.contains(&index) && is_house() {
-            continue;
-        }
+        let has_garden = !trades.contains(&index) && is_house();
         let front = Front {
             offset: streets.plan(first),
-            streets: &paved_streets,
+            streets: if has_garden { &on_foot } else { &all },
             site: &site,
         };
         let mut rng = SeededRng::new((f64::from(variation(first)) * 7e9) as u64);

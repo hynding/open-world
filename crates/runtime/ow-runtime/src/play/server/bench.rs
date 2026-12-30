@@ -249,3 +249,36 @@ fn rests(player: &mut Player, dt: f64, rules: &RestRules, full: &ow_character::C
         player.fighter.injuries.treat(dt / rules.eases_in_s);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_destruction::{ObjectKey, ObjectKind};
+    use ow_geo::TileId;
+
+    #[test]
+    fn two_at_a_table_look_at_each_other_and_come_from_the_street() {
+        let foot = Geodetic::from_degrees(34.0, -118.5, 20.0);
+        let bench = Bench {
+            key: (
+                TileId::containing(15, foot.latitude_rad, foot.longitude_rad),
+                ObjectKey::new(ObjectKind::Prop, 1),
+            ),
+            foot,
+            heading_rad: 0.7,
+            is_a_table: true,
+        };
+        let frame = LocalFrame::at(foot);
+        let [left, right] = [0, 1].map(|end| seat_at(&bench, end));
+        let (a, b) = (
+            frame.to_local(left.place.to_ecef()),
+            frame.to_local(right.place.to_ecef()),
+        );
+        assert!((a.distance(b) - 2.0 * CHAIR_OUT_M).abs() < 0.01);
+        let looks = ow_character::heading_vector(left.heading_rad);
+        assert!(looks.dot((b - a).normalize_or(DVec3::ZERO)) > 0.99);
+        assert!(looks.dot(ow_character::heading_vector(right.heading_rad)) < -0.99);
+        let ahead = ow_character::heading_vector(bench.heading_rad);
+        assert!(frame.to_local(left.before.to_ecef()).dot(ahead) > 0.5);
+    }
+}

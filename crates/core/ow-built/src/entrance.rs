@@ -172,6 +172,16 @@ impl Streets {
         }
     }
 
+    /// Only the streets for people on foot of a tile and of the roads `beside` it.
+    pub(crate) fn on_foot(&self, tile: &BuiltTile, beside: &[&Road]) -> Self {
+        let mut streets = Self {
+            stretches: Vec::new(),
+            ..*self
+        };
+        streets.add_on_foot(tile.roads.iter().chain(beside.iter().copied()));
+        streets
+    }
+
     fn add_road(&mut self, road: &Road, is_alley: bool) {
         let edge_m = road.reaches_m();
         for pair in road.points.windows(2) {
