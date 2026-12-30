@@ -44,7 +44,7 @@ pub use server::{
     HallWatch, HaulWatch, HauloutWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite,
     KerbWatch, LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, MOD_CALLED,
     MOD_FUNCTIONS, MedicsWatch, MendingWatch, MissionState, MissionWatch, ModLookedOver, ModWatch,
-    NoiseWatch, OccasionWatch, PetWatch, PlacedChessTable, PlacedCourt, PlacedRings,
+    NoiseWatch, OccasionWatch, OrchardWatch, PetWatch, PlacedChessTable, PlacedCourt, PlacedRings,
     PlacedTelescope, PlayConfig, PlayServer, PowerWatch, QuakeWatch, RefreshWatch, Refuge,
     RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek,
     Shake, SkunkWatch, SleepWatch, SlideWatch, Slip, SnakeWatch, SportWatch, Stable, StreetWatch,

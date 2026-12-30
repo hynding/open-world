@@ -83,6 +83,7 @@ mod fire;
 mod fishing;
 mod fixtures;
 mod friends;
+mod friends_share;
 mod garage;
 mod gas;
 mod golf;
@@ -112,21 +113,27 @@ mod laps;
 mod lasting;
 mod law;
 mod lift;
+mod lines;
 #[cfg(test)]
 mod looks;
 mod low;
 mod mail;
+mod manners;
 mod market;
 mod medics;
+mod mission_together;
 mod missions;
 mod mods;
 mod nature;
 mod occasions;
 mod off_road;
 mod onlookers;
+mod orchard;
 mod paddleboard;
+mod parking;
 mod parts;
 mod pass;
+mod passengers;
 mod pet;
 mod phone;
 mod pile;
@@ -152,6 +159,7 @@ mod seaplane;
 mod search;
 mod session;
 mod shared;
+mod sharing;
 mod shove;
 mod skateboard;
 mod skunks;
@@ -214,7 +222,7 @@ pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
 pub use bucket::{BucketReport, check_bucket};
-pub use bus::{BusReport, check_bus};
+pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
 pub use carousel::{CarouselReport, check_carousel};
@@ -255,6 +263,7 @@ pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use fixtures::{FixturesReport, check_fixtures};
 pub use friends::{FriendsReport, check_friends};
+pub use friends_share::{FriendsShareReport, check_friends_share};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
@@ -282,24 +291,30 @@ pub use laps::{LapReport, check_laps};
 pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
+pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
 pub use mail::{MailReport, check_mail};
+pub use manners::{MannersReport, check_manners};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
+pub use mission_together::{MissionTogetherReport, check_mission_together};
 pub use missions::{MissionReport, check_missions};
 pub use mods::{ModsReport, check_mods};
 pub use nature::{AfloatReport, NatureReport, check_nature};
 pub use occasions::{OccasionReport, check_occasions};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use onlookers::{OnlookersReport, check_onlookers};
+pub use orchard::{OrchardReport, check_orchard};
 pub use paddleboard::{PaddleboardReport, check_paddleboard};
+pub use parking::{ParkingReport, check_parking};
 pub use parts::{PartsReport, check_parts};
 pub use pass::{PassReport, check_pass};
+pub use passengers::{PassengersReport, check_passengers};
 pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
 pub use pile::{PileReport, check_pile};
 pub use pool::{PoolReport, check_pool};
-pub use pursuit::{PursuitReport, check_pursuit};
+pub use pursuit::{PatrolReport, PursuitReport, check_patrol, check_pursuit};
 pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
@@ -475,6 +490,8 @@ const MOTORWAY_REACH_M: f64 = 260.0;
 const SAPLING_HEIGHT_M: f32 = 5.0;
 /// How tall the palm is that somebody climbs, in metres.
 const PALM_M: f32 = 12.0;
+/// How tall the orange tree is that somebody picks from, in metres.
+const ORANGE_TREE_M: f32 = 3.2;
 /// How many trees the grove has along each side.
 const GROVE_SIDE: u32 = 7;
 /// How far apart the grove's trees stand, in metres.
@@ -660,6 +677,8 @@ pub(super) struct Coast {
     deck_north_m: Option<f64>,
     /// A tall palm: how far east and north of the start it stands, in metres.
     palm_m: Option<(f64, f64)>,
+    /// How far east and north of the start an orange tree stands, in metres.
+    orange_tree_m: Option<(f64, f64)>,
     /// The middle of a pier as wide, which stands on piles in the sea.
     pier_north_m: Option<f64>,
     /// The height of the top of that deck, in metres above the ellipsoid.
@@ -760,6 +779,7 @@ impl Coast {
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
             palm_m: None,
+            orange_tree_m: None,
             pier_north_m: None,
             deck_top_m: DECK_M,
             deck_thick_m: None,
@@ -1406,6 +1426,16 @@ impl Coast {
                     height_m: PIER_THICK_M,
                     roof_height_m: under_m - deck.base_m,
                     ..deck
+                });
+            }
+        }
+        if let Some((east_m, north_m)) = self.orange_tree_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.trees.push(Tree {
+                    height_m: ORANGE_TREE_M,
+                    species: TreeSpecies::Citrus,
+                    ..self.grove_tree(east_m, north_m)
                 });
             }
         }

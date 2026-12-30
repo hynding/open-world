@@ -343,7 +343,10 @@ impl Others {
                     | StandIn::Jetpacker
                     | StandIn::HelicopterRunning
             );
-            if entity.id == scene.own || away_m > if is_loud { FAR_M } else { NEAR_M } {
+            // Whoever rides along has no part in what it does, and hears it as others do.
+            let is_along = scene.status.activity == PlayerActivity::Passenger;
+            let is_own = entity.id == scene.own;
+            if is_own && !is_along || away_m > if is_loud { FAR_M } else { NEAR_M } {
                 continue;
             }
             let mover = self.follow((false, entity.id.0), at, scene.elapsed_s);
@@ -381,7 +384,7 @@ impl Others {
                     self.standing.push((entity.id, at));
                 }
             }
-            if *kind == StandIn::Car && mover.runs() {
+            if *kind == StandIn::Car && mover.runs() && !is_own {
                 passing.push(Passing {
                     car: entity.id,
                     at,

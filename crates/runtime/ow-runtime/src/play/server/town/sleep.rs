@@ -1,25 +1,29 @@
-//! Sleeping, and the hours that go by meanwhile.
+//! Sleeping until the morning or the evening, at home or in a hotel.
 //!
-//! Whoever owns a house sleeps there until the morning or the evening, and a room in a hotel
-//! does as well. They lie there and press nothing. Once everybody who plays on the server is
-//! asleep the world's clock goes on to the hour the first of them wakes at, and with it the
-//! sun, the weather, the tide and the hours of the shops. While somebody else is up nobody
-//! loses an hour of theirs: the sleeper is rested, waits for the others or gets up. A clock
-//! that is held at one hour stays there, and so does one that is kept with other servers,
-//! where people may be up.
+//! Hours pass when everybody who plays sleeps: the world's clock is put forward to the hour
+//! at which the first of them wakes, and with it the sky, the weather, the tide and all that
+//! grows and is mended. Whoever lies down first waits for the rest behind shut eyes, or gets
+//! up again. On a server whose clock stands still, or which keeps one time with its
+//! neighbours, people may be up who know nothing of it: there nobody lies down, and a room in
+//! a hotel only rests a player.
 
-use super::{PlayServer, Player, PlayerInputs};
+use super::Panel;
 use crate::ServerContext;
 use crate::dates::clock_text;
-use ow_character::hours_until;
+use crate::play::server::{PlayServer, Player, PlayerInputs};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::Police;
 
-/// How long what is said about it is shown, in seconds.
-const TOLD_FOR_S: f64 = 6.0;
 /// The number of seconds in an hour.
 const SECONDS_PER_HOUR: f64 = 3_600.0;
+/// Somebody who lies down less than this before the hour people wake at sleeps until the day
+/// after, in hours.
+const NO_NIGHT_H: f64 = 1.0;
+/// How long a player is told that they have woken, in seconds.
+const TOLD_FOR_S: f64 = 8.0;
+/// The hour of the day at which a morning is over.
+const NOON_H: f64 = 12.0;
 
 /// Which part of the day somebody sleeps through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +36,7 @@ pub(super) enum Until {
 
 /// Somebody who lies asleep.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Asleep {
+pub(in crate::play::server) struct Asleep {
     until: Until,
     /// How long they have lain there, in seconds.
     since_s: f64,
@@ -52,8 +56,22 @@ pub struct SleepWatch {
     pub hours: f64,
 }
 
+/// How long it is from an hour of the day to the next time it is `wakes_hour`, in hours, for
+/// somebody who lies down now.
+fn night_h(hour: f64, wakes_hour: f64) -> f64 {
+    let left_h = (wakes_hour - hour).rem_euclid(24.0);
+    if left_h < NO_NIGHT_H {
+        left_h + 24.0
+    } else {
+        left_h
+    }
+}
+
 /// What somebody who is asleep is told.
-pub(super) fn prompt(player: &Player, falls_asleep_s: f64) -> Option<String> {
+pub(in crate::play::server) fn sleep_prompt(
+    player: &Player,
+    falls_asleep_s: f64,
+) -> Option<String> {
     let asleep = player.asleep?;
     // Said only once it has lasted longer than it does when nobody else is up.
     let waits = asleep.passed_s.is_none() && asleep.since_s > falls_asleep_s + 1.0;
@@ -65,19 +83,28 @@ pub(super) fn prompt(player: &Player, falls_asleep_s: f64) -> Option<String> {
 }
 
 impl PlayServer {
+    /// Whether sleep makes the night pass here.
+    pub(super) fn has_nights(&self) -> bool {
+        let rules = &self.time_rules;
+        rules.wakes_hour >= 0.0
+            && rules.fixed_hour < 0.0
+            && rules.speed > 0.0
+            && self.config.neighbours.is_empty()
+    }
+
     /// The hour somebody who sleeps wakes at, 0 to 24.
     pub(super) fn wakes_at(&self, until: Until) -> f64 {
         match until {
-            Until::Morning => self.rest_rules.morning_hour,
+            Until::Morning => self.time_rules.wakes_hour,
             Until::Evening => self.rest_rules.evening_hour,
         }
         .rem_euclid(24.0)
     }
 
-    /// Which part of the day somebody who takes a room at an hour sleeps through: whichever
+    /// Which part of the day somebody who goes to bed at an hour sleeps through: whichever
     /// of the two they wake from comes first.
     pub(super) fn sleeps_until(&self, hour: f64) -> Until {
-        let to = |until| hours_until(hour, self.wakes_at(until));
+        let to = |until| night_h(hour, self.wakes_at(until));
         if to(Until::Morning) <= to(Until::Evening) {
             Until::Morning
         } else {
@@ -85,9 +112,16 @@ impl PlayServer {
         }
     }
 
-    /// Whether hours can go by while people sleep.
-    fn hours_can_pass(&self) -> bool {
-        self.time_rules.fixed_hour < 0.0 && self.config.neighbours.is_empty()
+    /// The lines that offer to sleep, if sleep passes the time.
+    pub(super) fn sleep_lines(&self) -> Vec<String> {
+        if !self.has_nights() {
+            return Vec::new();
+        }
+        let line = |number: usize, until| {
+            let clock = clock_text(self.wakes_at(until));
+            format!("{number} Sleep until {clock}")
+        };
+        vec![line(5, Until::Morning), line(6, Until::Evening)]
     }
 
     /// Has a player lie down to sleep. Returns why they cannot, if they cannot.
@@ -97,7 +131,7 @@ impl PlayServer {
             return Some("You cannot sleep with the police after you.".to_owned());
         }
         let player = self.players.get_mut(&peer)?;
-        player.panel = super::town::Panel::Closed;
+        player.panel = Panel::Closed;
         player.said = None;
         player.asleep = Some(Asleep {
             until,
@@ -108,13 +142,13 @@ impl PlayServer {
     }
 
     /// Has a player who is asleep get up. Returns whether they were asleep.
-    pub(super) fn wakes(&mut self, peer: PeerId) -> bool {
+    pub(in crate::play::server) fn wakes(&mut self, peer: PeerId) -> bool {
         let player = self.players.get_mut(&peer);
         player.is_some_and(|player| player.asleep.take().is_some())
     }
 
     /// Has whoever is asleep move nothing, whatever they press.
-    pub(super) fn still_the_sleepers(&self, inputs: &mut PlayerInputs) {
+    pub(in crate::play::server) fn still_the_sleepers(&self, inputs: &mut PlayerInputs) {
         for (peer, _) in self.players.iter().filter(|(_, it)| it.asleep.is_some()) {
             if let Some(mut input) = inputs.of(*peer).copied() {
                 (input.forward, input.right) = (0.0, 0.0);
@@ -125,7 +159,7 @@ impl PlayServer {
         }
     }
 
-    /// One tick of the players who sleep.
+    /// One tick of the players who sleep. The hours pass once everybody does.
     pub(super) fn step_sleep(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.rest_rules;
         for player in self.players.values_mut() {
@@ -140,46 +174,39 @@ impl PlayServer {
                 }
             }
         }
-        let sleeps = |player: &&Player| {
+        let now_s = context.clock.simulated_seconds();
+        let sleeps = |player: &Player| {
             let asleep = player.asleep.as_ref();
             asleep.is_some_and(|it| it.passed_s.is_none() && it.since_s >= rules.falls_asleep_s)
         };
-        let (here, sound) = (
-            self.players.len(),
-            self.players.values().filter(sleeps).count(),
-        );
-        let can_pass = self.hours_can_pass();
-        if sound > 0 && (sound == here || !can_pass) {
-            let hour = self.hour(context.clock.simulated_seconds());
-            let passes_h = if can_pass {
-                self.players
-                    .values()
-                    .filter_map(|player| player.asleep)
-                    .map(|asleep| hours_until(hour, self.wakes_at(asleep.until)))
-                    .fold(24.0, f64::min)
-            } else {
-                0.0
-            };
-            self.clock_lead_s += passes_h * SECONDS_PER_HOUR;
+        if !self.players.is_empty() && self.players.values().all(sleeps) {
+            let hour = self.hour(now_s);
+            let slept_h = self
+                .players
+                .values()
+                .filter_map(|player| player.asleep)
+                .map(|asleep| night_h(hour, self.wakes_at(asleep.until)))
+                .fold(f64::INFINITY, f64::min);
+            self.clock_lead_s += slept_h * SECONDS_PER_HOUR;
             self.sleep_watch.nights += 1;
-            self.sleep_watch.hours += passes_h;
-            for player in self.players.values_mut() {
-                if let Some(asleep) = player.asleep.as_mut().filter(|it| it.passed_s.is_none()) {
-                    asleep.passed_s = Some(0.0);
-                }
+            self.sleep_watch.hours += slept_h;
+            for asleep in self
+                .players
+                .values_mut()
+                .filter_map(|it| it.asleep.as_mut())
+            {
+                asleep.passed_s = Some(0.0);
             }
+            let clock = clock_text(self.hour(now_s));
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
-                &format!(
-                    "{here} asleep: {passes_h:.1} h go by, and it is {}",
-                    clock_text(self.hour(context.clock.simulated_seconds()))
-                ),
+                &format!("everybody slept for {slept_h:.1} hours, until {clock}"),
             );
         }
         // Up again, and as good as new.
-        let now = clock_text(self.hour(context.clock.simulated_seconds()));
-        let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+        let hour = self.hour(now_s);
+        let clock = clock_text(hour);
         let rested: Vec<PeerId> = self
             .players
             .iter()
@@ -193,7 +220,12 @@ impl PlayServer {
             self.rest_up(peer);
             if let Some(player) = self.players.get_mut(&peer) {
                 player.asleep = None;
-                player.said = Some((format!("You wake as good as new. It is {now}."), until_s));
+                let said = if hour < NOON_H {
+                    format!("Good morning! It is {clock}.")
+                } else {
+                    format!("You wake as good as new. It is {clock}.")
+                };
+                player.said = Some((said, now_s + TOLD_FOR_S));
             }
         }
         self.sleep_watch.asleep = self
@@ -213,5 +245,19 @@ impl PlayServer {
             player.warmth = ow_character::Warmth::default();
             player.fighter.injuries = ow_bodies::Injuries::default();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_night_lasts_until_the_next_time_it_is_the_hour() {
+        assert!((night_h(23.0, 8.0) - 9.0).abs() < 1e-9);
+        assert!((night_h(2.0, 8.0) - 6.0).abs() < 1e-9);
+        assert!((night_h(12.0, 8.0) - 20.0).abs() < 1e-9);
+        assert!((night_h(7.5, 8.0) - 24.5).abs() < 1e-9);
+        assert!((night_h(8.0, 8.0) - 24.0).abs() < 1e-9);
     }
 }

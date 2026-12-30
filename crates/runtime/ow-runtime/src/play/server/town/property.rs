@@ -6,11 +6,10 @@
 //! is, so that it is the same one in a save and on a neighbouring server.
 
 use super::shelves::{NEXT_PAGE, OTHER_USE, PER_PAGE, page_after, page_of};
+use super::sleep::Until;
 use super::{Panel, REACH_HEIGHT_M, apart};
 use crate::ServerContext;
-use crate::dates::clock_text;
 use crate::play::ground::{Open, Opened};
-use crate::play::server::sleep::Until;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
 use ow_built::{
@@ -585,7 +584,7 @@ impl PlayServer {
         };
         let (heading, listed, other) = match doing {
             AtHome::Door => {
-                return vec![
+                let mut lines = vec![
                     format!("Your house, {floor}. You have {money}."),
                     if said.is_empty() {
                         holds
@@ -593,22 +592,16 @@ impl PlayServer {
                         said.to_owned()
                     },
                     "1 Rest".to_owned(),
+                    "2 Put something away".to_owned(),
+                    "3 Take something out".to_owned(),
                     format!(
-                        "2 Sleep until {} in the morning",
-                        clock_text(self.wakes_at(Until::Morning))
-                    ),
-                    format!(
-                        "3 Sleep until {} in the evening",
-                        clock_text(self.wakes_at(Until::Evening))
-                    ),
-                    "4 Put something away".to_owned(),
-                    "5 Take something out".to_owned(),
-                    format!(
-                        "6 Sell the house: {}",
+                        "4 Sell the house: {}",
                         money_text(rules.sells_for_cents(home.paid_cents))
                     ),
-                    "0 Leave".to_owned(),
                 ];
+                lines.extend(self.sleep_lines());
+                lines.push("0 Leave".to_owned());
+                return lines;
             }
             AtHome::PutAway(page) => (
                 "What will you put away?",
@@ -667,8 +660,11 @@ impl PlayServer {
             (AtHome::Door, 0) if !owned => (doing, self.buy_house(peer, &house, context)),
             _ if !owned => return,
             (AtHome::Door, 0) => (doing, self.rest_at_home(peer)),
-            (AtHome::Door, 1 | 2) => {
-                let until = if line == 1 {
+            (AtHome::Door, 1) => (AtHome::PutAway(0), String::new()),
+            (AtHome::Door, 2) => (AtHome::TakeOut(0), String::new()),
+            (AtHome::Door, 3) => (doing, self.sell_house(peer, &house, context)),
+            (AtHome::Door, 4 | 5) if self.has_nights() => {
+                let until = if line == 4 {
                     Until::Morning
                 } else {
                     Until::Evening
@@ -678,9 +674,6 @@ impl PlayServer {
                     None => return,
                 }
             }
-            (AtHome::Door, 3) => (AtHome::PutAway(0), String::new()),
-            (AtHome::Door, 4) => (AtHome::TakeOut(0), String::new()),
-            (AtHome::Door, 5) => (doing, self.sell_house(peer, &house, context)),
             (AtHome::PutAway(page), NEXT_PAGE) if listed > PER_PAGE => {
                 (AtHome::PutAway(page_after(page, listed)), String::new())
             }

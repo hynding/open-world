@@ -526,6 +526,7 @@ impl Traffic {
             lane,
             (along_m, moved_aside(place, heading_rad, 0.0), heading_rad),
             &self.rules,
+            None,
             world,
             physics,
         );
@@ -537,6 +538,14 @@ impl Traffic {
         });
         self.cars.push(car);
         Some(id)
+    }
+
+    /// The police cars on patrol: the number of each and where it is.
+    pub(in crate::play::server) fn patrols(&self) -> impl Iterator<Item = (u64, Geodetic)> {
+        self.cars
+            .iter()
+            .filter(|car| car.ride == Ride::PoliceCar && car.wreck_s.is_none() && !car.is_wanted())
+            .map(|car| (car.id, car.place))
     }
 
     /// Where the responder of a number is, unless it is gone or a wreck.

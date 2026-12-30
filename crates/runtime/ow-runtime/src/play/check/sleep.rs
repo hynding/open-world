@@ -1,5 +1,5 @@
 //! The headless check of sleeping: the hours go by in the player's own house, everybody has
-//! to be asleep for it, and a clock that is held stays where it is.
+//! to be asleep for it, and where the clock is held nobody sleeps.
 
 use super::home::at_the_door_as;
 use super::strike::resource;
@@ -15,19 +15,17 @@ use ow_session::{PlayerActivity, PlayerStatus};
 const HOUR_S: f64 = 3_600.0;
 
 /// Buys the house on the made-up street an hour before midnight, and goes to bed there.
-fn in_bed(held: bool) -> Result<(Session, PlayerStatus), String> {
+fn in_bed() -> Result<(Session, PlayerStatus), String> {
     let physics = Box::new(NullPhysics::new());
-    let (mut session, _) = at_the_door_as(physics, Coast::with_town()?, None, 1.0, |config| {
-        let _ = config
-            .rules
-            .set("time.fixed_hour", if held { 23.0 } else { -1.0 });
+    let (mut session, _) = at_the_door_as(physics, Coast::with_town()?, None, true, |config| {
+        let _ = config.rules.set("time.fixed_hour", -1.0);
         config.set_local_hour(23.0);
     })?;
     session.set(|input| input.use_presses += 1);
     session.run("looking the house over", 0.2)?;
     let line = choice_for(&session.status(), "Buy it")?;
     let bought = choose(&mut session, line)?;
-    let line = choice_for(&bought, "Sleep until 07:00")?;
+    let line = choice_for(&bought, "Sleep until 08:00")?;
     let before = choose(&mut session, line)?;
     expect(
         before.activity == PlayerActivity::Sleeping && before.panel.is_empty(),
@@ -43,7 +41,7 @@ fn hours_between(before: &PlayerStatus, after: &PlayerStatus) -> f64 {
 
 #[test]
 fn the_night_goes_by_while_the_player_sleeps_at_home() {
-    let (mut session, before) = in_bed(false).unwrap();
+    let (mut session, before) = in_bed().unwrap();
     // Nothing they press but the use control does anything.
     session.set(|input| {
         input.forward = 1.0;
@@ -57,11 +55,9 @@ fn the_night_goes_by_while_the_player_sleeps_at_home() {
         .unwrap();
     let after = session.status();
     let hours = hours_between(&before, &after);
-    assert!((7.9..8.1).contains(&hours), "{hours} hours");
+    assert!((8.9..9.1).contains(&hours), "{hours} hours");
     assert!(
-        after
-            .prompt
-            .starts_with("You wake as good as new. It is 07:00"),
+        after.prompt.starts_with("Good morning! It is 08:00"),
         "{after:?}"
     );
     assert!(after.health > 0.99);
@@ -71,7 +67,7 @@ fn the_night_goes_by_while_the_player_sleeps_at_home() {
 
 #[test]
 fn whoever_gets_up_early_loses_no_hours() {
-    let (mut session, before) = in_bed(false).unwrap();
+    let (mut session, before) = in_bed().unwrap();
     session.set(|input| input.use_presses += 1);
     session.run("getting up", 0.3).unwrap();
     let after = session.status();
@@ -81,12 +77,48 @@ fn whoever_gets_up_early_loses_no_hours() {
 }
 
 #[test]
-fn a_clock_that_is_held_stays_where_it_is() {
-    let (mut session, before) = in_bed(true).unwrap();
+fn where_the_clock_is_held_nobody_is_offered_to_sleep() {
+    let physics = Box::new(NullPhysics::new());
+    let coast = Coast::with_town().unwrap();
+    let (mut session, _) = at_the_door_as(physics, coast, None, true, |config| {
+        let _ = config.rules.set("time.fixed_hour", 23.0);
+    })
+    .unwrap();
+    session.set(|input| input.use_presses += 1);
+    session.run("looking the house over", 0.2).unwrap();
+    let line = choice_for(&session.status(), "Buy it").unwrap();
+    let bought = choose(&mut session, line).unwrap();
+    assert!(choice_for(&bought, "Rest").is_ok(), "{bought:?}");
+    assert!(choice_for(&bought, "Sleep until").is_err(), "{bought:?}");
+}
+
+#[test]
+fn whoever_sleeps_the_day_wakes_in_the_evening() {
+    let physics = Box::new(NullPhysics::new());
+    let coast = Coast::with_town().unwrap();
+    let (mut session, _) = at_the_door_as(physics, coast, None, true, |config| {
+        let _ = config.rules.set("time.fixed_hour", -1.0);
+        config.set_local_hour(10.0);
+    })
+    .unwrap();
+    session.set(|input| input.use_presses += 1);
+    session.run("looking the house over", 0.2).unwrap();
+    let line = choice_for(&session.status(), "Buy it").unwrap();
+    let bought = choose(&mut session, line).unwrap();
+    let line = choice_for(&bought, "Sleep until 19:00").unwrap();
+    let before = choose(&mut session, line).unwrap();
     session
         .until("waking", 10.0, |m| m.activity == PlayerActivity::OnFoot)
         .unwrap();
-    assert!(hours_between(&before, &session.status()).abs() < 1e-6);
+    let after = session.status();
+    let hours = hours_between(&before, &after);
+    assert!((8.9..9.1).contains(&hours), "{hours} hours");
+    assert!(
+        after
+            .prompt
+            .starts_with("You wake as good as new. It is 19:00"),
+        "{after:?}"
+    );
 }
 
 /// Walks the player of a seat to a place, in metres east and north of the start.
@@ -183,7 +215,7 @@ fn the_hours_go_by_once_everybody_is_asleep() {
         let after = status_of(&table, seat);
         assert_eq!(after.activity, PlayerActivity::OnFoot);
         assert!(
-            (8.9..9.1).contains(&hours_between(&before, &after)),
+            (9.9..10.1).contains(&hours_between(&before, &after)),
             "{after:?}"
         );
     }

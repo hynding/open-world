@@ -485,7 +485,7 @@ impl PlayServer {
             person.is_let_go();
         }
         if deed == Deed::Harmed {
-            self.missions.note_harm(peer, id);
+            self.missions.note_harm(self.lead_of(peer), id);
         }
     }
 
@@ -752,7 +752,10 @@ impl PlayServer {
                     | Craft::Plane { .. }
                     | Craft::Helicopter { .. } => (GETS_ABOARD_WITHIN_M, usize::MAX),
                     // One sits behind whoever rides a motorcycle or jet ski.
-                    Craft::Bike(_) | Craft::JetSki(_) => (GETS_IN_WITHIN_M, 1),
+                    Craft::Bike(_) | Craft::JetSki(_) => (
+                        GETS_IN_WITHIN_M,
+                        usize::from(self.friends_aboard(player) == 0),
+                    ),
                     Craft::Cycle(_)
                     | Craft::DockCycle(_)
                     | Craft::Scooter(_)
@@ -762,6 +765,9 @@ impl PlayServer {
                     | Craft::Paddleboard(_)
                     | Craft::Windsurfer(_) => return None,
                 };
+            } else if player.along.is_some() {
+                // They look for a place in it as well.
+                carriage.within_m = GETS_ABOARD_WITHIN_M;
             } else if let Some(seat) = player.bus {
                 carriage.fare_cents = seat.fare_cents;
             } else if player
@@ -987,13 +993,14 @@ impl PlayServer {
 }
 
 /// Whether a player walks, and is nowhere else than on their own feet.
-pub(super) fn on_foot(player: &Player) -> bool {
+pub(in crate::play::server) fn on_foot(player: &Player) -> bool {
     player.driving.is_none()
         && player.riding.is_none()
         && player.air.is_none()
         && player.seat.is_none()
         && player.berth.is_none()
         && player.bus.is_none()
+        && player.along.is_none()
         && player.character.mode == Mode::OnFoot
 }
 

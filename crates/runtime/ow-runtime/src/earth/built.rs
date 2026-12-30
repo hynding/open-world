@@ -6,6 +6,7 @@ use crate::ClientPorts;
 use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
+use crate::earth::small::Host;
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
@@ -78,6 +79,7 @@ const ROAD_GRAIN: Grain = Grain {
         boards_m: BOARD_M,
     }),
     bluffs: None,
+    shallows: None,
 };
 /// The lit ground under street lamps is on top of the roads.
 const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
@@ -2875,8 +2877,8 @@ impl BuiltLayer {
         Burials::of(&tile)
     }
 
-    /// The feet of the trees that stand within some metres of an eye.
-    pub(crate) fn trees_near(&self, eye: DVec3, within_m: f64) -> Vec<DVec3> {
+    /// The trees that stand within some metres of an eye.
+    pub(crate) fn trees_near(&self, eye: DVec3, within_m: f64) -> Vec<Host> {
         let mut near = Vec::new();
         for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
             for (index, tree) in drawn.trees.iter().enumerate() {
@@ -2889,7 +2891,7 @@ impl BuiltLayer {
                 if foot.distance(eye) < within_m
                     && look_of(&drawn.felled, index as u32) == TreeLook::Standing
                 {
-                    near.push(foot);
+                    near.push(Host { foot, tree: *tree });
                 }
             }
         }

@@ -161,6 +161,8 @@ pub struct DamageWatch {
     pub pieces: usize,
     /// How many trees have come down in this session.
     pub felled: u32,
+    /// How many of those players brought down with an axe.
+    pub felled_by_hand: u32,
     /// How many street lights have come down in this session.
     pub lights_down: u32,
     /// How many street lamps have been broken by something thrown or fired in
@@ -563,6 +565,8 @@ pub(super) struct Damage {
     told: BTreeMap<PeerId, u64>,
     /// How many trees have come down in this session.
     felled: u32,
+    /// How many of those players brought down with an axe.
+    felled_by_hand: u32,
     /// How many street lights have come down in this session.
     lights_down: u32,
     /// How many street lamps something thrown or fired has broken.
@@ -595,6 +599,7 @@ impl Damage {
             ticks: 0,
             told: BTreeMap::new(),
             felled: 0,
+            felled_by_hand: 0,
             lights_down: 0,
             lamps_broken: 0,
             windows_broken: 0,
@@ -735,6 +740,15 @@ impl Damage {
         Some(trunk)
     }
 
+    /// The map's trees that stand near the players, each with where its foot is, in
+    /// Earth-centred metres. Wild trees are not among them.
+    pub(super) fn planted(&self) -> impl Iterator<Item = (StandingKey, DVec3)> + '_ {
+        self.trunks
+            .iter()
+            .filter(|(key, trunk)| matches!(trunk.top, Top::Crown(..)) && !is_wild(key))
+            .map(|(key, trunk)| (*key, trunk.foot_ecef))
+    }
+
     /// The trunks of the trees that stand near the players.
     pub(super) fn stems(&self) -> impl Iterator<Item = Stem> + '_ {
         self.trunks
@@ -803,6 +817,20 @@ impl Damage {
                     .iter()
                     .filter_map(|piece| Some((piece.body?, piece.material))),
             )
+    }
+
+    /// Takes away the loose pieces with these bodies, which something heavy has crushed.
+    pub(super) fn crush(&mut self, bodies: &[BodyId], context: &mut ServerContext<'_>) {
+        self.pieces.retain(|piece| {
+            let is_crushed = piece.body.is_some_and(|body| bodies.contains(&body));
+            if is_crushed {
+                context.world.despawn(piece.entity);
+            }
+            !is_crushed
+        });
+        for body in bodies {
+            let _ = context.ports.physics.remove_body(*body);
+        }
     }
 
     /// The bodies of what lies about.
@@ -1649,8 +1677,14 @@ impl PlayServer {
                         + state.transform.rotation.rotate(ahead) * GOES_ON,
                 });
             }
-            if let Some(player) = unit.driver.and_then(|peer| self.players.get_mut(&peer)) {
-                player.character.health = (player.character.health - harm).max(0.0);
+            // Whoever rides along is shaken as much as whoever drives.
+            let id = unit.net_id;
+            for (peer, player) in &mut self.players {
+                let is_inside = unit.driver == Some(*peer)
+                    || player.along.is_some_and(|along| along.vehicle == id);
+                if is_inside {
+                    player.character.health = (player.character.health - harm).max(0.0);
+                }
             }
             // Scrapes are not worth a line; a real crash is.
             if was - unit.health >= 0.02 {
@@ -1756,6 +1790,7 @@ impl PlayServer {
                 trunks: self.damage.trunk_count(),
                 pieces: self.damage.piece_count(),
                 felled: self.damage.felled,
+                felled_by_hand: self.damage.felled_by_hand,
                 lights_down: self.damage.lights_down,
                 lamps_broken: self.damage.lamps_broken,
                 windows_broken: self.damage.windows_broken,

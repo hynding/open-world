@@ -693,7 +693,7 @@ impl PlayServer {
     ) -> String {
         let full = self.character_rules;
         let hour = self.hour(context.clock.simulated_seconds());
-        let until = (kind == Hall::Hotel).then(|| self.sleeps_until(hour));
+        let until = (kind == Hall::Hotel && self.has_nights()).then(|| self.sleeps_until(hour));
         let Some(player) = self.players.get_mut(&peer) else {
             return String::new();
         };

@@ -3,7 +3,8 @@
 //! A stray sits near where the session starts. A player who walks up
 //! and uses it has a dog: it follows them, sits when they stand about,
 //! stays when told, rides in their car, waits at the water's edge and
-//! where they fly or sail off, and cowers when the ground shakes. How
+//! where they fly or sail off, runs after a ball they throw and brings
+//! it back, and cowers when the ground shakes. How
 //! it behaves is `ow_wildlife::Dog`; this module keeps it on the
 //! ground, out of the water and in front of the players.
 
@@ -19,7 +20,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, KeptDog, StandIn};
-use ow_wildlife::{Dog, DogMood, DogRules, DogSees};
+use ow_wildlife::{Dog, DogMood, DogRules, DogSees, Fetch};
 
 /// What the dog is called.
 const DOG_NAME: &str = "Biscuit";
@@ -51,6 +52,15 @@ const SLOPE_UP: f64 = 0.5;
 /// How long a player is told what the dog did, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
 
+/// What the catalogue calls what it runs after.
+const FETCHES: &str = "tennis-ball";
+/// How near it must be to take it up, in metres, and how much higher or lower it may lie.
+const TAKES_WITHIN_M: (f64, f64) = (0.7, 1.0);
+/// How long it goes on trying, in seconds.
+const FETCHES_FOR_S: f64 = 30.0;
+/// Where its mouth is: ahead of its middle and over the ground, in metres.
+const MOUTH_M: (f64, f64) = (0.56, 0.5);
+
 /// What the dog is doing, kept as a resource of the server's world for
 /// checks and tools to read.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -74,6 +84,19 @@ pub struct PetWatch {
     pub down: bool,
     /// How many ticks it has gone round something solid.
     pub rounded: u32,
+    /// How many times it has brought back what its owner threw.
+    pub fetched: u32,
+}
+
+/// What the dog has been thrown.
+#[derive(Debug, Clone, Copy)]
+struct Thrown {
+    /// What it is drawn as, in the air, on the ground and in its mouth.
+    entity: Entity,
+    /// Whether it has it in its mouth.
+    has_it: bool,
+    /// Until when it goes on trying, in seconds of play.
+    until_s: f64,
 }
 
 struct DogUnit {
@@ -109,6 +132,8 @@ pub(super) struct Pets {
     deepest_water_m: f64,
     struck: u32,
     rounded: u32,
+    thrown: Option<Thrown>,
+    fetched: u32,
 }
 
 fn dog_transform(place: Geodetic, dog: &Dog) -> Transform {
@@ -194,6 +219,15 @@ impl Pets {
             deepest_water_m: 0.0,
             struck: 0,
             rounded: 0,
+            thrown: None,
+            fetched: 0,
+        }
+    }
+
+    /// What was drawn as `was` has come down, and is drawn as `lies`, if it is there still.
+    pub(super) fn goes_on_after(&mut self, was: Entity, lies: Option<Entity>) {
+        if let Some(thrown) = self.thrown.filter(|thrown| thrown.entity == was) {
+            self.thrown = lies.map(|entity| Thrown { entity, ..thrown });
         }
     }
 
@@ -220,6 +254,7 @@ impl Pets {
             struck: self.struck,
             down: unit.down.is_some(),
             rounded: self.rounded,
+            fetched: self.fetched,
         }
     }
 }
@@ -292,6 +327,100 @@ impl PlayServer {
             player.said = Some((said, until));
         }
         true
+    }
+
+    /// A player has thrown an item by hand, which is drawn as `entity`: their dog runs after it
+    /// if it is a ball, and the dog is with them.
+    pub(super) fn dog_sees_thrown(&mut self, peer: PeerId, item: &str, entity: Entity, now: f64) {
+        let is_with_them = self.pets.dog.as_ref().is_some_and(|unit| {
+            unit.owner == Some(peer)
+                && unit.down.is_none()
+                && matches!(unit.dog.mood, DogMood::Following | DogMood::Sitting)
+        });
+        if is_with_them && item == FETCHES && self.pets.rules.fetches_m > 0.0 {
+            self.pets.thrown = Some(Thrown {
+                entity,
+                has_it: false,
+                until_s: now + FETCHES_FOR_S,
+            });
+        }
+    }
+
+    /// One tick of a game of fetch, before the dog moves: it takes up what it has got to, holds
+    /// it and gives it to its owner. Returns what it does next about it.
+    fn step_fetch(&mut self, context: &mut ServerContext<'_>) -> Option<Fetch> {
+        let thrown = self.pets.thrown?;
+        let now = context.clock.simulated_seconds();
+        let rules = self.pets.rules;
+        let unit = self.pets.dog.as_ref()?;
+        let frame = LocalFrame::at(unit.place);
+        let owner = unit.owner.and_then(|owner| {
+            let at = frame.to_local(self.players.get(&owner)?.place.to_ecef());
+            Some((owner, at.x.hypot(at.z)))
+        });
+        let plays = now < thrown.until_s
+            && unit.down.is_none()
+            && matches!(
+                unit.dog.mood,
+                DogMood::Following | DogMood::Sitting | DogMood::Fetching | DogMood::Bringing
+            );
+        let ahead = ow_character::heading_vector(unit.dog.heading_rad) * MOUTH_M.0;
+        let mouth = frame.to_world(ahead + DVec3::Y * MOUTH_M.1);
+        if !thrown.has_it {
+            let found = self.equipment.thrown_at(thrown.entity);
+            let Some((at, lies)) = found.filter(|_| plays && owner.is_some()) else {
+                self.pets.thrown = None;
+                return None;
+            };
+            let to = frame.to_local(at.to_ecef());
+            let far_m = to.x.hypot(to.z);
+            if far_m > rules.fetches_m {
+                self.pets.thrown = None;
+                return None;
+            }
+            if !lies || far_m > TAKES_WITHIN_M.0 || to.y.abs() > TAKES_WITHIN_M.1 {
+                return Some(Fetch::After(to.x, -to.z));
+            }
+            if self.equipment.take_up(thrown.entity).is_none() {
+                self.pets.thrown = None;
+                return None;
+            }
+            self.pets.thrown = Some(Thrown {
+                has_it: true,
+                until_s: now + FETCHES_FOR_S,
+                ..thrown
+            });
+            return Some(Fetch::HasIt);
+        }
+        let place = unit.place;
+        if let Some((owner, away_m)) = owner.filter(|_| plays) {
+            if away_m > rules.heel_m {
+                if let Some(transform) = context.world.get_mut::<Transform>(thrown.entity) {
+                    transform.translation = mouth;
+                }
+                return Some(Fetch::HasIt);
+            }
+            self.pets.thrown = None;
+            self.pets.fetched += 1;
+            let takes = self.players.get_mut(&owner).is_some_and(|player| {
+                let taken = player.inventory.add(FETCHES, 1, &self.town.catalogue);
+                let said = format!("{DOG_NAME} brings your ball back. Throw it again!");
+                player.said = Some((said, now + TOLD_FOR_S));
+                taken.is_ok()
+            });
+            let line = "the dog brought back what its owner threw";
+            context.ports.telemetry.log(Severity::Info, "play", line);
+            context.world.despawn(thrown.entity);
+            if !takes {
+                self.comes_down(FETCHES, place, now, context.world);
+            }
+            return None;
+        }
+        // It lets it fall where it is.
+        self.pets.thrown = None;
+        context.world.despawn(thrown.entity);
+        self.comes_down(FETCHES, place, now, context.world);
+        None
     }
 
     /// The player the dog has been waiting for, once they are in the world again, and where
@@ -414,6 +543,7 @@ impl PlayServer {
         let vehicles = self.oncoming(context.ports.physics.as_ref());
         let is_lasting = self.is_lasting();
         let come_back = self.whose_dog_waits(context);
+        let fetch = self.step_fetch(context);
         let Some(unit) = self.pets.dog.as_mut() else {
             return;
         };
@@ -511,6 +641,7 @@ impl PlayServer {
             }),
             in_car: owner.is_some_and(|player| player.driving.is_some()),
             shaking_m_s,
+            fetch,
         };
         let was = unit.dog.mood;
         let (east, north) = unit.dog.step(dt, &sees, &rules);

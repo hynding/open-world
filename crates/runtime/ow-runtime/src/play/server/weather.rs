@@ -41,6 +41,9 @@ rule_struct! {
         /// An hour of the local day, 0 to 24, to hold the clock at, or -1
         /// to let it run.
         fixed_hour: -1.0,
+        /// The hour of the local day, 0 to 24, at which those wake who sleep at
+        /// home or in a hotel, or -1 to have sleep pass no time.
+        wakes_hour: 8.0,
     }
 }
 

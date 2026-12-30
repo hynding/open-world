@@ -156,6 +156,8 @@ pub struct Runner {
     /// How the mission ended, once it has.
     ending: Option<usize>,
     known: Known,
+    /// What friends who are on it as well were seen to do last.
+    friends: Vec<Observation>,
 }
 
 /// The distance over the ground between two places, each a latitude and a
@@ -208,6 +210,7 @@ impl Runner {
             checkpoint: Checkpoint::default(),
             ending: None,
             known: Known::default(),
+            friends: Vec::new(),
         }
     }
 
@@ -259,11 +262,18 @@ impl Runner {
         self.known = known;
     }
 
+    /// Tells the runner what friends who are on the mission as well do. Where one of them
+    /// comes to a place, gets into a vehicle or is near somebody, it counts for all. How far
+    /// or how long somebody goes is counted for the player alone.
+    pub fn see_friends(&mut self, friends: Vec<Observation>) {
+        self.friends = friends;
+    }
+
     /// Whether what an answer asks for is there.
-    fn has(&self, need: &Need) -> bool {
+    fn has(&self, need: &Need, known: &Known) -> bool {
         match need {
-            Need::Money(cents) => self.known.money_cents >= *cents,
-            Need::Item(item, count) => self.known.items.get(item).is_some_and(|has| has >= count),
+            Need::Money(cents) => known.money_cents >= *cents,
+            Need::Item(item, count) => known.items.get(item).is_some_and(|has| has >= count),
             Need::Mark(word) => self.marks.contains(word),
             Need::NoMark(word) => !self.marks.contains(word),
         }
@@ -273,13 +283,19 @@ impl Runner {
     /// what is said, and which of the answers can be given, by their number in
     /// it.
     pub fn talk(&self) -> Option<(usize, &Talk, Vec<usize>)> {
+        self.talk_with(&self.known)
+    }
+
+    /// The same for somebody who has what `known` says: friends on one mission can each
+    /// pay for what they have the money for.
+    pub fn talk_with(&self, known: &Known) -> Option<(usize, &Talk, Vec<usize>)> {
         let step = self.scenario.steps.get(self.step)?;
         let Goal::Talk(member) = step.goal else {
             return None;
         };
         let talk = step.talk.as_ref()?;
         let open = (talk.answers.iter().enumerate())
-            .filter(|(_, answer)| answer.needs.iter().all(|need| self.has(need)))
+            .filter(|(_, answer)| answer.needs.iter().all(|need| self.has(need, known)))
             .map(|(index, _)| index)
             .collect();
         Some((member, talk, open))
@@ -700,9 +716,15 @@ impl Runner {
     ) -> bool {
         let dt = seen.dt_seconds.max(0.0);
         let moved = seen.moved_m.max(0.0);
-        let here = (seen.latitude_deg, seen.longitude_deg);
         let member = |member: usize| self.known.cast.get(member).copied().unwrap_or_default();
-        let from_m = |who: usize| member(who).at.map(|at| distance_m(here, at));
+        let all = || std::iter::once(seen).chain(&self.friends);
+        // From whoever is nearest.
+        let from_m = |who: usize| {
+            let at = member(who).at?;
+            all()
+                .map(|one| distance_m((one.latitude_deg, one.longitude_deg), at))
+                .min_by(f64::total_cmp)
+        };
         let mut counts = |is_so: bool, by: f64, needed: f64| {
             if is_so {
                 *progress += by;
@@ -722,13 +744,13 @@ impl Runner {
             Goal::Jump(n) => counts(seen.jumped, 1.0, n),
             Goal::Look(rad) => counts(true, seen.looked_rad.abs(), rad),
             Goal::Speed(m_s) => {
-                if seen.activity == Activity::Driving {
-                    *progress = progress.max(seen.speed_m_s);
+                for one in all().filter(|one| one.activity == Activity::Driving) {
+                    *progress = progress.max(one.speed_m_s);
                 }
                 *progress >= m_s
             }
             Goal::Script => seen.script_done,
-            Goal::Enter => seen.activity == Activity::Driving,
+            Goal::Enter => all().any(|one| one.activity == Activity::Driving),
             Goal::Exit => was == Activity::Driving && seen.activity != Activity::Driving,
             Goal::Reach {
                 latitude_deg,
@@ -736,8 +758,12 @@ impl Runner {
                 within_m,
                 on_foot,
             } => {
-                (!on_foot || seen.activity == Activity::OnFoot)
-                    && distance_m(here, (latitude_deg, longitude_deg)) <= within_m
+                let is_there = |one: &Observation| {
+                    let at = (one.latitude_deg, one.longitude_deg);
+                    (!on_foot || one.activity == Activity::OnFoot)
+                        && distance_m(at, (latitude_deg, longitude_deg)) <= within_m
+                };
+                all().any(is_there)
             }
             // It is done by an answer.
             Goal::Talk(_) => false,
@@ -1026,5 +1052,30 @@ mod tests {
         assert!(runner.told(34.0002, -118.5).starts_with("To the line."));
         runner.observe(&at(34.0));
         assert_eq!(runner.current_step(), Some(1));
+    }
+
+    #[test]
+    fn a_friend_who_comes_to_the_place_has_come_for_both() {
+        let text = "scenario t\nstep reach 34.0100 -118.4960 30 on_foot | Go there.\n\
+                    step enter | Get in.\nstep travel 4 | Walk.\n";
+        let text = text.replace(" on_foot", "");
+        let mut runner = Runner::new(Scenario::parse(&text).unwrap());
+        assert!(runner.observe(&at(34.02)).is_empty());
+        runner.see_friends(vec![at(34.0101)]);
+        assert_eq!(runner.observe(&at(34.02)), [ScenarioEvent::StepDone(0)]);
+        let drives = Observation {
+            activity: Activity::Driving,
+            ..at(34.0101)
+        };
+        runner.see_friends(vec![drives]);
+        assert_eq!(runner.observe(&at(34.02)), [ScenarioEvent::StepDone(1)]);
+        // How far somebody walks is their own.
+        let walks = Observation {
+            moved_m: 5.0,
+            ..at(34.02)
+        };
+        runner.see_friends(vec![walks]);
+        assert!(runner.observe(&at(34.02)).is_empty());
+        assert!(!runner.observe(&walks).is_empty());
     }
 }

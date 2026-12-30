@@ -2,7 +2,8 @@
 //!
 //! A stray sits near the start and follows nobody. The player makes
 //! friends with it; it must then come along, sit when they stand
-//! about, stay when told and come when called, wait on the beach while
+//! about, stay when told and come when called, bring back a ball
+//! they throw, wait on the beach while
 //! they swim and never go into deep water, ride in the car and get out
 //! with them, and cower when the ground shakes.
 
@@ -20,6 +21,8 @@ pub struct PetReport {
     pub followed_m: f64,
     /// How far it was from its owner at the end of that walk, in metres.
     pub at_heel_m: f64,
+    /// How far it ran for a ball, in metres.
+    pub fetched_from_m: f64,
     /// How far it moved while told to stay, in metres.
     pub moved_while_staying_m: f64,
     /// The deepest water it stood in, in metres.
@@ -59,7 +62,10 @@ fn mood(session: &Session) -> Option<DogMood> {
 pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     use PlayerActivity::{Driving, OnFoot, Swimming};
     let rules = DogRules::default();
-    let mut session = Session::start(physics, Coast::new()?, |_| {})?;
+    let mut session = Session::start(physics, Coast::new()?, |config| {
+        config.carries = vec![("tennis-ball".to_owned(), 1)];
+        let _ = config.rules.set("economy.starter_gear", 0.0);
+    })?;
     session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the dog being put out", 1.0)?;
     let stray = pet(&session);
@@ -148,6 +154,38 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     expect(
         matches!(mood(&session), Some(DogMood::Following | DogMood::Sitting)),
         || format!("the dog was called: {:?}", pet(&session)),
+    )?;
+
+    // What they carry first is in their hand. A ball thrown for it comes back into the bag of whoever threw it.
+    session.set(|input| {
+        input.heading_rad = 0.0;
+        input.pitch_rad = 0.3;
+        input.strike_presses += 1;
+    });
+    let from = dog_at(&session)?;
+    let (mut ran_m, mut seconds) = (0.0_f64, 0.0);
+    while pet(&session).fetched == 0 {
+        session.run("the dog fetching the ball", 0.25)?;
+        seconds += 0.25;
+        ran_m = ran_m.max(apart(dog_at(&session)?, from));
+        expect(seconds < 40.0, || {
+            format!(
+                "the ball was not brought back; the dog ran {ran_m:.1} m: {:?}",
+                pet(&session)
+            )
+        })?;
+    }
+    session.set(|input| input.pitch_rad = 0.0);
+    session.run("being told", 0.2)?;
+    let told = session.status().prompt;
+    expect(ran_m > 6.0 && told.contains("your ball back"), || {
+        format!("the dog ran {ran_m:.1} m for the ball, and then: {told:?}")
+    })?;
+    expect(
+        !pet(&session)
+            .mood
+            .is_some_and(|mood| mood == DogMood::Bringing),
+        || "the dog still has something in its mouth".to_owned(),
     )?;
 
     // Into the sea: the dog waits on the beach.
@@ -246,6 +284,7 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     Ok(PetReport {
         followed_m,
         at_heel_m,
+        fetched_from_m: ran_m,
         moved_while_staying_m,
         deepest_water_m: calm.deepest_water_m,
         rode_m,

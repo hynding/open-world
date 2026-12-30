@@ -49,7 +49,7 @@ use ow_weather::Weather;
 const CRAFT_REACH_M: f64 = 5.0;
 /// How far above the deck whoever leaves the helm of a boat comes down onto it, in metres:
 /// clear of a deck that the sea tilts.
-const LANDS_FROM_M: f64 = 0.15;
+pub(super) const LANDS_FROM_M: f64 = 0.15;
 /// The height above the ground the wind is read at for an aeroplane over
 /// ground that has not loaded, in metres.
 const UNKNOWN_GROUND_WIND_HEIGHT_M: f64 = 100.0;
@@ -58,7 +58,8 @@ const PLANE_REACH_M: f64 = 7.0;
 /// The fastest a boat or motorcycle may be going for the rider to get off,
 /// in metres per second.
 pub(super) const DISMOUNT_SPEED_M_S: f64 = 3.0;
-/// Where the aeroplane is parked: metres ahead and to the right of the start.
+/// Where the aeroplane is parked: metres ahead and to the right of the start. In a town it
+/// goes to the nearest place from there with room for it.
 const PLANE_PARKED_AT_M: (f64, f64) = (0.0, 30.0);
 /// Where the helicopter is parked: metres ahead and to the right of the
 /// start, a good way behind the aeroplane. In a town it goes to the nearest
@@ -67,6 +68,10 @@ const HELICOPTER_PARKED_AT_M: (f64, f64) = (-18.0, 32.0);
 /// How far from the middle of a helicopter there is nothing in the way of its
 /// rotor, in metres.
 const HELICOPTER_ROOM_M: f64 = 7.0;
+/// How far from the middle of the parked aeroplane nothing may stand and no road may run, in
+/// metres: half of its wings, which are solid, and the width of a pavement, so that whoever
+/// walks along a street has their way.
+const PLANE_ROOM_M: f64 = 9.5;
 /// How often room for it is looked for until the ground is there, in ticks.
 const ROOM_LOOKED_FOR_EVERY_TICKS: u64 = 15;
 /// Where the motorcycle is parked: metres ahead and to the right of the start.
@@ -96,7 +101,7 @@ const WATER_IMPACT_SHARE: f64 = 0.4;
 /// The height of the hand that holds the grappling line above the feet, in metres.
 pub(crate) const GRIP_HEIGHT_M: f64 = 1.3;
 /// The spacing of the points tried along a grappling line's flight, in metres.
-const RAY_STEP_M: f64 = 0.5;
+pub(super) const RAY_STEP_M: f64 = 0.5;
 /// How much of the slope of the water under it a boat's hull takes on.
 const HULL_FOLLOWS: f64 = 0.8;
 /// Water deeper than this stops a motorcycle, in metres.
@@ -1361,30 +1366,6 @@ impl PlayServer {
             self.craft_spawned[1] = true;
             self.craft_spawned[4] = true;
         }
-        if !self.craft_spawned[0] {
-            let at = spot(PLANE_PARKED_AT_M.0, PLANE_PARKED_AT_M.1);
-            if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
-                && let Some(height) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
-            {
-                self.craft_spawned[0] = true;
-                // Not in the sea.
-                if height > sea + 0.5 {
-                    let rules = self.gear.plane;
-                    let place = Geodetic::new(
-                        at.latitude_rad,
-                        at.longitude_rad,
-                        height + rules.gear_height_m,
-                    );
-                    self.add_craft(
-                        context,
-                        Craft::parked_plane(place.height_m, heading),
-                        place,
-                        heading,
-                    );
-                }
-            }
-        }
-
         if !self.craft_spawned[5] {
             let at = spot(HELICOPTER_PARKED_AT_M.0, HELICOPTER_PARKED_AT_M.1);
             let rules = self.gear.helicopter;
@@ -1406,6 +1387,43 @@ impl PlayServer {
                     self.add_craft(
                         context,
                         Craft::parked_helicopter(height_m, heading),
+                        place,
+                        heading,
+                    );
+                }
+            }
+        }
+
+        // After the helicopter, which needs more room and so gets its place first.
+        if self.craft_spawned[5] && !self.craft_spawned[0] {
+            let at = spot(PLANE_PARKED_AT_M.0, PLANE_PARKED_AT_M.1);
+            if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
+                && context
+                    .clock
+                    .tick()
+                    .0
+                    .is_multiple_of(ROOM_LOOKED_FOR_EVERY_TICKS)
+            {
+                // It stands on any slope where nothing is in its way.
+                let room = if self.is_open(at, PLANE_ROOM_M) {
+                    self.ground
+                        .height_m(at.latitude_rad, at.longitude_rad)
+                        .map_or(Room::Unknown, |height_m| {
+                            Room::At(Geodetic { height_m, ..at })
+                        })
+                } else {
+                    self.room_near(at, PLANE_ROOM_M)
+                };
+                self.craft_spawned[0] = room != Room::Unknown;
+                // Not in the sea.
+                if let Room::At(ground) = room
+                    && ground.height_m > sea + 0.5
+                {
+                    let height_m = ground.height_m + self.gear.plane.gear_height_m;
+                    let place = Geodetic { height_m, ..ground };
+                    self.add_craft(
+                        context,
+                        Craft::parked_plane(height_m, heading),
                         place,
                         heading,
                     );

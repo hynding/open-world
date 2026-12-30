@@ -1,14 +1,16 @@
 //! Taking things apart by hand: cutting a length of fence out, unbolting what stands along a
-//! street and knocking through a wall. Fences and street things can be put back.
+//! street, knocking through a wall and felling a tree. Fences and street things can be put back.
 
 use super::{Damage, Post, StandingKey, Top, Trunk};
 use crate::ServerContext;
 use crate::play::server::breach::BuildingKey;
 use crate::play::server::{PlayServer, Player};
-use ow_built::{BarrierKind, FittingKind, GeoPoint, WALL_SECTIONS, breach_of, wall_section_near};
-use ow_destruction::{Condition, ObjectKey, ObjectKind, impact_energy_j};
+use ow_built::{
+    BarrierKind, FittingKind, GeoPoint, TreeKind, WALL_SECTIONS, breach_of, wall_section_near,
+};
+use ow_destruction::{Condition, Material, ObjectKey, ObjectKind, impact_energy_j};
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_inventory::Item;
+use ow_inventory::{Effect, Item};
 use ow_math::{DVec3, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
@@ -31,6 +33,19 @@ const WALL_REACH_M: f64 = 1.9;
 const WALL_FOOT_M: f64 = 1.5;
 /// How many seconds of sprinting it takes out of somebody to knock through a wall.
 const BLOWS_TAKE_S: f64 = 3.0;
+
+/// How much higher or lower than somebody the foot of a tree may be that they chop at, in metres.
+const TREE_FOOT_M: f64 = 1.2;
+/// The weight behind the sound of an axe, in kilograms, and how fast it comes down, in metres per
+/// second.
+const CHOP_SOUNDS_KG: f64 = 2.0;
+const CHOPS_AT_M_S: f64 = 9.0;
+/// How many times faster than a length of fence a felled tree goes over.
+const TREE_FALLS_TIMES: f32 = 2.5;
+/// How far from the middle of the stump its lumber lies, in metres.
+const LUMBER_BY_M: f64 = 0.9;
+/// How long a player is told something, in seconds.
+const TOLD_FOR_S: f64 = 5.0;
 
 /// What a wrench takes off its bolts. The pumps of a gas station are the fire brigade's.
 fn is_bolted(top: Top) -> Option<FittingKind> {
@@ -177,6 +192,140 @@ impl PlayServer {
         let line = format!("a player put a {kind} together again");
         context.ports.telemetry.log(Severity::Info, "play", &line);
         format!("{name}: the {kind} is together again.")
+    }
+
+    /// The tree an axe in the hand of a player reaches, if there is one: any beside them, or
+    /// with `faces` only one before them.
+    fn tree_by(&self, player: &Player, faces: bool) -> Option<StandingKey> {
+        let rules = &self.felling;
+        if rules.enabled < 0.5 || self.damage.rules.enabled < 0.5 || !Self::has_hands_free(player) {
+            return None;
+        }
+        let frame = LocalFrame::at(player.place);
+        let ahead = ow_character::heading_vector(player.character.facing_rad);
+        self.damage
+            .trunks
+            .iter()
+            .filter(|(_, trunk)| matches!(trunk.top, Top::Crown(..)))
+            .filter_map(|(key, trunk)| {
+                let to = frame.to_local(trunk.foot_ecef);
+                let far_m = to.x.hypot(to.z) - trunk.radius_m;
+                let is_before = !faces || to.x * ahead.x + to.z * ahead.z > 0.0;
+                let is_level = to.y.abs() < TREE_FOOT_M;
+                (is_before && is_level && far_m <= rules.reach_m).then_some((*key, far_m))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(key, _)| key)
+    }
+
+    /// What can be done with an axe in the hand.
+    pub(in crate::play::server) fn chop_prompt(
+        &self,
+        player: &Player,
+        name: &str,
+    ) -> Option<String> {
+        self.tree_by(player, false)
+            .map(|_| format!("{name}. R chops at the tree"))
+    }
+
+    /// A blow with what is in a player's hand, where it is an axe and a tree stands before them:
+    /// takes its share of the trunk, and with the last one the tree comes down away from them
+    /// and leaves lumber.
+    pub(in crate::play::server) fn chop(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let rules = self.felling;
+        let Some(player) = self.players.get(&peer) else {
+            return;
+        };
+        let held = player.inventory.held(&self.town.catalogue);
+        if !held.is_some_and(|item| item.effect == Effect::Fell) {
+            return;
+        }
+        let here = player.place;
+        let Some(key) = self.tree_by(player, true) else {
+            return;
+        };
+        let Some(trunk) = self.damage.trunks.get(&key) else {
+            return;
+        };
+        let (foot, height_m) = (trunk.foot, trunk.height_m);
+        let is_palm = matches!(trunk.top, Top::Crown(TreeKind::Palm, _));
+        let mut condition = self.damage.book.condition(key.0, key.1);
+        let is_down = condition.hit(rules.blow_takes(trunk.radius_m));
+        self.damage.book.set(key.0, key.1, condition);
+        self.noise.make(
+            NoiseKind::Struck(Material::Steel, Material::Wood),
+            foot.to_ecef(),
+            impact_energy_j(CHOP_SOUNDS_KG, CHOPS_AT_M_S),
+        );
+        if let Some(player) = self.players.get_mut(&peer) {
+            let left_s = player.character.stamina_s - rules.takes_s.max(0.0);
+            player.character.stamina_s = left_s.max(0.0);
+        }
+        if !is_down {
+            return;
+        }
+        let physics = context.ports.physics.as_mut();
+        if let Some(trunk) = self.damage.drop_trunk(key, physics) {
+            let away = falls_away(&trunk, here.to_ecef());
+            self.noise.make(
+                NoiseKind::Broke(Material::Wood),
+                trunk.foot_ecef,
+                impact_energy_j(trunk.breaking_kg(), f64::from(FALLS_AT_M_S)),
+            );
+            self.damage
+                .fell(key, &trunk, away * TREE_FALLS_TIMES, context);
+            self.damage.felled_by_hand += 1;
+        }
+        // The trunk of a palm is all fibres.
+        let lumber = if is_palm {
+            0
+        } else {
+            rules.lumber_in(height_m)
+        };
+        self.leave_lumber(lumber, (foot, here), context);
+        // A wild tree is nobody's.
+        let law = if super::is_wild(&key) {
+            ""
+        } else {
+            self.offend_if_seen(peer, ow_agents::Offence::Damage, context)
+        };
+        let now = context.clock.simulated_seconds();
+        let said = match lumber {
+            0 => format!("The tree is down.{law}"),
+            1 => format!("The tree is down, and there is a piece of lumber in it.{law}"),
+            _ => format!("The tree is down, and there are {lumber} pieces of lumber in it.{law}"),
+        };
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.said = Some((said, now + TOLD_FOR_S));
+        }
+        let line = "a player felled a tree with an axe";
+        context.ports.telemetry.log(Severity::Info, "play", line);
+    }
+
+    /// Lays lumber by the stump at `foot`, on the side of whoever stands at `here`.
+    fn leave_lumber(
+        &mut self,
+        count: u32,
+        (foot, here): (Geodetic, Geodetic),
+        context: &mut ServerContext<'_>,
+    ) {
+        let mut made = self.town.catalogue.items();
+        let lumber = made.find(|item| item.effect == Effect::Build);
+        let Some(lumber) = lumber.filter(|_| count > 0).cloned() else {
+            return;
+        };
+        let frame = LocalFrame::at(foot);
+        let to = frame.to_local(here.to_ecef());
+        let by = DVec3::new(to.x, 0.0, to.z).normalize_or(DVec3::X) * LUMBER_BY_M;
+        let mut place = Geodetic::from_ecef(frame.to_world(by));
+        place.height_m = self
+            .ground
+            .surface_m(place.latitude_rad, place.longitude_rad, foot.height_m)
+            .unwrap_or(foot.height_m);
+        let across_rad = to.x.atan2(-to.z) + std::f64::consts::FRAC_PI_2;
+        let now = context.clock.simulated_seconds();
+        let lies = (place, (across_rad, 0.0));
+        self.equipment.lay(&lumber, count, lies, now, context.world);
     }
 
     /// Knocks through the wall in front of a player. Returns what to say about it.

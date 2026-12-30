@@ -10,6 +10,7 @@ use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
 use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
+use crate::trim::from_origin_m;
 use crate::verge::stands_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot};
@@ -43,6 +44,12 @@ const SUNK_M: f64 = 0.15;
 /// The height of the middle of a stop sign and the radius of its plate,
 /// in metres.
 const SIGN_M: (f64, f64) = (2.3, 0.4);
+
+/// How far a stop sign stands from the kerb of the street that crosses, in metres, so that it is
+/// behind the round corner; and how much farther back than the line it stands for that at most,
+/// and by how much at a time.
+const SIGN_PAST_KERB_M: f64 = 1.6;
+const SIGN_BACK_M: (f64, f64) = (8.0, 0.5);
 
 /// How high a flagpole is, in metres.
 pub const FLAGPOLE_M: f64 = 9.0;
@@ -411,7 +418,10 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         number_of_next - 1
     };
     let seed = (u64::from(tile.id.x) << 32) | u64::from(tile.id.y);
-    for (number, road) in tile.roads.iter().enumerate() {
+    let lines: Vec<Vec<(f64, f64)>> = (tile.roads.iter())
+        .map(|road| road.points.iter().map(|p| local(p.point)).collect())
+        .collect();
+    for (number, (road, line)) in tile.roads.iter().zip(&lines).enumerate() {
         let (Some(beside_m), Some((every_m, kinds))) = (
             stands_beside_m(road.kind, IN_FROM_KERB_SHARE),
             along(road.kind),
@@ -419,7 +429,6 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
             continue;
         };
         let out_m = f64::from(road.width_m) * 0.5 + beside_m;
-        let line: Vec<(f64, f64)> = road.points.iter().map(|p| local(p.point)).collect();
         let lengths: Vec<f64> = line
             .windows(2)
             .map(|pair| match pair {
@@ -453,18 +462,44 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
             None
         };
         let base = |height_m: f32| height_m + (ROAD_LIFT_M - PAVEMENT_DROP_M) as f32;
+        // Whether a place is on another street or in the bend of the kerb into it.
+        let is_in_a_bend = |at: (f64, f64)| {
+            let others = lines.iter().zip(&tile.roads).enumerate();
+            others
+                .filter(|(other, _)| *other != number)
+                .any(|(_, (line, road))| {
+                    let Some((_, begins_m)) = pavement(road.kind) else {
+                        return false;
+                    };
+                    let off = |place: &(f64, f64)| (place.0 - at.0, place.1 - at.1);
+                    let reach_m = f64::from(road.width_m) * 0.5 + begins_m + SIGN_PAST_KERB_M;
+                    line.windows(2).any(
+                        |pair| matches!(pair, [a, b] if from_origin_m(off(a), off(b)) < reach_m),
+                    )
+                })
+        };
         for mark in marks.iter().filter(|m| m.road == number && !m.crossing) {
             let its_number = next_number();
             if mark.back_m * 2.0 > length_m {
                 continue;
             }
             // On the right of whoever comes to the junction.
-            let (along_m, side) = if mark.at_end {
-                (length_m - mark.back_m, -1.0)
-            } else {
-                (mark.back_m, 1.0)
+            let side = if mark.at_end { -1.0 } else { 1.0 };
+            let stands = |more_m: f64| {
+                let back_m = mark.back_m + more_m;
+                let along_m = if mark.at_end {
+                    length_m - back_m
+                } else {
+                    back_m
+                };
+                place(along_m, out_m * side)
             };
-            if let Some((at, way, height_m)) = place(along_m, out_m * side)
+            let (most_m, step_m) = SIGN_BACK_M;
+            let steps = (most_m.min(length_m * 0.5 - mark.back_m) / step_m) as u32;
+            let behind = (0..=steps)
+                .filter_map(|step| stands(f64::from(step) * step_m))
+                .find(|(at, ..)| !is_in_a_bend(*at));
+            if let Some((at, way, height_m)) = behind.or_else(|| stands(0.0))
                 && clear.with_room(at, Some(number), 0.0, 0.5)
             {
                 taken.push(at);
@@ -1118,6 +1153,38 @@ mod tests {
         let west = signs(&[mark(false, false)]);
         assert!(north_m(&west[0]) > 0.0 && west[0].heading_rad.sin() > 0.99);
         assert!(signs(&[mark(true, true)]).is_empty(), "lights need no sign");
+    }
+
+    #[test]
+    fn a_stop_sign_stands_behind_the_round_corner_of_the_street_that_crosses() {
+        let mut tile = main_road();
+        let mark = RoadMark {
+            road: 0,
+            at_end: true,
+            back_m: 6.0,
+            crossing: false,
+        };
+        let sign_m = |tile: &BuiltTile| {
+            let found = fittings(tile, &[mark]);
+            let sign = found.iter().find(|f| f.kind == FittingKind::StopSign);
+            sign.map(east_m).unwrap()
+        };
+        assert!((sign_m(&tile) - 294.0).abs() < 0.2);
+        let mut across = tile.roads[0].clone();
+        across.kind = RoadKind::Residential;
+        across.width_m = 8.0;
+        let node = across.points[across.points.len() - 1];
+        across.points = [-1e-3, 1e-3]
+            .map(|north_deg| {
+                let mut point = node;
+                point.point.latitude_deg += north_deg;
+                point
+            })
+            .to_vec();
+        tile.roads.push(across);
+        // The street is 4 m wide on this side and has 2.1 m to park on.
+        let east_m = sign_m(&tile);
+        assert!((291.7..292.35).contains(&east_m), "{east_m}");
     }
 
     #[test]

@@ -641,6 +641,7 @@ fn loose_body(
         }
     }
     Some(Prop {
+        bursts: false,
         body,
         entity,
         mass_kg: thing.mass_kg,

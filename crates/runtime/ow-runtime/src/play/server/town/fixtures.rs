@@ -280,9 +280,14 @@ enum Which {
 }
 
 impl Fixtures {
-    /// What somebody who stands and looks so could open, run or lie down on, and how far from it
+    /// What somebody who stands and looks so could open, run or, where the night passes, lie down on, and how far from it
     /// they are, in metres.
-    fn near(&self, place: Geodetic, facing_rad: f64) -> Option<(HouseKey, Which, f64)> {
+    fn near(
+        &self,
+        place: Geodetic,
+        facing_rad: f64,
+        has_nights: bool,
+    ) -> Option<(HouseKey, Which, f64)> {
         let at = place.to_ecef();
         let frame = LocalFrame::at(place);
         let (ahead, _) = ways(facing_rad);
@@ -317,10 +322,14 @@ impl Fixtures {
                         let counts = counts_as(away_m, tap.part.spout.at);
                         Some((*key, Which::Tap(index), counts, away_m))
                     });
-                let bed = house.bed.iter().filter_map(move |beside| {
-                    let away_m = stood_by(*beside)?;
-                    Some((*key, Which::Bed, away_m + LOOKS_AT_M, away_m))
-                });
+                let bed = house
+                    .bed
+                    .iter()
+                    .filter(move |_| has_nights)
+                    .filter_map(move |beside| {
+                        let away_m = stood_by(*beside)?;
+                        Some((*key, Which::Bed, away_m + LOOKS_AT_M, away_m))
+                    });
                 leaves.chain(taps).chain(bed)
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
@@ -630,7 +639,7 @@ impl PlayServer {
             && player.character.is_alive();
         let (key, which, away_m) = self
             .fixtures
-            .near(player.place, player.character.facing_rad)
+            .near(player.place, player.character.facing_rad, self.has_nights())
             .filter(|_| is_free)?;
         // A car, a motorcycle or the front door that is nearer comes first.
         let here = player.place.to_ecef();

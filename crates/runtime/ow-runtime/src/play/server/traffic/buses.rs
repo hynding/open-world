@@ -15,8 +15,6 @@ use ow_traffic::RoadClass;
 
 /// The size of a bus: width, height and length, in metres.
 const BUS_SIZE_M: Vec3 = Vec3::new(2.55, 3.05, 12.0);
-/// What buses are painted.
-pub(super) const BUS_PAINT: [f32; 4] = [0.02, 0.32, 0.36, 1.0];
 /// How far ahead of its front a bus driver starts to stop for a stop, in
 /// metres.
 pub(super) const BUS_LOOKS_M: f64 = 60.0;
@@ -83,6 +81,15 @@ impl Carrier {
             .map(|door| (*door, door.to_ecef().distance(at)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
+}
+
+/// What whoever rides a bus or a tram is told of where it goes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(in crate::play::server) struct Goes {
+    /// The number of its line and where that ends.
+    pub(in crate::play::server) line: Option<(u8, String)>,
+    /// The name of the next stop.
+    pub(in crate::play::server) next: Option<String>,
 }
 
 /// A place on a bus or a tram.
@@ -348,11 +355,12 @@ impl TrafficCar {
 
 impl Player {
     /// Whether something else says where they are: a big wheel, a train, a
-    /// bus or a bench.
+    /// bus, a bench or what a friend drives.
     pub(in crate::play::server) fn is_carried(&self) -> bool {
         self.seat.is_some()
             || self.berth.is_some()
             || self.bus.is_some()
+            || self.along.is_some()
             || self.sits.is_some()
             || self.at_chess.is_some()
             || self.on_rings.is_some()
@@ -413,16 +421,18 @@ impl PlayServer {
             return Some(prompt);
         }
         if let Some(seat) = player.bus {
-            return Some(
-                if seat.leaving {
-                    "You get off at the next stop"
-                } else {
-                    "Press E to get off at the next stop"
-                }
-                .to_owned(),
-            );
+            let goes = self.goes_of(seat.bus);
+            let stop = goes.next.as_deref().unwrap_or("the next stop");
+            return Some(if seat.leaving {
+                format!("You get off at {stop}")
+            } else if let Some((number, end)) = goes.line {
+                format!("{number} to {end}. Press E to get off at {stop}")
+            } else {
+                format!("Press E to get off at {stop}")
+            });
         }
         let carrier = self.bus_in_reach(player)?;
+        let goes = self.goes_of(carrier.id);
         let (name, fare) = (carrier.name, carrier.fare_cents(peer));
         Some(if carrier.called_by.is_some() && fare == 0 {
             "Press E to get in the cab".to_owned()
@@ -431,7 +441,16 @@ impl PlayServer {
         } else if player.inventory.money_cents < fare {
             format!("The {name} is {} and you are short", money_text(fare))
         } else {
-            format!("Press E to get on the {name}: {}", money_text(fare))
+            let fare = money_text(fare);
+            match (goes.line, goes.next) {
+                (Some((number, end)), _) => {
+                    format!("Press E to get on the {name} {number} to {end}: {fare}")
+                }
+                (None, Some(stop)) if name == "tram" => {
+                    format!("Press E to get on the tram to {stop}: {fare}")
+                }
+                _ => format!("Press E to get on the {name}: {fare}"),
+            }
         })
     }
 

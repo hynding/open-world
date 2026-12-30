@@ -46,7 +46,7 @@ pub struct ApartReport {
 
 /// Has the player go and stand at a place, in metres east and north of the start: nearly there
 /// at a run and the rest at a slow walk.
-fn stand_at(session: &mut Session, what: &str, to: (f64, f64)) -> Result<(), String> {
+pub(super) fn stand_at(session: &mut Session, what: &str, to: (f64, f64)) -> Result<(), String> {
     walk_to(session, what, to, 2.0, 60.0)?;
     let mut at = session.run("slowing down", 0.4)?;
     for _ in 0..80 {

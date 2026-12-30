@@ -317,8 +317,12 @@ impl PlayServer {
     }
 
     /// The strike control: a player on their feet turns to where they look,
-    /// `heading_rad`, and begins a blow.
-    pub(in crate::play::server) fn strike_pressed(&mut self, peer: PeerId, heading_rad: f64) {
+    /// `heading_rad`, and begins a blow. Returns whether they did.
+    pub(in crate::play::server) fn strike_pressed(
+        &mut self,
+        peer: PeerId,
+        heading_rad: f64,
+    ) -> bool {
         let rules = self.town.strike;
         if let Some(player) = self.players.get_mut(&peer)
             && Self::has_hands_free(player)
@@ -329,7 +333,9 @@ impl PlayServer {
             )
         {
             player.character.facing_rad = heading_rad;
+            return true;
         }
+        false
     }
 
     /// A number from 0 to 1 for where the next blow lands.

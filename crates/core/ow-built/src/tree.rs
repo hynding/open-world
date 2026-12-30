@@ -28,6 +28,9 @@ const LEAN: f64 = 0.03;
 /// as shares of the crown's radius, and how far up the crown and how high, as shares of half its
 /// height.
 type Clump = (f64, (f64, f64), (f64, f64));
+/// A clump where it has been put: its middle, its angle round the trunk, and how wide and high it
+/// is.
+type Placed = ((f64, f64, f64), f64, (f64, f64));
 /// The clumps of a crown that is rounded, a closed dome, wide and flat, upright, and a pencil.
 const ROUND: &[Clump] = &[
     (0.0, (0.0, 0.72), (1.28, 0.72)),
@@ -118,6 +121,17 @@ const LEAF_LIFT: f64 = 1.75;
 
 /// The dead fronds that hang under a palm's crown.
 const SKIRT_COLOR: [u8; 3] = [128, 104, 70];
+
+/// How many fruits hang from a tree in full fruit, how large each is, in metres, and
+/// how far out from the middle of a clump they hang, of its size: among the outermost leaves.
+/// How far to a side of where the clump is from the trunk they hang at most, in radians.
+/// Few, for a tree may weigh no more than any other.
+const FRUITS: usize = 8;
+/// Its outline, as so many corners on a circle.
+const FRUIT_SIDES: usize = 6;
+const FRUIT_RADIUS_M: (f64, f64) = (0.045, 0.06);
+const FRUIT_OUT: (f64, f64) = (1.0, 1.2);
+const FRUIT_ASIDE_RAD: f64 = 0.9;
 
 /// A tree in the making.
 struct Growing<'a> {
@@ -303,11 +317,14 @@ impl Growing<'_> {
         let turn = self.rng.range(0.0, TAU);
         let tone = self.rng.range(0.85, 1.15);
         let fullness = self.dress.fullness();
+        // Fruit hangs among the leaves, where flowers stand in place of them.
+        let bears = self.species.bears_fruit();
+        let in_flower = if bears { 0.0 } else { self.dress.blooming.0 };
         for number in 0..CLUMP_SPRAYS {
             // Each has its own draws, so that the tree keeps its shape through the year.
             let mut own = self.rng.fork(number as u64);
             let hangs = own.next_f64() < fullness * 1.05;
-            let flowers = own.next_f64() * fullness < self.dress.blooming.0;
+            let flowers = own.next_f64() * fullness < in_flower;
             if hangs {
                 let color = if flowers {
                     self.dress.blooming.1
@@ -323,7 +340,11 @@ impl Growing<'_> {
             return;
         }
         // What shows between the sprays is as much in flower as they are.
-        let color = self.dress.under_bloom(color);
+        let color = if bears {
+            color
+        } else {
+            self.dress.under_bloom(color)
+        };
         let top_m = self.height;
         let place = |growing: &mut Self, (out, up): (f64, f64), angle: f64, across: f64| {
             let bump = 1.0 + growing.rng.range(-LUMPY, LUMPY);
@@ -374,6 +395,60 @@ impl Growing<'_> {
                 .join([pick(rings.first(), next), pick(rings.first(), side), foot]);
             self.mesh
                 .join([pick(rings.last(), side), pick(rings.last(), next), top]);
+        }
+    }
+
+    /// The fruit of a tree that bears some, as many as are ripe today, on clumps given by where
+    /// they are, their angle from the trunk and their size.
+    fn fruits(&mut self, clumps: &[Placed]) {
+        let ripe = self.dress.fruiting(self.species);
+        for &(at, angle, (wide, high)) in clumps.iter().cycle().take(FRUITS) {
+            if self.rng.next_f64() >= ripe {
+                continue;
+            }
+            let up = self.rng.range(-0.5, 0.6);
+            let level = (1.0 - up * up).max(0.0).sqrt();
+            let aside = self.rng.range(-FRUIT_ASIDE_RAD, FRUIT_ASIDE_RAD);
+            let (sin, cos) = (angle + aside).sin_cos();
+            let out = self.rng.range(FRUIT_OUT.0, FRUIT_OUT.1);
+            let radius_m = self.rng.range(FRUIT_RADIUS_M.0, FRUIT_RADIUS_M.1);
+            let (east, north) = (
+                at.0 + cos * level * wide * out,
+                at.1 + sin * level * wide * out,
+            );
+            let far = (hypot(east, north) / self.radius).max(1.0);
+            let middle = (
+                east / far,
+                north / far,
+                (at.2 + up * high * out)
+                    .min(self.height - radius_m)
+                    .max(radius_m),
+            );
+            // A round face, turned as its clump is there and darker toward its foot.
+            let faces = DVec3::new(cos * level, sin * level, up * 0.5).normalize_or(DVec3::X);
+            let right = faces.cross(DVec3::Z).normalize_or(DVec3::X);
+            let rise = right.cross(faces);
+            let tone = self.rng.range(0.85, 1.1);
+            let mut corners = [None; FRUIT_SIDES];
+            for (side, corner) in corners.iter_mut().enumerate() {
+                let (sin, cos) = (TAU * (side as f64 + 0.5) / FRUIT_SIDES as f64).sin_cos();
+                let off = (right * cos + rise * sin) * radius_m;
+                let lit = tone * (0.75 + 0.25 * sin);
+                let color = linear(self.dress.blooming.1, lit as f32);
+                let normal = (faces + right * cos * 0.6 + rise * sin * 0.6).normalize_or(faces);
+                *corner = self.vertex(
+                    (middle.0 + off.x, middle.1 + off.y, middle.2 + off.z),
+                    (normal.x, normal.y, normal.z),
+                    color,
+                    SOLID_UV,
+                );
+            }
+            let [first, rest @ ..] = corners;
+            for pair in rest.windows(2) {
+                if let [one, next] = pair {
+                    self.outward([first, *one, *next]);
+                }
+            }
         }
     }
 
@@ -458,6 +533,7 @@ impl Growing<'_> {
         let thick = (span.1 - span.0) * 0.5;
         let turn = self.rng.next_f64();
         let is_bare = self.dress.fullness() < THIN;
+        let mut clumps = Vec::with_capacity(crown.clumps.len());
         for (number, (way, across, along)) in crown.clumps.iter().enumerate() {
             let angle = TAU * (turn + way + self.rng.range(-ASTRAY.0, ASTRAY.0));
             let up = span.0 + thick * (along.0 + self.rng.range(-ASTRAY.1, ASTRAY.1));
@@ -471,7 +547,15 @@ impl Growing<'_> {
                 let thick_m = self.trunk_m * taper * LIMB_THICK;
                 self.limb(from, at, thick_m, is_bare, number as u64);
             }
-            self.clump(at, (radius * across.1, thick * along.1), color, span);
+            let size = (radius * across.1, thick * along.1);
+            self.clump(at, size, color, span);
+            // The first is the top of the crown.
+            if number > 0 {
+                clumps.push((at, angle, size));
+            }
+        }
+        if self.species.bears_fruit() && !self.burning {
+            self.fruits(&clumps);
         }
     }
 

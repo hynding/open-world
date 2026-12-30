@@ -135,6 +135,8 @@ pub(crate) struct Aside {
     pub(crate) presses: Vec<Key>,
     /// What to tell the player in the next frame.
     pub(crate) tells: Vec<String>,
+    /// What the client itself asks the player to do, under what that is called.
+    pub(crate) task: Option<(String, String)>,
     /// The figures of the client's own that are drawn beside the server's.
     pub(crate) figures: Vec<ReplicatedEntity>,
 }
@@ -260,6 +262,7 @@ impl Way {
             PlayerActivity::Flying => Self::Plane,
             PlayerActivity::Helicopter | PlayerActivity::Submerged => Self::Hover,
             PlayerActivity::OnBus
+            | PlayerActivity::Passenger
             | PlayerActivity::OnLift
             | PlayerActivity::OnTrain
             | PlayerActivity::OnCarousel

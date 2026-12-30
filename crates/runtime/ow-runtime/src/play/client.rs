@@ -56,6 +56,10 @@ const NEAREST_M: f64 = 0.1;
 /// How much of its distance the camera takes back in a second once no wall
 /// is in its way. It comes in at once.
 const BACK_OUT_PER_S: f64 = 1.5;
+/// Nearer than this behind somebody who climbs the camera has no room, in metres, and how fast
+/// it goes round to the other side of them then, in radians per second.
+const CRAMPED_M: f64 = 1.6;
+const ROUND_RAD_S: f64 = 3.0;
 /// How far right of the player the camera looks past them while they talk to somebody or have
 /// something to throw in the hand, in metres, how quickly it goes there and back, in metres
 /// per second, and which share of its distance it keeps.
@@ -724,6 +728,14 @@ impl PlayControls {
         let open = wall_m.map_or(1.0, |wall_m| {
             ((wall_m - WALL_CLEARANCE_M).max(NEAREST_M) / rig.distance_m).min(1.0)
         });
+        if activity == PlayerActivity::Climbing && open * rig.distance_m < CRAMPED_M {
+            // They hold on to the very wall that is behind the camera: it goes round to look at
+            // them and the wall.
+            let ahead = frame.direction_to_local((followed.rotation * -Vec3::Z).as_dvec3());
+            let off_rad = ow_math::wrap_angle(ahead.x.atan2(-ahead.z) - self.rig.heading_rad);
+            let step_rad = ROUND_RAD_S * room.elapsed_s.max(0.0);
+            self.rig.look(off_rad.clamp(-step_rad, step_rad), 0.0);
+        }
         let eased = self.drawn_out + BACK_OUT_PER_S * room.elapsed_s.max(0.0);
         self.drawn_out = open.min(eased);
         if !free {
@@ -777,6 +789,33 @@ mod tests {
             looks_past: false,
             low_m: 0.0,
         }
+    }
+
+    #[test]
+    fn the_camera_goes_round_to_whoever_hangs_on_the_wall_behind_it() {
+        // They face north, to the wall, and the camera looks south from inside it.
+        let ground = |_: f64, _: f64| Some(20.0);
+        let place = Geodetic::from_degrees(34.01, -118.49, 30.0);
+        let stands = LocalFrame::at(place).orientation().as_quat();
+        let followed = Transform::from_translation(place.to_ecef()).with_rotation(stands);
+        let looks_after = |activity: PlayerActivity, seconds: u32| {
+            let mut controls = PlayControls::new(std::f64::consts::PI);
+            for _ in 0..seconds * 10 {
+                let wall = |from: Geodetic, to: Geodetic| {
+                    (to.latitude_rad > from.latitude_rad).then_some(0.4)
+                };
+                let room = CameraRoom {
+                    wall_m: &wall,
+                    elapsed_s: 0.1,
+                    ..open(&ground)
+                };
+                controls.view(&followed, activity, &room);
+            }
+            ow_math::wrap_angle(controls.rig().heading_rad).abs()
+        };
+        let round = looks_after(PlayerActivity::Climbing, 3);
+        assert!(round < 1.7, "it still looks away from them: {round}");
+        assert!(looks_after(PlayerActivity::OnFoot, 3) > 3.0);
     }
 
     #[test]

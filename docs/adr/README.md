@@ -294,6 +294,9 @@ core crate, and any exception to the engineering standards.
 | [0337](0337-murals-on-side-walls.md) | Murals of our own are painted on the side walls of low shops |
 | [0338](0338-building-by-hand.md) | Building by hand is panels of lumber on a grid of their own, held by the corners they share |
 | [0339](0339-sandcastles.md) | A sandcastle is parts on the sand without bodies, and does not last |
+| [0340](0340-mud-runs-out-from-under-a-bank.md) | Mud runs out from under a bank after much rain, and tyres slip on it |
+| [0341](0341-police-on-patrol.md) | Police cars drive in traffic, and stop players they see speeding or going over a red light |
+| [0342](0342-sleep-passes-the-night.md) | Sleep at home or in a hotel puts the clock forward to the morning once everybody sleeps |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -403,8 +406,28 @@ core crate, and any exception to the engineering standards.
 | [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |
 | [0720](0720-town-trees-have-a-species-and-seasons.md) | A tree of the town has a species from its tile, and a table says how it looks through the year |
 | [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |
+| [0730](0730-bus-lines.md) | Buses run on lines that the game that uses them names |
+| [0731](0731-parking-at-the-kerb.md) | Drivers park at the kerb, and people drive off from it |
+| [0732](0732-drivers-with-manners.md) | Drivers differ, turn right on red and keep junctions clear |
+| [0733](0733-bicycles-ride-past-queues.md) | People on bicycles ride past a queue |
 | [0750](0750-buildings-people-walk-into.md) | Offices, clinics, churches and other public buildings are places of a tile that people walk into |
 | [0751](0751-what-halls-are-for.md) | People work and sit in halls near players, whose seats are benches for one and whose desks do something |
+| [0740](0740-first-steps-are-done-by-doing.md) | First steps are the player's own, and done by doing them |
+| [0741](0741-the-game-opens-with-ways-to-begin.md) | The game opens with the ways to begin, and the menu says what there is to do |
+| [0770](0770-friends-ride-along.md) | Friends ride along in what one of them drives |
+| [0771](0771-friends-do-a-mission-together.md) | Friends near whoever took a mission on do it with them, and each is paid |
+| [0772](0772-friends-bring-orders-together.md) | Friends bring a shop's orders together and share what is paid |
+| [0773](0773-the-police-and-a-friend-at-the-wheel.md) | The police follow a friend's car, and whoever drives on is sought too |
+| [0774](0774-friends-hand-each-other-things.md) | Friends hand each other money and things |
+| [0780](0780-lines-between-far-things.md) | A launcher ties two things up to 80 m apart, and a winch in the line takes it in |
+| [0781](0781-trees-are-felled-by-hand.md) | An axe takes a share of a trunk with each blow, by how thick it is, and leaves lumber |
+| [0782](0782-binoculars-are-a-telescope-in-the-hand.md) | Binoculars are looked through as a telescope is, for as long as one stands still |
+| [0783](0783-the-dog-fetches-a-ball.md) | The dog runs after a tennis ball its owner throws, and brings it back into their bag |
+| [0810](0810-light-patterns-on-the-sea-floor.md) | The sun throws a net of light on the shallow sea floor |
+| [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
+| [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
+| [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |
+| [0830](0830-sleepers-lie-down.md) | Whoever sleeps lies down with shut eyes, until the morning or the evening |
 | [0831](0831-garages-driven-into.md) | The garage of a house a player owns is a room with a door that opens |
 | [0832](0832-doors-taps-and-beds.md) | Doors, taps and beds in a house are worked where they are |
 | [0833](0833-alarms-of-buildings.md) | Buildings have burglar alarms and halls have fire alarms |

@@ -462,3 +462,125 @@ pub(crate) fn skateboard(it: &mut Solid, color: Color) {
         }
     }
 }
+
+pub(crate) fn axe(it: &mut Solid, color: Color) {
+    // The shaft bends a little and thickens at its end, where the hand would slip off.
+    let shaft = [
+        at(-0.03, 0.0, 0.375),
+        at(-0.036, 0.0, 0.3),
+        at(-0.045, 0.0, 0.1),
+        at(-0.04, 0.0, -0.15),
+        at(-0.045, 0.0, -0.385),
+    ];
+    it.pipe(&shaft, 0.0125, 10, color);
+    it.pipe(
+        &[at(-0.028, 0.0, 0.385), at(-0.034, 0.0, 0.33)],
+        0.015,
+        10,
+        shade(color, 0.7),
+    );
+    // The head: thick at the shaft, and a wide thin edge to one side.
+    let head = [
+        (-0.075, -0.3),
+        (-0.01, -0.305),
+        (0.05, -0.27),
+        (0.05, -0.375),
+        (-0.01, -0.355),
+        (-0.075, -0.355),
+    ];
+    let lying = Quat::from_rotation_x(FRAC_PI_2);
+    it.placed(Vec3::ZERO, lying, |it| {
+        it.plate(Vec3::ZERO, &head, 0.03, (IRON, shade(IRON, 0.7)));
+        let edge = [
+            (0.05, -0.27),
+            (0.085, -0.25),
+            (0.095, -0.32),
+            (0.085, -0.39),
+            (0.05, -0.375),
+        ];
+        it.plate(Vec3::ZERO, &edge, 0.01, (STEEL, STEEL));
+    });
+}
+
+pub(crate) fn binoculars(it: &mut Solid, color: Color) {
+    let glass = [0.12, 0.2, 0.32, 1.0];
+    for side in [-1.0_f32, 1.0] {
+        // A wide barrel before, a body where the light is folded, and an eyepiece behind.
+        let far = (at(side * 0.052, 0.0, -0.02), AWAY);
+        it.turned(
+            far,
+            &[(0.0, 0.026), (0.03, 0.03), (0.055, 0.033), (0.06, 0.033)],
+            16,
+            color,
+        );
+        it.band(far, ((0.0605, 0.028), (0.0605, 0.0)), 16, glass);
+        it.bevelled(
+            at(side * 0.045, 0.0, 0.0),
+            at(0.05, 0.062, 0.06),
+            0.012,
+            color,
+        );
+        let near = (at(side * 0.034, 0.005, 0.03), -AWAY);
+        it.turned(
+            near,
+            &[(0.0, 0.017), (0.03, 0.017), (0.036, 0.021), (0.05, 0.021)],
+            14,
+            RUBBER,
+        );
+        it.band(near, ((0.0505, 0.013), (0.0505, 0.0)), 14, glass);
+    }
+    // The hinge between them, with the wheel that sharpens the picture.
+    it.bevelled(at(0.0, 0.0, 0.0), at(0.05, 0.02, 0.05), 0.004, IRON);
+    it.bar(at(0.0, 0.012, 0.0), at(0.0, 0.012, 0.035), 0.012, 12, IRON);
+}
+
+pub(crate) fn line_launcher(it: &mut Solid, color: Color) {
+    let back = (at(0.0, 0.05, 0.16), AWAY);
+    it.turned(
+        back,
+        &[(0.0, 0.024), (0.01, 0.028), (0.3, 0.028), (0.31, 0.024)],
+        14,
+        color,
+    );
+    for ring in [0.04, 0.26] {
+        it.turned(back, &[(ring, 0.031), (ring + 0.02, 0.031)], 14, IRON);
+    }
+    // The hook in its mouth: a shaft with a point and three barbs.
+    it.bar(at(0.0, 0.05, -0.15), at(0.0, 0.05, -0.24), 0.009, 8, STEEL);
+    it.turned(
+        (at(0.0, 0.05, -0.23), AWAY),
+        &[(0.0, 0.016), (0.055, 0.002)],
+        8,
+        STEEL,
+    );
+    for barb in 0..3_u8 {
+        let turned = Quat::from_rotation_z(f32::from(barb) * std::f32::consts::TAU / 3.0);
+        it.placed(at(0.0, 0.05, 0.0), turned, |it| {
+            it.pipe(
+                &[at(0.0, 0.01, -0.235), at(0.0, 0.034, -0.195)],
+                0.004,
+                5,
+                STEEL,
+            );
+        });
+    }
+    // The drum of line across, between two cheeks.
+    let drum = |side: f32| (at(side * 0.06, -0.02, -0.04), Vec3::X * -side);
+    it.turned(
+        drum(1.0),
+        &[(0.01, 0.038), (0.11, 0.038)],
+        14,
+        [0.16, 0.17, 0.18, 1.0],
+    );
+    for side in [-1.0, 1.0] {
+        it.turned(
+            drum(side),
+            &[(0.0, 0.05), (0.012, 0.05)],
+            16,
+            shade(color, 0.6),
+        );
+    }
+    it.bevelled(at(0.0, 0.04, 0.24), at(0.03, 0.08, 0.16), 0.01, RUBBER);
+    it.bevelled(at(0.0, 0.086, 0.02), at(0.014, 0.02, 0.08), 0.003, IRON);
+    trigger_grip(it, 0.022, 0.13);
+}

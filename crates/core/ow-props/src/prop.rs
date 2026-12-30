@@ -231,6 +231,12 @@ props! {
     Mirror "mirror" (1.16, 2.08, 0.4) rooms::mirror;
     /// The desk by the door of a building, to be asked at.
     Reception "reception" (2.4, 1.2, 0.6) rooms::reception;
+    /// An axe with a wedge of steel on a shaft of wood.
+    Axe "axe" (0.17, 0.03, 0.78) tools::axe;
+    /// Binoculars, with the eyepieces towards the hand.
+    Binoculars "binoculars" (0.17, 0.07, 0.16) tools::binoculars;
+    /// A launcher with a barbed hook in its mouth and a drum of line under it.
+    LineLauncher "line-launcher" (0.12, 0.17, 0.6) tools::line_launcher;
     /// A garage door of four boards. It and the next one are doors that stand shut.
     GarageDoor "garage-door" (2.7, 2.15, 0.08) house::garage_door;
     /// A door between two rooms, with a handle on both sides.

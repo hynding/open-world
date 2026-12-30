@@ -28,12 +28,11 @@ use crate::sail_mesh::push_dinghy;
 use crate::seats::DECK_UP_SHARE;
 use crate::signal_mesh::push_signal;
 use crate::sky_mesh::{push_canopy, push_suit};
-use crate::slide_mesh::{push_heap, push_hole, push_stone};
+use crate::slide_mesh::{push_heap, push_hole, push_mud, push_stone};
 use crate::snake_mesh::push_snake;
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
 use crate::surfboard_mesh::{push_paddleboard, push_surfboard};
-use crate::swimmer_mesh::push_swimmer;
 use crate::telescope_mesh::push_telescope;
 use crate::truck_mesh::push_food_truck;
 use crate::wind_board_mesh::push_wind_board;
@@ -516,7 +515,37 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
         );
     }
     let sign_y = (roof_low + top) * 0.5;
-    part(0.0, sign_y, -l * 0.5, w * 0.6, h * 0.1, 0.06, SIGN);
+    // The sign over the screen, and the smaller one by the front door. One with a number is
+    // dark and has the number lit; one without is lit all over.
+    let number = crate::bus_sign::number_of_bus(color);
+    let board = number.map_or(SIGN, |_| DARK);
+    let side_z = l * (BUS_DOORS.0[0] + 0.09);
+    part(0.0, sign_y, -l * 0.5, w * 0.6, h * 0.1, 0.06, board);
+    part(w * 0.5, sign_y, side_z, 0.06, h * 0.09, 0.62, board);
+    if let Some(number) = number {
+        for ((x, y), (wide, high)) in lit_number(number, h * 0.08) {
+            let front_x = -x;
+            part(
+                front_x,
+                sign_y + y,
+                -l * 0.5 - 0.035,
+                wide,
+                high,
+                0.02,
+                SIGN,
+            );
+            // Read from the right side of the bus, on is to the front.
+            part(
+                w * 0.5 + 0.035,
+                sign_y + y,
+                side_z - x,
+                0.02,
+                high,
+                wide,
+                SIGN,
+            );
+        }
+    }
     for z in BUS_DOORS.0 {
         let door_h = roof_low - foot - 0.1;
         let y = foot + door_h * 0.5;
@@ -554,6 +583,52 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
             );
         }
     }
+}
+
+/// The bars of a number `high_m` metres high as a sign of lamps shows it: the middle of each,
+/// to the right of the middle of the number and up from it as somebody reads it, and how wide
+/// and high it is, in metres.
+fn lit_number(number: u8, high_m: f32) -> Vec<((f32, f32), (f32, f32))> {
+    // Which of the seven bars of each digit are lit: top, both upper sides from the left,
+    // middle, both lower sides, bottom.
+    const LIT: [u8; 10] = [
+        0b111_0111, 0b010_0100, 0b101_1101, 0b110_1101, 0b010_1110, 0b110_1011, 0b111_1011,
+        0b010_0101, 0b111_1111, 0b110_1111,
+    ];
+    let (wide, thick) = (high_m * 0.5, high_m * 0.13);
+    let (up, across) = (high_m * 0.5 - thick * 0.5, wide * 0.5 - thick * 0.5);
+    let bars = [
+        ((0.0, up), true),
+        ((-across, up * 0.5), false),
+        ((across, up * 0.5), false),
+        ((0.0, 0.0), true),
+        ((-across, -up * 0.5), false),
+        ((across, -up * 0.5), false),
+        ((0.0, -up), true),
+    ];
+    let digits: Vec<u8> = if number < 10 {
+        vec![number]
+    } else {
+        vec![number / 10 % 10, number % 10]
+    };
+    let step = wide * 1.35;
+    let first = -step * 0.5 * (digits.len() - 1) as f32;
+    let mut lit = Vec::new();
+    for (place, digit) in digits.iter().enumerate() {
+        let x = first + step * place as f32;
+        let mask = LIT.get(usize::from(*digit)).copied().unwrap_or(0);
+        for (bit, ((bar_x, y), is_level)) in bars.iter().enumerate() {
+            if mask >> bit & 1 == 1 {
+                let size = if *is_level {
+                    (wide, thick)
+                } else {
+                    (thick, up)
+                };
+                lit.push(((x + bar_x, *y), size));
+            }
+        }
+    }
+    lit
 }
 
 /// Where the light bar of an ambulance of a size is, from its origin
@@ -1221,6 +1296,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::WorksSign => push_works_sign(&mut mesh, size, floor, color),
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Hole => push_hole(&mut mesh, size, floor, color),
+        StandIn::Mud => push_mud(&mut mesh, size, floor, color),
         StandIn::Flier | StandIn::Wingsuit => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
             // of the body, `w` the arm span. The origin is under the belly.
@@ -1317,11 +1393,12 @@ pub(crate) fn figure_mesh_of(
             let is_coiled = kind == StandIn::SnakeRattling;
             push_snake(&mut mesh, size, floor, color, is_coiled);
         }
-        StandIn::Dolphin | StandIn::Whale | StandIn::SeaLion | StandIn::Shark => {
-            push_swimmer(&mut mesh, kind, size, floor, color);
-        }
         // What moves of these by itself is drawn apart.
         StandIn::Bird
+        | StandIn::Dolphin
+        | StandIn::Whale
+        | StandIn::SeaLion
+        | StandIn::Shark
         | StandIn::Dog
         | StandIn::Coyote
         | StandIn::Deer
@@ -1520,9 +1597,6 @@ mod figure_tests {
             (StandIn::Wingsuit, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
-            (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
-            (StandIn::Whale, Vec3::new(5.0, 2.6, 12.5), 0.0, 1.0),
-            (StandIn::SeaLion, Vec3::new(1.5, 0.75, 2.1), 0.0, 1.0),
             // Only the stub of its pipe is a mesh; the water is drawn apart.
             (
                 StandIn::BrokenHydrant,
@@ -1536,7 +1610,6 @@ mod figure_tests {
             (StandIn::GasFlame, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
             (StandIn::Snake, Vec3::new(0.3, 0.05, 1.1), 0.0, 1.0),
             (StandIn::SnakeRattling, Vec3::new(0.42, 0.3, 0.42), 0.0, 1.0),
-            (StandIn::Shark, Vec3::new(1.1, 0.8, 2.4), 0.0, 1.0),
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
@@ -1585,6 +1658,7 @@ mod figure_tests {
             (StandIn::Heap, Vec3::new(12.0, 1.6, 6.0), 0.0, 1.0),
             (StandIn::Heap, Vec3::new(1.2, 0.4, 1.2), 0.0, 1.0),
             (StandIn::Hole, Vec3::new(0.8, 0.07, 0.8), 0.0, 1.0),
+            (StandIn::Mud, Vec3::new(18.0, 0.3, 11.0), 0.0, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Kneeling, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.805),

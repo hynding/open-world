@@ -26,6 +26,8 @@
 //!
 //! [`StructureRules`] and [`overborne`] say when a building without some of its walls falls.
 //!
+//! [`FellingRules`] say how a tree comes down to an axe.
+//!
 //! [`MendingRules`] say when a town has mended what was broken.
 //!
 //! All of it is plain maths with no clock and no random source of its
@@ -37,6 +39,7 @@ mod buried;
 mod condition;
 mod debris;
 mod dig;
+mod felling;
 mod fire;
 mod fracture;
 mod gas;
@@ -59,6 +62,7 @@ pub use condition::{
 };
 pub use debris::{Debris, DebrisStage};
 pub use dig::{DigRules, heap_size_m, hole_across_m};
+pub use felling::FellingRules;
 pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};
 pub use gas::GasRules;
