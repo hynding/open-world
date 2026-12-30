@@ -262,6 +262,11 @@ impl Simulation {
         };
         // It is read first, as the save of this game may take its place.
         let game = saves.read(slot)?;
+        let state = |save: Option<SaveGame>| save.map(|save| save.state);
+        let here = state(Self::game_now(self.server.as_ref())).or(state(way.left.clone()));
+        if here.is_some_and(|here| here != game.state) {
+            return Err("That game was played on another state of the world".to_owned());
+        }
         if let Some(server) = self.server.take() {
             let left = Self::game_now(Some(&server));
             way.ports = Some(server.into_ports());

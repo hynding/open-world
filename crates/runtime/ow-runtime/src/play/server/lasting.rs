@@ -368,7 +368,8 @@ impl PlayServer {
             let car = Geodetic::new(car.latitude_rad, car.longitude_rad, at.height_m);
             car.to_ecef().distance(at.to_ecef()) <= IN_ITS_PLACE_M
         };
-        !self.cars_due.is_empty() && (!save.is_a_servers || self.cars_due.iter().any(is_there))
+        let is_from_outside = save.is_a_servers || self.config.arrives;
+        !self.cars_due.is_empty() && (!is_from_outside || self.cars_due.iter().any(is_there))
     }
 
     /// Whether something to ride goes back to whoever it belongs to.

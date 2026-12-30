@@ -308,7 +308,17 @@ impl PlayServer {
 
     /// Puts the dog of a save where it was left, once the ground there has come.
     fn put_out_kept_dog(&mut self, kept: KeptDog, context: &mut ServerContext<'_>) {
-        let (latitude_rad, longitude_rad) = (kept.latitude_rad, kept.longitude_rad);
+        // One that follows its owner comes in with them, wherever that is.
+        let owner = self
+            .players
+            .iter()
+            .filter(|(_, player)| !kept.stays && player.world_known)
+            .find(|(peer, _)| self.kept_under(**peer, context) == Some(kept.owner))
+            .map(|(_, player)| player.place);
+        let (latitude_rad, longitude_rad) = owner
+            .map_or((kept.latitude_rad, kept.longitude_rad), |at| {
+                (at.latitude_rad, at.longitude_rad)
+            });
         let Some(height_m) = self.ground.height_m(latitude_rad, longitude_rad) else {
             return;
         };

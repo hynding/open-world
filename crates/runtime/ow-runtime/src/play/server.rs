@@ -379,6 +379,9 @@ pub struct PlayConfig {
     /// damage take the place of the start. A session carried on from a
     /// save is not recorded.
     pub load: Option<SaveGame>,
+    /// Whether the player whose save it is comes into it at another place than where it left
+    /// them, where a car is put out for them as at first.
+    pub arrives: bool,
     /// For whom the world is kept from one run to the next.
     pub lasting: Lasting,
     /// The part of the map this server looks after, when several share
@@ -441,6 +444,7 @@ impl PlayConfig {
             lockstep: false,
             record: false,
             load: None,
+            arrives: false,
             lasting: Lasting::Briefly,
             area: None,
             neighbours: Vec::new(),

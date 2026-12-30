@@ -362,3 +362,7 @@ core crate, and any exception to the engineering standards.
 | [0641](0641-lists-are-pointed-at.md) | Lists are chosen from with a mouse, or with the arrows and Enter |
 | [0642](0642-hints-and-what-can-be-done.md) | One table says what can be done at each activity, for a list and for first-time hints |
 | [0643](0643-the-mouse-looks-around-by-itself.md) | The mouse looks around from a click on, and a device says when it lets go of the pointer |
+| [0670](0670-a-save-holds-everyone.md) | A save holds everyone who was in a world, and a server's goes on when it is started again |
+| [0671](0671-vehicles-stay-where-they-are-left.md) | A vehicle stays where it was left, written down while nobody is near |
+| [0672](0672-the-town-mends-what-was-broken.md) | The town mends broken street things after some days, and records of damage follow their thing |
+| [0673](0673-saved-games-to-choose-from.md) | Saved games are chosen from in the menu, and some are kept apart |

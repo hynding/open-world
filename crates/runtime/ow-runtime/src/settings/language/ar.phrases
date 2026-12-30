@@ -1976,3 +1976,4 @@ That saved game cannot be read = لا يمكن قراءة تلك اللعبة ا
 There is no way back to a saved game from here = لا يمكن العودة إلى لعبة محفوظة من هنا
 There are {} games kept apart, which is all there is room for = هناك {} ألعاب محفوظة على حدة، ولا مكان لغيرها
 Choose one of them to save over it = اختر واحدة منها للحفظ مكانها
+That game was played on another state of the world = لُعبت تلك اللعبة على حالة أخرى للعالم
