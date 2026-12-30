@@ -36,6 +36,8 @@ enum Page {
     Controls,
     /// What is done for the player.
     Help,
+    /// What a world of the player's own is like.
+    World,
     /// The keys, from a number on.
     Keys(usize),
     /// What the player was told, from a line on, the last first.
@@ -433,7 +435,13 @@ impl Menu {
                     format!("Speed of a world of your own: {}%", settings.pace_percent),
                     "Friends".to_owned(),
                     format!("Hints for what is new to you: {}", on(settings.hints)),
+                    "Physics of a world of your own".to_owned(),
                 ],
+            ),
+            Page::World => (
+                "Settings: physics",
+                "Holds in your own world, or one you moderate",
+                settings.world.lines(),
             ),
             Page::Held => (
                 "Settings: mouse, gamepad and touch",
@@ -778,6 +786,8 @@ impl Menu {
                 // Whoever wants them again gets all of them.
                 settings.hints_seen.clear();
             }
+            (Page::Help, 9) => self.page = Page::World,
+            (Page::World, number) => settings.world.choose(number),
             (Page::Held, 1) => self.page = Page::Buttons(0),
             (Page::Held, 2) => settings.rumble = !settings.rumble,
             (Page::Held, 3) => {

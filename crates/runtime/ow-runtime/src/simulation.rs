@@ -1,8 +1,8 @@
 //! The whole application as a host sees it: one call per frame.
 
 use crate::{
-    Client, ClientPorts, DoorRequest, DoorStands, Entry, SaveKeeper, SaveNews, SaveSlot, SaveWish,
-    Server, ServerPorts,
+    Client, ClientPorts, DoorRequest, DoorStands, Entry, Moderators, SaveKeeper, SaveNews,
+    SaveSlot, SaveWish, Server, ServerPorts,
 };
 use ow_null::{LoopbackNet, NullNet};
 use ow_port_net::NetPort;
@@ -332,10 +332,30 @@ impl Simulation {
         }
     }
 
+    /// Whoever keeps a game that others come into moderates it.
+    fn appoint_host(&mut self) {
+        let (Some(server), Some(client)) = (&mut self.server, &self.client) else {
+            return;
+        };
+        let Some((name, token)) = client.identity().filter(|_| !client.is_alone()) else {
+            return;
+        };
+        let world = server.world_mut();
+        let known = world.resource::<Moderators>();
+        if known.is_some_and(|known| known.0.holds(token)) {
+            return;
+        }
+        let mut moderators = known.cloned().unwrap_or_default();
+        if moderators.0.appoint(token, name) {
+            world.insert_resource(moderators);
+        }
+    }
+
     /// Advances by `elapsed_seconds` of real time: as many fixed server ticks
     /// as are due, then one client frame. While the player of a world of
     /// their own takes pictures, no ticks are, and there are fewer where they slowed it down.
     pub fn advance(&mut self, elapsed_seconds: f64) -> FrameControl {
+        self.appoint_host();
         let pace = self.client.as_ref().map_or(1.0, Client::pace);
         let ticks = self.fixed_step.update(elapsed_seconds * pace);
         let waits = self.client.as_ref().is_some_and(Client::is_waiting);
@@ -377,6 +397,7 @@ mod tests {
     use super::*;
     use crate::{ClientContext, ClientModule, ServerContext, ServerModule};
     use ow_null::MemoryStorage;
+    use ow_port_storage::StoragePort;
     use std::sync::{Arc, Mutex};
 
     /// A server whose game says how long it has been played.
@@ -563,13 +584,14 @@ mod tests {
             state: "after the storm".to_owned(),
             ..SaveGame::default()
         };
-        store.write("apart-1.owsv", other.encode()).unwrap();
+        store.write("apart-1.owsv", other.encode());
         let maker: WorldMaker = Box::new(|ports, _, _| Server::new(ports, 60.0));
         let mut simulation =
             Simulation::single_player(ServerPorts::null(), ClientPorts::null(), 60.0);
         simulation.open_door(maker);
         simulation.keep_saves(SaveKeeper::new(Box::new(store), 0.0));
         simulation.server_mut().unwrap().add_module(Box::new(Game));
+        simulation.advance(0.05);
         let refused = simulation.go_back(SaveSlot::Apart(1)).unwrap_err();
         assert!(refused.contains("another state"), "{refused}");
         assert!(simulation.server().is_some());

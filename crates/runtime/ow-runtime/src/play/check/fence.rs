@@ -78,12 +78,14 @@ pub fn check_fence(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FenceRe
         "the fence came down before the car reached it".to_owned()
     })?;
     session.until("driving through the fence", 10.0, |m| {
-        m.north_m >= FENCE_NORTH_M + HEDGE_BEYOND_M * 0.5
+        m.north_m >= FENCE_NORTH_M + HEDGE_BEYOND_M * 0.75
     })?;
     let fence = panels_down(&session);
     let through = session.until("driving through the hedge", 10.0, |m| {
         m.north_m >= FENCE_NORTH_M + HEDGE_BEYOND_M * 1.5
     })?;
+    // What came down is counted once a second.
+    session.run("the hedge being counted", 1.0)?;
     let report = FenceReport {
         reached_at_m_s: nearing.speed_m_s,
         went_on_at_m_s: through.speed_m_s,

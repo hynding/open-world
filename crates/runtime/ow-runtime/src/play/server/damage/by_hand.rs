@@ -5,7 +5,7 @@ use super::{Damage, Post, StandingKey, Top, Trunk};
 use crate::ServerContext;
 use crate::play::server::breach::BuildingKey;
 use crate::play::server::{PlayServer, Player};
-use ow_built::{BarrierKind, FittingKind, GeoPoint, breach_of, wall_section_near};
+use ow_built::{BarrierKind, FittingKind, GeoPoint, WALL_SECTIONS, breach_of, wall_section_near};
 use ow_destruction::{Condition, ObjectKey, ObjectKind, impact_energy_j};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::Item;
@@ -226,10 +226,34 @@ impl PlayServer {
                     middle.distance(here) < reach_m + WALL_REACH_M
                 });
                 let object = ObjectKey::new(ObjectKind::Building, index);
-                if !is_near || self.damage.book.condition(tile.id, object).is_destroyed() {
+                let condition = self.damage.book.condition(tile.id, object);
+                if !is_near || condition.is_destroyed() {
                     continue;
                 }
-                let Some((section, away_m)) = wall_section_near(building, at) else {
+                let Some((faced, away_m)) = wall_section_near(building, at) else {
+                    continue;
+                };
+                // Beside a hole, what still stands at its edge is what there is to hit.
+                let edge = |section: &u32| {
+                    let hole = breach_of(building, *section)?;
+                    let middle = Geodetic::from_degrees(
+                        hole.point.latitude_deg,
+                        hole.point.longitude_deg,
+                        place.height_m,
+                    );
+                    let far_m = middle.to_ecef().distance(here) - hole.width_m * 0.5;
+                    (far_m <= WALL_REACH_M).then_some((*section, far_m))
+                };
+                let standing = if condition.wall_is_lost(faced) {
+                    (0..WALL_SECTIONS)
+                        .filter(|section| !condition.wall_is_lost(*section))
+                        .filter_map(|section| edge(&section))
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(section, _)| section)
+                } else {
+                    Some(faced)
+                };
+                let Some(section) = standing else {
                     continue;
                 };
                 let is_level = breach_of(building, section).is_some_and(|hole| {

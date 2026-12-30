@@ -104,6 +104,16 @@ pub(super) fn course_by(scenario: &Scenario, config: &PlayConfig) -> u32 {
     (whole ^ whole >> 32) as u32
 }
 
+/// What tells a course from itself when the laws of the world changed while it was gone
+/// over: what is timed then is no match for what is timed under the same laws throughout.
+pub(super) fn mixed(course: u32) -> u32 {
+    let mut digest = Digest::new();
+    digest.text("mixed");
+    digest.u64(u64::from(course));
+    let whole = digest.value();
+    (whole ^ whole >> 32) as u32
+}
+
 impl Stage {
     pub(super) fn new(props: &[Prop]) -> Self {
         Self {

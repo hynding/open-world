@@ -52,6 +52,8 @@ const SHARP_RAD: f64 = 1.0;
 const FOLLOWS_AT_M: f64 = 7.0;
 /// The seconds of its speed it stays behind a car ahead.
 const FOLLOWS_AT_S: f64 = 1.2;
+/// How far to the right of the line from place to place it drives a car, in metres.
+const KEEPS_RIGHT_M: f64 = 0.4;
 /// How far to the side a car is still in the way, in metres.
 const LANE_HALF_M: f64 = 2.2;
 /// How far from someone ahead it brakes: metres, and seconds of its speed.
@@ -60,6 +62,14 @@ const BRAKES_FOR_PEOPLE_AT_M: f64 = 5.0;
 const BRAKES_FOR_PEOPLE_AT_S: f64 = 1.0;
 /// How far to the side someone is still in the way, in metres.
 const PERSON_HALF_M: f64 = 1.5;
+/// Behind somebody who walks along the road it goes no faster than this, in metres per
+/// second. After so many seconds of that it goes round them on the left: so far left of the
+/// line, in metres, no faster than so many metres per second, for so many seconds.
+const BEHIND_SOMEONE_M_S: f64 = 3.0;
+const BEHIND_SOMEONE_FOR_S: f64 = 1.5;
+const ROUND_SOMEONE_M: f64 = 3.0;
+const ROUND_SOMEONE_M_S: f64 = 5.0;
+const ROUND_SOMEONE_FOR_S: f64 = 8.0;
 /// How far along its line it steers for: metres.
 const LOOKS_AHEAD_M: f64 = 8.0;
 /// And as many seconds of its speed.
@@ -133,6 +143,10 @@ pub(super) struct Autopilot {
     /// another way, in seconds.
     stuck_s: f64,
     another_way_s: f64,
+    /// How long it has crept along behind somebody, and how long it still goes round them, in
+    /// seconds.
+    behind_someone_s: f64,
+    round_someone_s: f64,
     /// Where it was last stuck, and how many times over there it has been.
     stuck_at: Option<(Geodetic, f64)>,
     /// Which side it tries next.
@@ -166,6 +180,8 @@ impl Autopilot {
             before: None,
             stuck_s: 0.0,
             another_way_s: 0.0,
+            behind_someone_s: 0.0,
+            round_someone_s: 0.0,
             stuck_at: None,
             side: -1.0,
             landed_s: 0.0,
@@ -220,8 +236,13 @@ impl Autopilot {
 
     /// The way to steer to keep to the line from the place of the step
     /// before to the one headed for, or straight there where there is no
-    /// step before that has a place.
-    fn along_the_line(&self, step: usize, at: Geodetic, speed: f64) -> Option<f64> {
+    /// step before that has a place. It keeps `right_m` metres to the right of the line.
+    fn along_the_line(
+        &self,
+        step: usize,
+        at: Geodetic,
+        (speed, right_m): (f64, f64),
+    ) -> Option<f64> {
         let place = |step: usize| match self.scenario.steps.get(step)?.goal {
             Goal::Reach {
                 latitude_deg,
@@ -235,7 +256,8 @@ impl Autopilot {
         let long = east.hypot(north).max(1.0);
         let done = (-from.0 * east - from.1 * north) / long;
         let aim = (done + LOOKS_AHEAD_M + speed * LOOKS_AHEAD_S).min(long) / long;
-        Some((from.0 + east * aim).atan2(from.1 + north * aim))
+        let (right_east, right_north) = (north / long * right_m, -east / long * right_m);
+        Some((from.0 + east * aim + right_east).atan2(from.1 + north * aim + right_north))
     }
 
     /// True on this frame if a control that is pressed over and over is
@@ -317,15 +339,44 @@ impl Autopilot {
         }
         let mut blocked = false;
         if in_vehicle {
-            let bearing = self.along_the_line(step, at, speed).unwrap_or(bearing);
+            // The places of a drive are on the middle of the road, where others come the
+            // other way.
+            let rounds = self.round_someone_s > 0.0;
+            self.round_someone_s -= if rounds { dt } else { 0.0 };
+            let right_m = if rounds {
+                -ROUND_SOMEONE_M
+            } else if activity == PlayerActivity::Driving {
+                KEEPS_RIGHT_M
+            } else {
+                0.0
+            };
+            let bearing = self
+                .along_the_line(step, at, (speed, right_m))
+                .unwrap_or(bearing);
             self.drive(speed, away_m, bearing, self.corner_after(step, at), input);
             // Hold back behind whoever is on the road ahead.
             blocked = speed.abs() < STUCK_BELOW_M_S;
             let following = FOLLOWS_AT_M + speed * FOLLOWS_AT_S;
-            let giving_way = BRAKES_FOR_PEOPLE_AT_M + speed * BRAKES_FOR_PEOPLE_AT_S;
-            if self.sees_ahead(at, traffic, (following, LANE_HALF_M))
-                || self.sees_ahead(at, people, (giving_way, PERSON_HALF_M))
-            {
+            // Going round somebody it comes nearer to them.
+            let (from_m, half_m) = if rounds {
+                (BRAKES_FOR_PEOPLE_AT_M * 0.5, PERSON_HALF_M * 0.8)
+            } else {
+                (BRAKES_FOR_PEOPLE_AT_M, PERSON_HALF_M)
+            };
+            let giving_way = from_m + speed * BRAKES_FOR_PEOPLE_AT_S;
+            let someone = self.sees_ahead(at, people, (giving_way, half_m));
+            if someone && speed < BEHIND_SOMEONE_M_S && activity == PlayerActivity::Driving {
+                self.behind_someone_s += dt;
+            } else if speed > BEHIND_SOMEONE_M_S {
+                self.behind_someone_s = 0.0;
+            }
+            if self.behind_someone_s > BEHIND_SOMEONE_FOR_S {
+                (self.behind_someone_s, self.round_someone_s) = (0.0, ROUND_SOMEONE_FOR_S);
+            }
+            if rounds && speed > ROUND_SOMEONE_M_S {
+                input.forward = 0.0;
+            }
+            if someone || self.sees_ahead(at, traffic, (following, LANE_HALF_M)) {
                 input.forward = if speed > STUCK_BELOW_M_S { -1.0 } else { 0.0 };
             }
         } else {

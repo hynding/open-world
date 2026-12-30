@@ -17,9 +17,10 @@ use ow_built::Escalator;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshHandle,
+    InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
     RenderError, RenderPort,
 };
+use ow_props::{Broken, Prop, Solid};
 use ow_session::{
     Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
 };
@@ -73,6 +74,10 @@ struct Drawn {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Shape {
     Solid(PrimitiveShape),
+    /// A model of the library, by the bits of its colour.
+    Prop(Prop, [u32; 4]),
+    /// A piece that broke off something, by what tells its shape and the bits of its colour.
+    Broken(Broken, [u8; 4], [u32; 4]),
     Figure {
         kind: StandIn,
         /// The bits of the size, colour and ground drop, so equal figures
@@ -110,9 +115,10 @@ impl Shape {
         }
     }
 
-    /// Whether it is of a person, who hardly looks like another.
+    /// Whether it is of a person, who hardly looks like another, or of a broken piece, in the
+    /// colour of any wall there is: many come, and all go.
     fn is_worn(&self) -> bool {
-        matches!(self, Self::Figure { looks: Some(_), .. })
+        matches!(self, Self::Figure { looks: Some(_), .. } | Self::Broken(..))
     }
 }
 
@@ -338,6 +344,16 @@ impl Presenter {
             (Shape::BoardRig(color, is_left), _) => {
                 board_rig_mesh(color.map(f32::from_bits), is_left)
             }
+            (Shape::Prop(prop, color), _) => {
+                mesh_of(prop.solid(color.map(f32::from_bits)).to_unit())
+            }
+            (Shape::Broken(broken, [_, look, ..], color), appearance) => {
+                let size = match appearance {
+                    Appearance::Primitive { size, .. } => *size,
+                    _ => Vec3::ONE,
+                };
+                mesh_of(broken.solid(size, look, color.map(f32::from_bits)))
+            }
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
             (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
             (Shape::Solid(PrimitiveShape::Spade), _) => spade_mesh(),
@@ -345,7 +361,13 @@ impl Presenter {
             (Shape::Solid(PrimitiveShape::Detector), _) => detector_mesh(),
             (Shape::Solid(PrimitiveShape::Club), _) => club_mesh(),
             (Shape::Solid(PrimitiveShape::IceCream), _) => crate::cone_mesh::ice_cream_mesh(),
-            (Shape::Solid(PrimitiveShape::Cuboid), _) | (Shape::Figure { .. }, _) => cuboid_mesh(),
+            (
+                Shape::Solid(
+                    PrimitiveShape::Cuboid | PrimitiveShape::Prop(_) | PrimitiveShape::Broken(_),
+                )
+                | Shape::Figure { .. },
+                _,
+            ) => cuboid_mesh(),
         };
         let handle = render.create_mesh(data)?;
         self.meshes.insert(shape, handle);
@@ -387,7 +409,19 @@ impl Presenter {
             Appearance::Primitive { shape, size, color }
             | Appearance::Carried {
                 shape, size, color, ..
-            } => Some((Shape::Solid(*shape), *size, *color)),
+            } => Some(match shape {
+                PrimitiveShape::Prop(prop) => {
+                    let shape = Shape::Prop(*prop, color.map(f32::to_bits));
+                    (shape, *size, FIGURE_MATERIAL)
+                }
+                PrimitiveShape::Broken(broken) => {
+                    // No two pieces beside each other look the same.
+                    let key = broken.shape_key(*size, (entity.id.0 % 251) as u8);
+                    let shape = Shape::Broken(*broken, key, color.map(f32::to_bits));
+                    (shape, *size, FIGURE_MATERIAL)
+                }
+                _ => (Shape::Solid(*shape), *size, *color),
+            }),
             Appearance::Figure {
                 kind: StandIn::Breaker,
                 size,
@@ -450,8 +484,9 @@ impl Presenter {
     /// Where to draw an entity. What someone holds or wears goes where
     /// they are, and nowhere while they are not drawn on their feet.
     fn placed(entity: &ReplicatedEntity, size: Vec3, snapshot: &Snapshot) -> Option<Transform> {
-        if let Appearance::Carried { by, at, .. } = &entity.appearance {
-            return placed_on(snapshot, *by, *at, size);
+        if let Appearance::Carried { by, at, shape, .. } = &entity.appearance {
+            let hangs = matches!(shape, PrimitiveShape::Prop(prop) if prop.hangs());
+            return placed_on(snapshot, *by, *at, (size, hangs));
         }
         Some(Transform {
             scale: entity.transform.scale.mul_elements(size),
@@ -872,6 +907,17 @@ fn material_of(
     let handle = render.create_material(desc)?;
     materials.insert(key, handle);
     Ok(handle)
+}
+
+/// A mesh of the model library as the renderer takes it.
+fn mesh_of(solid: Solid) -> MeshData {
+    MeshData {
+        positions: solid.positions,
+        normals: solid.normals,
+        uvs: Vec::new(),
+        colors: solid.colors,
+        indices: solid.indices,
+    }
 }
 
 /// What an entity looks like if it is a person. A part by itself belongs to

@@ -1,5 +1,6 @@
 //! Item definitions, read from text.
 
+use ow_props::Prop;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -153,7 +154,7 @@ impl Effect {
     }
 }
 
-/// How an item looks when it is held, worn or lying about: a plain solid.
+/// How an item looks when it is held, worn or lying about.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     /// What shape it is.
@@ -175,6 +176,8 @@ pub enum LookShape {
     Spade,
     /// A coil on the end of a shaft with a box and an arm rest, held down to the ground.
     Detector,
+    /// A model of the library.
+    Model(Prop),
 }
 
 /// Where on the body something is worn. One thing is worn in each place.
@@ -328,6 +331,7 @@ name Bottle of water
 mass 0.5
 price 2.00
 effect eat 0 20
+look bottle 0.066 0.23 0.066 0.05 0.22 0.6
 sold-by food cafe grocery fuel general
 
 item coffee
@@ -335,6 +339,7 @@ name Cup of coffee
 mass 0.3
 price 4.50
 effect eat 0 45
+look cup 0.09 0.14 0.09 0.45 0.28 0.14
 sold-by cafe food
 
 item sandwich
@@ -342,6 +347,7 @@ name Sandwich
 mass 0.25
 price 9.00
 effect eat 0.25 15
+look sandwich 0.13 0.06 0.13 0.75 0.55 0.3
 sold-by cafe food grocery
 
 item fruit
@@ -349,6 +355,7 @@ name Bag of fruit
 mass 0.6
 price 5.00
 effect eat 0.15 10
+look fruit-bag 0.2 0.28 0.14 0.5 0.36 0.2
 sold-by grocery food
 
 item ice-cream
@@ -362,6 +369,7 @@ name First aid kit
 mass 0.8
 price 24.00
 effect eat 1 0
+look first-aid-kit 0.26 0.2 0.09 0.03 0.35 0.13
 sold-by grocery hardware general sport
 
 item beach-towel
@@ -369,6 +377,7 @@ name Beach towel
 mass 0.5
 price 22.00
 effect none
+look towel 0.4 0.13 0.13 0.05 0.35 0.5
 sold-by clothing general sport yard-sale
 
 item sweets
@@ -382,13 +391,14 @@ name Parcel
 mass 3
 price 0
 effect none
-look box 0.34 0.24 0.26 0.5 0.36 0.2
+look carton 0.34 0.24 0.26 0.5 0.36 0.2
 
 item rope
 name Coil of rope
 mass 2.5
 price 35.00
 effect none
+look rope-coil 0.36 0.11 0.36 0.6 0.45 0.22
 sold-by hardware sport yard-sale
 
 item snorkel-set
@@ -396,6 +406,7 @@ name Mask and snorkel
 mass 0.7
 price 45.00
 effect air 30
+look snorkel 0.24 0.4 0.13 0.05 0.3 0.6
 sold-by sport yard-sale
 
 item scuba-set
@@ -403,6 +414,7 @@ name Scuba set
 mass 16
 price 780.00
 effect air 2400
+look scuba-tank 0.3 0.68 0.28 0.75 0.6 0.05
 sold-by sport
 
 item fuel-can
@@ -410,6 +422,7 @@ name Can of jet fuel
 mass 5
 price 30.00
 effect fuel 0.5
+look jerry-can 0.17 0.4 0.32 0.12 0.2 0.1
 sold-by fuel hardware
 
 item parachute
@@ -417,6 +430,7 @@ name Parachute
 mass 9
 price 1900.00
 effect gear parachute
+look pack 0.36 0.5 0.24 0.05 0.12 0.35
 sold-by sport
 
 item wingsuit
@@ -424,6 +438,7 @@ name Wingsuit
 mass 2
 price 1400.00
 effect gear wingsuit
+look pack 0.34 0.42 0.2 0.6 0.08 0.05
 sold-by sport
 
 item jetpack
@@ -431,6 +446,7 @@ name Jetpack
 mass 38
 price 48000.00
 effect gear jetpack
+look jetpack 0.5 0.72 0.3 0.7 0.7 0.68
 sold-by sport
 
 item grappling-line
@@ -438,6 +454,7 @@ name Grappling line
 mass 3.5
 price 260.00
 effect gear grapple
+look grapnel 0.3 0.2 0.34 0.4 0.4 0.42
 sold-by sport hardware
 
 item fishing-rod
@@ -445,6 +462,7 @@ name Fishing rod
 mass 0.9
 price 45.00
 effect gear rod
+look fishing-rod 0.07 0.12 1.8 0.05 0.12 0.2
 sold-by sport general hardware yard-sale
 
 item metal-detector
@@ -461,13 +479,14 @@ name Surfboard
 mass 3.2
 price 320.00
 effect gear board
+look surfboard 0.54 0.2 1.95 0.8 0.75 0.6
 sold-by sport yard-sale
 
 item sun-hat
 name Sun hat
 mass 0.1
 price 18.00
-look box 0.34 0.1 0.34 0.75 0.6 0.3
+look sun-hat 0.4 0.13 0.42 0.75 0.6 0.3
 worn head 0
 sold-by clothing general yard-sale
 
@@ -476,7 +495,7 @@ name Torch
 mass 0.3
 price 15.00
 effect light 40
-look box 0.05 0.05 0.22 0.08 0.08 0.09
+look torch 0.056 0.056 0.22 0.08 0.08 0.09
 held
 swing 1.1 0.05 1
 sold-by hardware general yard-sale
@@ -485,7 +504,7 @@ item bat
 name Wooden bat
 mass 0.95
 price 38.00
-look box 0.06 0.06 0.8 0.6 0.4 0.2
+look bat 0.066 0.066 0.84 0.6 0.4 0.2
 held
 swing 1.8 0.6 1.7
 sold-by sport general yard-sale
@@ -494,7 +513,7 @@ item crowbar
 name Crowbar
 mass 2.3
 price 24.00
-look box 0.035 0.035 0.65 0.06 0.09 0.3
+look crowbar 0.03 0.11 0.65 0.06 0.09 0.3
 held
 swing 2 0.45 2.1
 sold-by hardware
@@ -503,7 +522,7 @@ item broom
 name Broom
 mass 0.8
 price 14.00
-look box 0.06 0.06 1.3 0.55 0.42 0.12
+look broom 0.32 0.055 1.3 0.55 0.42 0.12
 held
 swing 0.8 0.9 1.5
 sold-by hardware grocery general yard-sale
@@ -522,7 +541,7 @@ item cycle-helmet
 name Cycle helmet
 mass 0.35
 price 55.00
-look round 0.26 0.18 0.3 0.8 0.8 0.82
+look cycle-helmet 0.26 0.18 0.31 0.8 0.8 0.82
 worn head 0.6
 sold-by sport yard-sale
 
@@ -530,7 +549,7 @@ item padded-jacket
 name Padded jacket
 mass 1.6
 price 140.00
-look box 0.5 0.6 0.3 0.09 0.1 0.12
+look jacket 0.62 0.62 0.12 0.09 0.1 0.12
 worn body 0.45
 sold-by clothing sport yard-sale
 
@@ -538,7 +557,7 @@ item red-shirt
 name Red shirt
 mass 0.2
 price 24.00
-look box 0.4 0.5 0.1 0.6 0.05 0.05
+look shirt 0.66 0.62 0.05 0.6 0.05 0.05
 worn body 0
 sold-by clothing yard-sale
 
@@ -546,7 +565,7 @@ item yellow-raincoat
 name Yellow raincoat
 mass 0.7
 price 65.00
-look box 0.4 0.6 0.15 0.85 0.6 0.04
+look jacket 0.62 0.68 0.1 0.85 0.6 0.04
 worn body 0.1
 sold-by clothing yard-sale
 
@@ -554,7 +573,7 @@ item knee-pads
 name Knee pads
 mass 0.5
 price 32.00
-look box 0.4 0.14 0.24 0.05 0.05 0.06
+look knee-pads 0.36 0.2 0.22 0.05 0.05 0.06
 worn legs 0.5
 sold-by sport hardware yard-sale
 
@@ -562,7 +581,7 @@ item tennis-ball
 name Tennis ball
 mass 0.058
 price 2.50
-look round 0.067 0.067 0.067 0.6 0.8 0.08
+look tennis-ball 0.067 0.067 0.067 0.6 0.8 0.08
 held
 flies 0.0335 0.55 0.6
 strikes smart 0.15
@@ -582,7 +601,7 @@ item slingshot
 name Slingshot
 mass 0.2
 price 19.00
-look box 0.12 0.2 0.04 0.35 0.2 0.08
+look slingshot 0.13 0.2 0.05 0.35 0.2 0.08
 held
 fires rubber-balls 38 0.9
 sold-by sport
@@ -601,7 +620,7 @@ item paint-marker
 name Paint marker
 mass 1.4
 price 120.00
-look box 0.07 0.16 0.5 0.1 0.3 0.45
+look paint-marker 0.08 0.26 0.52 0.1 0.3 0.45
 held
 fires paint-balls 80 0.25
 sold-by sport
@@ -610,7 +629,7 @@ item folded-net
 name Folded net
 mass 0.45
 price 12.00
-look box 0.16 0.08 0.16 0.3 0.4 0.3
+look net-bundle 0.22 0.1 0.2 0.3 0.4 0.3
 flies 0.35 1 0
 strikes hold 8
 sold-by sport hardware
@@ -619,7 +638,7 @@ item net-launcher
 name Net launcher
 mass 1.9
 price 310.00
-look box 0.11 0.13 0.55 0.75 0.4 0.05
+look net-launcher 0.13 0.22 0.56 0.75 0.4 0.05
 held
 fires folded-net 19 2.5
 sold-by sport
@@ -628,7 +647,7 @@ item skateboard
 name Skateboard
 mass 2.6
 price 78.00
-look box 0.21 0.11 0.8 0.75 0.2 0.12
+look skateboard 0.21 0.12 0.8 0.75 0.2 0.12
 effect skateboard
 sold-by sport yard-sale
 
@@ -636,7 +655,7 @@ item cutters
 name Bolt cutters
 mass 2.4
 price 38.00
-look box 0.16 0.05 0.62 0.7 0.12 0.1
+look cutters 0.17 0.045 0.64 0.7 0.12 0.1
 effect cut
 sold-by hardware
 
@@ -644,7 +663,7 @@ item wrench
 name Wrench
 mass 1.4
 price 26.00
-look box 0.05 0.02 0.42 0.35 0.36 0.38
+look wrench 0.075 0.018 0.42 0.42 0.43 0.46
 effect unbolt
 sold-by hardware
 
@@ -652,7 +671,7 @@ item sledgehammer
 name Sledgehammer
 mass 4.5
 price 46.00
-look box 0.09 0.09 0.85 0.3 0.24 0.16
+look sledgehammer 0.17 0.07 0.88 0.1 0.11 0.13
 effect demolish
 sold-by hardware
 
@@ -660,7 +679,7 @@ item spike-strip
 name Spike strip
 mass 4
 price 60.00
-look box 3 0.05 0.3 0.1 0.1 0.1
+look spike-strip 3 0.06 0.3 0.1 0.1 0.1
 effect spikes
 sold-by hardware
 
@@ -669,6 +688,7 @@ name Repair kit
 mass 3
 price 85.00
 effect mend 0.35
+look toolbox 0.44 0.24 0.2 0.6 0.06 0.04
 sold-by hardware fuel
 
 item car-paint-blue
@@ -676,6 +696,7 @@ name Car paint, blue
 mass 1.5
 price 24.00
 effect paint 0.08 0.2 0.55
+look paint-tin 0.19 0.24 0.18 0.08 0.2 0.55
 sold-by hardware fuel
 
 item car-paint-green
@@ -683,6 +704,7 @@ name Car paint, green
 mass 1.5
 price 24.00
 effect paint 0.07 0.32 0.16
+look paint-tin 0.19 0.24 0.18 0.07 0.32 0.16
 sold-by hardware fuel
 
 item car-paint-orange
@@ -690,6 +712,7 @@ name Car paint, orange
 mass 1.5
 price 24.00
 effect paint 0.85 0.32 0.05
+look paint-tin 0.19 0.24 0.18 0.85 0.32 0.05
 sold-by hardware fuel
 
 item car-paint-white
@@ -697,6 +720,7 @@ name Car paint, white
 mass 1.5
 price 24.00
 effect paint 0.88 0.88 0.86
+look paint-tin 0.19 0.24 0.18 0.88 0.88 0.86
 sold-by hardware fuel
 
 item car-paint-black
@@ -704,6 +728,7 @@ name Car paint, black
 mass 1.5
 price 24.00
 effect paint 0.03 0.03 0.035
+look paint-tin 0.19 0.24 0.18 0.03 0.03 0.035
 sold-by hardware fuel
 
 item car-paint-yellow
@@ -711,6 +736,7 @@ name Car paint, yellow
 mass 1.5
 price 24.00
 effect paint 0.9 0.68 0.08
+look paint-tin 0.19 0.24 0.18 0.9 0.68 0.08
 sold-by hardware fuel
 
 item petrol-can
@@ -718,6 +744,7 @@ name Can of petrol
 mass 8
 price 24.00
 effect petrol 10
+look jerry-can 0.17 0.4 0.32 0.6 0.05 0.04
 sold-by fuel hardware
 
 item engine-kit
@@ -725,6 +752,7 @@ name Engine tuning kit
 mass 6
 price 420.00
 effect tune engine
+look engine-kit 0.42 0.18 0.3 0.1 0.14 0.3
 sold-by hardware fuel
 
 item brake-kit
@@ -732,6 +760,7 @@ name Sport brakes
 mass 9
 price 260.00
 effect tune brakes
+look brake-kit 0.34 0.16 0.36 0.65 0.06 0.05
 sold-by hardware fuel
 
 item sport-tyres
@@ -739,6 +768,7 @@ name Sport tyres
 mass 14
 price 340.00
 effect tune tyres
+look tyre 0.64 0.21 0.64 0.03 0.03 0.035
 sold-by hardware fuel
 ";
 
@@ -779,11 +809,14 @@ fn look(words: &str) -> Result<Look, String> {
         Some("round") => LookShape::Round,
         Some("spade") => LookShape::Spade,
         Some("detector") => LookShape::Detector,
-        other => {
-            return Err(format!(
-                "a look is box, round, spade or detector, not {other:?}"
-            ));
-        }
+        other => match other.and_then(Prop::from_word) {
+            Some(prop) => LookShape::Model(prop),
+            None => {
+                return Err(format!(
+                    "a look is box, round, spade, detector or the name of a model, not {other:?}"
+                ));
+            }
+        },
     };
     let mut three = |what: &str| -> Result<[f32; 3], String> {
         let mut values = [0.0; 3];

@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 ow-math.workspace = true
+ow-nature.workspace = true
 ow-terrain.workspace = true
 ow-rules.workspace = true
 

@@ -82,7 +82,7 @@ fn say(peer: PeerId, words: &str, context: &mut ServerContext<'_>) {
 }
 
 /// The number of a player's device, and whether it is a moderator's.
-fn device_of(peer: PeerId, context: &ServerContext<'_>) -> (u64, bool) {
+pub(super) fn device_of(peer: PeerId, context: &ServerContext<'_>) -> (u64, bool) {
     let members = context.world.resource::<Members>();
     let token = members
         .and_then(|members| members.of(peer))

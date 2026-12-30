@@ -1,6 +1,7 @@
 //! A grappling line.
 
 use ow_math::DVec3;
+use ow_nature::NatureRules;
 use ow_rules::rule_struct;
 
 rule_struct! {
@@ -24,6 +25,16 @@ impl GrappleRules {
     /// A line of real length and a winch of real speed.
     pub fn realistic() -> Self {
         Self::default()
+    }
+
+    /// The same line in a world like this.
+    #[must_use]
+    pub fn in_world(&self, nature: &NatureRules) -> Self {
+        Self {
+            gravity_m_s2: self.gravity_m_s2 * nature.pull_share(),
+            air_drag_per_s: self.air_drag_per_s * nature.air_share(),
+            ..*self
+        }
     }
 
     /// A longer line and a much faster winch.

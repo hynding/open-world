@@ -1,10 +1,9 @@
 //! A horse with a rider on it.
 
 use crate::{Bike, BikeControls, BikeRules};
+use ow_nature::{EARTH_GRAVITY_M_S2, NatureRules};
 use ow_rules::rule_struct;
 
-/// The pull of gravity in metres per second squared.
-const GRAVITY_M_S2: f64 = 9.806_65;
 /// Below this speed a horse turns where it stands, in metres per second.
 const TURNS_BELOW_M_S: f64 = 0.6;
 /// The steepest a horse goes straight up, as a rise for each metre.
@@ -83,13 +82,15 @@ impl Leap {
     }
 
     /// Moves on by `dt_seconds`, with a horse at `speed_m_s` that is asked to jump or not,
-    /// and returns how much higher it is, in metres.
+    /// and returns how much higher it is, in metres. Its legs throw it up as fast in any
+    /// world; how high it comes is for `gravity_m_s2`, in metres per second squared.
     pub fn step(
         &mut self,
         dt_seconds: f64,
         asked: bool,
         speed_m_s: f64,
         rules: &HorseRules,
+        gravity_m_s2: f64,
     ) -> f64 {
         let dt = if dt_seconds.is_finite() {
             dt_seconds.max(0.0)
@@ -100,14 +101,14 @@ impl Leap {
             self.rests_s = (self.rests_s - dt).max(0.0);
             let can = self.rests_s <= 0.0 && speed_m_s >= rules.jumps_from_m_s;
             if asked && can && rules.jumps_m > 0.0 {
-                self.rises_m_s = Some((2.0 * GRAVITY_M_S2 * rules.jumps_m).sqrt());
+                self.rises_m_s = Some((2.0 * EARTH_GRAVITY_M_S2 * rules.jumps_m).sqrt());
             }
         }
         let Some(rises) = &mut self.rises_m_s else {
             return 0.0;
         };
         let was = *rises;
-        *rises -= GRAVITY_M_S2 * dt;
+        *rises -= gravity_m_s2 * dt;
         (was + *rises) * 0.5 * dt
     }
 
@@ -129,13 +130,15 @@ impl HorseRules {
     }
 
     /// Whatever it is asked for, the horse as something [`Bike`] can move.
-    fn moving(&self, speed_m_s: f64, pace: Pace, slope: f64) -> BikeRules {
+    fn moving(&self, speed_m_s: f64, pace: Pace, slope: f64, nature: &NatureRules) -> BikeRules {
         let is_slower = speed_m_s < self.speed_m_s(pace);
         // Going up it pushes that much harder.
         let up = slope.clamp(0.0, CLIMBS_UP_TO);
-        let hill_n = self.mass_kg * GRAVITY_M_S2 * up / (1.0 + up * up).sqrt();
+        let hill_n = self.mass_kg * nature.gravity_m_s2 * up / (1.0 + up * up).sqrt();
         let eases = self.eases_m_s2.max(0.0);
-        let drive_n = self.mass_kg * (self.gathers_m_s2 + eases) + hill_n;
+        // Hooves dig in: a horse pushes and stops as hard however little it weighs.
+        let pressed = nature.pull_share().min(1.0);
+        let drive_n = (self.mass_kg * (self.gathers_m_s2 + eases) + hill_n) / pressed;
         BikeRules {
             mass_kg: self.mass_kg,
             length_m: self.length_m,
@@ -146,9 +149,9 @@ impl HorseRules {
             max_steer_rad: 1.0,
             power_w: if is_slower { f64::MAX } else { 0.0 },
             drive_n,
-            braking_m_s2: self.stops_m_s2,
+            braking_m_s2: self.stops_m_s2 / pressed,
             drag_area_m2: 0.0,
-            rolling_drag: eases / GRAVITY_M_S2,
+            rolling_drag: eases / nature.gravity_m_s2,
             max_lean_rad: self.max_lean_rad,
             sinks: 0.0,
         }
@@ -164,15 +167,16 @@ impl HorseRules {
         controls: &BikeControls,
         pace: Pace,
         slope: f64,
+        nature: &NatureRules,
     ) -> (f64, f64) {
         let slope = if slope.is_finite() { slope } else { 0.0 };
-        let moving = self.moving(horse.speed_m_s, pace, slope);
+        let moving = self.moving(horse.speed_m_s, pace, slope, nature);
         if horse.speed_m_s < TURNS_BELOW_M_S && controls.steer.is_finite() && dt_seconds.is_finite()
         {
             let turned = controls.steer.clamp(-1.0, 1.0) * self.turns_rad_s * dt_seconds.max(0.0);
             horse.heading_rad = ow_math::wrap_angle(horse.heading_rad + turned);
         }
-        horse.step(dt_seconds, &moving, controls, slope.max(0.0))
+        horse.step(dt_seconds, &moving, controls, slope.max(0.0), nature)
     }
 }
 
@@ -187,7 +191,8 @@ mod tests {
         let rules = HorseRules::default();
         let mut went_m = 0.0;
         for _ in 0..(seconds / DT) as u32 {
-            let (east, south) = rules.step(horse, DT, &controls, pace, slope);
+            let (east, south) =
+                rules.step(horse, DT, &controls, pace, slope, &NatureRules::default());
             went_m += east.hypot(south);
         }
         went_m
@@ -235,10 +240,13 @@ mod tests {
     fn a_horse_jumps_as_high_as_the_rules_say_and_only_at_a_trot_or_faster() {
         let rules = HorseRules::default();
         let mut leap = Leap::default();
-        assert_eq!(leap.step(DT, true, rules.walk_m_s, &rules), 0.0);
+        assert_eq!(
+            leap.step(DT, true, rules.walk_m_s, &rules, EARTH_GRAVITY_M_S2),
+            0.0
+        );
         let (mut height_m, mut top_m, mut up_s) = (0.0_f64, 0.0_f64, 0.0);
         while up_s < 5.0 {
-            height_m += leap.step(DT, true, rules.gallop_m_s, &rules);
+            height_m += leap.step(DT, true, rules.gallop_m_s, &rules, EARTH_GRAVITY_M_S2);
             top_m = top_m.max(height_m);
             up_s += DT;
             if height_m <= 0.0 {
@@ -249,10 +257,13 @@ mod tests {
         assert!((top_m - rules.jumps_m).abs() < 0.02, "{top_m}");
         assert!((0.9..1.1).contains(&up_s), "{up_s}");
         // It has to gather itself first.
-        assert_eq!(leap.step(DT, true, rules.gallop_m_s, &rules), 0.0);
+        assert_eq!(
+            leap.step(DT, true, rules.gallop_m_s, &rules, EARTH_GRAVITY_M_S2),
+            0.0
+        );
         assert!(!leap.is_up());
         for _ in 0..60 {
-            leap.step(DT, true, rules.gallop_m_s, &rules);
+            leap.step(DT, true, rules.gallop_m_s, &rules, EARTH_GRAVITY_M_S2);
         }
         assert!(leap.is_up());
     }

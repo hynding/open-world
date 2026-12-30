@@ -485,6 +485,11 @@ Press {} to get off = Pulsa {} para bajar
 Press {} to step off = Pulsa {} para bajar
 Press {} to jump out = Pulsa {} para saltar
 Press {} to take this car = Pulsa {} para llevarte este auto
+Press {} to take this van = Pulsa {} para llevarte esta furgoneta
+Press {} to take this truck = Pulsa {} para llevarte este camión
+Press {} to take this SUV = Pulsa {} para llevarte esta SUV
+Press {} to take this pickup = Pulsa {} para llevarte esta camioneta
+Press {} to take this sports car = Pulsa {} para llevarte este auto deportivo
 Press {} to help get the car going = Pulsa {} para ayudar a arrancar el auto
 You look at the engine = Miras el motor
 Press {} to fly the seaplane = Pulsa {} para pilotar el hidroavión
@@ -1758,6 +1763,31 @@ My wallet! Thank you = ¡Mi cartera! Gracias
 This is {}. Somebody calls that name {} m to the {} = Es {}. Alguien llama ese nombre a {} m al {}
 Happy Halloween! Here is a bag of sweets = ¡Feliz Halloween! Aquí tienes una bolsa de dulces
 Bag of sweets = Bolsa de dulces
+## Physics of a world of one's own
+Physics of a world of your own = Física de un mundo propio
+Settings: physics = Ajustes: física
+Holds in your own world, or one you moderate = Vale en tu propio mundo o en uno que moderes
+Things handle: as the world was made = Manejo: como se hizo el mundo
+Things handle: as in life = Manejo: como en la vida real
+Things handle: easily, as in a game = Manejo: fácil, como en un juego
+Gravity and air of: the Earth = Gravedad y aire de: la Tierra
+Gravity and air of: the Moon = Gravedad y aire de: la Luna
+Gravity and air of: Mars = Gravedad y aire de: Marte
+Gravity and air of: Titan = Gravedad y aire de: Titán
+Gravity and air of: Jupiter = Gravedad y aire de: Júpiter
+Gravity and air of: a place of your own = Gravedad y aire de: un lugar propio
+Gravity: {}% = Gravedad: {}%
+Air: {}% = Aire: {}%
+Grip: {}% = Agarre: {}%
+Bounce: {}% = Rebote: {}%
+Strength of walls and trees: {}% = Resistencia de muros y árboles: {}%
+Wind: {}% = Viento: {}%
+Put it all back = Dejarlo todo como estaba
+
+## Cars in the water
+Water is coming in = Está entrando agua
+The car is under water = El coche está bajo el agua
+The engine is wet: water is running out = El motor está mojado: el agua está saliendo
 
 ## Missions
 Jobs = Encargos

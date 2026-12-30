@@ -189,6 +189,14 @@ fn every_line_of_the_settings_is_in_every_book() {
     for page in [Key::Digit4, Key::Digit8, Key::Digit9] {
         ways.push(vec![Key::Digit3, page]);
     }
+    // The physics, as each of its choices reads one after the other.
+    for (choice, times) in [(Key::Digit1, 3), (Key::Digit2, 5), (Key::Digit3, 1)] {
+        for more in 0..times {
+            let mut way = vec![Key::Digit3, Key::Digit8, Key::Digit8];
+            way.extend([choice].repeat(more + 1));
+            ways.push(way);
+        }
+    }
     for more in 0..3 {
         let mut way = vec![Key::Digit3, Key::Digit4, Key::Digit1];
         way.extend([Key::Digit6].repeat(more));

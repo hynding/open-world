@@ -29,7 +29,7 @@ mod shot;
 mod slung;
 mod wing;
 
-pub use air::{GRAVITY_M_S2, air_density_kg_m3, heading_of};
+pub use air::heading_of;
 pub use canopy::{Canopy, CanopyControls, CanopyRules};
 pub use fall::{Freefall, FreefallControls, FreefallRules};
 pub use jetpack::{Jetpack, JetpackControls, JetpackRules};

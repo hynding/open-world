@@ -1,7 +1,7 @@
 //! How a player wants the game to look, sound and be steered.
 //!
 //! Settings belong to the player and not to the world: the server never hears
-//! of them. They are kept as text, a name and a value to a line, so that they
+//! of them, but for what a world of the player's own is to be like. They are kept as text, a name and a value to a line, so that they
 //! can be read and mended by hand, and lines that mean nothing are passed over.
 
 mod buttons;
@@ -9,6 +9,7 @@ mod keys;
 mod language;
 mod menu;
 mod units;
+mod world;
 
 pub use buttons::ButtonMap;
 pub(crate) use buttons::{BUTTONS, button_name};
@@ -18,6 +19,7 @@ pub use language::Language;
 pub(crate) use menu::Whereabouts;
 pub use menu::{Menu, Pressed};
 pub use units::Units;
+pub use world::OwnWorld;
 
 use crate::devices::{Rig, Rigs};
 use crate::play::runs::Race;
@@ -117,6 +119,8 @@ pub struct Settings {
     pub race: Race,
     /// How fast a world of the player's own goes, as percent of the usual.
     pub pace_percent: u32,
+    /// What a world of the player's own is like.
+    pub world: OwnWorld,
     /// A touch screen's buttons are under the left thumb and its stick under the right.
     pub left_handed: bool,
     /// A gamepad shakes with what happens to the player.
@@ -162,6 +166,7 @@ impl Default for Settings {
             climbs: false,
             race: Race::Best,
             pace_percent: 100,
+            world: OwnWorld::default(),
             left_handed: false,
             rumble: true,
             stick_rest_percent: 15,
@@ -277,6 +282,7 @@ impl Settings {
         for word in &self.hints_seen {
             let _ = writeln!(text, "hint_seen {word}");
         }
+        self.world.write(&mut text);
         self.keys.write(&mut text);
         self.buttons.write(&mut text);
         self.rigs.wheel.write("wheel", &mut text);
@@ -328,6 +334,7 @@ impl Settings {
             let Ok(number) = value.trim().parse::<u32>() else {
                 continue;
             };
+            self.world.read(name, number);
             let on = number != 0;
             let gain = number.min(100) as f32 / 100.0;
             match name {

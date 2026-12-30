@@ -1,6 +1,5 @@
 //! A load on a line under a helicopter, such as a bucket of water.
 
-use crate::GRAVITY_M_S2;
 use ow_math::DVec3;
 use ow_rules::rule_struct;
 
@@ -44,14 +43,22 @@ impl SlungLoad {
     }
 
     /// Goes on for `dt` seconds while the line holds it within its length of `hook`. It
-    /// does not sink below `floor_m`, a height in metres, if there is one.
-    pub fn step(&mut self, dt: f64, hook: DVec3, rules: &BucketRules, floor_m: Option<f64>) {
+    /// does not sink below `floor_m`, a height in metres, if there is one. Gravity pulls it
+    /// down at `gravity_m_s2`, in metres per second squared.
+    pub fn step(
+        &mut self,
+        dt: f64,
+        hook: DVec3,
+        rules: &BucketRules,
+        gravity_m_s2: f64,
+        floor_m: Option<f64>,
+    ) {
         if dt <= 0.0 {
             return;
         }
         let was = self.at;
         let slowed = (1.0 - rules.drag_a_second * dt).clamp(0.0, 1.0);
-        let velocity = (self.velocity - DVec3::Y * (GRAVITY_M_S2 * dt)) * slowed;
+        let velocity = (self.velocity - DVec3::Y * (gravity_m_s2 * dt)) * slowed;
         let mut at = was + velocity * dt;
         if let Some(floor_m) = floor_m.filter(|floor_m| at.y < *floor_m) {
             at.y = floor_m;
@@ -69,6 +76,7 @@ impl SlungLoad {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_nature::EARTH_GRAVITY_M_S2;
 
     const DT: f64 = 1.0 / 60.0;
 
@@ -78,14 +86,14 @@ mod tests {
         let mut hook = DVec3::new(0.0, 40.0, 0.0);
         let mut load = SlungLoad::under(hook, rules.line_m);
         for _ in 0..300 {
-            load.step(DT, hook, &rules, Some(0.0));
+            load.step(DT, hook, &rules, EARTH_GRAVITY_M_S2, Some(0.0));
         }
         assert!(load.at.distance(DVec3::new(0.0, 30.0, 0.0)) < 0.01);
         let mut furthest_m: f64 = 0.0;
         for step in 0..240 {
             // Speeds up north by 3 m/s each second.
             hook.z -= 3.0 * DT * f64::from(step) * DT;
-            load.step(DT, hook, &rules, Some(0.0));
+            load.step(DT, hook, &rules, EARTH_GRAVITY_M_S2, Some(0.0));
             furthest_m = furthest_m.max(load.at.z - hook.z);
             assert!(load.at.distance(hook) < rules.line_m + 1e-6);
         }
@@ -102,7 +110,7 @@ mod tests {
         let mut crossed_s = 0.0;
         for step in 1..600 {
             let was_m = load.at.x;
-            load.step(DT, hook, &rules, None);
+            load.step(DT, hook, &rules, EARTH_GRAVITY_M_S2, None);
             if was_m > 0.0 && load.at.x <= 0.0 {
                 crossed_s = f64::from(step) * DT;
                 break;
@@ -110,7 +118,7 @@ mod tests {
         }
         assert!((2.9..3.6).contains(&crossed_s), "{crossed_s} s");
         for _ in 0..3600 {
-            load.step(DT, hook, &rules, None);
+            load.step(DT, hook, &rules, EARTH_GRAVITY_M_S2, None);
         }
         assert!(load.at.x.abs() < 0.05, "{:?}", load.at);
     }
@@ -121,7 +129,7 @@ mod tests {
         let hook = DVec3::new(0.0, 6.0, 0.0);
         let mut load = SlungLoad::under(hook, 5.0);
         for _ in 0..120 {
-            load.step(DT, hook, &rules, Some(0.0));
+            load.step(DT, hook, &rules, EARTH_GRAVITY_M_S2, Some(0.0));
         }
         assert!(load.at.y.abs() < 1e-9);
     }

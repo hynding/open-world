@@ -1,7 +1,6 @@
 //! The server side of play.
 
 use super::{GroundPorts, GroundTiles, MakeTiles};
-use crate::car_mesh::{drawn_size, is_electric};
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
 use lasting::PUT_OUT_WITHIN_M;
@@ -15,16 +14,18 @@ use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_script::ScriptValue;
 use ow_port_telemetry::Severity;
+use ow_props::Prop as Model;
 use ow_rules::RuleSet;
 use ow_scenario::{Activity, Observation, Runner, Scenario, ScenarioEvent};
 use ow_session::{
     Appearance, CarLook, Neighbour, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame,
     ServerArea, StandIn,
 };
-use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
+use ow_vehicles::{Car, CarControls, CarKind, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
 mod aboard;
+mod adrift;
 mod beast;
 mod bench;
 mod berths;
@@ -58,6 +59,7 @@ mod kerb;
 mod ladders;
 mod landmarks;
 mod lasting;
+pub(crate) mod laws;
 mod lifts;
 mod medics;
 mod mending;
@@ -118,6 +120,7 @@ pub(crate) mod weather;
 mod wildlife;
 mod window_cleaners;
 
+pub use adrift::AdriftWatch;
 pub use bench::BenchWatch;
 pub use blast::{BlastWatch, GoOff};
 pub use brigade::BrigadeWatch;
@@ -197,8 +200,6 @@ const TERRAIN_LAYER: &str = "terrain";
 const BUILT_LAYER: &str = "built";
 /// The radius used to turn angles on the globe into metres for the sea's map.
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
-/// The pull of gravity in metres per second squared.
-const GRAVITY_M_S2: f64 = 9.806_65;
 /// How near a player must be to a car to get in, in metres.
 const CAR_REACH_M: f64 = 3.5;
 /// How deep under water the middle of a car is when nobody can drive it, in metres.
@@ -643,6 +644,9 @@ impl Player {
 
 struct CarUnit {
     car: Car,
+    /// What kind of car it is, and the rules it goes by as it was made.
+    kind: CarKind,
+    made: CarRules,
     body: BodyId,
     entity: Entity,
     net_id: NetId,
@@ -675,16 +679,51 @@ struct CarUnit {
     used_s: Option<f64>,
     /// Whether it is the one that a session puts out by its start.
     is_first: bool,
+    /// How full of water it is, and how much of it is under water, both 0 to 1.
+    full: f64,
+    under: f64,
     /// True once the car has been driven off to a neighbouring server, or written down.
     /// Its place in the list is kept, so that the numbers other cars are
     /// known by stay good, and the next car to arrive takes it.
     gone: bool,
 }
 
+/// The two solids of a car, a floor and a cabin: half the size of each, and how far over the
+/// balance point its middle is, in metres.
+fn car_solids(kind: CarKind, rules: &CarRules) -> (Vec3, f32, Vec3, f32) {
+    let (wide, long) = (rules.width_m as f32, rules.length_m as f32);
+    let balance_m = rules.balance_height_m as f32;
+    // From as far over the road as its wheels let it go to a little over the balance point.
+    let foot_m = CAR_CLEAR_M * (rules.wheel_radius_m / CarRules::default().wheel_radius_m) as f32;
+    let floor_half_m = ((balance_m + FLOOR_OVER_M - foot_m) * 0.5).max(0.1);
+    let floor_y = FLOOR_OVER_M - floor_half_m;
+    // The edges of a roof are lower than its middle; a box has none.
+    let (roof_m, cabin_long) = if kind.is_large() {
+        (0.05, 0.48)
+    } else {
+        (0.2, 0.3)
+    };
+    let top_m = (rules.height_m as f32 - balance_m - roof_m).max(FLOOR_OVER_M + 0.3);
+    let cabin_low_m = FLOOR_OVER_M + 0.02;
+    (
+        Vec3::new(wide * 0.5, floor_half_m, long * 0.5),
+        floor_y,
+        Vec3::new(wide * 0.45, (top_m - cabin_low_m) * 0.5, long * cabin_long),
+        (top_m + cabin_low_m) * 0.5,
+    )
+}
+
+/// How far over the road the floor of a car is, and how far over its balance point that floor
+/// reaches, in metres.
+const CAR_CLEAR_M: f32 = 0.27;
+const FLOOR_OVER_M: f32 = 0.05;
+
 struct Prop {
     body: BodyId,
     entity: Entity,
     mass_kg: f32,
+    /// How it sits in the water.
+    loose: Option<ow_nature::Loose>,
 }
 
 /// What is kept of a player who left, for when they come back.
@@ -1065,8 +1104,10 @@ impl Surroundings for Around<'_> {
 pub struct PlayServer {
     config: PlayConfig,
     ground: GroundTiles,
+    /// The rules of people, cars and all other gear as they come to in this world.
     character_rules: CharacterRules,
     car_rules: CarRules,
+    laws: laws::Laws,
     players: BTreeMap<PeerId, Player>,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
@@ -1074,6 +1115,8 @@ pub struct PlayServer {
     /// bicycle and the helicopter have been dealt with: put out, or found to have nowhere to go.
     craft_spawned: [bool; 6],
     gear: GearRules,
+    /// How loose things float and sink.
+    afloat: ow_nature::AfloatRules,
     town: Town,
     traffic: traffic::Traffic,
     trams: trams::Trams,
@@ -1307,12 +1350,7 @@ impl PlayServer {
             .as_mut()
             .map(|save| std::mem::take(&mut save.marks))
             .unwrap_or_default();
-        let (mut character_rules, mut car_rules) = if config.arcade {
-            (CharacterRules::arcade(), CarRules::arcade())
-        } else {
-            (CharacterRules::realistic(), CarRules::realistic())
-        };
-        let mut gear = GearRules::preset(config.arcade);
+        let mut made = laws::Models::preset(config.arcade);
         let mut cars_due = config
             .load
             .as_ref()
@@ -1335,6 +1373,7 @@ impl PlayServer {
             .as_ref()
             .map(|save| save.crafts.clone())
             .unwrap_or_default();
+        let mut afloat = ow_nature::AfloatRules::default();
         let mut economy = EconomyRules::default();
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
@@ -1420,14 +1459,14 @@ impl PlayServer {
         let (mods, mut rules, mod_problems) =
             mods::ready(std::mem::take(&mut config.mods), config.arcade);
         config.mods = mods;
+        let of_mods = rules.clone();
         // Whoever runs the world has the last word, and a scenario is played
         // by its own rules.
         rules.overlay(&config.rules);
         rules.overlay(&config.scenario.rules);
-        let rule_problem = character_rules
+        let rule_problem = made
             .apply(&rules)
-            .and_then(|()| car_rules.apply(&rules))
-            .and_then(|()| gear.apply(&rules))
+            .and_then(|()| afloat.apply(&rules))
             .and_then(|()| economy.apply(&rules))
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
@@ -1515,6 +1554,8 @@ impl PlayServer {
             .and_then(|()| strike_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
+        let laws = laws::Laws::new(made, config.arcade, of_mods, config.rules.clone());
+        let here = made.in_world();
         let weather_model =
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
@@ -1542,13 +1583,15 @@ impl PlayServer {
                 ground
             },
             config,
-            character_rules,
-            car_rules,
+            character_rules: here.character,
+            car_rules: here.car,
+            laws,
             players: BTreeMap::new(),
             cars: Vec::new(),
             crafts: Vec::new(),
             craft_spawned: [false; 6],
-            gear,
+            gear: here.gear,
+            afloat,
             town: Town::new(
                 mods::catalogue_with(&config_at_start.mods),
                 economy,
@@ -1687,10 +1730,9 @@ impl PlayServer {
     /// them. Written out with `RuleSet::to_text`, it is a rule file that
     /// names everything that can be changed.
     pub fn rules_in_force(&self) -> RuleSet {
-        let mut rules = self.character_rules.rule_set();
+        let mut rules = self.laws.made.rule_set();
         for part in [
-            self.car_rules.rule_set(),
-            self.gear.rule_set(),
+            self.afloat.rule_set(),
             self.town.economy.rule_set(),
             self.town.work.rule_set(),
             self.town.hire.rule_set(),
@@ -2298,10 +2340,11 @@ impl PlayServer {
             .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
             .or_else(|| low_deck_over((physics, &self.ground), at, terrain, None))
             .unwrap_or(terrain);
-        let electric = is_electric(color);
-        let mut car = Car::new(self.car_rules);
+        let kind = CarKind::of_paint([color[0], color[1], color[2]]);
+        let electric = kind.is_electric();
+        let rules = kind.rules(&self.car_rules);
+        let mut car = Car::new(rules);
         car.electric = electric;
-        let rules = self.car_rules;
         let place = Geodetic::new(
             at.latitude_rad,
             at.longitude_rad,
@@ -2317,9 +2360,7 @@ impl PlayServer {
         // A heavy floor and a light cabin, sized so the body balances
         // at its origin and weighs what the rules say.
         let (w, l) = (rules.width_m as f32, rules.length_m as f32);
-        let floor_half = Vec3::new(w * 0.5, 0.15, l * 0.5);
-        let cabin_half = Vec3::new(w * 0.45, 0.33, l * 0.3);
-        let (floor_y, cabin_y) = (-0.1_f32, 0.4_f32);
+        let (floor_half, floor_y, cabin_half, cabin_y) = car_solids(kind, &rules);
         let mass = rules.mass_kg as f32;
         // Balance: floor mass times its drop equals cabin mass times its lift.
         let cabin_mass = mass * (-floor_y) / (cabin_y - floor_y);
@@ -2342,7 +2383,7 @@ impl PlayServer {
             transform,
             Appearance::Figure {
                 kind: StandIn::Car,
-                size: drawn_size(Vec3::new(w, rules.height_m as f32, l), color),
+                size: Vec3::new(w, rules.height_m as f32, l),
                 color,
                 ground_drop: car.rest_height_m(),
                 dents: ow_session::Dents::of(1.0 - health, [0.0; 4]),
@@ -2350,6 +2391,8 @@ impl PlayServer {
         );
         let unit = CarUnit {
             car,
+            kind,
+            made: rules,
             body,
             entity,
             net_id,
@@ -2372,6 +2415,8 @@ impl PlayServer {
             mending: false,
             used_s: None,
             is_first: false,
+            full: 0.0,
+            under: 0.0,
             gone: false,
         };
         // A car takes the place of one that was driven off, if any.
@@ -2626,7 +2671,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2637,7 +2682,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2648,7 +2693,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2657,7 +2702,7 @@ impl PlayServer {
                 Shape::Sphere { radius_m: 0.22 },
                 Vec3::splat(0.44),
                 ball_color,
-                PrimitiveShape::Sphere,
+                PrimitiveShape::Prop(Model::BeachBall),
                 90.0,
             ),
             (
@@ -2666,7 +2711,7 @@ impl PlayServer {
                 Shape::Sphere { radius_m: 0.22 },
                 Vec3::splat(0.44),
                 ball_color,
-                PrimitiveShape::Sphere,
+                PrimitiveShape::Prop(Model::BeachBall),
                 90.0,
             ),
         ];
@@ -2695,9 +2740,9 @@ impl PlayServer {
             let Ok(body) = physics.create_body(BodyDesc::new(BodyKind::Dynamic, transform)) else {
                 continue;
             };
-            let mut collider = ColliderDesc::new(shape);
+            let mut collider = ColliderDesc::new(shape.clone());
             collider.density_kg_m3 = density;
-            collider.restitution = if look == PrimitiveShape::Sphere {
+            collider.restitution = if look == PrimitiveShape::Prop(Model::BeachBall) {
                 0.6
             } else {
                 0.1
@@ -2717,6 +2762,7 @@ impl PlayServer {
                 body,
                 entity,
                 mass_kg,
+                loose: adrift::sits_as(&shape, body, physics),
             });
         }
     }
@@ -2757,6 +2803,7 @@ impl PlayServer {
 
     fn drive(&mut self, inputs: &PlayerInputs, dt: f32, context: &mut ServerContext<'_>) {
         let towed = self.towed_cars(context.ports.physics.as_ref());
+        let gravity_m_s2 = self.nature().gravity_m_s2;
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
             if unit.gone {
@@ -2803,7 +2850,7 @@ impl PlayServer {
                 Some(input) => {
                     // A damaged car limps. A wrecked one does not go, nor
                     // does one with an empty tank.
-                    let power = if unit.has_fuel(&self.garage.fuel) {
+                    let power = if unit.has_fuel(&self.garage.fuel) && !unit.is_drowned() {
                         ow_destruction::power_left(unit.health, &self.damage.rules) as f32
                     } else {
                         0.0
@@ -2822,7 +2869,7 @@ impl PlayServer {
                 rotation,
                 linear_velocity: state.linear_velocity,
                 angular_velocity: state.angular_velocity,
-                gravity: (frame.up * -GRAVITY_M_S2).as_vec3(),
+                gravity: (frame.up * -gravity_m_s2).as_vec3(),
             };
             for force in unit.car.step(dt, &controls, &view, &contacts) {
                 let _ = physics.apply_force_at_point(
@@ -2875,11 +2922,9 @@ impl PlayServer {
             .is_some_and(|player| player.driving.is_some());
         let car_in_reach = self.players.get(&peer).is_some_and(|player| {
             let here = player.place.to_ecef();
-            self.cars.iter().any(|unit| {
-                !unit.gone
-                    && unit.driver.is_none()
-                    && unit.place.to_ecef().distance(here) <= CAR_REACH_M
-            })
+            self.cars
+                .iter()
+                .any(|unit| !unit.gone && unit.driver.is_none() && unit.away_m(here) <= CAR_REACH_M)
         });
         let panel_open = self
             .players
@@ -3090,7 +3135,7 @@ impl PlayServer {
             .filter(|(_, unit)| {
                 !unit.gone && unit.driver.is_none() && !is_sunk(ground, sea_m, unit.place)
             })
-            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .map(|(index, unit)| (index, unit.away_m(here)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((index, distance)) = nearest_car
             && distance <= CAR_REACH_M
@@ -3176,6 +3221,9 @@ impl PlayServer {
     ) -> String {
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
+            if let Some(words) = unit.water_words() {
+                return words.to_owned();
+            }
             let flat = ow_vehicles::has_flat_tyres(unit.stages);
             return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
                 true if unit.electric && unit.fuel < self.garage.electric.low_below => {
@@ -3269,7 +3317,7 @@ impl PlayServer {
         if self.cars.iter().any(|unit| {
             !unit.gone
                 && unit.driver.is_none()
-                && unit.place.to_ecef().distance(here) <= CAR_REACH_M
+                && unit.away_m(here) <= CAR_REACH_M
                 && !is_sunk(ground, sea_m, unit.place)
         }) {
             if self.car_tow_near(player).is_some() {
@@ -3941,6 +3989,14 @@ impl ServerModule for PlayServer {
             }),
             rules: self.rules_in_force().to_text(),
         });
+        let nature = *self.nature();
+        context
+            .ports
+            .physics
+            .set_surfaces(ow_port_physics::Surfaces {
+                grip: nature.grip as f32,
+                bounce: nature.bounce as f32,
+            });
         if let Some(problem) = &self.rule_problem {
             context.ports.telemetry.log(
                 Severity::Warning,
@@ -3982,6 +4038,7 @@ impl ServerModule for PlayServer {
                 self.join(*peer, context);
             }
         }
+        self.step_laws(context);
         self.step_challenges(context);
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());
@@ -4043,7 +4100,7 @@ impl ServerModule for PlayServer {
         context
             .ports
             .physics
-            .set_gravity((up * -GRAVITY_M_S2).as_vec3());
+            .set_gravity((up * -self.gear.nature.gravity_m_s2).as_vec3());
         if self
             .origin
             .is_none_or(|origin| origin.distance(middle) > ORIGIN_LAG_M)
@@ -4163,6 +4220,7 @@ impl ServerModule for PlayServer {
         context.timed("play.vehicles", |context| {
             self.step_footing(context);
             self.drive(&inputs, dt as f32, context);
+            self.step_adrift(dt, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
             self.step_horses(context);

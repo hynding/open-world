@@ -7,9 +7,9 @@ use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, is_within, opaq
 use crate::ServerContext;
 use ow_built::Roof;
 use ow_economy::ShopKind;
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::{CarPart, Item};
-use ow_math::Vec3;
+use ow_math::{DVec3, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarFit, SavedCar};
@@ -22,6 +22,9 @@ use ow_vehicles::{
 const ON_A_DECK_ABOVE_M: f64 = 1.5;
 /// What a garage asks for mending a car's flat tyres, in dollars.
 const TYRES_DOLLARS: f64 = 80.0;
+/// How long and how wide a car may be and be reached as a saloon is, in metres.
+const LONG_SALOON_M: f64 = 5.0;
+const WIDE_SALOON_M: f64 = 1.9;
 /// A tank this full is not worth filling up, as a share.
 const FULL_ENOUGH: f64 = 0.98;
 /// What stands this near a player when the game is saved is kept with it, in metres.
@@ -39,6 +42,19 @@ pub(super) struct Garage {
 }
 
 impl CarUnit {
+    /// How far off somebody at a place is, in metres, by the reach there is to a saloon: along
+    /// a longer and beside a wider one they come as near its doors.
+    pub(super) fn away_m(&self, here: DVec3) -> f64 {
+        let to = here - self.place.to_ecef();
+        let frame = LocalFrame::at(self.place);
+        let ahead = frame.direction_to_world(ow_character::heading_vector(self.heading_rad));
+        let longer_m = ((self.made.length_m - LONG_SALOON_M) * 0.5).max(0.0);
+        let along_m = to.dot(ahead);
+        let nearer = ahead * along_m.clamp(-longer_m, longer_m);
+        let wider_m = ((self.made.width_m - WIDE_SALOON_M) * 0.5).max(0.0);
+        ((to - nearer).length() - wider_m).max(0.0)
+    }
+
     /// Whether there is anything in the tank, or nothing needs to be.
     pub(super) fn has_fuel(&self, rules: &FuelRules) -> bool {
         self.fuel > 0.0 || !rules.is_burnt()
@@ -140,7 +156,7 @@ impl PlayServer {
         if let Some(unit) = self.cars.get_mut(index) {
             unit.fuel = f64::from(fit.fuel).clamp(0.0, 1.0);
             unit.stages = garage.tune.held_to(fit.stages);
-            unit.car.rules = garage.tune.tuned(&self.car_rules, unit.stages);
+            unit.car.rules = garage.tune.tuned(&unit.made, unit.stages);
             if fit.parts != unit.fixings.parts() {
                 unit.fixings = Fixings::new(Build::Car, unit.net_id.0, fit.parts);
                 unit.car.parts = unit.fixings.parts();
@@ -150,10 +166,9 @@ impl PlayServer {
 
     /// Lets a car's tyres down, or has them mended.
     pub(super) fn set_tyres_flat(&mut self, index: usize, flat: bool) {
-        let made = self.car_rules;
         if let Some(unit) = self.cars.get_mut(index) {
             unit.stages = with_tyres_flat(unit.stages, flat);
-            unit.car.rules = self.garage.tune.tuned(&made, unit.stages);
+            unit.car.rules = self.garage.tune.tuned(&unit.made, unit.stages);
         }
     }
 
@@ -308,7 +323,7 @@ impl PlayServer {
             .iter()
             .enumerate()
             .filter(|(_, unit)| !unit.gone)
-            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .map(|(index, unit)| (index, unit.away_m(here)))
             .filter(|(_, far)| *far <= CAR_REACH_M)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let parked = self
@@ -470,7 +485,7 @@ impl PlayServer {
 
     /// What mending a car would cost now, in cents.
     pub(super) fn mending_cents(&self, unit: &CarUnit) -> i64 {
-        let tonnes = self.car_rules.mass_kg / 1_000.0;
+        let tonnes = unit.made.mass_kg / 1_000.0;
         let tyres = if has_flat_tyres(unit.stages) {
             TYRES_DOLLARS
         } else {

@@ -27,6 +27,7 @@ pub(crate) use drive::{CarLead, car_controls};
 use ow_character::{Blocked, Character, CharacterRules, Ground, Intent, Mode, Surroundings};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Vec3};
+use ow_nature::NatureRules;
 use ow_ocean::SurfRules;
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput};
@@ -325,6 +326,9 @@ impl OwnLead {
     pub(crate) fn play_by(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
         let mut in_force = CharacterRules::realistic();
         in_force.apply(rules)?;
+        let mut nature = NatureRules::default();
+        nature.apply(rules)?;
+        let in_force = in_force.in_world(&nature);
         let mut surf = SurfRules::default();
         surf.apply(rules)?;
         self.surf = surf;

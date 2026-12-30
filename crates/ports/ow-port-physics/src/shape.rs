@@ -119,3 +119,44 @@ impl ColliderDesc {
         }
     }
 }
+
+/// How all surfaces of a world differ from what they are made of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Surfaces {
+    /// The share of its usual friction each surface has, 0 or more.
+    pub grip: f32,
+    /// How far each surface is on the way from its usual bounce to keeping all the speed of
+    /// a hit, 0 to 1.
+    pub bounce: f32,
+}
+
+impl Default for Surfaces {
+    fn default() -> Self {
+        Self {
+            grip: 1.0,
+            bounce: 0.0,
+        }
+    }
+}
+
+impl Surfaces {
+    /// These surfaces if they can be, with what is out of bounds brought into them. `None`
+    /// if a number is not finite.
+    pub fn usable(self) -> Option<Self> {
+        (self.grip.is_finite() && self.bounce.is_finite()).then(|| Self {
+            grip: self.grip.max(0.0),
+            bounce: self.bounce.clamp(0.0, 1.0),
+        })
+    }
+
+    /// The friction of a collider made with `usual`.
+    pub fn friction(&self, usual: f32) -> f32 {
+        usual.max(0.0) * self.grip
+    }
+
+    /// The restitution of a collider made with `usual`.
+    pub fn restitution(&self, usual: f32) -> f32 {
+        let usual = usual.clamp(0.0, 1.0);
+        usual + (1.0 - usual) * self.bounce
+    }
+}

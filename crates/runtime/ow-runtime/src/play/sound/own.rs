@@ -2,14 +2,15 @@
 //! their ears, and the lists they open.
 
 use super::mixer::{Mixer, Sounding};
-use super::others::{engine, hoof_beat, hoof_beat_m, motor};
+use super::others::{diesel, engine, hoof_beat, hoof_beat_m, motor};
 use super::scene::{SoundScene, Underfoot};
 use crate::bike_mesh::MOTORCYCLE_FROM_M;
-use ow_math::Vec3;
+use ow_math::{DVec3, Vec3};
 use ow_port_audio::AudioBus;
 use ow_session::{Appearance, PlayerActivity, PlayerStatus, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
+use ow_vehicles::CarKind;
 
 /// How much quieter an engine is to whoever sits behind it with the windows
 /// up, in decibels, and how much louder than a metre away to whoever sits on
@@ -32,6 +33,8 @@ const SPLASHES_FROM: f64 = 0.55;
 /// squared, if it goes at least so fast, in metres per second.
 const SLIDES_FROM_M_S2: f64 = 6.5;
 const SLIDES_ABOVE_M_S: f32 = 4.0;
+/// One that goes sideways faster than this does too, in metres per second.
+const SLIPS_FROM_M_S: f64 = 2.5;
 /// How long tyres are heard after they stop sliding, in seconds.
 const SLIDES_ON_S: f64 = 0.15;
 /// The air past one's ears is this much louder for ten times the speed, in
@@ -52,6 +55,8 @@ pub(super) struct Own {
     before: Option<PlayerStatus>,
     /// How long tyres go on sliding, in seconds.
     sliding_s: f64,
+    /// The tick its car was last seen at and where it was, in Earth-centred metres.
+    was_at: Option<(u64, DVec3)>,
     since_stroke_s: f64,
     /// How far the horse under the player has gone since a hoof was last heard, in
     /// metres.
@@ -182,6 +187,17 @@ impl Own {
             {
                 self.sliding_s = SLIDES_ON_S;
             }
+            let own = scene.snapshot.entities.iter().find(|it| it.id == scene.own);
+            let now = own.map(|own| own.transform).filter(|_| drives(status));
+            if let (Some(now), Some((tick, was))) = (now, self.was_at) {
+                let took_s = status.tick.saturating_sub(tick).max(1) as f64 / 60.0;
+                let right = now.rotation.rotate(Vec3::X).as_dvec3();
+                let aside_m_s = (now.translation - was).dot(right).abs() / took_s;
+                if aside_m_s > SLIPS_FROM_M_S && status.speed_m_s.abs() > 1.0 {
+                    self.sliding_s = SLIDES_ON_S;
+                }
+            }
+            self.was_at = now.map(|now| (status.tick, now.translation));
         }
         self.sliding_s = (self.sliding_s - scene.elapsed_s).max(0.0);
         // Tyres only howl on something hard.
@@ -208,6 +224,11 @@ impl Own {
                 if status.engine_rpm <= 0.0 {
                     if runs {
                         hold("own engine", motor(speed).louder(IN_CAR_DB));
+                    }
+                } else if rides_a(scene, |_, size| CarKind::of_size(size) == CarKind::BoxTruck) {
+                    if runs {
+                        let turns = diesel(status.engine_rpm.max(IDLES_AT_RPM));
+                        hold("own engine", turns.louder(IN_CAR_DB));
                     }
                 } else {
                     for (sounding, _) in
