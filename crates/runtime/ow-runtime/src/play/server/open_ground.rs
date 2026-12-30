@@ -2,6 +2,7 @@
 //! traffic, on ground that is nearly level.
 
 use super::PlayServer;
+use super::craft::Craft;
 use super::town::inside;
 use ow_built::{GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -143,6 +144,13 @@ impl PlayServer {
         taken.is_free((0.0, 0.0), clear_m)
     }
 
+    /// Whether no building, road, tree or parked aircraft is within `clear_m` metres of a place.
+    pub(super) fn is_open(&self, at: Geodetic, clear_m: f64) -> bool {
+        let level = Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0);
+        self.taken_around(&LocalFrame::at(level))
+            .is_free((0.0, 0.0), clear_m)
+    }
+
     /// Everything that takes up room within reach of a frame's origin.
     fn taken_around(&self, frame: &LocalFrame) -> Taken {
         let flat = |point: &GeoPoint| {
@@ -168,6 +176,22 @@ impl PlayServer {
             taken
                 .trees
                 .extend(tile.trees.iter().map(|tree| flat(&tree.point)));
+        }
+        for unit in self.crafts.iter().filter(|unit| unit.rider.is_none()) {
+            let half_m = match unit.craft {
+                Craft::Plane { .. } => self.gear.plane.span_m / 2.0,
+                Craft::Helicopter { .. } => self.gear.helicopter.length_m / 2.0,
+                _ => continue,
+            };
+            let local = frame.to_local(unit.place.to_ecef());
+            let corner =
+                |east: f64, north: f64| (local.x + east * half_m, -local.z + north * half_m);
+            taken.outlines.push(vec![
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+            ]);
         }
         taken
     }

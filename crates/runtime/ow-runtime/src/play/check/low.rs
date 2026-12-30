@@ -296,7 +296,7 @@ fn goes_round(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
 /// Crouches behind a parked car with an officer on the other side of it, who does not see
 /// the player until they stand up. Returns how many frames it took.
 fn hides(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
-    let mut session = super::pursuit::beside_a_car(physics)?;
+    let mut session = super::pursuit::beside_a_car(physics, &[])?;
     session.set(|input| (input.forward, input.heading_rad) = (1.0, 0.0));
     session.run("walking up to the car", 1.0)?;
     session.set(|input| (input.forward, input.crouch) = (0.0, true));

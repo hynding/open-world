@@ -193,6 +193,69 @@ fn push_pile(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     }
 }
 
+/// Into how many pieces the edge of mud is cut, and the rings it is made of from the middle
+/// out: how far out each is, as a share, and how high.
+const MUD_ROUND: usize = 56;
+const MUD_RINGS: [(f32, f32); 5] = [
+    (0.3, 0.97),
+    (0.6, 0.86),
+    (0.82, 0.68),
+    (0.94, 0.42),
+    (1.0, 0.0),
+];
+/// How far its edge goes in and out, as a share of its size.
+const MUD_LOBES: f32 = 0.2;
+
+/// How far out the edge of mud is in a direction, as a share of the farthest: in tongues.
+pub(crate) fn mud_edge(turn_rad: f32) -> f32 {
+    let waves = 0.5 * (3.0 * turn_rad + 0.6).sin()
+        + 0.3 * (7.0 * turn_rad + 2.1).sin()
+        + 0.2 * (13.0 * turn_rad + 4.0).sin();
+    1.0 - MUD_LOBES * (0.5 - 0.5 * waves)
+}
+
+/// Adds mud that has run out, `size` metres large.
+pub(crate) fn push_mud(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    // The same for any size, so that it does not flicker as it grows.
+    let mut rng = SeededRng::new(77);
+    let middle = (Vec3::new(0.0, floor + size.y, 0.0), shade(color, 1.0));
+    let rings: Vec<Vec<_>> = MUD_RINGS
+        .into_iter()
+        .map(|(out, high)| {
+            let ring = (0..MUD_ROUND).map(|step| {
+                let turn_rad = step as f32 / MUD_ROUND as f32 * std::f32::consts::TAU;
+                let far = out * mud_edge(turn_rad);
+                let (sin, cos) = turn_rad.sin_cos();
+                let lump = if high > 0.0 {
+                    rng.range(-0.06, 0.03) as f32
+                } else {
+                    0.0
+                };
+                let at = Vec3::new(
+                    sin * far * size.x * 0.5,
+                    floor + (high + lump) * size.y,
+                    -cos * far * size.z * 0.5,
+                );
+                (at, shade(color, rng.range(0.82, 1.05) as f32))
+            });
+            ring.collect()
+        })
+        .collect();
+    for step in 0..MUD_ROUND {
+        let next = (step + 1) % MUD_ROUND;
+        if let Some(first) = rings.first() {
+            let (a, b) = (first[step], first[next]);
+            facet(mesh, [middle.0, b.0, a.0], [middle.1, b.1, a.1]);
+        }
+        for pair in rings.windows(2) {
+            let (a, b) = (pair[0][step], pair[0][next]);
+            let (c, d) = (pair[1][step], pair[1][next]);
+            facet(mesh, [a.0, d.0, c.0], [a.1, d.1, c.1]);
+            facet(mesh, [a.0, b.0, d.0], [a.1, b.1, d.1]);
+        }
+    }
+}
+
 /// Adds a heap of earth `size` metres large, highest towards +Z.
 pub(crate) fn push_heap(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     if size.x == size.z {

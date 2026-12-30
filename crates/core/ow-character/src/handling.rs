@@ -94,23 +94,33 @@ impl HandlingRules {
         push + up * (mass_kg * gravity)
     }
 
-    /// The pull of a taut rope in newtons, for ends that are `apart_m`
+    /// The pull of a tow rope in newtons, for ends that are `apart_m`
     /// metres apart and part at `parting_m_s`, between things of the two
     /// masses in kilograms. 0 while it is slack.
     pub fn rope_pull_n(&self, apart_m: f64, parting_m_s: f64, masses_kg: (f64, f64)) -> f64 {
-        let past_m = apart_m - self.rope_m.max(0.1);
-        if past_m <= 0.0 {
-            return 0.0;
-        }
-        let (a, b) = masses_kg;
-        let shared_kg = a * b / (a + b).max(1e-6);
-        // A rope gives the more, the heavier what hangs on it.
-        let rad_s = ROPE_RAD_S.min((ROPE_STIFF_N_M / shared_kg.max(1e-6)).sqrt());
-        let spring = rad_s * rad_s * past_m;
-        let damping = 2.0 * ROPE_DAMPS * rad_s * parting_m_s;
-        // A rope only ever pulls.
-        (shared_kg * (spring + damping)).max(0.0)
+        taut_pull_n(self.rope_m, (apart_m, parting_m_s), masses_kg)
     }
+}
+
+/// The pull in newtons of a rope `long_m` metres long whose ends are so many
+/// metres apart and part at so many metres per second, between things of the
+/// two masses in kilograms. 0 while it is slack.
+pub(crate) fn taut_pull_n(
+    long_m: f64,
+    (apart_m, parting_m_s): (f64, f64),
+    (a, b): (f64, f64),
+) -> f64 {
+    let past_m = apart_m - long_m.max(0.1);
+    if past_m <= 0.0 {
+        return 0.0;
+    }
+    let shared_kg = a * b / (a + b).max(1e-6);
+    // A rope gives the more, the heavier what hangs on it.
+    let rad_s = ROPE_RAD_S.min((ROPE_STIFF_N_M / shared_kg.max(1e-6)).sqrt());
+    let spring = rad_s * rad_s * past_m;
+    let damping = 2.0 * ROPE_DAMPS * rad_s * parting_m_s;
+    // A rope only ever pulls.
+    (shared_kg * (spring + damping)).max(0.0)
 }
 
 #[cfg(test)]

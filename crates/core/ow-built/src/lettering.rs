@@ -2,6 +2,7 @@
 //!
 //! No letter is taken from anybody's typeface: each is a few straight strokes on a grid.
 
+use crate::hall::add_hall_signs;
 use crate::mesh::{BuiltMesh, linear};
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::ruin::clear_ruins;
@@ -194,7 +195,8 @@ fn add_words(
     }
 }
 
-/// Adds the names of the shops in a tile, painted along the fronts of their awnings. `name`
+/// Adds the names of the shops in a tile, painted along the fronts of their awnings, and of its
+/// halls, on a sign over their doors. `name`
 /// says what a place is called; `lost_walls` names the walls that are knocked in.
 pub fn add_shop_names(
     mesh: &mut BuiltMesh,
@@ -224,6 +226,7 @@ pub fn add_shop_names(
             );
         }
     });
+    add_hall_signs(mesh, tile, lost_walls, name);
     mesh.bare_from_here();
     clear_ruins(mesh, from_index, tile, lost_walls);
 }

@@ -3,6 +3,7 @@
 
 use crate::sea::{sea_map, waves};
 use ow_geo::Geodetic;
+use ow_math::smoothstep;
 use ow_ocean::{Ocean, SwellTrain};
 use ow_sky::SkyLight;
 
@@ -20,6 +21,10 @@ const HALF_SEEN_M: f32 = 8.0;
 const WATER_COLOR: [f32; 3] = [0.06, 0.34, 0.40];
 /// How much of the light lost to depth the eye makes up for, 0 to 1.
 const EYE_ADAPTS: f64 = 0.6;
+/// The sine of the height of the sun from which on all its light goes into the sea, and in how
+/// many steps the net of light on the floor goes from none to all.
+const LOW_SUN: f64 = 0.35;
+const DAPPLES_STEPS: f64 = 16.0;
 
 /// How far under the surface of the sea an eye at `eye` is, in metres, or
 /// `None` when it is above it or over land. `ground_m` is how high the ground
@@ -60,6 +65,18 @@ pub(super) fn under_water(light: SkyLight, depth_m: f64) -> SkyLight {
         exposure_ev100: light.exposure_ev100 + (EYE_ADAPTS * kept.max(1e-3).log2()) as f32,
         ..light
     }
+}
+
+/// How much the waves make of the light on the floor of the sea under `light`, 0 to 1: as
+/// much as comes straight from the sun and goes into the water. It goes by steps, for all the
+/// ground under the sea is told of each.
+pub(super) fn dapples(light: &SkyLight) -> f32 {
+    let height = light.sun_elevation_rad.sin().max(0.0);
+    // A low sun glances off, and what goes in goes a long way aslant.
+    let straight = f64::from(light.sun_lux) * height * smoothstep(0.0, LOW_SUN, height);
+    let around = f64::from(light.ambient_lux.max(0.0));
+    let share = straight / (straight + around).max(1.0);
+    ((share * DAPPLES_STEPS).round() / DAPPLES_STEPS) as f32
 }
 
 #[cfg(test)]
@@ -107,5 +124,20 @@ mod tests {
         assert!(deep.haze_color[0] < 0.1 * deep.haze_color[1]);
         assert!(shallow.haze_half_distance_m.is_some_and(|half| half < 20.0));
         assert!(deep.exposure_ev100 < shallow.exposure_ev100);
+    }
+
+    #[test]
+    fn the_sun_draws_a_net_of_light_on_the_sea_floor_by_day_only() {
+        let eye = Geodetic::from_degrees(33.99, -118.53, 0.0).to_ecef();
+        let at = |hour| {
+            dapples(&sky_light(
+                WorldTime::from_utc(2024, 9, 4, hour, 0, 0.0),
+                eye,
+            ))
+        };
+        let (noon, evening, night) = (at(20), at(2), at(8));
+        assert!(noon > 0.6, "{noon}");
+        assert!(evening < noon * 0.5, "{evening}");
+        assert_eq!(night, 0.0);
     }
 }

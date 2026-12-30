@@ -26,6 +26,8 @@ pub struct SlideReport {
     pub stones: usize,
     /// How many of them came to lie on the road.
     pub on_the_road: usize,
+    /// How far across the road mud lies in the end, in metres.
+    pub mud_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -39,6 +41,7 @@ pub fn check_slide(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SlideRe
                 ("weather.fixed", f64::from(weather.number())),
                 ("slide.an_hour", an_hour),
                 ("slide.lies_for_s", 30.0),
+                ("slide.mud_from_mm", 10.0),
                 ("ecology.plants", 0.0),
                 ("traffic.parked_share", 0.0),
             ] {
@@ -77,6 +80,16 @@ pub fn check_slide(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SlideRe
     expect(told.contains("landslide"), || {
         format!("the player is not told: {told:?}")
     })?;
+    // Mud runs out over the road, and has come to rest after a while.
+    session.run("the mud beginning to run", 4.0)?;
+    let begins: SlideWatch = resource(&session);
+    session.run("the mud running on", 45.0)?;
+    let rests: SlideWatch = resource(&session);
+    let out_m = |watch: &SlideWatch| watch.mud.first().map_or(0.0, |(_, (_, deep_m))| *deep_m);
+    let mud_m = out_m(&rests);
+    expect(out_m(&begins) > 0.0 && mud_m > out_m(&begins) + 2.0, || {
+        format!("no mud runs out: {:?}, then {:?}", begins.mud, rests.mud)
+    })?;
     frames += session.frames;
     drop(session);
 
@@ -109,6 +122,9 @@ pub fn check_slide(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SlideRe
         .iter()
         .filter(|(east_m, _)| (east_m - BUS_ROAD_EAST_M).abs() < half_m)
         .count();
+    expect(lies.mud.is_empty(), || {
+        format!("mud runs in the dry: {:?}", lies.mud)
+    })?;
     expect(places.len() >= 5 && on_the_road >= 2, || {
         format!(
             "the road is clear: {on_the_road} of {:?}",
@@ -133,6 +149,7 @@ pub fn check_slide(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SlideRe
         rain_mm,
         stones: places.len(),
         on_the_road,
+        mud_m,
         frames,
     })
 }

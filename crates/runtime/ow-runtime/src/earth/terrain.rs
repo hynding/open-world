@@ -14,8 +14,8 @@ use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
     Bluffs, Foam, Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle,
-    MeshData, MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureFormat,
-    TextureHandle,
+    MeshData, MeshHandle, RenderError, RenderPort, Ripple, Shallows, Swell, TextureData,
+    TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
@@ -1109,8 +1109,8 @@ impl TerrainContent {
 }
 
 /// The fine pattern of the ground of a tile whose mesh is measured from `center`, if it is
-/// seen from near.
-fn grain_of(id: TileId, center: DVec3) -> Option<Grain> {
+/// seen from near. Some of it `is_under` the sea, or none.
+fn grain_of(id: TileId, center: DVec3, is_under: bool) -> Option<Grain> {
     let middle = Geodetic::from_ecef(center);
     let north_m = TileId::size_rad(id.level) * MEAN_RADIUS_M;
     let east_m = north_m * id.bounds().center().latitude_rad.cos();
@@ -1126,7 +1126,29 @@ fn grain_of(id: TileId, center: DVec3) -> Option<Grain> {
             from_m: [f64::from(id.x) * east_m, f64::from(id.y) * north_m]
                 .map(|metres| metres.rem_euclid(BLUFFS_REPEAT_M) as f32),
         }),
+        shallows: is_under.then(|| shallows_of(id, middle)),
     })
+}
+
+/// How the net of light that the waves throw on the floor of the sea lies on a tile whose mesh
+/// is measured from `middle`: so that it goes on over its edges.
+fn shallows_of(id: TileId, middle: Geodetic) -> Shallows {
+    let bounds = id.bounds();
+    // The same all about: it narrows to the north by whole tenths of a degree.
+    let band = (bounds.center().latitude_rad.to_degrees() * 10.0).round() / 10.0;
+    let narrow = band.to_radians().cos().max(0.01);
+    let long_m = TileId::size_rad(id.level) * MEAN_RADIUS_M;
+    let from_m = |metres: f64| metres.rem_euclid(f64::from(Shallows::REPEAT_M)) as f32;
+    Shallows {
+        up: LocalFrame::at(middle).up.as_vec3().to_array(),
+        foot_m: (middle.height_m - MEAN_TIDE_M) as f32,
+        metres_per_uv: [(long_m * narrow) as f32, long_m as f32],
+        // The picture begins at the western and at the northern edge.
+        from_m: [
+            from_m(bounds.west_rad * MEAN_RADIUS_M * narrow),
+            from_m(-bounds.north_rad * MEAN_RADIUS_M),
+        ],
+    }
 }
 
 /// The colour over the picture of a tile, or instead of one, where the ground is so damp,
@@ -1141,9 +1163,10 @@ fn ground_color(has_picture: bool, damp: f32) -> [f32; 4] {
     [red * left, green * left, blue * left, hides]
 }
 
-/// The material of the ground of a tile with a picture, or without, so damp, 0 to 1.
+/// The material of the ground of a tile with a picture, or without, so damp, 0 to 1, of which
+/// some is under the sea, or none.
 fn ground_material(
-    (id, center): (TileId, DVec3),
+    (id, center, is_under): (TileId, DVec3, bool),
     texture: Option<TextureHandle>,
     damp: f32,
 ) -> MaterialDesc {
@@ -1151,7 +1174,7 @@ fn ground_material(
         base_color: ground_color(texture.is_some(), damp),
         base_color_texture: texture,
         roughness: GROUND_ROUGHNESS,
-        grain: grain_of(id, center),
+        grain: grain_of(id, center, is_under),
         ..MaterialDesc::default()
     }
 }
@@ -1168,9 +1191,11 @@ fn repaint(
     let Ok(texture) = render.create_texture(picture) else {
         return;
     };
-    let Ok(material) =
-        render.create_material(ground_material((id, drawn.center), Some(texture), damp))
-    else {
+    let Ok(material) = render.create_material(ground_material(
+        (id, drawn.center, drawn.water.is_some()),
+        Some(texture),
+        damp,
+    )) else {
         let _ = render.destroy_texture(texture);
         return;
     };
@@ -1272,7 +1297,7 @@ impl TileContent for TerrainContent {
             let _ = render.destroy_mesh(mesh_handle);
         };
         let material = match render.create_material(ground_material(
-            (id, ground.center),
+            (id, ground.center, water.is_some()),
             texture,
             self.damp,
         )) {
@@ -1736,6 +1761,29 @@ impl TerrainLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_net_of_light_on_the_sea_floor_goes_on_over_the_edges_of_tiles() {
+        let id = TileId::containing(PATCH_LEVEL, 0.594, -2.068);
+        let lies = |id: TileId, u: f32, v: f32| {
+            let one = shallows_of(id, id.bounds().center());
+            [(u, 0), (v, 1)].map(|(at, side)| at * one.metres_per_uv[side] + one.from_m[side])
+        };
+        let same = |one: [f32; 2], other: [f32; 2]| {
+            for (one, other) in one.into_iter().zip(other) {
+                let off = (one - other).rem_euclid(Shallows::REPEAT_M);
+                assert!(off.min(Shallows::REPEAT_M - off) < 0.02, "{one} {other}");
+            }
+        };
+        let bounds = id.bounds();
+        let middle = bounds.center();
+        let beside = |latitude, longitude| TileId::containing(PATCH_LEVEL, latitude, longitude);
+        let wide = bounds.east_rad - bounds.west_rad;
+        let east = beside(middle.latitude_rad, middle.longitude_rad + wide);
+        same(lies(id, 1.0, 0.3), lies(east, 0.0, 0.3));
+        let south = beside(middle.latitude_rad - wide, middle.longitude_rad);
+        same(lies(id, 0.6, 1.0), lies(south, 0.6, 0.0));
+    }
 
     #[test]
     fn the_same_waves_run_over_the_edge_of_any_tile() {

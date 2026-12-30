@@ -9,6 +9,7 @@
 
 use super::super::traffic::OpenBus;
 use super::buskers::{is_in_building, is_on_road};
+use super::drivers::RoundCar;
 use super::{Person, Stretch, Town, apart, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
@@ -56,6 +57,8 @@ pub(super) enum AtStop {
     Waiting(f64),
     /// Going back to the path they walk along.
     Leaving,
+    /// Going round a car at the kerb, from it or to it.
+    Round(RoundCar),
 }
 
 /// Someone on a bus.
@@ -275,6 +278,19 @@ impl Town {
                         }
                     }
                 }
+                Some(AtStop::Round(round)) => match round.next() {
+                    Some(to) => {
+                        if person.go_toward(to, dt, ground, world) {
+                            person.at_stop = Some(AtStop::Round(round.onward()));
+                        }
+                    }
+                    // At the door of their car, until it is known that it is still there.
+                    None if round.gets_in() => {}
+                    None => {
+                        person.done_with = Some(person.place);
+                        person.at_stop = Some(AtStop::Leaving);
+                    }
+                },
                 Some(AtStop::Leaving) => {
                     let path = person.on_path();
                     if path.is_none_or(|path| person.go_toward(path, dt, ground, world)) {

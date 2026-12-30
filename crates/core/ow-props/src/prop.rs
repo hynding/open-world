@@ -1,6 +1,6 @@
 //! The names of the models.
 
-use crate::models::{balls, food, gear, home, sand, street, tools, trade, wear, workshop};
+use crate::models::{balls, food, gear, home, rooms, sand, street, tools, trade, wear, workshop};
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
 
@@ -197,6 +197,44 @@ props! {
     PaperFlag "paper-flag" (0.148, 0.26, 0.008) sand::flag;
     /// A toy bucket with a spade in it.
     BeachBucket "beach-bucket" (0.2, 0.26, 0.2) sand::bucket;
+    /// A bench of a church, its sitters looking to the front.
+    Pew "pew" (1.8, 0.95, 0.64) rooms::pew;
+    /// A desk with a screen and the chair behind it.
+    Workplace "workplace" (1.5, 1.19, 1.3) rooms::workplace;
+    /// A desk of a classroom with its chair.
+    SchoolDesk "school-desk" (0.66, 0.89, 1.0) rooms::school_desk;
+    /// A small table between two chairs.
+    TableForTwo "table-for-two" (1.75, 0.92, 0.72) rooms::table_for_two;
+    /// A bed of a clinic, its head to the wall.
+    HospitalBed "hospital-bed" (1.0, 1.05, 2.04) rooms::hospital_bed;
+    /// A machine to run on.
+    Treadmill "treadmill" (0.8, 1.39, 1.65) rooms::treadmill;
+    /// Weights on three shelves.
+    WeightRack "weight-rack" (1.79, 1.08, 0.6) rooms::weight_rack;
+    /// A chair with arms and cushions.
+    Armchair "armchair" (0.85, 0.86, 0.83) rooms::armchair;
+    /// Three seats side by side for whoever waits.
+    WaitingBench "waiting-bench" (1.7, 0.87, 0.56) rooms::waiting_bench;
+    /// A plant with long leaves in a pot.
+    PottedPlant "potted-plant" (0.6, 1.5, 0.6) rooms::potted_plant;
+    /// A framed picture on a wall, with its label.
+    Painting "painting" (1.53, 0.95, 0.06) rooms::painting;
+    /// The board at the front of a classroom.
+    Blackboard "blackboard" (3.0, 1.31, 0.12) rooms::blackboard;
+    /// The table at the front of a church.
+    Altar "altar" (2.0, 1.32, 0.96) rooms::altar;
+    /// A chair to have one's hair cut in.
+    BarberChair "barber-chair" (0.67, 1.2, 0.84) rooms::barber_chair;
+    /// A cupboard with a mirror over it.
+    Mirror "mirror" (1.16, 2.08, 0.4) rooms::mirror;
+    /// The desk by the door of a building, to be asked at.
+    Reception "reception" (2.4, 1.2, 0.6) rooms::reception;
+    /// An axe with a wedge of steel on a shaft of wood.
+    Axe "axe" (0.17, 0.03, 0.78) tools::axe;
+    /// Binoculars, with the eyepieces towards the hand.
+    Binoculars "binoculars" (0.17, 0.07, 0.16) tools::binoculars;
+    /// A launcher with a barbed hook in its mouth and a drum of line under it.
+    LineLauncher "line-launcher" (0.12, 0.17, 0.6) tools::line_launcher;
 }
 
 impl Prop {

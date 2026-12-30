@@ -25,7 +25,7 @@ const POLICE_HELICOPTER_COLOR: [f32; 4] = [0.02, 0.035, 0.11, 1.0];
 /// stands, one who keeps low and one in a car.
 const SEEN_AT_M: f64 = 1.3;
 const SEEN_LOW_M: f64 = 0.6;
-const SEEN_IN_CAR_M: f64 = 1.1;
+pub(super) const SEEN_IN_CAR_M: f64 = 1.1;
 /// How near to somebody who keeps low the thing is that hides them, in metres.
 const HIDES_WITHIN_M: f64 = 1.2;
 /// How low the sun is when it is dark, in radians.
@@ -249,7 +249,7 @@ impl PlayServer {
 
 /// How high over a player's feet the line of sight to them goes, in metres.
 fn seen_at_m(player: &Player) -> f64 {
-    if player.driving.is_some() {
+    if player.is_in_car() {
         SEEN_IN_CAR_M
     } else if player.character.looks_out() == Some(LooksOut::Over) {
         SEEN_AT_M

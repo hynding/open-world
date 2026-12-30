@@ -980,6 +980,7 @@ pub fn check_handover(
         car: None,
         ride: None,
         group: None,
+        rides_with: 0,
     };
     let mut link = pair.servers[1].hub.join();
     let _ = link.broadcast(Delivery::ReliableOrdered, forged.encode(KEY + 1));

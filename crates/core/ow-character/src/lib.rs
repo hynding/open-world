@@ -18,6 +18,7 @@ mod cover;
 mod handling;
 mod hang;
 mod ladder;
+mod line;
 mod motor;
 mod rest;
 mod rope;
@@ -29,6 +30,7 @@ pub use camera::{CameraKind, CameraRig, RigView};
 pub use cover::{LEANS_OUT_M, LooksOut};
 pub use handling::HandlingRules;
 pub use ladder::Ladder;
+pub use line::{HOLDS_FAST_KG, Line, LineRules};
 pub use motor::{
     Blocked, Character, Gait, Ground, Intent, Mode, StepReport, Surroundings, heading_vector,
 };

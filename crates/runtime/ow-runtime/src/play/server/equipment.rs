@@ -299,15 +299,16 @@ impl Equipment {
         }
     }
 
-    /// Lays `count` of an item at a place.
-    fn lay(
+    /// Lays `count` of an item at a place, turned to a compass direction and tilted, both in
+    /// radians. Returns what it is drawn as.
+    pub(super) fn lay(
         &mut self,
         item: &Item,
         count: u32,
         (place, turned): (Geodetic, (f64, f64)),
         seconds: f64,
         world: &mut World,
-    ) {
+    ) -> Entity {
         let look = item.look.unwrap_or(PARCEL);
         let (entity, _) = spawn_replicated(
             world,
@@ -332,6 +333,30 @@ impl Equipment {
         if self.lying.len() > LIE_AT_MOST {
             world.despawn(self.lying.remove(0).entity);
         }
+        entity
+    }
+
+    /// Where something is that was thrown or lies about, by what it is drawn as, and whether it
+    /// lies.
+    pub(super) fn thrown_at(&self, entity: Entity) -> Option<(Geodetic, bool)> {
+        let flying = self.flying.iter().find(|flying| flying.entity == entity);
+        let in_the_air = flying.map(|it| {
+            let at = it.frame.to_world(it.shot.position);
+            (Geodetic::from_ecef(at), false)
+        });
+        in_the_air.or_else(|| {
+            let lying = self.lying.iter().find(|lying| lying.entity == entity)?;
+            Some((lying.place, true))
+        })
+    }
+
+    /// Takes up what lies about, by what it is drawn as, which stays drawn: which item it is.
+    pub(super) fn take_up(&mut self, entity: Entity) -> Option<String> {
+        let index = self
+            .lying
+            .iter()
+            .position(|lying| lying.entity == entity && lying.count == 1)?;
+        Some(self.lying.remove(index).item)
     }
 
     /// The nearest thing on the ground a player can pick up.
@@ -393,6 +418,9 @@ impl PlayServer {
 
     /// What the strike control would throw or fire for a player now, if anything.
     pub(super) fn throws(&self, player: &Player) -> Option<Throws> {
+        if let Some(line) = self.line_throws(player) {
+            return Some(line);
+        }
         let rules = self.equipment.rules;
         let catalogue = &self.town.catalogue;
         let (sent, speed_m_s, _) = sent_by(player.inventory.held(catalogue)?, &rules)?;
@@ -505,6 +533,9 @@ impl PlayServer {
         } else {
             self.equipment.watch.fired += 1;
             self.noise.make(NoiseKind::Hook, frame.to_world(hand), 0.0);
+        }
+        if by_hand {
+            self.dog_sees_thrown(peer, &item.id, entity, now);
         }
         self.equipment.flying.push(Flying {
             by: peer,
@@ -736,7 +767,8 @@ impl PlayServer {
             return false;
         }
         if rests || now - flying.since_s > self.equipment.rules.flies_s {
-            self.comes_down(&flying.item, place, now, context.world);
+            let lies = self.comes_down(&flying.item, place, now, context.world);
+            self.pets.goes_on_after(flying.entity, lies);
             return false;
         }
         if let Some(transform) = context.world.get_mut::<Transform>(flying.entity) {
@@ -752,10 +784,15 @@ impl PlayServer {
     }
 
     /// Lays one of an item on whatever is under a place.
-    fn comes_down(&mut self, item: &str, place: Geodetic, seconds: f64, world: &mut World) {
-        let Some(item) = self.town.catalogue.get(item).cloned() else {
-            return;
-        };
+    /// Returns what it is drawn as.
+    pub(super) fn comes_down(
+        &mut self,
+        item: &str,
+        place: Geodetic,
+        seconds: f64,
+        world: &mut World,
+    ) -> Option<Entity> {
+        let item = self.town.catalogue.get(item).cloned()?;
         let mut place = place;
         if let Some(ground_m) =
             self.ground
@@ -763,8 +800,8 @@ impl PlayServer {
         {
             place.height_m = ground_m;
         }
-        self.equipment
-            .lay(&item, 1, (place, (0.0, 0.0)), seconds, world);
+        let lies = (place, (0.0, 0.0));
+        Some(self.equipment.lay(&item, 1, lies, seconds, world))
     }
 
     /// Leaves a mark of paint on a surface.
@@ -1168,7 +1205,7 @@ impl PlayServer {
     }
 
     /// What the strike control would do with what is in a player's hand.
-    pub(super) fn hand_prompt(&self, player: &Player) -> Option<String> {
+    pub(super) fn hand_prompt(&self, peer: PeerId, player: &Player) -> Option<String> {
         let held = player.inventory.held(&self.town.catalogue)?;
         if self.equipment.rules.enabled < 0.5 || !Self::has_hands_free(player) {
             return None;
@@ -1183,6 +1220,15 @@ impl PlayServer {
         }
         if held.effect == Effect::Mould {
             return Some(format!("{name}. R adds a bucketful to a sandcastle"));
+        }
+        if held.effect == Effect::Line {
+            return Some(self.line_prompt(peer, name));
+        }
+        if held.effect == Effect::Look {
+            return Some(format!("{name}. R looks through them"));
+        }
+        if held.effect == Effect::Fell {
+            return self.chop_prompt(player, name);
         }
         if let Some(launcher) = &held.launcher {
             return Some(match player.inventory.count(&launcher.shot) {

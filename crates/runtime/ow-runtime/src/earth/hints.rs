@@ -5,7 +5,7 @@ use crate::client::ClientContext;
 use crate::dates::moment_text;
 use crate::devices::Device;
 use crate::doable::{doable, hint, way_word};
-use crate::settings::Whereabouts;
+use crate::settings::{Todo, Whereabouts};
 use crate::{SaveSlot, StoredGame};
 use ow_inventory::money_text;
 use ow_port_platform::Key;
@@ -102,11 +102,12 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
     Whereabouts {
         plays,
         door: context.door(),
-        look: context.own_look,
+        look: Some(context.own_look),
         in_browser: context.ports.platform.capabilities().browser,
         doable: doable(activity, &name),
         names,
         saved: Vec::new(),
+        todo: Todo::default(),
     }
 }
 
@@ -126,6 +127,14 @@ pub(super) fn saved_line(game: &StoredGame, place: Option<String>) -> String {
     format!("{by}: {when}, {what}")
 }
 
+/// The same line for whoever may go on with that game before anything else.
+pub(super) fn go_on_line(saved: &str) -> String {
+    match saved.split_once(": ") {
+        Some((_, rest)) => format!("Go on: {rest}"),
+        None => saved.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +150,10 @@ mod tests {
         assert_eq!(
             saved_line(&game, Some("Venice, California".to_owned())),
             "Saved by you: 13 May, 18:36, Venice"
+        );
+        assert_eq!(
+            go_on_line(&saved_line(&game, Some("Venice, California".to_owned()))),
+            "Go on: 13 May, 18:36, Venice"
         );
         assert!(saved_line(&game, None).ends_with(&money_text(12_050)));
     }

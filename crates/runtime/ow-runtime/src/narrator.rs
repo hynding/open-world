@@ -40,6 +40,8 @@ pub(crate) struct Told<'a> {
     pub(crate) session: &'a SessionNews,
     /// What the server last said of the player.
     pub(crate) status: Option<&'a PlayerStatus>,
+    /// What the client itself asks the player to do, under what that is called.
+    pub(crate) task: Option<&'a (String, String)>,
     /// Whether a key was pressed.
     pub(crate) pressed: bool,
 }
@@ -236,6 +238,10 @@ impl Narrator {
                 status.scenario_text.as_str(),
             )
         });
+        let (title, objective) = match told.task {
+            Some((title, task)) if objective.is_empty() => (title.as_str(), task.as_str()),
+            _ => (title, objective),
+        };
         if letters(objective) != letters(&self.objective) {
             objective.clone_into(&mut self.objective);
             if !objective.is_empty() {
@@ -289,6 +295,7 @@ mod tests {
         status: PlayerStatus,
         list: Vec<String>,
         at_line: Option<usize>,
+        task: Option<(String, String)>,
     }
 
     impl Shown {
@@ -304,6 +311,7 @@ mod tests {
                 status: PlayerStatus::default(),
                 list: Vec::new(),
                 at_line: None,
+                task: None,
             }
         }
 
@@ -317,6 +325,7 @@ mod tests {
                     at_line: self.at_line,
                     session: &self.session,
                     status: Some(&self.status),
+                    task: self.task.as_ref(),
                     pressed: std::mem::take(&mut pressed),
                 };
                 self.narrator

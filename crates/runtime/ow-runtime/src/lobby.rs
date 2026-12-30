@@ -21,7 +21,7 @@ use ow_session::{
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The name of a player who gave none.
-const DEFAULT_NAME: &str = "Player";
+pub(crate) const DEFAULT_NAME: &str = "Player";
 /// What a line that asks something of the server begins with.
 const COMMAND_MARK: char = '/';
 /// What a line for the speaker's group alone begins with.

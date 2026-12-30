@@ -784,6 +784,28 @@ impl Trams {
         })
     }
 
+    /// The name of the station a tram comes to next, of `stations`: the nearest before it, or
+    /// at the end of the line the nearest behind it.
+    pub(super) fn next_station(&self, id: u64, stations: &[(String, Geodetic)]) -> Option<String> {
+        let tram = self.trams.iter().find(|tram| tram.id == id)?;
+        let half = tram.halves.first()?;
+        let frame = LocalFrame::at(half.place);
+        let (sin, cos) = half.heading_rad.sin_cos();
+        let nearest = |way: f64| {
+            stations
+                .iter()
+                .map(|(name, at)| {
+                    let local = frame.to_local(at.to_ecef());
+                    ((local.x * sin - local.z * cos) * way, name)
+                })
+                // The one it stands at is not the next.
+                .filter(|(ahead_m, _)| *ahead_m > AT_STATION_M)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, name)| name.clone())
+        };
+        nearest(1.0).or_else(|| nearest(-1.0))
+    }
+
     fn note(&mut self) {
         self.watch.trams = self.trams.len();
         self.watch.at_stops = self.trams.iter().filter(|tram| tram.is_at_stop()).count();
@@ -800,6 +822,9 @@ impl Trams {
             .map(|half| half.place);
     }
 }
+
+/// How far ahead the station that a tram comes to next is, at least, in metres.
+const AT_STATION_M: f64 = 120.0;
 
 /// What the numbers of trams have that those of cars and buses do not.
 const TRAM_IDS: u64 = 0x7472_616d_0000_0000;

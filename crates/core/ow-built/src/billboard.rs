@@ -212,6 +212,7 @@ fn billboards(tile: &BuiltTile) -> Vec<Billboard> {
     let trades: BTreeSet<usize> = tile
         .places
         .iter()
+        .filter(|place| place.is_shop())
         .map(|place| place.building as usize)
         .collect();
     let mut able: Vec<(f32, usize)> = trades

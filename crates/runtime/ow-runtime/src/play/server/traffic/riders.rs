@@ -199,7 +199,7 @@ impl Ride {
     /// Its paint, from its number.
     pub(super) fn paint(self, id: u64) -> [f32; 4] {
         match self {
-            Self::Bus => super::BUS_PAINT,
+            Self::Bus => crate::bus_sign::bus_paint(None),
             Self::GarbageTruck => super::collection::TRUCK_PAINT,
             Self::Sweeper => super::sweeping::SWEEPER_PAINT,
             Self::IceCreamTruck => super::ice_cream::TRUCK_PAINT,

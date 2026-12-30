@@ -10,8 +10,8 @@ use crate::play::KerbWatch;
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
-    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, PavedArea, PavedKind, Place,
-    Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeSpecies,
+    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, Hall, PavedArea, PavedKind,
+    Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeSpecies,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -80,11 +80,13 @@ mod film;
 mod fire;
 mod fishing;
 mod friends;
+mod friends_share;
 mod garage;
 mod gas;
 mod golf;
 #[cfg(test)]
 mod habits;
+mod halls;
 mod handover;
 mod haul;
 mod haulout;
@@ -108,21 +110,27 @@ mod laps;
 mod lasting;
 mod law;
 mod lift;
+mod lines;
 #[cfg(test)]
 mod looks;
 mod low;
 mod mail;
+mod manners;
 mod market;
 mod medics;
+mod mission_together;
 mod missions;
 mod mods;
 mod nature;
 mod occasions;
 mod off_road;
 mod onlookers;
+mod orchard;
 mod paddleboard;
+mod parking;
 mod parts;
 mod pass;
+mod passengers;
 mod pet;
 mod phone;
 mod pile;
@@ -148,6 +156,7 @@ mod seaplane;
 mod search;
 mod session;
 mod shared;
+mod sharing;
 mod shove;
 mod skateboard;
 mod skunks;
@@ -208,7 +217,7 @@ pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
 pub use bucket::{BucketReport, check_bucket};
-pub use bus::{BusReport, check_bus};
+pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
 pub use carousel::{CarouselReport, check_carousel};
@@ -248,9 +257,11 @@ pub use film::{FilmReport, check_film};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use friends::{FriendsReport, check_friends};
+pub use friends_share::{FriendsShareReport, check_friends_share};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
+pub use halls::{HallReport, check_halls};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
 pub use haulout::{HauloutReport, check_haulout};
@@ -274,24 +285,30 @@ pub use laps::{LapReport, check_laps};
 pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
+pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
 pub use mail::{MailReport, check_mail};
+pub use manners::{MannersReport, check_manners};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
+pub use mission_together::{MissionTogetherReport, check_mission_together};
 pub use missions::{MissionReport, check_missions};
 pub use mods::{ModsReport, check_mods};
 pub use nature::{AfloatReport, NatureReport, check_nature};
 pub use occasions::{OccasionReport, check_occasions};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use onlookers::{OnlookersReport, check_onlookers};
+pub use orchard::{OrchardReport, check_orchard};
 pub use paddleboard::{PaddleboardReport, check_paddleboard};
+pub use parking::{ParkingReport, check_parking};
 pub use parts::{PartsReport, check_parts};
 pub use pass::{PassReport, check_pass};
+pub use passengers::{PassengersReport, check_passengers};
 pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
 pub use pile::{PileReport, check_pile};
 pub use pool::{PoolReport, check_pool};
-pub use pursuit::{PursuitReport, check_pursuit};
+pub use pursuit::{PatrolReport, PursuitReport, check_patrol, check_pursuit};
 pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
@@ -414,6 +431,11 @@ const STREET_NORTH_M: f64 = 14.0;
 /// the middle of its street is, in metres.
 const TOWER_HALF_M: f64 = 12.0;
 const TOWER_HIGH_M: f32 = 40.0;
+/// The building that people walk into, as wide as the tower: how high it is and how far over the
+/// ground its floor lies, in metres, and which size of rooms it has.
+const HALL_HIGH_M: f32 = 8.0;
+const HALL_FLOOR_M: f32 = 0.3;
+const HALL_SIZE: u8 = 2;
 const STREET_BEFORE_TOWER_M: f64 = 8.0;
 /// How far north of the start a footpath before the made-up shop runs, and
 /// one behind it, far from the street, and their width, in metres.
@@ -462,6 +484,8 @@ const MOTORWAY_REACH_M: f64 = 260.0;
 const SAPLING_HEIGHT_M: f32 = 5.0;
 /// How tall the palm is that somebody climbs, in metres.
 const PALM_M: f32 = 12.0;
+/// How tall the orange tree is that somebody picks from, in metres.
+const ORANGE_TREE_M: f32 = 3.2;
 /// How many trees the grove has along each side.
 const GROVE_SIDE: u32 = 7;
 /// How far apart the grove's trees stand, in metres.
@@ -628,6 +652,9 @@ pub(super) struct Coast {
     /// How far north of the start the middle of a tower stands, in metres, with a
     /// street before it.
     tower_north_m: Option<f64>,
+    /// How far north of the start the middle of a building that people walk into stands, in
+    /// metres, and what it is.
+    hall_north_m: Option<(f64, Hall)>,
     /// What the shop deals in.
     shop_kind: ShopKind,
     /// Whether a street goes over a motorway on a bridge, across the way
@@ -644,6 +671,8 @@ pub(super) struct Coast {
     deck_north_m: Option<f64>,
     /// A tall palm: how far east and north of the start it stands, in metres.
     palm_m: Option<(f64, f64)>,
+    /// How far east and north of the start an orange tree stands, in metres.
+    orange_tree_m: Option<(f64, f64)>,
     /// The middle of a pier as wide, which stands on piles in the sea.
     pier_north_m: Option<f64>,
     /// The height of the top of that deck, in metres above the ellipsoid.
@@ -740,9 +769,11 @@ impl Coast {
             drinks_at_m: None,
             hydrant_at_m: None,
             tower_north_m: None,
+            hall_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
             palm_m: None,
+            orange_tree_m: None,
             pier_north_m: None,
             deck_top_m: DECK_M,
             deck_thick_m: None,
@@ -1392,6 +1423,16 @@ impl Coast {
                 });
             }
         }
+        if let Some((east_m, north_m)) = self.orange_tree_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.trees.push(Tree {
+                    height_m: ORANGE_TREE_M,
+                    species: TreeSpecies::Citrus,
+                    ..self.grove_tree(east_m, north_m)
+                });
+            }
+        }
         if let Some((east_m, north_m)) = self.palm_m {
             let at = self.place(east_m, north_m);
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
@@ -1427,6 +1468,24 @@ impl Coast {
                     height_m: MOLE_HEIGHT_M,
                     ..self.block(0.0, north_m)
                 });
+            }
+        }
+        if let Some((north_m, hall)) = self.hall_north_m {
+            let at = self.place(0.0, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                let block = Building {
+                    height_m: HALL_HIGH_M,
+                    ..self.tower(north_m)
+                };
+                things.places.push(Place {
+                    building: things.buildings.len() as u32,
+                    edge: 0,
+                    along: 0.5,
+                    floor_m: block.base_m + HALL_FLOOR_M,
+                    kind: hall.kind(HALL_SIZE),
+                    seed: 41,
+                });
+                things.buildings.push(block);
             }
         }
         if let Some(north_m) = self.tower_north_m {

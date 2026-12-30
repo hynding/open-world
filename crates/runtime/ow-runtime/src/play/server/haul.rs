@@ -3,12 +3,13 @@
 //! Something a player lifts stays a body in the physics: arms only push and
 //! pull on it, so it has weight, knocks against walls and can be knocked out
 //! of their hands. A tow rope pulls on whatever is at its two ends once it is
-//! taut, and parts when it is pulled too hard.
+//! taut, and parts when it is pulled too hard. The lines of a launcher are
+//! pulled here too: how they are shot is in [`super::lines`].
 
 use super::kerb::PlaceKey;
 use super::{CAR_REACH_M, KICK_REACH_M, PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
-use ow_character::{HandlingRules, heading_vector};
+use ow_character::{HandlingRules, Line, heading_vector};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
@@ -45,7 +46,7 @@ const STEERS_PER_RAD: f32 = 1.8;
 const ROPE_THICK_M: f32 = 0.035;
 const ROPE_COLOR: [f32; 4] = [0.55, 0.42, 0.22, 1.0];
 /// How long a player is told something, in seconds.
-const TOLD_FOR_S: f64 = 4.0;
+pub(super) const TOLD_FOR_S: f64 = 4.0;
 
 /// What has come of loose things in a session, kept as a resource of the
 /// server's world for checks and tools to read.
@@ -61,8 +62,12 @@ pub struct HaulWatch {
     pub tied: u32,
     /// How many ropes have parted.
     pub parted: u32,
-    /// Where the two ends of each rope are.
+    /// Where the two ends of each rope and each line are.
     pub ropes: Vec<[Geodetic; 2]>,
+    /// How many lines have been shot between two things.
+    pub lines_shot: u32,
+    /// How many of the lines that are out are being taken in.
+    pub lines_reeling: usize,
     /// Where each loose thing is, in the order they were put out.
     pub loose: Vec<Geodetic>,
 }
@@ -76,12 +81,20 @@ pub(super) struct Load {
     pub(super) pace: f64,
 }
 
-/// One end of a rope: a body, and where on it, in its own frame in metres.
+/// What one end of a rope holds on to.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct End {
-    body: BodyId,
-    at_m: Vec3,
-    mass_kg: f64,
+pub(super) enum Hold {
+    /// A body, and where on it, in its own frame in metres.
+    On(BodyId, Vec3),
+    /// A place on the ground, in Earth-centred metres.
+    Ground(DVec3),
+}
+
+/// One end of a rope.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct End {
+    pub(super) hold: Hold,
+    pub(super) mass_kg: f64,
 }
 
 /// What a player may tie a rope to: something loose or a car, or a car that
@@ -91,17 +104,37 @@ enum Post {
     Kerb(PlaceKey),
 }
 
+/// A line from a launcher: whose it is, and how much of it is out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Shot {
+    pub(super) by: PeerId,
+    pub(super) line: Line,
+}
+
 /// A rope between two things.
-struct Tow {
-    ends: [End; 2],
-    entity: Entity,
+pub(super) struct Tow {
+    pub(super) ends: [End; 2],
+    pub(super) entity: Entity,
+    /// What it is if it is no coil of rope.
+    pub(super) shot: Option<Shot>,
+}
+
+impl Tow {
+    /// How long it is, in metres.
+    fn long_m(&self, rules: &HandlingRules) -> f64 {
+        self.shot.map_or(rules.rope_m, |shot| shot.line.long_m)
+    }
+
+    fn reels(&self) -> bool {
+        self.shot.is_some_and(|shot| shot.line.reels)
+    }
 }
 
 /// Everything carried and towed.
 pub(super) struct Haul {
     pub(super) rules: HandlingRules,
-    watch: HaulWatch,
-    tows: Vec<Tow>,
+    pub(super) watch: HaulWatch,
+    pub(super) tows: Vec<Tow>,
     /// The first end of a rope a player has begun to tie.
     begun: std::collections::BTreeMap<PeerId, End>,
 }
@@ -140,15 +173,48 @@ pub(super) fn stretched(from: DVec3, to: DVec3) -> Transform {
 }
 
 impl End {
+    /// The end that holds a body at a place on it, in its own frame in metres.
+    pub(super) fn on(body: BodyId, at_m: Vec3, mass_kg: f64) -> Self {
+        Self {
+            hold: Hold::On(body, at_m),
+            mass_kg,
+        }
+    }
+
+    /// The body it holds, if it is one.
+    pub(super) fn body(&self) -> Option<BodyId> {
+        match self.hold {
+            Hold::On(body, _) => Some(body),
+            Hold::Ground(_) => None,
+        }
+    }
+
+    /// Whether it holds a car by its front half.
+    fn is_ahead(&self) -> bool {
+        matches!(self.hold, Hold::On(_, at_m) if at_m.z < 0.0)
+    }
+
     /// Where the end is and how it moves, in the world.
-    fn state(&self, physics: &dyn PhysicsPort) -> Option<(DVec3, DVec3)> {
-        let state = physics.body_state(self.body).ok()?;
-        let arm = state.transform.rotation.rotate(self.at_m);
+    pub(super) fn state(&self, physics: &dyn PhysicsPort) -> Option<(DVec3, DVec3)> {
+        let (body, at_m) = match self.hold {
+            Hold::On(body, at_m) => (body, at_m),
+            Hold::Ground(at) => return Some((at, DVec3::ZERO)),
+        };
+        let state = physics.body_state(body).ok()?;
+        let arm = state.transform.rotation.rotate(at_m);
         let velocity = state.linear_velocity + state.angular_velocity.cross(arm);
         Some((
             state.transform.translation + arm.as_dvec3(),
             velocity.as_dvec3(),
         ))
+    }
+
+    /// Pulls on what it holds with a force in newtons.
+    fn pull(&self, force: Vec3, at: DVec3, physics: &mut dyn PhysicsPort) {
+        if let Some(body) = self.body() {
+            // What nothing moves takes no notice.
+            let _ = physics.apply_force_at_point(body, force, at);
+        }
     }
 }
 
@@ -303,7 +369,7 @@ impl PlayServer {
         self.haul
             .tows
             .iter()
-            .position(|tow| tow.ends.iter().any(|end| end.body == body))
+            .position(|tow| tow.ends.iter().any(|end| end.body() == Some(body)))
     }
 
     /// Unties the rope of the loose thing nearest a player and gives it to
@@ -356,8 +422,10 @@ impl PlayServer {
         context.world.despawn(tow.entity);
         let now = context.clock.simulated_seconds();
         if let Some(player) = self.players.get_mut(&peer) {
-            // A rope they cannot carry as well is lost.
-            let _ = player.inventory.add(ROPE, 1, &self.town.catalogue);
+            if tow.shot.is_none() {
+                // A rope they cannot carry as well is lost.
+                let _ = player.inventory.add(ROPE, 1, &self.town.catalogue);
+            }
             player.said = Some(("You untied the rope.".to_owned(), now + TOLD_FOR_S));
         }
         true
@@ -374,11 +442,8 @@ impl PlayServer {
             .find(|unit| !unit.gone && unit.body == body)
             .map_or(self.car_rules, |unit| unit.made);
         let hook_m = made.length_m as f32 * 0.5;
-        Some(End {
-            body,
-            at_m: Vec3::new(0.0, 0.0, if is_ahead { -hook_m } else { hook_m }),
-            mass_kg: made.mass_kg,
-        })
+        let at_m = Vec3::new(0.0, 0.0, if is_ahead { -hook_m } else { hook_m });
+        Some(End::on(body, at_m, made.mass_kg))
     }
 
     /// What a player would tie a rope to, other than `first`: what is loose
@@ -391,16 +456,12 @@ impl PlayServer {
         toward: DVec3,
     ) -> Option<Post> {
         let here = player.place.to_ecef();
-        let is_other = |body| first.is_none_or(|first| first.body != body);
+        let is_other = |body| first.is_none_or(|first| first.body() != Some(body));
         let loose = self
             .loose_near(physics, player, self.haul.rules.reach_m)
             .filter(|(body, _)| is_other(*body));
         if let Some((body, mass_kg)) = loose {
-            return Some(Post::End(End {
-                body,
-                at_m: Vec3::ZERO,
-                mass_kg,
-            }));
+            return Some(Post::End(End::on(body, Vec3::ZERO, mass_kg)));
         }
         let car = self
             .cars
@@ -488,6 +549,7 @@ impl PlayServer {
         self.haul.tows.push(Tow {
             ends: [first, end],
             entity,
+            shot: None,
         });
         self.haul.watch.tied += 1;
         context.ports.telemetry.log(
@@ -499,7 +561,8 @@ impl PlayServer {
     }
 
     /// What the wheel and the brake of each car do that a driven one has in
-    /// tow, by its body. Whoever is towed steers after the rope.
+    /// tow, by its body, and of each that a winch takes in. Whoever is towed steers after the
+    /// rope.
     pub(super) fn towed_cars(&self, physics: &dyn PhysicsPort) -> Vec<(BodyId, CarControls)> {
         let car_of = |body| {
             self.cars
@@ -509,26 +572,33 @@ impl PlayServer {
         self.haul
             .tows
             .iter()
-            .flat_map(|tow| [tow.ends, [tow.ends[1], tow.ends[0]]])
-            .filter_map(|[behind, ahead]| {
-                let towed = car_of(behind.body)?;
-                let tows = car_of(ahead.body)?.driver.is_some();
-                if towed.driver.is_some() || !tows {
+            .flat_map(|tow| {
+                let [first, second] = tow.ends;
+                [(tow, first, second), (tow, second, first)]
+            })
+            .filter_map(|(tow, behind, ahead)| {
+                let towed = car_of(behind.body()?)?;
+                if towed.driver.is_some() {
                     return None;
                 }
+                if tow.reels() {
+                    // It rolls or slides whichever way it is pulled.
+                    return Some((towed.body, CarControls::default()));
+                }
+                car_of(ahead.body()?)?.driver?;
                 let (from, _) = behind.state(physics)?;
                 let (to, _) = ahead.state(physics)?;
-                let rotation = physics.body_state(behind.body).ok()?.transform.rotation;
+                let rotation = physics.body_state(towed.body).ok()?.transform.rotation;
                 let way = rotation.inverse().rotate((to - from).as_vec3());
                 // One that is towed by its tail only rolls.
-                let steer = if behind.at_m.z < 0.0 {
+                let steer = if behind.is_ahead() {
                     (way.x.atan2(-way.z) * STEERS_PER_RAD).clamp(-1.0, 1.0)
                 } else {
                     0.0
                 };
-                let is_slack = from.distance(to) < self.haul.rules.rope_m * SLACK_BELOW;
+                let is_slack = from.distance(to) < tow.long_m(&self.haul.rules) * SLACK_BELOW;
                 Some((
-                    behind.body,
+                    towed.body,
                     CarControls {
                         steer,
                         brake: if is_slack { SLACK_BRAKE } else { 0.0 },
@@ -593,28 +663,31 @@ impl PlayServer {
 
         let world = &mut *context.world;
         let watch = &mut self.haul.watch;
-        self.haul.tows.retain(|tow| {
+        let line_rules = self.lines.rules;
+        self.haul.tows.retain_mut(|tow| {
             let [first, second] = tow.ends;
             let states = first.state(physics).zip(second.state(physics));
-            let pulled = states.map(|((from, from_v), (to, to_v))| {
+            let pulled = states.and_then(|((from, from_v), (to, to_v))| {
                 let way = to - from;
                 let along = way.normalize_or(DVec3::Y);
-                let parting = (to_v - from_v).dot(along);
-                let pull =
-                    rules.rope_pull_n(way.length(), parting, (first.mass_kg, second.mass_kg));
-                (from, to, along, pull)
+                let ends = (way.length(), (to_v - from_v).dot(along));
+                let masses_kg = (first.mass_kg, second.mass_kg);
+                let pull = match &mut tow.shot {
+                    Some(shot) => shot.line.step(dt, ends, masses_kg, &line_rules),
+                    None => Some(rules.rope_pull_n(ends.0, ends.1, masses_kg))
+                        .filter(|pull| *pull <= rules.rope_breaks_n),
+                };
+                Some((from, to, along, pull?))
             });
-            let Some((from, to, along, pull)) =
-                pulled.filter(|(_, _, _, pull)| *pull <= rules.rope_breaks_n)
-            else {
+            let Some((from, to, along, pull)) = pulled else {
                 world.despawn(tow.entity);
                 watch.parted += 1;
                 return false;
             };
             if pull > 0.0 {
                 let force = (along * pull).as_vec3();
-                let _ = physics.apply_force_at_point(first.body, force, from);
-                let _ = physics.apply_force_at_point(second.body, -force, to);
+                first.pull(force, from, physics);
+                second.pull(-force, to, physics);
             }
             if let Some(transform) = world.get_mut::<Transform>(tow.entity) {
                 *transform = stretched(from, to);
@@ -634,6 +707,7 @@ impl PlayServer {
                 Some([Geodetic::from_ecef(from), Geodetic::from_ecef(to)])
             })
             .collect();
+        self.haul.watch.lines_reeling = self.haul.tows.iter().filter(|tow| tow.reels()).count();
         self.haul.watch.loose = self
             .props
             .iter()

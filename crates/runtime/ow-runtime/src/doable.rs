@@ -207,6 +207,7 @@ fn ways(activity: PlayerActivity) -> Ways {
             &[("Swing", AHEAD, Use::Hold), ("Let go", USE, Use::Press)],
         ),
         PlayerActivity::OnBus
+        | PlayerActivity::Passenger
         | PlayerActivity::OnTrain
         | PlayerActivity::OnCarousel
         | PlayerActivity::OnWheel
@@ -231,7 +232,7 @@ pub(crate) struct Doable {
 
 /// What a player calls the controls behind some keys, each named once. `None` when they have
 /// none.
-fn named(keys: &[Key], name: &dyn Fn(Key) -> Option<String>) -> Option<String> {
+pub(crate) fn named(keys: &[Key], name: &dyn Fn(Key) -> Option<String>) -> Option<String> {
     let mut names: Vec<String> = Vec::new();
     for key in keys {
         let name = name(*key)?;

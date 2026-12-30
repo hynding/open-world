@@ -7,8 +7,8 @@
 
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, linear, variation};
 use crate::paint::{
-    InTheWay, KERB_M, Laid, PARKING_M, PAVEMENT_COLOR, PAVEMENT_DROP_M, Plan, Strip, VERGE_M,
-    lay_strip, pavement,
+    InTheWay, KERB_M, KeepsOff, Laid, PARKING_M, PAVEMENT_COLOR, PAVEMENT_DROP_M, Plan, Strip,
+    VERGE_M, lay_strip, pavement,
 };
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -119,6 +119,7 @@ pub(crate) fn add_verge(
     let half_m = f64::from(road.width_m) * 0.5;
     let paved = Strip {
         slabs: true,
+        keeps_off: KeepsOff::Parking,
         ..Strip::slab(
             half_m + from_m,
             half_m + to_m,
@@ -127,7 +128,7 @@ pub(crate) fn add_verge(
         )
     };
     let planted = Strip {
-        off_pavements: true,
+        keeps_off: KeepsOff::Pavement,
         slabs: false,
         ..paved
     };

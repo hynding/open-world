@@ -36,5 +36,8 @@ rule_struct! {
         /// What somebody tosses into the basin of a fountain for a wish, in dollars; 0 has
         /// nobody toss any.
         wish_price: 0.25,
+        /// How many oranges can be picked from one tree in a day while they are ripe; 0 has
+        /// nobody pick any.
+        oranges: 8.0,
     }
 }

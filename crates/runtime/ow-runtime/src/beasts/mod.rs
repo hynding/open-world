@@ -1,5 +1,6 @@
 //! Animals whose bodies move: those that go on four legs step with them, look about and
-//! feed, and birds beat their wings, glide and lean into their turns.
+//! feed, birds beat their wings, glide and lean into their turns, and those of the sea beat
+//! their tails.
 //!
 //! All of it is worked out where it is drawn. What is sent of an animal is only where it is,
 //! which way it faces and what it is, and how it moves follows from that and from who looks
@@ -10,6 +11,7 @@ mod builds;
 mod four_legged;
 mod motion;
 mod stride;
+mod swimmers;
 
 pub(crate) use motion::Motion;
 pub(crate) use stride::{Stride, Way, set_down};
@@ -19,6 +21,7 @@ use four_legged::LimbPart;
 use ow_math::{Transform, Vec3};
 use ow_port_render::MeshData;
 use ow_session::StandIn;
+use swimmers::{SwimPart, Swimmer};
 
 /// A part of an animal that moves by itself, hanging from its joint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +32,8 @@ pub(crate) enum BeastPart {
     Wing(birds::Sort, WingPart),
     /// A leg of a bird that goes on foot, and whether it is the right one.
     Shank(birds::Sort, bool),
+    /// Of one that swims.
+    Swims(Swimmer, SwimPart),
 }
 
 impl BeastPart {
@@ -38,13 +43,14 @@ impl BeastPart {
             Self::Limb(make, part) => make.build().part(part, color),
             Self::Wing(sort, part) => sort.build().wing(part, color),
             Self::Shank(sort, _) => sort.build().shank(),
+            Self::Swims(swimmer, part) => swimmer.body().part(part, color),
         }
     }
 }
 
 /// Whether figures of a kind are drawn from parts that move.
 pub(crate) fn is_beast(kind: StandIn) -> bool {
-    kind == StandIn::Bird || builds::of(kind, Vec3::ONE).is_some()
+    kind == StandIn::Bird || Swimmer::of(kind).is_some() || builds::of(kind, Vec3::ONE).is_some()
 }
 
 /// Adds what of an animal of `size` metres does not move by itself, over the ground at
@@ -59,6 +65,10 @@ pub(crate) fn push_beast(
     if kind == StandIn::Bird {
         let sort = birds::Sort::of(size, color);
         sort.build().push_body(mesh, size, floor, color);
+        return true;
+    }
+    if let Some(swimmer) = Swimmer::of(kind) {
+        swimmer.body().push_trunk(mesh, size, floor, color);
         return true;
     }
     let Some(build) = builds::of(kind, size) else {
@@ -88,6 +98,12 @@ pub(crate) fn beast_parts(
             .map(|(part, at)| (BeastPart::Wing(sort, part), at))
             .into();
     }
+    if let Some(swimmer) = Swimmer::of(kind) {
+        let parts = swimmer.body().parts(size, motion);
+        return parts
+            .map(|(part, at)| (BeastPart::Swims(swimmer, part), at))
+            .into();
+    }
     builds::Make::of(kind, size).map_or_else(Vec::new, |make| {
         let limbs = make.build().limbs(size, motion).into_iter();
         limbs
@@ -97,10 +113,13 @@ pub(crate) fn beast_parts(
 }
 
 /// Where the whole of an animal is, from where it is said to be: off the ground in a bound,
-/// or leaning into a turn.
+/// leaning into a turn, or tipping as its tail beats.
 pub(crate) fn posed(kind: StandIn, size: Vec3, motion: &Motion) -> Transform {
     if kind == StandIn::Bird {
         return motion.leaning();
+    }
+    if let Some(swimmer) = Swimmer::of(kind) {
+        return swimmer.body().posed(motion);
     }
     builds::of(kind, size).map_or(Transform::IDENTITY, |build| build.posed(size, motion))
 }

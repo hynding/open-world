@@ -1,0 +1,133 @@
+//! Oranges that players pick from the trees in gardens.
+//!
+//! Whoever stands under the crown of an orange tree while its fruit is ripe picks one with the
+//! use control. A tree has so many within reach in a day, and as many again the next day. What
+//! was picked is forgotten with the session.
+
+use super::damage::StandingKey;
+use super::{PlayServer, Player};
+use crate::ServerContext;
+use ow_character::Mode;
+use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
+use std::collections::BTreeMap;
+
+/// The item that is picked.
+const ORANGE: &str = "orange";
+/// How far outside the crown somebody can stand and still reach in, in metres.
+const ARM_M: f64 = 0.7;
+/// How much higher or lower than the foot of the tree they may stand, in metres.
+const UP_OR_DOWN_M: f64 = 2.0;
+/// How long word of it is shown, in seconds.
+const TOLD_FOR_S: f64 = 2.0;
+const SECONDS_PER_DAY: f64 = 86_400.0;
+const YEAR_DAYS: f64 = 365.2425;
+
+/// What has been picked in a session, kept as a resource of the server's world for checks and
+/// tools to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OrchardWatch {
+    /// How many oranges were picked.
+    pub picked: u32,
+}
+
+/// What has been picked from the trees.
+#[derive(Default)]
+pub(super) struct Orchard {
+    /// By tree: the day of the last one, counted from 1970, and how many that day.
+    picked: BTreeMap<StandingKey, (i64, u32)>,
+    watch: OrchardWatch,
+}
+
+impl Orchard {
+    /// How many were picked from a tree on a day.
+    fn picked_on(&self, tree: StandingKey, day: i64) -> u32 {
+        match self.picked.get(&tree) {
+            Some((last, count)) if *last == day => *count,
+            _ => 0,
+        }
+    }
+}
+
+impl PlayServer {
+    /// Days since the start of 1970 by the world's clock.
+    fn days(&self, seconds: f64) -> f64 {
+        self.world_time(seconds).unix_seconds / SECONDS_PER_DAY
+    }
+
+    /// The nearest orange tree with something left to pick that a player stands under.
+    fn orange_tree(&self, player: &Player, seconds: f64) -> Option<StandingKey> {
+        let most = self.refresh_rules.oranges.max(0.0) as u32;
+        if most == 0 || player.character.mode != Mode::OnFoot || !Self::has_hands_free(player) {
+            return None;
+        }
+        let days = self.days(seconds);
+        let here = player.place.to_ecef();
+        let up = here.normalize_or(here);
+        let mut nearest: Option<(f64, StandingKey)> = None;
+        for (key, foot) in self.damage.planted() {
+            let apart = here - foot;
+            let high_m = apart.dot(up);
+            let far_m = (apart - up * high_m).length();
+            // The widest crown of one is under 2 m.
+            if high_m.abs() > UP_OR_DOWN_M || far_m > 4.0 {
+                continue;
+            }
+            let tiles = self.ground.built_tiles();
+            let tree = tiles
+                .filter(|tile| tile.id == key.0)
+                .find_map(|tile| tile.trees.get(key.1.index as usize));
+            let bears = tree.is_some_and(|tree| {
+                tree.species.is_ripe(days.rem_euclid(YEAR_DAYS))
+                    && far_m <= f64::from(tree.crown_radius_m) + ARM_M
+            });
+            if bears
+                && nearest.is_none_or(|(least_m, _)| far_m < least_m)
+                && self.orchard.picked_on(key, days.floor() as i64) < most
+            {
+                nearest = Some((far_m, key));
+            }
+        }
+        nearest.map(|(_, key)| key)
+    }
+
+    /// What the use control would do under an orange tree.
+    pub(super) fn orange_prompt(&self, player: &Player, seconds: f64) -> Option<String> {
+        self.orange_tree(player, seconds)
+            .map(|_| "Press E to pick an orange".to_owned())
+    }
+
+    /// The use control under an orange tree. Returns whether the press was used up.
+    pub(super) fn pick_orange(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
+        let seconds = context.clock.simulated_seconds();
+        let found = self
+            .players
+            .get(&peer)
+            .and_then(|player| self.orange_tree(player, seconds));
+        let Some(key) = found else {
+            return false;
+        };
+        let day = self.days(seconds).floor() as i64;
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        let added = player.inventory.add(ORANGE, 1, &self.town.catalogue);
+        let words = match added {
+            Ok(()) => "You pick an orange.",
+            Err(_) => "You have no room for an orange.",
+        };
+        player.said = Some((words.to_owned(), seconds + TOLD_FOR_S));
+        if added.is_err() {
+            return true;
+        }
+        let count = self.orchard.picked_on(key, day) + 1;
+        self.orchard.picked.insert(key, (day, count));
+        self.orchard.watch.picked += 1;
+        context.world.insert_resource(self.orchard.watch);
+        context
+            .ports
+            .telemetry
+            .log(Severity::Info, "play", "a player picked an orange");
+        true
+    }
+}
