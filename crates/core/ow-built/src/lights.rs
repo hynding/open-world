@@ -572,7 +572,7 @@ fn add_pool(mesh: &mut BuiltMesh, light: &StreetLight, site: &Site) {
 pub(crate) mod tests {
     use super::*;
     use crate::tile::tests::sample;
-    use crate::{Road, RoadPoint, Tree, TreeKind};
+    use crate::{Road, RoadPoint, Tree, TreeSpecies};
     use ow_math::Vec3;
 
     /// A straight street 300 m long running east, with nothing beside it.
@@ -645,7 +645,7 @@ pub(crate) mod tests {
             base_m: 12.0,
             height_m: 8.0,
             crown_radius_m: 2.0,
-            kind: TreeKind::Palm,
+            species: TreeSpecies::Palm,
         });
         // A road across where the fourth would stand.
         let across = whole[3].point;

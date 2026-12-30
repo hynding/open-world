@@ -29,6 +29,7 @@ mod escalator;
 mod facade;
 mod fittings;
 mod foot_shade;
+mod garden;
 mod glass;
 mod golf;
 mod grounds;
@@ -52,6 +53,7 @@ mod room;
 mod ruin;
 mod shopfront;
 mod solid;
+mod species;
 mod stock;
 mod street_sign;
 mod style;
@@ -93,6 +95,7 @@ pub use fittings::{
     add_fittings, fittings,
 };
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
+pub use garden::gardens_look_alike;
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
@@ -106,6 +109,7 @@ pub use lights::{
     POST_RADIUS_M, STREET_LIGHTS_FROM_LEVEL, StreetLight, StreetLightMeshes, street_lights,
     street_lights_meshes,
 };
+pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
     EIGHT_STEPS_UP, LESS_DEEP, OPEN_DOOR, ROAD_LIFT_M, ROOM_HEIGHT_M, SHOP_GLASS, TreeLook,
@@ -125,6 +129,7 @@ pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use room::{home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
+pub use species::{Dress, TreeSpecies};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};
 pub use style::Style;

@@ -662,7 +662,7 @@ impl Damage {
                     Self::tree_key(index as u32),
                     (tree.point, tree.base_m),
                     (radius_m, bare_m, f64::from(tree.height_m)),
-                    Top::Crown(tree.kind, f64::from(tree.crown_radius_m)),
+                    Top::Crown(tree.kind(), f64::from(tree.crown_radius_m)),
                 ))
             });
             let posts = posts.iter().copied();

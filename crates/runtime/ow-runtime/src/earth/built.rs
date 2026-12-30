@@ -19,14 +19,14 @@ use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, DOOR_HEIGHT_M, Door,
     Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, HouseDoor, KerbBins, Label,
     PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
-    SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
-    add_entrances, add_fitting_models, add_fittings, add_house_numbers, add_porches,
+    SLAB_M, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, WayKind, add_buildings_part,
+    add_displays, add_entrances, add_fitting_models, add_fittings, add_house_numbers, add_porches,
     add_shop_names, add_stock, add_street_signs, barriers_mesh_as, begin_sites, clear_of,
     clear_ruins, cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings,
-    frontages, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen, is_of_a_line,
-    kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings,
-    street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh, trees_look_as,
-    trees_mesh_as, trunk_of, trunk_tapers,
+    frontages, gardens_look_alike, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
+    is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
+    shop_awnings, street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh,
+    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -39,6 +39,7 @@ use ow_port_render::{
 use ow_port_task::TaskId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use ow_world::{QualitySettings, View};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The name of the layer that holds buildings, roads, trees and names.
@@ -255,6 +256,10 @@ pub(crate) struct DrawnBuilt {
     /// The trees not drawn as they grew, by their place in the tile's
     /// list, with how each is drawn.
     felled: Vec<(u32, TreeLook)>,
+    /// The day of the year its trees and gardens are drawn on, and the last one on which they
+    /// were found to look as they are drawn.
+    day: f64,
+    day_checked: f64,
     /// The tile's buildings and the places in them, kept so that they
     /// can be drawn again when a wall is knocked out or put back.
     buildings: Arc<Vec<Building>>,
@@ -357,6 +362,8 @@ pub(crate) struct BuiltContent {
     lit: bool,
     /// How wet the streets look, 0 to 1.
     wet: f32,
+    /// The day of the year, as trees and gardens show it.
+    day: f64,
     /// What the server has said is not as built; tiles are built to it.
     damage: DamageBook,
     /// The blocks that something drawn on its own stands in place of.
@@ -843,14 +850,19 @@ fn look_of(felled: &[(u32, TreeLook)], index: u32) -> TreeLook {
 
 /// The mesh of a tile's trees, with the ones that are not as they grew
 /// drawn as they are.
-fn trees_of(id: TileId, trees: &[Tree], felled: &[(u32, TreeLook)], near: bool) -> BuiltMesh {
+fn trees_of(
+    id: TileId,
+    trees: &[Tree],
+    felled: &[(u32, TreeLook)],
+    (near, day): (bool, f64),
+) -> BuiltMesh {
     let mut tile = BuiltTile::empty(id);
     tile.trees = trees.to_vec();
     let look = |index| look_of(felled, index);
     if near {
-        trees_look_as(&tile, &look)
+        trees_look_as(&tile, &look, day)
     } else {
-        trees_mesh_as(&tile, &look)
+        trees_mesh_as(&tile, &look, day)
     }
 }
 
@@ -858,6 +870,7 @@ impl BuiltContent {
     /// What is not as built in a tile now.
     fn damaged(&self, id: TileId) -> Damaged {
         Damaged {
+            day: self.day,
             felled: felled_in(&self.damage, id),
             breached: breached_in(&self.damage, id),
             lights_down: lights_down_in(&self.damage, id),
@@ -1169,7 +1182,7 @@ impl BuiltContent {
         if felled == drawn.felled {
             return Ok(());
         }
-        let mesh = trees_of(id, &drawn.trees, &felled, drawn.near);
+        let mesh = trees_of(id, &drawn.trees, &felled, (drawn.near, drawn.day));
         self.redraw_part(render, Part::Trees, mesh, drawn, shown)?;
         drawn.felled = felled;
         Ok(())
@@ -1185,7 +1198,7 @@ impl BuiltContent {
         shown: bool,
         look: MadeLook,
     ) -> Result<(), RenderError> {
-        if look.felled != drawn.felled || look.breached != drawn.breached {
+        if look.day != drawn.day || look.felled != drawn.felled || look.breached != drawn.breached {
             return Ok(());
         }
         drawn.near = look.near;
@@ -1238,6 +1251,8 @@ impl BuiltContent {
 /// further off, with what was damaged when they were made.
 struct MadeLook {
     near: bool,
+    /// The day of the year it is made for.
+    day: f64,
     felled: Vec<(u32, TreeLook)>,
     breached: Breached,
     trees: BuiltMesh,
@@ -1254,12 +1269,13 @@ impl DrawnBuilt {
         let (places, roads) = (Arc::clone(&self.places), Arc::clone(&self.roads));
         let (standing, areas) = (Arc::clone(&self.standing), Arc::clone(&self.areas));
         let street_names = Arc::clone(&self.street_names);
-        let (felled, breached) = (self.felled.clone(), self.breached.clone());
+        let (felled, breached, day) = (self.felled.clone(), self.breached.clone(), self.day);
         Box::new(move || {
-            let trees = trees_of(id, &trees, &felled, near);
+            let trees = trees_of(id, &trees, &felled, (near, day));
             let tile = tile_of(id, &buildings, &places, &roads, &standing, &areas);
             let look = MadeLook {
                 near,
+                day,
                 felled,
                 breached,
                 trees,
@@ -1453,7 +1469,7 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
         clear_ruins(&mut look.buildings, from, tile, &lost);
     },
     |look, _| add_street_signs(&mut look.buildings, &look.street_names),
-    |look, tile| look.hedges = hedges_mesh(tile),
+    |look, tile| look.hedges = hedges_mesh(tile, look.day),
     |look, tile| look.shade = cornice_shade_mesh(tile, &|index| look.breached.lost(index)),
     |look, tile| {
         let lost = |index| look.breached.lost(index);
@@ -1533,6 +1549,8 @@ fn extent_of(places: impl Iterator<Item = GeoPoint>) -> Option<GeoRect> {
 
 /// What was not as built in a tile when making it began.
 struct Damaged {
+    /// The day of the year.
+    day: f64,
     felled: Vec<(u32, TreeLook)>,
     breached: Breached,
     lights_down: Vec<u32>,
@@ -1613,7 +1631,11 @@ const DRAWING: [Act<Making>; 3 + BUILDING_PARTS] = [
     },
     |making| {
         let felled = &making.damaged.felled;
-        let mesh = trees_mesh_as(&making.tile, &|index| look_of(felled, index));
+        let mesh = trees_mesh_as(
+            &making.tile,
+            &|index| look_of(felled, index),
+            making.damaged.day,
+        );
         making.meshes.push((Part::Trees, mesh));
         let things = (making.lights.as_slice(), making.things.as_slice());
         let lamps = lights_of(
@@ -1751,6 +1773,7 @@ fn town_input(id: TileId, bytes: &[u8], cleared: &[Cleared], damaged: &Damaged) 
         writer.f64(block.most_m2);
         writer.f64(block.fences_m);
     }
+    writer.f64(damaged.day);
     writer.varint(damaged.felled.len() as u64);
     for (tree, look) in &damaged.felled {
         writer.u32(*tree);
@@ -1812,6 +1835,7 @@ fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Damaged), Wi
             fences_m: reader.f64()?,
         });
     }
+    let day = reader.f64()?;
     let mut felled = Vec::new();
     for _ in 0..reader.count(5)? {
         let (tree, look) = (reader.u32()?, usize::from(reader.u8()?));
@@ -1832,6 +1856,7 @@ fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Damaged), Wi
         || -> Result<Vec<u32>, WireError> { (0..reader.count(4)?).map(|_| reader.u32()).collect() };
     let (lights_down, lamps_out) = (numbers()?, numbers()?);
     let damaged = Damaged {
+        day,
         felled,
         breached,
         lights_down,
@@ -1886,6 +1911,7 @@ fn made_of(making: Making) -> MadeBuilt {
         tile,
         damaged:
             Damaged {
+                day,
                 felled,
                 breached,
                 lights_down,
@@ -1919,6 +1945,8 @@ fn made_of(making: Making) -> MadeBuilt {
             left_standing: left_standing(&tile.buildings, &breached),
             trees: Arc::new(tile.trees),
             felled,
+            day,
+            day_checked: day,
             buildings_extent: extent_of(tile.buildings.iter().flat_map(corners_of)),
             buildings: Arc::new(tile.buildings),
             places: Arc::new(tile.places),
@@ -2187,6 +2215,46 @@ impl BuiltLayer {
             }
         });
         redrawn
+    }
+
+    /// Has trees and gardens look as they do on a day of the year. One tile is drawn again at a
+    /// time, and none whose trees look the same.
+    pub fn show_day(&mut self, render: &mut dyn RenderPort, day_of_year: f64) {
+        self.tiles
+            .rework_content(|content| content.day = day_of_year);
+        let mut is_done = false;
+        self.tiles.rework(|content, id, drawn, shown| {
+            if is_done || drawn.day_checked == day_of_year {
+                return;
+            }
+            drawn.day_checked = day_of_year;
+            let species: BTreeSet<TreeSpecies> =
+                drawn.trees.iter().map(|tree| tree.species).collect();
+            let trees_differ = species
+                .iter()
+                .any(|species| !species.looks_alike(drawn.day, day_of_year));
+            let gardens_differ = drawn.near && !gardens_look_alike(drawn.day, day_of_year);
+            if !trees_differ && !gardens_differ {
+                return;
+            }
+            is_done = true;
+            drawn.day = day_of_year;
+            if drawn.near {
+                let tile = tile_of(
+                    id,
+                    &drawn.buildings,
+                    &drawn.places,
+                    &drawn.roads,
+                    &drawn.standing,
+                    &drawn.areas,
+                );
+                let hedges = hedges_mesh(&tile, day_of_year);
+                let _ = content.redraw_part(render, Part::Hedges, hedges, drawn, shown);
+            }
+            let near = (drawn.near, drawn.day);
+            let trees = trees_of(id, &drawn.trees, &drawn.felled, near);
+            let _ = content.redraw_part(render, Part::Trees, trees, drawn, shown);
+        });
     }
 
     /// Draws the buildings and trees round `eye`, in Earth-centred metres,
@@ -2764,6 +2832,35 @@ impl BuiltLayer {
         near
     }
 
+    /// The trees that stand within some metres of an eye, each by its tile and its place in the
+    /// tile's list.
+    pub(crate) fn standing_trees_near(
+        &self,
+        eye: DVec3,
+        within_m: f64,
+    ) -> Vec<((TileId, u32), Tree)> {
+        let place = Geodetic::from_ecef(eye);
+        let north_m = MEAN_RADIUS_M.to_radians();
+        let east_m = north_m * place.latitude_rad.cos();
+        let mut near = Vec::new();
+        for (id, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
+            if away_m(id, place) > within_m {
+                continue;
+            }
+            for (index, tree) in (0_u32..).zip(drawn.trees.iter()) {
+                let away = DVec3::new(
+                    (tree.point.longitude_deg - place.longitude_deg()) * east_m,
+                    (tree.point.latitude_deg - place.latitude_deg()) * north_m,
+                    f64::from(tree.base_m) - place.height_m,
+                );
+                if away.length() < within_m && look_of(&drawn.felled, index) == TreeLook::Standing {
+                    near.push(((id, index), *tree));
+                }
+            }
+        }
+        near
+    }
+
     /// The trees with a crown that stand within some metres of an eye: the foot of each, and
     /// the radius of its trunk in metres with how much less that is for each metre up.
     pub(crate) fn crowned_trees_near(&self, eye: DVec3, within_m: f64) -> Vec<Trunk> {
@@ -3036,7 +3133,7 @@ impl BuiltLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_built::{GeoPoint, TreeKind};
+    use ow_built::{GeoPoint, TreeSpecies};
     use ow_destruction::{Condition, ObjectKey};
 
     #[test]
@@ -3137,7 +3234,7 @@ mod tests {
                 base_m: 10.0,
                 height_m: 8.0,
                 crown_radius_m: 2.0,
-                kind: TreeKind::Broadleaf,
+                species: TreeSpecies::Broadleaf,
             });
         }
         tile
@@ -3149,6 +3246,7 @@ mod tests {
         let bytes = tile.encode();
         // One tree lies, and another has been cleared away.
         let damaged = || Damaged {
+            day: 157.0,
             felled: vec![(0, TREE_LOOKS[1])],
             breached: Breached {
                 walls: vec![(0, 5)],
@@ -3535,8 +3633,13 @@ mod tests {
     #[test]
     fn a_stump_has_fewer_triangles_than_the_tree_it_was() {
         let tile = tile_with_trees();
-        let whole = trees_of(tile.id, &tile.trees, &[], false);
-        let one_down = trees_of(tile.id, &tile.trees, &[(1, TreeLook::Stump)], false);
+        let whole = trees_of(tile.id, &tile.trees, &[], (false, 200.0));
+        let one_down = trees_of(
+            tile.id,
+            &tile.trees,
+            &[(1, TreeLook::Stump)],
+            (false, 200.0),
+        );
         assert!(one_down.triangle_count() < whole.triangle_count());
         assert!(!one_down.is_empty());
     }

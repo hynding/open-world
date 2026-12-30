@@ -11,7 +11,7 @@ use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
     Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, PavedArea, PavedKind, Place,
-    Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
+    Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeSpecies,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -1307,7 +1307,7 @@ impl Coast {
                     base_m: coast_height_m(north_m) as f32,
                     height_m,
                     crown_radius_m: 1.2,
-                    kind: TreeKind::Broadleaf,
+                    species: TreeSpecies::Broadleaf,
                 }
             })
             .collect()
@@ -1321,7 +1321,7 @@ impl Coast {
             base_m: coast_height_m(north_m) as f32,
             height_m: GROVE_TREE_HEIGHT_M,
             crown_radius_m: GROVE_CROWN_M,
-            kind: TreeKind::Broadleaf,
+            species: TreeSpecies::Broadleaf,
         }
     }
 
@@ -1374,7 +1374,7 @@ impl Coast {
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                 things.trees.push(Tree {
                     height_m: PALM_M,
-                    kind: TreeKind::Palm,
+                    species: TreeSpecies::Palm,
                     ..self.grove_tree(east_m, north_m)
                 });
             }

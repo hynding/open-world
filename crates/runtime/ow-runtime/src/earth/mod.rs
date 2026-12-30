@@ -49,6 +49,7 @@ mod labels;
 mod lamps;
 mod landmarks;
 mod lawn;
+mod litter;
 mod low_deck;
 mod maker_layer;
 mod marks;

@@ -371,3 +371,5 @@ core crate, and any exception to the engineering standards.
 | [0623](0623-homes-seen-with-models.md) | The furniture of a home is seen as models and walked into as boxes |
 | [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
 | [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |
+| [0720](0720-town-trees-have-a-species-and-seasons.md) | A tree of the town has a species from its tile, and a table says how it looks through the year |
+| [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |
