@@ -8,6 +8,7 @@
 use crate::lights::{Clear, street_lights};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
+use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use crate::verge::stands_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
@@ -89,6 +90,10 @@ pub enum FittingKind {
     InformationBoard,
     /// A table with a seat fixed to it on either side.
     PicnicTable,
+    /// A small table before a cafe with two chairs and a parasol.
+    CafeTable,
+    /// A box with flowers.
+    Planter,
 }
 
 impl FittingKind {
@@ -113,6 +118,8 @@ impl FittingKind {
             Self::VendingMachine => "vending machine",
             Self::InformationBoard => "information board",
             Self::PicnicTable => "picnic table",
+            Self::CafeTable => "cafe table",
+            Self::Planter => "flower box",
         }
     }
 
@@ -145,6 +152,8 @@ impl FittingKind {
             Self::VendingMachine => 280.0,
             Self::InformationBoard => 60.0,
             Self::PicnicTable => 120.0,
+            Self::CafeTable => 55.0,
+            Self::Planter => 420.0,
             Self::TramStop | Self::Helipad => 0.0,
         }
     }
@@ -170,8 +179,39 @@ impl FittingKind {
             Self::VendingMachine => (0.95, 0.8, 1.85),
             Self::InformationBoard => (1.5, 0.14, 2.0),
             Self::PicnicTable => (1.8, 1.65, 0.76),
+            Self::CafeTable => (1.0, 0.7, CANOPY_M.1),
+            Self::Planter => (1.8, 0.7, 0.98),
             Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
         }
+    }
+
+    /// What it comes apart into: the largest of the pieces it is put together from, at most
+    /// `most`, and together as heavy as it is.
+    pub fn parts(self, most: usize) -> Vec<FittingPart> {
+        let volume_m3 = |(_, (long, deep, high), _): &&Block| long * deep * high;
+        let mut pieces: Vec<&Block> = blocks(self).iter().collect();
+        pieces.sort_by(|a, b| volume_m3(b).total_cmp(&volume_m3(a)));
+        let all_m3: f64 = pieces.iter().map(volume_m3).sum();
+        // What is painted on or let into something larger comes off with it.
+        pieces.retain(|piece| volume_m3(piece) >= all_m3 * LEAST_PART);
+        pieces.truncate(most.max(1));
+        let left_m3: f64 = pieces.iter().map(volume_m3).sum();
+        if pieces.is_empty() {
+            let size_m = self.size_m();
+            return vec![FittingPart {
+                middle_m: (0.0, 0.0, size_m.2 * 0.5),
+                size_m,
+                color: self.color(),
+                mass_kg: self.mass_kg(),
+            }];
+        }
+        let part = |piece: &&Block| FittingPart {
+            middle_m: piece.0,
+            size_m: piece.1,
+            color: piece.2,
+            mass_kg: self.mass_kg() * volume_m3(piece) / left_m3.max(1e-9),
+        };
+        pieces.iter().map(part).collect()
     }
 
     /// Whether it marks where a bus stops.
@@ -179,6 +219,24 @@ impl FittingKind {
         matches!(self, Self::BusStop | Self::BusShelter)
     }
 }
+
+/// One of the pieces that something along a street comes apart into, as a box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FittingPart {
+    /// Where its middle is, in metres the way the thing faces, to the right of that, and up
+    /// from its foot.
+    pub middle_m: (f64, f64, f64),
+    /// Its length from left to right, its depth the way the thing faces and its height, in
+    /// metres.
+    pub size_m: (f64, f64, f64),
+    /// Its colour, as sRGB.
+    pub color: [u8; 3],
+    /// What it weighs, in kilograms.
+    pub mass_kg: f64,
+}
+
+/// The least share of all a thing is made of that comes off as a piece of its own.
+const LEAST_PART: f64 = 0.02;
 
 /// One thing that stands along a street.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -536,6 +594,8 @@ const GLASS: [u8; 3] = [132, 156, 164];
 const CONCRETE: [u8; 3] = [170, 168, 162];
 const PUMP_WHITE: [u8; 3] = [226, 226, 222];
 const PUMP_DARK: [u8; 3] = [40, 42, 46];
+/// The box flowers stand in.
+const TERRACOTTA: [u8; 3] = [158, 124, 98];
 
 /// The boxes a thing is made of.
 fn blocks(kind: FittingKind) -> &'static [Block] {
@@ -630,6 +690,39 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((-TABLE_SEAT_OUT_M, -0.6, 0.13), (0.08, 0.08, 0.56), IRON),
             ((-TABLE_SEAT_OUT_M, 0.6, 0.13), (0.08, 0.08, 0.56), IRON),
         ],
+        FittingKind::CafeTable => &[
+            ((0.0, 0.0, 0.73), (0.64, 0.64, 0.04), TIMBER),
+            ((0.0, 0.0, 1.17), (0.05, 0.05, 2.68), STEEL),
+            ((0.0, 0.0, 0.0), (0.46, 0.46, 0.12), IRON),
+            ((0.0, CHAIR_OUT_M, 0.44), (0.42, 0.42, 0.04), TIMBER),
+            ((0.0, -CHAIR_OUT_M, 0.44), (0.42, 0.42, 0.04), TIMBER),
+            ((0.0, CHAIR_OUT_M + 0.2, 0.74), (0.04, 0.4, 0.24), TIMBER),
+            ((0.0, -CHAIR_OUT_M - 0.2, 0.74), (0.04, 0.4, 0.24), TIMBER),
+            ((-0.18, CHAIR_OUT_M + 0.2, 0.36), (0.035, 0.035, 1.02), IRON),
+            ((0.18, CHAIR_OUT_M + 0.2, 0.36), (0.035, 0.035, 1.02), IRON),
+            (
+                (-0.18, -CHAIR_OUT_M - 0.2, 0.36),
+                (0.035, 0.035, 1.02),
+                IRON,
+            ),
+            ((0.18, -CHAIR_OUT_M - 0.2, 0.36), (0.035, 0.035, 1.02), IRON),
+            (
+                (-0.18, CHAIR_OUT_M - 0.18, 0.14),
+                (0.035, 0.035, 0.58),
+                IRON,
+            ),
+            ((0.18, CHAIR_OUT_M - 0.18, 0.14), (0.035, 0.035, 0.58), IRON),
+            (
+                (-0.18, 0.18 - CHAIR_OUT_M, 0.14),
+                (0.035, 0.035, 0.58),
+                IRON,
+            ),
+            ((0.18, 0.18 - CHAIR_OUT_M, 0.14), (0.035, 0.035, 0.58), IRON),
+        ],
+        FittingKind::Planter => &[
+            ((0.0, 0.0, 0.2), (1.8, 0.7, 0.7), TERRACOTTA),
+            ((0.0, 0.0, 0.52), (1.88, 0.78, 0.08), CONCRETE),
+        ],
         FittingKind::BicycleStand => &[
             ((0.0, -0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
             ((0.0, 0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
@@ -670,6 +763,8 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
             }
             FittingKind::Hydrant => add_hydrant(mesh, &site, heading),
             FittingKind::FlagPole => add_flagpole(mesh, &site, heading),
+            FittingKind::CafeTable => add_parasol(mesh, &site, fitting.number, -heading),
+            FittingKind::Planter => add_plants(mesh, &site, fitting.number, heading),
             _ => {}
         }
     }
@@ -932,7 +1027,7 @@ mod tests {
     #[test]
     fn what_is_drawn_fits_the_room_it_takes_and_what_is_down_is_gone() {
         use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter, StopSign};
-        use FittingKind::{BicycleStand, BusStop, Fountain};
+        use FittingKind::{BicycleStand, BusStop, CafeTable, Fountain, Planter};
         let kinds = [
             Bench,
             Bin,
@@ -944,6 +1039,8 @@ mod tests {
             BusStop,
             Fountain,
             BicycleStand,
+            CafeTable,
+            Planter,
         ];
         for kind in kinds {
             let tile = main_road();
@@ -983,5 +1080,18 @@ mod tests {
             add_fittings(&mut gone, &[fitting], &|number| number != 7);
             assert_eq!(gone.triangle_count(), 0);
         }
+    }
+
+    #[test]
+    fn a_thing_comes_apart_into_what_it_is_made_of() {
+        let bench = FittingKind::Bench.parts(8);
+        assert_eq!(bench.len(), 4);
+        let weighs: f64 = bench.iter().map(|part| part.mass_kg).sum();
+        assert!((weighs - FittingKind::Bench.mass_kg()).abs() < 1e-6);
+        // A letter box is not cut up, and a hydrant is one piece.
+        assert_eq!(FittingKind::Hydrant.parts(8).len(), 1);
+        assert_eq!(FittingKind::PicnicTable.parts(5).len(), 5);
+        // The buttons of a machine stay on it.
+        assert!(FittingKind::VendingMachine.parts(8).len() <= 2);
     }
 }

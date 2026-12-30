@@ -322,15 +322,61 @@ pub enum StandIn {
     SeaplanePart,
     /// A part that has come off a helicopter, given as one of a car is.
     HelicopterPart,
+    /// A stone table with a chessboard on top and a stool to each side of it, before and
+    /// behind.
+    ChessTable,
+    /// The posts and the beam a row of rings hangs from, along -Z.
+    RingFrame,
+    /// A ring on its chain, from the hand that holds it up to the beam.
+    HandRing,
+    /// Somebody who hangs from a ring by the right hand and reaches ahead with the left.
+    /// Their right hand is over the middle of the figure.
+    OnRings,
     /// A striped skunk with its tail up, measured as a deer is.
     Skunk,
     /// An opossum, measured as a deer is, with its tail in its length.
     Opossum,
+    /// A person bent low on their feet, measured as they are standing. The client
+    /// has them step as they go.
+    Crouching,
+    /// A person sliding along the ground feet first, measured as they are
+    /// standing.
+    Sliding,
+    /// A person rolling over forwards on the ground, measured as they are
+    /// standing. The client turns them over.
+    Rolling,
+    /// A person who hangs by their hands from an edge before them, measured as
+    /// they are standing.
+    Hanging,
+    /// A person with a drum on a strap before them who beats it as they walk, measured as one
+    /// who stands is.
+    Drumming,
+    /// A person who bears a flag on a pole, measured in the same way: the pole goes higher.
+    BearingFlag,
+    /// A person in a white gown with a veil, measured in the same way.
+    Gowned,
+    /// A person under a sheet with holes for the eyes, measured in the same way.
+    Ghost,
+    /// A person in a pointed hat and a cloak, measured in the same way: the hat goes higher.
+    Witch,
+    /// A float of a parade, which faces -Z. One whose colour is more red than blue carries a
+    /// tall hat, and another a cake.
+    Float,
+    /// The tent of those who clean a beach, with its open side towards -Z.
+    CleanUpTent,
+    /// A piece of litter. One whose colour is more red than blue is a cup, and another a
+    /// bottle.
+    Litter,
+    /// A wallet somebody has dropped.
+    Wallet,
+    /// What is put out for a wedding: rows of chairs with a way between them, and an arch
+    /// towards -Z.
+    Wedding,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 107] = [
+    pub const ALL: [Self; 125] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -436,8 +482,26 @@ impl StandIn {
         Self::PlanePart,
         Self::SeaplanePart,
         Self::HelicopterPart,
+        Self::ChessTable,
+        Self::RingFrame,
+        Self::HandRing,
+        Self::OnRings,
         Self::Skunk,
         Self::Opossum,
+        Self::Crouching,
+        Self::Sliding,
+        Self::Rolling,
+        Self::Hanging,
+        Self::Drumming,
+        Self::BearingFlag,
+        Self::Gowned,
+        Self::Ghost,
+        Self::Witch,
+        Self::Float,
+        Self::CleanUpTent,
+        Self::Litter,
+        Self::Wallet,
+        Self::Wedding,
     ];
 
     /// What this figure is put together from, if parts can come off it.
@@ -626,6 +690,17 @@ pub enum Appearance {
         /// How far it lights the way ahead, in metres; 0 when it does not.
         lights_m: f32,
     },
+    /// The pieces on a chess table whose foot is at the entity's place, seen from the side
+    /// of white, who looks towards -Z.
+    Chessmen {
+        /// What stands on the 64 squares, two in each byte with the first in its low half:
+        /// 0 for nothing, 1 to 6 for white's pawn, knight, bishop, rook, queen and king and
+        /// 7 to 12 for black's. The squares go along the row nearest to white from its left,
+        /// and then row by row.
+        squares: [u8; 32],
+        /// The squares the last move was from and to, 0 to 63; the same twice before any.
+        last: [u8; 2],
+    },
     /// A model from a content package, named by its asset path.
     Model {
         /// The asset path inside the package, for example `props/bench.glb`.
@@ -709,6 +784,12 @@ impl Appearance {
                 }
                 w.f32(*lights_m);
             }
+            Self::Chessmen { squares, last } => {
+                w.u8(5);
+                for byte in squares.iter().chain(last) {
+                    w.u8(*byte);
+                }
+            }
         }
     }
 
@@ -758,6 +839,16 @@ impl Appearance {
                     lights_m: r.f32()?,
                 })
             }
+            5 => {
+                let mut squares = [0; 32];
+                for byte in &mut squares {
+                    *byte = r.u8()?;
+                }
+                Ok(Self::Chessmen {
+                    squares,
+                    last: [r.u8()?, r.u8()?],
+                })
+            }
             other => Err(WireError::UnknownTag(other)),
         }
     }
@@ -803,6 +894,22 @@ mod tests {
             }
         }
         assert_eq!(seen, 10);
+    }
+
+    #[test]
+    fn chessmen_round_trip() {
+        let mut squares = [0; 32];
+        squares[0] = 0x24;
+        squares[31] = 0xa8;
+        let men = Appearance::Chessmen {
+            squares,
+            last: [12, 28],
+        };
+        let mut w = ByteWriter::new();
+        men.write(&mut w);
+        let bytes = w.into_bytes();
+        assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(men));
+        assert!(Appearance::read(&mut ByteReader::new(&bytes[..34])).is_err());
     }
 
     #[test]

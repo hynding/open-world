@@ -39,6 +39,8 @@ struct Waiting {
 #[derive(Default)]
 struct End {
     connected: bool,
+    /// Whether the wire to it has gone dead, which neither end is told.
+    silent: bool,
     inbox: VecDeque<Waiting>,
 }
 
@@ -56,7 +58,7 @@ struct Hub {
 impl Hub {
     fn deliver(&mut self, to: PeerId, event: NetEvent, delay_seconds: f64) {
         let due_seconds = self.now_seconds + delay_seconds;
-        if let Some(end) = self.ends.get_mut(&to) {
+        if let Some(end) = self.ends.get_mut(&to).filter(|end| !end.silent) {
             end.inbox.push_back(Waiting { due_seconds, event });
         }
     }
@@ -109,6 +111,7 @@ impl NetHub {
             Self::SERVER,
             End {
                 connected: true,
+                silent: false,
                 inbox: VecDeque::new(),
             },
         );
@@ -142,6 +145,7 @@ impl NetHub {
             id,
             End {
                 connected: true,
+                silent: false,
                 inbox: VecDeque::new(),
             },
         );
@@ -170,6 +174,15 @@ impl NetHub {
     /// Cuts a client off, as a failed connection would.
     pub fn cut(&self, client: PeerId) {
         lock(&self.hub).close(client, "connection lost", "connection lost");
+    }
+
+    /// Has the wire to a client go dead without either end being told, as when a
+    /// phone loses its signal: both still believe they are connected, and nothing
+    /// more arrives.
+    pub fn fall_silent(&self, client: PeerId) {
+        if let Some(end) = lock(&self.hub).ends.get_mut(&client) {
+            end.silent = true;
+        }
     }
 
     /// How many bytes have been carried to one end so far.
@@ -215,6 +228,9 @@ impl NetPort for HubNet {
         let allowed = (from == NetHub::SERVER) != (to == NetHub::SERVER);
         if !allowed || !hub.connected(from) || !hub.connected(to) {
             return Err(NetError::UnknownPeer(to));
+        }
+        if hub.ends.get(&from).is_some_and(|end| end.silent) {
+            return Ok(());
         }
         let quality = hub.quality;
         if delivery == Delivery::Unreliable && quality.loss > 0.0 && hub.rng.chance(quality.loss) {
@@ -411,5 +427,29 @@ mod tests {
             one.send(NetHub::SERVER, Delivery::ReliableOrdered, vec![1])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_wire_that_falls_silent_carries_nothing_and_tells_nobody() {
+        let hub = NetHub::new(1);
+        let (mut server, mut client) = (hub.server(), hub.join());
+        let _ = (server.poll(), client.poll());
+        hub.fall_silent(client.id());
+        assert!(
+            client
+                .send(NetHub::SERVER, Delivery::ReliableOrdered, vec![1])
+                .is_ok()
+        );
+        assert!(
+            server
+                .send(client.id(), Delivery::ReliableOrdered, vec![2])
+                .is_ok()
+        );
+        assert!(server.poll().is_empty() && client.poll().is_empty());
+        assert_eq!((server.peers().len(), client.peers().len()), (1, 1));
+        // The server may still put it down; the client does not hear of it.
+        server.disconnect(client.id());
+        assert_eq!(server.poll().len(), 1);
+        assert!(client.poll().is_empty());
     }
 }

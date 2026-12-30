@@ -72,10 +72,10 @@ const MOST_ROOM_M: f64 = 8.0;
 
 /// How far apart the lights of a street for people on foot are, and how high the lamps, in
 /// metres.
-const ON_FOOT_LIGHTS_M: (f64, f64) = (20.0, 4.6);
+pub(crate) const ON_FOOT_LIGHTS_M: (f64, f64) = (20.0, 4.6);
 /// How far from the middle of such a street its posts stand, in metres: behind the stalls
 /// of a market and before the trees.
-const ON_FOOT_OUT_M: f64 = 5.4;
+pub(crate) const ON_FOOT_OUT_M: f64 = 5.4;
 
 /// How a kind of road is lit: how far apart the lights are and how high
 /// the lamps, in metres. `None` for a road with no lights.

@@ -140,6 +140,15 @@ impl Building {
     pub(crate) fn highest_ground_m(&self) -> f64 {
         f64::from(self.ground_m.iter().copied().fold(0.0, f32::max))
     }
+
+    /// A number of its own, by where its first corner is, which it has wherever its tile is
+    /// read.
+    pub fn number(&self) -> u64 {
+        let whole = |degrees: f64| (degrees * 1e7).round() as i64 as u64;
+        self.footprint.first().map_or(0, |at| {
+            whole(at.latitude_deg).rotate_left(32) ^ whole(at.longitude_deg)
+        })
+    }
 }
 
 /// What kind of way a road is. The kind sets its colour; the width is
@@ -639,7 +648,7 @@ coded!(FittingKind {
     Bench = 0, Bin = 1, Hydrant = 2, LetterBox = 3, Meter = 4, BusShelter = 5, StopSign = 6,
     BusStop = 7, Fountain = 8, BicycleStand = 9, TramStop = 10,
     Helipad = 11, Pump = 12, FlagPole = 13, Bollard = 14, VendingMachine = 15, InformationBoard = 16,
-    PicnicTable = 17,
+    PicnicTable = 17, CafeTable = 18, Planter = 19,
 });
 coded!(BarrierKind { Wall = 0, RetainingWall = 1, Fence = 2, Hedge = 3, GuardRail = 4 });
 coded!(PoleKind { Timber = 0, Tower = 1 });

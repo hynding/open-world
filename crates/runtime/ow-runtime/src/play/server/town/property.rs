@@ -102,6 +102,8 @@ pub struct HouseWatch {
 pub(in crate::play::server) struct Houses {
     pub(in crate::play::server) rules: PropertyRules,
     found: BTreeMap<TileId, Vec<House>>,
+    /// The buildings that lie in a heap.
+    fallen: BTreeSet<(TileId, u32)>,
     ticks: u64,
 }
 
@@ -110,8 +112,17 @@ impl Houses {
         Self {
             rules,
             found: BTreeMap::new(),
+            fallen: BTreeSet::new(),
             ticks: 0,
         }
+    }
+
+    /// The houses that have not come down.
+    fn standing(&self) -> impl Iterator<Item = &House> + '_ {
+        self.found.iter().flat_map(|(tile, houses)| {
+            let houses = houses.iter();
+            houses.filter(|house| !self.fallen.contains(&(*tile, house.building)))
+        })
     }
 
     /// The house whose front door is nearest a place and in reach.
@@ -119,9 +130,7 @@ impl Houses {
         if self.rules.enabled < 0.5 {
             return None;
         }
-        self.found
-            .values()
-            .flatten()
+        self.standing()
             .map(|house| (house, apart(place, house.door)))
             .filter(|(_, (flat, up))| *flat <= self.rules.reach_m && up.abs() <= REACH_HEIGHT_M)
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
@@ -178,12 +187,12 @@ impl PlayServer {
                     .collect()
             });
         }
+        self.houses.fallen = self.ground.fallen().collect();
         self.open_homes(context);
-        let found = &self.houses.found;
         context.world.insert_resource(HouseWatch {
-            doors: found
-                .values()
-                .flatten()
+            doors: self
+                .houses
+                .standing()
                 .map(|house| (house.door, house.outward_rad))
                 .collect(),
             owned: self.players.values().map(|player| player.homes.len()).sum(),

@@ -8,15 +8,17 @@
 use crate::ClientPorts;
 use crate::earth::kelp::{GroundM, square_rng};
 use crate::earth::pigeons::{Axes, Coat, push_bird};
+use crate::sea::sea_map;
 use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_ocean::{Strand, Swash};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
 use ow_session::NetId;
 use ow_wildlife::{
-    Outdoors, PigeonWings, SANDERLINGS_ROAM_M, sanderling, sanderling_shy_m, sanderlings_along_m,
-    sanderlings_are_out, sanderlings_fly_s, sanderlings_in_flock,
+    EdgeM, Outdoors, PigeonWings, SANDERLINGS_ROAM_M, sanderling, sanderling_shy_m,
+    sanderlings_along_m, sanderlings_are_out, sanderlings_fly_s, sanderlings_in_flock,
 };
 use std::collections::BTreeMap;
 
@@ -77,6 +79,8 @@ struct Flock {
     at: DVec3,
     /// The compass direction to the sea, in radians.
     to_sea_rad: f64,
+    /// How steep the sand is there, in metres up for each metre along.
+    slope: f64,
 }
 
 /// The sanderlings round the eye.
@@ -120,7 +124,7 @@ fn flock_in(
         }
     }
     let (_, mut latitude, mut longitude) = place?;
-    let mut to_sea_rad = 0.0;
+    let (mut to_sea_rad, mut slope) = (0.0, 0.0);
     // Down or up the sand to the edge itself.
     for _ in 0..3 {
         let half_m = SLOPE_OVER_M * 0.5;
@@ -131,7 +135,7 @@ fn flock_in(
         let rises_east = (over_m(latitude, longitude + east)?
             - over_m(latitude, longitude - east)?)
             / SLOPE_OVER_M;
-        let slope = rises_north.hypot(rises_east);
+        slope = rises_north.hypot(rises_east);
         if !(SLOPES.0..SLOPES.1).contains(&slope) {
             return None;
         }
@@ -155,6 +159,7 @@ fn flock_in(
         seed,
         at: Geodetic::new(latitude, longitude, edge_m).to_ecef(),
         to_sea_rad,
+        slope,
     })
 }
 
@@ -231,12 +236,13 @@ impl Waders {
     }
 
     /// Draws them as they are round `eye` at `seconds` of the world's clock on a day like
-    /// `day`, with the still sea `level_m` high and the figures of `who` near.
+    /// `day`, with the still sea `level_m` high, `waves` running up the sand where they are
+    /// known, and the figures of `who` near.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
         eye: DVec3,
-        (day, seconds, level_m): (&Outdoors, f64, f64),
+        (day, seconds, level_m, waves): (&Outdoors, f64, f64, Option<Swash>),
         who: &[(NetId, DVec3)],
         ground_m: GroundM<'_>,
     ) {
@@ -257,9 +263,15 @@ impl Waders {
         let mut count = 0;
         for flock in &self.flocks {
             let home = LocalFrame::at(Geodetic::from_ecef(flock.at));
+            let (east_m, north_m) = sea_map(Geodetic::from_ecef(flock.at));
+            let edge = waves.map(|waves| {
+                let strand = Strand::new(&waves.surf, east_m, north_m);
+                move |seconds: f64| waves.at(&strand, seconds).edge_m / flock.slope
+            });
+            let edge_m = edge.as_ref().map(|edge| edge as EdgeM<'_>);
             let ago_s = self.flew.get(&flock.seed).map(|when| seconds - when);
             for number in 0..sanderlings_in_flock(flock.seed) {
-                let bird = sanderling(flock.seed, number, seconds, flock.to_sea_rad, ago_s);
+                let bird = sanderling(flock.seed, number, seconds, flock.to_sea_rad, ago_s, edge_m);
                 let (east, up, north) = bird.at_m;
                 let mut at = Geodetic::from_ecef(home.to_world(DVec3::new(east, 0.0, -north)));
                 // On the sand, or over the water where that is higher.
@@ -358,7 +370,7 @@ mod tests {
         for step in 0..40 {
             let eye = place(f64::from(step) * 60.0, 30.0);
             let mut waders = Waders::default();
-            let now = (&DAY, 50.0, LEVEL_M);
+            let now = (&DAY, 50.0, LEVEL_M, None);
             waders.update(&mut ClientPorts::null(), eye, now, &[], &shore);
             if waders.count() > 0 {
                 return (waders, eye);
@@ -386,14 +398,20 @@ mod tests {
         let mut ports = ClientPorts::null();
         let flock = waders.flocks[0];
         let far = [(NetId(1), eye)];
-        waders.update(&mut ports, eye, (&DAY, 51.0, LEVEL_M), &far, &shore);
+        waders.update(&mut ports, eye, (&DAY, 51.0, LEVEL_M, None), &far, &shore);
         let up_before = waders.flew.len();
         // Somebody walks up and down there.
         for second in 0..200 {
             let seconds = 52.0 + f64::from(second);
             let step = DVec3::new(0.0, 0.0, f64::from(second % 2) * 1.4);
             let near = [(NetId(1), flock.at + step)];
-            waders.update(&mut ports, eye, (&DAY, seconds, LEVEL_M), &near, &shore);
+            waders.update(
+                &mut ports,
+                eye,
+                (&DAY, seconds, LEVEL_M, None),
+                &near,
+                &shore,
+            );
             if waders.flew.contains_key(&flock.seed) {
                 break;
             }
@@ -404,14 +422,14 @@ mod tests {
             sun_rad: -0.4,
             ..DAY
         };
-        waders.update(&mut ports, eye, (&night, 60.0, LEVEL_M), &[], &shore);
+        waders.update(&mut ports, eye, (&night, 60.0, LEVEL_M, None), &[], &shore);
         assert_eq!(waders.count(), 0);
     }
 
     #[test]
     fn there_are_none_on_steep_rock_or_far_from_the_sea() {
         let steep = |_: f64, longitude: f64| shore(0.0, longitude).map(|metres| metres * 12.0);
-        let now = (&DAY, 50.0, LEVEL_M);
+        let now = (&DAY, 50.0, LEVEL_M, None);
         for step in 0..12 {
             let eye = place(f64::from(step) * 60.0, 5.0);
             let mut waders = Waders::default();

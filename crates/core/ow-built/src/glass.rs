@@ -8,6 +8,7 @@
 use crate::entrance::doors_in;
 use crate::facade::{Front, Piece, WallWindows, clear_pane_uv, is_shed, storey_floors_m};
 use crate::mesh::{BuiltMesh, Hole, Site, linear, local_corners, variation};
+use crate::mural::mural_on;
 use crate::shopfront::{AWNING_M, SPLINTERS};
 use crate::tile::{Building, BuiltTile};
 use ow_math::DVec3;
@@ -214,9 +215,12 @@ pub fn window_panes(tile: &BuiltTile, building: u32) -> Vec<WindowPane> {
         doors_in(tile, of, &corners)
     };
     let walls = Walls::of(of, &corners, reversed, trades);
+    // A mural is painted over all there is on its wall.
+    let painted = mural_on(tile, building as usize).map(|mural| mural.wall);
     walls
         .panes()
         .into_iter()
+        .filter(|pane| painted != Some(pane.wall))
         .filter(|pane| {
             !covered
                 .iter()

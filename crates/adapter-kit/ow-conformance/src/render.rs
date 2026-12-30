@@ -3,10 +3,10 @@
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
-    CameraDesc, EnvironmentDesc, Grain, InstanceDesc, InstanceHandle, LightDesc, LightKind,
-    LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle, Relief,
-    RenderError, RenderPort, Ripple, SeaDesc, Slabs, Swell, TextureData, TextureFormat,
-    TextureHandle,
+    Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle, LightDesc,
+    LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData,
+    MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Slabs, Swell, TextureData,
+    TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -300,6 +300,12 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 long_m: 1.5,
                 boards_m: 0.25,
             }),
+            bluffs: Some(Bluffs {
+                up: [0.0, 1.0, 0.0],
+                foot_m: 40.0,
+                steep: [0.6, 1.1],
+                from_m: [200.0, 0.0],
+            }),
         };
         let grained = |grain: Grain| MaterialDesc {
             grain: Some(grain),
@@ -334,6 +340,31 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 ..grain
             })),
             "slabs of no length",
+        )?;
+        ensure_err(
+            port.create_material(grained(Grain {
+                bluffs: Some(Bluffs {
+                    up: [0.0; 3],
+                    foot_m: 0.0,
+                    steep: [0.6, 1.1],
+                    from_m: [200.0, 0.0],
+                }),
+                ..grain
+            })),
+            "bluffs with no way up",
+        )?;
+        let foaming = |share: f32| MaterialDesc {
+            foam: Some(Foam {
+                share,
+                metres_per_uv: [500.0, 600.0],
+            }),
+            ..MaterialDesc::default()
+        };
+        let sea = must(port.create_material(foaming(1.0)), "a material with foam")?;
+        must(port.destroy_material(sea), "destroy_material")?;
+        ensure_err(
+            port.create_material(foaming(1.5)),
+            "more foam than there is",
         )?;
         let relief = Relief {
             deep_m: 0.1,
@@ -476,6 +507,8 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             seconds: 1.0e6,
             swell_m: 2.0,
             ripple_scale: 1.5,
+            white: 0.03,
+            tide_m: -0.6,
             wind: ow_math::Vec3::new(3.0, -2.0, 0.5),
         });
         port.set_origin(DVec3::new(-2.5e6, -4.6e6, 3.5e6));

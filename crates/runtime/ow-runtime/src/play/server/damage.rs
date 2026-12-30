@@ -85,6 +85,14 @@ const FITTING_AHEAD_M: f32 = 0.4;
 /// How fast it goes off to one side, as a share of the same speed. Without
 /// that a post stays before the car, which rides up on it.
 const FITTING_ASIDE_SHARE: f32 = 0.3;
+/// The most pieces it comes apart into.
+const FITTING_PARTS: usize = 7;
+/// How much faster or slower than the whole a piece of it may go, as a share, and how fast a
+/// piece turns, in radians per second.
+const FITTING_SCATTER: f64 = 0.25;
+const FITTING_SPINS_RAD_S: f64 = 1.6;
+/// Something struck slower than this is thrown up less, in metres per second.
+const FITTING_LIFTED_FROM_M_S: f32 = 6.0;
 /// The most of it that has to, in kilograms: a bus shelter is mostly roof and
 /// glass on thin posts.
 const FITTING_FOOT_MOST_KG: f64 = 70.0;
@@ -499,6 +507,8 @@ impl Trunk {
 
 /// A loose piece of something broken.
 struct PieceUnit {
+    /// What it was part of, where that can be put together again.
+    of: Option<StandingKey>,
     body: Option<BodyId>,
     material: Material,
     entity: Entity,
@@ -721,7 +731,11 @@ impl Damage {
             let foot = by_bench(&table, TABLE_SEAT_OUT_M, 0.0);
             Bench { foot, ..table }
         });
-        self.of_kind(FittingKind::Bench).chain(tables)
+        let cafes = self.of_kind(FittingKind::CafeTable).map(|table| Bench {
+            is_a_table: true,
+            ..table
+        });
+        self.of_kind(FittingKind::Bench).chain(tables).chain(cafes)
     }
 
     /// The things of one kind along the streets near the players: where each is and which way
@@ -734,6 +748,7 @@ impl Damage {
                     key: *key,
                     foot: trunk.foot,
                     heading_rad,
+                    is_a_table: false,
                 }),
                 _ => None,
             })
@@ -804,6 +819,22 @@ impl Damage {
         (down, self.poles_down > poles_down)
     }
 
+    /// Has a building of a tile, with its windows, be as it was built.
+    pub(super) fn rebuild(&mut self, tile: TileId, building: u32) {
+        let of_it = |key: &ObjectKey| match key.as_window() {
+            Some((of, _)) => of == building,
+            None => key.kind == ObjectKind::Building && key.index == building,
+        };
+        let damage = self.book.tile(tile);
+        let keys = damage.map(|damage| damage.iter().map(|(key, _)| key).filter(of_it));
+        let keys: Vec<ObjectKey> = keys.map_or_else(Vec::new, Iterator::collect);
+        for key in keys {
+            let is_pane = key.kind == ObjectKind::Window;
+            self.panes_broken -= usize::from(is_pane).min(self.panes_broken);
+            self.book.set(tile, key, Condition::AS_BUILT);
+        }
+    }
+
     /// How many loose pieces are lying about or still falling.
     pub(super) fn piece_count(&self) -> usize {
         self.pieces.len()
@@ -863,6 +894,7 @@ impl Damage {
         });
         let (entity, _) = spawn_replicated(context.world, transform, look);
         self.pieces.push_back(PieceUnit {
+            of: None,
             body,
             material,
             entity,
@@ -913,38 +945,50 @@ impl Damage {
             ^ u64::from(key.1.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let across = (trunk.radius_m * 2.0) as f32;
         let whole = Vec3::new(across, trunk.bare_m as f32, across);
-        if let Top::Fitting(kind, _) = trunk.top {
-            let (long, wide, high) = kind.size_m();
-            let whole = Vec3::new(long as f32, high as f32, wide as f32);
-            let [red, green, blue] = kind.color().map(|value| {
-                let value = f32::from(value) / 255.0;
-                value * value
-            });
+        if let Top::Fitting(kind, heading_rad) = trunk.top {
             // Something light goes off ahead of the car that hit it, and to
             // one side, rather than under it.
-            let aside = if ow_math::SeededRng::new(seed).range(0.0, 1.0) < 0.5 {
+            let mut rng = ow_math::SeededRng::new(seed);
+            let aside = if rng.range(0.0, 1.0) < 0.5 {
                 -FITTING_ASIDE_SHARE
             } else {
                 FITTING_ASIDE_SHARE
             };
-            let foot = frame.to_world(DVec3::new(0.0, high * 0.5, 0.0));
-            let clear = foot + (way * FITTING_AHEAD_M).as_dvec3();
-            let velocity =
-                along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * FITTING_LIFT_M_S;
-            self.throw(
-                context,
-                Transform::from_translation(clear).with_rotation(rotation),
-                Shape::Cuboid {
-                    half_extents_m: whole * 0.5,
-                },
-                (PrimitiveShape::Cuboid, whole, [red, green, blue, 1.0]),
-                (
-                    trunk.top.material(),
-                    (kind.mass_kg() / (long * wide * high).max(1e-3)) as f32,
-                ),
-                velocity,
-                spin,
-            );
+            let lift = FITTING_LIFT_M_S * (along.length() / FITTING_LIFTED_FROM_M_S).min(1.0);
+            let velocity = along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * lift;
+            let turned = rotation * Quat::from_rotation_y(-heading_rad as f32);
+            let already = self.pieces.len();
+            for part in kind.parts(FITTING_PARTS) {
+                let (long, deep, high) = part.size_m;
+                let size = Vec3::new(long as f32, high as f32, deep as f32);
+                // None of it starts in the ground it was let into.
+                let (ahead, right, up_m) = part.middle_m;
+                let middle = Vec3::new(right as f32, up_m.max(high * 0.5) as f32, -ahead as f32);
+                let at = frame.origin + (turned * middle + way * FITTING_AHEAD_M).as_dvec3();
+                let [red, green, blue] = part.color.map(|value| {
+                    let value = f32::from(value) / 255.0;
+                    value * value
+                });
+                let share = rng.range(1.0 - FITTING_SCATTER, 1.0 + FITTING_SCATTER) as f32;
+                let turns = rng.range(-FITTING_SPINS_RAD_S, FITTING_SPINS_RAD_S) as f32;
+                self.throw(
+                    context,
+                    Transform::from_translation(at).with_rotation(turned),
+                    Shape::Cuboid {
+                        half_extents_m: size * 0.5,
+                    },
+                    (PrimitiveShape::Cuboid, size, [red, green, blue, 1.0]),
+                    (
+                        trunk.top.material(),
+                        (part.mass_kg / (long * deep * high).max(1e-6)) as f32,
+                    ),
+                    velocity * share,
+                    spin * share + up * turns,
+                );
+            }
+            for piece in self.pieces.iter_mut().skip(already) {
+                piece.of = Some(key);
+            }
             self.fittings_down += 1;
             if kind == FittingKind::Hydrant {
                 self.hydrants_off.push(trunk.foot);

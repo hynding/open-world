@@ -16,6 +16,7 @@ mod concert;
 mod crossing;
 mod doings;
 mod fares;
+pub(super) mod festive;
 mod film;
 mod grip;
 mod homes;
@@ -222,6 +223,9 @@ pub(super) enum Panel {
         doing: AtHome,
         said: String,
     },
+    /// The game of chess the player sits at, and the squares picked for the next move:
+    /// each column and row, 0 to 7.
+    Chess { picks: Vec<u8>, said: String },
     /// The player's phone, and what it last said.
     Phone {
         page: super::phone::Page,
@@ -291,6 +295,8 @@ struct Slot {
 /// A road people walk beside.
 struct Stretch {
     kind: RoadKind,
+    /// Whether it is the middle of a street for people on foot.
+    is_on_foot: bool,
     /// The frame the line is measured in.
     frame: LocalFrame,
     /// The road's centre line, in metres east and north.
@@ -563,6 +569,8 @@ pub(super) struct Town {
     since_populated: u64,
     /// The tiles whose shops and roads are out.
     settled: BTreeSet<TileId>,
+    /// The buildings whose shops and doors are shut because they lie in a heap.
+    fallen: BTreeSet<(TileId, u32)>,
     /// Who each line asked of the dialogue adapter is for.
     asked: BTreeMap<DialogueRequestId, PeerId>,
 }
@@ -612,7 +620,7 @@ fn is_by_a_car(parked: &[Geodetic], at: Geodetic) -> bool {
 }
 
 /// A person's given name: the first word of their name.
-fn given(person: &Identity) -> &str {
+pub(super) fn given(person: &Identity) -> &str {
     person.name.split(' ').next().unwrap_or(&person.name)
 }
 
@@ -739,6 +747,7 @@ impl Town {
             stretches: BTreeMap::new(),
             since_populated: POPULATE_EVERY_TICKS,
             settled: BTreeSet::new(),
+            fallen: BTreeSet::new(),
             asked: BTreeMap::new(),
         }
     }
@@ -928,6 +937,7 @@ impl Town {
                 })
                 .collect();
             stretches.push(Stretch {
+                is_on_foot: ow_built::is_street_on_foot(road),
                 kind: road.kind,
                 frame,
                 bounds: Stretch::bounds_of(&line),
@@ -1115,6 +1125,31 @@ impl Town {
             let mut person = self.someone_at(with, at, heading_rad, world);
             person.music = Some(buskers::Music::Beside(chats::Beside::with(who)));
             self.people.push(person);
+        }
+    }
+
+    /// Closes the shops and forgets the houses that have come down, and opens those that have
+    /// been built again.
+    fn settle_ruins(&mut self, ground: &GroundTiles, world: &mut World, size: Vec3) {
+        self.fallen = ground.fallen().collect();
+        // Which houses have a door is looked up anew.
+        self.doors.clear();
+        for tile in ground.built_tiles() {
+            for place in &tile.places {
+                let is_it = |unit: &&mut ShopUnit| {
+                    unit.is_indoors() && unit.tile == tile.id && unit.seed == place.seed
+                };
+                let Some(unit) = self.shops.iter_mut().find(is_it) else {
+                    continue;
+                };
+                if self.fallen.contains(&(tile.id, place.building)) {
+                    for entity in unit.entities.drain(..) {
+                        world.despawn(entity);
+                    }
+                } else if unit.entities.is_empty() {
+                    Self::open_shop(unit, tile, place, world, size);
+                }
+            }
         }
     }
 
@@ -1650,6 +1685,10 @@ impl PlayServer {
             size,
             context.ports.physics.as_mut(),
         );
+        let is_as_known = self.town.fallen.iter().copied().eq(self.ground.fallen());
+        if !is_as_known || (settled && !self.town.fallen.is_empty()) {
+            self.town.settle_ruins(&self.ground, context.world, size);
+        }
         let turn = self.street_turn(context.clock.simulated_seconds());
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
@@ -1921,6 +1960,7 @@ impl PlayServer {
         for player in self.players.values_mut() {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
+                Panel::Chess { .. } => player.at_chess.is_some(),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
                     player.driving.is_none()
@@ -2101,6 +2141,7 @@ impl PlayServer {
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
+            Panel::Chess { picks, .. } => self.choose_at_chess(peer, picks, line, context),
             Panel::House { house, doing, .. } => {
                 self.choose_at_house(peer, (house, doing), line, context);
             }
@@ -2257,6 +2298,8 @@ impl PlayServer {
             Ok(
                 Effect::None
                 | Effect::Cut
+                | Effect::Unbolt
+                | Effect::Demolish
                 | Effect::Spikes
                 | Effect::Dig
                 | Effect::Skateboard
@@ -2376,6 +2419,7 @@ impl PlayServer {
         match &player.panel {
             Panel::Closed => Vec::new(),
             Panel::Car { car } => self.car_panel_lines(player, *car),
+            Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
             Panel::Shop {

@@ -89,6 +89,36 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
 }
 
 #[test]
+fn a_game_of_chess_is_told() {
+    for (line, said) in [
+        ("Ines: pawn e2 to e4", "Ines: peón de e2 a e4"),
+        (
+            "Ines: queen d1 takes d8. Check!",
+            "Ines: dama de d1 toma d8. ¡Jaque!",
+        ),
+        (
+            "Player: pawn b7 takes a8, now a queen. Checkmate!",
+            "Jugador: peón de b7 toma a8, ahora es una dama. ¡Jaque mate!",
+        ),
+        (
+            "Chess with Ines. You have the white pieces",
+            "Ajedrez con Ines. Llevas las blancas",
+        ),
+        (
+            "Your move. Which column is the piece in: 1 to 8 for a to h",
+            "Te toca. ¿En qué columna está la pieza?: de 1 a 8, de la a a la h",
+        ),
+        (
+            "From e2. To which column: 1 to 8, or 9 to pick again",
+            "Desde e2. ¿A qué columna?: de 1 a 8, o 9 para elegir de nuevo",
+        ),
+        ("  r n b q k b n r  8", "  r n b q k b n r  8"),
+    ] {
+        assert_eq!(spanish(line), said);
+    }
+}
+
+#[test]
 fn what_the_book_does_not_have_stays_as_it_is() {
     for text in [
         "",

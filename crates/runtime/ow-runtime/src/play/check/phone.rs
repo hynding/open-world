@@ -13,6 +13,8 @@ use ow_session::{PlayerActivity, PlayerStatus};
 
 /// Where the made-up cab goes, in metres east and north of the start.
 const STOP_M: (f64, f64) = (-250.0, 300.0);
+/// Where the car stands, in metres east and north of the start.
+pub(super) const CAR_M: (f64, f64) = (3.5, 7.0);
 /// What the player has on them, in dollars, and what the ride costs at least, in
 /// cents.
 const HAS_DOLLARS: f64 = 20.0;

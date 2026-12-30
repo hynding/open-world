@@ -121,6 +121,18 @@ impl Bars {
         }
     }
 
+    /// Takes in places that people rake, such as a volleyball court on the sand, each with how
+    /// far round it in metres.
+    pub(crate) fn add_places(&mut self, cell: TileId, places: &[(Geodetic, f64)]) {
+        let area = around(cell);
+        for (place, within_m) in places {
+            let at = GeoPoint::new(place.longitude_deg(), place.latitude_deg());
+            if touches(&area, at, at) {
+                self.kept_clear.push((at, at, *within_m));
+            }
+        }
+    }
+
     /// Takes in the buildings and roads of a tile that reach near `cell`.
     pub(crate) fn add(&mut self, cell: TileId, buildings: &[Building], roads: &[Road]) {
         let area = around(cell);
@@ -509,6 +521,29 @@ mod tests {
         };
         assert!(!grown(&Bars::default()).is_empty());
         assert!(grown(&bars).is_empty());
+    }
+
+    #[test]
+    fn nothing_wild_grows_on_a_court_on_the_sand() {
+        let middle = cell().bounds().center();
+        let within_m = 14.0;
+        let mut bars = Bars::default();
+        bars.add_places(cell(), &[(middle, within_m)]);
+        let far_m = |plant: &Plant| {
+            let north = (plant.latitude_rad - middle.latitude_rad) * METRES_PER_RAD;
+            let east = (plant.longitude_rad - middle.longitude_rad) * METRES_PER_RAD * 0.83;
+            north.hypot(east)
+        };
+        let nearest_m = |bars: &Bars| {
+            LandSurvey::of(cell(), bars, &canyon)
+                .unwrap()
+                .plants(cell(), Detail::Near, 1.0)
+                .iter()
+                .map(far_m)
+                .fold(f64::INFINITY, f64::min)
+        };
+        assert!(nearest_m(&Bars::default()) < within_m / 2.0);
+        assert!(nearest_m(&bars) > within_m - BAR_M);
     }
 
     #[test]

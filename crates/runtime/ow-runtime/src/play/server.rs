@@ -33,6 +33,8 @@ mod brigade;
 mod bucket;
 mod cabs;
 mod challenges;
+mod chess;
+mod collapse;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -67,11 +69,13 @@ mod refresh;
 mod replay;
 mod rescue;
 mod rides;
+mod rings;
 mod script;
 mod shows;
 mod stage;
 mod stands;
 mod struck;
+mod stuck;
 mod surf;
 mod surge;
 mod swell;
@@ -99,6 +103,7 @@ mod dig;
 mod gas;
 mod golf;
 mod laps;
+mod occasions;
 mod sport;
 mod telescopes;
 mod trail;
@@ -111,10 +116,12 @@ mod wildlife;
 mod window_cleaners;
 
 pub use bench::BenchWatch;
-pub use blast::BlastWatch;
+pub use blast::{BlastWatch, GoOff};
 pub use brigade::BrigadeWatch;
 pub use bucket::BucketWatch;
 pub use charging::ChargingWatch;
+pub use chess::{ChessWatch, PlacedChessTable};
+pub use collapse::CollapseWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
@@ -139,6 +146,7 @@ pub use mods::{
     permission_for,
 };
 pub use noise::NoiseWatch;
+pub use occasions::OccasionWatch;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
@@ -150,6 +158,7 @@ pub use quake::{QuakeWatch, Shake};
 pub use refresh::RefreshWatch;
 pub use rescue::{GetIntoTrouble, RescueWatch};
 pub use rides::WheelWatch;
+pub use rings::{PlacedRings, RingsWatch};
 pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
 pub use skunks::SkunkWatch;
@@ -169,7 +178,7 @@ use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
 pub use trams::TramWatch;
-pub use volley::{PlacedCourt, VolleyWatch};
+pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
 pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
 use weather::DEFAULT_START;
@@ -384,6 +393,10 @@ pub struct PlayConfig {
     pub sea_routes: Vec<crate::SeaRoute>,
     /// The coin telescopes of the world.
     pub telescopes: Vec<PlacedTelescope>,
+    /// The chess tables of the world.
+    pub chess_tables: Vec<PlacedChessTable>,
+    /// The rows of rings of the world.
+    pub rings: Vec<PlacedRings>,
     /// The mods laid over it, in the order they were chosen.
     pub mods: Vec<ow_mods::Mod>,
 }
@@ -428,6 +441,8 @@ impl PlayConfig {
             stables: Vec::new(),
             sea_routes: Vec::new(),
             telescopes: Vec::new(),
+            chess_tables: Vec::new(),
+            rings: Vec::new(),
             mods: Vec::new(),
         }
     }
@@ -453,6 +468,8 @@ struct Player {
     /// The weather there.
     weather: Weather,
     body: Option<BodyId>,
+    /// How far up from their feet that body reaches, in metres.
+    body_m: f64,
     /// The index of the car being driven.
     driving: Option<usize>,
     /// The index of the aeroplane, boat or motorcycle being ridden.
@@ -466,6 +483,8 @@ struct Player {
     push_presses: u32,
     phone_presses: u32,
     phone: phone::Phone,
+    /// Whether they get on, and what is done if they do not.
+    stuck: stuck::Stuck,
     strike_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
@@ -550,6 +569,10 @@ struct Player {
     sits: Option<bench::Sits>,
     /// The telescope they look through.
     looks: Option<telescopes::Looks>,
+    /// The seat at a chess table they sit on: which table, and 0 for white and 1 for black.
+    at_chess: Option<(usize, usize)>,
+    /// How they hang from a row of rings.
+    on_rings: Option<rings::OnRings>,
     /// The bus they ride, if they ride one.
     bus: Option<traffic::BusSeat>,
     /// The lift they ride, if they ride one.
@@ -746,10 +769,15 @@ impl Around<'_> {
     /// What the physics adapter has in the way of a move, and which
     /// body it is.
     fn sweep_body(&self, feet: DVec3, motion: DVec3) -> Option<(Blocked, BodyId)> {
+        self.sweep_tall(feet, motion, self.rules.height_m)
+    }
+
+    /// The same for a body that reaches `height_m` up from its feet.
+    fn sweep_tall(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<(Blocked, BodyId)> {
         // The body from step height up, so kerbs and low steps do not block.
         let radius = self.rules.radius_m;
         let lift = self.rules.step_height_m;
-        let half = ((self.rules.height_m - lift) * 0.5 - radius).max(0.01);
+        let half = ((height_m - lift) * 0.5 - radius).max(0.01);
         let middle = feet + DVec3::new(0.0, lift + half + radius, 0.0);
         let body = Shape::Capsule {
             half_height_m: half as f32,
@@ -967,7 +995,25 @@ impl Surroundings for Around<'_> {
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
-        let solid = self.sweep_solid(feet, motion);
+        self.sweep_low(feet, motion, self.rules.height_m)
+    }
+
+    fn has_room(&self, feet: DVec3, from_m: f64, to_m: f64) -> bool {
+        // A ball a little narrower than the body goes up from where its top is.
+        let radius = self.rules.radius_m * 0.9;
+        let middle = feet + DVec3::new(0.0, from_m - radius, 0.0);
+        let ball = Shape::Sphere {
+            radius_m: radius as f32,
+        };
+        let up = DVec3::new(0.0, (to_m - from_m).max(0.0), 0.0);
+        self.sweep_shape(&ball, middle, self.frame.orientation(), up)
+            .is_none()
+    }
+
+    fn sweep_low(&self, feet: DVec3, motion: DVec3, height_m: f64) -> Option<Blocked> {
+        let solid = self
+            .sweep_tall(feet, motion, height_m)
+            .map(|(blocked, _)| blocked);
         // Someone standing in the way: both are as wide as the rules say.
         let apart_m = self.rules.radius_m * 2.0;
         let person = self
@@ -1036,6 +1082,7 @@ pub struct PlayServer {
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
     blasts: blast::Blasts,
+    collapses: collapse::Collapses,
     holes: dig::Holes,
     detectors: detector::Detectors,
     medics: medics::Medics,
@@ -1043,6 +1090,8 @@ pub struct PlayServer {
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
     telescopes: telescopes::Telescopes,
+    chess: chess::Tables,
+    rings: rings::Rows,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
     skunks: skunks::Skunks,
@@ -1068,6 +1117,7 @@ pub struct PlayServer {
     sports: sport::Sports,
     golf: golf::Courses,
     laps: laps::Laps,
+    occasions: occasions::Occasions,
     /// The boats on the berths of harbours.
     berths: berths::Berths,
     power: power::Power,
@@ -1225,6 +1275,9 @@ impl PlayServer {
         let mut run_rules = ow_agents::RunRules::default();
         let mut daily_rules = ow_agents::DailyRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
+        let mut holiday_rules = ow_agents::HolidayRules::default();
+        let mut beach_rules = ow_agents::BeachRules::default();
+        let mut find_rules = ow_agents::FindRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
@@ -1238,6 +1291,7 @@ impl PlayServer {
         let mut bucket_rules = ow_flight::BucketRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
+        let mut structure_rules = ow_destruction::StructureRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
         let mut buried_rules = ow_destruction::BuriedRules::default();
@@ -1270,6 +1324,8 @@ impl PlayServer {
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
+        let mut chess_rules = ow_games::ChessRules::default();
+        let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
         let mut lap_rules = ow_games::LapRules::default();
@@ -1310,6 +1366,9 @@ impl PlayServer {
             .and_then(|()| run_rules.apply(&rules))
             .and_then(|()| daily_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
+            .and_then(|()| holiday_rules.apply(&rules))
+            .and_then(|()| beach_rules.apply(&rules))
+            .and_then(|()| find_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
@@ -1335,6 +1394,7 @@ impl PlayServer {
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
+            .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
             .and_then(|()| buried_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
@@ -1358,6 +1418,8 @@ impl PlayServer {
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
+            .and_then(|()| chess_rules.apply(&rules))
+            .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
@@ -1394,6 +1456,10 @@ impl PlayServer {
             config.weather_seed,
         );
         let laps = laps::Laps::new(lap_rules, config.weather_seed);
+        let occasions = occasions::Occasions::new(
+            (holiday_rules, beach_rules, find_rules),
+            config.weather_seed,
+        );
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
@@ -1434,12 +1500,15 @@ impl PlayServer {
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
             blasts: blast::Blasts::new(blast_rules),
+            collapses: collapse::Collapses::new(structure_rules),
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
+            chess: chess::Tables::new(chess_rules),
+            rings: rings::Rows::new(rings_rules),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
             skunks: skunks::Skunks::new(skunk_rules),
@@ -1479,6 +1548,7 @@ impl PlayServer {
             sports,
             golf: golf::Courses::new(golf_rules),
             laps,
+            occasions,
             berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(
@@ -1569,11 +1639,14 @@ impl PlayServer {
             self.buckets.rules.rule_set(),
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
+            self.collapses.rules().rule_set(),
             self.holes.rules.rule_set(),
             self.detectors.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
+            self.chess.rules.rule_set(),
+            self.rings.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
             self.pets.rules.rule_set(),
@@ -1592,6 +1665,9 @@ impl PlayServer {
             self.sports.basketball.rule_set(),
             self.golf.rules.rule_set(),
             self.laps.rules.rule_set(),
+            self.occasions.holiday.rule_set(),
+            self.occasions.beach.rule_set(),
+            self.occasions.finds.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
@@ -1686,6 +1762,8 @@ impl PlayServer {
             PlayerActivity::Down
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
+        } else if player.on_rings.is_some() {
+            PlayerActivity::OnRings
         } else if let Some(berth) = player.berth {
             if self.trains.is_carousel(berth) {
                 PlayerActivity::OnCarousel
@@ -1730,7 +1808,13 @@ impl PlayServer {
     }
 
     /// The capsule other things collide with where a person stands.
-    fn person_body(&self, physics: &mut dyn PhysicsPort, place: Geodetic) -> Option<BodyId> {
+    /// It reaches `height_m` up from their feet.
+    fn person_body(
+        &self,
+        physics: &mut dyn PhysicsPort,
+        place: Geodetic,
+        height_m: f64,
+    ) -> Option<BodyId> {
         if !physics.capabilities().collisions {
             return None;
         }
@@ -1743,7 +1827,7 @@ impl PlayServer {
             ))
             .ok()?;
         let radius = self.character_rules.radius_m as f32;
-        let half = (self.character_rules.height_m as f32 * 0.5 - radius).max(0.01);
+        let half = (height_m as f32 * 0.5 - radius).max(0.01);
         let mut collider = ColliderDesc::new(Shape::Capsule {
             half_height_m: half,
             radius_m: radius,
@@ -1915,6 +1999,7 @@ impl PlayServer {
                 place,
                 weather: Weather::fair(),
                 body: None,
+                body_m: 0.0,
                 driving: None,
                 riding: None,
                 air: None,
@@ -1925,6 +2010,7 @@ impl PlayServer {
                 push_presses: 0,
                 phone_presses: 0,
                 phone: phone::Phone::default(),
+                stuck: stuck::Stuck::default(),
                 strike_presses: 0,
                 digs_from_s: 0.0,
                 fighter,
@@ -1967,6 +2053,8 @@ impl PlayServer {
                 bag_pace: 1.0,
                 sits: None,
                 looks: None,
+                at_chess: None,
+                on_rings: None,
                 bus: None,
                 shift: None,
                 hoist: None,
@@ -2556,6 +2644,24 @@ impl PlayServer {
             };
             let center = mass.center_of_mass;
             let rotation = state.transform.rotation;
+            // A body the physics has lost its numbers for is put back where it was.
+            if !(center.is_finite()
+                && state.linear_velocity.is_finite()
+                && state.angular_velocity.is_finite())
+            {
+                let frame = LocalFrame::at(unit.place);
+                let turned = frame.orientation() * DQuat::from_rotation_y(-unit.heading_rad);
+                let back =
+                    Transform::from_translation(frame.origin).with_rotation(turned.as_quat());
+                let _ = physics.set_body_transform(unit.body, back);
+                let _ = physics.set_body_velocity(unit.body, Vec3::ZERO, Vec3::ZERO);
+                context.ports.telemetry.log(
+                    Severity::Warning,
+                    "play",
+                    "a car that was at no place at all was put back where it was",
+                );
+                continue;
+            }
             let frame = LocalFrame::at_ecef(center);
             let down = rotation.rotate(-Vec3::Y);
 
@@ -2678,6 +2784,22 @@ impl PlayServer {
         if self
             .players
             .get(&peer)
+            .is_some_and(|player| player.on_rings.is_some())
+        {
+            self.use_rings(peer, context);
+            return;
+        }
+        if self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.at_chess.is_some())
+        {
+            self.use_chess(peer, context);
+            return;
+        }
+        if self
+            .players
+            .get(&peer)
             .is_some_and(|player| player.looks.is_some())
         {
             self.use_telescope(peer, context);
@@ -2713,6 +2835,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.help_driver(peer, seconds) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_occasion(peer, context) {
+            return;
+        }
         // What lies at their feet comes before who stands about.
         if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
             return;
@@ -2744,6 +2869,12 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_telescope(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_chess(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_rings(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
@@ -2945,9 +3076,24 @@ impl PlayServer {
         {
             return prompt;
         }
+        if let Some(prompt) = self
+            .rings_prompt(player)
+            .filter(|_| player.on_rings.is_some())
+        {
+            return prompt;
+        }
+        if let Some(prompt) = self
+            .chess_prompt(player)
+            .filter(|_| player.at_chess.is_some())
+        {
+            return prompt;
+        }
         // Nobody on a wave gets into the boat it carries them past.
         if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
             return prompt;
+        }
+        if player.character.is_hanging() {
+            return "Press Space to climb up, or C to drop".to_owned();
         }
         if let Some(prompt) = self.rescue_prompt(peer, player) {
             return prompt;
@@ -3002,6 +3148,7 @@ impl PlayServer {
         } else {
             self.ride_prompt(peer)
                 .or_else(|| self.breakdown_prompt(peer, player))
+                .or_else(|| self.occasion_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.mod_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
@@ -3013,6 +3160,8 @@ impl PlayServer {
                 .or_else(|| self.golf_prompt(player, peer))
                 .or_else(|| self.golf_offer(player))
                 .or_else(|| self.telescope_prompt(player))
+                .or_else(|| self.chess_prompt(player))
+                .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.detector_prompt(peer))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
@@ -3297,7 +3446,9 @@ impl PlayServer {
                         around.nudge(&mut player.character.position, &nudging, others(), dt);
                         // A hard landing on the ground that is survived
                         // knocks the player down.
-                        if let Some(landed_m_s) = report.landed_m_s
+                        // A roll takes some of it.
+                        let jolt_m_s = report.landed_m_s.map(|speed| speed - report.softened_m_s);
+                        if let Some(landed_m_s) = jolt_m_s
                             && landed_m_s >= conflict.fall_knock_m_s
                             && player.character.mode == Mode::OnFoot
                             && player.character.health > 0.0
@@ -3360,11 +3511,19 @@ impl PlayServer {
                 && player.hoist.is_none()
                 && player.world_known
                 && player.air.is_none();
+            // Whoever keeps low has a lower one.
+            let height_m = player.character.body_height_m(&self.character_rules);
+            if player.body_m != height_m
+                && let Some(body) = player.body.take()
+            {
+                let _ = physics.remove_body(body);
+            }
             if standing && player.body.is_none() {
+                player.body_m = height_m;
                 let place = player.place;
                 let body = {
                     let this = &*self;
-                    this.person_body(physics, place)
+                    this.person_body(physics, place, height_m)
                 };
                 if let Some(player) = self.players.get_mut(&peer) {
                     player.body = body;
@@ -3381,15 +3540,22 @@ impl PlayServer {
                 if let (Appearance::Figure { kind, color, .. }, Some(player)) =
                     (&mut look, self.players.get(&peer))
                 {
-                    *kind = if let Some(berth) = player.berth {
+                    *kind = if player.on_rings.is_some() {
+                        StandIn::OnRings
+                    } else if let Some(berth) = player.berth {
                         self.trains.pose(berth)
-                    } else if player.sits.is_some() || player.seat.is_some() {
+                    } else if player.sits.is_some()
+                        || player.seat.is_some()
+                        || player.at_chess.is_some()
+                    {
                         StandIn::Sitting
                     } else if player.character.mode == Mode::Swimming {
                         StandIn::Swimming
                     } else if player.character.mode == Mode::Climbing {
                         if player.character.is_on_ladder() {
                             StandIn::OnLadder
+                        } else if player.character.is_hanging() {
+                            StandIn::Hanging
                         } else if player.character.is_vaulting() {
                             StandIn::Vaulting
                         } else {
@@ -3397,6 +3563,14 @@ impl PlayServer {
                         }
                     } else if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
+                    } else if player.character.is_sliding() {
+                        StandIn::Sliding
+                    } else if player.character.is_rolling() {
+                        StandIn::Rolling
+                    } else if player.character.is_crouched()
+                        && player.fighter.figure(&strike) == StandIn::Person
+                    {
+                        StandIn::Crouching
                     } else {
                         if self.golf.is_striking(peer) {
                             StandIn::Striking
@@ -3421,6 +3595,9 @@ impl PlayServer {
                     }
                     None => ragdoll.end(physics, context.world),
                 }
+            }
+            if let Some(on) = player.on_rings {
+                transform = on.hangs;
             }
             if player.composure.is_flat() {
                 // Flat on their back, half a body's depth off the ground.
@@ -3515,6 +3692,7 @@ impl PlayServer {
             let unit = player.driving.and_then(|index| self.cars.get(index));
             let steps = player.runner.scenario().steps.len() as u16;
             let craft = self.ridden(player);
+            let dressed_for = self.dressed_for(seconds);
             let status = PlayerStatus {
                 tick,
                 follow: Some(craft.map_or_else(
@@ -3591,6 +3769,8 @@ impl PlayServer {
                     .traffic
                     .collection()
                     .bins_out(self.local_hours(seconds)),
+                holiday: dressed_for.0,
+                dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
                 has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
                 line: Self::line(player),
@@ -3715,11 +3895,13 @@ impl ServerModule for PlayServer {
             MakeTiles::AsTheyCome
         };
         self.ground.set_sea(self.tide_level_m());
+        let step_s = context.clock.step_seconds();
         let finished = context.timed("play.ground", |context| {
             let ports = &mut *context.ports;
             self.ground.update(
                 &places,
                 how,
+                step_s,
                 GroundPorts {
                     geodata: ports.geodata.as_mut(),
                     physics: ports.physics.as_mut(),
@@ -3869,6 +4051,8 @@ impl ServerModule for PlayServer {
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);
             self.step_telescopes(&inputs, dt, context);
+            self.step_chess(&inputs, dt, context);
+            self.step_rings(&inputs, dt, context);
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);
             self.step_warmth(dt, context);
@@ -3883,12 +4067,14 @@ impl ServerModule for PlayServer {
             self.settle_ladders();
             self.step_limp_players(dt, context);
             self.walk(&inputs, dt, context);
+            self.step_stuck(&inputs, dt, context);
         });
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);
             self.step_sports(&inputs, dt, context);
             self.step_golf(&inputs, dt, context);
             self.step_laps(dt, context);
+            self.step_occasions(dt, context);
             self.step_berths(context);
             self.step_quake(context);
             self.step_slides(dt, context);
@@ -3931,7 +4117,10 @@ impl ServerModule for PlayServer {
             self.step_pets(dt, context);
             self.step_fishing(dt, context);
         });
-        context.timed("play.damage", |context| self.step_damage(dt, context));
+        context.timed("play.damage", |context| {
+            self.step_damage(dt, context);
+            self.step_collapses(context);
+        });
         for player in self.players.values_mut() {
             if let Some(Air::Jetpack(pack)) = &player.air {
                 player.tank_kg = pack.fuel_kg.max(0.0);

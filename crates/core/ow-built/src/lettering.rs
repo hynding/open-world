@@ -4,6 +4,7 @@
 
 use crate::mesh::{BuiltMesh, linear};
 use crate::paint::PAINT_FROM_LEVEL;
+use crate::ruin::clear_ruins;
 use crate::shopfront::{AWNING_M, Front, cloth_of, each_front};
 use crate::tile::{BuiltTile, Place};
 use ow_math::length_2d;
@@ -204,6 +205,7 @@ pub fn add_shop_names(
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
+    let from_index = mesh.indices.len();
     each_front(tile, lost_walls, |_, site, places, fronts| {
         for (index, layout) in fronts {
             let Some(place) = places.get(*index) else {
@@ -223,6 +225,7 @@ pub fn add_shop_names(
         }
     });
     mesh.bare_from_here();
+    clear_ruins(mesh, from_index, tile, lost_walls);
 }
 
 #[cfg(test)]

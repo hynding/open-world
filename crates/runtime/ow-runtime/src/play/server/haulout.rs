@@ -142,7 +142,7 @@ impl PlayServer {
 
     /// The place on the beach nearest to a spot where sea lions can lie, and the
     /// compass direction from it to the sea, in radians.
-    fn bed_near(&self, spot: Geodetic) -> Option<(Geodetic, f64)> {
+    pub(super) fn bed_near(&self, spot: Geodetic) -> Option<(Geodetic, f64)> {
         let sea_m = self.config.ocean.level_m();
         let frame = LocalFrame::at(spot);
         let (here_m, _) = self.sand_at(&frame, DVec3::ZERO)?;

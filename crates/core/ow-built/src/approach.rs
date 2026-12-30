@@ -10,10 +10,10 @@ use crate::entrance::{
     DoorIn, Doors, Streets, Wall, add_block, corners_of, door_ground_m, doors_of,
 };
 use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
-use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::paint::{PAINT_FROM_LEVEL, PATH_COLOR, PAVEMENT_COLOR, Plan};
 use crate::solid::{At, add_arched_wall, add_beam, add_post};
 use crate::style::{Look, Porch as PorchKind};
-use crate::tile::{Building, BuiltTile, GeoPoint, Roof};
+use crate::tile::{Building, BuiltTile, GeoPoint, Road, Roof};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, hypot};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +41,26 @@ const DRIVES: [[u8; 3]; 4] = [
     [150, 112, 92],
     [112, 110, 108],
 ];
+
+/// The most and the least there is between a wall and the pavement of its street that is paved,
+/// in metres. Beyond the most it is a garden or a car park.
+const FRONTAGE_M: (f64, f64) = (0.25, 12.0);
+/// The shortest wall with paving before it, and the longest piece that is laid of one colour,
+/// in metres.
+const FRONTAGE_WALL_M: f64 = 2.0;
+const FRONTAGE_PIECE_M: f64 = 5.0;
+/// How far the paving goes on under the pavement and the wall, in metres, so that no ground
+/// shows between them.
+const FRONTAGE_UNDER_M: f64 = 0.3;
+/// How far over the ground it lies, in metres: under a drive that crosses it.
+const FRONTAGE_OVER_M: f64 = 0.04;
+/// The farthest two walls are apart round whose corner the paving goes on, in metres.
+const FRONTAGE_CORNER_M: f64 = 15.0;
+/// How far the paving before a wall goes under that of a street for people on foot, in metres:
+/// the outermost of its strips may be left out near the walls.
+const ON_FOOT_UNDER_M: f64 = 3.2;
+/// The least and the most of its colour a piece has.
+const FRONTAGE_TONES: (f64, f64) = (0.9, 1.02);
 
 /// The share of houses with a porch, how much wider than its door and how deep it is, how high
 /// its roof is over the step and how thick, and how thick its posts are, in metres.
@@ -111,6 +131,9 @@ pub enum WayKind {
     Airfield,
     /// A sports ground, a playground or a part of a golf course, or what is painted on one.
     Ground,
+    /// The paving between the wall of a shop, an office or a block of flats and the pavement
+    /// of its street.
+    Frontage,
 }
 
 /// A drive or a path that leads from a door to its road, or a piece of other paving.
@@ -184,11 +207,185 @@ pub fn paved_ways(tile: &BuiltTile) -> Vec<PavedWay> {
     paved
 }
 
+/// The paving between the walls of a tile's shops, offices and blocks of flats and the
+/// pavements of the streets they look on. `beside` are the roads of the tiles next to it: a
+/// building at the edge of a tile often looks on one of those.
+pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
+    let mut paved = Vec::new();
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return paved;
+    }
+    let Some(mut streets) = Streets::of(tile) else {
+        return paved;
+    };
+    streets.add(beside.iter().copied());
+    let on_foot = streets.on_foot(tile, beside);
+    let trades: BTreeSet<u32> = tile.places.iter().map(|place| place.building).collect();
+    for (index, building) in (0_u32..).zip(&tile.buildings) {
+        let Some(first) = building.footprint.first().copied() else {
+            continue;
+        };
+        if building.roof == Roof::Deck {
+            continue;
+        }
+        let site = Site::at(first, f64::from(building.base_m));
+        let corners = corners_of(building, &site);
+        let is_house = || doors_of(&streets, building, &corners).is_none_or(|doors| doors.house);
+        let has_garden = !trades.contains(&index) && is_house();
+        let front = Front {
+            offset: streets.plan(first),
+            streets: (!has_garden).then_some(&streets),
+            on_foot: &on_foot,
+            site: &site,
+        };
+        let mut rng = SeededRng::new((f64::from(variation(first)) * 7e9) as u64);
+        front.pave(&corners, &mut rng, &mut paved);
+    }
+    paved
+}
+
+/// What the paving before the walls of a building is worked out from.
+struct Front<'a> {
+    /// Where the building's first corner is among the streets.
+    offset: Plan,
+    /// The streets for cars, unless there is a garden before the building.
+    streets: Option<&'a Streets>,
+    /// Those for people on foot, which are paved to the walls of all buildings.
+    on_foot: &'a Streets,
+    site: &'a Site,
+}
+
+impl Front<'_> {
+    /// How far it is from a place at the wall to the pavement straight ahead, in metres, if
+    /// what is between is paved, and what colour that is, as red, green and blue.
+    fn deep_m(&self, from: Plan, out: Plan) -> Option<(f64, [u8; 3])> {
+        let from = (from.0 + self.offset.0, from.1 + self.offset.1);
+        let (least_m, most_m) = FRONTAGE_M;
+        if let Some((deep_m, ..)) = self.on_foot.ahead(from, out, false)
+            && (-ON_FOOT_UNDER_M..most_m).contains(&deep_m)
+        {
+            return Some((deep_m.max(0.0) + ON_FOOT_UNDER_M, PATH_COLOR));
+        }
+        let (deep_m, ..) = self.streets?.ahead(from, out, false)?;
+        (least_m..most_m)
+            .contains(&deep_m)
+            .then_some((deep_m + FRONTAGE_UNDER_M, PAVEMENT_COLOR))
+    }
+
+    fn pave(&self, corners: &[Plan], rng: &mut SeededRng, paved: &mut Vec<PavedWay>) {
+        let ahead = |at: Plan, way: Plan, far_m: f64| (at.0 + way.0 * far_m, at.1 + way.1 * far_m);
+        let mut lay = |plan: [Plan; 4], long_m: f64, wide_m: f64, color: [u8; 3]| {
+            let tone = rng.range(FRONTAGE_TONES.0, FRONTAGE_TONES.1);
+            let corner = |(east, north): Plan| {
+                let at = Geodetic::from_ecef(self.site.world(east, north, 0.0));
+                GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+            };
+            paved.push(PavedWay {
+                corners: plan.map(corner),
+                long_m,
+                wide_m,
+                color: color.map(|part| (f64::from(part) * tone).min(255.0) as u8),
+                over_m: FRONTAGE_OVER_M,
+                kind: WayKind::Frontage,
+            });
+        };
+        let mut walls: Vec<PavedWall> = Vec::new();
+        for (from, to) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+            let long_m = hypot(to.0 - from.0, to.1 - from.1);
+            if long_m < 1e-3 {
+                continue;
+            }
+            let along = ((to.0 - from.0) / long_m, (to.1 - from.1) / long_m);
+            let out = (along.1, -along.0);
+            let pieces = (long_m / FRONTAGE_PIECE_M).ceil().max(1.0) as usize;
+            let piece_m = long_m / pieces as f64;
+            let mut last: Option<f64> = None;
+            let mut wall = PavedWall {
+                long_m,
+                ends: [None; 2],
+            };
+            for edge in 0..=pieces {
+                // Not quite at the ends, where the street next to it might be met.
+                let along_m = (edge as f64 * piece_m).clamp(0.01, long_m - 0.01);
+                let at = ahead(*from, along, along_m);
+                let deep = self.deep_m(at, out).filter(|_| long_m >= FRONTAGE_WALL_M);
+                let deep_m = deep.map(|(deep_m, _)| deep_m);
+                let end = deep_m.map(|deep_m| (at, out, deep_m));
+                if edge == 0 {
+                    wall.ends[0] = end;
+                }
+                wall.ends[1] = end;
+                if let Some((near_m, (far_m, color))) = last.zip(deep) {
+                    let start = ahead(*from, along, (along_m - piece_m).max(0.0));
+                    let [a, b] = [start, at].map(|at| ahead(at, out, -FRONTAGE_UNDER_M));
+                    let plan = [a, b, ahead(at, out, far_m), ahead(start, out, near_m)];
+                    lay(plan, near_m.max(far_m), piece_m, color);
+                }
+                last = deep_m;
+            }
+            walls.push(wall);
+        }
+        // Round the corners, and past short walls between two paved ones, such as one that is
+        // set across the corner of a street.
+        for (index, wall) in walls.iter().enumerate() {
+            let Some((at, out, deep_m)) = wall.ends[1] else {
+                continue;
+            };
+            let mut passed_m = 0.0;
+            let after = walls.iter().cycle().skip(index + 1).take(walls.len() - 1);
+            let next = after
+                .take_while(|wall| {
+                    let is_near = passed_m <= FRONTAGE_CORNER_M;
+                    if wall.ends[0].is_none() {
+                        passed_m += wall.long_m;
+                    }
+                    is_near
+                })
+                .find_map(|wall| wall.ends[0]);
+            let Some((to, next, next_m)) = next else {
+                continue;
+            };
+            // How sharply it turns round, and only outward.
+            let turns = out.0 * next.1 - out.1 * next.0;
+            let gap = (to.0 - at.0, to.1 - at.1);
+            if turns < 0.2 || hypot(gap.0, gap.1) > FRONTAGE_CORNER_M {
+                continue;
+            }
+            let (side, aside) = (ahead(at, out, deep_m), ahead(to, next, next_m));
+            // Where the edges of both pavings meet. A wall runs a quarter turn left of the
+            // way out of it.
+            let (along, along_next) = ((-out.1, out.0), (-next.1, next.0));
+            let off = (aside.0 - side.0, aside.1 - side.1);
+            let far_m = (off.0 * along_next.1 - off.1 * along_next.0) / turns;
+            if !(0.0..FRONTAGE_CORNER_M + FRONTAGE_M.1).contains(&far_m) {
+                continue;
+            }
+            let meets = ahead(side, along, far_m);
+            let wide_m = far_m.max(deep_m);
+            lay([at, to, aside, meets], wide_m, next_m, PAVEMENT_COLOR);
+            lay([at, meets, side, side], deep_m, far_m, PAVEMENT_COLOR);
+        }
+    }
+}
+
+/// A wall and the paving at both its ends, if there is any: the place at the wall, the way
+/// out of it and how deep it is, in metres.
+struct PavedWall {
+    long_m: f64,
+    ends: [Option<(Plan, Plan, f64)>; 2],
+}
+
 /// The ways from the front doors of the houses of a tile that nobody trades in to their
 /// roads, each from the wall to the end at the road.
 pub fn front_paths(tile: &BuiltTile) -> Vec<(GeoPoint, GeoPoint)> {
+    let paths = front_paths_of_houses(tile).into_iter();
+    paths.map(|(_, door, road)| (door, road)).collect()
+}
+
+/// The same, each after the place of its house among the buildings of the tile.
+pub fn front_paths_of_houses(tile: &BuiltTile) -> Vec<(u32, GeoPoint, GeoPoint)> {
     let mut paths = Vec::new();
-    each_house(tile, &mut |_, lot, doors, _| {
+    each_house(tile, &mut |index, lot, doors, _| {
         let front = doors.front.as_ref();
         let way = front.and_then(|door| lot.way(door, Some(PATH_WIDE_M), false, DRIVES[0]));
         paths.extend(way.and_then(|(way, _)| way).map(|way| {
@@ -199,7 +396,7 @@ pub fn front_paths(tile: &BuiltTile) -> Vec<(GeoPoint, GeoPoint)> {
                 )
             };
             let [a, b, c, d] = way.corners;
-            (between(a, b), between(c, d))
+            (index, between(a, b), between(c, d))
         }));
     });
     paths
@@ -704,6 +901,30 @@ pub(crate) mod tests {
         add_porches(&mut mesh, tile, &|_| lost);
         assert_eq!(mesh.uvs.len(), mesh.positions.len());
         mesh
+    }
+
+    #[test]
+    fn the_ground_before_a_shop_is_paved_as_far_as_the_pavement() {
+        assert!(frontages(&house(0), &[]).is_empty(), "a house has a garden");
+        let mut tile = sample();
+        let laid = frontages(&tile, &[]);
+        assert!(!laid.is_empty());
+        let wall = tile.buildings[0].footprint[0].latitude_deg;
+        let north_m = |at: GeoPoint| (at.latitude_deg - wall) * 110_900.0;
+        for way in &laid {
+            let [a, b, c, d] = way.corners;
+            // From under the wall to under the pavement, 1.8 m off at the most.
+            assert!((north_m(a) - FRONTAGE_UNDER_M).abs() < 0.1, "{way:?}");
+            assert!((north_m(b) - FRONTAGE_UNDER_M).abs() < 0.1, "{way:?}");
+            assert!(north_m(c) < -0.3 && north_m(c) > -2.3, "{way:?}");
+            assert!(north_m(d) < -0.3 && north_m(d) > -2.3, "{way:?}");
+            assert!(a.longitude_deg < b.longitude_deg && d.longitude_deg < c.longitude_deg);
+            assert!(way.wide_m <= FRONTAGE_PIECE_M + 1e-6);
+        }
+        // It is the same if the street is one of the tile beside it.
+        let roads = std::mem::take(&mut tile.roads);
+        assert!(frontages(&tile, &[]).is_empty());
+        assert_eq!(frontages(&tile, &roads.iter().collect::<Vec<_>>()), laid);
     }
 
     #[test]

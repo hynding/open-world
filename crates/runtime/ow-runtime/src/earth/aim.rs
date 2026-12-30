@@ -125,6 +125,11 @@ fn kind_of(kind: StandIn) -> Option<bool> {
         | StandIn::Kneeling
         | StandIn::Dancing
         | StandIn::Filming
+        | StandIn::Drumming
+        | StandIn::BearingFlag
+        | StandIn::Gowned
+        | StandIn::Ghost
+        | StandIn::Witch
         | StandIn::Strumming
         | StandIn::Hosing
         | StandIn::Jetpacker
@@ -154,6 +159,9 @@ fn kind_of(kind: StandIn) -> Option<bool> {
         | StandIn::FireEngine
         | StandIn::Stall
         | StandIn::YardSale
+        | StandIn::Float
+        | StandIn::CleanUpTent
+        | StandIn::Wedding
         | StandIn::FoodTruck => Some(false),
         _ => None,
     }

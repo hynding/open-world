@@ -135,6 +135,16 @@ impl TideRules {
     pub fn level_at_julian_day_m(&self, julian_day: f64) -> f64 {
         self.level_m(julian_day - NOON_2000_JULIAN_DAY)
     }
+
+    /// The highest the sea stood in the day before a Julian day, in metres over the zero of
+    /// the ground's heights: within a centimetre or two, as it is looked at every half hour.
+    pub fn highest_before_m(&self, julian_day: f64) -> f64 {
+        // From one high tide to the same one a day later is 24 hours and 50 minutes.
+        const HALF_HOURS: u32 = 50;
+        (0..=HALF_HOURS)
+            .map(|before| self.level_at_julian_day_m(julian_day - f64::from(before) / 48.0))
+            .fold(f64::MIN, f64::max)
+    }
 }
 
 #[cfg(test)]
@@ -194,5 +204,16 @@ mod tests {
         assert_eq!(rules.level_m(8_000.3), rules.mean_m);
         rules.enabled = 0.0;
         assert_eq!(rules.level_m(8_000.3), 0.0);
+    }
+
+    #[test]
+    fn the_last_high_tide_is_over_every_level_of_the_day() {
+        let rules = TideRules::default();
+        let day = 2_460_300.25;
+        let highest = rules.highest_before_m(day);
+        assert!((0..24).all(|hour| {
+            rules.level_at_julian_day_m(day - f64::from(hour) / 24.0) <= highest + 0.03
+        }));
+        assert!(highest > rules.mean_m + 0.3);
     }
 }

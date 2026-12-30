@@ -287,6 +287,11 @@ core crate, and any exception to the engineering standards.
 | [0330](0330-a-metal-detector-finds-what-people-lost.md) | A metal detector tells where things lie in the ground, which follow from a number, and a spade brings them up |
 | [0331](0331-thieves-snatch-bags-and-can-be-caught.md) | Now and then somebody snatches a bag near a player, who can stop the thief and bring it back |
 | [0332](0332-skunks-opossums-and-owls-by-night.md) | Skunks, opossums and owls are about by night, and a skunk sprays whoever comes too near |
+| [0333](0333-chess-tables-outdoors.md) | People play chess at tables outdoors, and a player may sit down with them |
+| [0334](0334-rings-to-swing-along.md) | Rows of rings hang on the beach, and anybody may swing along them by hand |
+| [0335](0335-paving-up-to-the-walls-of-shops.md) | The ground before shops and offices is paved up to their walls |
+| [0336](0336-tables-before-cafes.md) | Cafes put tables out, and streets for people on foot are furnished |
+| [0337](0337-murals-on-side-walls.md) | Murals of our own are painted on the side walls of low shops |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -326,8 +331,29 @@ core crate, and any exception to the engineering standards.
 | [0511](0511-low-cloud-off-the-sea.md) | Low cloud off the sea is a deck with an edge and a top, which hills stand out of |
 | [0512](0512-lightning-is-seen.md) | Lightning is dealt out by time and place, so that it is seen, heard and strikes the same for all |
 | [0513](0513-high-thin-cloud.md) | High thin cloud takes the colours of the sun after it has set on the ground |
+| [0520](0520-lost-tiles-are-asked-for-again.md) | Tiles that could not be had are asked for again |
+| [0521](0521-a-way-out-for-the-stuck.md) | Whoever is stuck has themselves put on open ground |
+| [0522](0522-a-save-that-does-not-read-is-kept.md) | A saved game that does not read is kept and told of |
+| [0523](0523-coming-back-to-a-server.md) | The client goes back to a server it lost by itself |
+| [0524](0524-a-save-at-hand.md) | A save is kept at hand for a program that is ended without a turn |
+| [0530](0530-waves-run-up-the-sand.md) | Waves run up the sand by a published formula, on the client alone, and leave it wet |
+| [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
+| [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
+| [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
 | [0540](0540-walls-have-relief.md) | Walls and roofs have relief when seen from near, from the picture that says how rough they are |
 | [0541](0541-soft-shade-where-things-meet-the-ground.md) | Strips and patches of soft shade lie where walls and things meet the ground |
 | [0542](0542-fewer-dots-when-the-device-is-behind.md) | The scene is drawn with fewer dots than the screen has, on fine screens and when the device is behind |
+| [0550](0550-buildings-come-down.md) | Walls bear weight, so that small buildings fall into heaps and large ones lose a bay when too much of them is gone |
+| [0551](0551-street-things-and-walls-by-hand.md) | Street things come apart into their pieces, a wrench unbolts them and a sledgehammer breaks walls |
+| [0560](0560-keeping-low.md) | Keeping low |
+| [0561](0561-hanging-from-edges.md) | Hanging from edges |
+| [0562](0562-smoother-steps-turns-and-jumps.md) | Smoother steps, turns and jumps |
+| [0570](0570-streets-are-dressed-for-holidays.md) | The server says in one byte which holiday it is, and the client dresses the houses for it |
+| [0571](0571-people-on-a-round.md) | Trick-or-treaters and the parade go by the clock along a line with stops |
+| [0572](0572-beach-clean-ups-and-weddings.md) | On weekends people clean the beach and marry there, by turns along the coast |
+| [0573](0573-wallets-and-lost-dogs.md) | People drop wallets and dogs run off, and the player chooses what to do |
+| [0580](0580-files-that-mods-bring.md) | Mods bring models, pictures and sounds in files; the server hands them out and never opens one |
+| [0581](0581-files-are-asked-for-in-parts.md) | A client asks for those files in parts and keeps them by their digest |
+| [0582](0582-ports-hold-strangers-files-to-limits.md) | The model and audio ports hold a stranger's file to limits, and checks give them spoiled ones |
 | [0630](0630-buildings-have-a-style.md) | A building has a style from its tile, and a table says what that looks like |
 | [0631](0631-planted-strips-and-medians.md) | Streets with houses have a planted strip past the kerb, and wide streets grass between their halves |

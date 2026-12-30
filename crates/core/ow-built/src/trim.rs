@@ -10,6 +10,7 @@ use crate::facade::{Front, WallWindows, is_house};
 use crate::mesh::{
     BuiltMesh, OPEN_DOOR, Site, breaches_of, linear, local_corners, tone_of, variation,
 };
+use crate::mural::mural_on;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::shopfront::AWNING_M;
 use crate::style::Style;
@@ -417,14 +418,20 @@ pub(crate) fn add_balconies(
         return;
     }
     for (index, building) in tile.buildings.iter().enumerate() {
-        add_balconies_of(mesh, building, tile, lost_walls(index as u32));
+        let painted = mural_on(tile, index).map(|mural| mural.wall);
+        add_balconies_of(mesh, building, tile, (lost_walls(index as u32), painted));
     }
     mesh.bare_from_here();
 }
 
 /// Adds the balconies of a building, if it is a block that has any. `tile`
-/// tells what stands before them.
-fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile, lost: u64) {
+/// tells what stands before them. None hangs over a hole, nor before the wall with a mural.
+fn add_balconies_of(
+    mesh: &mut BuiltMesh,
+    building: &Building,
+    tile: &BuiltTile,
+    (lost, painted): (u64, Option<usize>),
+) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -527,8 +534,9 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
         let Some((out, length_m)) = outward(*from, *to) else {
             continue;
         };
+        let has_room = length_m >= BALCONY_WALL_M && painted != Some(wall);
         let windows = WallWindows::on(front, length_m, rises, draw, wall);
-        let Some(windows) = windows.filter(|_| length_m >= BALCONY_WALL_M) else {
+        let Some(windows) = windows.filter(|_| has_room) else {
             continue;
         };
         let (bay_m, storey_m) = windows.cell_m();
@@ -678,6 +686,14 @@ mod tests {
         far.roads.clear();
         assert!(count(&far) < alone);
         assert!(count(&blocks(5.0, &[0.0])) < 60);
+        // None is before the wall with a mural.
+        let with = |painted: Option<usize>| {
+            let mut mesh = BuiltMesh::new(&tile);
+            add_balconies_of(&mut mesh, &tile.buildings[0], &tile, (0, painted));
+            mesh.triangle_count()
+        };
+        assert!((0..4).any(|wall| with(Some(wall)) < with(None)));
+        assert_eq!(with(Some(9)), with(None));
     }
 
     #[test]

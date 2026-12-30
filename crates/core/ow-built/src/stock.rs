@@ -7,6 +7,7 @@ use crate::display::{Block, FRAME_OUT_M, Goods, WOOD, add_frame, add_goods, side
 use crate::mesh::{BuiltMesh, SHOP_GLASS, WALL_THICKNESS_M, linear, local_corners};
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::room::{Behind, DEEP_M};
+use crate::ruin::is_fallen;
 use crate::shopfront::{FRAME_M, Front, HEIGHT_M, each_front};
 use crate::tile::BuiltTile;
 use ow_math::polygon::signed_area_m2;
@@ -86,7 +87,7 @@ pub fn add_stock(
         let Some(building) = tile
             .buildings
             .get(number as usize)
-            .filter(|_| walls_lost == 0)
+            .filter(|_| walls_lost == 0 && !is_fallen(lost_walls(number)))
         else {
             return;
         };

@@ -11,6 +11,7 @@
 
 mod io;
 mod media;
+mod models;
 mod physics;
 mod render;
 mod report;
@@ -18,7 +19,8 @@ mod system;
 mod voice;
 
 pub use io::{check_codec, check_geodata, check_net_pair, check_storage};
-pub use media::{check_animation, check_audio, check_models, check_ui};
+pub use media::{check_animation, check_audio, check_ui};
+pub use models::{check_models, glb};
 pub use physics::check_physics;
 pub use render::check_render;
 pub use report::{CheckResult, Report};

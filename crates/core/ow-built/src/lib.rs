@@ -41,6 +41,7 @@ mod leaves;
 mod lettering;
 mod lights;
 mod mesh;
+mod mural;
 mod own_walls;
 mod pads;
 mod paint;
@@ -48,12 +49,14 @@ mod parking;
 mod piles;
 mod roof;
 mod room;
+mod ruin;
 mod shopfront;
 mod solid;
 mod stock;
 mod street_sign;
 mod style;
 mod tall_walls;
+mod terrace;
 mod tile;
 mod tree;
 mod trim;
@@ -61,7 +64,9 @@ mod verge;
 mod works;
 mod worn;
 
-pub use approach::{PavedWay, WayKind, add_porches, front_paths, paved_ways};
+pub use approach::{
+    PavedWay, WayKind, add_porches, front_paths, front_paths_of_houses, frontages, paved_ways,
+};
 pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
@@ -83,7 +88,9 @@ pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{
     BARE_WALL_UV, FACADE_CELLS, FacadePictures, RELIEF_M, WALL_STANDS, facade_pictures,
 };
-pub use fittings::{FLAGPOLE_M, Fitting, FittingKind, TABLE_SEAT_OUT_M, add_fittings, fittings};
+pub use fittings::{
+    FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fittings, fittings,
+};
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
@@ -115,11 +122,13 @@ pub use paint::{
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use room::{home_places, room_places};
+pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};
 pub use style::Style;
 pub use tall_walls::{TallWall, tall_walls};
+pub use terrace::{CHAIR_OUT_M, street_tables};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
