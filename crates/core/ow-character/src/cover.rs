@@ -10,6 +10,7 @@ use crate::CharacterRules;
 use crate::hang::right_of;
 use crate::motor::{Character, Surroundings, flat};
 use ow_math::DVec3;
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 /// How squarely someone goes at what they get behind, as the cosine of the angle
 /// between.
@@ -32,6 +33,10 @@ const CLOSES_PER_M: f64 = 8.0;
 /// body is met to its own half width past the end, so that they stay this much less
 /// that before it.
 const GOES_ON_M: f64 = 0.45;
+/// How far from where they face somebody who crouches down on the spot looks for
+/// something to get behind, in radians to the right, the likeliest first: also what is
+/// at their shoulder, and not what is at their back.
+const LOOKS_RAD: [f64; 5] = [0.0, FRAC_PI_4, -FRAC_PI_4, FRAC_PI_2, -FRAC_PI_2];
 /// The push along it, at it or away from it that counts as one, 0 to 1.
 const PUSHES_FROM: f64 = 0.3;
 /// How far to the side somebody reaches who looks out round the end, in metres.
@@ -222,10 +227,21 @@ impl Character {
         } else {
             return;
         };
+        let turns_rad = if goes {
+            &LOOKS_RAD[..1]
+        } else {
+            &LOOKS_RAD[..]
+        };
         let found = way
             .try_normalize()
             .filter(|_| reach_m > 0.0)
-            .and_then(|way| near(self.position, way, reach_m, rules, world));
+            .and_then(|way| {
+                let right = right_of(way);
+                turns_rad.iter().find_map(|turn_rad| {
+                    let way = way * turn_rad.cos() + right * turn_rad.sin();
+                    near(self.position, way, reach_m, rules, world)
+                })
+            });
         self.cover = found.map(|(_, way)| Cover {
             way,
             is_low: false,
@@ -306,6 +322,18 @@ mod tests {
             );
             goes(&mut who, 0.5, (0.0, 0.0), true, &world);
             assert!(who.is_crouched() && !who.is_in_cover());
+        }
+    }
+
+    #[test]
+    fn whoever_crouches_beside_a_wall_gets_behind_it_whichever_way_they_came() {
+        let world = before(1.2);
+        // The wall is to the north of them: only from the south do they turn it their back.
+        for (heading_rad, gets_behind) in [(-1.5, true), (0.6, true), (1.5, true), (3.1, false)] {
+            let at = DVec3::new(0.0, 0.0, -4.5);
+            let mut who = Character::new(at, heading_rad, &CharacterRules::realistic());
+            goes(&mut who, 0.5, (0.0, 0.0), true, &world);
+            assert_eq!(who.is_in_cover(), gets_behind, "{heading_rad}: {who:?}");
         }
     }
 

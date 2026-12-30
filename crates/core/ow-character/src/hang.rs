@@ -25,6 +25,10 @@ const EDGE_CHANGES_M: f64 = 0.3;
 /// What is found this near to where the look down for a top begins goes on up from
 /// there, in metres.
 const INSIDE_M: f64 = 1e-3;
+/// How far beside them the top of an edge is looked for as well when it is not found
+/// straight before them, in metres. At the very corner of a building they hang half
+/// past its end, where one look straight down can miss it.
+const BESIDE_M: [f64; 3] = [0.0, 0.03, -0.03];
 /// How far away an edge is still held, in metres.
 const HELD_WITHIN_M: f64 = 0.4;
 /// How far beyond an edge someone looks back at it to let themselves down, and
@@ -124,19 +128,22 @@ fn edge_near(
         return None;
     }
     let gap_m = hit.distance_m.max(0.0);
-    let top = LOOKED_FOR_M
-        .iter()
-        .filter_map(|in_m| {
-            let on = at + to_wall * (gap_m + rules.radius_m + in_m);
-            let below_m = top_m + EDGE_CHANGES_M;
-            // What goes on up from there is a wall, and has no top here.
-            let top = world
-                .ground(on.x, on.z, below_m)
-                .filter(|top| top.height_m < below_m - INSIDE_M)?;
-            let is_level = f64::from(top.normal.y) >= rules.max_slope_rad.cos();
-            (is_level && (top.height_m - top_m).abs() < EDGE_CHANGES_M).then_some(top.height_m)
-        })
-        .reduce(f64::max)?;
+    let below_m = top_m + EDGE_CHANGES_M;
+    let top_at = |on: DVec3| {
+        // What goes on up from there is a wall, and has no top here.
+        let top = world
+            .ground(on.x, on.z, below_m)
+            .filter(|top| top.height_m < below_m - INSIDE_M)?;
+        let is_level = f64::from(top.normal.y) >= rules.max_slope_rad.cos();
+        (is_level && (top.height_m - top_m).abs() < EDGE_CHANGES_M).then_some(top.height_m)
+    };
+    let top = BESIDE_M.iter().find_map(|beside_m| {
+        let from = at + right_of(to_wall) * *beside_m;
+        LOOKED_FOR_M
+            .iter()
+            .filter_map(|in_m| top_at(from + to_wall * (gap_m + rules.radius_m + in_m)))
+            .reduce(f64::max)
+    })?;
     Some(Edge {
         top_m: top,
         way: to_wall,

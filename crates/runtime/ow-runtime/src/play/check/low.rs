@@ -257,10 +257,6 @@ fn takes_cover(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
     })?;
     session.set(|input| (input.forward, input.right) = (-1.0, 0.0));
     session.until("going away from it", 1.0, looks(StandIn::Crouching))?;
-    let open = goes_off(&mut session, (corner_m + 1.0, front_m - 4.0))?;
-    expect(open.activity == Down, || {
-        format!("stays on their feet in the open: {open:?}")
-    })?;
     Ok((end.distance_m(&behind), session.frames))
 }
 
@@ -302,11 +298,11 @@ fn goes_round(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
 fn hides(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
     let mut session = super::pursuit::beside_a_car(physics)?;
     session.set(|input| (input.forward, input.heading_rad) = (1.0, 0.0));
-    session.run("walking up to the car", 1.5)?;
+    session.run("walking up to the car", 1.0)?;
     session.set(|input| (input.forward, input.crouch) = (0.0, true));
     let behind = session.until("getting behind it", 1.5, looks(StandIn::InCover))?;
-    // From across the car nobody sees them there, and from beside them everybody.
-    let (over, beside) = ((0.0, 9.0), (-9.0, 0.0));
+    // From across the car nobody sees them there, and from their own side everybody.
+    let (over, beside) = ((0.0, 9.0), (0.0, -9.0));
     let is_hidden = !is_seen_from(&mut session, &behind, over)?;
     let is_open = is_seen_from(&mut session, &behind, beside)?;
     session.set(|input| input.forward = 1.0);
@@ -317,7 +313,12 @@ fn hides(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
     let stands = is_seen_from(&mut session, &behind, over)?;
     let all = (is_hidden, is_open, looks_over, stands);
     expect(all == (true, true, true, true), || {
-        format!("hidden behind a car, seen beside it, over it and upright: {all:?}")
+        format!("hidden behind a car, seen from this side, over it and upright: {all:?}")
+    })?;
+    // In the open the same blast throws them down that a wall keeps off.
+    let open = goes_off(&mut session, (behind.east_m - 4.0, behind.north_m - 1.0))?;
+    expect(open.activity == Down, || {
+        format!("stays on their feet in the open: {open:?}")
     })?;
     Ok(session.frames)
 }
