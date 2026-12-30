@@ -76,6 +76,7 @@ fn play_back(
         Vec::new(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     )?));
     for _ in 0..recording.ticks.len() {
         server.tick();

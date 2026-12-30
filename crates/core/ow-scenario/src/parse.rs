@@ -1,6 +1,7 @@
 //! Reading a scenario from text.
 
-use crate::{Goal, Medal, Prop, PropKind, Scenario, Start, Step, Timing};
+use crate::plot_text::{PlotReader, mission_goal, mission_goal_words};
+use crate::{Goal, Medal, Plot, Prop, PropKind, Scenario, Start, Step, Timing};
 use ow_rules::RuleSet;
 use std::fmt;
 
@@ -21,7 +22,7 @@ impl fmt::Display for ScenarioError {
 
 impl std::error::Error for ScenarioError {}
 
-fn number(word: Option<&str>, what: &str) -> Result<f64, String> {
+pub(crate) fn number(word: Option<&str>, what: &str) -> Result<f64, String> {
     let word = word.ok_or_else(|| format!("{what} is missing"))?;
     match word.parse::<f64>() {
         Ok(value) if value.is_finite() => Ok(value),
@@ -29,7 +30,7 @@ fn number(word: Option<&str>, what: &str) -> Result<f64, String> {
     }
 }
 
-fn positive(word: Option<&str>, what: &str) -> Result<f64, String> {
+pub(crate) fn positive(word: Option<&str>, what: &str) -> Result<f64, String> {
     let value = number(word, what)?;
     if value > 0.0 {
         Ok(value)
@@ -48,7 +49,7 @@ fn is_function_name(word: &str) -> bool {
         && letters.all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
 }
 
-fn goal(words: &str) -> Result<(Goal, String), String> {
+pub(crate) fn goal(words: &str, plot: &Plot) -> Result<(Goal, String), String> {
     let mut words = words.split_whitespace();
     let kind = words.next().ok_or("the step has no goal")?;
     let mut function = String::new();
@@ -77,7 +78,13 @@ fn goal(words: &str) -> Result<(Goal, String), String> {
             within_m: positive(words.next(), "the distance in metres")?,
             on_foot: kind == "stand",
         },
-        other => return Err(format!("unknown goal {other:?}")),
+        other => match mission_goal(other, &mut words, plot)? {
+            Some((goal, item)) => {
+                function = item;
+                goal
+            }
+            None => return Err(format!("unknown goal {other:?}")),
+        },
     };
     if words.next().is_some() {
         return Err(format!("too many words for goal {kind:?}"));
@@ -86,7 +93,7 @@ fn goal(words: &str) -> Result<(Goal, String), String> {
 }
 
 /// A latitude, a longitude and a heading, in degrees.
-fn spot(words: &mut std::str::SplitWhitespace<'_>) -> Result<(f64, f64, f64), String> {
+pub(crate) fn spot(words: &mut std::str::SplitWhitespace<'_>) -> Result<(f64, f64, f64), String> {
     let latitude_deg = number(words.next(), "the latitude")?;
     let longitude_deg = number(words.next(), "the longitude")?;
     let heading_deg = number(words.next(), "the heading")?;
@@ -97,7 +104,7 @@ fn spot(words: &mut std::str::SplitWhitespace<'_>) -> Result<(f64, f64, f64), St
 }
 
 /// Fails when anything is left of a line that should have ended.
-fn at_end(words: &mut std::str::SplitWhitespace<'_>) -> Result<(), String> {
+pub(crate) fn at_end(words: &mut std::str::SplitWhitespace<'_>) -> Result<(), String> {
     match words.next() {
         None => Ok(()),
         Some(word) => Err(format!("{word:?} is one word too many")),
@@ -106,7 +113,7 @@ fn at_end(words: &mut std::str::SplitWhitespace<'_>) -> Result<(), String> {
 
 /// The end of a line that may say `on HEIGHT`: how high what something stands on is, in
 /// metres above the ellipsoid.
-fn deck(words: &mut std::str::SplitWhitespace<'_>) -> Result<Option<f64>, String> {
+pub(crate) fn deck(words: &mut std::str::SplitWhitespace<'_>) -> Result<Option<f64>, String> {
     let deck_m = match words.next() {
         None => return Ok(None),
         Some("on") => number(words.next(), "the height of the deck in metres")?,
@@ -117,7 +124,7 @@ fn deck(words: &mut std::str::SplitWhitespace<'_>) -> Result<Option<f64>, String
 }
 
 /// A deck as [`deck`] reads it.
-fn deck_words(deck_m: Option<f64>) -> String {
+pub(crate) fn deck_words(deck_m: Option<f64>) -> String {
     deck_m.map_or(String::new(), |deck_m| format!(" on {deck_m}"))
 }
 
@@ -177,7 +184,7 @@ fn medal(rest: &str, timing: &mut Timing) -> Result<(), String> {
 }
 
 /// A goal as the words [`Scenario::parse`] reads.
-fn goal_words(goal: Goal, function: &str) -> String {
+pub(crate) fn goal_words(goal: Goal, function: &str, plot: &Plot) -> String {
     match goal {
         Goal::Travel(m) => format!("travel {m}"),
         Goal::Sprint(s) => format!("sprint {s}"),
@@ -199,6 +206,7 @@ fn goal_words(goal: Goal, function: &str) -> String {
         }
         Goal::Wait(s) => format!("wait {s}"),
         Goal::Script => format!("script {function}"),
+        _ => mission_goal_words(goal, function, plot).unwrap_or_default(),
     }
 }
 
@@ -220,6 +228,8 @@ impl Scenario {
     /// lines and lines starting with `#` are ignored. Everything between a
     /// `script` line and an `end script` line is the scenario's script,
     /// kept as it is written.
+    ///
+    /// The lines of a mission are told of at [`Plot`].
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
         let mut id = None;
         let mut title = None;
@@ -229,7 +239,8 @@ impl Scenario {
         let mut timing = Timing::default();
         let mut props = Vec::new();
         let mut rules = RuleSet::new();
-        let mut steps = Vec::new();
+        let mut steps: Vec<Step> = Vec::new();
+        let mut plot = PlotReader::default();
         let mut script = String::new();
         let mut script_from = None;
         for (index, raw) in text.lines().enumerate() {
@@ -293,12 +304,9 @@ impl Scenario {
                     if text.is_empty() {
                         return Err(fail("the step has no text".to_owned()));
                     }
-                    let (goal, function) = goal(goal_words).map_err(fail)?;
-                    steps.push(Step {
-                        text: text.to_owned(),
-                        goal,
-                        function,
-                    });
+                    let (goal, function) = goal(goal_words, plot.plot()).map_err(fail)?;
+                    let step = Step::new(text.to_owned(), goal, function);
+                    plot.step(&mut steps, step);
                 }
                 "script" => {
                     if !rest.is_empty() {
@@ -309,7 +317,12 @@ impl Scenario {
                     }
                     script_from = Some(index + 1);
                 }
-                other => return Err(fail(format!("unknown line kind {other:?}"))),
+                other => {
+                    let known = plot.read((other, rest), index + 1, &mut steps);
+                    if !known.map_err(fail)? {
+                        return Err(fail(format!("unknown line kind {other:?}")));
+                    }
+                }
             }
         }
         if let Some(line) = script_from {
@@ -322,6 +335,8 @@ impl Scenario {
             line: 0,
             reason: "there is no `scenario ID` line".to_owned(),
         })?;
+        let plot =
+            (plot.finish(&mut steps)).map_err(|(line, reason)| ScenarioError { line, reason })?;
         if let Some(step) = steps
             .iter()
             .find(|step| step.goal == Goal::Script && script.is_empty())
@@ -345,7 +360,7 @@ impl Scenario {
                     .to_owned(),
             ));
         }
-        Ok(Self {
+        let scenario = Self {
             title: title.unwrap_or_else(|| id.clone()),
             id,
             author,
@@ -356,7 +371,12 @@ impl Scenario {
             script,
             timing,
             props,
-        })
+            plot,
+        };
+        match scenario.plot_problem() {
+            Some(problem) => Err(whole(problem)),
+            None => Ok(scenario),
+        }
     }
 
     /// The scenario as text that [`Scenario::parse`] reads back to the
@@ -409,13 +429,11 @@ impl Scenario {
             }
             text.push_str("end script\n");
         }
+        self.plot_text(&mut text);
         for step in &self.steps {
-            text.push_str(&format!(
-                "step {} | {}\n",
-                goal_words(step.goal, &step.function),
-                step.text
-            ));
+            self.step_text(step, &mut text);
         }
+        self.endings_text(&mut text);
         text
     }
 }

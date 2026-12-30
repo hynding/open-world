@@ -358,6 +358,9 @@ core crate, and any exception to the engineering standards.
 | [0590](0590-a-kind-of-car-drives-as-it-is.md) | The paint a car was made in says its kind, and each kind has rules of its own |
 | [0591](0591-tyres-let-go-and-the-car-helps.md) | Tyres hold less once they slide, the engine drives one axle or both, and the car helps its driver |
 | [0592](0592-sports-cars-vans-and-box-trucks.md) | Sports cars, delivery vans and box trucks stand and drive in the streets |
+| [0600](0600-missions-are-scenarios-with-a-plot.md) | A mission is a scenario with people, choices and several endings |
+| [0601](0601-missions-are-offered-in-the-street.md) | Townspeople offer missions, each to one player at a time |
+| [0602](0602-every-ending-is-played.md) | An automatic player goes to every ending of a mission |
 | [0610](0610-what-a-world-is-like-is-one-rule-set.md) | What a world is like is one rule set |
 | [0611](0611-laws-of-a-world-change-while-it-is-played.md) | The laws of a world change while it is played |
 | [0612](0612-surfaces-in-the-physics-port.md) | The physics port can be told how well things grip and bounce |

@@ -20,6 +20,7 @@ mod home;
 mod laws;
 mod lobby;
 mod look;
+mod mission;
 mod modded;
 mod moderators;
 mod opinion;
@@ -58,6 +59,7 @@ pub use lobby::{
     Welcome, clean_chat, clean_name,
 };
 pub use look::CarLook;
+pub use mission::{KeptMember, KeptMission, KeptMissions, KeptPlace, KeptPose};
 pub use modded::{
     FILE_PART_BYTES, FileShown, MOD_ASK_FORMAT_VERSION, MOD_ASK_MAGIC, MODDED_FORMAT_VERSION,
     MODDED_MAGIC, MOST_WORLD_FILES, ModAsk, ModShown, Modded, ModdedError,
