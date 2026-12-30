@@ -1004,7 +1004,8 @@ impl Client {
                     | MessageKind::GroupAsk
                     | MessageKind::About
                     | MessageKind::ChallengeAsk
-                    | MessageKind::ModAsk,
+                    | MessageKind::ModAsk
+                    | MessageKind::GuiseAsk,
                 )
                 | None => Ok(()),
             };

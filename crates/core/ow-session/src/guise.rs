@@ -189,6 +189,74 @@ kinds! {
     }
 }
 
+/// A colour of a feature: the word it goes by, and its linear red, green and blue.
+type Named = (&'static str, [f32; 3]);
+
+const SKINS: [Named; 7] = [
+    ("1", [0.78, 0.55, 0.42]),
+    ("2", [0.7, 0.45, 0.32]),
+    ("3", [0.6, 0.36, 0.23]),
+    ("4", [0.46, 0.26, 0.155]),
+    ("5", [0.32, 0.17, 0.1]),
+    ("6", [0.2, 0.105, 0.065]),
+    ("7", [0.13, 0.068, 0.045]),
+];
+const EYES: [Named; 4] = [
+    ("brown", [0.07, 0.032, 0.016]),
+    ("hazel", [0.16, 0.1, 0.035]),
+    ("blue", [0.1, 0.2, 0.36]),
+    ("green", [0.1, 0.17, 0.09]),
+];
+/// The dark ones first, then the others there are by nature, then the grey ones.
+const HAIR_COLORS: [Named; 10] = [
+    ("black", [0.012, 0.01, 0.01]),
+    ("very dark brown", [0.025, 0.016, 0.012]),
+    ("dark brown", [0.06, 0.033, 0.02]),
+    ("brown", [0.13, 0.07, 0.035]),
+    ("light brown", [0.22, 0.13, 0.06]),
+    ("blond", [0.42, 0.28, 0.12]),
+    ("red", [0.24, 0.07, 0.025]),
+    ("grey", [0.28, 0.28, 0.28]),
+    ("white", [0.62, 0.61, 0.59]),
+    ("dyed", [0.45, 0.1, 0.24]),
+];
+const TOP_COLORS: [Named; 15] = [
+    ("as it comes", [0.5, 0.5, 0.5]),
+    ("white", [0.82, 0.82, 0.8]),
+    ("cream", [0.72, 0.62, 0.44]),
+    ("light grey", [0.42, 0.42, 0.43]),
+    ("dark grey", [0.1, 0.1, 0.11]),
+    ("black", [0.02, 0.02, 0.022]),
+    ("navy", [0.025, 0.045, 0.14]),
+    ("sky blue", [0.22, 0.42, 0.7]),
+    ("teal", [0.03, 0.24, 0.25]),
+    ("green", [0.07, 0.22, 0.09]),
+    ("olive", [0.15, 0.15, 0.06]),
+    ("yellow", [0.78, 0.55, 0.1]),
+    ("orange", [0.72, 0.24, 0.05]),
+    ("red", [0.55, 0.045, 0.05]),
+    ("pink", [0.72, 0.3, 0.4]),
+];
+const BOTTOM_COLORS: [Named; 9] = [
+    ("dark denim", [0.03, 0.05, 0.11]),
+    ("denim", [0.07, 0.12, 0.23]),
+    ("washed denim", [0.2, 0.29, 0.42]),
+    ("black", [0.025, 0.025, 0.028]),
+    ("khaki", [0.28, 0.21, 0.13]),
+    ("stone", [0.5, 0.45, 0.36]),
+    ("grey", [0.12, 0.12, 0.13]),
+    ("olive", [0.09, 0.1, 0.06]),
+    ("wine", [0.16, 0.025, 0.04]),
+];
+const SHOE_COLORS: [Named; 6] = [
+    ("white", [0.68, 0.67, 0.64]),
+    ("black", [0.03, 0.03, 0.032]),
+    ("brown", [0.11, 0.06, 0.035]),
+    ("grey", [0.3, 0.31, 0.33]),
+    ("red", [0.4, 0.04, 0.04]),
+    ("navy", [0.05, 0.08, 0.16]),
+];
+
 /// One of the choices a [`Guise`] is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Feature {
@@ -273,24 +341,37 @@ impl Feature {
             Self::Height => of(HEIGHTS.len()),
             Self::Age => of(Age::ALL.len()),
             Self::Face => 6,
-            Self::Skin => 7,
-            Self::Eyes => 4,
+            Self::Skin => of(SKINS.len()),
+            Self::Eyes => of(EYES.len()),
             Self::Hair => of(Hair::ALL.len()),
-            Self::HairColor => 10,
+            Self::HairColor => of(HAIR_COLORS.len()),
             Self::Beard => of(Beard::ALL.len()),
             Self::Glasses => of(Glasses::ALL.len()),
             Self::Hat => of(Hat::ALL.len()),
             Self::Top => of(Top::ALL.len()),
             Self::Print => of(Print::ALL.len()),
-            Self::TopColor => 15,
+            Self::TopColor => of(TOP_COLORS.len()),
             Self::Bottom => of(Bottom::ALL.len()),
-            Self::BottomColor => 9,
-            Self::Shoes => 6,
+            Self::BottomColor => of(BOTTOM_COLORS.len()),
+            Self::Shoes => of(SHOE_COLORS.len()),
             Self::Bag => of(Bag::ALL.len()),
         }
     }
 
-    /// The word for one kind of it, where it has one and is not just a number or a colour.
+    /// The colours it comes in, of one that is a colour.
+    fn colors(self) -> &'static [Named] {
+        match self {
+            Self::Skin => &SKINS,
+            Self::Eyes => &EYES,
+            Self::HairColor => &HAIR_COLORS,
+            Self::TopColor => &TOP_COLORS,
+            Self::BottomColor => &BOTTOM_COLORS,
+            Self::Shoes => &SHOE_COLORS,
+            _ => &[],
+        }
+    }
+
+    /// The word for one kind of it, where it is more than a number.
     pub fn word(self, kind: u8) -> Option<&'static str> {
         Some(match self {
             Self::Frame => Frame::numbered(kind).word(),
@@ -306,7 +387,8 @@ impl Feature {
             Self::Print => Print::numbered(kind).word(),
             Self::Bottom => Bottom::numbered(kind).word(),
             Self::Bag => Bag::numbered(kind).word(),
-            _ => return None,
+            Self::Height | Self::Face | Self::Skin => return None,
+            colored => colored.colors().get(usize::from(kind))?.0,
         })
     }
 }
@@ -631,6 +713,57 @@ impl Guise {
         self
     }
 
+    /// The colour of a feature that is one, as linear red, green and blue.
+    pub fn color(&self, feature: Feature) -> Option<[f32; 3]> {
+        let named = feature.colors().get(usize::from(self.kind(feature)));
+        named.map(|(_, color)| *color)
+    }
+
+    /// The colour of the top, unless that is left to whoever dresses them.
+    pub fn top_color(&self) -> Option<[f32; 3]> {
+        let is_left = self.kind(Feature::TopColor) == 0;
+        self.color(Feature::TopColor).filter(|_| !is_left)
+    }
+
+    /// The same person in a top of a colour out of those there are, by a number.
+    pub fn in_some_color(self, number: u64) -> Self {
+        let kinds = u64::from(Feature::TopColor.kinds()) - 1;
+        self.with(Feature::TopColor, 1 + (number % kinds) as u8)
+    }
+
+    /// The same person dressed for a run.
+    pub fn for_a_run(self) -> Self {
+        let cools = self.kind(Feature::Shoes).is_multiple_of(2);
+        let hat = if self.hat() == Hat::Cap { Hat::Cap } else { Hat::Bare };
+        self.with(Feature::Top, if cools { Top::Vest } else { Top::Tee } as u8)
+            .with(Feature::Bottom, Bottom::Shorts as u8)
+            .with(Feature::Print, Print::Plain as u8)
+            .with(Feature::Bag, Bag::Bare as u8)
+            .with(Feature::Hat, hat as u8)
+            .with(Feature::Girth, self.kind(Feature::Girth).min(2))
+    }
+
+    /// The same person dressed for the beach.
+    pub fn for_the_beach(self) -> Self {
+        let top = match self.top() {
+            Top::Vest => Top::Vest,
+            _ => Top::Tee,
+        };
+        let hat = if self.hat() == Hat::Knitted { Hat::Bare } else { self.hat() };
+        self.with(Feature::Top, top as u8)
+            .with(Feature::Bottom, Bottom::Shorts as u8)
+            .with(Feature::Bag, Bag::Bare as u8)
+            .with(Feature::Hat, hat as u8)
+    }
+
+    /// The same person in trousers, for what cannot be done in a skirt.
+    pub fn in_trousers(self) -> Self {
+        match self.bottom() {
+            Bottom::Skirt | Bottom::Dress => self.with(Feature::Bottom, Bottom::Trousers as u8),
+            _ => self,
+        }
+    }
+
     /// The frame.
     pub fn frame(&self) -> Frame {
         Frame::numbered(self.kind(Feature::Frame))
@@ -826,5 +959,10 @@ mod tests {
         assert!((was.of_usual_height().height_share() - 1.0).abs() < 1e-6);
         assert_eq!(Feature::Hair.word(8), Some("long"));
         assert_eq!(Feature::Skin.word(2), None);
+        assert_eq!(Feature::TopColor.word(6), Some("navy"));
+        assert_eq!(was.top_color(), None);
+        assert!(was.in_some_color(5).top_color().is_some());
+        let runs = was.for_a_run();
+        assert_eq!((runs.bottom(), runs.bag()), (Bottom::Shorts, Bag::Bare));
     }
 }

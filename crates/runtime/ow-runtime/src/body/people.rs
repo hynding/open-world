@@ -1,7 +1,10 @@
 //! The people near enough to see walk, drawn limb by limb.
 
 use super::coarse::Fineness;
-use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
+use super::form::eased;
+use super::looks::{Cloth, Looks};
+use super::manner::{Arms, Hands, Manner, Stance, waving};
+use super::mesh::{MADE_FOR_M, Part, built};
 use super::pose::{
     Frames, Mount, PADDLES_M, PADDLES_RAD, PEDALS_TURN_M, Pose, SHIMMIES_M, STROKES_M, stride_m,
 };
@@ -10,7 +13,7 @@ use ow_built::Escalator;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::RenderPort;
 use ow_port_render::{InstanceDesc, InstanceHandle, MaterialHandle, MeshHandle, RenderError};
-use ow_session::{NetId, StandIn};
+use ow_session::{Guise, NetId, StandIn};
 use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::TAU;
 
@@ -43,6 +46,8 @@ const TELLS_PER_S: f32 = 0.45;
 /// word, in seconds.
 const TALK_WITHIN_M: (f64, f64) = (0.6, 1.9);
 const HAS_THE_WORD_S: f64 = 4.5;
+/// How high the eyes are, as a share of how tall somebody is.
+const EYES_UP: f32 = 0.94;
 /// How straight each of them faces the other one, as the cosine of an angle.
 const FACES_COS: f64 = 0.9;
 /// How long somebody takes to roll over, in seconds.
@@ -58,6 +63,32 @@ const LEANS_PER_S: f32 = 7.0;
 const GRAVITY_M_S2: f32 = 9.81;
 /// A joint that turned less than this has not moved, in radians.
 const STILL_RAD: f32 = 0.004;
+
+/// How quickly somebody shifts from one way of standing about to another, turns their head and
+/// lifts a hand to greet, per second.
+const SHIFTS_PER_S: f32 = 1.5;
+const LOOKS_PER_S: f32 = 4.5;
+const GREETS_PER_S: f32 = 5.0;
+/// How long somebody has stood before they stand about, in seconds.
+const STANDS_ABOUT_AFTER_S: f32 = 1.2;
+/// How near somebody else catches the eye, how near they are greeted, both in metres, and for
+/// how long they are, in seconds.
+const NOTICES_M: f64 = 4.0;
+const GREETS_M: (f64, f64) = (1.3, 4.5);
+const GREETS_FOR_S: f32 = 1.7;
+/// How far a head turns aside, and how far up or down, in radians.
+const HEAD_TURNS_RAD: (f32, f32) = (1.15, 0.5);
+/// How far down somebody looks who reads what is in their hand, and how far they nod.
+const READS_RAD: (f32, f32) = (0.12, -0.42);
+const NODS_RAD: f32 = 0.22;
+/// How often somebody breathes at rest and out of breath, per second, and how long running
+/// takes to put them out of it and rest to bring them back, in seconds.
+const BREATHS_PER_S: (f32, f32) = (0.24, 0.75);
+const PUFFED_AFTER_S: f32 = 14.0;
+const RESTED_AFTER_S: f32 = 20.0;
+const PUFFS_FROM_M_S: f32 = 2.4;
+/// How often a mouth opens in talk, per second.
+const SAYS_PER_S: f64 = 3.1;
 
 /// Someone to draw.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +111,21 @@ pub(crate) struct Body {
     pub(crate) umbrella: bool,
     /// What they steer by its bars, if they sit on such a thing.
     pub(crate) mount: Option<Mount>,
+    /// How they look, if somebody said.
+    pub(crate) guise: Option<Guise>,
+    /// Whether they are the one who looks.
+    pub(crate) is_own: bool,
+}
+
+/// Who else is there for somebody.
+#[derive(Debug, Clone, Copy, Default)]
+struct Company {
+    /// Whether they talk with somebody, and have the word.
+    talks: bool,
+    has_the_word: bool,
+    /// Whoever catches their eye: the number, how far to the left and up their face is, in
+    /// radians, and how far away they are, in metres.
+    sees: Option<(u64, (f32, f32), f64)>,
 }
 
 struct Drawn {
@@ -91,6 +137,8 @@ struct Drawn {
     /// how much of the change is done.
     left: Pose,
     settled: f32,
+    /// How they hold themselves but for their face, their breath and a greeting.
+    held: Pose,
     /// How far through a stride they are, in radians.
     turns_rad: f32,
     /// Whether they are telling somebody something, and how far through a gesture they are, in
@@ -101,6 +149,22 @@ struct Drawn {
     speed_m_s: f32,
     /// How far they lean on ahead and to the right for how they move, in radians.
     sways_rad: (f32, f32),
+    manner: Manner,
+    stance: Stance,
+    /// How quickly they change to how they hold themselves now, per second.
+    settles_per_s: f32,
+    /// How long they have stood, in seconds.
+    stood_s: f32,
+    /// Which way their head is turned, to the left and up, in radians.
+    face_rad: (f32, f32),
+    /// How far through a breath they are, in radians, and how much they are out of it.
+    breath_rad: f32,
+    puffed: f32,
+    /// How much of a greeting they are at, and for how long they have greeted, in seconds.
+    greets: f32,
+    greeted_s: f32,
+    /// Whether that is a wave.
+    waves: bool,
 }
 
 /// The people drawn limb by limb.
@@ -144,32 +208,60 @@ impl People {
         self.escalators = escalators;
     }
 
-    /// Whether somebody who stands talks with somebody who stands before them, and has the word.
-    fn has_the_word(&self, id: NetId, body: &Body) -> bool {
+    /// Who there is for somebody: whom they talk with, who stands before somebody who stands, and
+    /// else who is nearest before them.
+    fn company(&self, id: NetId, body: &Body) -> Company {
+        let mut company = Company::default();
         let stands = |id: &NetId| {
             let drawn = self.drawn.get(id);
             drawn.is_some_and(|drawn| drawn.speed_m_s.abs() < STANDS_M_S)
         };
-        if body.kind != StandIn::Person || !stands(&id) {
-            return false;
-        }
         let ahead = |at: &Transform| at.rotation.rotate(-Vec3::Z).as_dvec3();
-        let other = self.drawn.iter().find(|(other_id, other)| {
+        let is_standing = body.kind == StandIn::Person && stands(&id);
+        let own_ahead = ahead(&body.at);
+        let (own_up, own_right) = (
+            body.at.rotation.rotate(Vec3::Y).as_dvec3(),
+            body.at.rotation.rotate(Vec3::X).as_dvec3(),
+        );
+        let mut nearest_m = GREETS_M.1;
+        for (other_id, other) in &self.drawn {
             let to = other.body.at.translation - body.at.translation;
             let away_m = to.length();
-            **other_id != id
+            if *other_id == id || away_m >= nearest_m || company.talks {
+                continue;
+            }
+            // From eye to eye.
+            let up_m = to.dot(own_up)
+                + f64::from((other.body.height_m - body.height_m) * EYES_UP)
+                - f64::from(other.body.drop_m - body.drop_m);
+            let (on_m, right_m) = (to.dot(own_ahead), to.dot(own_right));
+            let turned = (-right_m).atan2(on_m) as f32;
+            let sees = (
+                other_id.0,
+                (turned, up_m.atan2(on_m.hypot(right_m)) as f32),
+                away_m,
+            );
+            let talks = is_standing
                 && (TALK_WITHIN_M.0..TALK_WITHIN_M.1).contains(&away_m)
                 && other.body.kind == StandIn::Person
                 && stands(other_id)
-                && ahead(&body.at).dot(to) > FACES_COS * away_m
-                && ahead(&other.body.at).dot(to) < -FACES_COS * away_m
-        });
-        other.is_some_and(|(other_id, _)| {
-            // No two pairs take turns at the same moment.
-            let pair = id.0.wrapping_add(other_id.0) % 7;
-            let turn = (self.seconds / HAS_THE_WORD_S + f64::from(pair as u32) * 0.31) as u64;
-            turn.is_multiple_of(2) == (id < *other_id)
-        })
+                && own_ahead.dot(to) > FACES_COS * away_m
+                && ahead(&other.body.at).dot(to) < -FACES_COS * away_m;
+            if talks {
+                // No two pairs take turns at the same moment.
+                let pair = id.0.wrapping_add(other_id.0) % 7;
+                let turn = (self.seconds / HAS_THE_WORD_S + f64::from(pair as u32) * 0.31) as u64;
+                company = Company {
+                    talks: true,
+                    has_the_word: turn.is_multiple_of(2) == (id < *other_id),
+                    sees: Some(sees),
+                };
+            } else if turned.abs() < HEAD_TURNS_RAD.0 {
+                nearest_m = away_m;
+                company.sees = Some(sees);
+            }
+        }
+        company
     }
 
     /// How someone is carried by what they stand on, in metres per second.
@@ -231,14 +323,41 @@ impl People {
     ) -> Result<(), RenderError> {
         let plays = |body: &Body| body.kind == StandIn::Strumming;
         let paddles = |body: &Body| body.kind == StandIn::Paddling;
-        let looks = Looks::of(id.0)
+        let (seconds, dt) = (self.seconds, self.dt);
+        let company = self.company(id, &body);
+        // Whoever has been standing for a while stands about.
+        let stance = self.drawn.get(&id).map_or(Stance::PLAIN, |drawn| {
+            let stands_about = body.kind == StandIn::Person
+                && !(body.raises || body.umbrella)
+                && drawn.stood_s > STANDS_ABOUT_AFTER_S;
+            if !stands_about {
+                return Stance::PLAIN;
+            }
+            let hands = Hands {
+                carries: body.carries,
+                talks: company.talks,
+                is_own: body.is_own,
+            };
+            drawn.manner.stance(seconds, hands)
+        });
+        let was = self.drawn.get(&id).map(|drawn| drawn.fineness);
+        let fineness = Fineness::seen(self.eye, body.at.translation, was);
+        let looks = Looks::with_guise(id.0, body.guise)
             .in_helmet(body.mount.is_some())
             .with_guitar(plays(&body))
             .with_paddle(paddles(&body))
             .with_phone(body.kind == StandIn::Filming)
             .in_costume(Costume::of(body.kind))
             .under_umbrella(body.umbrella)
-            .dressed_in(body.shirt);
+            .reading(stance.arms == Arms::AtPhone)
+            .seen_close(fineness == Fineness::Whole)
+            .dressed_in(body.shirt)
+            .as_tall_as(body.height_m);
+        let looks = if body.mount == Some(Mount::Horse) || body.mount == Some(Mount::Motorcycle) {
+            looks.in_trousers()
+        } else {
+            looks
+        };
         let holds = |body: &Body| {
             (
                 plays(body),
@@ -248,14 +367,17 @@ impl People {
                 body.umbrella,
             )
         };
-        let wears = |body: &Body| (body.shirt, body.mount.is_some(), holds(body));
-        let was = self.drawn.get(&id).map(|drawn| drawn.fineness);
-        let fineness = Fineness::seen(self.eye, body.at.translation, was);
+        let wears = |body: &Body, stance: &Stance| {
+            let reads = stance.arms == Arms::AtPhone;
+            let is_child = Looks::is_of_a_child(body.height_m);
+            let mount = body.mount.is_some();
+            (body.shirt, body.guise, is_child, mount, reads, holds(body))
+        };
         let dressed = self
             .drawn
             .get(&id)
-            .map(|drawn| (wears(&drawn.body), drawn.fineness));
-        if dressed.is_some_and(|dressed| dressed != (wears(&body), fineness)) {
+            .map(|drawn| (wears(&drawn.body, &drawn.stance), drawn.fineness));
+        if dressed.is_some_and(|dressed| dressed != (wears(&body, &stance), fineness)) {
             // Another shirt is another material, a helmet, a guitar or an umbrella another
             // part, and whoever comes near has finer ones: they are drawn afresh, in the pose
             // they were in.
@@ -267,15 +389,14 @@ impl People {
             }
             drawn.parts =
                 self.spawn(&body, (looks, fineness), &drawn.pose, render, &mut material)?;
-            drawn.body.shirt = body.shirt;
+            (drawn.body.shirt, drawn.body.guise) = (body.shirt, body.guise);
             drawn.fineness = fineness;
+            drawn.manner = Manner::of(id.0, &looks);
             self.drawn.insert(id, drawn);
         }
-        let dt = self.dt;
         let carried = self.carried_m_s(&body) * f64::from(dt);
-        let tells = self.has_the_word(id, &body);
         if let Some(drawn) = self.drawn.get_mut(&id) {
-            if drawn.goes(&body, dt, carried, tells) {
+            if drawn.goes(&body, (dt, seconds), carried, (company, stance)) {
                 let places = places(&body, looks, &drawn.pose);
                 for (part, place) in drawn.parts.iter().zip(places) {
                     render.set_instance_transform(*part, place)?;
@@ -283,7 +404,8 @@ impl People {
             }
             return Ok(());
         }
-        let pose = standing(&body, 0.0, 0.0);
+        let manner = Manner::of(id.0, &looks);
+        let pose = standing(&body, (0.0, 0.0), &manner, Stance::PLAIN);
         let parts = self.spawn(&body, (looks, fineness), &pose, render, &mut material)?;
         self.drawn.insert(
             id,
@@ -293,6 +415,7 @@ impl People {
                 body,
                 pose,
                 left: pose,
+                held: pose,
                 settled: 1.0,
                 // Nobody walks in step with whoever is beside them.
                 turns_rad: (id.0 % 7) as f32,
@@ -300,6 +423,16 @@ impl People {
                 sways_rad: (0.0, 0.0),
                 tells: false,
                 told_rad: 0.0,
+                manner,
+                stance: Stance::PLAIN,
+                settles_per_s: SETTLES_PER_S,
+                stood_s: 0.0,
+                face_rad: (0.0, 0.0),
+                breath_rad: (id.0 % 5) as f32,
+                puffed: 0.0,
+                greets: 0.0,
+                greeted_s: 0.0,
+                waves: false,
             },
         );
         Ok(())
@@ -336,26 +469,39 @@ impl People {
 
 /// Where each part of someone goes, in the order of [`Part::all`].
 fn places(body: &Body, looks: Looks, pose: &Pose) -> impl Iterator<Item = Transform> {
-    let frames = Frames::of(pose);
+    let frames = Frames::built(pose, built(looks));
     let scale = body.height_m / MADE_FOR_M;
     let (at, drop) = (body.at, Vec3::new(0.0, body.drop_m, 0.0));
-    Part::all(looks).map(move |(_, joint)| {
+    Part::all(looks).map(move |(part, joint)| {
         let (from, turned) = frames.at(joint);
         Transform {
             translation: at.translation + at.rotation.rotate(from * scale - drop).as_dvec3(),
             rotation: (at.rotation * turned).normalize(),
-            scale: Vec3::splat(scale),
+            scale: part.stretch(looks).mul_elements(frames.stretch(joint)) * scale,
         }
     })
 }
 
-/// How someone holds themselves who goes at a speed and is so far through a
-/// stride.
-fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
+/// How large somebody is, as a share of who bodies are made for.
+fn size_of(body: &Body) -> f32 {
+    (body.height_m / MADE_FOR_M).max(0.1)
+}
+
+/// How someone holds themselves who goes at a speed in metres per second and is so far through a
+/// stride, in radians, or stands about.
+fn standing(
+    body: &Body,
+    (speed_m_s, turns_rad): (f32, f32),
+    manner: &Manner,
+    stance: Stance,
+) -> Pose {
     let walks = if speed_m_s.abs() < STANDS_M_S {
-        Pose::standing()
+        manner.stood(stance)
     } else {
-        Pose::walking(speed_m_s, turns_rad)
+        // Short legs go as fast with more strides.
+        let speed_m_s = speed_m_s / size_of(body);
+        let strides = Pose::striding(speed_m_s, turns_rad, manner.long);
+        manner.walked(strides, speed_m_s, turns_rad)
     };
     match body.kind {
         StandIn::Person if body.umbrella || body.raises => walks.under_umbrella(),
@@ -408,10 +554,127 @@ impl Drawn {
         self.sways_rad.1 += (wanted.1 - self.sways_rad.1) * share;
     }
 
-    /// Moves them on to where they are now, `dt` seconds later, and says
+    /// Has them look at whoever there is, or about, greet them, and breathe, at a time in
+    /// seconds.
+    fn lives(&mut self, body: &Body, (dt, seconds): (f32, f64), company: &Company) {
+        let runs = self.speed_m_s > PUFFS_FROM_M_S;
+        let puffs = if runs { 1.0 / PUFFED_AFTER_S } else { -1.0 / RESTED_AFTER_S };
+        self.puffed = (self.puffed + puffs * dt).clamp(0.0, 1.0);
+        if self.fineness != Fineness::Whole {
+            // From farther off nobody sees it.
+            self.greets = 0.0;
+            return;
+        }
+        let (rest, puffed) = BREATHS_PER_S;
+        self.breath_rad += (rest + (puffed - rest) * self.puffed) * TAU * dt;
+        self.breath_rad = self.breath_rad.rem_euclid(TAU);
+        let walks = self.speed_m_s.abs() > STANDS_M_S;
+        let is_up = matches!(
+            body.kind,
+            StandIn::Person
+                | StandIn::Sitting
+                | StandIn::Strumming
+                | StandIn::Drumming
+                | StandIn::Gowned
+                | StandIn::BearingFlag
+                | StandIn::Riding
+                | StandIn::Paddling
+        );
+        let near = company
+            .sees
+            .filter(|(_, _, away_m)| company.talks || *away_m < NOTICES_M);
+        let reads = self.stance.arms == Arms::AtPhone;
+        let glance = self.manner.glances(seconds, walks);
+        let (left, up) = if !is_up {
+            (0.0, 0.0)
+        } else if company.talks {
+            near.map_or(glance, |(_, at, _)| at)
+        } else if reads {
+            READS_RAD
+        } else if body.is_own && walks {
+            (0.0, 0.0)
+        } else if let Some((_, at, _)) = near
+            && glance.0 != 0.0
+        {
+            // Now and then it is the other one that they look at.
+            at
+        } else {
+            glance
+        };
+        let share = (LOOKS_PER_S * dt).min(1.0);
+        let (aside, tall) = HEAD_TURNS_RAD;
+        self.face_rad.0 += (left.clamp(-aside, aside) - self.face_rad.0) * share;
+        self.face_rad.1 += (up.clamp(-tall, tall) - self.face_rad.1) * share;
+
+        // Whoever comes upon somebody may greet them, once.
+        let has_time = is_up && !company.talks && !reads && !body.is_own;
+        let met = company.sees.filter(|(_, _, away_m)| {
+            has_time && (GREETS_M.0..GREETS_M.1).contains(away_m)
+        });
+        let greets = met.and_then(|(other, _, _)| self.manner.greets(other));
+        if greets.is_some() {
+            self.greeted_s += dt;
+        } else if met.is_none() {
+            self.greeted_s = 0.0;
+        }
+        let is_at_it = greets.is_some() && self.greeted_s < GREETS_FOR_S;
+        if is_at_it {
+            let is_free = body.kind == StandIn::Person
+                && !(body.carries || body.raises || body.umbrella);
+            self.waves = greets == Some(true) && is_free;
+        }
+        let share = (GREETS_PER_S * dt).min(1.0);
+        self.greets += (if is_at_it { 1.0 } else { 0.0 } - self.greets) * share;
+        if self.greets < 0.01 {
+            self.greets = 0.0;
+        }
+    }
+
+    /// The same pose with the face, the breath and the greeting they are at.
+    fn alive(&self, mut pose: Pose, seconds: f64) -> Pose {
+        if self.fineness != Fineness::Whole {
+            return pose;
+        }
+        if self.greets > 0.0 && self.waves {
+            pose = pose.toward(&waving(pose, seconds), self.greets);
+        } else if self.greets > 0.0 {
+            // A nod goes down and comes up.
+            let nod = (self.greeted_s / GREETS_FOR_S * TAU).sin().max(0.0);
+            pose.face_rad.1 -= NODS_RAD * nod * self.greets;
+        }
+        pose.face_rad.0 += self.face_rad.0;
+        pose.face_rad.1 += self.face_rad.1;
+        // The shoulders follow the head a little.
+        if self.speed_m_s.abs() < STANDS_M_S && pose.hips_up_m.is_none() {
+            pose.twists_rad += self.face_rad.0 * 0.18;
+            pose.face_rad.0 -= self.face_rad.0 * 0.05;
+        }
+        let full = 0.5 - 0.5 * self.breath_rad.cos();
+        pose.breath = full * (0.6 + 1.4 * self.puffed);
+        pose.leans_rad += 0.03 * self.puffed * full;
+        pose.lids = if self.manner.blinks(seconds) { 1.0 } else { 0.0 };
+        if self.tells {
+            // Two beats that do not go together, as words do not.
+            let says = seconds * SAYS_PER_S * f64::from(TAU);
+            let says = says.sin() * 0.6 + (says * 0.43 + 1.0).sin() * 0.6;
+            pose.mouth = (says as f32).clamp(0.0, 1.0);
+        } else if self.puffed > 0.5 {
+            pose.mouth = 0.45;
+        }
+        pose
+    }
+
+    /// Moves them on to where they are now, `dt` seconds later at a time in seconds, and says
     /// whether anything of them moved. `carried` is how far what they stand on took them
     /// meanwhile, in metres.
-    fn goes(&mut self, body: &Body, dt: f32, carried: DVec3, tells: bool) -> bool {
+    fn goes(
+        &mut self,
+        body: &Body,
+        (dt, seconds): (f32, f64),
+        carried: DVec3,
+        (company, stance): (Company, Stance),
+    ) -> bool {
+        let tells = company.has_the_word;
         let went = body.at.translation - self.body.at.translation;
         let went_m = went.length();
         if went_m < PUT_THERE_M && dt > 0.0 {
@@ -435,7 +698,8 @@ impl Drawn {
             } else if body.kind == StandIn::Riding {
                 PEDALS_TURN_M
             } else {
-                stride_m(self.speed_m_s)
+                let size = size_of(body);
+                stride_m(self.speed_m_s / size) * self.manner.long * size
             };
             let mut turns = along_m / stride * TAU;
             if body.kind == StandIn::Paddling {
@@ -479,26 +743,44 @@ impl Drawn {
             || body.raises != self.body.raises
             || body.umbrella != self.body.umbrella
             || body.mount != self.body.mount;
-        if changes || tells != self.tells {
+        let shifts = stance != self.stance && self.speed_m_s.abs() < STANDS_M_S;
+        self.stance = stance;
+        if self.speed_m_s.abs() < STANDS_M_S {
+            self.stood_s += dt;
+        } else {
+            self.stood_s = 0.0;
+        }
+        if changes || shifts || tells != self.tells {
+            let is_quick = changes || !shifts;
+            self.settles_per_s = if is_quick { SETTLES_PER_S } else { SHIFTS_PER_S };
             self.tells = tells;
             self.told_rad = 0.0;
-            self.left = self.pose;
+            self.left = self.held;
             // Whoever has rolled over is the right way up again.
             self.left.tips_rad = ow_math::wrap_angle(f64::from(self.left.tips_rad)) as f32;
             self.settled = 0.0;
         }
-        self.settled = (self.settled + SETTLES_PER_S * dt).min(1.0);
+        self.settled = (self.settled + self.settles_per_s * dt).min(1.0);
+        self.lives(body, (dt, seconds), &company);
         self.told_rad += TELLS_PER_S * TAU * dt;
-        let mut wanted = standing(body, self.speed_m_s, self.turns_rad)
+        let mut wanted = standing(
+            body,
+            (self.speed_m_s, self.turns_rad),
+            &self.manner,
+            self.stance,
+        )
             .swayed(self.sways_rad.0, self.sways_rad.1);
         if tells {
             wanted = wanted.telling(self.told_rad);
         }
         let pose = if self.settled < 1.0 {
-            self.left.toward(&wanted, self.settled)
+            self.left.toward(&wanted, eased(self.settled))
         } else {
             wanted
         };
+        // What the face and the hands do beside goes on through a change.
+        self.held = pose;
+        let pose = self.alive(pose, seconds);
         let moved = body.at != self.body.at
             || body.height_m != self.body.height_m
             || pose.apart_rad(&self.pose) > STILL_RAD;
@@ -527,12 +809,14 @@ mod tests {
             raises: false,
             umbrella: false,
             mount: None,
+            guise: None,
+            is_own: false,
         }
     }
 
     /// How many parts somebody is drawn with: what they wear decides it.
     fn parts_of(id: NetId) -> usize {
-        Part::all(Looks::of(id.0)).count()
+        Part::all(Looks::of(id.0).seen_close(true)).count()
     }
 
     #[test]
@@ -645,7 +929,9 @@ mod tests {
     fn a_guitar_comes_with_whoever_plays_it_and_goes_when_they_stop() {
         let mut render = NullRender::new();
         let mut people = People::default();
-        let id = NetId(6);
+        // Whoever has a bag on puts it down to play.
+        let id = (1..50).find(|id| Looks::of(*id).bag() == ow_session::Bag::Bare);
+        let id = NetId(id.unwrap());
         let mut show = |kind: StandIn, frames: u32| {
             let mut arms = Vec::new();
             for _ in 0..frames {

@@ -685,6 +685,8 @@ impl Presenter {
                 raises: holds == Some(true),
                 umbrella,
                 mount: mount_of(entity, *kind, mounts),
+                guise: entity.guise,
+                is_own: self.umbrellas.own == Some(id),
             },
             _ => {
                 self.people.remove(id, render)?;
@@ -925,7 +927,7 @@ fn mesh_of(solid: Solid) -> MeshData {
 /// was them.
 fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Option<Looks> {
     let of = match kind {
-        _ if kind.is_person() => entity.id,
+        _ if kind.is_person() => entity,
         StandIn::Head
         | StandIn::Hips
         | StandIn::UpperArm
@@ -948,11 +950,17 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
                 .iter()
                 .filter(is_trunk)
                 .min_by(|a, b| apart(a).total_cmp(&apart(b)))?
-                .id
         }
         _ => return None,
     };
-    Some(Looks::of(of.0))
+    let looks = Looks::with_guise(of.id.0, of.guise);
+    // A grown person's looks do not go with somebody small. A limb does not say.
+    Some(match &entity.appearance {
+        Appearance::Figure { size, .. } if kind.is_person() => {
+            looks.as_tall_as(size.y.max(size.z))
+        }
+        _ => looks,
+    })
 }
 
 #[cfg(test)]
