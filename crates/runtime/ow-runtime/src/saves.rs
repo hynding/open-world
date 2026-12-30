@@ -204,7 +204,7 @@ impl SaveKeeper {
     /// what this gives.
     pub fn keep_at_hand(&mut self) -> SaveAtHand {
         let hand = SaveAtHand::default();
-        self.at_hand = Some((hand.clone(), 0.0));
+        self.at_hand = Some((hand.clone(), AT_HAND_EVERY_S));
         hand
     }
 
@@ -299,15 +299,19 @@ impl SaveKeeper {
     /// Makes the save at hand anew, when it is wanted and has grown old.
     fn lay_ready(&mut self, game: impl FnOnce() -> Option<SaveGame>) {
         let hand = match &mut self.at_hand {
-            Some((hand, age_s)) if *age_s >= AT_HAND_EVERY_S => {
-                *age_s = 0.0;
-                hand.clone()
-            }
+            Some((hand, age_s)) if *age_s >= AT_HAND_EVERY_S => hand.clone(),
             _ => return,
         };
-        let Some(game) = game().filter(|game| game.health > 0.0) else {
+        let Some(game) = game() else {
+            // Nobody plays yet: the first moment that somebody does is the one to have.
             return;
         };
+        if let Some((_, age_s)) = &mut self.at_hand {
+            *age_s = 0.0;
+        }
+        if game.health <= 0.0 {
+            return;
+        }
         let name = self.next_name(Why::Due);
         let note = format!("{name} {}", slot_after(self.next_slot));
         hand.fill(vec![
