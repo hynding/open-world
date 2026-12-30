@@ -99,7 +99,7 @@ fn outward(from: Plan, to: Plan) -> Option<(Plan, f64)> {
 }
 
 /// How far the origin is from the line between two places, in metres.
-fn from_origin_m(a: Plan, b: Plan) -> f64 {
+pub(crate) fn from_origin_m(a: Plan, b: Plan) -> f64 {
     let way = (b.0 - a.0, b.1 - a.1);
     let share = -(a.0 * way.0 + a.1 * way.1) / (way.0 * way.0 + way.1 * way.1).max(1e-9);
     let share = share.clamp(0.0, 1.0);
