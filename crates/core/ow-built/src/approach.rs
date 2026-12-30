@@ -239,6 +239,8 @@ impl Front<'_> {
             let out = (along.1, -along.0);
             let pieces = (long_m / FRONTAGE_PIECE_M).ceil().max(1.0) as usize;
             let piece_m = long_m / pieces as f64;
+            // Some walls on the map are shorter than twice the usual inset.
+            let inset_m = (long_m * 0.5).min(0.01);
             let mut last: Option<f64> = None;
             let mut wall = PavedWall {
                 long_m,
@@ -246,7 +248,7 @@ impl Front<'_> {
             };
             for edge in 0..=pieces {
                 // Not quite at the ends, where the street next to it might be met.
-                let along_m = (edge as f64 * piece_m).clamp(0.01, long_m - 0.01);
+                let along_m = (edge as f64 * piece_m).clamp(inset_m, long_m - inset_m);
                 let at = ahead(*from, along, along_m);
                 let deep = self.deep_m(at, out).filter(|_| long_m >= FRONTAGE_WALL_M);
                 let deep_m = deep.map(|(deep_m, _)| deep_m);
@@ -590,6 +592,15 @@ mod tests {
         let roads = std::mem::take(&mut tile.roads);
         assert!(frontages(&tile, &[]).is_empty());
         assert_eq!(frontages(&tile, &roads.iter().collect::<Vec<_>>()), laid);
+    }
+
+    #[test]
+    fn a_wall_of_a_centimetre_is_paved_round_like_any_other() {
+        let mut tile = sample();
+        let mut twin = tile.buildings[0].footprint[1];
+        twin.latitude_deg += 0.008 / 110_900.0;
+        tile.buildings[0].footprint.insert(2, twin);
+        assert!(!frontages(&tile, &[]).is_empty());
     }
 
     #[test]
