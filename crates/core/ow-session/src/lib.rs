@@ -18,6 +18,7 @@ mod group;
 mod guise;
 mod handover;
 mod home;
+mod keepsake;
 mod lasting;
 mod laws;
 mod lobby;
@@ -60,6 +61,7 @@ pub use handover::{
     HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
 };
 pub use home::KeptHome;
+pub use keepsake::{read_look, read_weather, write_look, write_weather};
 pub use lasting::{KeptBearing, KeptDog, KeptMark, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PLAYERS};
 pub use laws::{LAWS_FORMAT_VERSION, LAWS_MAGIC, MOST_ASKED_BYTES, Wanted, WorldLaws};
 pub use lobby::{
@@ -75,8 +77,9 @@ pub use modded::{
 };
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
-    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, Planned,
-    PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Police, Signal, Throws, message_kind,
+    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PHONE_CAMERA_LINE,
+    PLAY_FORMAT_VERSION, Planned, PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Police,
+    Signal, Throws, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};

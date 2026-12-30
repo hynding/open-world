@@ -2,7 +2,8 @@
 //!
 //! A player takes it out, reads the weather to come and the tides, and calls a cab.
 //! The cab takes them to the other end of the made-up coast for its fare. Someone
-//! short of money is not taken. After an earthquake there is no signal for a while.
+//! short of money is not taken. Bad weather is told of before anybody asks, and the camera
+//! is on the phone's last line, which puts the list away. After an earthquake there is no signal for a while.
 
 use super::town::choice_for;
 use super::town::choose;
@@ -22,6 +23,9 @@ const LEAST_CENTS: i64 = 310;
 
 /// How long phones have no signal after the earthquake in the check, in seconds.
 const JAMMED_S: f64 = 3.0;
+
+/// How a warning of the weather begins.
+const WARNING: &str = "Weather warning: ";
 
 /// What the check of the phone measured.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +50,8 @@ pub(super) fn start(physics: Box<dyn PhysicsPort>, dollars: f64) -> Result<Sessi
         let _ = config.rules.set("economy.starting_money", dollars);
         let _ = config.rules.set("ecology.plants", 0.0);
         let _ = config.rules.set("signal.jammed_s", JAMMED_S);
+        // A breath of wind is a danger to whoever set the rules so.
+        let _ = config.rules.set("warnings.gust_m_s", 1.0);
     })?;
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
@@ -71,7 +77,7 @@ pub fn check_phone(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PhoneRe
             format!("the phone does not say {words:?}: {:?}", status.panel)
         })
     };
-    has(&page(&mut session, "Weather")?, "Now: ")?;
+    has(&page(&mut session, "1 Weather")?, "Now: ")?;
     let sky = page(&mut session, "tides")?;
     for words in ["Sunrise at ", "Sunset at ", "moon"] {
         has(&sky, words)?;
@@ -108,14 +114,26 @@ pub fn check_phone(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PhoneRe
     has(&choose(&mut session, line)?, "You are short")?;
     choose(&mut session, 9)?;
 
+    let told = session.status();
+    has(&told, WARNING)?;
+    has(&told, "strong wind")?;
+    has(&page(&mut session, "1 Weather")?, WARNING)?;
+    let camera = choice_for(&session.status(), "Camera")?;
+    let held = choose(&mut session, camera)?;
+    expect(held.panel.is_empty(), || {
+        format!("the list stays before the camera: {:?}", held.panel)
+    })?;
+    session.set(|input| input.phone_presses += 1);
+    session.run("taking the phone out after a picture", 0.3)?;
+
     // After a strong earthquake nobody gets through for a while.
     let server = session.simulation.server_mut().ok_or("no server half")?;
     server.world_mut().insert_resource(Shake { magnitude: 7.0 });
     session.run("the ground shaking", 0.5)?;
-    has(&page(&mut session, "Weather")?, "no signal")?;
+    has(&page(&mut session, "1 Weather")?, "no signal")?;
     has(&page(&mut session, "cab")?, "no signal")?;
     session.run("getting through again", JAMMED_S)?;
-    has(&page(&mut session, "Weather")?, "Now: ")?;
+    has(&page(&mut session, "1 Weather")?, "Now: ")?;
     frames += session.frames;
     Ok(PhoneReport {
         fare_cents,

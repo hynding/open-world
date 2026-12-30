@@ -1,6 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Spelling, Steering};
+use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Shown, Spelling, Steering};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
 use crate::play::treads::Treads;
@@ -209,6 +209,11 @@ pub struct ClientContext<'a> {
     door: &'a mut Door,
     aside: &'a mut Aside,
     runs_store: &'a mut Option<Box<dyn ow_port_storage::StoragePort>>,
+    album_store: &'a mut Option<Box<dyn ow_port_storage::StoragePort>>,
+    /// The time the waves of another moment that is drawn were drawn at, in seconds.
+    film_sea_s: Option<f64>,
+    /// Whether the world waited for the player in this frame.
+    waited: bool,
     files: &'a mut Option<Box<dyn FilePort>>,
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
@@ -278,6 +283,35 @@ impl ClientContext<'_> {
     pub fn take_pictures(&mut self) -> bool {
         self.aside.picturing = true;
         self.can_wait
+    }
+
+    /// Says for this frame that the player takes pictures with what they have in the hand:
+    /// the world goes on. `unseen` is their own figure, if it would be in the way.
+    pub(crate) fn film_in_hand(&mut self, unseen: Option<NetId>) {
+        self.aside.picturing = true;
+        self.aside.in_hand = true;
+        self.aside.unseen = unseen.into_iter().collect();
+    }
+
+    /// Has another moment drawn in the next frame, in place of the world, which waits if it
+    /// can. All that is asked of this context then is answered as it was in that moment.
+    pub(crate) fn show_moment(&mut self, shown: Shown) {
+        self.aside.film = Some(shown);
+    }
+
+    /// Whether what is drawn is another moment than the present.
+    pub(crate) fn is_another_moment(&self) -> bool {
+        self.film_sea_s.is_some()
+    }
+
+    /// Whether the world waited for the player in this frame.
+    pub(crate) fn has_waited(&self) -> bool {
+        self.waited
+    }
+
+    /// The store for the player's pictures and films, once.
+    pub(crate) fn take_album_store(&mut self) -> Option<Box<dyn ow_port_storage::StoragePort>> {
+        self.album_store.take()
     }
 
     /// Says for this frame that a list of the client's own is open, with its
@@ -437,7 +471,8 @@ impl ClientContext<'_> {
     /// The server's time at the moment this player is drawn at, in seconds
     /// of play. `None` before the server has said anything of them.
     pub fn play_seconds(&self) -> Option<f64> {
-        self.status.map(|_| self.view.seconds(true))
+        let now_s = self.status.map(|_| self.view.seconds(true));
+        self.film_sea_s.or(now_s)
     }
 
     /// Sends this player's controls to the server. A message that is lost
@@ -632,6 +667,9 @@ pub struct Client {
     settings_keeper: Option<SettingsKeeper>,
     /// Where the player's runs of challenges are kept.
     runs_store: Option<Box<dyn ow_port_storage::StoragePort>>,
+    album_store: Option<Box<dyn ow_port_storage::StoragePort>>,
+    /// Whether another moment was drawn in the last frame.
+    showed_film: bool,
     /// How files are passed on and taken in.
     files: Option<Box<dyn FilePort>>,
     narrator: Narrator,
@@ -685,6 +723,8 @@ impl Client {
             settings: Settings::default(),
             settings_keeper: None,
             runs_store: None,
+            album_store: None,
+            showed_film: false,
             files: None,
             narrator: Narrator::default(),
             interpreter: crate::settings::Interpreter::default(),
@@ -1397,6 +1437,12 @@ impl Client {
         self.runs_store = Some(store);
     }
 
+    /// Keeps the player's pictures and films in a store, and brings back what is there. Without
+    /// one they last until the game is left.
+    pub fn keep_pictures(&mut self, store: Box<dyn ow_port_storage::StoragePort>) {
+        self.album_store = Some(store);
+    }
+
     /// Says whether the world is kept by this process alone, so that it can
     /// wait while the player takes pictures.
     pub(crate) fn set_can_wait(&mut self, can_wait: bool) {
@@ -1411,7 +1457,7 @@ impl Client {
     /// Whether the world waits, because the player is taking pictures of it or
     /// is in their settings.
     pub(crate) fn is_waiting(&self) -> bool {
-        self.can_wait && self.aside.is_away()
+        self.can_wait && self.aside.has_it_wait()
     }
 
     /// How fast the world goes, as a share of the usual: slower where a player with a world
@@ -1435,7 +1481,12 @@ impl Client {
 
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, real_seconds: f64) {
-        let elapsed_seconds = real_seconds * self.pace();
+        let waits = self.is_waiting();
+        let mut film = self.aside.film.take();
+        let elapsed_seconds = match &film {
+            Some(film) => film.elapsed_s,
+            None => real_seconds * self.pace(),
+        };
         let span = self.ports.telemetry.begin_span("client.receive");
         self.unheard_s += real_seconds.clamp(0.0, FRAME_COUNTS_S);
         self.receive();
@@ -1443,12 +1494,20 @@ impl Client {
         self.ask_laws();
         self.ask_look();
         // A world that waits is drawn as it was, with nothing on its way.
-        let world_seconds = if self.is_waiting() {
+        let world_seconds = if waits && film.is_none() {
             0.0
         } else {
             elapsed_seconds
         };
-        if self.view.updates() > 0 && !self.is_waiting() {
+        let comes_back = film.is_none() && std::mem::take(&mut self.showed_film);
+        if let Some(film) = &mut film {
+            self.showed_film = true;
+            self.snapshot = std::mem::take(&mut film.snapshot);
+            if !waits {
+                self.view.advance(real_seconds);
+            }
+        } else if self.view.updates() > 0 && (!waits || comes_back) {
+            let elapsed_seconds = world_seconds;
             self.view.advance(elapsed_seconds);
             let own = self.status.as_ref().and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
@@ -1466,15 +1525,17 @@ impl Client {
         self.wear_own_look();
         self.ports.telemetry.end_span(span);
         let span = self.ports.telemetry.begin_span("client.present");
-        if let Some(status) = &self.status {
+        let shown_status = film
+            .as_ref()
+            .map(|film| &film.status)
+            .or(self.status.as_ref());
+        if let Some(status) = shown_status {
             self.presenter.blow_from(status.weather.wind_from_rad());
             self.presenter
                 .rain_on(status.weather.rain_mm_h, status.follow);
         }
         // The camera is never far from what it follows.
-        let eye = self
-            .status
-            .as_ref()
+        let eye = shown_status
             .and_then(|status| status.follow)
             .and_then(|own| {
                 self.snapshot
@@ -1593,6 +1654,7 @@ impl Client {
             settings,
             settings_keeper,
             runs_store,
+            album_store,
             files,
             challenge_news,
             mod_sounds,
@@ -1604,7 +1666,11 @@ impl Client {
             own_look,
             ports,
             snapshot,
-            status: reworded.as_ref().or(status.as_ref()),
+            status: (film.as_ref().map(|film| &film.status))
+                .or(reworded.as_ref())
+                .or(status.as_ref()),
+            film_sea_s: film.as_ref().map(|film| film.sea_s),
+            waited: waits,
             damage: (damage, *damage_news),
             session,
             speech,
@@ -1631,6 +1697,7 @@ impl Client {
             door,
             aside,
             runs_store,
+            album_store,
             files,
             can_wait: *can_wait,
             device: devices.using(),

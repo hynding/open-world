@@ -20,6 +20,9 @@ pub const PLAY_FORMAT_VERSION: u32 = 91;
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
 const DRESSED_STEPS: f32 = 63.0;
+/// The line of a player's phone that leads to its camera. The camera and its pictures are the
+/// client's own, which opens them when this line is chosen.
+pub const PHONE_CAMERA_LINE: &str = "9 Camera, pictures and films";
 /// The most lines a status's panel carries; more are refused.
 pub const MAX_PANEL_LINES: usize = 12;
 /// The most big wheels a status tells of.

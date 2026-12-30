@@ -21,7 +21,7 @@ use ow_built::Escalator;
 use ow_math::DVec3;
 use ow_port_platform::{GamepadButton, InputEvent, Key, PointerButton, TouchPhase, Viewport};
 use ow_port_ui::PlacedWidget;
-use ow_session::{NetId, PlayerActivity, PlayerStatus, ReplicatedEntity};
+use ow_session::{NetId, PlayerActivity, PlayerStatus, ReplicatedEntity, Snapshot};
 use pad::Pad;
 use rig::Levers;
 pub(crate) use rig::{Learner, Learns};
@@ -88,6 +88,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) viewport: Viewport,
     /// Whether the player is taking pictures.
     pub(crate) picturing: bool,
+    /// Whether they do so with their phone in the hand.
+    pub(crate) in_hand: bool,
     /// Whether the player is watching a run of theirs again.
     pub(crate) watching: bool,
     /// Whether the player is in a challenge that is timed.
@@ -102,11 +104,28 @@ pub(crate) struct Moment<'a> {
     pub(crate) text_scale: f32,
 }
 
+/// Another moment that is drawn in place of the world as it is.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Shown {
+    /// Everybody and everything there.
+    pub(crate) snapshot: Snapshot,
+    /// How the player stood then.
+    pub(crate) status: PlayerStatus,
+    /// The time the waves were drawn at, in seconds.
+    pub(crate) sea_s: f64,
+    /// How long it is after what was drawn before it, in seconds.
+    pub(crate) elapsed_s: f64,
+}
+
 /// What of the client's own is in front of play.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Aside {
     /// The player is taking pictures.
     pub(crate) picturing: bool,
+    /// They do so with a phone in the hand, and the world goes on.
+    pub(crate) in_hand: bool,
+    /// What is drawn in the next frame in place of the world, if anything.
+    pub(crate) film: Option<Shown>,
     /// The player is watching a run of theirs again. The world goes on meanwhile.
     pub(crate) watching: bool,
     /// The player is choosing how they look, and sees themselves move about in it.
@@ -146,6 +165,11 @@ impl Aside {
     pub(crate) fn is_away(&self) -> bool {
         self.picturing || !self.list.is_empty()
     }
+
+    /// Whether a world of the player's own waits for them.
+    pub(crate) fn has_it_wait(&self) -> bool {
+        (self.picturing && !self.in_hand) || !self.list.is_empty() || self.film.is_some()
+    }
 }
 
 impl<'a> Moment<'a> {
@@ -165,6 +189,7 @@ impl<'a> Moment<'a> {
                 panel: &aside.list,
                 viewport,
                 picturing: aside.picturing,
+                in_hand: aside.in_hand,
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
                 making: false,
@@ -179,6 +204,7 @@ impl<'a> Moment<'a> {
             panel: status.map_or(&[], |status| status.panel.as_slice()),
             viewport,
             picturing: false,
+            in_hand: false,
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,

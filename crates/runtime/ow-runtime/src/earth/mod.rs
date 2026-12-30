@@ -82,6 +82,7 @@ mod spouts;
 mod sprinklers;
 mod squirrels;
 mod standing;
+mod studio;
 mod swash;
 mod terrain;
 mod tiles;

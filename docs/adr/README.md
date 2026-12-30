@@ -435,3 +435,6 @@ core crate, and any exception to the engineering standards.
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
 | [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |
+| [0820](0820-weather-warnings-come-on-the-phone.md) | Warnings of the weather come on the phone |
+| [0821](0821-films-are-cut-from-moments-of-play.md) | Films are cut from moments of play that the client keeps |
+| [0822](0822-the-core-is-given-copies-of-frames.md) | The core can ask for a copy of a frame, and for a focus |

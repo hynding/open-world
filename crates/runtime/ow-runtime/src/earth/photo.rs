@@ -4,8 +4,12 @@
 //! being played. Its lens can be drawn closer or wider, it can lean, let more
 //! or less light in, and see the place at another hour. A picture shows the
 //! scene without the interface, apart from the credits the map asks for.
+//!
+//! The camera of the player's phone is the same with the phone in the hand: it goes where they
+//! go, looks at what they look at or back at them, and the world goes on.
 
 use super::CameraPose;
+use crate::play::films::shot::Blur;
 use crate::play::text_width_px;
 use crate::{Device, KeyMap, Steering};
 use ow_geo::{Geodetic, LocalFrame};
@@ -58,6 +62,12 @@ const SAID_S: f64 = 4.0;
 const WORDS_PX: f32 = 16.0;
 const WORDS_UP_PX: f32 = 52.0;
 const WORDS_IN_PX: f32 = 16.0;
+/// How far from their eyes somebody holds the phone who takes a picture of themselves, in
+/// metres, and how far round their face it goes, in radians.
+const ARM_M: f64 = 1.05;
+const ROUND_FACE_RAD: f64 = 1.1;
+/// The lens of such a picture.
+const SELF_LENS_RAD: f64 = 1.0;
 
 /// The camera of photo mode.
 #[derive(Debug, Clone)]
@@ -80,6 +90,10 @@ pub(super) struct Photo {
     /// What came of the last picture, and for how many more seconds it is
     /// said.
     said: (String, f64),
+    /// How much of what is not in the middle is blurred.
+    pub(super) blur: Blur,
+    /// Whether it is the player's phone, and if so, whether it looks back at them.
+    hand: Option<bool>,
 }
 
 /// What a frame of photo mode asks of the viewer.
@@ -107,7 +121,57 @@ impl Photo {
             away: 0,
             quiet: false,
             said: (String::new(), 0.0),
+            blur: Blur::None,
+            hand: None,
         }
+    }
+
+    /// The player's phone in their hand, which looks where they look, or at them with `front`.
+    pub(super) fn in_hand(pose: CameraPose, front: bool) -> Self {
+        let mut photo = Self {
+            hand: Some(false),
+            ..Self::from_view(pose)
+        };
+        photo.pose.pitch_rad = 0.0;
+        if front {
+            photo.turn_phone();
+        }
+        photo
+    }
+
+    /// Whether it is the phone in the player's hand.
+    pub(super) fn is_in_hand(&self) -> bool {
+        self.hand.is_some()
+    }
+
+    /// Whether it looks at the player who holds it.
+    pub(super) fn is_of_self(&self) -> bool {
+        self.hand == Some(true)
+    }
+
+    fn turn_phone(&mut self) {
+        let front = !self.is_of_self();
+        self.hand = Some(front);
+        self.pose.heading_rad = wrap_angle(self.pose.heading_rad + std::f64::consts::PI);
+        self.pose.pitch_rad = -self.pose.pitch_rad;
+        self.lens_rad = if front { SELF_LENS_RAD } else { USUAL_LENS_RAD };
+    }
+
+    /// Holds the phone where the player's eyes are, or at arm's length before the face of
+    /// somebody who faces `faces_rad`, a compass heading.
+    pub(super) fn hold(&mut self, eyes: Geodetic, faces_rad: f64) {
+        self.pose.position = eyes;
+        if !self.is_of_self() {
+            return;
+        }
+        let back_rad = faces_rad + std::f64::consts::PI;
+        let off = wrap_angle(self.pose.heading_rad - back_rad);
+        self.pose.heading_rad = wrap_angle(back_rad + off.clamp(-ROUND_FACE_RAD, ROUND_FACE_RAD));
+        self.pose.pitch_rad = self.pose.pitch_rad.clamp(-0.7, 0.5);
+        let (sin, cos) = self.pose.heading_rad.sin_cos();
+        let (rise, level) = self.pose.pitch_rad.sin_cos();
+        let looks = DVec3::new(sin * level, rise, -cos * level);
+        self.pose.position = Geodetic::from_ecef(LocalFrame::at(eyes).to_world(looks * -ARM_M));
     }
 
     pub(super) fn is_looking(&self) -> bool {
@@ -154,6 +218,8 @@ impl Photo {
                     Key::P | Key::Escape | Key::C => asked = Asked::Leave,
                     Key::Space | Key::Enter if self.away == 0 => self.away = AWAY_FRAMES,
                     Key::H => self.quiet = !self.quiet,
+                    Key::G => self.blur = self.blur.next(),
+                    Key::V if self.is_in_hand() => self.turn_phone(),
                     Key::Digit0 => {
                         self.lens_rad = USUAL_LENS_RAD;
                         (self.lean_rad, self.stops, self.hours) = (0.0, 0.0, 0.0);
@@ -198,13 +264,24 @@ impl Photo {
                 * share,
         );
         self.draw_closer(CLOSER_PER_S.powf(self.axis(Key::R, Key::X) * seconds));
-        self.lean_rad = (self.lean_rad + self.axis(Key::F, Key::V) * LEAN_RAD_S * seconds)
-            .clamp(-MOST_LEAN_RAD, MOST_LEAN_RAD);
+        // On a phone the key turns it round.
+        let leans = if self.is_in_hand() {
+            0.0
+        } else {
+            self.axis(Key::F, Key::V)
+        };
+        self.lean_rad =
+            (self.lean_rad + leans * LEAN_RAD_S * seconds).clamp(-MOST_LEAN_RAD, MOST_LEAN_RAD);
         self.stops = (self.stops + self.axis(Key::I, Key::B) * STOPS_PER_S * seconds)
             .clamp(-MOST_STOPS, MOST_STOPS);
         self.hours =
             (self.hours + self.axis(Key::Period, Key::Comma) * HOURS_PER_S * seconds) % 24.0;
-        self.go(steering, seconds, subject, ground_m);
+        if self.is_in_hand() {
+            // The sky over a world that goes on is the one there is.
+            self.hours = 0.0;
+        } else {
+            self.go(steering, seconds, subject, ground_m);
+        }
 
         self.said.1 = (self.said.1 - seconds).max(0.0);
         if self.away > 0 {
@@ -282,6 +359,8 @@ impl Photo {
         }
         let text = if self.said.1 > 0.0 {
             self.said.0.clone()
+        } else if self.is_in_hand() {
+            phone_words(device, keys)
         } else {
             let minutes = (hour.rem_euclid(24.0) * 60.0) as u32;
             let world = if waits { "" } else { " The world goes on." };
@@ -304,7 +383,7 @@ impl Photo {
                     format!(
                         "Photo mode.{world} {} takes the picture, {} goes back.\n\
                          {} move; {} or the wheel change the lens; {} the light;\n\
-                         {} and {} the hour; {} lean; 0 sets all back; {} hides this.\n{now}",
+                         {} and {} the hour; {} lean; {} blurs; 0 sets all back; {} hides this.\n{now}",
                         keys.key_for(Key::Space).words(),
                         keys.key_for(Key::P).words(),
                         all(&[Key::W, Key::A, Key::S, Key::D, Key::Q, Key::E]),
@@ -313,6 +392,7 @@ impl Photo {
                         on(Key::Comma),
                         on(Key::Period),
                         all(&[Key::F, Key::V]),
+                        keys.key_for(Key::G).words(),
                         keys.key_for(Key::H).words(),
                     )
                 }
@@ -320,7 +400,7 @@ impl Photo {
                     "Photo mode.{world} A takes the picture, B goes back.\n\
                      The left stick, X and LB move; the triggers change the lens;\n\
                      D-pad up and down the light, left and right the hour; \
-                     Y and the right stick lean.\n{now}"
+                     Y and the right stick lean; RB blurs.\n{now}"
                 ),
                 Device::Touch => format!("Photo mode.{world} {now}"),
             }
@@ -344,6 +424,31 @@ impl Photo {
                 color: [1.0; 4],
             },
         }]
+    }
+}
+
+/// Which keys do what with the phone's camera, for whoever plays with `device`.
+fn phone_words(device: Device, keys: &KeyMap) -> String {
+    let on = |key: Key| keys.key_for(key).words();
+    match device {
+        Device::Keyboard => format!(
+            "Phone camera. {} takes the picture, {} turns it round, {} puts it away.\n\
+             {}, {}, {}, {} walk; {}, {} or the wheel change the lens; {} blurs.",
+            on(Key::Space),
+            on(Key::V),
+            on(Key::P),
+            on(Key::W),
+            on(Key::A),
+            on(Key::S),
+            on(Key::D),
+            on(Key::R),
+            on(Key::X),
+            on(Key::G),
+        ),
+        Device::Gamepad => "Phone camera. A takes the picture, Y turns it round, B puts it away.\n\
+             The triggers change the lens; RB blurs."
+            .to_owned(),
+        Device::Touch => "Phone camera".to_owned(),
     }
 }
 
@@ -416,6 +521,51 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(photo.name(13.51), "open-world_34.00000_-118.50000_1330");
+    }
+
+    #[test]
+    fn what_the_keys_do_is_in_every_book() {
+        use crate::settings::Language;
+        let (photo, _) = camera();
+        for photo in [photo.clone(), Photo::in_hand(photo.pose, false)] {
+            for device in [Device::Keyboard, Device::Gamepad, Device::Touch] {
+                for placed in photo.widgets(12.0, true, device, &KeyMap::default()) {
+                    let Widget::Text { text, .. } = placed.widget else {
+                        panic!("a picture among the words");
+                    };
+                    for language in [Language::Spanish, Language::Arabic] {
+                        let said = language.line(&text);
+                        for line in text.lines() {
+                            assert!(!said.contains(line), "{language:?}: {line}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_phone_stays_in_the_hand_and_looks_ahead_or_back_at_its_holder() {
+        let (photo, near) = camera();
+        let eyes = photo.pose.position;
+        let mut phone = Photo::in_hand(photo.pose, false);
+        run(&mut phone, &[key(Key::W, true)], 1.0, near);
+        phone.hold(eyes, 0.0);
+        assert_eq!(phone.pose.position, eyes);
+        assert!(phone.pose.heading_rad.abs() < 1e-9);
+        // Turned round it is before the face, however far they turn it.
+        run(&mut phone, &[key(Key::V, true)], 0.05, near);
+        assert!(phone.is_of_self());
+        for heading_rad in [3.0, 0.4, -2.0] {
+            phone.pose.heading_rad = heading_rad;
+            phone.hold(eyes, 0.0);
+            let at = LocalFrame::at(eyes).to_local(phone.pose.position.to_ecef());
+            assert!((at.length() - ARM_M).abs() < 1e-3);
+            assert!(at.z < -0.3, "{at:?} is not north of whoever looks north");
+        }
+        run(&mut phone, &[key(Key::V, true)], 0.05, near);
+        assert!(!phone.is_of_self());
+        assert_eq!(phone.lens_rad, USUAL_LENS_RAD);
     }
 
     #[test]
