@@ -4,8 +4,8 @@
 
 use super::{PetUnit, TOLD_FOR_S};
 use crate::ServerContext;
-use crate::play::server::PlayServer;
 use crate::play::server::town::Panel;
+use crate::play::server::{PlayServer, Player};
 use ow_character::Mode;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::{Companion, Effect};
@@ -19,6 +19,13 @@ use ow_wildlife::{Pet, PetKind, PetMood};
 const REACH_HEIGHT_M: f64 = 2.0;
 /// How much farther off a pet may go before what is done with it is over, in metres.
 const LEAVES_M: f64 = 2.5;
+/// Nearer than this a pet is on somebody rather than before them, in metres.
+const AT_THEM_M: f64 = 0.4;
+/// A pet counts as so many times as far off as it is, less the cosine of how far aside of the
+/// way a player looks it is.
+const BEHIND_COUNTS: f64 = 1.05;
+/// A pet is before a player when that cosine is more than this.
+const BEFORE_THEM: f64 = 0.7;
 /// How well a cat knows whoever has won it, and any animal whoever has adopted it, 0 to 1.
 const TRUSTS_AT_FIRST: f64 = 0.25;
 /// How far ahead of a player an animal gets out of its carrier, in metres.
@@ -60,16 +67,31 @@ impl PetUnit {
 }
 
 impl PlayServer {
-    /// The pet nearest to a place that is in reach.
-    fn pet_near(&self, place: Geodetic) -> Option<&PetUnit> {
-        self.pets
-            .units
-            .iter()
-            .filter(|unit| unit.is_there())
-            .filter_map(|unit| Some((reach_m(unit.place, place)?, unit)))
-            .filter(|(away_m, _)| *away_m <= self.pets.dog_rules.reach_m)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, unit)| unit)
+    /// The pet in reach of a player that they mean, and how far off the way they look it is, as
+    /// a cosine: the nearest, but one before them rather than one at their back. One on their
+    /// shoulder is before nobody.
+    fn pet_near(
+        &self,
+        player: &Player,
+        is_meant: impl Fn(&PetUnit) -> bool,
+    ) -> Option<(&PetUnit, f64)> {
+        let frame = LocalFrame::at(player.place);
+        let looks = ow_character::heading_vector(player.looks_rad);
+        let in_reach = self.pets.units.iter().filter_map(|unit| {
+            let away_m = reach_m(unit.place, player.place)?;
+            if !unit.is_there() || !is_meant(unit) || away_m > self.pets.dog_rules.reach_m {
+                return None;
+            }
+            let to = frame.to_local(unit.place.to_ecef());
+            let before = if away_m > AT_THEM_M {
+                (to.x * looks.x + to.z * looks.z) / away_m
+            } else {
+                0.0
+            };
+            Some((away_m.max(1.0) * (BEHIND_COUNTS - before), (unit, before)))
+        });
+        let meant = in_reach.min_by(|a, b| a.0.total_cmp(&b.0));
+        meant.map(|(_, unit)| unit)
     }
 
     /// How many pets a player has.
@@ -98,41 +120,78 @@ impl PlayServer {
     }
 
     /// Whether a player carries something a cat would come for.
-    pub(in crate::play::server) fn smells_of_treats(
-        &self,
-        player: &crate::play::server::Player,
-    ) -> bool {
+    pub(in crate::play::server) fn smells_of_treats(&self, player: &Player) -> bool {
         self.treat_in(&player.inventory).is_some()
     }
 
-    /// What the use control would do with a pet or a cat of the town, if one is in reach.
+    /// What the use control would do with a pet that is not a player's own, or a cat of the
+    /// town, if one is in reach.
     pub(in crate::play::server) fn pet_prompt(
         &self,
-        player_place: Geodetic,
-        peer: Option<PeerId>,
+        player: &Player,
+        peer: PeerId,
     ) -> Option<String> {
-        if let Some(unit) = self.pet_near(player_place) {
-            let name = unit.name();
+        if let Some((unit, _)) = self.pet_near(player, |unit| unit.owner != Some(peer)) {
             return match (unit.owner, unit.pet.mood) {
                 (_, PetMood::Cowering | PetMood::Fetching | PetMood::Bringing) => None,
                 (None, PetMood::Stray) => Some(format!(
                     "Press E to make friends with the {}",
                     unit.kind.word()
                 )),
-                (Some(owner), _) if Some(owner) == peer => {
-                    Some(format!("Press E to see to {name}"))
-                }
-                (Some(_), _) => Some(format!("Press E to stroke {name}")),
+                (Some(_), _) => Some(format!("Press E to stroke {}", unit.name())),
                 (None, _) => None,
             };
         }
-        let (reach_m, peer) = (self.pets.dog_rules.reach_m, peer?);
-        self.wildlife.cat_near(player_place, reach_m)?;
+        let reach_m = self.pets.dog_rules.reach_m;
+        self.wildlife.cat_near(player.place, reach_m)?;
         Some(if self.treat_of(peer).is_some() {
             "Press E to give the cat a treat".to_owned()
         } else {
             "A cat. It may be yours for a pet treat.".to_owned()
         })
+    }
+
+    /// The same for a player's own pets: any in reach, or only one they look at.
+    pub(in crate::play::server) fn own_pet_prompt(
+        &self,
+        player: &Player,
+        peer: PeerId,
+        looks_at_it: bool,
+    ) -> Option<String> {
+        let (unit, before) = self.own_pet_near(player, peer)?;
+        let is_told = self.can_pet(peer) && (!looks_at_it || before > BEFORE_THEM);
+        is_told.then(|| format!("Press E to see to {}", unit.name()))
+    }
+
+    fn own_pet_near(&self, player: &Player, peer: PeerId) -> Option<(&PetUnit, f64)> {
+        self.pet_near(player, |unit| {
+            let is_busy = matches!(
+                unit.pet.mood,
+                PetMood::Cowering | PetMood::Fetching | PetMood::Bringing
+            );
+            unit.owner == Some(peer) && !is_busy
+        })
+    }
+
+    /// Opens what a player can do with the one of their own pets that they mean.
+    pub(in crate::play::server) fn use_own_pet(&mut self, peer: PeerId) {
+        if !self.can_pet(peer) {
+            return;
+        }
+        let player = self.players.get(&peer);
+        let near = player.and_then(|player| self.own_pet_near(player, peer));
+        let Some(id) = near.map(|(unit, _)| unit.id) else {
+            return;
+        };
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.panel = Panel::Pet {
+                pet: AtPet {
+                    id,
+                    gives_away: false,
+                },
+                said: String::new(),
+            };
+        }
     }
 
     /// Whether a player has their hands free for an animal.
@@ -147,7 +206,7 @@ impl PlayServer {
         })
     }
 
-    /// Acts on the use control for a pet or a cat of the town. Returns true when it did
+    /// Acts on the use control for a pet that is not the player's own or a cat of the town. Returns true when it did
     /// something.
     pub(in crate::play::server) fn use_pet(
         &mut self,
@@ -157,13 +216,15 @@ impl PlayServer {
         if !self.can_pet(peer) {
             return false;
         }
-        let Some(place) = self.players.get(&peer).map(|player| player.place) else {
+        let Some(player) = self.players.get(&peer) else {
             return false;
         };
-        if self.pet_prompt(place, Some(peer)).is_none() {
+        let place = player.place;
+        if self.pet_prompt(player, peer).is_none() {
             return false;
         }
-        let Some((id, owner)) = self.pet_near(place).map(|unit| (unit.id, unit.owner)) else {
+        let near = self.pet_near(player, |unit| unit.owner != Some(peer));
+        let Some((id, owner)) = near.map(|(unit, _)| (unit.id, unit.owner)) else {
             return self.win_cat(peer, place, context);
         };
         let said = match owner {
@@ -189,18 +250,6 @@ impl PlayServer {
                     );
                     format!("The {kind} is yours. Its name is {name}.")
                 }
-            }
-            Some(owner) if owner == peer => {
-                if let Some(player) = self.players.get_mut(&peer) {
-                    player.panel = Panel::Pet {
-                        pet: AtPet {
-                            id,
-                            gives_away: false,
-                        },
-                        said: String::new(),
-                    };
-                }
-                return true;
             }
             Some(_) => {
                 let Some(unit) = self.pet_mut(id) else {
@@ -363,13 +412,13 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> String {
         let nobody = "There is no animal here to give it to.".to_owned();
-        let Some(place) = self.players.get(&peer).map(|player| player.place) else {
+        let Some(player) = self.players.get(&peer) else {
             return nobody;
         };
+        let place = player.place;
         if let Some(id) = self
-            .pet_near(place)
-            .filter(|unit| unit.owner.is_some())
-            .map(|unit| unit.id)
+            .pet_near(player, |unit| unit.owner.is_some())
+            .map(|(unit, _)| unit.id)
         {
             return self.feeds(peer, id, item, context);
         }
@@ -458,7 +507,7 @@ impl PlayServer {
     /// The lines of what a player can do with one of their pets.
     pub(in crate::play::server) fn pet_lines(
         &self,
-        player: &crate::play::server::Player,
+        player: &Player,
         at: AtPet,
         said: &str,
     ) -> Vec<String> {
