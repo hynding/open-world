@@ -10,7 +10,7 @@ use crate::earth::built::BuiltLayer;
 use crate::earth::drives::DriveLayer;
 use crate::earth::terrain::{TerrainLayer, picture_of};
 use crate::play::inside_footprint;
-use ow_built::{Building, GeoPoint, Road};
+use ow_built::{Building, GeoPoint, Planting, Road, planting_at, verge_beside_m};
 use ow_ecology::Growth;
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, SeededRng, Transform};
@@ -53,6 +53,10 @@ const TONES: (f32, f32) = (0.55, 1.6);
 const UNEVEN: f64 = 0.25;
 /// How far off a road and a wall none stands, in metres.
 const CLEAR_M: f64 = 0.12;
+/// How high over the ground the grass beside a street grows, in metres, and its colour, red,
+/// green and blue as linear shares.
+const VERGE_OVER_M: f64 = 0.06;
+const VERGE_COLOR: [f32; 3] = [0.115, 0.165, 0.045];
 /// By how much the grass of the season has to change for the patches to be made anew.
 const GRASS_SEEN: f64 = 0.12;
 
@@ -63,6 +67,42 @@ pub(crate) struct Covers {
     outlines: Vec<Vec<(f64, f64)>>,
     /// The middles of roads, each with how far the road reaches to each side, in metres.
     lines: Vec<(GeoPoint, GeoPoint, f64)>,
+    /// Those of them that have a planted strip on both sides.
+    planted: Vec<Beside>,
+}
+
+/// A straight piece of a road with a planted strip on both sides.
+struct Beside {
+    road: Road,
+    /// Which of `Covers::lines` it is.
+    line: usize,
+    /// How long the road is, how far along it the piece begins and how long that is, and how
+    /// far from its middle the strip begins and ends, in metres.
+    long_m: f64,
+    from_m: f64,
+    piece_m: f64,
+    strip_m: (f64, f64),
+}
+
+/// How far a place is from a line between two others, in metres, on its left if above 0, and
+/// how far along the line it is, as a share of it.
+fn beside(at: GeoPoint, a: GeoPoint, b: GeoPoint) -> (f64, f64) {
+    let east = MEAN_RADIUS_M.to_radians() * at.latitude_deg.to_radians().cos();
+    let north = MEAN_RADIUS_M.to_radians();
+    let from = |place: GeoPoint| {
+        (
+            (place.longitude_deg - at.longitude_deg) * east,
+            (place.latitude_deg - at.latitude_deg) * north,
+        )
+    };
+    let (a, b) = (from(a), from(b));
+    let way = (b.0 - a.0, b.1 - a.1);
+    let square = (way.0 * way.0 + way.1 * way.1).max(1e-9);
+    let share = (-(a.0 * way.0 + a.1 * way.1) / square).clamp(0.0, 1.0);
+    let foot = (a.0 + way.0 * share, a.1 + way.1 * share);
+    let is_left = way.1 * foot.0 - way.0 * foot.1 > 0.0;
+    let away_m = foot.0.hypot(foot.1);
+    (if is_left { away_m } else { -away_m }, share)
 }
 
 /// Whether a run of points comes near an area, by the box they lie in.
@@ -94,12 +134,34 @@ impl Covers {
         for road in roads {
             let reach_m = road.reaches_m() + CLEAR_M;
             let wide = area.expanded(reach_m / MEAN_RADIUS_M / area.south_rad.cos().max(0.1));
-            for pair in road.points.windows(2) {
+            let strip_m = verge_beside_m(road.kind);
+            let pieces: Vec<f64> = road
+                .points
+                .windows(2)
+                .map(|pair| match pair {
+                    [a, b] => beside(a.point, b.point, b.point).0.abs(),
+                    _ => 0.0,
+                })
+                .collect();
+            let mut from_m = 0.0;
+            for (pair, piece_m) in road.points.windows(2).zip(&pieces) {
                 if let [a, b] = pair
                     && touches(&wide, [a.point, b.point].into_iter())
                 {
+                    if let Some((near_m, far_m)) = strip_m {
+                        let half_m = f64::from(road.width_m) * 0.5;
+                        self.planted.push(Beside {
+                            road: road.clone(),
+                            line: self.lines.len(),
+                            long_m: pieces.iter().sum(),
+                            from_m,
+                            piece_m: *piece_m,
+                            strip_m: (half_m + near_m, half_m + far_m),
+                        });
+                    }
                     self.lines.push((a.point, b.point, reach_m));
                 }
+                from_m += piece_m;
             }
         }
     }
@@ -114,24 +176,42 @@ impl Covers {
     }
 
     pub(crate) fn hides(&self, at: GeoPoint) -> bool {
-        let east = MEAN_RADIUS_M.to_radians() * at.latitude_deg.to_radians().cos();
-        let north = MEAN_RADIUS_M.to_radians();
-        let from = |place: GeoPoint| {
-            (
-                (place.longitude_deg - at.longitude_deg) * east,
-                (place.latitude_deg - at.latitude_deg) * north,
-            )
-        };
-        self.lines.iter().any(|(a, b, reach_m)| {
-            let (a, b) = (from(*a), from(*b));
-            let way = (b.0 - a.0, b.1 - a.1);
-            let square = (way.0 * way.0 + way.1 * way.1).max(1e-9);
-            let share = (-(a.0 * way.0 + a.1 * way.1) / square).clamp(0.0, 1.0);
-            (a.0 + way.0 * share).hypot(a.1 + way.1 * share) < *reach_m
-        }) || self
-            .outlines
+        self.lines
+            .iter()
+            .any(|(a, b, reach_m)| beside(at, *a, *b).0.abs() < *reach_m)
+            || self.is_in_outline(at)
+    }
+
+    fn is_in_outline(&self, at: GeoPoint) -> bool {
+        self.outlines
             .iter()
             .any(|outline| inside_footprint(outline, (at.longitude_deg, at.latitude_deg)))
+    }
+
+    /// Whether a place is on the grass between the kerb and the pavement of a street.
+    fn is_on_verge(&self, at: GeoPoint) -> bool {
+        let is_grass = |strip: &Beside| {
+            let (a, b, _) = self.lines.get(strip.line)?;
+            let (aside_m, share) = beside(at, *a, *b);
+            let grows_m = strip.strip_m.0 + CLEAR_M..strip.strip_m.1 - CLEAR_M;
+            // Past its ends a place is as far off, but not beside it.
+            let is_beside = share > 0.0 && share < 1.0;
+            if !is_beside || !grows_m.contains(&aside_m.abs()) {
+                return None;
+            }
+            let along = (strip.from_m + strip.piece_m * share) / strip.long_m.max(1e-6);
+            let planting = planting_at(&strip.road, strip.long_m, along, aside_m > 0.0);
+            // Another road there has its own surface over it.
+            let is_crossed = || {
+                self.lines.iter().any(|(from, to, reach_m)| {
+                    let is_own = strip.road.points.iter().any(|point| point.point == *from)
+                        && strip.road.points.iter().any(|point| point.point == *to);
+                    !is_own && beside(at, *from, *to).0.abs() < *reach_m
+                })
+            };
+            Some(planting == Planting::Grass && !is_crossed())
+        };
+        self.planted.iter().find_map(is_grass).unwrap_or(false) && !self.is_in_outline(at)
     }
 }
 
@@ -425,6 +505,10 @@ impl LawnLayer {
         let ground = |at: GeoPoint| {
             let (latitude, longitude) =
                 (at.latitude_deg.to_radians(), at.longitude_deg.to_radians());
+            if covers.is_on_verge(at) {
+                let ground_m = terrain.ground_height_m(latitude, longitude)?;
+                return Some((ground_m + VERGE_OVER_M, VERGE_COLOR));
+            }
             let tile = tiles.iter().find(|tile| {
                 TileId::containing(tile.id().level, latitude, longitude) == tile.id()
             })?;
@@ -558,6 +642,53 @@ mod tests {
             assert!(at[2].abs() > 2.0, "{at:?} is on the path");
         }
         assert!(tufts_of(id, &frame, &|_| None).indices.is_empty());
+    }
+
+    #[test]
+    fn grass_grows_beside_a_street_with_houses_where_the_strip_is_planted_with_it() {
+        let area = patch().bounds();
+        let middle = area.center();
+        let (latitude, longitude) = (
+            middle.latitude_rad.to_degrees(),
+            middle.longitude_rad.to_degrees(),
+        );
+        let east = MEAN_RADIUS_M.to_radians() * middle.latitude_rad.cos();
+        let north = MEAN_RADIUS_M.to_radians();
+        let point = |east_m: f64| RoadPoint {
+            point: GeoPoint::new(longitude + east_m / east, latitude),
+            height_m: 30.0,
+        };
+        let road = Road {
+            points: vec![point(-200.0), point(0.0), point(200.0)],
+            width_m: 8.0,
+            kind: RoadKind::Residential,
+            ..Road::default()
+        };
+        let mut covers = Covers::default();
+        covers.add(&area.expanded(1e-4), &[], std::slice::from_ref(&road));
+        let grows = |east_m: f64, north_m: f64| {
+            covers.is_on_verge(GeoPoint::new(
+                longitude + east_m / east,
+                latitude + north_m / north,
+            ))
+        };
+        let (from_m, to_m) = verge_beside_m(RoadKind::Residential).unwrap();
+        let on = 4.0 + f64::midpoint(from_m, to_m);
+        let mut green = 0;
+        for place in 0..40 {
+            let east_m = f64::from(place) * 10.0 - 196.0;
+            for side in [-1.0, 1.0] {
+                let share = (east_m + 200.0) / 400.0;
+                let is_grass = planting_at(&road, 400.0, share, side > 0.0) == Planting::Grass;
+                green += u32::from(is_grass);
+                assert_eq!(grows(east_m, on * side), is_grass, "{east_m} {side}");
+                assert!(!grows(east_m, (4.0 + from_m - 0.1) * side));
+                assert!(!grows(east_m, (4.0 + to_m + 0.1) * side));
+            }
+        }
+        assert!((30..70).contains(&green), "{green} of 80");
+        // Nothing grows on the road past where it ends.
+        assert!(!grows(200.0 + on, 0.0));
     }
 
     #[test]

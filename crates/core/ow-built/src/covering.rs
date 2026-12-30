@@ -4,7 +4,7 @@
 //! are multiplied into the roof's own colour. A face of a roof is cut where
 //! the picture begins again, and lies on it so that the courses run level.
 
-use crate::facade::{ALL_CELLS, CELL_PX, Dot, cell_uv, shaded};
+use crate::facade::{ALL_CELLS, CELL_PX, Dot, WALL_CELLS, cell_uv, shaded};
 use crate::mesh::BuiltMesh;
 use ow_math::DVec3;
 
@@ -114,7 +114,7 @@ impl Covering {
         let side = f64::from(ALL_CELLS);
         cell_uv(
             across * side,
-            side + (number + down) * f64::from(CELLS_HIGH),
+            f64::from(WALL_CELLS) + (number + down) * f64::from(CELLS_HIGH),
         )
     }
 }
@@ -129,6 +129,30 @@ pub(crate) struct Skin {
     pub(crate) from: DVec3,
     /// The way up there.
     pub(crate) up: DVec3,
+    /// What it is like where it reaches out past the walls.
+    pub(crate) eaves: Eaves,
+}
+
+/// How a pitched roof ends past the walls.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Eaves {
+    /// How far it reaches out past the walls, and past those under a gable, in metres.
+    pub(crate) out_m: f64,
+    pub(crate) rake_m: f64,
+    /// The paint of the boards along its edges, linear, or `None` where it has none.
+    pub(crate) boards: Option<[f32; 4]>,
+    /// Whether the ends of the rafters show under it.
+    pub(crate) has_rafters: bool,
+}
+
+impl Eaves {
+    /// Those of a roof of no style.
+    pub(crate) const PLAIN: Self = Self {
+        out_m: 0.5,
+        rake_m: 0.0,
+        boards: None,
+        has_rafters: false,
+    };
 }
 
 /// A place on a face: metres along its foot and up its slope.
@@ -266,6 +290,7 @@ mod tests {
             covering,
             from: mesh.center,
             up: DVec3::Y,
+            eaves: Eaves::PLAIN,
         };
         (mesh, skin)
     }
@@ -299,7 +324,8 @@ mod tests {
             assert_eq!(mesh.uvs.len(), mesh.positions.len());
             assert!((area_m2(&mesh) - 600.0).abs() < 0.1);
             let number = f64::from(covering == Covering::Clay);
-            let strip = [number, number + 1.0].map(|down| cell_uv(0.0, 16.0 + down * 2.0)[1]);
+            let strip = [number, number + 1.0]
+                .map(|down| cell_uv(0.0, f64::from(WALL_CELLS) + down * 2.0)[1]);
             for uv in &mesh.uvs {
                 assert!((0.0..=1.0).contains(&uv[0]) && (strip[0]..=strip[1]).contains(&uv[1]));
             }

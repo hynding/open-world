@@ -22,9 +22,6 @@ const OFF_SQUARE: f64 = 0.12;
 const SAME_LINE_M: f64 = 0.4;
 /// The narrowest wing with a pitched roof, in metres.
 const NARROWEST_M: f64 = 0.8;
-/// How far the eaves reach out from the walls, in metres. More than
-/// `SAME_LINE_M`, so that no wall looks out from under its roof.
-const EAVES_M: f64 = 0.5;
 /// How far the ridge of a hipped roof ends from the end of its wing, of half
 /// the wing's width, when the wing is long enough.
 const LONGEST_HIP_SHARE: f64 = 0.45;
@@ -147,7 +144,8 @@ impl Wings {
             // The slope is the same on all, out to the end of the eaves.
             let slope = rise_m / (widest / 2.0).max(NARROWEST_M / 2.0);
             let ridge_m = foot_m + slope * (width(part) / 2.0);
-            let eaves_m = foot_m - slope * EAVES_M;
+            let past = &roof.eaves;
+            let eaves_m = foot_m - slope * past.out_m;
             // Turned so that the ridge runs along the first direction.
             let is_long = most.0 - least.0 >= most.1 - least.1;
             let at = |ahead: f64, aside: f64, up_m: f64| -> DVec3 {
@@ -174,22 +172,57 @@ impl Wings {
             } else {
                 0.0
             };
-            // A gabled roof ends with its wall, a hipped one has eaves there.
-            let out = if is_hipped { EAVES_M } else { 0.0 };
+            // A hipped roof has eaves at its ends as well.
+            let out = if is_hipped { past.out_m } else { past.rake_m };
+            let (low, high) = (right - past.out_m, left + past.out_m);
             let eaves = [
-                at(start - out, right - EAVES_M, eaves_m),
-                at(end + out, right - EAVES_M, eaves_m),
-                at(end + out, left + EAVES_M, eaves_m),
-                at(start - out, left + EAVES_M, eaves_m),
+                at(start - out, low, eaves_m),
+                at(end + out, low, eaves_m),
+                at(end + out, high, eaves_m),
+                at(start - out, high, eaves_m),
             ];
+            // The ridge goes on as far as the roof does past a gable.
+            let ends = if is_hipped { hip } else { -out };
             let ridge = [
-                at(start + hip, middle, ridge_m),
-                at(end - hip, middle, ridge_m),
+                at(start + ends, middle, ridge_m),
+                at(end - ends, middle, ridge_m),
             ];
             roof.face(mesh, &[eaves[0], eaves[1], ridge[1], ridge[0]]);
             roof.face(mesh, &[eaves[2], eaves[3], ridge[0], ridge[1]]);
-            // Under the eaves, for whoever looks up.
-            mesh.quad([eaves[3], eaves[2], eaves[1], eaves[0]], roof.color);
+            // Under the eaves, for whoever looks up: level, or as steep as the roof where it
+            // goes on past a gable.
+            if is_hipped || out <= 0.0 {
+                mesh.quad([eaves[3], eaves[2], eaves[1], eaves[0]], roof.color);
+            } else {
+                mesh.quad([ridge[0], ridge[1], eaves[1], eaves[0]], roof.color);
+                mesh.quad([ridge[1], ridge[0], eaves[3], eaves[2]], roof.color);
+            }
+            mesh.bare_from_here();
+            let under = Under {
+                at: &at,
+                ends: (start - out, end + out),
+                sides: (low, high),
+                walls: (right, left),
+                eaves_m,
+                slope,
+            };
+            if let Some(color) = past.boards {
+                under.add_boards(mesh, (middle, ridge_m), is_hipped, color);
+            }
+            if past.has_rafters {
+                // None is seen where another wing of the house goes on.
+                let is_inside = |ahead: f64, aside: f64| {
+                    let (x, y) = if is_long {
+                        (ahead, aside)
+                    } else {
+                        (-aside, ahead)
+                    };
+                    self.parts.iter().any(|(least, most)| {
+                        (least.0..most.0).contains(&x) && (least.1..most.1).contains(&y)
+                    })
+                };
+                under.add_rafters(mesh, (start, end), &is_inside, roof.color);
+            }
             if is_hipped {
                 roof.face(mesh, &[eaves[1], eaves[2], ridge[1]]);
                 roof.face(mesh, &[eaves[3], eaves[0], ridge[0]]);
@@ -199,6 +232,127 @@ impl Wings {
                 mesh.triangle([foot(start, left), foot(start, right), ridge[0]], wall);
             }
         }
+    }
+}
+
+/// How high the boards along the edges of a roof are, in metres.
+const EDGE_BOARD_M: f64 = 0.17;
+/// How far apart rafters are, how wide and high the end of one is, how far under the roof its
+/// top is and how far short of the edge it ends, in metres.
+const RAFTERS_APART_M: f64 = 1.0;
+const RAFTER_M: Plan = (0.12, 0.15);
+const RAFTER_UNDER_M: f64 = 0.01;
+const RAFTER_SHORT_M: f64 = 0.08;
+/// How much of the colour of the roof its rafters keep, which lie in its shade.
+const RAFTER_KEEPS: f32 = 0.7;
+
+/// What is under the edges of the roof over one wing. Places are given by how far along the
+/// ridge and across it they are and by how high, in metres.
+struct Under<'a> {
+    at: &'a dyn Fn(f64, f64, f64) -> DVec3,
+    /// Where the roof ends along the ridge, and where across it.
+    ends: Plan,
+    sides: Plan,
+    /// Where the walls are across the ridge.
+    walls: Plan,
+    eaves_m: f64,
+    slope: f64,
+}
+
+impl Under<'_> {
+    /// Adds the boards along the eaves, and up to the ridge at both ends of a gabled roof.
+    fn add_boards(
+        &self,
+        mesh: &mut BuiltMesh,
+        (middle, ridge_m): Plan,
+        is_hipped: bool,
+        color: [f32; 4],
+    ) {
+        let (start, end) = self.ends;
+        let (low, high) = self.sides;
+        let ring = [(start, low), (end, low), (end, high), (start, high)];
+        for (index, (from, to)) in ring.iter().zip(ring.iter().cycle().skip(1)).enumerate() {
+            let is_end = index % 2 == 1;
+            // An end under a gable goes up to the ridge and down again.
+            let halves = if is_end && !is_hipped {
+                let top = (from.0, middle, ridge_m);
+                [
+                    Some(((from.0, from.1, self.eaves_m), top)),
+                    Some((top, (to.0, to.1, self.eaves_m))),
+                ]
+            } else {
+                let at = |corner: &Plan| (corner.0, corner.1, self.eaves_m);
+                [Some((at(from), at(to))), None]
+            };
+            for (from, to) in halves.into_iter().flatten() {
+                let place = |(ahead, aside, up_m): (f64, f64, f64), under_m: f64| {
+                    (self.at)(ahead, aside, up_m - under_m)
+                };
+                let under = EDGE_BOARD_M;
+                let face = [
+                    place(from, under),
+                    place(to, under),
+                    place(to, 0.0),
+                    place(from, 0.0),
+                ];
+                let [a, b, c, d] = face;
+                mesh.quad(face, color);
+                if is_end && !is_hipped {
+                    mesh.quad([b, a, d, c], color);
+                }
+            }
+        }
+        mesh.bare_from_here();
+    }
+
+    /// Adds the ends of the rafters under both eaves, from the walls outward, but where the
+    /// house goes on there.
+    fn add_rafters(
+        &self,
+        mesh: &mut BuiltMesh,
+        (start, end): Plan,
+        is_inside: &dyn Fn(f64, f64) -> bool,
+        color: [f32; 4],
+    ) {
+        let [red, green, blue, alpha] = color;
+        let color = [
+            red * RAFTER_KEEPS,
+            green * RAFTER_KEEPS,
+            blue * RAFTER_KEEPS,
+            alpha,
+        ];
+        let count = ((end - start) / RAFTERS_APART_M).floor().max(1.0);
+        let apart = (end - start) / count;
+        let (wide, high) = RAFTER_M;
+        let origin = (self.at)(0.0, 0.0, 0.0);
+        let (ahead, up) = (
+            (self.at)(1.0, 0.0, 0.0) - origin,
+            (self.at)(0.0, 0.0, 1.0) - origin,
+        );
+        for (wall, edge) in [
+            (self.walls.0, self.sides.0 + RAFTER_SHORT_M),
+            (self.walls.1, self.sides.1 - RAFTER_SHORT_M),
+        ] {
+            let out_m = |aside: f64| (aside - self.sides.0).min(self.sides.1 - aside);
+            let top = |aside: f64| self.eaves_m + self.slope * out_m(aside) - RAFTER_UNDER_M;
+            for step in 0..count as u32 {
+                let middle = start + (f64::from(step) + 0.5) * apart;
+                if is_inside(middle, f64::midpoint(wall, edge)) {
+                    continue;
+                }
+                // It ends in an edge below: two faces that share it are enough.
+                let lines = [(-0.5, 0.0), (0.0, high), (0.5, 0.0)].map(|(aside, under)| {
+                    let place = |at: f64| {
+                        let ahead = middle + wide * aside;
+                        (self.at)(ahead, at, top(at) - under)
+                    };
+                    (place(wall), place(edge))
+                });
+                let looks = |line: usize| [-ahead, -up, ahead].get(line).copied().unwrap_or(-up);
+                mesh.ribbon(lines.into_iter(), &looks, color, &[]);
+            }
+        }
+        mesh.bare_from_here();
     }
 }
 
@@ -376,11 +530,11 @@ pub(crate) fn add_slopes(
     };
     let mut in_m = 0.0;
     // Eaves, but where they would run into one another.
-    let eaves = slopes.moved(&ways, -EAVES_M);
+    let eaves = slopes.moved(&ways, -roof.eaves.out_m);
     if !turns_round(&slopes.ring, &eaves) && is_simple(&eaves) {
-        in_m = -EAVES_M;
+        in_m = -roof.eaves.out_m;
         // Under them, for whoever looks up.
-        let low = |(east, north)| site.world(east, north, foot_m - SLOPE * EAVES_M);
+        let low = |(east, north)| site.world(east, north, foot_m - SLOPE * roof.eaves.out_m);
         mesh.level(&eaves, -roof.up, &low, roof.color);
         slopes.ring = eaves;
     }
@@ -453,6 +607,7 @@ fn turns_round(before: &[Plan], after: &[Plan]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::covering::Eaves;
 
     const L: [Plan; 6] = [
         (0.0, 0.0),
@@ -520,6 +675,7 @@ mod tests {
             covering: Some(crate::covering::Covering::Shingles),
             from: site.world(0.0, 0.0, 0.0),
             up,
+            eaves: Eaves::PLAIN,
         };
         assert!(add_slopes(&mut mesh, &site, corners, (5.0, rise_m), &skin));
         (mesh, up.as_vec3())
@@ -554,13 +710,13 @@ mod tests {
         let plain = [(0.0, 0.0), (14.0, 0.0), (14.0, 8.0), (0.0, 8.0)];
         let (mesh, up) = sloped(&plain, 9.0);
         let ((least, most), above, below) = covers(&mesh, up);
-        let rises = (4.0 + EAVES_M) * SLOPE;
+        let rises = (4.0 + Eaves::PLAIN.out_m) * SLOPE;
         assert!((f64::from(most - least) - rises).abs() < 0.02);
         assert!((above - 15.0 * 9.0).abs() < 0.1 && (below - 15.0 * 9.0).abs() < 0.1);
         // Held lower it is flat on top, and covers as much.
         let (mesh, up) = sloped(&plain, 1.0);
         let ((least, most), above, _) = covers(&mesh, up);
-        assert!((f64::from(most - least) - 1.0 - EAVES_M * SLOPE).abs() < 0.02);
+        assert!((f64::from(most - least) - 1.0 - Eaves::PLAIN.out_m * SLOPE).abs() < 0.02);
         assert!((above - 15.0 * 9.0).abs() < 0.1);
     }
 
@@ -595,7 +751,7 @@ mod tests {
                     (above - covered).abs() < covered * 0.01 && covered >= area * 0.999,
                     "{above} {below} {area} {form:?}"
                 );
-                assert!(f64::from(most - least) < rise_m + EAVES_M * SLOPE + 0.02);
+                assert!(f64::from(most - least) < rise_m + Eaves::PLAIN.out_m * SLOPE + 0.02);
                 assert!(most - least > 0.5, "{}", form.len());
             }
         }
@@ -610,6 +766,7 @@ mod tests {
             covering: None,
             from: DVec3::ZERO,
             up: DVec3::Y,
+            eaves: Eaves::PLAIN,
         };
         let bow = [(0.0, 0.0), (9.0, 9.0), (9.0, 0.0), (0.0, 8.0)];
         for ring in [&bow[..], &[(f64::NAN, 0.0); 5], &bow[..2]] {

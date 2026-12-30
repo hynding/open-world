@@ -3081,6 +3081,7 @@ mod tests {
             wall_color: [200; 3],
             roof_color: [100; 3],
             purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         };
         let along =
@@ -3190,6 +3191,7 @@ mod tests {
             wall_color: [0; 3],
             roof_color: [0; 3],
             purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         };
         let under = |east: f64, feet_m: f64| {
@@ -3228,6 +3230,7 @@ mod tests {
             wall_color: [200; 3],
             roof_color: [90; 3],
             purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         };
         let mut tile = BuiltTile::empty(id);
@@ -3557,6 +3560,7 @@ mod tests {
             wall_color: [200, 190, 170],
             roof_color: [120, 70, 60],
             purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         });
         let id = tile.id;

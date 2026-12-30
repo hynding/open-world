@@ -28,10 +28,10 @@ use ow_session::{Appearance, Dents, ServerArea, StandIn};
 const ORDER_SALT: u64 = 0x6c61_776e;
 /// How far the middle of a sale is from the street's end of the path, along it, and from the
 /// middle of the path, to its side, in metres.
-const FROM_STREET_M: f64 = 3.4;
+const FROM_STREET_M: f64 = 2.6;
 const BESIDE_PATH_M: f64 = 3.2;
 /// The shortest path there is a sale beside, in metres.
-const PATH_FROM_M: f64 = 5.5;
+const PATH_FROM_M: f64 = 4.2;
 /// How far the ground may be over or under that under the middle, in metres.
 const LEVEL_WITHIN_M: f64 = 0.35;
 /// How near a trunk may be to the middle and to where those who come stand, in metres.

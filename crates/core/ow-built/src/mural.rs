@@ -10,6 +10,7 @@ use crate::mesh::{
     BuiltMesh, Hole, Site, breaches_of, is_reversed, linear, local_corners, variation,
 };
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::style::Style;
 use crate::tile::{Building, BuiltTile, Purpose, Roof};
 use ow_math::polygon::{holds_point, signed_area_m2};
 use ow_math::{SeededRng, hypot};
@@ -63,6 +64,8 @@ pub(crate) fn mural_on(tile: &BuiltTile, index: usize) -> Option<Mural> {
     let is_wanted = tile.id.level >= PAINT_FROM_LEVEL
         && building.roof != Roof::Deck
         && building.purpose == Purpose::Other
+        // Ribs stand out from the walls of those.
+        && building.style != Style::Deco
         && (HIGH_M.0..HIGH_M.1).contains(&height_m)
         && drawn(building) < SHARE;
     if !is_wanted {
@@ -121,7 +124,7 @@ pub(crate) fn mural_on(tile: &BuiltTile, index: usize) -> Option<Mural> {
                 )
             };
             let ahead_m = streets.ahead(at(0.5, 0.0), out, false);
-            let is_front = ahead_m.is_some_and(|(ahead_m, _)| ahead_m < STREET_BEYOND_M);
+            let is_front = ahead_m.is_some_and(|(ahead_m, ..)| ahead_m < STREET_BEYOND_M);
             let is_seen = streets.nearest(at(0.5, 2.0)).is_some_and(|to| {
                 let away_m = hypot(to.0, to.1);
                 let turned = (to.0 * out.0 + to.1 * out.1) / away_m.max(1e-6);

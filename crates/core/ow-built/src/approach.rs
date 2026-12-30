@@ -5,11 +5,14 @@
 //! the chimney are part of the house's mesh. Of the drives and the paths this says only where
 //! they are, for they lie along ground that a built tile does not know.
 
+use crate::covering::{Covering, Eaves, Skin};
 use crate::entrance::{
     DoorIn, Doors, Streets, Wall, add_block, corners_of, door_ground_m, doors_of,
 };
 use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, PATH_COLOR, PAVEMENT_COLOR, Plan};
+use crate::solid::{At, add_arched_wall, add_beam, add_post};
+use crate::style::{Look, Porch as PorchKind};
 use crate::tile::{Building, BuiltTile, GeoPoint, Road, Roof};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, hypot};
@@ -19,10 +22,15 @@ use std::collections::{BTreeMap, BTreeSet};
 /// falls to the road for each metre.
 const LONG_M: (f64, f64) = (0.8, 26.0);
 const STEEPEST: f64 = 0.14;
+/// How far a wall may stand over a pavement and its door still have a way over the planted strip
+/// beside the street, in metres.
+const MOST_OVER_M: f64 = 1.2;
 /// How deep what stands on the ground goes into it, in metres.
 const DEEP_M: f64 = 0.45;
 /// How far over the ground a drive or a path lies, in metres.
 const OVER_M: f64 = 0.05;
+/// The same where it crosses the planted strip beside a street.
+const OVER_VERGE_M: f64 = 0.085;
 /// How much wider than its garage a drive is and how wide a path is, in metres.
 const DRIVE_WIDER_M: f64 = 0.5;
 const PATH_WIDE_M: f64 = 1.2;
@@ -62,6 +70,47 @@ pub(crate) const PORCH_OUT_M: f64 = 1.5;
 const PORCH_HIGH_M: (f64, f64) = (2.35, 0.22);
 const POST_M: f64 = 0.13;
 const WOOD: [u8; 3] = [232, 229, 220];
+
+/// The porch of a house in a style, by its kind, all in metres. One with an arch: how much wider
+/// than the door it is, how deep, how thick its walls are, how wide the arch and where it
+/// springs, how high the wall is over the ground and how much its roof rises to the house.
+const ARCHED_WIDER_M: f64 = 2.0;
+const ARCHED_OUT_M: f64 = 1.7;
+const ARCHED_WALL_M: f64 = 0.3;
+const ARCH_M: Plan = (1.5, 1.75);
+const ARCHED_HIGH_M: Plan = (2.9, 0.35);
+/// How high the walls at its sides are over the ground.
+const ARCHED_SIDE_M: f64 = 0.8;
+/// A deep one on heavy posts: how deep it is, how high its beam is over the ground and how
+/// thick, how much its roof rises to the house and how far it reaches past the posts, how far
+/// it stays from the ends of the wall and from a garage, and the least it is wide.
+const DEEP_OUT_M: f64 = 2.2;
+const BEAM_M: Plan = (2.35, 0.22);
+const DEEP_ROOF_M: Plan = (0.45, 0.4);
+const DEEP_ASIDE_M: Plan = (0.15, 0.3);
+const DEEP_LEAST_M: f64 = 3.0;
+/// How wide its piers of stone are and how high over the ground, how wide the posts on them are
+/// at their foot, how much narrower they end on each side, and how far apart they are at most.
+const PIER_M: Plan = (0.5, 0.85);
+const TAPERED_M: Plan = (0.34, 0.07);
+const PIERS_APART_M: f64 = 3.6;
+/// How high its floor is over the ground.
+const DEEP_FLOOR_M: f64 = 0.12;
+const PIER_STONE: [u8; 3] = [134, 122, 108];
+/// One with a gable on columns: how much wider than the door it is, how deep, how high the beam
+/// is over the ground and how thick, how thick a column is, and how steep the gable.
+const GABLED_WIDER_M: f64 = 1.5;
+const GABLED_OUT_M: f64 = 1.5;
+const LINTEL_M: Plan = (2.45, 0.22);
+const COLUMN_M: f64 = 0.2;
+const GABLE_STEEP: f64 = 0.5;
+/// A slab that hangs over the door: how much wider than that it is, how deep, how high over the
+/// ground and how thick.
+const SLAB_WIDER_M: f64 = 1.7;
+const SLAB_OUT_M: f64 = 1.25;
+const SLAB_M: Plan = (2.55, 0.12);
+/// How far over the step the number of a house is whose door has an arch over it.
+const OVER_ARCH_M: f64 = 2.9;
 
 /// The share of houses with a chimney, how wide and how deep it is, how far over the roof it
 /// ends, and the shortest wall with one, in metres.
@@ -118,13 +167,19 @@ pub fn add_porches(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u
     mesh.bare_from_here();
 }
 
-/// The houses of a tile with a porch, each with how far over its base the middle of the front
-/// edge of the porch's roof is, in metres.
-pub(crate) fn porches(tile: &BuiltTile) -> BTreeMap<u32, f64> {
+/// The houses of a tile whose number is not on the wall right over the door, each with how far
+/// over its base the middle of the number is and how far out from the wall, in metres: on the
+/// front of its porch, or over the arch of its door.
+pub(crate) fn number_places(tile: &BuiltTile) -> BTreeMap<u32, Plan> {
     let mut found = BTreeMap::new();
     each_house(tile, &mut |index, lot, doors, _| {
         if let Some(porch) = lot.porch_place(doors) {
-            found.insert(index, porch.roof_m + PORCH_HIGH_M.1 * 0.5);
+            found.extend(porch.number_m().map(|place| (index, place)));
+        } else if lot.look.is_some_and(|look| look.arched_door)
+            && let Some((wall, _, size_m)) = &doors.front
+            && let Some(ground_m) = door_ground_m(lot.building, wall, size_m.1)
+        {
+            found.insert(index, (ground_m + OVER_ARCH_M, 0.0));
         }
     });
     found
@@ -141,7 +196,12 @@ pub fn paved_ways(tile: &BuiltTile) -> Vec<PavedWay> {
             (&doors.front, Some(PATH_WIDE_M), false),
         ] {
             let way = door.as_ref();
-            paved.extend(way.and_then(|door| lot.way(door, wide_m, alley, color)));
+            let way = way.and_then(|door| lot.way(door, wide_m, alley, color));
+            paved.extend(
+                way.into_iter()
+                    .flat_map(|(way, over_verge)| [way, over_verge])
+                    .flatten(),
+            );
         }
     });
     paved
@@ -201,12 +261,12 @@ impl Front<'_> {
     fn deep_m(&self, from: Plan, out: Plan) -> Option<(f64, [u8; 3])> {
         let from = (from.0 + self.offset.0, from.1 + self.offset.1);
         let (least_m, most_m) = FRONTAGE_M;
-        if let Some((deep_m, _)) = self.on_foot.ahead(from, out, false)
+        if let Some((deep_m, ..)) = self.on_foot.ahead(from, out, false)
             && (-ON_FOOT_UNDER_M..most_m).contains(&deep_m)
         {
             return Some((deep_m.max(0.0) + ON_FOOT_UNDER_M, PATH_COLOR));
         }
-        let (deep_m, _) = self.streets?.ahead(from, out, false)?;
+        let (deep_m, ..) = self.streets?.ahead(from, out, false)?;
         (least_m..most_m)
             .contains(&deep_m)
             .then_some((deep_m + FRONTAGE_UNDER_M, PAVEMENT_COLOR))
@@ -330,7 +390,7 @@ pub fn front_paths_of_houses(tile: &BuiltTile) -> Vec<(u32, GeoPoint, GeoPoint)>
     each_house(tile, &mut |index, lot, doors, _| {
         let front = doors.front.as_ref();
         let way = front.and_then(|door| lot.way(door, Some(PATH_WIDE_M), false, DRIVES[0]));
-        paths.extend(way.map(|way| {
+        paths.extend(way.and_then(|(way, _)| way).map(|way| {
             let between = |a: GeoPoint, b: GeoPoint| {
                 GeoPoint::new(
                     f64::midpoint(a.longitude_deg, b.longitude_deg),
@@ -372,6 +432,7 @@ fn each_house(tile: &BuiltTile, take: &mut TakeHouse<'_>) {
                 offset: streets.plan(first),
                 streets: &streets,
                 building,
+                look: building.style.look(),
                 rng: SeededRng::new((f64::from(variation(first)) * 3e9) as u64),
             };
             take(index, &mut lot, &doors, &corners);
@@ -382,10 +443,48 @@ fn each_house(tile: &BuiltTile, take: &mut TakeHouse<'_>) {
 /// Where a porch goes: its wall, from where to where along that, and how high the ground and
 /// the underside of its roof are over the base of the house, all in metres.
 struct Porch<'a> {
+    kind: PorchKind,
     wall: &'a Wall,
+    /// Where the middle of the door is along the wall.
+    middle_m: f64,
     sides: Plan,
     ground_m: f64,
     roof_m: f64,
+}
+
+impl Porch<'_> {
+    /// Where the number of the house is on it: how far over the base of the house and how far
+    /// out from the wall. `None` where that is over the door as without a porch.
+    fn number_m(&self) -> Option<Plan> {
+        let over_m = |high_m: f64| self.ground_m + high_m;
+        match self.kind {
+            PorchKind::Small => Some((self.roof_m + PORCH_HIGH_M.1 * 0.5, PORCH_OUT_M)),
+            PorchKind::Slab => Some((self.roof_m + SLAB_M.1 * 0.5, SLAB_OUT_M)),
+            PorchKind::Gabled => Some((self.roof_m + LINTEL_M.1 * 0.5, GABLED_OUT_M)),
+            PorchKind::Arched => {
+                let top_m = ARCH_M.0 * 0.5 + ARCH_M.1;
+                let middle_m = f64::midpoint(top_m, ARCHED_HIGH_M.0);
+                Some((over_m(middle_m), ARCHED_OUT_M))
+            }
+            PorchKind::Deep => None,
+        }
+    }
+}
+
+/// From where to where along the wall of the door a deep porch goes: past the garage and not
+/// quite to the ends. `None` where that is too short.
+fn deep_sides(wall: &Wall, middle_m: f64, doors: &Doors) -> Option<Plan> {
+    let (from_end_m, from_garage_m) = DEEP_ASIDE_M;
+    let (mut left, mut right) = (from_end_m, wall.length_m - from_end_m);
+    if let Some((_, garage_m, size_m)) = &doors.garage {
+        let half = size_m.0 * 0.5 + from_garage_m;
+        if *garage_m < middle_m {
+            left = left.max(garage_m + half);
+        } else {
+            right = right.min(garage_m - half);
+        }
+    }
+    (right - left >= DEEP_LEAST_M).then_some((left, right))
 }
 
 /// A house and the ground before it.
@@ -395,6 +494,7 @@ struct Lot<'a> {
     offset: Plan,
     streets: &'a Streets,
     building: &'a Building,
+    look: Option<&'static Look>,
     rng: SeededRng,
 }
 
@@ -409,23 +509,23 @@ fn by_wall(site: &Site, wall: &Wall, along: f64, up: f64, out: f64) -> DVec3 {
 
 impl Lot<'_> {
     /// The way from a door to its road, as wide as a drive to the door if nothing else is
-    /// said.
+    /// said, and the piece of it that crosses the planted strip beside the road.
     fn way(
         &self,
         (wall, middle_m, size_m): &DoorIn,
         wide_m: Option<f64>,
         alley: bool,
         color: [u8; 3],
-    ) -> Option<PavedWay> {
+    ) -> Option<(Option<PavedWay>, Option<PavedWay>)> {
         let from = (
             self.offset.0 + wall.from.0 + wall.along.0 * middle_m,
             self.offset.1 + wall.from.1 + wall.along.1 * middle_m,
         );
-        let (long_m, road_m) = self.streets.ahead(from, wall.out, alley)?;
+        let (long_m, road_m, verge_m) = self.streets.ahead(from, wall.out, alley)?;
         let rises_m = road_m - f64::from(self.building.base_m);
         let foot_m = door_ground_m(self.building, wall, size_m.1)?;
         let is_easy = (rises_m - foot_m).abs() <= STEEPEST * long_m;
-        if !(LONG_M.0..LONG_M.1).contains(&long_m) || !is_easy {
+        if !(-MOST_OVER_M..LONG_M.1).contains(&long_m) || !is_easy {
             return None;
         }
         let wide_m = wide_m.unwrap_or(size_m.0 + DRIVE_WIDER_M);
@@ -434,62 +534,296 @@ impl Lot<'_> {
             let at = Geodetic::from_ecef(at);
             GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
         };
-        Some(PavedWay {
+        let piece = |from_m: f64, to_m: f64, over_m: f64| PavedWay {
             corners: [
-                corner(-0.5, 0.0),
-                corner(0.5, 0.0),
-                corner(0.5, long_m),
-                corner(-0.5, long_m),
+                corner(-0.5, from_m),
+                corner(0.5, from_m),
+                corner(0.5, to_m),
+                corner(-0.5, to_m),
             ],
-            long_m,
+            long_m: to_m - from_m,
             wide_m,
             color,
-            over_m: OVER_M,
+            over_m,
             kind: WayKind::ToADoor,
-        })
+        };
+        let over_verge =
+            verge_m.map(|(near_m, far_m)| piece(long_m + near_m, long_m + far_m, OVER_VERGE_M));
+        // A door right on the pavement has none of its own to it.
+        let own = (long_m >= LONG_M.0).then(|| piece(0.0, long_m, OVER_M));
+        Some((own, over_verge))
     }
 
     /// Where the porch over the front door goes, if the house has one.
     fn porch_place<'d>(&mut self, doors: &'d Doors) -> Option<Porch<'d>> {
-        let has_one = self.rng.chance(WITH_PORCH);
+        let (kind, share) = self
+            .look
+            .map_or((PorchKind::Small, WITH_PORCH), |look| look.porch);
+        let has_one = self.rng.chance(share);
         let (wall, middle_m, size_m) = doors.front.as_ref().filter(|_| has_one)?;
         let ground_m = door_ground_m(self.building, wall, size_m.1)?;
-        let (high_m, thick_m) = PORCH_HIGH_M;
-        let half = (size_m.0 + PORCH_WIDER_M) * 0.5;
-        let (left, right) = (middle_m - half, middle_m + half);
-        let roof_m = ground_m + high_m;
-        if left < 0.0
-            || right > wall.length_m
-            || roof_m + thick_m > f64::from(self.building.height_m)
-        {
-            return None;
-        }
-        Some(Porch {
-            wall,
-            sides: (left, right),
-            ground_m,
-            roof_m,
-        })
+        let place = |kind: PorchKind| {
+            // How much wider than the door it is, how high the underside of its roof is over
+            // the ground, and how much more all of it needs.
+            let (wider_m, high_m, over_m) = match kind {
+                PorchKind::Small => (PORCH_WIDER_M, PORCH_HIGH_M.0, PORCH_HIGH_M.1),
+                PorchKind::Arched => (ARCHED_WIDER_M, ARCHED_HIGH_M.0, ARCHED_HIGH_M.1),
+                PorchKind::Deep => (0.0, BEAM_M.0, BEAM_M.1),
+                PorchKind::Gabled => {
+                    let rise_m = (size_m.0 + GABLED_WIDER_M) * 0.5 * GABLE_STEEP;
+                    (GABLED_WIDER_M, LINTEL_M.0, LINTEL_M.1 + rise_m)
+                }
+                PorchKind::Slab => (SLAB_WIDER_M, SLAB_M.0, SLAB_M.1),
+            };
+            let half = (size_m.0 + wider_m) * 0.5;
+            let (left, right) = if kind == PorchKind::Deep {
+                deep_sides(wall, *middle_m, doors)?
+            } else {
+                (middle_m - half, middle_m + half)
+            };
+            let roof_m = ground_m + high_m;
+            let is_fit = left >= 0.0
+                && right <= wall.length_m
+                && roof_m + over_m <= f64::from(self.building.height_m);
+            is_fit.then_some(Porch {
+                kind,
+                wall,
+                middle_m: *middle_m,
+                sides: (left, right),
+                ground_m,
+                roof_m,
+            })
+        };
+        // A low wall has room for a small one at least.
+        place(kind).or_else(|| place(PorchKind::Small).filter(|_| kind != PorchKind::Arched))
     }
 
-    /// A small roof on two posts over the front door.
+    /// The porch over the front door, if the house has one.
     fn porch(&mut self, mesh: &mut BuiltMesh, doors: &Doors) {
         let Some(porch) = self.porch_place(doors) else {
             return;
         };
+        match porch.kind {
+            PorchKind::Small => self.small_porch(mesh, &porch),
+            PorchKind::Arched => self.arched_porch(mesh, &porch),
+            PorchKind::Deep => self.deep_porch(mesh, &porch),
+            PorchKind::Gabled => self.gabled_porch(mesh, &porch),
+            PorchKind::Slab => {
+                let at =
+                    |along: f64, up: f64, out: f64| by_wall(&self.site, porch.wall, along, up, out);
+                let (left, right) = porch.sides;
+                let place = (left, right, porch.roof_m, porch.roof_m + SLAB_M.1);
+                add_block(mesh, &at, place, SLAB_OUT_M, true, self.trim());
+            }
+        }
+    }
+
+    /// The paint of the trim of the house.
+    fn trim(&self) -> [f32; 4] {
+        linear(self.look.map_or(WOOD, |look| look.trim), 1.0)
+    }
+
+    /// The outside of the roof of a porch, covered as the house is.
+    fn skin(&self) -> Skin {
+        let color = self.building.roof_color;
+        let covering = self
+            .look
+            .map_or_else(|| Covering::of(color), |look| look.covering);
+        let ground = self.site.world(0.0, 0.0, 0.0);
+        Skin {
+            color: linear(color, tone_of(self.building.footprint[0])),
+            covering: Some(covering),
+            from: ground,
+            up: self.site.world(0.0, 0.0, 1.0) - ground,
+            eaves: Eaves::PLAIN,
+        }
+    }
+
+    /// A wall of stucco with an arch in it before the door, low walls at its sides, and tiles
+    /// over it.
+    fn arched_porch(&self, mesh: &mut BuiltMesh, porch: &Porch<'_>) {
+        // To the left of whoever looks at the door, out from the wall, and up.
+        let at = |left: f64, out: f64, up: f64| {
+            by_wall(&self.site, porch.wall, porch.middle_m - left, up, out)
+        };
+        let half = (porch.sides.1 - porch.sides.0) * 0.5;
+        let color = linear(
+            self.building.wall_color,
+            tone_of(self.building.footprint[0]),
+        );
+        let foot_m = porch.ground_m - DEEP_M;
+        let (high_m, rise_m) = ARCHED_HIGH_M;
+        add_arched_wall(
+            mesh,
+            &at,
+            ((-half, half), ARCHED_OUT_M, ARCHED_WALL_M),
+            (foot_m, porch.ground_m + high_m),
+            (ARCH_M.0, porch.ground_m + ARCH_M.1),
+            color,
+        );
+        let deep = (0.0, ARCHED_OUT_M - ARCHED_WALL_M);
+        for side in [(-half, -half + ARCHED_WALL_M), (half - ARCHED_WALL_M, half)] {
+            let rises = (foot_m, porch.ground_m + ARCHED_SIDE_M);
+            add_post(mesh, &at, (side, deep), rises, 0.0, color);
+        }
+        let past = 0.15;
+        let sides = (-half - past, half + past);
+        let over = porch.ground_m + high_m;
+        let far = ARCHED_OUT_M + past;
+        self.lean_to(mesh, &at, (sides, far), (over, over + rise_m));
+    }
+
+    /// Adds a roof that slopes from the wall of the house, where it is highest, down to its
+    /// edge so far out, with a board along that edge.
+    fn lean_to(
+        &self,
+        mesh: &mut BuiltMesh,
+        at: At<'_>,
+        ((left, right), far): (Plan, f64),
+        (low, high): Plan,
+    ) {
+        const THICK_M: f64 = 0.1;
+        let skin = self.skin();
+        let corners = |under: f64| {
+            [
+                at(right, far, low - under),
+                at(left, far, low - under),
+                at(left, 0.0, high - under),
+                at(right, 0.0, high - under),
+            ]
+        };
+        let (top, foot) = (corners(0.0), corners(THICK_M));
+        skin.face(mesh, &top);
+        let trim = self.trim();
+        let [a, b, c, d] = foot;
+        mesh.quad([d, c, b, a], trim);
+        for side in 0..3 {
+            let next = side + 1;
+            mesh.quad([foot[side], foot[next], top[next], top[side]], trim);
+        }
+        mesh.quad([foot[3], foot[0], top[0], top[3]], trim);
+    }
+
+    /// A roof along the wall on tapered posts, each on a pier of stone, and a floor under it.
+    fn deep_porch(&self, mesh: &mut BuiltMesh, porch: &Porch<'_>) {
+        let at = |left: f64, out: f64, up: f64| by_wall(&self.site, porch.wall, -left, up, out);
+        let (left, right) = (-porch.sides.1, -porch.sides.0);
+        let trim = self.trim();
+        let foot_m = porch.ground_m - DEEP_M;
+        let floor_m = porch.ground_m + DEEP_FLOOR_M;
+        let floor = ((left, right), (0.0, DEEP_OUT_M));
+        add_post(
+            mesh,
+            &at,
+            floor,
+            (foot_m, floor_m),
+            0.0,
+            linear(DRIVES[0], 1.0),
+        );
+        let (pier_m, pier_high_m) = PIER_M;
+        let (post_m, narrows_m) = TAPERED_M;
+        let stone = linear(PIER_STONE, tone_of(self.building.footprint[0]));
+        let gaps = ((right - left - pier_m) / PIERS_APART_M).ceil().max(1.0) as u32;
+        // No pier stands before the door.
+        let door = -porch.middle_m;
+        let middle_out = DEEP_OUT_M - pier_m * 0.5;
+        for step in 0..=gaps {
+            let share = f64::from(step) / f64::from(gaps);
+            let middle = left + pier_m * 0.5 + (right - left - pier_m) * share;
+            if (middle - door).abs() < pier_m * 0.5 + 0.55 {
+                continue;
+            }
+            let round = |wide: f64| {
+                let half = wide * 0.5;
+                (
+                    (middle - half, middle + half),
+                    (middle_out - half, middle_out + half),
+                )
+            };
+            let pier_top_m = porch.ground_m + pier_high_m;
+            add_post(mesh, &at, round(pier_m), (foot_m, pier_top_m), 0.0, stone);
+            let rises = (pier_top_m, porch.roof_m);
+            add_post(mesh, &at, round(post_m), rises, narrows_m, trim);
+        }
+        let beam_m = porch.roof_m + BEAM_M.1;
+        let across = (middle_out - 0.11, middle_out + 0.11);
+        let rises = |_| (porch.roof_m, beam_m);
+        add_beam(mesh, &at, ((left, right), across), &rises, trim);
+        // It rises as much as the wall allows.
+        let (rise_m, past_m) = DEEP_ROOF_M;
+        let most_m = f64::from(self.building.height_m) - beam_m;
+        let sides = (left - past_m * 0.5, right + past_m * 0.5);
+        let far = DEEP_OUT_M + past_m;
+        let high_m = beam_m + 0.1 + rise_m.min(most_m.max(0.0));
+        self.lean_to(mesh, &at, (sides, far), (beam_m, high_m));
+    }
+
+    /// A gable on two columns.
+    fn gabled_porch(&self, mesh: &mut BuiltMesh, porch: &Porch<'_>) {
+        let at = |left: f64, out: f64, up: f64| {
+            by_wall(&self.site, porch.wall, porch.middle_m - left, up, out)
+        };
+        let half = (porch.sides.1 - porch.sides.0) * 0.5;
+        let trim = self.trim();
+        let out = (GABLED_OUT_M - 0.05 - COLUMN_M, GABLED_OUT_M - 0.05);
+        for side in [(-half, -half + COLUMN_M), (half - COLUMN_M, half)] {
+            let rises = (porch.ground_m - DEEP_M, porch.roof_m);
+            add_post(mesh, &at, (side, out), rises, 0.015, trim);
+        }
+        let top_m = porch.roof_m + LINTEL_M.1;
+        let whole = ((-half, half), (0.0, GABLED_OUT_M));
+        add_beam(mesh, &at, whole, &|_| (porch.roof_m, top_m), trim);
+        let (past, far) = (0.15, GABLED_OUT_M + 0.12);
+        let wide = half + past;
+        let ridge_m = top_m + half * GABLE_STEEP;
+        let edge_m = top_m - past * GABLE_STEEP + 0.02;
+        mesh.triangle(
+            [
+                at(half, GABLED_OUT_M, top_m),
+                at(-half, GABLED_OUT_M, top_m),
+                at(0.0, GABLED_OUT_M, ridge_m),
+            ],
+            trim,
+        );
+        let skin = self.skin();
+        let over_m = ridge_m + 0.02;
+        let (near_top, far_top) = (at(0.0, 0.0, over_m), at(0.0, far, over_m));
+        let right = [
+            at(-wide, 0.0, edge_m),
+            at(-wide, far, edge_m),
+            far_top,
+            near_top,
+        ];
+        let left = [
+            at(wide, far, edge_m),
+            at(wide, 0.0, edge_m),
+            near_top,
+            far_top,
+        ];
+        for side in [right, left] {
+            skin.face(mesh, &side);
+            // From below, for whoever stands at the door.
+            let [a, b, c, d] = side;
+            mesh.quad([d, c, b, a], trim);
+        }
+    }
+
+    /// A small roof on two posts over the front door.
+    fn small_porch(&self, mesh: &mut BuiltMesh, porch: &Porch<'_>) {
         let Porch {
             wall,
             sides: (left, right),
             ground_m,
             roof_m,
-        } = porch;
+            ..
+        } = *porch;
         let thick_m = PORCH_HIGH_M.1;
         let site = &self.site;
         let at = |along: f64, up: f64, out: f64| by_wall(site, wall, along, up, out);
         let roof = linear(self.building.roof_color, 1.0);
         let place = (left - 0.15, right + 0.15, roof_m, roof_m + thick_m);
         add_block(mesh, &at, place, PORCH_OUT_M, true, roof);
-        let wood = linear(WOOD, 1.0);
+        let wood = self.trim();
         for start in [left, right - POST_M] {
             let post =
                 |along: f64, up: f64, out: f64| at(along, up, out + PORCH_OUT_M - POST_M - 0.1);
@@ -500,7 +834,8 @@ impl Lot<'_> {
 
     /// A chimney against the longest wall that has no door in it.
     fn chimney(&mut self, mesh: &mut BuiltMesh, doors: &Doors, corners: &[Plan]) {
-        let color = CHIMNEYS[self.rng.index(CHIMNEYS.len())];
+        let colors = self.look.map_or(&CHIMNEYS[..], |look| look.chimneys);
+        let color = colors[self.rng.index(colors.len())];
         if !self.rng.chance(WITH_CHIMNEY) || self.building.roof == Roof::Flat {
             return;
         }
@@ -547,12 +882,12 @@ impl Lot<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tile::tests::sample;
 
     /// A house 10 m north of a street, so many millionths of a degree east of the first.
-    fn house(east: u32) -> BuiltTile {
+    pub(crate) fn house(east: u32) -> BuiltTile {
         let mut tile = sample();
         tile.places.clear();
         for building in &mut tile.buildings {
@@ -605,15 +940,24 @@ mod tests {
 
     #[test]
     fn a_house_has_a_drive_and_a_path_as_far_as_the_pavement() {
-        let tile = house(0);
-        let ways = paved_ways(&tile);
+        let mut tile = house(0);
+        tile.roads[0].width_m = 6.275;
+        let (over_verge, ways): (Vec<_>, Vec<_>) = paved_ways(&tile)
+            .into_iter()
+            .partition(|way| way.over_m == OVER_VERGE_M);
         assert_eq!(ways.len(), 2);
+        // Each goes on over the planted strip beyond the pavement.
+        assert_eq!(over_verge.len(), 2);
+        for (way, over) in ways.iter().zip(&over_verge) {
+            assert!((1.29..1.32).contains(&over.long_m), "{}", over.long_m);
+            assert_eq!((way.wide_m, way.color), (over.wide_m, over.color));
+        }
         assert!(ways.iter().any(|way| way.wide_m < 1.5));
         assert!(ways.iter().any(|way| way.wide_m > 2.5));
         let wall = tile.buildings[0].footprint[0].latitude_deg;
         for way in ways {
             // The road's middle is 10 m off, and from 10 m east on comes nearer by an eighth.
-            // Half of it, the parked cars and the pavement take 8.2 m of that, straight across.
+            // Half of it, the parked cars, the planted strip and the pavement take 8.2 m of that, straight across.
             let from = tile.buildings[0].footprint[0].longitude_deg;
             let middle = (way.corners[0].longitude_deg + way.corners[1].longitude_deg) / 2.0;
             let bends_m = ((middle - from) * 92_300.0 - 10.0).max(0.0) / 8.0;
@@ -654,5 +998,48 @@ mod tests {
         assert_eq!(porches(&house(0), 0).triangle_count(), whole[0]);
         assert!((0..40).all(|east| porches(&house(east), 1).triangle_count() == 0));
         assert_eq!(porches(&sample(), 0).triangle_count(), 0);
+    }
+
+    #[test]
+    fn each_style_has_its_own_porch_which_stands_out_from_the_wall_and_not_over_the_roof() {
+        let mut kinds = std::collections::BTreeSet::new();
+        for style in crate::Style::ALL {
+            let Some(look) = style.look() else { continue };
+            let mut with_one = 0;
+            for east in 0..12 {
+                let mut tile = house(east);
+                tile.roads[0].width_m = 6.275;
+                tile.buildings[0].style = style;
+                tile.buildings[0].roof = Roof::Flat;
+                tile.buildings[0].height_m = 5.0;
+                let mesh = porches(&tile, 0);
+                if mesh.positions.is_empty() {
+                    continue;
+                }
+                with_one += 1;
+                assert!(mesh.triangle_count() < 400, "{style:?}");
+                let up = mesh.center.normalize_or(DVec3::Y);
+                let floor = &tile.buildings[0];
+                let foot = Geodetic::from_degrees(
+                    floor.footprint[0].latitude_deg,
+                    floor.footprint[0].longitude_deg,
+                    f64::from(floor.base_m),
+                )
+                .to_ecef();
+                for at in &mesh.positions {
+                    let at = mesh.center + DVec3::new(at[0].into(), at[1].into(), at[2].into());
+                    let over_m = (at - foot).dot(up);
+                    // A chimney goes on over the roof, and only that.
+                    assert!((-1.0..9.0).contains(&over_m), "{style:?} {over_m}");
+                }
+            }
+            // Some have a chimney and no porch.
+            assert!(
+                f64::from(with_one) > 5.0 * look.porch.1,
+                "{style:?} {with_one}"
+            );
+            kinds.insert(look.porch.0 as u8);
+        }
+        assert_eq!(kinds.len(), 5);
     }
 }

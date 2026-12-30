@@ -1,7 +1,7 @@
 //! Turning a built tile into triangles.
 
 use crate::billboard::add_billboards;
-use crate::covering::{Covering, Skin};
+use crate::covering::{Covering, Eaves, Skin};
 use crate::entrance::{Doorway, OpenDoors, add_entrances, add_roof_machines, add_steps, pads_on};
 use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Piece, WallWindows};
@@ -300,6 +300,53 @@ impl BuiltMesh {
             .extend(model.indices.iter().map(|index| base + index));
     }
 
+    /// A flat face without a hollow, whose triangles share its corners.
+    pub(crate) fn fan(&mut self, corners: &[DVec3], color: [f32; 4]) {
+        let [first, second, .., last] = corners else {
+            return;
+        };
+        let Some(normal) = (*second - *first).cross(*last - *first).try_normalize() else {
+            return;
+        };
+        let ring: Vec<Option<u32>> = corners
+            .iter()
+            .map(|corner| self.vertex(*corner, normal, color))
+            .collect();
+        for pair in ring.windows(2).skip(1) {
+            if let [from, to] = pair {
+                self.join([ring[0], *from, *to]);
+            }
+        }
+    }
+
+    /// Faces side by side between two lines of as many places each, which share their corners.
+    /// `normals` gives the way each pair of places looks. Those of `less` are left out.
+    pub(crate) fn ribbon(
+        &mut self,
+        pairs: impl Iterator<Item = (DVec3, DVec3)>,
+        normals: &dyn Fn(usize) -> DVec3,
+        color: [f32; 4],
+        less: &[usize],
+    ) {
+        let mut before: Option<[Option<u32>; 2]> = None;
+        let mut last = [DVec3::ZERO; 2];
+        for (index, (low, high)) in pairs.enumerate() {
+            let (normal, places) = (normals(index), [low, high]);
+            let now = places.map(|at| self.vertex(at, normal, color));
+            if let Some([low, high]) = before
+                && !less.contains(&(index - 1))
+            {
+                let (corners, turned) =
+                    ([low, now[0], now[1], high], faces_to(last, places, normal));
+                let [a, b, c, d] = corners;
+                for [a, b, c] in [[a, b, c], [a, c, d]] {
+                    self.join(if turned { [a, b, c] } else { [a, c, b] });
+                }
+            }
+            (before, last) = (Some(now), places);
+        }
+    }
+
     /// Adds a triangle between vertices already in the mesh.
     pub(crate) fn join(&mut self, corners: [Option<u32>; 3]) {
         if let [Some(a), Some(b), Some(c)] = corners {
@@ -323,6 +370,12 @@ impl BuiltMesh {
         self.join([a, b, c]);
         self.join([a, c, d]);
     }
+}
+
+/// Whether a face from one pair of places to the next, the low one first, runs counter-clockwise
+/// for who looks against `normal`.
+fn faces_to([low, high]: [DVec3; 2], [next_low, next_high]: [DVec3; 2], normal: DVec3) -> bool {
+    (next_high - low).cross(high - next_low).dot(normal) > 0.0
 }
 
 /// Whether a size is a usable positive number (rejects zero, negatives and NaN).
@@ -1176,15 +1229,23 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
         }
     }
 
+    let look = building.style.look();
     let rise = f64::from(building.roof_height_m);
     let shaped = rise > 0.0 && building.roof != Roof::Flat;
     let is_ridged = matches!(building.roof, Roof::Gabled | Roof::Hipped);
     let ground = site.world(0.0, 0.0, 0.0);
     let skin = Skin {
         color: roof,
-        covering: near.map(|_| Covering::of(building.roof_color)),
+        covering: near
+            .map(|_| look.map_or_else(|| Covering::of(building.roof_color), |look| look.covering)),
         from: ground,
         up: site.world(0.0, 0.0, 1.0) - ground,
+        eaves: look.map_or(Eaves::PLAIN, |look| Eaves {
+            out_m: look.eaves_m.0,
+            rake_m: look.eaves_m.1,
+            boards: (near.is_some() && sees).then(|| linear(look.trim, tone)),
+            has_rafters: near.is_some() && sees && look.has_rafters,
+        }),
     };
     if shaped
         && is_ridged

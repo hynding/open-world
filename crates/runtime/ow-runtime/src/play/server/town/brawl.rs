@@ -652,6 +652,31 @@ impl PlayServer {
         })
     }
 
+    /// Whether a player has a first aid kit with them and is beside someone on the ground, who
+    /// then comes before whatever stands there to ride or to open.
+    fn may_treat(&self, player: &super::Player) -> bool {
+        player.is_on_own_feet()
+            && player.inventory.count(FIRST_AID_KIT) > 0
+            && self.town.fallen_near(player.place).is_some()
+    }
+
+    /// What such a player is told.
+    pub(in crate::play::server) fn treat_prompt(&self, player: &super::Player) -> Option<String> {
+        self.may_treat(player)
+            .then(|| self.help_prompt(player))
+            .flatten()
+    }
+
+    /// The use key of such a player. Returns whether it was for that.
+    pub(in crate::play::server) fn treat(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let may = self.players.get(&peer).is_some_and(|p| self.may_treat(p));
+        may && self.help_up(peer, context)
+    }
+
     /// Helps whoever lies within reach: with a first aid kit what hurts is
     /// treated and the law thinks better of it; with bare hands they are
     /// only up sooner. Returns true when there was someone to help.
