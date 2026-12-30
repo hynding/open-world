@@ -15,7 +15,7 @@ use crate::mesh::{
 };
 use crate::own_walls::add_own_walls;
 use crate::pads::PAD_RADIUS_M;
-use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::paint::{PAINT_FROM_LEVEL, Plan, is_paving_beside, is_street_on_foot};
 use crate::room::DEEP_M;
 use crate::ruin::clear_ruins;
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Road, RoadKind, Roof};
@@ -115,6 +115,7 @@ const MACHINE_COLOR: [u8; 3] = [176, 178, 178];
 
 /// A piece of a road's centre line, in metres east and north of the first
 /// point of the building it is asked about, with the height of each end.
+#[derive(Clone)]
 struct Stretch {
     from: Plan,
     to: Plan,
@@ -125,6 +126,7 @@ struct Stretch {
 }
 
 /// The streets and alleys of a tile, in metres east and north of `middle`.
+#[derive(Clone)]
 pub(crate) struct Streets {
     middle: GeoPoint,
     metres_per_degree: Plan,
@@ -156,18 +158,32 @@ impl Streets {
                 RoadKind::Major | RoadKind::Minor | RoadKind::Residential => false,
                 _ => continue,
             };
-            let edge_m = road.reaches_m();
-            for pair in road.points.windows(2) {
-                let [a, b] = pair else { continue };
-                let stretch = Stretch {
-                    from: self.plan(a.point),
-                    to: self.plan(b.point),
-                    heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
-                    is_alley,
-                    edge_m,
-                };
-                self.stretches.push(stretch);
+            self.add_road(road, is_alley);
+        }
+    }
+
+    /// Adds the streets for people on foot among roads, whose paving takes the place of a
+    /// pavement. No door is put to look on one.
+    pub(crate) fn add_on_foot<'r>(&mut self, roads: impl IntoIterator<Item = &'r Road>) {
+        for road in roads {
+            if is_street_on_foot(road) || is_paving_beside(road) {
+                self.add_road(road, false);
             }
+        }
+    }
+
+    fn add_road(&mut self, road: &Road, is_alley: bool) {
+        let edge_m = road.reaches_m();
+        for pair in road.points.windows(2) {
+            let [a, b] = pair else { continue };
+            let stretch = Stretch {
+                from: self.plan(a.point),
+                to: self.plan(b.point),
+                heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
+                is_alley,
+                edge_m,
+            };
+            self.stretches.push(stretch);
         }
     }
 

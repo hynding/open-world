@@ -149,7 +149,7 @@ pub fn paved_ways(tile: &BuiltTile) -> Vec<PavedWay> {
 /// building at the edge of a tile often looks on one of those.
 pub fn frontages<'r>(
     tile: &BuiltTile,
-    beside: impl IntoIterator<Item = &'r Road>,
+    beside: impl IntoIterator<Item = &'r Road> + Clone,
 ) -> Vec<PavedWay> {
     let mut paved = Vec::new();
     if tile.id.level < PAINT_FROM_LEVEL {
@@ -158,7 +158,9 @@ pub fn frontages<'r>(
     let Some(mut streets) = Streets::of(tile) else {
         return paved;
     };
-    streets.add(beside);
+    streets.add(beside.clone());
+    let mut paved_streets = streets.clone();
+    paved_streets.add_on_foot(tile.roads.iter().chain(beside));
     let trades: BTreeSet<u32> = tile.places.iter().map(|place| place.building).collect();
     for (index, building) in (0_u32..).zip(&tile.buildings) {
         let Some(first) = building.footprint.first().copied() else {
@@ -175,7 +177,7 @@ pub fn frontages<'r>(
         }
         let front = Front {
             offset: streets.plan(first),
-            streets: &streets,
+            streets: &paved_streets,
             site: &site,
         };
         let mut rng = SeededRng::new((f64::from(variation(first)) * 7e9) as u64);
