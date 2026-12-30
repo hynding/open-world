@@ -526,6 +526,8 @@ pub struct Hud {
     /// Whether there is no room for everything at once, or the bottom right
     /// corner is taken by a touch screen's buttons.
     crowded: bool,
+    /// Whether another moment than the present is drawn.
+    past: bool,
     /// How much smaller than usual the interface is drawn, as a share taken off it.
     smaller: f32,
 }
@@ -873,6 +875,12 @@ impl Hud {
         self.crowded = crowded;
     }
 
+    /// Says whether another moment than the present is drawn: how fast and how well the player
+    /// is now has nothing to do with it, and is left out.
+    pub(crate) fn set_past(&mut self, past: bool) {
+        self.past = past;
+    }
+
     /// The map, to redraw when [`Hud::map_is_due`] says so.
     pub fn map_mut(&mut self) -> &mut Minimap {
         &mut self.map
@@ -1148,7 +1156,7 @@ impl Hud {
             ));
         }
 
-        if self.crowded && !status.panel.is_empty() {
+        if self.past || (self.crowded && !status.panel.is_empty()) {
             // The open list needs the room of all the rest.
             return widgets;
         }

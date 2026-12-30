@@ -449,6 +449,31 @@ impl PlayControls {
         self.held = Held::default();
     }
 
+    /// Turns the camera to a compass heading and a pitch, in radians, and puts it so many
+    /// metres away.
+    pub(crate) fn aim_at(&mut self, heading_rad: f64, pitch_rad: f64, away_m: f64) {
+        (self.rig.heading_rad, self.rig.pitch_rad) = (heading_rad, pitch_rad);
+        self.rig.distance_m = away_m;
+    }
+
+    /// Has the camera sit so, whatever the player chose.
+    pub(crate) fn sit(&mut self, kind: CameraKind) {
+        self.rig.kind = kind;
+    }
+
+    /// Where the eyes of whoever is followed are.
+    pub(crate) fn eyes(
+        &mut self,
+        followed: &Transform,
+        activity: PlayerActivity,
+        room: &CameraRoom<'_>,
+    ) -> Geodetic {
+        let sits = std::mem::replace(&mut self.rig.kind, CameraKind::FirstPerson);
+        let (eyes, ..) = self.view(followed, activity, room);
+        self.rig.kind = sits;
+        eyes
+    }
+
     /// The camera the controls turn.
     pub fn rig(&self) -> &CameraRig {
         &self.rig

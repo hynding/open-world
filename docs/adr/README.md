@@ -403,3 +403,6 @@ core crate, and any exception to the engineering standards.
 | [0713](0713-lifeguards-at-their-posts.md) | Lifeguards stand at their posts by day, and the nearest goes |
 | [0720](0720-town-trees-have-a-species-and-seasons.md) | A tree of the town has a species from its tile, and a table says how it looks through the year |
 | [0721](0721-front-gardens-by-style.md) | What grows in front of a house goes by its style |
+| [0820](0820-weather-warnings-come-on-the-phone.md) | Warnings of the weather come on the phone |
+| [0821](0821-films-are-cut-from-moments-of-play.md) | Films are cut from moments of play that the client keeps |
+| [0822](0822-the-core-is-given-copies-of-frames.md) | The core can ask for a copy of a frame, and for a focus |

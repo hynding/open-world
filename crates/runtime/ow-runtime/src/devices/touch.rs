@@ -68,6 +68,15 @@ const PICTURING: &[(&str, Key)] = &[
     ("Dark", Key::B),
 ];
 
+/// The same with a phone in the hand.
+const WITH_PHONE: &[(&str, Key)] = &[
+    ("Take", Key::Space),
+    ("Closer", Key::R),
+    ("Wider", Key::X),
+    ("Turn", Key::V),
+    ("Blur", Key::G),
+];
+
 /// What the right thumb has to press while watching a run again.
 const WATCHING: &[(&str, Key)] = &[("Pause", Key::Space), ("On", Key::G), ("Back", Key::Q)];
 
@@ -187,12 +196,15 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     if !moment.panel.is_empty() {
         return top(&[("Close", Key::Digit0)]);
     }
-    let mut labels: Vec<(&str, Key)> = if moment.picturing {
+    let mut labels: Vec<(&str, Key)> = if moment.in_hand {
+        vec![("Leave", Key::P)]
+    } else if moment.picturing {
         vec![
             ("Leave", Key::P),
             ("Reset", Key::Digit0),
             ("Hour-", Key::Comma),
             ("Hour+", Key::Period),
+            ("Blur", Key::G),
         ]
     } else if moment.watching {
         vec![("Leave", Key::U), ("View", Key::V)]
@@ -234,7 +246,9 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             });
         }
     };
-    let thumb = if moment.picturing {
+    let thumb = if moment.in_hand {
+        WITH_PHONE
+    } else if moment.picturing {
         PICTURING
     } else if moment.watching {
         WATCHING

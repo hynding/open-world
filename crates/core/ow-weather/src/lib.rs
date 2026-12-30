@@ -19,6 +19,7 @@ mod lightning;
 mod low_cloud;
 mod model;
 mod state;
+mod warning;
 
 pub use calendar::{CivilDate, civil_date, days_in_month};
 pub use climate::{Climate, Month};
@@ -29,3 +30,4 @@ pub use lightning::{Strike, strikes};
 pub use low_cloud::LowCloud;
 pub use model::{DayWeather, Site, WeatherModel, WeatherRules};
 pub use state::Weather;
+pub use warning::{Danger, Warning, WarningRules};

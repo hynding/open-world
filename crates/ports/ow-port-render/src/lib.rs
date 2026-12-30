@@ -12,7 +12,8 @@ mod surface;
 
 pub use capabilities::{RenderCapabilities, RenderStats};
 pub use scene::{
-    CameraDesc, EnvironmentDesc, InstanceDesc, LightDesc, LightKind, LightMask, Projection, SeaDesc,
+    CameraDesc, EnvironmentDesc, Focus, InstanceDesc, LightDesc, LightKind, LightMask, Projection,
+    SeaDesc,
 };
 pub use surface::{
     Bluffs, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Relief, Ripple, Slabs,
@@ -37,6 +38,23 @@ pub struct InstanceHandle(pub u64);
 /// One light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LightHandle(pub u64);
+
+/// A picture asked for with [`RenderPort::copy_picture`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PictureRequest(pub u64);
+
+/// A frame that was drawn, as a picture for the core.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopiedPicture {
+    /// The request this answers.
+    pub request: PictureRequest,
+    /// Its size in pixels.
+    pub width_px: u32,
+    /// Its size in pixels.
+    pub height_px: u32,
+    /// The bytes of a JPEG file.
+    pub jpeg: Vec<u8>,
+}
 
 /// Why a render call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +169,14 @@ pub trait RenderPort: Send {
     /// and never writes over another picture. Returns words for where the
     /// picture goes, which it reaches a few frames later.
     fn take_picture(&mut self, name: &str) -> Result<String, RenderError>;
+
+    /// Gives the core the next frame drawn, with whatever interface is over it, made smaller
+    /// until its longer side has at most `most_px` pixels. It arrives through
+    /// [`RenderPort::copied_pictures`] a few frames later.
+    fn copy_picture(&mut self, most_px: u32) -> Result<PictureRequest, RenderError>;
+    /// The pictures that have arrived since this was last asked, in the order they were asked
+    /// for.
+    fn copied_pictures(&mut self) -> Vec<CopiedPicture>;
 
     /// Counts of live resources, for budgets and tests.
     fn stats(&self) -> RenderStats;

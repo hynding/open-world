@@ -12,6 +12,7 @@ mod client;
 mod course;
 mod echo;
 mod film;
+pub(crate) mod films;
 mod ground;
 mod hud;
 pub(crate) mod lamps;

@@ -119,6 +119,7 @@ mod trail;
 mod volley;
 mod voyages;
 mod warmth;
+mod warnings;
 mod water_mains;
 pub(crate) mod weather;
 mod wildlife;
@@ -1218,6 +1219,8 @@ pub struct PlayServer {
     /// How many cabs have come along the roads.
     cabs_sent: u64,
     signal_rules: ow_assembly::SignalRules,
+    /// When phones warn of the weather.
+    warning_rules: ow_weather::WarningRules,
     /// The masts the phones talk to.
     masts: ow_assembly::Masts,
     houses: town::Houses,
@@ -1510,6 +1513,7 @@ impl PlayServer {
         let mut current_rules = ow_ocean::CurrentRules::default();
         let mut rip_rules = ow_ocean::RipRules::default();
         let mut signal_rules = ow_assembly::SignalRules::default();
+        let mut warning_rules = ow_weather::WarningRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
         let mut grunion_rules = ow_wildlife::GrunionRules::default();
         let mut tide_rules = ow_ocean::TideRules::default();
@@ -1611,6 +1615,7 @@ impl PlayServer {
             .and_then(|()| rip_rules.apply(&rules))
             .and_then(|()| tsunami_rules.apply(&rules))
             .and_then(|()| signal_rules.apply(&rules))
+            .and_then(|()| warning_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
             .and_then(|()| tide_rules.apply(&rules))
             .and_then(|()| grunion_rules.apply(&rules))
@@ -1731,6 +1736,7 @@ impl PlayServer {
             cab_rules,
             cabs_sent: 0,
             signal_rules,
+            warning_rules,
             masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
             missions: town::Missions::new(mission_rules, &config_at_start),
@@ -1874,6 +1880,7 @@ impl PlayServer {
             self.surges.inflow.rips.rule_set(),
             self.warmth_rules.rule_set(),
             self.signal_rules.rule_set(),
+            self.warning_rules.rule_set(),
             self.swell.rules.rule_set(),
             self.swell.tide.rule_set(),
             self.runs.rules.rule_set(),
