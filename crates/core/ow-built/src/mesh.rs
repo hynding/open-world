@@ -22,6 +22,7 @@ use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, Tr
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
 use ow_math::{DVec3, Vec3, hypot, length_2d};
+use ow_props::Solid;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -281,6 +282,21 @@ impl BuiltMesh {
             let turned = if is_above { [a, b, c] } else { [c, b, a] };
             self.join(turned.map(pick));
         }
+    }
+
+    /// Adds a model of the library, whose places `at` gives their places here. It may turn the
+    /// model and move it, and no more.
+    pub(crate) fn model(&mut self, model: &Solid, at: &dyn Fn([f32; 3]) -> DVec3) {
+        let Ok(base) = u32::try_from(self.positions.len()) else {
+            return;
+        };
+        let middle = at([0.0; 3]);
+        let sides = model.positions.iter().zip(&model.normals);
+        for ((place, normal), color) in sides.zip(&model.colors) {
+            self.vertex(at(*place), at(*normal) - middle, *color);
+        }
+        self.indices
+            .extend(model.indices.iter().map(|index| base + index));
     }
 
     /// Adds a triangle between vertices already in the mesh.

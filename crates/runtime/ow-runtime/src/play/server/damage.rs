@@ -34,6 +34,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
+use ow_props::Broken;
 use ow_session::{Appearance, Dents, NetId, PrimitiveShape, SaveGame};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -497,6 +498,20 @@ impl Trunk {
     }
 }
 
+/// What a piece of a material looks like, for those that have a look of their own.
+fn broken_of(material: Material) -> Option<Broken> {
+    Some(match material {
+        Material::Glass => Broken::Glass,
+        Material::Concrete => Broken::Concrete,
+        Material::Masonry => Broken::Brick,
+        Material::Steel | Material::Aluminium => Broken::Metal,
+        Material::Wood => Broken::Timber,
+        Material::Plastic => Broken::Plastic,
+        Material::Plant => Broken::Leaves,
+        Material::Fabric | Material::Rope | Material::Soil => return None,
+    })
+}
+
 /// A loose piece of something broken.
 struct PieceUnit {
     body: Option<BodyId>,
@@ -823,6 +838,11 @@ impl Damage {
         spin: Vec3,
     ) {
         let (drawn, size, color) = look;
+        let drawn = match (drawn, broken_of(material)) {
+            // What is said to be a box is a piece of its material.
+            (PrimitiveShape::Cuboid, Some(broken)) => PrimitiveShape::Broken(broken),
+            _ => drawn,
+        };
         let look = Appearance::Primitive {
             shape: drawn,
             size,
@@ -913,12 +933,19 @@ impl Damage {
             ^ u64::from(key.1.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let across = (trunk.radius_m * 2.0) as f32;
         let whole = Vec3::new(across, trunk.bare_m as f32, across);
-        if let Top::Fitting(kind, _) = trunk.top {
+        if let Top::Fitting(kind, heading_rad) = trunk.top {
             let (long, wide, high) = kind.size_m();
             let whole = Vec3::new(long as f32, high as f32, wide as f32);
-            let [red, green, blue] = kind.color().map(|value| {
+            let turned = rotation * Quat::from_rotation_y(-heading_rad as f32);
+            let [red, green, blue] = kind.model_color().map(|value| {
                 let value = f32::from(value) / 255.0;
                 value * value
+            });
+            let color = [red, green, blue, 1.0];
+            // What stays whole looks as it did where it stood.
+            let model = kind.model().filter(|_| kind.holds_together());
+            let look = model.map_or((PrimitiveShape::Cuboid, whole, color), |model| {
+                (PrimitiveShape::Prop(model), model.size_m(), color)
             });
             // Something light goes off ahead of the car that hit it, and to
             // one side, rather than under it.
@@ -933,11 +960,11 @@ impl Damage {
                 along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * FITTING_LIFT_M_S;
             self.throw(
                 context,
-                Transform::from_translation(clear).with_rotation(rotation),
+                Transform::from_translation(clear).with_rotation(turned),
                 Shape::Cuboid {
                     half_extents_m: whole * 0.5,
                 },
-                (PrimitiveShape::Cuboid, whole, [red, green, blue, 1.0]),
+                look,
                 (
                     trunk.top.material(),
                     (kind.mass_kg() / (long * wide * high).max(1e-3)) as f32,
@@ -978,7 +1005,11 @@ impl Damage {
                 Shape::Cuboid {
                     half_extents_m: LAMP_SIZE_M * 0.5,
                 },
-                (PrimitiveShape::Cuboid, LAMP_SIZE_M, LAMP_COLOR),
+                (
+                    PrimitiveShape::Broken(Broken::Metal),
+                    LAMP_SIZE_M,
+                    LAMP_COLOR,
+                ),
                 (Material::Glass, LAMP_DENSITY_KG_M3),
                 velocity,
                 spin,
@@ -997,7 +1028,7 @@ impl Damage {
                     Shape::Cuboid {
                         half_extents_m: log.size * 0.5,
                     },
-                    (PrimitiveShape::Cuboid, log.size, PILE_COLOR),
+                    (PrimitiveShape::Broken(Broken::Trunk), log.size, PILE_COLOR),
                     (Material::Wood, Material::Wood.density_kg_m3() as f32),
                     velocity,
                     spin,
@@ -1018,7 +1049,7 @@ impl Damage {
                 Shape::Cuboid {
                     half_extents_m: log.size * 0.5,
                 },
-                (PrimitiveShape::Cuboid, log.size, BARK_COLOR),
+                (PrimitiveShape::Broken(Broken::Trunk), log.size, BARK_COLOR),
                 (Material::Wood, Material::Plant.density_kg_m3() as f32),
                 velocity,
                 spin,
@@ -1040,7 +1071,10 @@ impl Damage {
                     .with_rotation(rotation),
                 Shape::Sphere { radius_m: crown_m },
                 (
-                    PrimitiveShape::Sphere,
+                    PrimitiveShape::Broken(match kind {
+                        TreeKind::Palm => Broken::Fronds,
+                        TreeKind::Broadleaf | TreeKind::Conifer => Broken::Leaves,
+                    }),
                     Vec3::splat(crown_m * 2.0),
                     LEAF_COLOR,
                 ),

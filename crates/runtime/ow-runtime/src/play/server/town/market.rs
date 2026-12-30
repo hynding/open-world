@@ -20,6 +20,7 @@ use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
+use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 
 /// How far apart the middles of two stalls beside each other are, how far
@@ -467,7 +468,7 @@ impl Town {
                 (
                     table,
                     Appearance::Primitive {
-                        shape: PrimitiveShape::Cuboid,
+                        shape: PrimitiveShape::Prop(Prop::StallTable),
                         size: TABLE_M,
                         color: TABLE_COLOR,
                     },

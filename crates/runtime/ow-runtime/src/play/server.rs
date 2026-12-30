@@ -14,6 +14,7 @@ use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_script::ScriptValue;
 use ow_port_telemetry::Severity;
+use ow_props::Prop as Model;
 use ow_rules::RuleSet;
 use ow_scenario::{Activity, Observation, Runner, Scenario, ScenarioEvent};
 use ow_session::{
@@ -2433,7 +2434,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2444,7 +2445,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2455,7 +2456,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2464,7 +2465,7 @@ impl PlayServer {
                 Shape::Sphere { radius_m: 0.22 },
                 Vec3::splat(0.44),
                 ball_color,
-                PrimitiveShape::Sphere,
+                PrimitiveShape::Prop(Model::BeachBall),
                 90.0,
             ),
             (
@@ -2473,7 +2474,7 @@ impl PlayServer {
                 Shape::Sphere { radius_m: 0.22 },
                 Vec3::splat(0.44),
                 ball_color,
-                PrimitiveShape::Sphere,
+                PrimitiveShape::Prop(Model::BeachBall),
                 90.0,
             ),
         ];
@@ -2504,7 +2505,7 @@ impl PlayServer {
             };
             let mut collider = ColliderDesc::new(shape);
             collider.density_kg_m3 = density;
-            collider.restitution = if look == PrimitiveShape::Sphere {
+            collider.restitution = if look == PrimitiveShape::Prop(Model::BeachBall) {
                 0.6
             } else {
                 0.1

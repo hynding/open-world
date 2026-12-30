@@ -18,12 +18,12 @@ use ow_built::{
     Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, HouseDoor, KerbBins, Label,
     PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
-    add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
-    add_street_signs, barriers_mesh_as, begin_sites, dock_piles, door_of, door_steps, escalators,
-    fittings, frontages, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_of_a_line,
-    kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings,
-    street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as,
-    trunk_of, trunk_tapers,
+    add_entrances, add_fitting_models, add_fittings, add_house_numbers, add_porches,
+    add_shop_names, add_stock, add_street_signs, barriers_mesh_as, begin_sites, dock_piles,
+    door_of, door_steps, escalators, fittings, frontages, hedges_mesh, house_doors, is_a_boat,
+    is_a_pile, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
+    shop_awnings, street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as,
+    trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -120,6 +120,10 @@ const NEAR_BYTES: u64 = 20 << 20;
 /// in metres from behind its door, and how many times farther they are kept.
 const GOODS_M: [(Part, f64); 2] = [(Part::Displays, 90.0), (Part::Stock, 32.0)];
 const GOODS_KEPT: f64 = 1.3;
+/// How near the eye what stands along a street is always drawn with all there is to it, in
+/// metres; within how far it is when a tile is drawn again for that; and beyond how far it has
+/// to be drawn plainly again.
+const MODELS_M: [f64; 3] = [55.0, 80.0, 110.0];
 /// How far in from its door the lamp of a shop's room hangs, and how far
 /// under the ceiling, in metres.
 const ROOM_LAMP_IN_M: f64 = 2.4;
@@ -150,6 +154,8 @@ enum Part {
     Barriers,
     /// The posts of the street lights, with their lamps dark.
     Posts,
+    /// The benches, bins and so on nearest the eye, drawn with all there is to them.
+    Models,
     /// The pictures on billboards, lit.
     Boards,
     /// The lamps of the street lights, lit.
@@ -230,9 +236,11 @@ pub(crate) struct DrawnBuilt {
     /// The buildings whose shops' goods are drawn, for each of [`GOODS_M`].
     goods: [ShownGoods; 2],
     /// The tile's street lights.
-    lights: Vec<StreetLight>,
+    lights: Arc<Vec<StreetLight>>,
     /// What else stands along the streets.
-    fittings: Vec<Fitting>,
+    fittings: Arc<Vec<Fitting>>,
+    /// The numbers of those drawn with all there is to them, in order.
+    modelled: Vec<u32>,
     /// The signs with the names of its streets.
     street_names: Arc<Vec<StreetSign>>,
     /// The tile with nothing but its barriers, poles and wires.
@@ -469,12 +477,16 @@ fn lamps_out_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
 }
 
 /// The meshes of a tile's street lights as they stand, each with the part
-/// it is, less those that are down and the lamps that are out.
+/// it is, less those that are down and the lamps that are out. What else stands along the
+/// streets is with the posts, but for the things of the numbers `modelled`, which are drawn with
+/// all there is to them.
 fn lights_of(
     id: TileId,
     (lights, fittings): (&[StreetLight], &[Fitting]),
     (down, out): (&[u32], &[u32]),
-) -> [(Part, BuiltMesh); 3] {
+    modelled: &[u32],
+) -> [(Part, BuiltMesh); 4] {
+    let is_modelled = |number: u32| modelled.binary_search(&number).is_ok();
     let mut meshes = street_lights_meshes(
         &BuiltTile::empty(id),
         lights,
@@ -482,10 +494,15 @@ fn lights_of(
         &|number| !out.contains(&number),
     );
     add_fittings(&mut meshes.posts, fittings, &|number| {
-        !down.contains(&number)
+        !down.contains(&number) && !is_modelled(number)
+    });
+    let mut models = BuiltMesh::new(&BuiltTile::empty(id));
+    add_fitting_models(&mut models, fittings, &|number| {
+        !down.contains(&number) && is_modelled(number)
     });
     [
         (Part::Posts, meshes.posts),
+        (Part::Models, models),
         (Part::Lamps, meshes.lamps),
         (Part::Pools, meshes.pools),
     ]
@@ -900,7 +917,7 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
-            Part::Posts => (
+            Part::Posts | Part::Models => (
                 &mut self.posts,
                 MaterialDesc {
                     roughness: POST_ROUGHNESS,
@@ -978,7 +995,12 @@ impl BuiltContent {
                 transform: Transform::from_translation(mesh.center),
                 casts_shadows: matches!(
                     part,
-                    Part::Buildings | Part::Barriers | Part::Trees | Part::Hedges | Part::Posts
+                    Part::Buildings
+                        | Part::Barriers
+                        | Part::Trees
+                        | Part::Hedges
+                        | Part::Posts
+                        | Part::Models
                 ),
                 visible: false,
             })
@@ -1045,7 +1067,8 @@ impl BuiltContent {
         if down == drawn.lights_down && out == drawn.lamps_out {
             return Ok(());
         }
-        for (part, mesh) in lights_of(id, (&drawn.lights, &drawn.fittings), (&down, &out)) {
+        let what = (drawn.lights.as_slice(), drawn.fittings.as_slice());
+        for (part, mesh) in lights_of(id, what, (&down, &out), &drawn.modelled) {
             self.redraw_part(render, part, mesh, drawn, shown)?;
         }
         if down
@@ -1164,6 +1187,66 @@ impl DrawnBuilt {
             look.build(tile, 0)
         })
     }
+}
+
+impl DrawnBuilt {
+    /// What stands along the tile's streets that is to be drawn with all there is to it for an
+    /// eye, by number and in order, if others are now. The set is larger than it has to be, so
+    /// that it holds for some way on.
+    fn models_for(&self, eye: Geodetic) -> Option<Vec<u32>> {
+        let [always_m, chosen_m, never_m] = MODELS_M;
+        let north_m = MEAN_RADIUS_M.to_radians();
+        let east_m = north_m * eye.latitude_rad.cos();
+        let (longitude_deg, latitude_deg) = (eye.longitude_deg(), eye.latitude_deg());
+        let away_m = |thing: &Fitting| {
+            hypot(
+                (thing.point.longitude_deg - longitude_deg) * east_m,
+                (thing.point.latitude_deg - latitude_deg) * north_m,
+            )
+        };
+        let with_model = || {
+            let things = self.fittings.iter();
+            things.filter(|thing| thing.kind.model().is_some())
+        };
+        let is_wrong = |thing: &Fitting| {
+            if self.modelled.binary_search(&thing.number).is_ok() {
+                away_m(thing) > never_m
+            } else {
+                away_m(thing) < always_m
+            }
+        };
+        if !with_model().any(is_wrong) {
+            return None;
+        }
+        let mut chosen: Vec<u32> = with_model()
+            .filter(|thing| away_m(thing) < chosen_m)
+            .map(|thing| thing.number)
+            .collect();
+        chosen.sort_unstable();
+        Some(chosen)
+    }
+
+    /// How to draw the tile's posts again with some things drawn with all there is to them.
+    fn models_look(&self, id: TileId, modelled: Vec<u32>) -> Rest<MadeModels> {
+        let (lights, fittings) = (Arc::clone(&self.lights), Arc::clone(&self.fittings));
+        let (down, out) = (self.lights_down.clone(), self.lamps_out.clone());
+        Box::new(move || {
+            let meshes = lights_of(id, (&lights, &fittings), (&down, &out), &modelled);
+            Step::Done(MadeModels {
+                modelled,
+                down,
+                meshes,
+            })
+        })
+    }
+}
+
+/// What stands along the streets of a tile, some of it drawn with all there is to it.
+struct MadeModels {
+    modelled: Vec<u32>,
+    /// What was down when it was made.
+    down: Vec<u32>,
+    meshes: [(Part, BuiltMesh); 4],
 }
 
 impl DrawnBuilt {
@@ -1402,8 +1485,11 @@ const DRAWING: [Act<Making>; 3 + BUILDING_PARTS] = [
             making.id,
             things,
             (&making.damaged.lights_down, &making.damaged.lamps_out),
+            &[],
         );
-        making.meshes.extend(lamps);
+        // Nothing is drawn with all there is to it before the eye is there.
+        let plain = lamps.into_iter().filter(|(part, _)| *part != Part::Models);
+        making.meshes.extend(plain);
         making
             .meshes
             .push((Part::Boards, lit_billboards(&making.tile)));
@@ -1697,8 +1783,9 @@ fn made_of(making: Making) -> MadeBuilt {
             standing: Arc::new(tile.standing),
             areas: Arc::new(tile.areas),
             breached,
-            lights,
-            fittings: things,
+            lights: Arc::new(lights),
+            fittings: Arc::new(things),
+            modelled: Vec::new(),
             street_names: Arc::new(street_names),
             lines: BuiltTile {
                 barriers: tile.barriers,
@@ -1844,6 +1931,8 @@ pub struct BuiltLayer {
     /// The goods that are being made: of which tile, which of [`GOODS_M`] and of which shops,
     /// and the job that makes them.
     stocking: Option<(TileId, usize, ShownGoods, TaskId)>,
+    /// The tile whose street furniture is being drawn again, and the job that makes it.
+    modelling: Option<(TileId, TaskId)>,
 }
 
 impl BuiltLayer {
@@ -1861,6 +1950,7 @@ impl BuiltLayer {
             ),
             looking: None,
             stocking: None,
+            modelling: None,
         }
     }
 
@@ -2018,6 +2108,50 @@ impl BuiltLayer {
                 let _ = content.redraw_part(ports.render.as_mut(), *part, mesh, drawn, shown);
                 if let Some(drawn) = drawn.goods.get_mut(which) {
                     *drawn = goods;
+                }
+            }
+        });
+    }
+
+    /// Draws the benches, bins, hydrants and so on near `eye`, in Earth-centred metres, with all
+    /// there is to them, and those further off as plain boxes. One tile is drawn again at a time.
+    pub fn models_near(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox, eye: DVec3) {
+        if self.modelling.is_none() {
+            let place = Geodetic::from_ecef(eye);
+            let found = self.tiles.held().find_map(|(id, drawn, shown)| {
+                let modelled = if shown && away_m(id, place) < MODELS_M[2] {
+                    drawn.models_for(place)?
+                } else if drawn.modelled.is_empty() {
+                    return None;
+                } else {
+                    Vec::new()
+                };
+                Some((id, drawn.models_look(id, modelled)))
+            });
+            self.modelling = found
+                .map(|(id, make)| (id, steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, make)));
+        }
+        let Some((wanted, job)) = self.modelling else {
+            return;
+        };
+        inbox.collect_jobs(ports);
+        let Some(((), output)) = inbox.take_job(|id| (id == job).then_some(())) else {
+            return;
+        };
+        self.modelling = None;
+        let mut made: Option<MadeModels> = steps::outcome(output);
+        self.tiles.rework(|content, id, drawn, shown| {
+            if id != wanted {
+                return;
+            }
+            // What has come down since is drawn again the next time round.
+            let Some(made) = made.take().filter(|made| made.down == drawn.lights_down) else {
+                return;
+            };
+            drawn.modelled = made.modelled;
+            for (part, mesh) in made.meshes {
+                if matches!(part, Part::Posts | Part::Models) {
+                    let _ = content.redraw_part(ports.render.as_mut(), part, mesh, drawn, shown);
                 }
             }
         });
@@ -3027,6 +3161,61 @@ mod tests {
         assert_eq!(away_m(id, at(bounds.south_rad)), 0.0);
         let below = away_m(id, at(bounds.south_rad - 100.0 / MEAN_RADIUS_M));
         assert!((below - 100.0).abs() < 1e-6, "{below}");
+    }
+
+    #[test]
+    fn what_stands_in_the_street_near_the_eye_has_all_there_is_to_it() {
+        let mut tile = tile_with_trees();
+        tile.roads.clear();
+        tile.buildings.clear();
+        let at = tile.trees[0].point;
+        let north_of = |north_m: f64| {
+            let mut point = at;
+            point.latitude_deg += north_m / MEAN_RADIUS_M.to_radians();
+            point
+        };
+        tile.trees.clear();
+        tile.standing = [0.0, 70.0, 100.0, 200.0]
+            .map(|north_m| ow_built::Standing {
+                kind: FittingKind::Bench,
+                point: north_of(north_m),
+                base_m: 12.0,
+            })
+            .to_vec();
+        let id = tile.id;
+        let mut ports = ClientPorts::null();
+        let mut content = BuiltContent::default();
+        let mut problems = ProblemLog::new("test");
+        let Ok(built) = build(&mut content, &mut ports, id, &tile.encode(), &mut problems) else {
+            panic!("the tile is sound");
+        };
+        let mut drawn = built.drawn;
+        assert_eq!(drawn.fittings.len(), 4);
+        let eye = |north_m: f64| {
+            let point = north_of(north_m);
+            Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 14.0)
+        };
+        let numbers: Vec<u32> = drawn.fittings.iter().map(|one| one.number).collect();
+        // The next one along is drawn so too, so that a few steps on nothing has to change.
+        assert_eq!(drawn.models_for(eye(0.0)), Some(numbers[..2].to_vec()));
+        drawn.modelled = numbers[..2].to_vec();
+        assert_eq!(drawn.models_for(eye(20.0)), None);
+        assert_eq!(drawn.models_for(eye(50.0)), Some(numbers[..3].to_vec()));
+        assert_eq!(drawn.models_for(eye(600.0)), Some(Vec::new()));
+        // Each is drawn once: with the posts, or by itself.
+        let count = |made: &MadeModels, which: Part| {
+            let mesh = made.meshes.iter().find(|(part, _)| *part == which);
+            mesh.map_or(0, |(_, mesh)| mesh.triangle_count())
+        };
+        let some = drawn.models_look(id, numbers[..2].to_vec())().finish();
+        let none = drawn.models_look(id, Vec::new())().finish();
+        assert_eq!(count(&none, Part::Models), 0);
+        assert_eq!(count(&none, Part::Posts), 2 * count(&some, Part::Posts));
+        assert!(count(&some, Part::Models) > 1_000);
+        // One that has come down is not drawn at all.
+        drawn.lights_down = vec![numbers[0]];
+        let fallen = drawn.models_look(id, numbers[..2].to_vec())().finish();
+        assert_eq!(count(&fallen, Part::Models) * 2, count(&some, Part::Models));
     }
 
     #[test]

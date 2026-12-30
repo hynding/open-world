@@ -11,6 +11,7 @@ use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot};
+use ow_props::{Prop, Solid};
 use std::f64::consts::PI;
 
 /// The number of the first thing in a tile, more than there are street
@@ -171,6 +172,52 @@ impl FittingKind {
             Self::PicnicTable => (1.8, 1.65, 0.76),
             Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
         }
+    }
+
+    /// The model it is drawn with from near by, if it has one, with its front the way the
+    /// thing faces.
+    pub fn model(self) -> Option<Prop> {
+        Some(match self {
+            Self::Bench => Prop::Bench,
+            Self::Bin => Prop::LitterBin,
+            Self::Hydrant => Prop::Hydrant,
+            Self::LetterBox => Prop::LetterBox,
+            Self::Meter => Prop::ParkingMeter,
+            Self::BusShelter => Prop::BusShelter,
+            Self::StopSign => Prop::StopSign,
+            Self::BusStop => Prop::BusStop,
+            Self::Fountain => Prop::DrinkingFountain,
+            Self::BicycleStand => Prop::BicycleStand,
+            Self::Pump => Prop::FuelPump,
+            Self::Bollard => Prop::Bollard,
+            Self::VendingMachine => Prop::VendingMachine,
+            Self::InformationBoard => Prop::InformationBoard,
+            Self::PicnicTable => Prop::PicnicTable,
+            Self::TramStop | Self::Helipad | Self::FlagPole => return None,
+        })
+    }
+
+    /// The main colour of its model, as sRGB.
+    pub fn model_color(self) -> [u8; 3] {
+        match self {
+            // Most of a pump is white, and its sign has the colour of the brand.
+            Self::Pump => SIGN_RED,
+            _ => self.color(),
+        }
+    }
+
+    /// Whether it comes off its foot in one piece when something knocks it down, rather than in
+    /// boards, panes and legs.
+    pub fn holds_together(self) -> bool {
+        !matches!(
+            self,
+            Self::Bench
+                | Self::BusShelter
+                | Self::Pump
+                | Self::InformationBoard
+                | Self::PicnicTable
+                | Self::FlagPole
+        )
     }
 
     /// Whether it marks where a bus stops.
@@ -670,6 +717,41 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
     }
 }
 
+/// Adds the models of those `fittings` that are to be `seen` from near by, by each one's number.
+/// What has no model is not added.
+pub fn add_fitting_models(mesh: &mut BuiltMesh, fittings: &[Fitting], seen: &dyn Fn(u32) -> bool) {
+    let mut made: Vec<(FittingKind, Solid)> = Vec::new();
+    for fitting in fittings.iter().filter(|fitting| seen(fitting.number)) {
+        let kind = fitting.kind;
+        if !made.iter().any(|(other, _)| *other == kind)
+            && let Some(model) = kind.model()
+        {
+            made.push((kind, model.solid(linear(kind.model_color(), 1.0))));
+        }
+        if let Some((_, model)) = made.iter().find(|(other, _)| *other == kind) {
+            add_model(mesh, fitting, model);
+        }
+    }
+}
+
+/// Adds a model where a fitting stands. What touches the ground is drawn down into it, so that
+/// nothing floats on a slope.
+fn add_model(mesh: &mut BuiltMesh, fitting: &Fitting, model: &Solid) {
+    let site = Site::at(fitting.point, f64::from(fitting.base_m));
+    let (sin, cos) = fitting.heading_rad.sin_cos();
+    let mut model = model.clone();
+    for [_, up, _] in &mut model.positions {
+        if *up < 0.004 {
+            *up -= SUNK_M as f32;
+        }
+    }
+    // To the right of the way it faces, up, and back from it.
+    mesh.model(&model, &|[right, up, back]| {
+        let (right, up, back) = (f64::from(right), f64::from(up), f64::from(back));
+        site.world(cos * right - sin * back, -sin * right - cos * back, up)
+    });
+}
+
 /// A box about a place `up_m` metres above a site and `out_m` metres along
 /// the way `heading_rad`, with its depth along that way, its length across
 /// it and its height, in metres. Its faces are flat to the light.
@@ -979,4 +1061,76 @@ mod tests {
             assert_eq!(gone.triangle_count(), 0);
         }
     }
+
+    #[test]
+    fn a_model_stands_where_its_boxes_do_and_faces_the_same_way() {
+        let tile = main_road();
+        // How far what is drawn reaches to the right, ahead and up, and back to the other
+        // side, from where it stands.
+        let reach = |kind, add: fn(&mut BuiltMesh, &[Fitting], &dyn Fn(u32) -> bool)| {
+            let fitting = Fitting {
+                number: 7,
+                kind,
+                point: GeoPoint::new(-118.4986, 34.0086),
+                base_m: 12.0,
+                heading_rad: 2.1,
+            };
+            let mut mesh = BuiltMesh::new(&tile);
+            add(&mut mesh, &[fitting], &|_| true);
+            let site = Site::at(fitting.point, 12.0);
+            let origin = site.world(0.0, 0.0, 0.0);
+            let (sin, cos) = fitting.heading_rad.sin_cos();
+            let ways = [
+                site.world(cos, -sin, 0.0) - origin,
+                site.world(sin, cos, 0.0) - origin,
+                site.world(0.0, 0.0, 1.0) - origin,
+            ];
+            let along = |way: DVec3| {
+                let far = |p: &[f32; 3]| {
+                    let at = mesh.center + Vec3::from_array(*p).as_dvec3();
+                    (at - origin).dot(way)
+                };
+                let all = mesh.positions.iter().map(far);
+                all.fold((f64::MAX, f64::MIN), |(low, high), at| {
+                    (low.min(at), high.max(at))
+                })
+            };
+            ways.map(along)
+        };
+        for kind in ALL_KINDS {
+            if kind.model().is_none() {
+                continue;
+            }
+            let (boxes, model) = (reach(kind, add_fittings), reach(kind, add_fitting_models));
+            for (axis, (boxes, model)) in boxes.iter().zip(&model).enumerate() {
+                let apart = (boxes.0 - model.0).abs().max((boxes.1 - model.1).abs());
+                assert!(apart < 0.12, "{kind:?} {axis}: {boxes:?} for {model:?}");
+            }
+            assert!(kind.mass_kg() > 0.0);
+        }
+        // Whoever sits on a bench looks the way it faces: its back is behind them.
+        let [_, (back, ahead), _] = reach(FittingKind::Bench, add_fitting_models);
+        assert!(back < -0.2 && ahead > 0.2);
+    }
+
+    const ALL_KINDS: [FittingKind; 18] = [
+        FittingKind::Bench,
+        FittingKind::Bin,
+        FittingKind::Hydrant,
+        FittingKind::LetterBox,
+        FittingKind::Meter,
+        FittingKind::BusShelter,
+        FittingKind::StopSign,
+        FittingKind::BusStop,
+        FittingKind::Fountain,
+        FittingKind::BicycleStand,
+        FittingKind::TramStop,
+        FittingKind::Helipad,
+        FittingKind::Pump,
+        FittingKind::FlagPole,
+        FittingKind::Bollard,
+        FittingKind::VendingMachine,
+        FittingKind::InformationBoard,
+        FittingKind::PicnicTable,
+    ];
 }
