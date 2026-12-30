@@ -13,6 +13,9 @@ rule_struct! {
         /// How far somebody of a mission who goes along may be left behind
         /// before it goes wrong, in metres.
         loses_beyond_m: 150.0,
+        /// How near a player on a mission a friend of their group comes to be on it with
+        /// them, in metres. 0 has every mission be for one.
+        joins_within_m: 60.0,
         /// How far from where a mission goes on from after it went wrong a
         /// player may be and stay where they are, in metres.
         stays_within_m: 25.0,

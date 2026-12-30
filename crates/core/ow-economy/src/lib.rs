@@ -6,6 +6,7 @@
 
 mod cab;
 mod fares;
+mod halls;
 mod hire;
 mod property;
 mod rounds;
@@ -16,6 +17,7 @@ mod work;
 
 pub use cab::CabRules;
 pub use fares::FareRules;
+pub use halls::HallRules;
 pub use hire::HireRules;
 pub use property::PropertyRules;
 pub use rounds::{Came, RoundRules};

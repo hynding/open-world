@@ -48,6 +48,16 @@ macro_rules! quat_type {
             pub fn from_rotation_y(angle: $scalar) -> Self { Self::from_axis_angle($vec3::Y, angle) }
             /// A rotation of `angle` radians about the Z axis.
             pub fn from_rotation_z(angle: $scalar) -> Self { Self::from_axis_angle($vec3::Z, angle) }
+            /// The shortest turn that takes straight up, +Y, to a unit direction that points
+            /// upward too: how something stands on ground with that normal.
+            pub fn leaning_to(up: $vec3) -> Self {
+                let axis = $vec3::Y.cross(up);
+                let sin = axis.length();
+                if sin < 1e-6 {
+                    return Self::IDENTITY;
+                }
+                Self::from_axis_angle(axis.normalize_or($vec3::X), sin.min(1.0).asin())
+            }
 
             /// Yaw about Y, then pitch about X, then roll about Z, in radians.
             /// This is the order a camera or vehicle uses in a Y-up frame.
@@ -227,6 +237,19 @@ mod tests {
             rng.range(-1.0, 1.0),
         );
         DQuat::from_axis_angle(axis, rng.range(-PI, PI))
+    }
+
+    #[test]
+    fn leaning_takes_up_to_the_normal_of_the_ground() {
+        for normal in [
+            DVec3::new(0.5, 1.0, 0.0),
+            DVec3::new(-0.2, 1.0, 0.7),
+            DVec3::Y,
+        ] {
+            let normal = normal.normalize_or(DVec3::Y);
+            let up = DQuat::leaning_to(normal).rotate(DVec3::Y);
+            assert!(up.approx_eq(normal, 1e-12), "{up:?} for {normal:?}");
+        }
     }
 
     #[test]

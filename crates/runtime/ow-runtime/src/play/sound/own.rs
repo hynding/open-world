@@ -412,6 +412,7 @@ impl Own {
             | PlayerActivity::OnRings
             | PlayerActivity::OnCarousel
             | PlayerActivity::OnLift
+            | PlayerActivity::Passenger
             | PlayerActivity::Rescued
             | PlayerActivity::OnBus => {}
         }

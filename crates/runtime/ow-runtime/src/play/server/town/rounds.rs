@@ -1,5 +1,8 @@
 //! Orders a player takes from a shop to people's houses. Somebody comes out of each house when
 //! the player is near with what they ordered, takes it at the door and goes in again.
+//!
+//! Friends of whoever took the orders help to bring them. The round is that player's: the bags
+//! are counted among their things, whichever of them carries one, and what is paid is shared.
 
 use super::buskers::Music;
 use super::homes::Home;
@@ -25,14 +28,17 @@ const UP_OR_DOWN_M: f64 = 6.0;
 /// How much farther off than they come out for them a player is when people go in again, as a
 /// multiple.
 const GOES_IN_BEYOND_TIMES: f64 = 1.5;
+/// How near whoever takes orders round a friend is to help with them, in metres.
+const HELPS_WITHIN_M: f64 = 60.0;
 /// How long a player is told what somebody said, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
 
-/// An order, and whether whoever it is for has come out for it.
+/// An order, and for whom whoever it is for has come out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Order {
     kept: KeptOrder,
-    is_out: bool,
+    /// Who they are waiting for at their door.
+    out_for: Option<PeerId>,
 }
 
 /// The orders a player takes round.
@@ -94,7 +100,7 @@ impl Round {
             orders: orders
                 .map(|kept| Order {
                     kept,
-                    is_out: false,
+                    out_for: None,
                 })
                 .collect(),
             of: kept.of,
@@ -144,6 +150,73 @@ impl Town {
 }
 
 impl PlayServer {
+    /// Whose orders a player brings, their own or those of a friend they help, and that player.
+    fn round_owner<'a>(&'a self, peer: PeerId, player: &'a Player) -> Option<(PeerId, &'a Player)> {
+        let owner = player.helps.unwrap_or(peer);
+        let player = match player.helps {
+            Some(friend) => self.players.get(&friend)?,
+            None => player,
+        };
+        Self::has_orders(player).then_some((owner, player))
+    }
+
+    /// Everybody who brings the orders that `owner` took, whoever took them first.
+    fn who_brings(&self, owner: PeerId) -> Vec<PeerId> {
+        let helpers = self.players.iter();
+        let helpers = helpers.filter(|(_, player)| player.helps == Some(owner));
+        std::iter::once(owner)
+            .chain(helpers.map(|(peer, _)| *peer))
+            .collect()
+    }
+
+    /// The friends of a player who are near enough to help them take orders round.
+    fn helpers_near(&self, peer: PeerId) -> Vec<PeerId> {
+        let Some(owner) = self.players.get(&peer) else {
+            return Vec::new();
+        };
+        let friends = self.friends.of(peer).iter().filter(|(friend, _)| {
+            self.players.get(friend).is_some_and(|it| {
+                let is_free = it.work.round.is_none() && it.helps.is_none();
+                is_free
+                    && it.world_known
+                    && it.character.is_alive()
+                    && apart(it.place, owner.place).0 <= HELPS_WITHIN_M
+            })
+        });
+        friends.map(|(friend, _)| *friend).collect()
+    }
+
+    /// Has friends who are near whoever takes orders round help with them, and lets go those
+    /// for whom there is nothing left to bring.
+    fn gather_helpers(&mut self, now: f64) {
+        let mut done = Vec::new();
+        let mut come = Vec::new();
+        for (peer, player) in &self.players {
+            if let Some(owner) = player.helps {
+                let has_some = (self.players.get(&owner)).is_some_and(Self::has_orders);
+                if !has_some || !self.friends.are(*peer, owner) {
+                    done.push(*peer);
+                }
+            } else if Self::has_orders(player) {
+                let near = self.helpers_near(*peer);
+                come.extend(near.into_iter().map(|helper| (helper, *peer)));
+            }
+        }
+        for peer in done {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.helps = None;
+            }
+        }
+        for (helper, owner) in come {
+            let name = self.friends.name(helper, owner).to_owned();
+            if let Some(player) = self.players.get_mut(&helper) {
+                player.helps = Some(owner);
+                let words = format!("You help {name} bring orders, and share what is paid.");
+                player.said = Some((words, now + TOLD_FOR_S));
+            }
+        }
+    }
+
     /// Whether a player has the bags of the orders they are to bring.
     fn has_orders(player: &Player) -> bool {
         player.work.round.is_some() && player.inventory.count(ORDER) > 0
@@ -169,7 +242,8 @@ impl PlayServer {
         let (name, keeper, door) = (unit.shop.name.clone(), unit.keeper_number(), unit.door);
         let draw = keeper ^ (now * 1_000.0) as u64;
         let (houses, places) = self.town.houses_round(door);
-        let orders = rules.orders_at_once(is_friend);
+        // As many for each who helps.
+        let orders = rules.orders_at_once(is_friend) * (1 + self.helpers_near(peer).len());
         let way = rules.way_round(&places, orders, draw);
         if way.is_empty() {
             return "Nobody near here has ordered anything.".to_owned();
@@ -205,7 +279,7 @@ impl PlayServer {
                     pays_cents: rules.pays_cents(leg_m),
                     quick_s: rules.quick_s(far_m) + spare_s,
                 },
-                is_out: false,
+                out_for: None,
             });
         }
         if round.is_empty() {
@@ -244,44 +318,60 @@ impl PlayServer {
         let Some(round) = player.work.round.take() else {
             return;
         };
-        for order in round.orders.iter().filter(|order| order.is_out) {
-            self.town.goes_in_from_door(order.kept.house, peer);
+        for order in &round.orders {
+            if let Some(by) = order.out_for {
+                self.town.goes_in_from_door(order.kept.house, by);
+            }
         }
     }
 
     /// One tick of those who take orders round: people come out for them and go in again.
     pub(super) fn step_rounds(&mut self, context: &mut ServerContext<'_>) {
         let within_m = self.town.rounds.comes_out_within_m.max(0.0);
+        self.gather_helpers(context.clock.simulated_seconds());
         let mut watch = RoundWatch::default();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
+            let places: Vec<(PeerId, Geodetic)> = (self.who_brings(peer).into_iter())
+                .filter_map(|one| Some((one, self.players.get(&one)?.place)))
+                .collect();
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
-            let (place, has_bags) = (player.place, Self::has_orders(player));
+            let has_bags = Self::has_orders(player);
             let Some(mut round) = player.work.round.take() else {
                 continue;
             };
             for order in &mut round.orders {
                 let house = order.kept.house;
-                let far_m = apart(place, door_of(&order.kept)).0;
+                let far = |place: Geodetic| apart(place, door_of(&order.kept)).0;
+                let nearest = (places.iter())
+                    .map(|(one, place)| (*one, far(*place)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
                 watch.doors.push(door_of(&order.kept));
-                if order.is_out {
+                if let Some(by) = order.out_for {
+                    let far_m = (places.iter())
+                        .find(|(one, _)| *one == by)
+                        .map_or(f64::INFINITY, |(_, place)| far(*place));
                     let is_there = self
                         .town
                         .people
                         .iter()
-                        .any(|person| person.id == house && person.is_with(peer));
+                        .any(|person| person.id == house && person.is_with(by));
                     if !is_there {
-                        order.is_out = false;
+                        order.out_for = None;
                     } else if !has_bags || far_m > within_m * GOES_IN_BEYOND_TIMES {
-                        self.town.goes_in_from_door(house, peer);
-                        order.is_out = false;
+                        self.town.goes_in_from_door(house, by);
+                        order.out_for = None;
                     }
-                } else if has_bags && far_m <= within_m {
-                    order.is_out = self.comes_to_door(peer, &order.kept, context);
+                } else if let Some((by, far_m)) = nearest
+                    && has_bags
+                    && far_m <= within_m
+                    && self.comes_to_door(by, &order.kept, context)
+                {
+                    order.out_for = Some(by);
                 }
-                watch.waiting += usize::from(order.is_out);
+                watch.waiting += usize::from(order.out_for.is_some());
             }
             if let Some(player) = self.players.get_mut(&peer) {
                 player.work.round = Some(round);
@@ -324,14 +414,14 @@ impl PlayServer {
     }
 
     /// The order a player can hand over where they stand.
-    fn order_in_reach(&self, player: &Player) -> Option<usize> {
-        if !Self::has_orders(player) {
-            return None;
-        }
-        let orders = &player.work.round.as_ref()?.orders;
+    fn order_in_reach(&self, peer: PeerId, player: &Player) -> Option<(usize, &Order)> {
+        let (owner, _) = self.round_owner(peer, player)?;
+        let orders = &self.players.get(&owner)?.work.round.as_ref()?.orders;
         let away_m = |order: &Order| {
             let theirs = self.town.people.iter().find(|person| {
-                order.is_out && person.id == order.kept.house && !person.composure.is_down()
+                order.out_for.is_some()
+                    && person.id == order.kept.house
+                    && !person.composure.is_down()
             });
             let (at_door_m, up_m) = apart(player.place, door_of(&order.kept));
             let to_them_m = theirs.map_or(f64::MAX, |person| apart(player.place, person.place).0);
@@ -343,15 +433,14 @@ impl PlayServer {
             .map(|(index, order)| (index, away_m(order)))
             .filter(|(_, (far_m, up_m))| *far_m <= HANDS_OVER_WITHIN_M && *up_m <= UP_OR_DOWN_M)
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
-            .map(|(index, _)| index)
+            .and_then(|(index, _)| Some((index, orders.get(index)?)))
     }
 
     /// What the use control does for a player who stands at a door with an order for it.
-    pub(super) fn order_prompt(&self, player: &Player) -> Option<String> {
-        let index = self.order_in_reach(player)?;
-        let order = player.work.round.as_ref()?.orders.get(index)?;
+    pub(super) fn order_prompt(&self, peer: PeerId, player: &Player) -> Option<String> {
+        let (_, order) = self.order_in_reach(peer, player)?;
         let name = name_at(order.kept.house);
-        Some(if order.is_out {
+        Some(if order.out_for.is_some() {
             format!("Press E to hand {name} the order")
         } else {
             format!("Press E to leave the order of {name} at the door")
@@ -359,11 +448,13 @@ impl PlayServer {
     }
 
     /// The way to the next door for a player who takes orders round.
-    pub(in crate::play::server) fn round_prompt(player: &Player) -> Option<String> {
-        if !Self::has_orders(player) {
-            return None;
-        }
-        let round = player.work.round.as_ref()?;
+    pub(in crate::play::server) fn round_prompt(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Option<String> {
+        let (_, owner) = self.round_owner(peer, player)?;
+        let round = owner.work.round.as_ref()?;
         let (order, far_m, direction) = round.nearest(player.place)?;
         let name = name_at(order.house);
         Some(format!("Order for {name}: {} {direction}", roughly(far_m)))
@@ -376,15 +467,16 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> bool {
         let now = context.clock.simulated_seconds();
-        let Some(index) = self
-            .players
-            .get(&peer)
-            .and_then(|player| self.order_in_reach(player))
-        else {
+        let found = self.players.get(&peer).and_then(|player| {
+            let (owner, _) = self.round_owner(peer, player)?;
+            Some((owner, self.order_in_reach(peer, player)?.0))
+        });
+        let Some((owner, index)) = found else {
             return false;
         };
+        let all = self.who_brings(owner);
         let rules = self.town.rounds;
-        let Some(player) = self.players.get_mut(&peer) else {
+        let Some(player) = self.players.get_mut(&owner) else {
             return false;
         };
         let Some(round) = &mut player.work.round else {
@@ -396,15 +488,17 @@ impl PlayServer {
         let order = round.orders.remove(index);
         let came = rules.came(now - round.since_s, order.kept.quick_s);
         let given_cents = rules.gives_cents(order.kept.pays_cents, came);
-        player.inventory.money_cents = player.inventory.money_cents.saturating_add(given_cents);
+        // Whoever brings it has what cannot be shared out evenly.
+        let share_cents = given_cents / all.len() as i64;
+        let own_cents = given_cents - share_cents * (all.len() as i64 - 1);
         let (left, keeper) = (round.orders.len(), round.keeper);
         let paid = money_text(given_cents);
         let name = name_at(order.kept.house);
-        let mut words = match (order.is_out, came) {
-            (true, Came::Quickly) => format!("{name}: That was quick! Here is {paid}."),
-            (true, Came::InTime) => format!("{name}: Thank you. Here is {paid}."),
-            (true, Came::Late) => format!("{name}: It is cold by now. Here is {paid}."),
-            (false, _) => format!("You left it at the door, and {paid} came by phone."),
+        let mut words = match (order.out_for, came) {
+            (Some(_), Came::Quickly) => format!("{name}: That was quick! Here is {paid}."),
+            (Some(_), Came::InTime) => format!("{name}: Thank you. Here is {paid}."),
+            (Some(_), Came::Late) => format!("{name}: It is cold by now. Here is {paid}."),
+            (None, _) => format!("You left it at the door, and {paid} came by phone."),
         };
         if left == 0 {
             words.push_str(" That was the last order.");
@@ -412,16 +506,33 @@ impl PlayServer {
         }
         // Whoever brings the last one in time is remembered at the shop.
         if left == 0 && came != Came::Late {
-            player.regard.note(keeper, Deed::Served, &self.town.regard);
+            for one in &all {
+                if let Some(player) = self.players.get_mut(one) {
+                    player.regard.note(keeper, Deed::Served, &self.town.regard);
+                }
+            }
         }
-        if order.is_out {
-            player
-                .regard
-                .note(order.kept.house, Deed::Talked, &self.town.regard);
-            self.town.goes_in_from_door(order.kept.house, peer);
+        if let Some(by) = order.out_for {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player
+                    .regard
+                    .note(order.kept.house, Deed::Talked, &self.town.regard);
+            }
+            self.town.goes_in_from_door(order.kept.house, by);
         }
-        if let Some(player) = self.players.get_mut(&peer) {
-            player.said = Some((words, now + TOLD_FOR_S));
+        for one in &all {
+            let cents = if *one == peer { own_cents } else { share_cents };
+            let told = if *one == peer {
+                words.clone()
+            } else {
+                let share = money_text(cents);
+                let bringer = self.friends.name(*one, peer);
+                format!("{bringer} brought an order. Your share is {share}.")
+            };
+            if let Some(player) = self.players.get_mut(one) {
+                player.inventory.money_cents = player.inventory.money_cents.saturating_add(cents);
+                player.said = Some((told, now + TOLD_FOR_S));
+            }
         }
         let how = match came {
             Came::Quickly => "quickly",

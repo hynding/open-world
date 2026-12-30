@@ -189,6 +189,39 @@ fn work_in_shops_is_told() {
 }
 
 #[test]
+fn what_friends_do_together_is_told() {
+    for (text, said) in [
+        ("Press E to ride with Ada", "Pulsa E para ir con Ada"),
+        (
+            "Hand Bo something. You have $30.00.",
+            "Darle algo a Bo. Tienes $30.00.",
+        ),
+        (
+            "3 Bottle of water, 2 of them",
+            "3 Botella de agua, 2 unidades",
+        ),
+        (
+            "Ada hands you this: Bottle of water",
+            "Ada te da esto: Botella de agua",
+        ),
+        (
+            "Bo brought an order. Your share is $3.25.",
+            "Bo ha entregado un pedido. Tu parte es $3.25.",
+        ),
+        (
+            "Ada is badly hurt. Stand beside them to help.",
+            "Ada necesita ayuda: está muy mal. Ponte a su lado para ayudar.",
+        ),
+        (
+            "You help Ada bring orders, and share what is paid.",
+            "Ayudas a Ada a repartir pedidos y se reparten lo que pagan.",
+        ),
+    ] {
+        assert_eq!(spanish(text), said, "{text}");
+    }
+}
+
+#[test]
 fn a_game_of_chess_is_told() {
     for (line, said) in [
         ("Ines: pawn e2 to e4", "Ines: peón de e2 a e4"),
@@ -560,5 +593,107 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
             }
             every_look(&mut menu, &mut settings, &known);
         }
+    }
+}
+
+#[test]
+fn the_first_hour_is_in_every_book() {
+    use crate::devices::Device;
+    use crate::first_steps::FirstStep;
+    use crate::settings::{Menu, Settings, Stands, Todo, Whereabouts};
+    use ow_port_platform::Key;
+    use ow_session::PlayerActivity;
+    for language in [Language::Spanish, Language::Arabic] {
+        let known = |line: &str| {
+            assert_ne!(language.line(line), line, "{language:?}");
+        };
+        let name = |_: Key| Some("7".to_owned());
+        for step in FirstStep::ALL {
+            for device in [Device::Keyboard, Device::Gamepad, Device::Touch] {
+                for activity in [
+                    PlayerActivity::OnFoot,
+                    PlayerActivity::Driving,
+                    PlayerActivity::Jetpack,
+                ] {
+                    for left_handed in [true, false] {
+                        let words = step.words(activity, device, left_handed, &name);
+                        let said = language.line(&words);
+                        for part in words.split(". ").flat_map(|part| part.split(": ")) {
+                            assert!(part == "7" || !said.contains(part), "{words} is {said}");
+                        }
+                    }
+                }
+            }
+        }
+        for (plays, steps) in [
+            (true, Stands::On),
+            (true, Stands::Off),
+            (false, Stands::Off),
+        ] {
+            let at = Whereabouts {
+                plays,
+                todo: Todo {
+                    steps,
+                    outings: vec!["Rides on the pier: 210 m".to_owned()],
+                },
+                ..Whereabouts::default()
+            };
+            let mut settings = Settings::default();
+            let menu = Menu::new().at_welcome(at.clone());
+            menu.lines(&settings).iter().for_each(|line| known(line));
+            let mut menu = Menu::new().at_game(at);
+            if plays {
+                menu.press(Key::Digit6, &mut settings);
+                menu.lines(&settings).iter().for_each(|line| known(line));
+            }
+        }
+        known("You are in the world. Menu: Escape");
+        known("1 Go on: 14 May, 15:20, Venice");
+        known("You know your way now. The menu has things to do");
+    }
+    let spanish = |line: &str| Language::Spanish.line(line);
+    assert_eq!(
+        spanish("4 Rides on the pier: 210 m"),
+        "4 Atracciones del muelle: 210 m"
+    );
+    assert_eq!(
+        spanish("You have arrived at Rosa, who lost a ring in the sand"),
+        "Has llegado a Rosa, que perdió un anillo en la arena"
+    );
+}
+
+#[test]
+fn lines_axes_and_the_dogs_ball_are_told() {
+    for (text, said) in [
+        (
+            "Line launcher. R hooks one end of a line where you look",
+            "Lanzacabos. R engancha un extremo de un cabo donde miras",
+        ),
+        (
+            "Line launcher: 2 out. Q takes them in. C with R lets them go",
+            "Lanzacabos: 2 tendidos. Q los recoge. C con R los suelta",
+        ),
+        (
+            "Nothing to hook there within 80 m.",
+            "Nada que enganchar ahí a menos de 80 m.",
+        ),
+        (
+            "That is too far from the other end. A line is 80 m.",
+            "Está demasiado lejos del otro extremo. Un cabo mide 80 m.",
+        ),
+        (
+            "The tree is down, and there are 2 pieces of lumber in it.",
+            "El árbol ha caído y deja 2 piezas de madera.",
+        ),
+        (
+            "Biscuit brings your ball back. Throw it again!",
+            "Biscuit te trae la pelota. ¡Lánzala otra vez!",
+        ),
+        (
+            "Axe: in your hand. R swings it, and by a tree it fells it.",
+            "Hacha: en la mano. R da un golpe, y junto a un árbol lo tala.",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
     }
 }

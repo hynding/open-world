@@ -323,7 +323,7 @@ impl SeabedLife {
 
 /// How much the sea floor rises a metre to the east and to the north of a place, or nothing
 /// where that is not known.
-fn rises(at: Geodetic, ground_m: GroundM<'_>) -> (f64, f64) {
+pub(super) fn rises(at: Geodetic, ground_m: GroundM<'_>) -> (f64, f64) {
     let step_rad = RAY_WIDE_M.0 / MEAN_RADIUS_M;
     let narrow = at.latitude_rad.cos().max(0.01);
     let rise = |north: f64, east: f64| {

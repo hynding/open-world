@@ -79,6 +79,7 @@ fn taken_to(player: &mut Player, stop: &super::phone::CabStop, rules: &Character
     player.character.health = health;
     player.place = stop.place;
     player.bus = None;
+    player.along = None;
     // Put there once the ground is.
     player.world_known = false;
 }

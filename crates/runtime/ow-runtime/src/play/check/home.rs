@@ -55,6 +55,21 @@ pub(super) fn at_the_door(
     load: Option<SaveGame>,
     enabled: f64,
 ) -> Result<(Session, PlayerStatus), String> {
+    // Nobody about to be talked to instead.
+    let hour = ("time.fixed_hour", 3.5);
+    at_the_door_by(physics, coast, load, &[("property.enabled", enabled), hour])
+}
+
+/// The same with these rules on top.
+fn at_the_door_by(
+    physics: Box<dyn PhysicsPort>,
+    coast: Coast,
+    load: Option<SaveGame>,
+    more: &[(&str, f64)],
+) -> Result<(Session, PlayerStatus), String> {
+    let enabled = more
+        .iter()
+        .all(|(rule, value)| *rule != "property.enabled" || *value >= 0.5);
     // Away from the door, where the vehicles that come with a session are
     // put out.
     let start = coast.place(0.0, 0.0);
@@ -69,12 +84,12 @@ pub(super) fn at_the_door(
         for (rule, value) in [
             ("traffic.density", 0.0),
             ("traffic.parked_share", 0.0),
-            // Nobody about to be talked to instead.
-            ("time.fixed_hour", 3.5),
             ("economy.starting_money", MONEY),
-            ("property.enabled", enabled),
         ] {
             let _ = config.rules.set(rule, value);
+        }
+        for (rule, value) in more {
+            let _ = config.rules.set(rule, *value);
         }
     })?;
     session.until("standing on the ground", 20.0, |m| {
@@ -92,7 +107,7 @@ pub(super) fn at_the_door(
             .next()
     };
     let before = front(&session);
-    if enabled < 0.5 {
+    if !enabled {
         return expect(before.is_none(), || "a house is for sale".to_owned())
             .map(|()| session.status())
             .map(|status| (session, status));
@@ -371,5 +386,37 @@ mod tests {
     fn a_house_is_bought_kept_used_and_sold() {
         let report = check_home(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.paid_cents > report.back_cents, "{report:?}");
+    }
+
+    #[test]
+    fn whoever_sleeps_at_home_wakes_in_the_morning() {
+        // Half past three at night at the coast.
+        let save = SaveGame {
+            health: 1.0,
+            money_cents: 10_000_000,
+            world_seconds: 1_726_917_840.0,
+            ..SaveGame::default()
+        };
+        let sleeps = |wakes_hour: f64| {
+            let (mut session, _) = at_the_door_by(
+                Box::new(NullPhysics::new()),
+                Coast::with_town().unwrap(),
+                Some(save.clone()),
+                &[("time.wakes_hour", wakes_hour)],
+            )
+            .unwrap();
+            session.set(|input| input.use_presses += 1);
+            session.run("looking the house over", 0.2).unwrap();
+            let buy = choice_for(&session.status(), "Buy it").unwrap();
+            let home = choose(&mut session, buy).unwrap();
+            let bed = choice_for(&home, "Sleep until 08:00").ok()?;
+            let woken = choose(&mut session, bed).unwrap();
+            assert!(woken.panel.is_empty(), "{woken:?}");
+            session.run("getting up", 1.0).unwrap();
+            Some(session.status().world_seconds - home.world_seconds)
+        };
+        let slept_s = sleeps(8.0).unwrap();
+        assert!((slept_s / 3_600.0 - 4.5).abs() < 0.1, "{slept_s}");
+        assert_eq!(sleeps(-1.0), None);
     }
 }

@@ -1,7 +1,8 @@
 //! The turn signals of the cars in traffic.
 //!
 //! A driver signals from some way before the end of a lane until they have come round the
-//! corner, and one whose car has broken down to both sides at once. Clients near enough are told which cars do.
+//! corner, and before they back into a place at the kerb and pull out of one. One whose
+//! car has broken down signals to both sides at once. Clients near enough are told which cars do.
 
 use super::super::town::apart;
 use super::{Traffic, TrafficCar, Way};
@@ -17,11 +18,16 @@ const TOLD_WITHIN_M: f64 = 120.0;
 
 impl Traffic {
     /// Which way a car signals, if it does.
-    fn signals_to(&self, car: &TrafficCar) -> Option<Way> {
+    pub(super) fn signals_to(&self, car: &TrafficCar) -> Option<Way> {
         if car.wreck_s.is_some() {
             return None;
         }
         let here = (car.tile, car.lane);
+        let at_kerb = self.lanes.get(&here.0).and_then(|list| list.get(here.1));
+        if let Some(to_right) = at_kerb.and_then(|lane| car.signals_at_kerb(lane, SIGNALS_WITHIN_M))
+        {
+            return Some(if to_right { Way::Right } else { Way::Left });
+        }
         let (from, to) = match car.turn {
             Some(_) => (car.from?, here),
             None => (here, car.next?),

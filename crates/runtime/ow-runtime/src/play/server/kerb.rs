@@ -10,6 +10,7 @@
 use super::town::CLEAR_OF_CARS_M;
 use super::traffic::{car_body, car_paint, car_transform, plain_paint, shape_of, tile_seed};
 use super::{CAR_REACH_M, Panel, PlayServer};
+use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{ParkingPlace, ParkingRoom, parking_places};
 use ow_entity::Entity;
@@ -19,7 +20,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId, StandIn};
-use ow_vehicles::CarKind;
+use ow_vehicles::{CarKind, CarRules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -73,6 +74,8 @@ const LONG_M: f64 = 2.5;
 /// A truck needs this much of the kerb to itself, in metres from middle to middle. Where cars
 /// stand side by side, this near, there is room for neither a truck nor a van.
 const TRUCK_ROOM_M: f64 = 7.4;
+/// The same for any other car.
+const CAR_ROOM_M: f64 = 5.6;
 const SIDE_BY_SIDE_M: f64 = 3.6;
 /// Mixed into a tile's seed so that parked cars differ from traffic.
 const PARKED_SALT: u64 = 0x7061_726b_6564;
@@ -102,6 +105,8 @@ pub(super) type PlaceKey = (TileId, u32);
 
 /// A place with a car in it, whether or not the car is out.
 struct Kept {
+    /// The number the car is made from.
+    id: u64,
     kind: CarKind,
     place: ParkingPlace,
     /// Its place in Earth-centred metres.
@@ -122,6 +127,17 @@ struct Out {
     transform: Transform,
     heading_rad: f64,
     color: [f32; 4],
+}
+
+/// A car handed over between the kerb and the traffic.
+pub(super) struct Parked {
+    /// The number it is made from.
+    pub(super) id: u64,
+    pub(super) kind: CarKind,
+    pub(super) place: ParkingPlace,
+    pub(super) color: [f32; 4],
+    pub(super) entity: Entity,
+    pub(super) body: Option<BodyId>,
 }
 
 /// A car from the kerb that has become a car like the player's own.
@@ -163,6 +179,13 @@ impl Kerb {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// The place of the parked car whose body this is.
+    pub(super) fn key_of(&self, body: BodyId) -> Option<PlaceKey> {
+        let mut out = self.out.iter();
+        out.find(|(_, car)| car.body == Some(body))
+            .map(|(key, _)| *key)
+    }
+
     /// The places with a car in them in each tile, each also in Earth-centred
     /// metres.
     pub(super) fn places(
@@ -177,6 +200,74 @@ impl Kerb {
     /// What room each tile leaves at its kerbs.
     pub(super) fn rooms(&self) -> impl Iterator<Item = (TileId, &ParkingRoom)> {
         self.kept.iter().map(|(tile, (room, _))| (*tile, &**room))
+    }
+
+    /// The same for one tile.
+    pub(super) fn room_of(&self, tile: TileId) -> Option<&ParkingRoom> {
+        self.kept.get(&tile).map(|(room, _)| &**room)
+    }
+
+    /// The place with a number, if a car stands there that is out.
+    pub(super) fn place_of(&self, key: PlaceKey) -> Option<&ParkingPlace> {
+        self.out.get(&key)?;
+        let (_, kept) = self.kept.get(&key.0)?;
+        let mut kept = kept.iter().filter(|kept| kept.place.number == key.1);
+        kept.next().map(|kept| &kept.place)
+    }
+
+    /// Where the middle of the car in a place is, if it is out.
+    pub(super) fn stands_at(&self, key: PlaceKey) -> Option<Geodetic> {
+        self.out.get(&key).map(|car| car.place)
+    }
+
+    /// Whether no car stands in a place, or is to, or so near that there is no room.
+    pub(super) fn is_free(&self, key: PlaceKey, at: DVec3) -> bool {
+        self.kept.values().flat_map(|(_, kept)| kept).all(|kept| {
+            let apart_m = if kept.kind.is_large() {
+                TRUCK_ROOM_M
+            } else {
+                CAR_ROOM_M
+            };
+            kept.at.distance(at) > apart_m
+        }) && !self.out.contains_key(&key)
+    }
+
+    /// The cars that are out and that anybody may drive off in, each with where its middle is
+    /// and half its width and length, in metres.
+    pub(super) fn ordinary(
+        &self,
+    ) -> impl Iterator<Item = (PlaceKey, &ParkingPlace, Geodetic, (f64, f64))> {
+        self.kept.iter().flat_map(move |(tile, (_, kept))| {
+            kept.iter().filter_map(move |kept| {
+                let key = (*tile, kept.place.number);
+                let out = self.out.get(&key)?;
+                let is_ordinary = !kept.kind.is_large() && car_paint(kept.id) == kept.color;
+                let half_m = (f64::from(out.size.x) * 0.5, f64::from(out.size.z) * 0.5);
+                is_ordinary.then_some((key, &kept.place, out.place, half_m))
+            })
+        })
+    }
+
+    /// Hands over the car in a place, which is free then.
+    pub(super) fn gives(&mut self, key: PlaceKey) -> Option<Parked> {
+        let (_, kept) = self.kept.get_mut(&key.0)?;
+        let index = kept.iter().position(|kept| kept.place.number == key.1)?;
+        let out = self.out.remove(&key)?;
+        let Kept {
+            id,
+            kind,
+            place,
+            color,
+            ..
+        } = kept.remove(index);
+        Some(Parked {
+            id,
+            kind,
+            place,
+            color,
+            entity: out.entity,
+            body: out.body,
+        })
     }
 
     fn watch(&self) -> KerbWatch {
@@ -221,6 +312,72 @@ fn make_room_for_trucks(kept: &mut Vec<Kept>) {
             .iter()
             .all(|at| *at == car.at || at.distance(car.at) > TRUCK_ROOM_M)
     });
+}
+
+impl Kerb {
+    /// Has a car from the traffic stand in a place. Gives where its middle is then, on the
+    /// road, and the compass direction it faces, in radians; nothing if the street has gone.
+    pub(super) fn takes(
+        &mut self,
+        key: PlaceKey,
+        car: Parked,
+        made: &CarRules,
+        ground: &GroundTiles,
+        context: &mut ServerContext<'_>,
+    ) -> Option<(Geodetic, f64)> {
+        let physics = &mut *context.ports.physics;
+        let point = car.place.point;
+        let (latitude_rad, longitude_rad) = (
+            point.latitude_deg.to_radians(),
+            point.longitude_deg.to_radians(),
+        );
+        let near_m = f64::from(car.place.base_m);
+        let height_m = ground.surface_m(latitude_rad, longitude_rad, near_m);
+        let (Some((_, kept)), Some(height_m)) = (self.kept.get_mut(&key.0), height_m) else {
+            context.world.despawn(car.entity);
+            if let Some(body) = car.body {
+                let _ = physics.remove_body(body);
+            }
+            return None;
+        };
+        let shape = shape_of(car.kind, made);
+        let on_road = Geodetic::new(latitude_rad, longitude_rad, height_m);
+        let place = Geodetic::new(
+            latitude_rad,
+            longitude_rad,
+            height_m + f64::from(shape.ground_drop),
+        );
+        let heading_rad = car.place.heading_rad;
+        let transform = car_transform(place, heading_rad, car.place.climb.atan());
+        if let Some(shown) = context.world.get_mut::<Transform>(car.entity) {
+            *shown = transform;
+        }
+        if let Some(body) = car.body {
+            let _ = physics.set_body_transform(body, transform);
+        }
+        kept.push(Kept {
+            id: car.id,
+            kind: car.kind,
+            place: car.place,
+            at: Geodetic::new(latitude_rad, longitude_rad, near_m).to_ecef(),
+            color: car.color,
+        });
+        self.empty.remove(&key);
+        self.swept.remove(&key);
+        let out = Out {
+            size: shape.size,
+            ground_drop: shape.ground_drop,
+            entity: car.entity,
+            body: car.body,
+            place,
+            at: place.to_ecef(),
+            transform,
+            heading_rad,
+            color: car.color,
+        };
+        self.out.insert(key, out);
+        Some((on_road, heading_rad))
+    }
 }
 
 impl PlayServer {
@@ -282,13 +439,15 @@ impl PlayServer {
                     let mut rng = draw(place.number);
                     // The first number drawn said that there is a car.
                     let _ = rng.next_f64();
-                    let color = car_paint(rng.next_u64());
+                    let id = rng.next_u64();
+                    let color = car_paint(id);
                     let at = Geodetic::from_degrees(
                         place.point.latitude_deg,
                         place.point.longitude_deg,
                         place.base_m.into(),
                     );
                     Kept {
+                        id,
                         kind: CarKind::of_paint([color[0], color[1], color[2]]),
                         place,
                         at: at.to_ecef(),

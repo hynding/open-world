@@ -371,7 +371,7 @@ const CITRUS: Row = Row {
     name: "orange tree",
     habit: Habit::Dome,
     leaves: &[[60, 96, 40], [68, 104, 44]],
-    blooms: Some(([244, 148, 24], 315.0, 135.0, 0.2, 0.12)),
+    blooms: Some(([244, 148, 24], 315.0, 135.0, 0.2, 0.0)),
     height_m: (2.8, 1.2),
     crown_m: (1.2, 0.5),
     every_m: 8.0,
@@ -414,6 +414,16 @@ impl Dress {
     /// The colour of what is behind the outermost leaf, for leaf of `green` now, as sRGB.
     pub(crate) fn under_bloom(&self, green: [u8; 3]) -> [u8; 3] {
         mix(green, self.blooming.1, self.blooming.0 * 0.8)
+    }
+
+    /// How much of all the fruit that a tree of a species has at its best is ripe, 0 to 1.
+    pub(crate) fn fruiting(&self, species: TreeSpecies) -> f64 {
+        match species.row().blooms {
+            Some((_, _, _, covers, _)) if species.bears_fruit() && covers > 0.0 => {
+                (self.blooming.0 / covers).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        }
     }
 
     /// The colour of the whole crown from far off, as sRGB.
@@ -575,6 +585,16 @@ impl TreeSpecies {
         pairs.into_iter().all(|(a, b)| (a - b).abs() < SEEN)
     }
 
+    /// Whether it bears fruit that is ripe on a day, counted from the turn of the year.
+    pub fn is_ripe(self, day_of_year: f64) -> bool {
+        self.bears_fruit() && self.dress(day_of_year).blooming.0 > SEEN
+    }
+
+    /// Whether what its table calls its flowers is fruit, which hangs among the leaves.
+    pub(crate) fn bears_fruit(self) -> bool {
+        self == Self::Citrus
+    }
+
     /// How it looks on a day, counted from the turn of the year.
     pub fn dress(self, day_of_year: f64) -> Dress {
         let row = self.row();
@@ -606,6 +626,13 @@ impl TreeSpecies {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oranges_are_ripe_from_winter_to_spring() {
+        assert!(TreeSpecies::Citrus.is_ripe(10.0) && TreeSpecies::Citrus.is_ripe(80.0));
+        assert!(!TreeSpecies::Citrus.is_ripe(220.0));
+        assert!(!TreeSpecies::Jacaranda.is_ripe(150.0));
+    }
 
     #[test]
     fn every_species_is_found_by_its_own_name_and_looks_sound_all_year() {

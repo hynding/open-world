@@ -43,28 +43,29 @@ impl PlayServer {
             let rains = weather.rain_mm_h > WETTING_MM_H;
             let (latitude_rad, longitude_rad) =
                 (player.place.latitude_rad, player.place.longitude_rad);
-            let around = if player.driving.is_some() {
-                Exposure::Sheltered
-            } else if player.character.mode == Mode::Swimming && player.riding.is_none() {
-                let in_pool = self.ground.basin_at(latitude_rad, longitude_rad).is_some();
-                Exposure::Water {
-                    water_c: if in_pool { POOL_C } else { weather.sea_c },
-                }
-            } else {
-                let head =
-                    Geodetic::new(latitude_rad, longitude_rad, player.place.height_m + HEAD_M);
-                let is_covered = || {
-                    let up = LocalFrame::at(head).up.as_vec3();
-                    physics
-                        .raycast(head.to_ecef(), up, ROOF_REACH_M, player.body)
-                        .is_some()
+            let around =
+                if player.driving.is_some() || player.along.is_some_and(|along| !along.is_shown) {
+                    Exposure::Sheltered
+                } else if player.character.mode == Mode::Swimming && player.riding.is_none() {
+                    let in_pool = self.ground.basin_at(latitude_rad, longitude_rad).is_some();
+                    Exposure::Water {
+                        water_c: if in_pool { POOL_C } else { weather.sea_c },
+                    }
+                } else {
+                    let head =
+                        Geodetic::new(latitude_rad, longitude_rad, player.place.height_m + HEAD_M);
+                    let is_covered = || {
+                        let up = LocalFrame::at(head).up.as_vec3();
+                        physics
+                            .raycast(head.to_ecef(), up, ROOF_REACH_M, player.body)
+                            .is_some()
+                    };
+                    Exposure::Air {
+                        air_c: weather.temperature_c,
+                        in_rain: rains && !(has_roofs && is_covered()),
+                        sprints: player.sprinting,
+                    }
                 };
-                Exposure::Air {
-                    air_c: weather.temperature_c,
-                    in_rain: rains && !(has_roofs && is_covered()),
-                    sprints: player.sprinting,
-                }
-            };
             let was = player.warmth.feels(&rules);
             player.warmth.step(dt, around, &rules);
             let now = player.warmth.feels(&rules);

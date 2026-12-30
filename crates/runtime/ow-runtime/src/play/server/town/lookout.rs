@@ -228,7 +228,7 @@ impl PlayServer {
 
 /// How high over a player's feet the line of sight to them goes, in metres.
 fn seen_at_m(player: &Player) -> f64 {
-    if player.driving.is_some() {
+    if player.is_in_car() {
         SEEN_IN_CAR_M
     } else if player.character.is_low() {
         SEEN_LOW_M

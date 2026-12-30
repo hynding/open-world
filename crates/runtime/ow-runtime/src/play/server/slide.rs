@@ -8,6 +8,8 @@
 use super::PlayServer;
 use super::struck::Oncoming;
 use super::town::is_clear_footway;
+use crate::play::GroundTiles;
+use crate::slide_mesh::mud_edge;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::RoadKind;
 use ow_destruction::{Material, SlideRules};
@@ -61,6 +63,16 @@ const FELL_AWAY_M: f64 = 60.0;
 const TOLD_FOR_S: f64 = 6.0;
 /// How many days before today their rain counts.
 const RAIN_DAYS: i64 = 2;
+/// How wide mud is where the bank came down, how much wider it becomes for each metre it runs
+/// out, and how deep it is in the middle, in metres.
+const MUD_WIDE_M: f64 = 9.0;
+const MUD_SPREADS: f64 = 1.1;
+const MUD_DEEP_M: f32 = 0.3;
+/// How far its edge goes under the ground, for none of it to hang over a hollow, in metres.
+const MUD_UNDER_M: f64 = 0.04;
+/// How often it is drawn anew as it runs, in ticks.
+const MUD_EVERY_TICKS: u64 = 15;
+const MUD: [f32; 4] = [0.14, 0.085, 0.045, 1.0];
 const EARTH: [f32; 4] = [0.21, 0.13, 0.075, 1.0];
 const STONE: [f32; 4] = [0.36, 0.3, 0.23, 1.0];
 /// Mixed into the session's number for its slides.
@@ -84,6 +96,9 @@ pub struct SlideWatch {
     pub stones: Vec<(Geodetic, f64)>,
     /// How much it has rained in three days, in millimetres.
     pub rain_mm: f64,
+    /// Where the middle of the mud is that lies there, and how wide it is along the road and
+    /// how far across it reaches, in metres.
+    pub mud: Vec<(Geodetic, (f64, f64))>,
 }
 
 /// A bank that can come down.
@@ -116,6 +131,34 @@ struct Slide {
     down_rad: f64,
     solid: Option<BodyId>,
     stones: Vec<Stone>,
+    /// How much it had rained in three days when it came down, in millimetres.
+    rain_mm: f64,
+    mud: Option<Mud>,
+}
+
+/// Mud that has run out from under a bank.
+struct Mud {
+    entity: Entity,
+    /// Its middle, how it is turned, and half its width along the road and half its depth
+    /// across it in metres.
+    lies: Transform,
+    half_m: (f64, f64),
+}
+
+impl Mud {
+    /// Whether a place, in Earth-centred metres, is in it.
+    fn is_under(&self, at: DVec3) -> bool {
+        let from = self
+            .lies
+            .rotation
+            .inverse()
+            .rotate((at - self.lies.translation).as_vec3());
+        let (x, z) = (
+            f64::from(from.x) / self.half_m.0.max(0.1),
+            f64::from(from.z) / self.half_m.1.max(0.1),
+        );
+        from.y.abs() < 1.5 && x.hypot(z) < f64::from(mud_edge(x.atan2(-z) as f32))
+    }
 }
 
 /// The landslides of a session.
@@ -150,6 +193,20 @@ impl Slides {
     pub(super) fn bodies(&self) -> impl Iterator<Item = (BodyId, Material)> {
         let stones = self.lying.iter().flat_map(|slide| &slide.stones);
         stones.filter_map(|stone| Some((stone.body?, Material::Masonry)))
+    }
+
+    /// Whether a place is in mud that has run out from under a bank.
+    pub(super) fn is_mud(&self, at: Geodetic) -> bool {
+        let mut mud = self
+            .lying
+            .iter()
+            .filter_map(|slide| slide.mud.as_ref())
+            .peekable();
+        if mud.peek().is_none() {
+            return false;
+        }
+        let at = at.to_ecef();
+        mud.any(|mud| mud.is_under(at))
     }
 
     /// The places a driver keeps out of.
@@ -229,10 +286,24 @@ impl PlayServer {
             self.bring_a_bank_down(seconds, context);
         }
         self.move_slides(seconds, context);
+        if context.clock.tick().0.is_multiple_of(MUD_EVERY_TICKS) {
+            self.run_mud(seconds, context);
+        }
         self.clear_slides(seconds, context);
         let watch = &mut self.slides.watch;
         let lying = &self.slides.lying;
         watch.heaps = lying.iter().map(|slide| slide.middle).collect();
+        watch.mud = lying
+            .iter()
+            .filter_map(|slide| slide.mud.as_ref())
+            .map(|mud| {
+                let (wide, deep) = mud.half_m;
+                (
+                    Geodetic::from_ecef(mud.lies.translation),
+                    (wide * 2.0, deep * 2.0),
+                )
+            })
+            .collect();
         watch.stones = lying
             .iter()
             .flat_map(|slide| &slide.stones)
@@ -437,7 +508,70 @@ impl PlayServer {
             down_rad: bank.down_rad,
             solid: None,
             stones,
+            rain_mm: self.rain_of_three_days_mm(seconds),
+            mud: None,
         });
+    }
+
+    /// Has mud run on from under the banks that came down.
+    fn run_mud(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
+        let rules = self.slides.rules;
+        for slide in &mut self.slides.lying {
+            let out_m = rules.mud_out_m(slide.rain_mm, seconds - slide.began_s);
+            // It begins under the heap, half of which it leaves behind.
+            let half_m = (
+                (MUD_WIDE_M + out_m * MUD_SPREADS) * 0.5,
+                (out_m + f64::from(HEAP_DEEP_M) * 0.5) * 0.5,
+            );
+            let is_done = slide
+                .mud
+                .as_ref()
+                .is_some_and(|mud| half_m.1 - mud.half_m.1 < 1e-3);
+            if out_m <= 0.0 || is_done {
+                continue;
+            }
+            let Some(lies) = mud_lies(&self.ground, slide.middle, slide.down_rad, half_m) else {
+                continue;
+            };
+            let size = Vec3::new(half_m.0 as f32, 0.0, half_m.1 as f32) * 2.0
+                + Vec3::new(0.0, MUD_DEEP_M, 0.0);
+            let look = Appearance::Figure {
+                kind: StandIn::Mud,
+                size,
+                color: MUD,
+                ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
+            };
+            let entity = match &slide.mud {
+                Some(mud) => {
+                    if let Some(shown) = context.world.get_mut::<Transform>(mud.entity) {
+                        *shown = lies;
+                    }
+                    if let Some(shown) = context.world.get_mut::<Appearance>(mud.entity) {
+                        *shown = look;
+                    }
+                    mud.entity
+                }
+                None => {
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        &format!(
+                            "mud runs out over the road at {:.5}, {:.5} after {:.0} mm of rain",
+                            slide.middle.latitude_deg(),
+                            slide.middle.longitude_deg(),
+                            slide.rain_mm
+                        ),
+                    );
+                    spawn_replicated(context.world, lies, look).0
+                }
+            };
+            slide.mud = Some(Mud {
+                entity,
+                lies,
+                half_m,
+            });
+        }
     }
 
     /// Moves what is on its way down.
@@ -496,6 +630,9 @@ impl PlayServer {
                 return true;
             }
             context.world.despawn(slide.heap);
+            if let Some(mud) = slide.mud.take() {
+                context.world.despawn(mud.entity);
+            }
             for stone in slide.stones.drain(..) {
                 context.world.despawn(stone.entity);
                 if let Some(body) = stone.body {
@@ -508,6 +645,39 @@ impl PlayServer {
             false
         });
     }
+}
+
+/// Where mud lies that has run out from the middle of a heap whose toe points `down_rad`, a
+/// compass direction in radians, when it is twice `half_m` metres large along the road and
+/// across it: on the ground, and tilted as that is. `None` where the ground has not arrived.
+fn mud_lies(
+    ground: &GroundTiles,
+    heap: Geodetic,
+    down_rad: f64,
+    half_m: (f64, f64),
+) -> Option<Transform> {
+    let frame = LocalFrame::at(heap);
+    let (down, along) = (
+        ow_character::heading_vector(down_rad),
+        ow_character::heading_vector(down_rad + std::f64::consts::FRAC_PI_2),
+    );
+    let on_ground = |out_m: f64, along_m: f64| {
+        let at = Geodetic::from_ecef(frame.to_world(down * out_m + along * along_m));
+        let height_m = ground.floor_m(at.latitude_rad, at.longitude_rad, heap.height_m + 1.0)?;
+        Some(frame.to_local(Geodetic { height_m, ..at }.to_ecef()))
+    };
+    let out_m = half_m.1;
+    // It leans as the ground does over its outer half, which is what is seen.
+    let across = on_ground(out_m * 1.8, 0.0)? - on_ground(out_m, 0.0)?;
+    let side = on_ground(out_m, half_m.0 * 0.7)? - on_ground(out_m, -half_m.0 * 0.7)?;
+    let up = across.cross(side);
+    let up = if up.y < 0.0 { up * -1.0 } else { up }.normalize_or(DVec3::Y);
+    let turned = DQuat::leaning_to(up) * DQuat::from_rotation_y(-down_rad);
+    let middle = on_ground(out_m, 0.0)? - DVec3::new(0.0, MUD_UNDER_M, 0.0);
+    Some(
+        Transform::from_translation(frame.to_world(middle))
+            .with_rotation((frame.orientation() * turned).as_quat()),
+    )
 }
 
 /// How large something is along its longest side, in metres.

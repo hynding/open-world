@@ -503,7 +503,7 @@ impl PlayServer {
         };
         let (heading, listed, other) = match doing {
             AtHome::Door => {
-                return vec![
+                let mut lines = vec![
                     format!("Your house, {floor}. You have {money}."),
                     if said.is_empty() {
                         holds
@@ -517,8 +517,10 @@ impl PlayServer {
                         "4 Sell the house: {}",
                         money_text(rules.sells_for_cents(home.paid_cents))
                     ),
-                    "0 Leave".to_owned(),
                 ];
+                lines.extend(self.sleep_line().map(|line| format!("5 {line}")));
+                lines.push("0 Leave".to_owned());
+                return lines;
             }
             AtHome::PutAway(page) => (
                 "What will you put away?",
@@ -580,6 +582,10 @@ impl PlayServer {
             (AtHome::Door, 1) => (AtHome::PutAway(0), String::new()),
             (AtHome::Door, 2) => (AtHome::TakeOut(0), String::new()),
             (AtHome::Door, 3) => (doing, self.sell_house(peer, &house, context)),
+            (AtHome::Door, 4) if self.has_nights() => {
+                let rested = self.rest_at_home(peer);
+                (doing, self.go_to_sleep(peer).unwrap_or(rested))
+            }
             (AtHome::PutAway(page), NEXT_PAGE) if listed > PER_PAGE => {
                 (AtHome::PutAway(page_after(page, listed)), String::new())
             }

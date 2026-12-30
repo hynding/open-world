@@ -176,6 +176,31 @@ pub struct Grain {
     pub slabs: Option<Slabs>,
     /// Where the surface is bare rock and earth, if any of it is.
     pub bluffs: Option<Bluffs>,
+    /// Where the surface goes on under the sea, if any of it does.
+    pub shallows: Option<Shallows>,
+}
+
+/// The part of a surface with [`Grain`] that lies under the sea: the waves over it gather the
+/// sunlight into a net of bright lines that wanders over it, as strongly as
+/// [`crate::SeaDesc::dapples`] says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shallows {
+    /// The way up, along the world's axes, of length 1.
+    pub up: [f32; 3],
+    /// How high the place the mesh is measured from is, in metres over the sea without the
+    /// tide of [`crate::SeaDesc::tide_m`].
+    pub foot_m: f32,
+    /// How many metres one unit of u and one of v are, and how far on the zeros of both are,
+    /// in metres: for the net to go on from one mesh to the next. It repeats every
+    /// [`Self::REPEAT_M`].
+    pub metres_per_uv: [f32; 2],
+    /// See [`Self::metres_per_uv`].
+    pub from_m: [f32; 2],
+}
+
+impl Shallows {
+    /// After how many metres to either side the net of light is the same again.
+    pub const REPEAT_M: f32 = 32.0;
 }
 
 /// The part of a surface with [`Grain`] that is too steep for soil to lie on: layers of
@@ -430,8 +455,19 @@ impl MaterialDesc {
                     && bluffs.from_m.iter().all(|metres| metres.is_finite())
                     && (from.is_finite() && to.is_finite() && 0.0 <= from && from < to)
             });
+            let is_under = grain.shallows.is_none_or(|sea| {
+                let length: f32 = sea.up.iter().map(|part| part * part).sum();
+                (length - 1.0).abs() < 1e-3
+                    && sea.foot_m.is_finite()
+                    && sea.from_m.iter().all(|metres| metres.is_finite())
+                    && sea
+                        .metres_per_uv
+                        .iter()
+                        .all(|metres| metres.is_finite() && *metres > 0.0)
+            });
             are_laid
                 && is_steep
+                && is_under
                 && grain
                     .metres_per_uv
                     .iter()

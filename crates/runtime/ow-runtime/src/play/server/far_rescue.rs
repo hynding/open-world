@@ -595,7 +595,8 @@ impl PlayServer {
         if player.hurt.is_some() {
             return false;
         }
-        if player.driving.is_some() || player.riding.is_some() || player.air.is_some() {
+        let is_aboard = player.driving.is_some() || player.along.is_some();
+        if is_aboard || player.riding.is_some() || player.air.is_some() {
             return true;
         }
         if call.is_sea {

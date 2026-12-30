@@ -1,5 +1,5 @@
 //! Coin telescopes, such as those on a pier: whoever puts a coin in sees far things near for a
-//! while.
+//! while. And binoculars, which do the same wherever somebody stands who carries them.
 
 use super::town::market::solid_of;
 use super::{PlayServer, Player, deck_under};
@@ -8,6 +8,7 @@ use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::Mode;
 use ow_entity::Entity;
 use ow_geo::Geodetic;
+use ow_inventory::{Effect, Item};
 use ow_math::DVec3;
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
@@ -37,13 +38,28 @@ pub struct PlacedTelescope {
     pub deck_m: Option<f64>,
 }
 
-/// Somebody at a telescope.
+/// What somebody looks through.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Looks {
-    /// Which one, in the order of the configuration.
-    telescope: usize,
-    /// How long it is open yet, in seconds.
-    left_s: f64,
+pub(super) enum Looks {
+    /// A coin telescope.
+    Telescope {
+        /// Which one, in the order of the configuration.
+        telescope: usize,
+        /// How long it is open yet, in seconds.
+        left_s: f64,
+    },
+    /// The binoculars in their hand.
+    Binoculars,
+}
+
+impl Looks {
+    /// The telescope it is, if it is one.
+    fn telescope(self) -> Option<usize> {
+        match self {
+            Self::Telescope { telescope, .. } => Some(telescope),
+            Self::Binoculars => None,
+        }
+    }
 }
 
 /// A telescope that is set up.
@@ -65,6 +81,8 @@ pub struct TelescopeWatch {
     pub feet: Vec<Geodetic>,
     /// How many players look through one.
     pub looking: usize,
+    /// How many look through binoculars of their own.
+    pub with_binoculars: usize,
 }
 
 impl PlayServer {
@@ -84,15 +102,18 @@ impl PlayServer {
         let is_taken = self
             .players
             .values()
-            .filter_map(|other| other.looks)
-            .any(|looks| looks.telescope == index);
+            .filter_map(|other| other.looks?.telescope())
+            .any(|taken| taken == index);
         (!is_taken).then_some(index)
     }
 
     /// What the use control would do with a telescope.
     pub(super) fn telescope_prompt(&self, player: &Player) -> Option<String> {
-        if let Some(looks) = player.looks {
-            let left_s = looks.left_s.max(0.0).ceil() as u64;
+        if player.looks == Some(Looks::Binoculars) {
+            return Some("Move or press R to lower the binoculars".to_owned());
+        }
+        if let Some(Looks::Telescope { left_s, .. }) = player.looks {
+            let left_s = left_s.max(0.0).ceil() as u64;
             return Some(format!(
                 "Move to step back. {}:{:02} left",
                 left_s / 60,
@@ -134,13 +155,44 @@ impl PlayServer {
         if price > 0 && player.inventory.pay(price).is_err() {
             return true;
         }
-        player.looks = Some(Looks { telescope, left_s });
+        player.looks = Some(Looks::Telescope { telescope, left_s });
         player.fighter.bout.call_off();
         context.ports.telemetry.log(
             Severity::Info,
             "play",
             &format!("a player looks through a telescope for {}", dollars(price)),
         );
+        true
+    }
+
+    /// The strike control with binoculars in the hand: raises or lowers them. Returns whether
+    /// the press was used up.
+    pub(super) fn raise_binoculars(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        if player.looks == Some(Looks::Binoculars) {
+            player.looks = None;
+            return true;
+        }
+        let can = Self::has_hands_free(player)
+            && player.character.mode == Mode::OnFoot
+            && player.holds.is_none()
+            && player
+                .inventory
+                .held(&self.town.catalogue)
+                .is_some_and(is_binoculars);
+        if !can {
+            return false;
+        }
+        player.looks = Some(Looks::Binoculars);
+        player.fighter.bout.call_off();
+        let line = "a player looks through binoculars";
+        context.ports.telemetry.log(Severity::Info, "play", line);
         true
     }
 
@@ -157,24 +209,38 @@ impl PlayServer {
         dt: f64,
         context: &mut ServerContext<'_>,
     ) {
-        if self.config.telescopes.is_empty() {
-            return;
+        if !self.config.telescopes.is_empty() {
+            self.set_telescopes_up(context);
         }
-        self.set_telescopes_up(context);
         let telescopes = &self.telescopes.0;
         for (peer, player) in &mut self.players {
+            let is_free = Self::has_hands_free(player);
             let Some(looks) = &mut player.looks else {
                 continue;
             };
-            looks.left_s -= dt;
+            let mut is_shut = false;
+            if let Looks::Telescope { left_s, .. } = looks {
+                *left_s -= dt;
+                is_shut = *left_s <= 0.0;
+            }
             let input = inputs.of(*peer).copied().unwrap_or_default();
-            let ends = looks.left_s <= 0.0
+            let ends = is_shut
                 || input.forward.abs() > STEPS_FROM
                 || input.right.abs() > STEPS_FROM
                 || input.jump
                 || player.composure.is_down()
                 || !player.character.is_alive();
-            let Some(telescope) = telescopes.get(&looks.telescope).filter(|_| !ends) else {
+            let Some(number) = looks.telescope() else {
+                // They are raised while they are in the hand and whoever has them stands still.
+                let held = player.inventory.held(&self.town.catalogue);
+                if ends || !is_free || !held.is_some_and(is_binoculars) {
+                    player.looks = None;
+                } else {
+                    player.character.facing_rad = f64::from(input.heading_rad);
+                }
+                continue;
+            };
+            let Some(telescope) = telescopes.get(&number).filter(|_| !ends) else {
                 player.looks = None;
                 continue;
             };
@@ -195,7 +261,16 @@ impl PlayServer {
         }
         let watch = TelescopeWatch {
             feet: telescopes.values().map(|it| it.foot).collect(),
-            looking: self.players.values().filter(|p| p.looks.is_some()).count(),
+            looking: self
+                .players
+                .values()
+                .filter(|player| player.looks.and_then(Looks::telescope).is_some())
+                .count(),
+            with_binoculars: self
+                .players
+                .values()
+                .filter(|player| player.looks == Some(Looks::Binoculars))
+                .count(),
         };
         context.world.insert_resource(watch);
     }
@@ -264,6 +339,10 @@ impl PlayServer {
             self.telescopes.0.insert(index, telescope);
         }
     }
+}
+
+fn is_binoculars(item: &Item) -> bool {
+    item.effect == Effect::Look
 }
 
 /// An amount of money in words.

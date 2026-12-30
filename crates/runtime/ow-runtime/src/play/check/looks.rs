@@ -29,7 +29,7 @@ fn players_see_each_other_as_each_chose_to_look() {
         })
         .unwrap();
     // Without a choice they look like nobody but themselves, the same to both.
-    let own = [0, 1].map(|seat: usize| table.seats[seat].client.own_look().unwrap());
+    let own = [0, 1].map(|seat: usize| table.seats[seat].client.own_look());
     assert_ne!(own[0], own[1]);
     table
         .until("their own looks being seen", SEEN_IN_S, |table| {

@@ -218,7 +218,7 @@ fn round(corners: &Standing) -> (Plan, f64) {
 
 /// Whether two pieces of floor with four corners each touch: there is no side of either with all
 /// of the other beyond it.
-fn touch(a: &Standing, b: &Standing) -> bool {
+pub(crate) fn touch(a: &Standing, b: &Standing) -> bool {
     let is_beyond = |of: &Standing, other: &Standing| {
         (0..of.len()).any(|side| {
             let (from, to) = (of[side], of[(side + 1) % of.len()]);

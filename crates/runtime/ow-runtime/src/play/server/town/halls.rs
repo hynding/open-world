@@ -1,0 +1,701 @@
+//! The people in the buildings that players walk into, and what those are for.
+//!
+//! In each hall near a player somebody works at the desk while it is open, and some of its seats
+//! are taken. Whoever asks at the desk has their wounds seen to, a room for the night, an hour
+//! on the machines, a question about the town. Players sit down on the seats that are free.
+
+use super::super::bench::{Bench, BenchWay};
+use super::super::damage::StandingKey;
+use super::tables::Dining;
+use super::{
+    KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, guises, identity,
+    on_the_street,
+};
+use crate::play::server::{PlayServer, Player};
+use crate::{ServerContext, spawn_replicated};
+use ow_agents::Identity;
+use ow_built::{Hall, HallInside, hall_inside};
+use ow_destruction::{ObjectKey, ObjectKind};
+use ow_economy::HallRules;
+use ow_entity::{Entity, World};
+use ow_geo::{Geodetic, TileId};
+use ow_inventory::money_text;
+use ow_math::{SeededRng, Vec3};
+use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
+use ow_session::{Appearance, StandIn};
+use std::collections::BTreeMap;
+
+/// How many ticks go by between looks for halls near the players.
+const LOOKS_EVERY_TICKS: u64 = 10;
+/// How many times farther than people come into a hall they stay in it.
+const STAYS_TIMES: f64 = 1.4;
+/// The seats of halls are numbered from here on among the things of their tile, which are never
+/// so many, with this many to each building.
+const SEATS_FROM: u32 = 0x4000_0000;
+const SEATS_PER_HALL: u32 = 512;
+/// Tells who works in a hall from who keeps a shop with the same number.
+const WORKS_SALT: u64 = 0x4A11_3E25;
+
+/// What a teacher asks, what may be answered, and which of them is right.
+const QUESTIONS: [(&str, [&str; 3], usize); 6] = [
+    (
+        "In which year did the Santa Monica Pier open?",
+        ["1889", "1909", "1949"],
+        1,
+    ),
+    (
+        "In which year was the carousel building on the pier put up?",
+        ["1916", "1936", "1956"],
+        0,
+    ),
+    (
+        "In which year was Pacific Palisades founded?",
+        ["1822", "1872", "1922"],
+        2,
+    ),
+    (
+        "In which year did the ranch of Will Rogers become a state park?",
+        ["1944", "1964", "1984"],
+        0,
+    ),
+    (
+        "In which year did the Getty Villa open to the public?",
+        ["1934", "1974", "2014"],
+        1,
+    ),
+    (
+        "In which year was the Eames House finished?",
+        ["1909", "1929", "1949"],
+        2,
+    ),
+];
+/// The same as books tell it.
+const FACTS: [&str; 6] = [
+    "The Santa Monica Pier opened on 9 September 1909, to carry a sewer pipe out over the water.",
+    "The building of the carousel on the pier has stood there since 1916.",
+    "Pacific Palisades was founded in January 1922 by a group of Methodists led by the Reverend Charles Scott.",
+    "The ranch of Will Rogers became a state park in 1944.",
+    "The Getty Villa opened in 1974, built like a Roman country house.",
+    "Charles and Ray Eames finished their house over the ocean in 1949.",
+];
+
+/// What people have done in halls in a session, kept as a resource of the server's world for
+/// checks and tools to read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HallWatch {
+    /// The halls near the players: which each is, where its door is, and where whoever asks
+    /// something at its desk stands, if it has room for one.
+    pub near: Vec<(Hall, Geodetic, Option<Geodetic>)>,
+    /// Where one stands to sit down on each of their seats that nobody from the town has taken.
+    pub free: Vec<Geodetic>,
+    /// How many people work in those.
+    pub working: usize,
+    /// How many people sit in them.
+    pub sitting: usize,
+    /// How many times players have paid for something there.
+    pub paid: u32,
+    /// How many questions players have answered rightly.
+    pub right: u32,
+}
+
+/// The hours of the day at which a hall is open, from one to the other.
+fn hours(hall: Hall) -> (f64, f64) {
+    match hall {
+        Hall::Office | Hall::Bank => (9.0, 18.0),
+        Hall::Clinic | Hall::Hotel => (0.0, 24.0),
+        Hall::Church => (7.0, 21.0),
+        Hall::Library => (9.0, 20.0),
+        Hall::Gallery => (10.0, 19.0),
+        Hall::Gym => (6.0, 22.0),
+        Hall::School => (8.0, 17.0),
+        Hall::Salon => (9.0, 19.0),
+    }
+}
+
+fn is_open(hall: Hall, hour: f64) -> bool {
+    let (from, until) = hours(hall);
+    (from..until).contains(&hour)
+}
+
+/// What whoever works in a hall says first.
+fn welcome(hall: Hall) -> &'static str {
+    match hall {
+        Hall::Office => "Hello. Do you have an appointment?",
+        Hall::Bank => "Good day. What can we do for you?",
+        Hall::Clinic => "Take a seat. Does anything hurt?",
+        Hall::Church => "Come in. You are welcome to sit a while.",
+        Hall::Library => "Hello. Quietly, please: people are reading.",
+        Hall::Gallery => "Welcome. Please do not touch the pictures.",
+        Hall::Gym => "Hi! Ready to sweat?",
+        Hall::Hotel => "Welcome. Would you like a room?",
+        Hall::School => "Good to see you. Shall we see what you know?",
+        Hall::Salon => "Hello! Take a chair if one is free.",
+    }
+}
+
+/// Which hall: its tile and its building there.
+pub(super) type HallKey = (TileId, u32);
+
+/// A hall near a player, with whoever is in it.
+struct Open {
+    inside: HallInside,
+    name: String,
+    /// Who works there.
+    who: Identity,
+    /// Where they stand, and where whoever asks them something does.
+    desk: Option<(Geodetic, f64, Geodetic)>,
+    seated: Seated,
+    /// Whether it is open, and the figure of whoever works there.
+    works: bool,
+    entities: Vec<Entity>,
+}
+
+/// The seats of a room and those from the town who sit there.
+#[derive(Default)]
+pub(super) struct Seated {
+    pub(super) seats: Vec<Bench>,
+    taken: Vec<usize>,
+    entities: Vec<Entity>,
+}
+
+impl Seated {
+    /// The key of a seat in a building.
+    pub(super) fn key((tile, building): HallKey, number: u32) -> StandingKey {
+        let first = SEATS_FROM + building * SEATS_PER_HALL;
+        (tile, ObjectKey::new(ObjectKind::Prop, first + number))
+    }
+
+    /// Has some of the seats taken, but none that a player sits on.
+    pub(super) fn fill(
+        &mut self,
+        seed: u64,
+        rules: &HallRules,
+        players: &[StandingKey],
+        world: &mut World,
+        size: Vec3,
+    ) {
+        let mut rng = SeededRng::new(seed ^ WORKS_SALT);
+        let most = rules.most_sitting.max(0.0) as usize;
+        for (index, seat) in self.seats.iter().enumerate() {
+            let id = rng.next_u64();
+            let sits = rng.next_f64() < rules.seats_taken;
+            if !sits || self.taken.len() >= most || players.contains(&seat.key) {
+                continue;
+            }
+            let mut figure = on_the_street(id, size);
+            if let Appearance::Figure { kind, .. } = &mut figure {
+                *kind = StandIn::Sitting;
+            }
+            let transform = PlayServer::person_transform(seat.foot, seat.heading_rad);
+            let (entity, _) = spawn_replicated(world, transform, figure);
+            guises::put_on(world, entity, guises::guise_of(&identity(id)));
+            self.entities.push(entity);
+            self.taken.push(index);
+        }
+    }
+
+    pub(super) fn empty(&mut self, world: &mut World) {
+        for entity in self.entities.drain(..) {
+            world.despawn(entity);
+        }
+        self.taken.clear();
+    }
+
+    fn has(&self, key: StandingKey) -> bool {
+        let mut taken = self.taken.iter();
+        taken.any(|seat| self.seats.get(*seat).is_some_and(|seat| seat.key == key))
+    }
+
+    /// Where one stands to sit down on each of the seats that are free.
+    fn free(&self) -> impl Iterator<Item = Geodetic> + '_ {
+        let seats = self.seats.iter().enumerate();
+        let free = seats.filter(|(index, _)| !self.taken.contains(index));
+        free.filter_map(|(_, seat)| match seat.way {
+            BenchWay::Chair { beside } => Some(beside),
+            BenchWay::Bench | BenchWay::Table => None,
+        })
+    }
+}
+
+/// The halls near the players.
+pub(super) struct Halls {
+    rules: HallRules,
+    open: BTreeMap<HallKey, Open>,
+    /// The restaurants and cafés near the players.
+    pub(super) dining: BTreeMap<HallKey, Dining>,
+    ticks: u64,
+    watch: HallWatch,
+}
+
+impl Halls {
+    pub(super) fn new(rules: HallRules) -> Self {
+        Self {
+            rules,
+            open: BTreeMap::new(),
+            dining: BTreeMap::new(),
+            ticks: LOOKS_EVERY_TICKS,
+            watch: HallWatch::default(),
+        }
+    }
+
+    pub(super) fn rules(&self) -> &HallRules {
+        &self.rules
+    }
+
+    /// The hall whose desk a place is before, if somebody could work there.
+    fn near(&self, place: Geodetic) -> Option<(HallKey, &Open)> {
+        self.open
+            .iter()
+            .filter_map(|(key, open)| {
+                let (stands, _, before) = open.desk?;
+                let (to_desk, up) = apart(place, before);
+                let (to_them, _) = apart(place, stands);
+                let away_m = to_desk.min(to_them);
+                (away_m <= self.rules.reach_m && up.abs() <= REACH_HEIGHT_M)
+                    .then_some((away_m, *key, open))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, key, open)| (key, open))
+    }
+
+    /// The seats of the halls near the players.
+    pub(super) fn seats(&self) -> impl Iterator<Item = Bench> + '_ {
+        self.rooms().flat_map(|room| room.seats.iter().copied())
+    }
+
+    /// Whether somebody from the town sits there.
+    pub(super) fn has_seat(&self, key: StandingKey) -> bool {
+        self.rooms().any(|room| room.has(key))
+    }
+
+    fn rooms(&self) -> impl Iterator<Item = &Seated> {
+        let halls = self.open.values().map(|open| &open.seated);
+        halls.chain(self.dining.values().map(|dining| &dining.seated))
+    }
+}
+
+impl Open {
+    fn of(hall: HallKey, inside: HallInside) -> Self {
+        let place = Geodetic::from_ecef;
+        let seats = (0..SEATS_PER_HALL)
+            .zip(&inside.seats)
+            .map(|(number, seat)| Bench {
+                key: Seated::key(hall, number),
+                foot: place(seat.floor),
+                heading_rad: seat.heading_rad,
+                way: BenchWay::Chair {
+                    beside: place(seat.beside),
+                },
+            });
+        Self {
+            name: inside.hall.name(inside.seed),
+            who: identity(u64::from(inside.seed) ^ WORKS_SALT),
+            desk: inside
+                .desk
+                .map(|desk| (place(desk.floor), desk.heading_rad, place(desk.before))),
+            seated: Seated {
+                seats: seats.collect(),
+                ..Seated::default()
+            },
+            works: false,
+            entities: Vec::new(),
+            inside,
+        }
+    }
+
+    fn empty(&mut self, world: &mut World) {
+        for entity in self.entities.drain(..) {
+            world.despawn(entity);
+        }
+        self.seated.empty(world);
+        self.works = false;
+    }
+
+    /// Puts whoever works there and those who sit there in, but not on a seat of a player.
+    fn fill(&mut self, rules: &HallRules, players: &[StandingKey], world: &mut World, size: Vec3) {
+        self.works = true;
+        if let Some((place, heading_rad, _)) = self.desk {
+            let guise = guises::guise_of(&self.who);
+            let figure = Appearance::Figure {
+                kind: StandIn::Person,
+                size: guises::sized(size, &guise),
+                color: KEEPER_COLOR,
+                ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
+            };
+            let transform = PlayServer::person_transform(place, heading_rad);
+            let (entity, _) = spawn_replicated(world, transform, figure);
+            guises::put_on(world, entity, guise);
+            self.entities.push(entity);
+        }
+        self.seated
+            .fill(u64::from(self.inside.seed), rules, players, world, size);
+    }
+
+    /// What it costs to have done there what the place is for, in cents, or nothing.
+    fn price_cents(&self, rules: &HallRules) -> Option<i64> {
+        let dollars = match self.inside.hall {
+            Hall::Clinic => rules.clinic_price,
+            Hall::Hotel => rules.hotel_price,
+            Hall::Gym => rules.gym_price,
+            Hall::Church => rules.candle_price,
+            Hall::Salon => rules.salon_price,
+            _ => return None,
+        };
+        Some((dollars.max(0.0) * 100.0).round() as i64)
+    }
+
+    /// The first line of what can be asked there.
+    fn offer(&self) -> &'static str {
+        match self.inside.hall {
+            Hall::Office => "Is there any work going?",
+            Hall::Bank => "How much money do I have?",
+            Hall::Clinic => "Have your wounds seen to",
+            Hall::Church => "Light a candle",
+            Hall::Library => "Read about this place",
+            Hall::Gallery => "Ask about the pictures",
+            Hall::Gym => "Train for an hour",
+            Hall::Hotel => "Take a room and sleep",
+            Hall::School => "Answer a question",
+            Hall::Salon => "Have your hair cut",
+        }
+    }
+}
+
+impl Town {
+    /// Whether anyone of the town sits on this seat of a hall.
+    pub(in crate::play::server) fn has_hall_seat(&self, key: StandingKey) -> bool {
+        self.halls.has_seat(key)
+    }
+
+    /// The seats in the halls near the players.
+    pub(in crate::play::server) fn hall_seats(&self) -> impl Iterator<Item = Bench> + '_ {
+        self.halls.seats()
+    }
+}
+
+impl PlayServer {
+    /// Has people come into the halls that players come near, and leave those that close or
+    /// that nobody is near any more.
+    pub(super) fn step_halls(&mut self, context: &mut ServerContext<'_>) {
+        self.town.halls.ticks += 1;
+        if self.town.halls.ticks < LOOKS_EVERY_TICKS {
+            return;
+        }
+        self.town.halls.ticks = 0;
+        let hour = self.hour(context.clock.simulated_seconds());
+        let rules = self.town.halls.rules;
+        let places: Vec<_> = self
+            .players
+            .values()
+            .filter(|player| player.world_known)
+            .map(|player| player.place.to_ecef())
+            .collect();
+        let near_m = if rules.enabled < 0.5 {
+            0.0
+        } else {
+            rules.near_m
+        };
+        // One is set up at a look: its rooms have to be laid out for that.
+        let mut found = None;
+        let mut left: Vec<HallKey> = Vec::new();
+        for (key, open) in &self.town.halls.open {
+            let stays = places
+                .iter()
+                .any(|at| at.distance(open.inside.door) < near_m * STAYS_TIMES);
+            let is_there = self.ground.built_tiles().any(|tile| tile.id == key.0);
+            if !stays || !is_there || self.town.fallen.contains(key) {
+                left.push(*key);
+            }
+        }
+        for (tile, worked) in self.ground.built_worked() {
+            for door in &worked.halls {
+                let key = (tile.id, door.building);
+                let is_near = places.iter().any(|at| at.distance(door.at) < near_m);
+                if is_near
+                    && found.is_none()
+                    && !self.town.halls.open.contains_key(&key)
+                    && !self.town.fallen.contains(&key)
+                {
+                    found = hall_inside(tile, door.building, &|_| 0).map(|inside| (key, inside));
+                }
+            }
+        }
+        for key in left {
+            if let Some(mut open) = self.town.halls.open.remove(&key) {
+                open.empty(context.world);
+            }
+        }
+        if let Some((key, inside)) = found {
+            self.town.halls.open.insert(key, Open::of(key, inside));
+        }
+        let players: Vec<_> = self.seats_taken().into_iter().map(|(key, _)| key).collect();
+        let size = self.person_size();
+        let mut watch = HallWatch {
+            near: Vec::new(),
+            free: Vec::new(),
+            working: 0,
+            sitting: 0,
+            ..self.town.halls.watch.clone()
+        };
+        for open in self.town.halls.open.values_mut() {
+            let should = is_open(open.inside.hall, hour);
+            if should && !open.works {
+                open.fill(&rules, &players, context.world, size);
+            } else if !should && open.works {
+                open.empty(context.world);
+            }
+            let before = open.desk.map(|(_, _, before)| before);
+            let door = Geodetic::from_ecef(open.inside.door);
+            watch.near.push((open.inside.hall, door, before));
+            watch.free.extend(open.seated.free());
+            watch.working += usize::from(open.works && open.desk.is_some());
+            watch.sitting += open.seated.taken.len();
+        }
+        self.step_tables(hour, &places, &players, context);
+        for dining in self.town.halls.dining.values() {
+            watch.free.extend(dining.seated.free());
+            watch.sitting += dining.seated.taken.len();
+        }
+        context.world.insert_resource(watch.clone());
+        self.town.halls.watch = watch;
+    }
+
+    /// What the use control would do at the desk of a hall.
+    pub(super) fn hall_prompt(&self, player: &Player) -> Option<String> {
+        let (_, open) = self.town.halls.near(player.place)?;
+        if self.is_at_a_seat(player) {
+            return None;
+        }
+        Some(if open.works {
+            format!("Press E to ask at the {}", open.inside.hall.title())
+        } else {
+            let (from, until) = hours(open.inside.hall);
+            let name = &open.name;
+            format!("{name} is closed. It is open from {from:.0} to {until:.0}.")
+        })
+    }
+
+    /// The use control at the desk of a hall. Returns whether the press was used up.
+    pub(super) fn use_hall(&mut self, peer: PeerId) -> bool {
+        let at = self.players.get(&peer);
+        let Some(place) = at
+            .filter(|player| !self.is_at_a_seat(player))
+            .map(|player| player.place)
+        else {
+            return false;
+        };
+        let (Some((hall, open)), Some(player)) =
+            (self.town.halls.near(place), self.players.get_mut(&peer))
+        else {
+            return false;
+        };
+        if open.works {
+            player.panel = Panel::Hall {
+                hall,
+                asks: None,
+                said: welcome(open.inside.hall).to_owned(),
+            };
+        }
+        true
+    }
+
+    /// Whether a player still stands where they can ask something in a hall that is open.
+    pub(super) fn is_at_hall(player: &Player, halls: &Halls, hall: HallKey) -> bool {
+        let open = halls.open.get(&hall).filter(|open| open.works);
+        open.and_then(|open| open.desk)
+            .is_some_and(|(_, _, before)| apart(player.place, before).0 <= PANEL_REACH_M)
+    }
+
+    /// The lines a player sees at the desk of a hall.
+    pub(super) fn hall_lines(
+        &self,
+        player: &Player,
+        hall: HallKey,
+        asks: Option<usize>,
+        said: &str,
+    ) -> Vec<String> {
+        let Some(open) = self.town.halls.open.get(&hall) else {
+            return Vec::new();
+        };
+        let mut lines = vec![
+            format!("{}, {}", given(&open.who), open.name),
+            said.to_owned(),
+        ];
+        if let Some((_, answers, _)) = asks.and_then(|number| QUESTIONS.get(number)) {
+            let answers = (1..).zip(answers);
+            lines.extend(answers.map(|(number, answer)| format!("{number} {answer}")));
+        } else {
+            let offer = open.offer();
+            lines.push(match open.price_cents(&self.town.halls.rules) {
+                Some(cents) => {
+                    let cannot = if player.inventory.money_cents < cents {
+                        " (you cannot pay)"
+                    } else {
+                        ""
+                    };
+                    format!("1 {offer}: {}{cannot}", money_text(cents))
+                }
+                None => format!("1 {offer}"),
+            });
+            lines.push("2 Where is the nearest shop?".to_owned());
+        }
+        lines.push("0 Leave".to_owned());
+        lines
+    }
+
+    /// Acts on a line chosen at the desk of a hall.
+    pub(super) fn choose_at_hall(
+        &mut self,
+        peer: PeerId,
+        (hall, asks): (HallKey, Option<usize>),
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        let Some(open) = self.town.halls.open.get(&hall) else {
+            return;
+        };
+        let who = open.who.clone();
+        let desk = open.inside.door;
+        let (kind, seed) = (open.inside.hall, open.inside.seed);
+        let price_cents = open.price_cents(&self.town.halls.rules);
+        let mut next = None;
+        let said = match (asks, line) {
+            (Some(number), 0..=2) => {
+                let right = QUESTIONS
+                    .get(number)
+                    .is_some_and(|(_, _, right)| *right == line);
+                if right {
+                    self.town.halls.watch.right += 1;
+                    "That is right! Well done.".to_owned()
+                } else {
+                    "Not quite. Look it up in the library.".to_owned()
+                }
+            }
+            (None, 0) if kind == Hall::Office => {
+                let from = Geodetic::from_ecef(desk);
+                self.give_errand(peer, u64::from(seed) ^ WORKS_SALT, from, context)
+            }
+            (None, 0) if kind == Hall::School => {
+                let number = self.pick_of(seed, QUESTIONS.len(), context);
+                next = Some(number);
+                QUESTIONS
+                    .get(number)
+                    .map_or("", |(asks, ..)| asks)
+                    .to_owned()
+            }
+            (None, 0) if kind == Hall::Library => {
+                let number = self.pick_of(seed, FACTS.len(), context);
+                FACTS.get(number).copied().unwrap_or_default().to_owned()
+            }
+            (None, 0) => match price_cents {
+                Some(cents) => self.pay_at_hall(peer, kind, cents, context),
+                None => self.told_at_hall(peer, kind),
+            },
+            (None, 1) => self.way_to_a_shop(&who, Geodetic::from_ecef(desk)),
+            _ => return,
+        };
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.panel = Panel::Hall {
+                hall,
+                asks: next,
+                said,
+            };
+        }
+    }
+
+    /// One of so many things, another each few seconds.
+    fn pick_of(&self, seed: u32, count: usize, context: &ServerContext<'_>) -> usize {
+        const EVERY_S: f64 = 3.0;
+        let turn = (context.clock.simulated_seconds() / EVERY_S) as usize;
+        (turn + seed as usize) % count.max(1)
+    }
+
+    /// What is said for nothing.
+    fn told_at_hall(&self, peer: PeerId, kind: Hall) -> String {
+        match kind {
+            Hall::Bank => {
+                let money = self
+                    .players
+                    .get(&peer)
+                    .map_or(0, |it| it.inventory.money_cents);
+                format!("You have {}.", money_text(money))
+            }
+            _ => "They are all of this coast: the light changes every hour.".to_owned(),
+        }
+    }
+
+    /// Pays for what a hall is for, and does it.
+    fn pay_at_hall(
+        &mut self,
+        peer: PeerId,
+        kind: Hall,
+        cents: i64,
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        let full = self.character_rules;
+        let Some(player) = self.players.get_mut(&peer) else {
+            return String::new();
+        };
+        let character = &mut player.character;
+        let is_well = character.health >= full.health && !player.fighter.injuries.any();
+        if kind == Hall::Clinic && is_well {
+            return "There is nothing wrong with you. Keep your money.".to_owned();
+        }
+        if player.inventory.money_cents < cents {
+            return "You do not have the money for that.".to_owned();
+        }
+        player.inventory.money_cents -= cents;
+        if matches!(kind, Hall::Clinic | Hall::Hotel) {
+            character.health = full.health;
+            player.fighter.injuries = ow_bodies::Injuries::default();
+        }
+        if matches!(kind, Hall::Hotel | Hall::Gym) {
+            character.stamina_s = full.stamina_s;
+            player.warmth = ow_character::Warmth::default();
+        }
+        self.town.halls.watch.paid += 1;
+        let night = (kind == Hall::Hotel)
+            .then(|| self.go_to_sleep(peer))
+            .flatten();
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!("a player paid {} at a {}", money_text(cents), kind.title()),
+        );
+        if let Some(said) = night {
+            return said;
+        }
+        match kind {
+            Hall::Clinic => "There, all bandaged up. Take care of yourself.",
+            Hall::Hotel => "You sleep like a stone, and feel as good as new.",
+            Hall::Gym => "Good work! You are warmed up and have your breath back.",
+            Hall::Church => "You light a candle. It is quiet here.",
+            _ => "Much better! See you in a few weeks.",
+        }
+        .to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halls_open_by_day_and_somebody_is_always_at_a_clinic() {
+        for hall in Hall::ALL {
+            let (from, until) = hours(hall);
+            assert!(from < until && is_open(hall, 12.0), "{hall:?}");
+            assert!(!welcome(hall).is_empty());
+        }
+        assert!(is_open(Hall::Clinic, 3.0) && !is_open(Hall::Office, 3.0));
+    }
+
+    #[test]
+    fn books_know_the_answers() {
+        for ((asks, answers, right), fact) in QUESTIONS.iter().zip(FACTS) {
+            assert!(fact.contains(answers[*right]), "{asks} {fact}");
+        }
+    }
+}

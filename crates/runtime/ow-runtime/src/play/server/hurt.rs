@@ -126,8 +126,9 @@ impl PlayServer {
             // A crew that is on its way is given as long again.
             let comes = self.far.comes_for(peer);
             let is_over = hurt.since_s >= if comes { waits_s * 2.0 } else { waits_s };
+            let is_inside = player.driving.is_some() || player.along.is_some();
             let lies = player.character.mode == Mode::OnFoot && player.fetched.is_none();
-            if lies && player.driving.is_none() {
+            if lies && !is_inside {
                 player.composure = Composure::Down {
                     left_s: KEPT_DOWN_S,
                 };
@@ -149,6 +150,7 @@ impl PlayServer {
         player.panel = super::town::Panel::Closed;
         if player.character.mode == Mode::OnFoot
             && player.driving.is_none()
+            && player.along.is_none()
             && !player.composure.is_down()
         {
             let frame = LocalFrame::at(player.place);
@@ -177,6 +179,11 @@ impl PlayServer {
                     "no ambulance can come there"
                 }
             ),
+        );
+        self.tell_friends(
+            peer,
+            "is badly hurt. Stand beside them to help.",
+            context.clock.simulated_seconds(),
         );
     }
 
@@ -218,7 +225,8 @@ impl PlayServer {
         let full = self.character_rules.health;
         let (start, start_rad) = (self.config.start, self.config.heading_rad);
         let is_ashore = self.players.get(&peer).is_some_and(|player| {
-            player.driving.is_some() || player.character.mode == Mode::OnFoot
+            player.driving.is_some()
+                || player.character.mode == Mode::OnFoot && player.along.is_none()
         });
         // Whoever comes round at the wheel stays there.
         if hospital.is_some() || !is_ashore {

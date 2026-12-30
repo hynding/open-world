@@ -10,7 +10,7 @@
 //! no health left: see [`super::hurt`]. A few calls can go on at once.
 
 use super::PlayServer;
-use super::town::apart;
+use super::town::{apart, on_foot};
 use super::traffic::{BESIDE_ROAD_M, Service};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
@@ -583,8 +583,7 @@ impl PlayServer {
     /// the car, for one who sits in it.
     fn lies_wide_m(&self, peer: PeerId) -> f64 {
         let player = self.players.get(&peer);
-        let is_inside =
-            player.is_some_and(|player| player.driving.is_some() || player.riding.is_some());
+        let is_inside = player.is_some_and(|player| !on_foot(player));
         if is_inside {
             KNEELS_BESIDE_CAR_M
         } else {

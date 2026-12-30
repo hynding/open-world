@@ -86,6 +86,9 @@ pub(crate) const TOP_LINES_PX: f32 = 2.0 * MARGIN_PX + 2.0 * TEXT_PX + 4.0;
 const BESIDE_MAP_PX: f32 = 8.0;
 /// A line is not broken for less room than this, in logical pixels.
 const LEAST_ROOM_PX: f32 = 120.0;
+/// How small a line is written at the least that is too long for the window, as a share of the
+/// usual size.
+const LEAST_SHRUNK: f32 = 0.5;
 /// How far one line lies over the next, as a share of the size of its letters.
 const LINE_SHARE: f32 = 1.3;
 /// A prompt longer than this is split at its sentences, in characters.
@@ -748,6 +751,21 @@ impl Hud {
         }
     }
 
+    /// Writes what is at the left of a window `wide_px` logical pixels wide smaller where it
+    /// would reach over the right edge. The lines of a list are as far apart as ever, so one
+    /// may not be broken in two, and each is pointed at where it was.
+    pub fn fit_lines(widgets: &mut [PlacedWidget], wide_px: f32) {
+        for placed in widgets {
+            let room_px = wide_px - placed.offset_px[0] - MARGIN_PX;
+            if placed.anchor == Anchor::TopLeft
+                && let Widget::Text { text, size_px, .. } = &mut placed.widget
+            {
+                let share = room_px / text_width_px(text, *size_px).max(1.0);
+                *size_px *= share.clamp(LEAST_SHRUNK, 1.0);
+            }
+        }
+    }
+
     /// Breaks the lines in the lower middle of a window `wide_px` by `high_px` logical pixels
     /// that are wider than there is room for beside the small map, or in the window, between
     /// their words. Those above are lifted by as much.
@@ -1264,6 +1282,7 @@ impl Hud {
             | PlayerActivity::JetSkiing
             | PlayerActivity::Riding
             | PlayerActivity::OnBus
+            | PlayerActivity::Passenger
             | PlayerActivity::OnTrain
             | PlayerActivity::Rescued
             | PlayerActivity::OnCarousel => {
@@ -1442,6 +1461,30 @@ mod tests {
             kind,
             ..Road::default()
         }
+    }
+
+    #[test]
+    fn a_long_line_of_a_list_is_written_smaller_in_a_narrow_window() {
+        let lines = [
+            "Salt Tide Trading Post, your shop. You have $2360.00.",
+            "Dara: It is yours. I will keep the counter, and the till is for you.",
+            "1 Leave",
+        ]
+        .map(str::to_owned);
+        let usual = Hud::new().list_widgets(&lines);
+        let mut wide = usual.clone();
+        Hud::fit_lines(&mut wide, 1280.0);
+        assert_eq!(wide, usual);
+        let mut narrow = usual.clone();
+        Hud::fit_lines(&mut narrow, 480.0);
+        for (now, before) in narrow.iter().zip(&usual) {
+            assert_eq!(now.offset_px, before.offset_px);
+            let Widget::Text { text, size_px, .. } = &now.widget else {
+                panic!("a line is text");
+            };
+            assert!(text_width_px(text, *size_px) <= 480.0 - 2.0 * MARGIN_PX + 0.1);
+        }
+        assert_eq!(narrow[2], usual[2], "a short one stays as it is");
     }
 
     #[test]

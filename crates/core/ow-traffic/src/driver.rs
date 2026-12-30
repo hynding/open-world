@@ -1,6 +1,7 @@
 //! One driver following the road and the car ahead.
 
 use crate::TrafficRules;
+use ow_math::SeededRng;
 
 /// The exponent of the Intelligent Driver Model's free-road term.
 const FREE_ROAD_EXPONENT: f64 = 4.0;
@@ -15,6 +16,43 @@ pub struct Ahead {
     pub speed_m_s: f64,
 }
 
+/// How somebody drives next to the usual.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Manner {
+    /// How their speed on an open road compares with the usual, around 1.
+    pub keenness: f64,
+    /// The same for the time they keep to the car ahead and wait for before they
+    /// pull out, around 1: more for the careful.
+    pub headway: f64,
+    /// The same for how hard they speed up, around 1.
+    pub briskness: f64,
+}
+
+impl Manner {
+    /// One who drives as is usual.
+    pub const USUAL: Self = Self {
+        keenness: 1.0,
+        headway: 1.0,
+        briskness: 1.0,
+    };
+
+    /// The manner of whoever is drawn with `rng`. Those in a hurry go faster, keep closer and
+    /// set off harder. `rules` say how much drivers differ.
+    pub fn draw(rng: &mut SeededRng, rules: &TrafficRules) -> Self {
+        let differs = rules.manners.max(0.0);
+        // Two draws, so that most are near the middle, and one more so that not all who are
+        // quick are close behind others too.
+        let hurry = rng.range(-0.5, 0.5) + rng.range(-0.5, 0.5);
+        let own = rng.range(-0.25, 0.25);
+        let least = 0.4;
+        Self {
+            keenness: (1.0 + 0.13 * hurry * differs).max(least),
+            headway: (1.0 - (0.35 * hurry + own) * differs).max(least),
+            briskness: (1.0 + (0.3 * hurry - own * 0.4) * differs).max(least),
+        }
+    }
+}
+
 /// One car's driver.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Driver {
@@ -25,9 +63,8 @@ pub struct Driver {
     pub forward: bool,
     /// The car's speed, in metres per second.
     pub speed_m_s: f64,
-    /// How this driver's speed on an open road compares with the usual,
-    /// around 1.
-    pub keenness: f64,
+    /// How they drive.
+    pub manner: Manner,
 }
 
 /// What a step of driving did.
@@ -53,16 +90,17 @@ impl Driver {
         usual_m_s: f64,
         ahead: Option<Ahead>,
     ) -> f64 {
-        let wanted = (usual_m_s * rules.speed_scale * self.keenness).max(0.1);
+        let wanted = (usual_m_s * rules.speed_scale * self.manner.keenness).max(0.1);
         let speed = self.speed_m_s.max(0.0);
-        let most = rules.acceleration_m_s2.max(0.1);
+        let most = (rules.acceleration_m_s2 * self.manner.briskness).max(0.1);
         let comfortable = rules.braking_m_s2.max(0.1);
         let free = 1.0 - (speed / wanted).powf(FREE_ROAD_EXPONENT);
         let held_back = ahead.map_or(0.0, |ahead| {
             let closing = speed - ahead.speed_m_s;
             let wanted_gap = rules.standstill_gap_m
-                + (speed * rules.headway_s + speed * closing / (2.0 * (most * comfortable).sqrt()))
-                    .max(0.0);
+                + (speed * rules.headway_s * self.manner.headway
+                    + speed * closing / (2.0 * (most * comfortable).sqrt()))
+                .max(0.0);
             let ratio = wanted_gap / ahead.gap_m.max(0.05);
             ratio * ratio
         });
@@ -117,7 +155,7 @@ mod tests {
             along_m: 0.0,
             forward: true,
             speed_m_s: 0.0,
-            keenness: 1.0,
+            manner: Manner::USUAL,
         }
     }
 
@@ -132,6 +170,40 @@ mod tests {
         }
         assert!((car.speed_m_s - 12.5).abs() < 0.3, "{}", car.speed_m_s);
         assert!(hardest <= rules.acceleration_m_s2 + 1e-9);
+    }
+
+    #[test]
+    fn those_in_a_hurry_keep_closer_and_everybody_stops_in_time() {
+        let rules = TrafficRules::default();
+        let mut keeps_m: Vec<f64> = Vec::new();
+        for seed in 0..200 {
+            let mut car = Driver {
+                manner: Manner::draw(&mut SeededRng::new(seed), &rules),
+                ..driver()
+            };
+            let mut lead_m = 40.0;
+            for tick in 0..(80 * 60) {
+                let speed_m_s = if tick < 60 * 60 { 11.0 } else { 0.0 };
+                lead_m += speed_m_s * DT;
+                let ahead = Ahead {
+                    gap_m: lead_m - car.along_m,
+                    speed_m_s,
+                };
+                car.step(DT, &rules, 20.0, Some(ahead), 10_000.0);
+                assert!(lead_m > car.along_m, "{:?}", car.manner);
+                if tick == 60 * 60 - 1 {
+                    keeps_m.push(lead_m - car.along_m);
+                }
+            }
+        }
+        keeps_m.sort_by(f64::total_cmp);
+        assert!(keeps_m[180] > keeps_m[20] + 4.0, "{keeps_m:?}");
+        let alike = TrafficRules {
+            manners: 0.0,
+            ..rules
+        };
+        let drawn = Manner::draw(&mut SeededRng::new(5), &alike);
+        assert_eq!(drawn, Manner::USUAL);
     }
 
     #[test]
@@ -210,7 +282,7 @@ mod tests {
             along_m: 0.2,
             forward: false,
             speed_m_s: 10.0,
-            keenness: 1.0,
+            manner: Manner::USUAL,
         };
         assert!(back.step(0.1, &rules, 10.0, None, 100.0).at_end);
         assert_eq!(back.along_m, 0.0);
