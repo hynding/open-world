@@ -28,6 +28,13 @@ rule_struct! {
         /// How long one lies in the road before it is cleared, in seconds. It
         /// lies on for as long as someone is near.
         lies_for_s: 1800.0,
+        /// The rain of three days from which mud runs out over the road with a bank, in
+        /// millimetres.
+        mud_from_mm: 60.0,
+        /// How far mud runs out from the foot of the bank at most, in metres; 0 has none run.
+        mud_reach_m: 13.0,
+        /// How long it takes to come to rest, in seconds.
+        mud_runs_s: 45.0,
     }
 }
 
@@ -46,6 +53,19 @@ impl SlideRules {
             return 0.0;
         }
         self.an_hour.max(0.0) * over.clamp(0.0, MOST_TIMES)
+    }
+
+    /// How far mud has run out from the foot of a bank that came down after `rain_mm`
+    /// millimetres of rain in three days, `for_s` seconds ago, in metres: quickly at first and
+    /// slower and slower. The more it rained, the farther.
+    pub fn mud_out_m(&self, rain_mm: f64, for_s: f64) -> f64 {
+        let over = rain_mm / self.mud_from_mm.max(1.0) - 1.0;
+        if self.enabled < 0.5 || !over.is_finite() || over < 0.0 {
+            return 0.0;
+        }
+        let far = 0.5 + 0.5 * over.min(1.0);
+        let left = 1.0 - (for_s / self.mud_runs_s.max(1.0)).clamp(0.0, 1.0);
+        self.mud_reach_m.max(0.0) * far * (1.0 - left * left)
     }
 
     /// The sizes of the stones of one slide, in metres, the same for the same
@@ -81,6 +101,18 @@ mod tests {
             ..rules
         };
         assert_eq!(off.slides_an_hour(500.0), 0.0);
+    }
+
+    #[test]
+    fn mud_runs_out_slower_and_slower_after_much_rain() {
+        let rules = SlideRules::default();
+        assert_eq!(rules.mud_out_m(59.0, 100.0), 0.0);
+        assert_eq!(rules.mud_out_m(90.0, 0.0), 0.0);
+        let out = |for_s: f64| rules.mud_out_m(90.0, for_s);
+        assert!(out(10.0) > out(20.0) - out(10.0) && out(20.0) > out(10.0));
+        assert_eq!(out(45.0), out(1e6));
+        assert!(rules.mud_out_m(500.0, 1e6) > out(1e6));
+        assert!(rules.mud_out_m(1e9, 1e6) <= rules.mud_reach_m);
     }
 
     #[test]

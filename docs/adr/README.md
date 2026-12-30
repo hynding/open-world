@@ -294,6 +294,7 @@ core crate, and any exception to the engineering standards.
 | [0337](0337-murals-on-side-walls.md) | Murals of our own are painted on the side walls of low shops |
 | [0338](0338-building-by-hand.md) | Building by hand is panels of lumber on a grid of their own, held by the corners they share |
 | [0339](0339-sandcastles.md) | A sandcastle is parts on the sand without bodies, and does not last |
+| [0340](0340-mud-runs-out-from-under-a-bank.md) | Mud runs out from under a bank after much rain, and tyres slip on it |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

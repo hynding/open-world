@@ -378,11 +378,14 @@ pub enum StandIn {
     /// What is put out for a wedding: rows of chairs with a way between them, and an arch
     /// towards -Z.
     Wedding,
+    /// Mud that has run out over the ground, thin at its edge. The size is width, height in
+    /// the middle and depth; the origin is under its middle.
+    Mud,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 125] = [
+    pub const ALL: [Self; 126] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -508,6 +511,7 @@ impl StandIn {
         Self::Litter,
         Self::Wallet,
         Self::Wedding,
+        Self::Mud,
     ];
 
     /// Whether it is a whole person, who has looks of their own.
