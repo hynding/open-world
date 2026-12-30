@@ -25,6 +25,8 @@ bluff where no ambulance could drive.
   brings them in only if they press the use control.
 - **Crews are moved by rule, not by the physics engine**, as traffic is, so they arrive
   everywhere the same way.
+- **Whoever was fetched goes about the town again** as one of its people, if a player is
+  near: they can be talked to and pushed over like anybody.
 - **Nobody dies of it.** Whoever is not fetched within 7 minutes gets away alone.
 
 ## Consequences

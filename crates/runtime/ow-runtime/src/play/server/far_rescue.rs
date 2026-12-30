@@ -32,9 +32,6 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_traffic::FarRescueRules;
 
-/// What people who get stuck wear.
-const CLIMBER_COLOR: [f32; 4] = [0.55, 0.32, 0.04, 1.0];
-const SWIMMER_COLOR: [f32; 4] = [0.35, 0.05, 0.3, 1.0];
 /// How often the dice are thrown and it is looked who needs help, in ticks.
 const EVERY_TICKS: u64 = 60;
 /// Mixed into the seed of who gets stuck.
@@ -79,11 +76,17 @@ const TOLD_WITHIN_M: f64 = 400.0;
 const TOLD_FOR_S: f64 = 8.0;
 /// How far from every player somebody stuck is left behind, in metres.
 const LEFT_BEHIND_M: f64 = 900.0;
-/// How fast people walk off afterwards, in metres per second, for how long at most, in
-/// seconds, and how far from every player they are gone, in metres.
+/// How deep the sea stands over the ground where people who come out of it are on dry sand,
+/// in metres: less than nothing.
+const DRY_ENOUGH_M: f64 = -0.5;
+/// How fast they walk there, in metres per second, for how long at most, in seconds, and how
+/// far from every player those who were stuck are gone, in metres.
 const WALKS_M_S: f64 = 1.2;
 const WALKS_FOR_S: f64 = 90.0;
 const OUT_OF_SIGHT_M: f64 = 120.0;
+/// How near a player they are among the town's people again, in metres: nearer than the town
+/// takes people in who have no place on its streets.
+const KNOWN_WITHIN_M: f64 = 50.0;
 /// The most calls that are answered at once.
 const MOST_CALLS: usize = 4;
 /// How far from where they asked a player on foot is away from it, in metres.
@@ -146,6 +149,8 @@ pub(super) struct Fetched {
 /// Somebody of the town who is stuck, or was.
 struct Stranded {
     entity: Entity,
+    /// Which of the town's people they are.
+    id: u64,
     place: Geodetic,
     heading_rad: f64,
     /// Where they got stuck.
@@ -344,7 +349,11 @@ impl PlayServer {
         is_sea: bool,
         context: &mut ServerContext<'_>,
     ) {
-        let look = self.dressed(if is_sea { SWIMMER_COLOR } else { CLIMBER_COLOR });
+        let tick = context.clock.tick().0;
+        let id = SeededRng::new(self.config.weather_seed ^ STUCK_SALT)
+            .fork(tick)
+            .next_u64();
+        let look = self.town.looks_of(id);
         // Facing the slope they hold on to.
         let heading_rad = self.uphill_rad(at);
         let (entity, _) =
@@ -353,6 +362,7 @@ impl PlayServer {
         self.far.calls.push(Call {
             who: Who::Stranded(Stranded {
                 entity,
+                id,
                 place: at,
                 heading_rad,
                 stuck_at: at,
@@ -1092,11 +1102,11 @@ impl PlayServer {
     /// Shows whoever is stuck: holding on, waving from the water, on a line, or aboard.
     fn show_stranded(&self, call: &mut Call, context: &mut ServerContext<'_>) {
         let has_them = call.has_them();
-        let (crew, stage, is_sea) = (call.crew.as_ref(), call.stage, call.is_sea);
+        let (crew, stage) = (call.crew.as_ref(), call.stage);
         let Who::Stranded(someone) = &mut call.who else {
             return;
         };
-        let mut look = self.dressed(if is_sea { SWIMMER_COLOR } else { CLIMBER_COLOR });
+        let mut look = self.town.looks_of(someone.id);
         let (mut at, mut kind) = (None, Some(StandIn::Person));
         if has_them {
             match crew.map(|crew| crew.kind) {
@@ -1266,7 +1276,8 @@ impl PlayServer {
         }
     }
 
-    /// One tick of those who were stuck and walk off.
+    /// One tick of those who were stuck and walk off. Near a player they are among the town's
+    /// people again as soon as they are on dry land, and do as everyone does there.
     fn step_freed(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         for (mut someone, mut walked_s) in std::mem::take(&mut self.far.freed) {
             walked_s += dt;
@@ -1276,9 +1287,17 @@ impl PlayServer {
                 context.world.despawn(someone.entity);
                 continue;
             }
-            // Out of the water first, and then along on level ground.
             let deep_m = self.sea_over_m(someone.place).unwrap_or(-1.0);
-            if deep_m > -0.5 {
+            if deep_m <= DRY_ENOUGH_M && !self.is_out_of_sight(someone.place, KNOWN_WITHIN_M) {
+                context.world.despawn(someone.entity);
+                let heading_rad = someone.heading_rad;
+                let world = &mut *context.world;
+                self.town
+                    .goes_on(someone.id, someone.place, heading_rad, world);
+                continue;
+            }
+            // Out of the water first, and then along on level ground.
+            if deep_m > DRY_ENOUGH_M {
                 someone.heading_rad = self.uphill_rad(someone.place);
             }
             if walked_s > 4.0 || deep_m > 0.0 {
