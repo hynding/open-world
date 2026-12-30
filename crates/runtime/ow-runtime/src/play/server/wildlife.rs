@@ -781,6 +781,15 @@ impl PlayServer {
                     let is_deep = ground.is_some_and(|ground| ground < sea_m - PLUNGE_DEPTH_M);
                     if is_deep && unit.group.sees_a_fish(index, dt) {
                         self.wildlife.plunges += 1;
+                        context.ports.telemetry.log(
+                            Severity::Info,
+                            "play",
+                            &format!(
+                                "a pelican plunges for a fish at {:.6}, {:.6}",
+                                place.latitude_deg(),
+                                place.longitude_deg()
+                            ),
+                        );
                     }
                 }
             }
