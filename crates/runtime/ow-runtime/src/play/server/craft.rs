@@ -948,6 +948,8 @@ pub(super) struct CraftUnit {
     pub(super) solid: Option<BodyId>,
     /// How whole it is.
     pub(super) wear: Wear,
+    /// The second of play at which somebody last got on, if anyone has.
+    pub(super) used_s: Option<f64>,
 }
 
 impl CraftUnit {
@@ -1718,6 +1720,7 @@ impl PlayServer {
             fuel: 1.0,
             ground: Ground::default(),
             solid,
+            used_s: None,
         });
         self.crafts.len() - 1
     }
@@ -1810,6 +1813,7 @@ impl PlayServer {
             return;
         };
         unit.rider = Some(peer);
+        unit.used_s = Some(context.clock.simulated_seconds());
         if let Some(player) = self.players.get_mut(&peer) {
             player.riding = Some(index);
             if let Some(body) = player.body.take() {

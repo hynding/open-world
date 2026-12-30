@@ -400,7 +400,8 @@ impl PlayServer {
             }
         }
 
-        // Cars from the kerb that were left far from everyone go.
+        // Cars from the kerb that were left far from everyone go, unless somebody has driven
+        // them: those are written down.
         let left: Vec<usize> = self
             .kerb
             .awake
@@ -410,6 +411,7 @@ impl PlayServer {
                 (!unit.gone
                     && unit.net_id == awake.net_id
                     && unit.driver.is_none()
+                    && unit.used_s.is_none()
                     && nearest(&watchers, unit.place.to_ecef()) > LEFT_BEYOND_M
                     && !self.is_by_a_home(unit.place.to_ecef()))
                 .then_some(awake.index)
@@ -426,7 +428,7 @@ impl PlayServer {
     }
 
     /// Has a car taken away once everyone has left it far behind, unless it
-    /// stands by its owner's house.
+    /// stands by its owner's house or somebody has driven it.
     pub(super) fn goes_when_left(&mut self, index: usize) {
         if let Some(unit) = self.cars.get(index) {
             self.kerb.awake.push(Awake {

@@ -39,6 +39,11 @@ pub struct Secrets(pub Vec<u128>);
 /// How many numbers a host should keep in [`Secrets`].
 pub const SECRETS_KEPT: usize = 64;
 
+/// The numbers of the devices that a world has kept a player for, as a resource of the
+/// server's world. Whoever let them in before need not do it again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KnownDevices(pub Vec<u64>);
+
 /// The invitation of the session itself, as a resource of the server's world:
 /// everyone who comes with it is in one group. The host puts it in for a session
 /// among friends.
@@ -123,6 +128,11 @@ impl Groups {
             .iter()
             .find(|(_, own)| is_same(&own.invitation, &invitation))
             .map(|(peer, _)| Invited::By(*peer))
+    }
+
+    /// Lets the devices in that were in this world on an earlier day.
+    pub(crate) fn know(&mut self, devices: KnownDevices) {
+        self.known.extend(devices.0);
     }
 
     /// Whether a device has been let in before.

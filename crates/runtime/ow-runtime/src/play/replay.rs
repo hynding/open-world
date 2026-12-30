@@ -223,6 +223,7 @@ impl Recording {
             lockstep: true,
             record: false,
             load: None,
+            lasting: super::server::Lasting::Briefly,
             area: None,
             neighbours: Vec::new(),
             wheels: Vec::new(),

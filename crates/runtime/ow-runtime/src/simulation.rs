@@ -308,21 +308,8 @@ mod tests {
                 state: "as-built".to_owned(),
                 latitude_rad: 0.6,
                 longitude_rad: -2.0,
-                height_m: None,
-                facing_rad: 0.0,
                 health: 1.0,
-                money_cents: 0,
-                belongings: Vec::new(),
-                in_use: Vec::new(),
-                errand: None,
-                regard: Vec::new(),
-                homes: Vec::new(),
-                company: Vec::new(),
-                missions: ow_session::KeptMissions::default(),
-                damage: ow_destruction::DamageBook::new(),
-                car: None,
-                other_cars: Vec::new(),
-                crafts: Vec::new(),
+                ..SaveGame::default()
             });
         }
     }

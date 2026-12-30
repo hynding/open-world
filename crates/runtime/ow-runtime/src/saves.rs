@@ -13,7 +13,7 @@
 //! its own, and looked at again by whichever version comes next.
 
 use ow_port_storage::{StorageError, StoragePort, StorageRequestId};
-use ow_session::{SAVE_FORMAT_VERSION, SaveError, SaveGame};
+use ow_session::{SaveError, SaveGame};
 use ow_wire::WireError;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -470,6 +470,7 @@ mod tests {
     use super::*;
     use ow_null::MemoryStorage;
     use ow_port_storage::{StorageCapabilities, StorageResponse};
+    use ow_session::SAVE_FORMAT_VERSION;
     use std::sync::{Arc, Mutex};
 
     /// A store that outlives its keeper, as a folder does.
@@ -547,21 +548,8 @@ mod tests {
             state: "as-built".to_owned(),
             latitude_rad: 0.6,
             longitude_rad: -2.0,
-            height_m: None,
-            facing_rad: 0.0,
             health,
-            money_cents: 0,
-            belongings: Vec::new(),
-            in_use: Vec::new(),
-            errand: None,
-            regard: Vec::new(),
-            homes: Vec::new(),
-            company: Vec::new(),
-            missions: ow_session::KeptMissions::default(),
-            damage: ow_destruction::DamageBook::new(),
-            car: None,
-            other_cars: Vec::new(),
-            crafts: Vec::new(),
+            ..SaveGame::default()
         })
     }
 

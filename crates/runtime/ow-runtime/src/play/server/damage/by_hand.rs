@@ -326,7 +326,11 @@ impl PlayServer {
 
 impl Damage {
     /// Takes away what lies about of something that is put together again.
-    fn sweep(&mut self, key: StandingKey, context: &mut ServerContext<'_>) {
+    pub(in crate::play::server) fn sweep(
+        &mut self,
+        key: StandingKey,
+        context: &mut ServerContext<'_>,
+    ) {
         let is_of_it = |piece: &super::PieceUnit| piece.of == Some(key);
         for piece in self.pieces.iter().filter(|piece| is_of_it(piece)) {
             if let Some(body) = piece.body {

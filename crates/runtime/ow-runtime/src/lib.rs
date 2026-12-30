@@ -94,7 +94,7 @@ pub use client::{
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;
 pub use fairground::PlacedWheel;
-pub use groups::{Groups, HouseInvitation, SECRETS_KEPT, Secrets};
+pub use groups::{Groups, HouseInvitation, KnownDevices, SECRETS_KEPT, Secrets};
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,

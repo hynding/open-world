@@ -30,6 +30,13 @@ pub(super) struct Berths {
     out: BTreeMap<(TileId, u32), Entity>,
 }
 
+impl Berths {
+    /// Whether a boat was taken off a berth, to which it goes back by itself.
+    pub(super) fn sent_out(&self, boat: Entity) -> bool {
+        self.out.values().any(|out| *out == boat)
+    }
+}
+
 fn key_of(number: u32) -> ObjectKey {
     ObjectKey::new(ObjectKind::Prop, number)
 }
