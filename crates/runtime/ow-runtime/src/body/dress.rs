@@ -60,7 +60,7 @@ pub(crate) struct Worn {
 
 impl Worn {
     /// The same without what is too small to be made out from afar.
-    pub(super) fn from_afar(self) -> Self {
+    pub(super) fn seen_afar(self) -> Self {
         let print = match self.print {
             Print::Band => Print::Band,
             _ => Print::Plain,

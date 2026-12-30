@@ -92,7 +92,7 @@ impl Fineness {
     pub(crate) fn plainer(self, part: Part) -> Part {
         match (self, part) {
             (Self::Middle | Self::Far, Part::Head(face)) => Part::Head(face.of_anybody()),
-            (Self::Far, Part::Chest(worn)) => Part::Chest(worn.from_afar()),
+            (Self::Far, Part::Chest(worn)) => Part::Chest(worn.seen_afar()),
             _ => part,
         }
     }
