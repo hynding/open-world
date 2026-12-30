@@ -17,6 +17,8 @@ const KEY_TURN_RAD_S: f64 = 1.8;
 const ZOOM_PER_LINE: f64 = 0.9;
 /// How far above a person's feet the camera aims, in metres.
 const PERSON_FOCUS_M: f64 = 1.65;
+/// How quickly the camera goes down with someone who crouches, per second.
+const LOWERS_PER_S: f64 = 9.0;
 /// How far above a vehicle's balance point the camera aims, in metres.
 const VEHICLE_FOCUS_M: f64 = 1.0;
 /// How far behind a vehicle the camera sits compared with a person.
@@ -177,6 +179,8 @@ pub struct PlayControls {
     in_vehicle: bool,
     /// How much of its distance walls leave the camera, 0 to 1.
     drawn_out: f64,
+    /// How much lower than usual the camera follows them, in metres.
+    low_m: f64,
     /// How far right of the player it looks past them now, in metres.
     aside_m: f64,
     /// How fast the view turns against how fast it usually does.
@@ -225,6 +229,8 @@ pub struct CameraRoom<'a> {
     /// Whether the camera looks past the player: they have something in the hand to throw or
     /// fire, or a list open before somebody they talk to.
     pub looks_past: bool,
+    /// How much lower than usual the player holds their head, in metres: they crouch or slide.
+    pub low_m: f64,
 }
 
 impl PlayControls {
@@ -235,6 +241,7 @@ impl PlayControls {
             film: Film::default(),
             in_vehicle: false,
             drawn_out: 1.0,
+            low_m: 0.0,
             aside_m: 0.0,
             turns: 1.0,
             carried_rad: None,
@@ -578,6 +585,9 @@ impl PlayControls {
         } else {
             PERSON_FOCUS_M
         };
+        let share = 1.0 - (-LOWERS_PER_S * room.elapsed_s.max(0.0)).exp();
+        self.low_m += (room.low_m - self.low_m) * share;
+        at.height_m -= self.low_m;
         // There is no way to stand beside in a shaft or in a hall.
         self.in_vehicle = driving
             && !matches!(
@@ -694,6 +704,7 @@ mod tests {
             wall_m: &|_, _| None,
             elapsed_s: 1.0,
             looks_past: false,
+            low_m: 0.0,
         }
     }
 
@@ -709,6 +720,7 @@ mod tests {
                 wall_m: &|_, _| wall,
                 elapsed_s: 0.1,
                 looks_past: false,
+                low_m: 0.0,
             };
             let (eye, _, _) = controls.view(&followed, activity, &room);
             (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
@@ -740,6 +752,7 @@ mod tests {
                 wall_m: &|_, _| wall,
                 elapsed_s: 0.2,
                 looks_past: aims,
+                low_m: 0.0,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
             frame.to_local(eye.to_ecef()).x
@@ -929,6 +942,14 @@ mod tests {
         let behind = |eye: Geodetic| (place.latitude_rad - eye.latitude_rad) * 6_371_000.0;
         let on_foot = behind(eye);
         assert!((on_foot - 4.4).abs() < 0.3, "{on_foot} m behind");
+        // Somebody crouched is looked at lower.
+        let low = CameraRoom {
+            low_m: 0.6,
+            ..open(&ground)
+        };
+        let (crouched, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &low);
+        let (upright, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &open(&ground));
+        assert!((upright.height_m - crouched.height_m - 0.6).abs() < 0.01);
         let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &open(&ground));
         assert!(behind(eye) > on_foot * 1.5);
 

@@ -64,6 +64,7 @@ fn tower(coast: &Coast) -> PlacedLandmark {
             rooms: Vec::new(),
             flags: Vec::new(),
             made_of: None,
+            ..LandmarkModel::default()
         }),
         cleared: vec![Cleared::at(foot, HOUSE_MOST_M2)],
     }

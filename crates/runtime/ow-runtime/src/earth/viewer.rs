@@ -19,6 +19,7 @@ use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
+use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
@@ -26,6 +27,7 @@ use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
+use crate::earth::holidays::{self, HolidayLayer};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
 use crate::earth::kerb_bins::{self, BinLayer, Comer};
@@ -47,17 +49,22 @@ use crate::earth::run_layer::RunLayer;
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
+use crate::earth::skins::SkinLayer;
+use crate::earth::skirting::SkirtingLayer;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
 use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
+use crate::earth::swash::SwashLayer;
+use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::wisps::Wisps;
+use crate::earth::wrack::WrackLayer;
 use crate::earth::{
     AtlasLayer, BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide,
     LandmarkLayer, LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats,
@@ -68,7 +75,7 @@ use crate::garbage_truck_mesh::reached_m;
 use crate::play::lamps::shown_by;
 use crate::play::round_of_tile;
 use crate::play::runs::RunsAsk;
-use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
+use crate::play::sound::{FixedSound, FromMods, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
 use crate::telescope_mesh::LOOKS_FROM_M;
@@ -77,11 +84,12 @@ use crate::{
     ClientContext, ClientModule, DoorRequest, DoorStands, Entry, Menu, PlacedLandmark, PlacedWheel,
     Pressed, Settings, Spelling,
 };
+use ow_agents::Holiday;
 use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
-use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
+use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope, white_share};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort, SeaDesc,
@@ -96,7 +104,7 @@ use ow_traffic::Lamp;
 use ow_viewer::MapStyle;
 use ow_weather::Weather;
 use ow_wildlife::Outdoors;
-use ow_world::{DeviceReport, Governor, QualityTier};
+use ow_world::{DeviceReport, Governor, QualityTier, Resolution};
 use std::collections::BTreeMap;
 
 /// Where the engine of a car steams, in shares of its height above its balance point and
@@ -109,6 +117,8 @@ const FOUNTAIN_HEARD_M: f64 = 60.0;
 const TALK_SHOWN_S: f64 = 10.0;
 /// How tall most of what shadows fall on is, in metres.
 const TALL_M: f64 = 40.0;
+/// Something no farther than this over or under the land, in metres, stands on it.
+const ON_LAND_WITHIN_M: f64 = 0.9;
 /// Once detail is this many times coarser than the tier's own, because the
 /// device cannot keep up, the sun's shadows go too.
 const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
@@ -242,8 +252,8 @@ pub struct EarthViewerConfig {
     /// The landmarks of the world. When playing, the server must be given
     /// the same ones.
     pub landmarks: Vec<PlacedLandmark>,
-    /// Where nobody on the beach settles down, such as the courts there, each with how far
-    /// round it, in metres.
+    /// Where nobody on the beach settles down and nothing wild grows, such as the courts there,
+    /// each with how far round it, in metres.
     pub beach_kept_clear: Vec<(Geodetic, f64)>,
     /// Where fireworks are let off from on the nights that have them, such as a barge.
     pub fireworks_from: Option<Geodetic>,
@@ -346,6 +356,7 @@ pub struct EarthViewer {
     wet: f64,
     flora: FloraLayer,
     drives: DriveLayer,
+    skirting: SkirtingLayer,
     burials: BurialLayer,
     docks: DockLayer,
     lawn: LawnLayer,
@@ -376,14 +387,20 @@ pub struct EarthViewer {
     /// What everything near stands on.
     stands_on: StandsOn,
     hoses: HoseLayer,
+    footing: FootingLayer,
     headlights: HeadlightLayer,
     flames: FlameLayer,
     small: SmallLife,
     pigeons: Pigeons,
     perchers: Perchers,
     waders: Waders,
+    /// The sea that runs up the sand.
+    swash: SwashLayer,
+    /// What it leaves on the beach.
+    wrack: WrackLayer,
     squirrels: Squirrels,
     kerb_bins: BinLayer,
+    holidays: HolidayLayer,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -391,6 +408,7 @@ pub struct EarthViewer {
     grunion: GrunionLayer,
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
+    skins: SkinLayer,
     /// How long the viewer has run, in seconds: the clock trains keep while
     /// there is no server to share one.
     viewed_seconds: f64,
@@ -407,6 +425,11 @@ pub struct EarthViewer {
     /// stand.
     turning: Vec<BigWheel>,
     governor: Governor,
+    /// The most dots the tier draws, what share of the screen's that is now, and what the
+    /// renderer was last told.
+    most_px: f64,
+    resolution: Resolution,
+    sharpness: f32,
     /// How far the tier draws the sun's shadows, in metres.
     shadows_to_m: f64,
     /// Seconds until shadows are drawn, or zero while the device keeps up
@@ -419,6 +442,8 @@ pub struct EarthViewer {
     tour_seconds: f64,
     pointer_captured: bool,
     announced_settled: bool,
+    /// How long the tiles have not been to be had, in seconds.
+    cut_off_s: f64,
     /// Whether the log has been told what the wild plants come to.
     flora_told: bool,
     frames: u64,
@@ -431,6 +456,12 @@ pub struct EarthViewer {
 /// How far a car has to have moved since it was first seen to be marked on
 /// the small map, in metres.
 const MOVED_M: f64 = 2.0;
+
+/// When the player is told that tiles cannot be had: from so long after it began, since
+/// one that fails is had a moment later, and until this long after, in seconds.
+const CUT_OFF_TOLD_S: std::ops::Range<f64> = 3.0..12.0;
+/// What they are told.
+const CUT_OFF: &str = "Parts of the map cannot be loaded. Trying again...";
 
 /// The names of those heard speaking now.
 fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
@@ -529,8 +560,8 @@ struct Play {
     /// more seconds the last of them stay up.
     talk: (u64, f64),
     /// What of the session the log has been told: whether the welcome,
-    /// how many members, and whether the ending.
-    session_told: (bool, usize, bool),
+    /// how many members, and what of its end.
+    session_told: (bool, usize, Option<String>),
     /// Who the log was last told can be seen on neighbouring servers:
     /// each name with its server.
     across_told: Vec<(String, String)>,
@@ -564,7 +595,7 @@ impl Play {
             notice: (String::new(), 0),
             notices_seen: 0,
             talk: (0, 0.0),
-            session_told: (false, 0, false),
+            session_told: (false, 0, None),
             across_told: Vec::new(),
             photo: None,
             money_cents: None,
@@ -741,8 +772,9 @@ impl EarthViewer {
             sea_seconds: 0.0,
             sea_level_m: 0.0,
             wet: 0.0,
-            flora: FloraLayer::new(),
+            flora: FloraLayer::new().keeping_clear(config.beach_kept_clear.clone()),
             drives: DriveLayer::default(),
+            skirting: SkirtingLayer::default(),
             burials: BurialLayer::default(),
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
@@ -769,14 +801,18 @@ impl EarthViewer {
             escalators: EscalatorLayer::default(),
             stands_on: StandsOn::default(),
             hoses: HoseLayer::default(),
+            footing: FootingLayer::default(),
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
             perchers: Perchers::default(),
             waders: Waders::default(),
+            swash: SwashLayer::default(),
+            wrack: WrackLayer::default(),
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
+            holidays: HolidayLayer::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -784,6 +820,7 @@ impl EarthViewer {
             grunion: GrunionLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
+            skins: SkinLayer::default(),
             viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
             sun_rad: 0.0,
@@ -796,6 +833,9 @@ impl EarthViewer {
                 .map(|wheel| BigWheel::new(wheel.shape.clone()))
                 .collect(),
             governor: Governor::new(60.0),
+            most_px: f64::INFINITY,
+            resolution: Resolution::default(),
+            sharpness: 1.0,
             shadows_to_m: 0.0,
             no_shadows_s: 0.0,
             tier: config.tier.unwrap_or(QualityTier::Medium),
@@ -804,6 +844,7 @@ impl EarthViewer {
             tour_seconds: 0.0,
             pointer_captured: false,
             announced_settled: false,
+            cut_off_s: 0.0,
             flora_told: false,
             frames: 0,
             config,
@@ -859,6 +900,7 @@ impl EarthViewer {
     fn are_plants_settled(&self) -> bool {
         self.lawn.is_settled()
             && self.drives.is_settled()
+            && self.skirting.is_settled()
             && self.burials.is_settled()
             && self.docks.is_settled()
             && self.terrain.as_ref().is_some_and(|terrain| {
@@ -937,6 +979,33 @@ impl EarthViewer {
         self.camera.set_pose(pose);
     }
 
+    /// Notes whether the tiles can be had at all, for the player and the log.
+    fn watch_the_source(&mut self, context: &mut ClientContext<'_>) {
+        let is_cut_off = self
+            .terrain
+            .as_ref()
+            .is_some_and(|layer| layer.is_cut_off())
+            || self.built.as_ref().is_some_and(|layer| layer.is_cut_off());
+        let was_s = self.cut_off_s;
+        self.cut_off_s = if is_cut_off {
+            was_s + context.real_seconds
+        } else {
+            0.0
+        };
+        let told = CUT_OFF_TOLD_S.start;
+        let words = if was_s < told && self.cut_off_s >= told {
+            CUT_OFF
+        } else if was_s >= told && !is_cut_off {
+            "The map loads again."
+        } else {
+            return;
+        };
+        context
+            .ports
+            .telemetry
+            .log(Severity::Info, "earth_viewer", words);
+    }
+
     /// The names and the data credit to draw over the scene.
     fn interface(
         &self,
@@ -969,11 +1038,10 @@ impl EarthViewer {
             } else {
                 Vec::new()
             };
-            let mut notice = match (&session.refusal, &session.ended) {
-                (Some(refusal), _) => refusal.words.clone(),
-                (None, Some(why)) => format!("The connection to the server ended: {why}."),
-                (None, None) => String::new(),
-            };
+            let mut notice = session.standing();
+            if notice.is_empty() && CUT_OFF_TOLD_S.contains(&self.cut_off_s) {
+                notice.push_str(CUT_OFF);
+            }
             if !session.board.is_empty() {
                 // The servers there are to join, under why there is a choice.
                 if !notice.is_empty() {
@@ -1304,16 +1372,17 @@ impl EarthViewer {
                 news.push(format!("session: {from} said: {}", chat.text));
             }
         }
-        if !play.session_told.2 {
-            let ending = match (&session.refusal, &session.ended) {
-                (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
-                (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
-                (None, None) => None,
-            };
-            if let Some(ending) = ending {
-                play.session_told.2 = true;
-                news.push(ending);
+        let ending = match (&session.refusal, &session.ended) {
+            (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
+            (None, _) if session.is_coming_back() => {
+                Some("session: the connection was lost; trying to join again".to_owned())
             }
+            (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
+            (None, None) => None,
+        };
+        if ending != play.session_told.2 {
+            news.extend(ending.clone());
+            play.session_told.2 = ending;
         }
         for line in &news {
             context
@@ -1438,11 +1507,13 @@ impl EarthViewer {
             .collect();
         let things = &context.snapshot.entities;
         let wall_m = |from, to| built.and_then(|built| built.wall_between(from, to));
+        let landmarks = &self.landmarks;
         let first_m = |from, to| {
             let thing = clear_view::met_m(things, &signs, followed.id, from, to);
             wall_m(from, to)
                 .into_iter()
                 .chain(thing)
+                .chain(landmarks.met_m(from, to))
                 .min_by(f64::total_cmp)
         };
         let room = CameraRoom {
@@ -1450,6 +1521,7 @@ impl EarthViewer {
             wall_m: &first_m,
             elapsed_s: context.elapsed_seconds,
             looks_past: status.throws.is_some() || !status.panel.is_empty(),
+            low_m: low_m(&followed.appearance),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,
@@ -1850,6 +1922,11 @@ impl EarthViewer {
                 flocks_up: self.pigeons.rose(),
                 sun_rad: self.by_light_rad,
                 hour: Hud::hour(status, place.longitude_rad.to_degrees()),
+                from_mods: (!context.session.mods.mods.is_empty()).then_some(FromMods {
+                    mods: &context.session.mods,
+                    played: context.mod_sounds,
+                    quiet: self.landmarks.ruined(),
+                }),
             },
         );
         true
@@ -1869,6 +1946,7 @@ impl EarthViewer {
             wall_m: &|from, to| built?.wall_between(from, to),
             elapsed_s,
             looks_past: false,
+            low_m: 0.0,
         };
         if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
             self.camera.set_pose(CameraPose {
@@ -1933,6 +2011,10 @@ impl EarthViewer {
                 if turn == 0 || !self.drives.is_settled() {
                     let render = context.ports.render.as_mut();
                     self.drives.update(render, eye, terrain, built);
+                }
+                if turn == 0 || !self.skirting.is_settled() {
+                    let render = context.ports.render.as_mut();
+                    self.skirting.update(render, eye, terrain, built);
                 }
                 if turn == 0 || !self.lawn.is_settled() {
                     let layers = (terrain, built, &self.drives);
@@ -2042,7 +2124,7 @@ impl EarthViewer {
             .update(context.ports, &day, seconds, &figures);
         if let Some(terrain) = &self.terrain {
             let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
-            let now = (&day, seconds, self.sea_level_m);
+            let now = (&day, seconds, self.sea_level_m, self.swash.waves());
             self.waders
                 .update(context.ports, eye, now, &figures, &ground_m);
         }
@@ -2055,6 +2137,7 @@ impl EarthViewer {
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
         telemetry.gauge("wildlife.sanderlings", self.waders.count() as f64);
         self.show_kerb_bins(context, eye);
+        self.show_holidays(context, eye, sun_rad);
     }
 
     /// Finds the posts by the water round the eye that a bird may rest on, if it is time to.
@@ -2073,6 +2156,35 @@ impl EarthViewer {
             }
         }
         self.perchers.look(eye, seconds, &posts);
+    }
+
+    /// Shows what the houses and trees round the eye are dressed up with near a holiday.
+    fn show_holidays(&mut self, context: &mut ClientContext<'_>, eye: DVec3, sun_rad: f64) {
+        let (Some(built), Some(terrain)) = (&self.built, &self.terrain) else {
+            return;
+        };
+        let status = context.status;
+        let holiday = status.and_then(|status| Holiday::of_number(status.holiday));
+        let tiles = built.tiles_shown();
+        if self.holidays.wants_a_look(eye, holiday, tiles) {
+            let near = if holiday.is_some() {
+                (
+                    built.facades_near(eye, holidays::HOUSES_WITHIN_M),
+                    built.crowned_trees_near(eye, holidays::TREES_WITHIN_M),
+                )
+            } else {
+                Default::default()
+            };
+            let share = status.map_or(0.0, |status| f64::from(status.dressed_share));
+            let ground_m =
+                |at: Geodetic| terrain.ground_height_m(at.latitude_rad, at.longitude_rad);
+            self.holidays
+                .look(eye, (holiday, share), tiles, near, &ground_m);
+        }
+        let power_on = status.is_none_or(|status| status.power_on);
+        self.holidays.update(context.ports, sun_rad, power_on);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("street.dressed", self.holidays.count() as f64);
     }
 
     /// Shows the bins at the kerb round the eye where they are to be emptied today.
@@ -2260,6 +2372,8 @@ impl EarthViewer {
             seconds,
             swell_m,
             ripple_scale: steeper.sqrt() as f32,
+            white: white_share(wind_m_s) as f32,
+            tide_m: (self.sea_level_m - MEAN_TIDE_M) as f32,
             wind: (here.east * east_m_s + here.north * north_m_s).as_vec3(),
         }
     }
@@ -2274,6 +2388,39 @@ impl EarthViewer {
             Some(status) => f64::from(status.sea_level_m),
             None => TideRules::default().level_at_julian_day_m(self.sky.time().julian_day()),
         }
+    }
+
+    /// Has the scene drawn with as many of the screen's dots as the device can.
+    fn set_sharpness(&mut self, context: &mut ClientContext<'_>, error_scale: f64) {
+        let screen = [context.viewport.width_px, context.viewport.height_px];
+        let share = self.resolution.share(screen, self.most_px, error_scale);
+        // A picture taken to be kept has all of them.
+        let is_picturing = self.play.as_ref().is_some_and(|play| play.photo.is_some());
+        let sharpness = if is_picturing { 1.0 } else { share as f32 };
+        if sharpness != self.sharpness {
+            self.sharpness = sharpness;
+            context.ports.render.set_sharpness(sharpness);
+        }
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("render.sharpness", f64::from(sharpness));
+    }
+
+    /// Draws the soft shade under what stands near the eye.
+    fn shade_under_things(&mut self, context: &mut ClientContext<'_>, eye: DVec3) {
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        // Most stands on the land. The rest may be on a pier, or in the air.
+        let ground_m = |foot: Geodetic| {
+            let (latitude, longitude) = (foot.latitude_rad, foot.longitude_rad);
+            let land_m = terrain?.ground_height_m(latitude, longitude);
+            let on_land = |height_m: &f64| (foot.height_m - height_m).abs() < ON_LAND_WITHIN_M;
+            land_m
+                .filter(on_land)
+                .or_else(|| built?.flat_top_under(latitude, longitude, foot.height_m))
+        };
+        self.footing
+            .update(context.ports, context.snapshot, eye, &ground_m);
+        let count = self.footing.count() as f64;
+        context.ports.telemetry.gauge("shade.things", count);
     }
 
     /// How far under `sea` the eye is, in metres, when it is.
@@ -2643,6 +2790,7 @@ impl ClientModule for EarthViewer {
         self.governor = Governor::new(settings.target_frames_per_second);
         self.tile_memory_bytes = settings.tile_memory_bytes;
         self.shadows_to_m = settings.shadows_to_m;
+        self.most_px = settings.most_px;
         self.terrain = Some(TerrainLayer::new(
             &self.config.layer,
             &self.config.state,
@@ -2833,7 +2981,8 @@ impl ClientModule for EarthViewer {
         } else {
             1.0
         };
-        // Detail far off goes first, then the shadows, which come back when
+        self.set_sharpness(context, error_scale);
+        // Detail far off goes first, then some of the dots, then the shadows, which come back when
         // there is time to spare again.
         if error_scale > NO_SHADOWS_FROM_SCALE {
             self.no_shadows_s = SHADOWS_BACK_AFTER_S;
@@ -2852,7 +3001,7 @@ impl ClientModule for EarthViewer {
         self.sky.set_shadows(shadows_to_m);
         let view = self.camera.view(context.viewport);
         self.step_season(context);
-        self.inbox.collect(context.ports);
+        self.inbox.collect(context.ports, context.elapsed_seconds);
         self.pace = pace_after(self.pace, context.elapsed_seconds);
         if let Some(terrain) = &mut self.terrain {
             terrain.set_pace(self.pace);
@@ -2905,6 +3054,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("built.tiles_waiting", stats.waiting as f64);
             telemetry.gauge("built.megabytes", stats.bytes as f64 / 1_048_576.0);
         }
+        self.watch_the_source(context);
         if self.is_settled() && !self.announced_settled {
             self.announced_settled = true;
             self.settled_at = Some(self.frames);
@@ -3080,6 +3230,7 @@ impl ClientModule for EarthViewer {
         // Nothing of the sky is seen from under the water.
         self.grow_plants(context);
         self.show_small_life(context, self.camera.eye(), by_light_rad);
+        self.shade_under_things(context, self.camera.eye());
         let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         // The deck off the sea is drawn where it is, and the other clouds over it.
@@ -3129,6 +3280,16 @@ impl ClientModule for EarthViewer {
                 .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
+            let drawn_m = terrain.drawn_height_m();
+            let now = (sea.seconds, self.sea_level_m, f64::from(sea.swell_m));
+            self.swash
+                .update(context.ports, context.snapshot, eye, now, &drawn_m);
+            if let Some(waves) = self.swash.at_sea() {
+                let day = self.sky.time().julian_day();
+                let high_m = TideRules::default().highest_before_m(day);
+                let now = (sea.seconds, high_m.max(self.sea_level_m));
+                self.wrack.update(context.ports, eye, now, &waves, &drawn_m);
+            }
             if let (Some(weather), Some(status)) = (self.sky.weather(), context.status) {
                 let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
                 let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
@@ -3145,6 +3306,7 @@ impl ClientModule for EarthViewer {
                         terrain.level_at(latitude, longitude) >= Some(bathers::GROUND_FROM_LEVEL);
                     is_fine.then(|| ground_m(latitude, longitude)).flatten()
                 };
+                self.bathers.make_room(context.snapshot);
                 self.bathers.update(context.ports, eye, day, built, &fine_m);
                 self.kites.update(
                     context.ports,
@@ -3158,6 +3320,8 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("beach.groups", self.bathers.count() as f64);
             telemetry.gauge("beach.kites", self.kites.count() as f64);
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
+            telemetry.gauge("sea.wrack", self.wrack.count() as f64);
+            telemetry.gauge("sea.swash", self.swash.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
@@ -3355,7 +3519,18 @@ impl ClientModule for EarthViewer {
         self.landmarks
             .take_mods(context.ports, &context.session.mods);
         self.landmarks.show_damage(context.damage);
+        self.skins.update(
+            context.ports,
+            &mut self.inbox,
+            &context.session.mods,
+            &mut self.landmarks,
+            &moment,
+        );
         self.landmarks.update(context.ports, &moment);
+        let (shown, failed) = self.skins.count();
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("mods.files_shown", shown as f64);
+        telemetry.gauge("mods.files_failed", failed as f64);
         // They are drawn with the next frame, and are to be on their ride then.
         let next = Moment {
             seconds: moment.seconds + elapsed,
@@ -3481,6 +3656,19 @@ fn credits_once<'a>(credits: impl IntoIterator<Item = Option<&'a str>>) -> Vec<&
         }
     }
     kept
+}
+
+/// How much lower than usual somebody holds their head, in metres.
+fn low_m(appearance: &ow_session::Appearance) -> f64 {
+    let ow_session::Appearance::Figure { kind, .. } = appearance else {
+        return 0.0;
+    };
+    match kind {
+        ow_session::StandIn::Crouching => 0.55,
+        ow_session::StandIn::Rolling => 0.65,
+        ow_session::StandIn::Sliding => 0.75,
+        _ => 0.0,
+    }
 }
 
 #[cfg(test)]

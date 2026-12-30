@@ -46,6 +46,9 @@ pub struct QualitySettings {
     /// How far from the eye the sun's shadows are drawn, in metres. Zero
     /// draws none.
     pub shadows_to_m: f64,
+    /// The most dots of the screen a scene is drawn with; a larger picture is enlarged from
+    /// so many.
+    pub most_px: f64,
     /// The frame rate to hold, in frames per second.
     pub target_frames_per_second: f64,
 }
@@ -114,14 +117,17 @@ impl QualityTier {
             max_requests_in_flight,
             max_tile_builds_per_frame,
             shadows_to_m,
+            most_megapixels,
         ) = match self {
             // A tile's geometric error is about one pixel of its picture, so
             // the allowed error is also how many screen pixels one picture
-            // pixel may cover: 1 is as sharp as the data, 3 is soft.
-            Self::Low => (3.0, 192, 8, 3, 0.0),
-            Self::Medium => (2.0, 384, 12, 4, 120.0),
-            Self::High => (1.5, 768, 16, 6, 250.0),
-            Self::Ultra => (1.0, 1536, 24, 8, 500.0),
+            // pixel may cover: 1 is as sharp as the data, 3 is soft. A screen of 1920 by
+            // 1080 has 2.1 megapixels, one of 2560 by 1440 has 3.7 and one of 3840 by 2160
+            // has 8.3.
+            Self::Low => (3.0, 192, 8, 3, 0.0, 1.6),
+            Self::Medium => (2.0, 384, 12, 4, 120.0, 2.6),
+            Self::High => (1.5, 768, 16, 6, 250.0, 3.7),
+            Self::Ultra => (1.0, 1536, 24, 8, 500.0, 8.3),
         };
         QualitySettings {
             max_screen_error_px,
@@ -129,6 +135,7 @@ impl QualityTier {
             max_requests_in_flight,
             shadows_to_m,
             max_tile_builds_per_frame,
+            most_px: most_megapixels * 1e6,
             target_frames_per_second: if browser { 30.0 } else { 60.0 },
         }
     }
@@ -180,6 +187,7 @@ mod tests {
             let (lower, higher) = (pair[0].settings(false), pair[1].settings(false));
             assert!(higher.max_screen_error_px < lower.max_screen_error_px);
             assert!(higher.tile_memory_bytes > lower.tile_memory_bytes);
+            assert!(higher.most_px > lower.most_px);
         }
         let web = QualityTier::High.settings(true);
         assert_eq!(web.target_frames_per_second, 30.0);

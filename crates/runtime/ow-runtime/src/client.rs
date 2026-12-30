@@ -3,9 +3,10 @@
 use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Spelling, Steering};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
+use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::SettingsKeeper;
-use crate::{ClientPorts, OriginTracker, Presenter, Settings};
+use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, Settings};
 use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
@@ -28,6 +29,12 @@ use std::collections::BTreeMap;
 
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
+/// The most sounds of mods that are begun in one frame.
+const MOST_MOD_SOUNDS: usize = 16;
+
+/// The most one frame counts towards how long nothing has been heard, in seconds:
+/// a window that was hidden for an hour has not listened for an hour.
+const FRAME_COUNTS_S: f64 = 0.25;
 
 /// What stands for the invitation in [`SessionNews::way_in`].
 pub const INVITATION_GAP: &str = "{invitation}";
@@ -41,6 +48,9 @@ pub struct SessionNews {
     pub refusal: Option<Refusal>,
     /// Why the connection ended, once it has.
     pub ended: Option<String>,
+    /// Whether the host brings the player back when the connection is lost, so
+    /// that they wait rather than start again.
+    pub comes_back: bool,
     /// Who is in the session.
     pub roster: Roster,
     /// Who the player is together with, and the invitation to them.
@@ -72,6 +82,18 @@ pub struct SessionNews {
     pub mods: ModsHere,
 }
 
+/// A sound that a mod's script has played once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModSound {
+    /// The number of its file.
+    pub file: u32,
+    /// The number of the place it comes from, or `None` for one that is heard
+    /// as if at the ear.
+    pub place: Option<u32>,
+    /// How far off it is heard, in metres.
+    pub within_m: f32,
+}
+
 /// The mods of a server's world, as it told of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModsHere {
@@ -83,13 +105,38 @@ pub struct ModsHere {
     /// How high the feet of their places are that are known, by number
     /// through all of them, in metres above the ellipsoid.
     pub feet: BTreeMap<u32, f64>,
+    /// The files they bring, as far as they have come.
+    pub files: FilesHere,
 }
 
 impl ModsHere {
     fn replace(&mut self, mods: Vec<ModShown>) {
+        self.files.turn_to(&mods);
         self.mods = mods;
         self.feet.clear();
         self.count += 1;
+    }
+}
+
+impl SessionNews {
+    /// Whether the connection was lost and is being made again.
+    pub fn is_coming_back(&self) -> bool {
+        self.comes_back
+            && self.refusal.is_none()
+            && (self.ended.is_some() || self.welcome.is_none())
+    }
+
+    /// What the player is to know of a session that has ended or is being
+    /// entered again, or nothing while all is well.
+    pub fn standing(&self) -> String {
+        match (&self.refusal, &self.ended) {
+            (Some(refusal), _) => refusal.words.clone(),
+            (None, _) if self.is_coming_back() => {
+                "The connection to the server was lost. Trying to join again...".to_owned()
+            }
+            (None, Some(why)) => format!("The connection to the server ended: {why}."),
+            (None, None) => String::new(),
+        }
     }
 }
 
@@ -108,6 +155,8 @@ pub struct ClientContext<'a> {
     pub session: &'a SessionNews,
     /// What was heard said since the previous frame, as it came.
     pub speech: &'a [Speech],
+    /// What the scripts of mods had played since the previous frame.
+    pub(crate) mod_sounds: &'a [ModSound],
     /// What the server said about challenges since the previous frame.
     pub(crate) challenge_news: &'a [ChallengeNews],
     /// What the server said was heard since the previous frame.
@@ -481,6 +530,8 @@ pub struct Client {
     view: ClientView,
     /// The lead of this client's own player over a slow link.
     lead: OwnLead,
+    /// How the steps they go up and down are smoothed out.
+    treads: Treads,
     /// The lead of the car this client's own player drives over one.
     car_lead: CarLead,
     /// The lead of whatever else they move in over one.
@@ -496,12 +547,19 @@ pub struct Client {
     noises: Vec<Noise>,
     /// What the server said about challenges since the last frame.
     challenge_news: Vec<ChallengeNews>,
+    mod_sounds: Vec<ModSound>,
+    /// How long this client has run, in real seconds.
+    running_s: f64,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
     /// The invitation it comes with, or empty.
     invitation: String,
     /// Whether the server this client is connected to was moved to.
     handed: bool,
+    /// Whether a new connection to the same server has yet to come about.
+    rejoining: bool,
+    /// How long nothing has come from the server, in seconds.
+    unheard_s: f64,
     status: Option<PlayerStatus>,
     damage: DamageBook,
     damage_news: u64,
@@ -538,6 +596,7 @@ impl Client {
             snapshot: Snapshot::default(),
             view: ClientView::new(),
             lead: OwnLead::new(),
+            treads: Treads::default(),
             car_lead: CarLead::new(CarRules::realistic()),
             craft_lead: CraftLead::new(),
             breaking: DestructionRules::default(),
@@ -545,9 +604,13 @@ impl Client {
             speech: Vec::new(),
             noises: Vec::new(),
             challenge_news: Vec::new(),
+            mod_sounds: Vec::new(),
+            running_s: 0.0,
             identity: None,
             invitation: String::new(),
             handed: false,
+            rejoining: false,
+            unheard_s: 0.0,
             status: None,
             damage: DamageBook::new(),
             damage_news: 0,
@@ -647,6 +710,45 @@ impl Client {
     /// is forgotten, and the hello says the client was sent.
     pub fn move_to_server(&mut self, net: Box<dyn ow_port_net::NetPort>) {
         self.ports.net = net;
+        self.forget_server();
+        self.handed = true;
+    }
+
+    /// Goes back to the server this client was on, over a new connection to it.
+    /// What was there stays on the screen until the server answers. What was
+    /// said is kept.
+    pub(crate) fn rejoin(&mut self, net: Box<dyn ow_port_net::NetPort>) {
+        self.ports.net = net;
+        self.rejoining = true;
+        self.unheard_s = 0.0;
+    }
+
+    /// Whether a connection made by [`Client::rejoin`] has yet to come about.
+    pub(crate) fn is_rejoining(&self) -> bool {
+        self.rejoining
+    }
+
+    /// Counts the connection as lost, though nothing has said that it is.
+    pub(crate) fn lose(&mut self, why: &str) {
+        self.ports.net = ClientPorts::null().net;
+        self.rejoining = false;
+        self.session.ended = Some(why.to_owned());
+    }
+
+    /// Says whether the host brings the player back when the connection is lost.
+    pub(crate) fn set_comes_back(&mut self, comes_back: bool) {
+        self.session.comes_back = comes_back;
+    }
+
+    /// How long nothing at all has come from the server, in seconds.
+    pub(crate) fn unheard_s(&self) -> f64 {
+        self.unheard_s
+    }
+
+    /// Forgets everything the server this client was on has said.
+    fn forget_server(&mut self) {
+        self.rejoining = false;
+        self.unheard_s = 0.0;
         self.snapshot = Snapshot::default();
         self.view = ClientView::new();
         self.lead = OwnLead::new();
@@ -657,12 +759,12 @@ impl Client {
         self.session.welcome = None;
         self.session.refusal = None;
         self.session.ended = None;
+        self.session.comes_back = false;
         self.session.move_to = None;
         self.session.roster = Roster::default();
         self.session.group = GroupNews::default();
         self.session.challenges.clear();
         self.session.mods.replace(Vec::new());
-        self.handed = true;
     }
 
     fn say_hello(&mut self) {
@@ -732,19 +834,54 @@ impl Client {
                 let known = feet.into_iter().filter(|(it, _)| (*it as usize) < most);
                 self.session.mods.feet.extend(known);
             }
+            Modded::Part { file, part, bytes } => {
+                let files = &mut self.session.mods.files;
+                let before = files.here();
+                if let Err(error) = files.take(file, part, &bytes) {
+                    (self.ports.telemetry).log(Severity::Warning, "session", &error);
+                } else if files.here() > before {
+                    let line = format!(
+                        "{} of {} files of the mods are here",
+                        files.here(),
+                        files.many()
+                    );
+                    (self.ports.telemetry).log(Severity::Info, "session", &line);
+                }
+            }
+            Modded::Sound {
+                file,
+                place,
+                within_m,
+            } => {
+                // No more than one could tell apart.
+                if self.mod_sounds.len() < MOST_MOD_SOUNDS {
+                    self.mod_sounds.push(ModSound {
+                        file,
+                        place,
+                        within_m,
+                    });
+                }
+            }
         }
     }
 
     fn receive(&mut self) {
         for event in self.ports.net.poll() {
+            self.unheard_s = 0.0;
             let bytes = match event {
                 NetEvent::Message { bytes, .. } => bytes,
                 NetEvent::Connected(_) => {
+                    if self.rejoining {
+                        let comes_back = self.session.comes_back;
+                        self.forget_server();
+                        self.session.comes_back = comes_back;
+                    }
                     self.session.ended = None;
                     self.say_hello();
                     continue;
                 }
                 NetEvent::Disconnected(_, why) => {
+                    self.rejoining = false;
                     self.session.ended = Some(why);
                     continue;
                 }
@@ -804,6 +941,8 @@ impl Client {
                         }
                         self.session.refusal = None;
                         self.session.welcome = Some(welcome);
+                        // Whoever comes back here is not sent by another server.
+                        self.handed = false;
                     })
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Refusal) => Refusal::decode(&bytes)
@@ -852,7 +991,8 @@ impl Client {
                     | MessageKind::Ask
                     | MessageKind::GroupAsk
                     | MessageKind::About
-                    | MessageKind::ChallengeAsk,
+                    | MessageKind::ChallengeAsk
+                    | MessageKind::ModAsk,
                 )
                 | None => Ok(()),
             };
@@ -998,6 +1138,23 @@ impl Client {
         }
     }
 
+    /// Has this client's own player come up and down steps smoothly.
+    fn smooth_own_steps(&mut self, elapsed_seconds: f64) {
+        let Some(status) = &self.status else {
+            return;
+        };
+        let on_foot = status.activity == ow_session::PlayerActivity::OnFoot;
+        let entities = &mut self.snapshot.entities;
+        let Some(own) = entities
+            .iter_mut()
+            .find(|entity| Some(entity.id) == status.follow)
+        else {
+            return;
+        };
+        let at_m = own.transform.translation;
+        own.transform.translation = self.treads.drawn(at_m, on_foot, elapsed_seconds);
+    }
+
     /// Draws this client's own player, on foot, in the water or on a wave
     /// over a slow link, ahead of where the server last had them by the controls it
     /// has not yet answered.
@@ -1023,6 +1180,7 @@ impl Client {
         // tick; when one of the two is late or lost, the lead carries on
         // from the last pair.
         if tick == self.view.newest_tick() {
+            self.lead.is_over_ground(f64::from(status.above_m));
             self.lead
                 .heard(sequence, place_m, f64::from(status.climb_m_s));
         }
@@ -1098,11 +1256,22 @@ impl Client {
         }
     }
 
+    /// Asks the server for the parts of its mods' files that are wanted next.
+    fn ask_for_files(&mut self, real_seconds: f64) {
+        self.running_s += real_seconds;
+        for ask in self.session.mods.files.asks(self.running_s) {
+            // One that does not get through is asked for again after a while.
+            let _ = (self.ports.net).broadcast(Delivery::ReliableOrdered, ask.encode());
+        }
+    }
+
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, real_seconds: f64) {
         let elapsed_seconds = real_seconds * self.pace();
         let span = self.ports.telemetry.begin_span("client.receive");
+        self.unheard_s += real_seconds.clamp(0.0, FRAME_COUNTS_S);
         self.receive();
+        self.ask_for_files(real_seconds);
         // A world that waits is drawn as it was, with nothing on its way.
         let world_seconds = if self.is_waiting() {
             0.0
@@ -1114,6 +1283,7 @@ impl Client {
             let own = self.status.as_ref().and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
             self.lead_own_player(elapsed_seconds);
+            self.smooth_own_steps(elapsed_seconds);
             self.lead_own_car(elapsed_seconds);
             self.lead_own_craft(elapsed_seconds);
             for entity in &mut self.snapshot.entities {
@@ -1238,6 +1408,7 @@ impl Client {
             runs_store,
             files,
             challenge_news,
+            mod_sounds,
             narrator,
             ..
         } = self;
@@ -1251,6 +1422,7 @@ impl Client {
             speech,
             noises,
             challenge_news,
+            mod_sounds,
             input: &input,
             steering,
             on_screen: &on_screen,
@@ -1333,6 +1505,7 @@ impl Client {
         self.speech.clear();
         self.noises.clear();
         self.challenge_news.clear();
+        self.mod_sounds.clear();
     }
 }
 

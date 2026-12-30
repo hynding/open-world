@@ -104,6 +104,7 @@ impl RenderPort for SharedRender {
         set_camera(&mut self, c: ow_port_render::CameraDesc) -> ();
         set_environment(&mut self, e: ow_port_render::EnvironmentDesc) -> ();
         set_sea(&mut self, s: ow_port_render::SeaDesc) -> ();
+        set_sharpness(&mut self, s: f32) -> ();
         set_origin(&mut self, o: ow_math::DVec3) -> ();
         take_picture(&mut self, n: &str) -> Result<String, ow_port_render::RenderError>;
     }

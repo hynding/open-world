@@ -160,6 +160,12 @@ pub struct SeaDesc {
     /// How steep the ripples are against what their materials say: 1 for
     /// the same.
     pub ripple_scale: f32,
+    /// The share of the open sea that is white with breaking crests, 0 to 1: see
+    /// [`crate::MaterialDesc::foam`].
+    pub white: f32,
+    /// How far the tide has the sea over where the meshes of its surface are made, in metres:
+    /// so much deeper it is there than they say.
+    pub tide_m: f32,
     /// The way the wind blows over the land, along the world's axes, in
     /// metres per second: what [`crate::MaterialDesc::sway_m`] goes by.
     pub wind: Vec3,
@@ -171,6 +177,8 @@ impl Default for SeaDesc {
             seconds: 0.0,
             swell_m: 0.0,
             ripple_scale: 1.0,
+            white: 0.0,
+            tide_m: 0.0,
             wind: Vec3::ZERO,
         }
     }

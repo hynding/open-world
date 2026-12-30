@@ -174,6 +174,25 @@ pub struct Grain {
     pub fades_m: [f32; 2],
     /// Where the surface is laid of slabs, if any of it is.
     pub slabs: Option<Slabs>,
+    /// Where the surface is bare rock and earth, if any of it is.
+    pub bluffs: Option<Bluffs>,
+}
+
+/// The part of a surface with [`Grain`] that is too steep for soil to lie on: layers of
+/// rock and earth, one over another, with gullies the rain has cut down through them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bluffs {
+    /// The way up, along the world's axes, of length 1.
+    pub up: [f32; 3],
+    /// How high the place the mesh is measured from is, in metres over what the layers are
+    /// counted from: so that they go on from one mesh to the next.
+    pub foot_m: f32,
+    /// How steep the surface is where the layers begin to show, and where nothing else is
+    /// seen, in metres up for each metre along.
+    pub steep: [f32; 2],
+    /// How far along the bluffs the zeros of u and v are, in metres: for what runs along them
+    /// to go on from one mesh to the next.
+    pub from_m: [f32; 2],
 }
 
 /// The part of a surface with [`Grain`] that is laid of slabs, with a dark
@@ -188,6 +207,44 @@ pub struct Slabs {
     /// Boards lie where u is at least twice `from_u`, one after another from there: how wide
     /// one is along u, in metres, above 0. They differ more in tone than slabs do.
     pub boards_m: f32,
+}
+
+/// The foam on a sea: whitecaps where it is deep, as many as [`crate::SeaDesc::white`] says,
+/// and a net of foam that drifts about in the shallows. Such a sea is also the clearer the
+/// shallower it is, down to nothing at its edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Foam {
+    /// How much of the sea's foam lies here, 0 to 1.
+    pub share: f32,
+    /// How many metres of the surface one unit of u and one of v are.
+    pub metres_per_uv: [f32; 2],
+}
+
+impl Foam {
+    /// The depths a vertex colour's red of 0 and of 1 stand for, in metres, with the sea where
+    /// its mesh is made: less than 0 is land the tide may cover. [`crate::SeaDesc::tide_m`] is
+    /// added to it.
+    pub const DEPTHS_M: [f32; 2] = [-2.0, 12.0];
+}
+
+/// How far a surface seen from near stands out or is set back from place to place: windows lie
+/// deep in a wall, and bricks stand out from the mortar between them. The surface itself stays
+/// flat; what is seen of it and how light falls on it are worked out for each pixel.
+///
+/// The red channel of [`MaterialDesc::roughness_texture`] says where each place lies, from 0 for
+/// the deepest to 1 for what stands out the most.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Relief {
+    /// How far a place at 1 stands before one at 0, in metres, above 0.
+    pub deep_m: f32,
+    /// What the picture says of places that lie on the surface itself, 0 to 1.
+    pub level: f32,
+    /// How far from the camera places start to be drawn without being moved aside by their
+    /// depth, and from where on none is, in metres. Light still falls on them by it.
+    pub moves_m: [f32; 2],
+    /// How far from the camera light starts to fall on the surface as if it were flat, and from
+    /// where on it does, in metres.
+    pub fades_m: [f32; 2],
 }
 
 /// A physically based surface, following the glTF material model.
@@ -250,6 +307,14 @@ pub struct MaterialDesc {
     /// The fine pattern of ground seen from near. A renderer that cannot do
     /// this, or that has a material with waves as well, leaves it out.
     pub grain: Option<Grain>,
+    /// The foam of the sea, on a surface that has it. Only for a material with ripples, and
+    /// a vertex colour's red says how deep it is, over [`Foam::DEPTHS_M`]. A renderer that
+    /// cannot do this leaves it out.
+    pub foam: Option<Foam>,
+    /// The depth of the surface seen from near, which needs a [`Self::roughness_texture`]. A
+    /// renderer that cannot do this, or that has a material with waves, grain or sway as well,
+    /// draws the surface flat.
+    pub relief: Option<Relief>,
     /// How far a strong wind moves the surface where a vertex colour's alpha
     /// is 1, in metres, and in proportion where it is less: leaves sway and
     /// the foot of a trunk does not. That alpha then says only this. The
@@ -287,6 +352,8 @@ impl Default for MaterialDesc {
             swell_room_m: 0.0,
             swell_fades_m: [1_000.0, 2_000.0],
             grain: None,
+            foam: None,
+            relief: None,
             sway_m: 0.0,
             clear_within_m: 0.0,
             beyond_fog: false,
@@ -304,7 +371,7 @@ impl MaterialDesc {
     }
 
     /// Checks that the ripples and the swell are few enough, and that they,
-    /// the grain and the sway make sense.
+    /// the grain, the relief and the sway make sense.
     pub fn validate(&self) -> Result<(), RenderError> {
         if self.ripples.len() > MAX_RIPPLES {
             return Err(RenderError::InvalidData(format!(
@@ -355,7 +422,16 @@ impl MaterialDesc {
                         .iter()
                         .all(|metres| metres.is_finite() && *metres > 0.0)
             });
+            let is_steep = grain.bluffs.is_none_or(|bluffs| {
+                let length: f32 = bluffs.up.iter().map(|part| part * part).sum();
+                let [from, to] = bluffs.steep;
+                (length - 1.0).abs() < 1e-3
+                    && bluffs.foot_m.is_finite()
+                    && bluffs.from_m.iter().all(|metres| metres.is_finite())
+                    && (from.is_finite() && to.is_finite() && 0.0 <= from && from < to)
+            });
             are_laid
+                && is_steep
                 && grain
                     .metres_per_uv
                     .iter()
@@ -368,10 +444,36 @@ impl MaterialDesc {
                 "the grain of a material has a number that cannot be".to_owned(),
             ));
         }
+        let is_sound = self.relief.is_none_or(|relief| {
+            self.roughness_texture.is_some()
+                && relief.deep_m.is_finite()
+                && relief.deep_m > 0.0
+                && (0.0..=1.0).contains(&relief.level)
+                && [relief.moves_m, relief.fades_m].iter().all(|[from, to]| {
+                    from.is_finite() && to.is_finite() && 0.0 <= *from && from < to
+                })
+        });
+        if !is_sound {
+            return Err(RenderError::InvalidData(
+                "the relief of a material has a number that cannot be, or no picture".to_owned(),
+            ));
+        }
         if !(0.0..=1.0).contains(&self.alpha_cutoff) || self.alpha_blend && self.alpha_cutoff > 0.0
         {
             return Err(RenderError::InvalidData(
                 "a material leaves out what no alpha is below, or blends as well".to_owned(),
+            ));
+        }
+        let is_sound = self.foam.is_none_or(|foam| {
+            (0.0..=1.0).contains(&foam.share)
+                && foam
+                    .metres_per_uv
+                    .iter()
+                    .all(|metres| metres.is_finite() && *metres > 0.0)
+        });
+        if !is_sound {
+            return Err(RenderError::InvalidData(
+                "the foam of a material has a number that cannot be".to_owned(),
             ));
         }
         if !self.sway_m.is_finite() || self.sway_m < 0.0 {

@@ -48,7 +48,11 @@ impl AudioPort for NullAudio {
         }
     }
 
-    fn load_sound(&mut self, _bytes: &[u8]) -> Result<SoundHandle, AudioError> {
+    fn load_sound_within(
+        &mut self,
+        _bytes: &[u8],
+        _most_s: f64,
+    ) -> Result<SoundHandle, AudioError> {
         let handle = SoundHandle(self.allocate());
         self.sounds.insert(handle);
         Ok(handle)

@@ -30,6 +30,7 @@ fn landmark_of(model: &Model) -> LandmarkModel {
         }])
         .unwrap_or_default(),
         made_of: model.made_of,
+        unseen: model.unseen.clone(),
         ..LandmarkModel::default()
     }
 }

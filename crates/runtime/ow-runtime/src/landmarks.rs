@@ -165,6 +165,9 @@ pub struct LandmarkModel {
     /// What its pieces are made of, which says how hard they are to break.
     /// One of `None` cannot be broken.
     pub made_of: Option<Material>,
+    /// The numbers of the pieces that are only seen until what is shown in
+    /// their place has come: the solids inside a model from a file.
+    pub unseen: BTreeSet<u32>,
 }
 
 /// What a flag looks like.
@@ -327,6 +330,7 @@ mod tests {
             rooms: Vec::new(),
             flags: Vec::new(),
             made_of: None,
+            ..LandmarkModel::default()
         };
         let pieces = model.pieces();
         assert_eq!(pieces[1].center, Vec3::new(3.0, 1.0, 0.0));

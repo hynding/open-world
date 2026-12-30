@@ -46,6 +46,8 @@ mod cab;
 mod carousel;
 mod challenge;
 mod charging;
+#[cfg(test)]
+mod chess;
 mod chosen;
 mod climb;
 mod collapse;
@@ -98,10 +100,12 @@ mod landmark;
 mod laps;
 mod law;
 mod lift;
+mod low;
 mod mail;
 mod market;
 mod medics;
 mod mods;
+mod occasions;
 mod off_road;
 mod onlookers;
 mod paddleboard;
@@ -116,10 +120,13 @@ mod quake;
 mod race;
 mod ragdoll;
 mod refresh;
+mod rejoin;
 mod replay;
 mod rescue;
 mod rewind;
 mod riders;
+#[cfg(test)]
+mod rings;
 mod rip;
 mod round;
 mod sail;
@@ -137,6 +144,7 @@ mod sound;
 mod sport;
 mod stands;
 mod strike;
+mod stuck;
 mod sub;
 mod surf;
 mod surge;
@@ -245,10 +253,12 @@ pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, 
 pub use laps::{LapReport, check_laps};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
+pub use low::{LowReport, check_low};
 pub use mail::{MailReport, check_mail};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
 pub use mods::{ModsReport, check_mods};
+pub use occasions::{OccasionReport, check_occasions};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use onlookers::{OnlookersReport, check_onlookers};
 pub use paddleboard::{PaddleboardReport, check_paddleboard};
@@ -263,6 +273,7 @@ pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use refresh::{RefreshReport, check_refresh};
+pub use rejoin::{RejoinReport, check_rejoin};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rescue::{RescueReport, check_rescue};
 pub use rewind::{RewindReport, check_rewind};
@@ -284,6 +295,7 @@ pub use sound::{SoundReport, check_sound};
 pub use sport::{SportReport, check_sport};
 pub use stands::{StandsReport, check_stands};
 pub use strike::{StrikeReport, check_strike};
+pub use stuck::{StuckReport, check_stuck};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
@@ -610,6 +622,8 @@ pub(super) struct Coast {
     pier_north_m: Option<f64>,
     /// The height of the top of that deck, in metres above the ellipsoid.
     deck_top_m: f64,
+    /// How thick that deck is, in metres, if it is open below.
+    deck_thick_m: Option<f64>,
     /// A stair of a raised station, tall enough to move, that begins this many metres
     /// north of the start and climbs north to its platform.
     stair_north_m: Option<f64>,
@@ -705,6 +719,7 @@ impl Coast {
             palm_m: None,
             pier_north_m: None,
             deck_top_m: DECK_M,
+            deck_thick_m: None,
             stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
             has_many_houses: false,
@@ -1189,6 +1204,8 @@ impl Coast {
             let at = self.place(east_m, middle_north_m + north_m);
             GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
         };
+        let whole_m = self.deck_top_m - coast_height_m(middle_north_m - DECK_HALF_M);
+        let thick_m = self.deck_thick_m.unwrap_or(whole_m);
         Building {
             footprint: vec![
                 corner(-DECK_HALF_M, -DECK_HALF_M),
@@ -1196,8 +1213,8 @@ impl Coast {
                 corner(DECK_HALF_M, DECK_HALF_M),
                 corner(-DECK_HALF_M, DECK_HALF_M),
             ],
-            base_m: coast_height_m(middle_north_m - DECK_HALF_M) as f32,
-            height_m: (self.deck_top_m - coast_height_m(middle_north_m - DECK_HALF_M)) as f32,
+            base_m: (self.deck_top_m - thick_m) as f32,
+            height_m: thick_m as f32,
             roof: Roof::Deck,
             ..self.block(0.0, 0.0)
         }
@@ -1663,6 +1680,8 @@ struct Shared {
     noises: Vec<Noise>,
     /// What the server has said of its mods.
     mods: crate::ModsHere,
+    /// The sounds their scripts have had played.
+    mod_sounds: Vec<crate::ModSound>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -1693,6 +1712,7 @@ impl ClientModule for Scripted {
         shared.noises.extend(context.noises);
         let news = context.challenge_news.iter().cloned();
         shared.challenge_news.extend(news);
+        shared.mod_sounds.extend(context.mod_sounds);
         if shared.mods != context.session.mods {
             shared.mods = context.session.mods.clone();
         }
@@ -1736,11 +1756,17 @@ impl ClientModule for Scripted {
                                 | StandIn::Guarding
                                 | StandIn::Sitting
                                 | StandIn::Kneeling
+                                | StandIn::Crouching
                                 | StandIn::Hosing
                                 | StandIn::Riding
                                 | StandIn::Strumming
                                 | StandIn::Dancing
                                 | StandIn::Filming
+                                | StandIn::Drumming
+                                | StandIn::BearingFlag
+                                | StandIn::Gowned
+                                | StandIn::Ghost
+                                | StandIn::Witch
                                 | StandIn::Swimming
                                 | StandIn::Torso,
                             ..

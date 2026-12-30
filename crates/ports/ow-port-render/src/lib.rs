@@ -15,8 +15,8 @@ pub use scene::{
     CameraDesc, EnvironmentDesc, InstanceDesc, LightDesc, LightKind, LightMask, Projection, SeaDesc,
 };
 pub use surface::{
-    Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Ripple, Slabs, Swell, TextureData,
-    TextureFormat, validate_look,
+    Bluffs, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Relief, Ripple, Slabs,
+    Swell, TextureData, TextureFormat, validate_look,
 };
 
 use ow_math::{DVec3, Transform};
@@ -60,6 +60,20 @@ impl fmt::Display for RenderError {
 }
 
 impl std::error::Error for RenderError {}
+
+/// The least share of the window's dots along each side that
+/// [`RenderPort::set_sharpness`] draws.
+pub const LEAST_SHARPNESS: f32 = 0.4;
+
+/// The share a renderer draws when asked for `share`: from [`LEAST_SHARPNESS`] to 1, and 1 for
+/// what is no number.
+pub fn sharpness_of(share: f32) -> f32 {
+    if share.is_nan() {
+        1.0
+    } else {
+        share.clamp(LEAST_SHARPNESS, 1.0)
+    }
+}
 
 /// What the core needs from a renderer.
 ///
@@ -123,6 +137,10 @@ pub trait RenderPort: Send {
     fn set_environment(&mut self, environment: EnvironmentDesc);
     /// Sets how the sea is, for materials with ripples or swell.
     fn set_sea(&mut self, sea: SeaDesc);
+    /// Draws the scene with this share of the window's dots along each side, and enlarges it to
+    /// fill the window: 1, as at the start, for all of them. The interface over it keeps all.
+    /// It is taken as [`sharpness_of`] says. A renderer that cannot do this draws all of them.
+    fn set_sharpness(&mut self, share: f32);
     /// Sets the world position, in metres, that the renderer treats as its
     /// local zero. The core moves it to stay near the camera.
     fn set_origin(&mut self, origin: DVec3);

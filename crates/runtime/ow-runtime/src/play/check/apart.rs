@@ -22,6 +22,11 @@ const CABIN_NORTH_M: f64 = 45.0;
 /// How far before the wall the player stands, and how far apart the holes are, in metres.
 const BEFORE_WALL_M: f64 = 1.1;
 const HOLES_APART_M: f64 = 1.4;
+/// How near a place they stand to be there, in metres.
+const STANDS_WITHIN_M: f64 = 0.25;
+/// How far from the wall the player keeps on the way to the next hole, beyond where they
+/// stand, in metres.
+const ROUND_RUBBLE_M: f64 = 2.0;
 /// How many holes the cabin may stand at most.
 const MOST_HOLES: u32 = 10;
 /// How long the player gets their breath back between two holes, in seconds.
@@ -44,9 +49,15 @@ fn stand_at(session: &mut Session, what: &str, to: (f64, f64)) -> Result<(), Str
     walk_to(session, what, to, 2.0, 60.0)?;
     let mut at = session.run("slowing down", 0.4)?;
     for _ in 0..80 {
-        let (east, north) = (to.0 - at.east_m, to.1 - at.north_m);
-        if east.hypot(north) < 0.25 {
-            break;
+        let (mut east, mut north) = (to.0 - at.east_m, to.1 - at.north_m);
+        if east.hypot(north) < STANDS_WITHIN_M {
+            // They take another step before they stand, which may lead past it.
+            session.set(|input| input.forward = 0.0);
+            at = session.run("standing still", 0.3)?;
+            (east, north) = (to.0 - at.east_m, to.1 - at.north_m);
+            if east.hypot(north) < STANDS_WITHIN_M {
+                return Ok(());
+            }
         }
         session.set(|input| {
             input.heading_rad = east.atan2(north) as f32;
@@ -55,8 +66,8 @@ fn stand_at(session: &mut Session, what: &str, to: (f64, f64)) -> Result<(), Str
         at = session.run(what, 0.1)?;
     }
     session.set(|input| input.forward = 0.0);
-    session.run("standing still", 0.3)?;
-    Ok(())
+    let away_m = (to.0 - at.east_m).hypot(to.1 - at.north_m);
+    Err(format!("{what}: they came no nearer than {away_m:.2} m"))
 }
 
 /// Takes a bench and a cabin apart with the adapter `physics` makes and reports what came of it,
@@ -135,6 +146,17 @@ pub fn check_apart(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<ApartRe
         let along_m = HOLES_APART_M * (f64::from(holes & !1) + 0.5);
         let east_m = SAPLINGS_EAST_M - HOUSE_HALF_WIDTH_M + along_m;
         let at = (east_m, wall_north_m - BEFORE_WALL_M);
+        // Round what lies before the last hole.
+        let round = (at.0 - HOLES_APART_M, at.1 - ROUND_RUBBLE_M);
+        walk_to(
+            &mut session,
+            "stepping back from the wall",
+            round,
+            0.6,
+            20.0,
+        )?;
+        let round = (at.0, at.1 - ROUND_RUBBLE_M);
+        walk_to(&mut session, "going round the rubble", round, 0.6, 20.0)?;
         stand_at(&mut session, "walking along the wall", at)?;
         let told = from_bag(&mut session, "Sledgehammer", false)?;
         expect(told.panel[1].contains("knocked through"), || {
