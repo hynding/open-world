@@ -1,5 +1,7 @@
 //! What a renderer can do, and what it currently holds.
 
+use crate::BlockFormat;
+
 /// The features and limits a renderer reports at start-up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderCapabilities {
@@ -15,6 +17,9 @@ pub struct RenderCapabilities {
     pub compute_shaders: bool,
     /// A directional light can shine through a picture ([`crate::LightMask`]).
     pub light_masks: bool,
+    /// How pictures can be handed over in blocks, which take an eighth of the memory. None
+    /// when they cannot.
+    pub block_pictures: Option<BlockFormat>,
     /// The largest texture side, in pixels.
     pub max_texture_size: u32,
     /// Graphics memory the renderer may use, in bytes, when it can tell.
@@ -33,6 +38,7 @@ impl RenderCapabilities {
             mesh_shaders: false,
             compute_shaders: false,
             light_masks: false,
+            block_pictures: Some(BlockFormat::Bc1),
             max_texture_size: 0,
             graphics_memory_bytes: None,
             low_power_device: true,

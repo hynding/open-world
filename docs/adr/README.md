@@ -453,3 +453,6 @@ core crate, and any exception to the engineering standards.
 | [0852](0852-engines-set-out-from-stations.md) | Ambulances and fire engines set out from the station nearest to the call |
 | [0860](0860-cover-behind-whatever-is-solid.md) | Whoever crouches before something solid keeps behind it, looks out from it and is hidden by it |
 | [0861](0861-round-corners-and-from-edge-to-edge.md) | Whoever hangs goes round corners and leaps to an edge beside, behind or over them |
+| [0870](0870-meshes-say-how-they-are-packed.md) | A mesh says how it is packed, and the budget counts what the graphics card holds |
+| [0871](0871-ground-pictures-in-blocks.md) | A browser tab keeps ground pictures in blocks, in an eighth of the memory |
+| [0872](0872-far-houses-leave-out-what-is-hidden.md) | Houses that are not close leave out boards, rafters and what the ground covers |

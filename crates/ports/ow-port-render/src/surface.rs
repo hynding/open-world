@@ -1,6 +1,6 @@
 //! Meshes, textures and materials as plain data.
 
-use crate::{RenderError, TextureHandle};
+use crate::{RenderCapabilities, RenderError, TextureHandle};
 use ow_math::Aabb;
 use ow_math::Vec3;
 
@@ -73,9 +73,38 @@ pub enum TextureFormat {
     Rgba8Srgb,
     /// Four bytes per pixel, values stored linearly, for data such as normals.
     Rgba8Linear,
+    /// Colour with the sRGB curve and no opacity in blocks of four by four pixels, 8 bytes
+    /// each, from the top left row by row. Every smaller copy follows, each half as large as
+    /// the one before, down to a single pixel. The sides are multiples of four.
+    Blocks(BlockFormat),
 }
 
-/// Uncompressed pixels ready to upload.
+/// How the pixels of a block of a picture are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BlockFormat {
+    /// BC1, also called DXT1, which graphics cards of computers read.
+    Bc1,
+    /// ETC2 without its opacity, which those of phones and tablets read.
+    Etc2,
+}
+
+impl BlockFormat {
+    /// The number of bytes a block takes.
+    pub const BLOCK_BYTES: usize = 8;
+
+    /// How many bytes a picture of so many pixels takes with all its smaller copies.
+    pub fn chain_bytes(width: u32, height: u32) -> u64 {
+        let (mut width, mut height) = (u64::from(width), u64::from(height));
+        let mut blocks = width.div_ceil(4) * height.div_ceil(4);
+        while width > 1 || height > 1 {
+            (width, height) = ((width / 2).max(1), (height / 2).max(1));
+            blocks += width.div_ceil(4) * height.div_ceil(4);
+        }
+        blocks * Self::BLOCK_BYTES as u64
+    }
+}
+
+/// The pixels of a picture, ready to upload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextureData {
     /// Width in pixels.
@@ -84,7 +113,7 @@ pub struct TextureData {
     pub height: u32,
     /// The layout of `pixels`.
     pub format: TextureFormat,
-    /// The pixels, row by row from the top, four bytes each.
+    /// The pixels, row by row from the top, four bytes each, or their blocks.
     pub pixels: Vec<u8>,
     /// Repeat the texture outside 0 to 1 instead of clamping its edge.
     pub repeat: bool,
@@ -93,11 +122,22 @@ pub struct TextureData {
 impl TextureData {
     /// Checks that the pixel buffer matches the stated size.
     pub fn validate(&self) -> Result<(), RenderError> {
-        let expected = u64::from(self.width) * u64::from(self.height) * 4;
+        let expected = match self.format {
+            TextureFormat::Blocks(_) => BlockFormat::chain_bytes(self.width, self.height),
+            _ => u64::from(self.width) * u64::from(self.height) * 4,
+        };
         if self.width == 0 || self.height == 0 {
             return Err(RenderError::InvalidData(
                 "texture has zero width or height".to_owned(),
             ));
+        }
+        if matches!(self.format, TextureFormat::Blocks(_))
+            && !(self.width.is_multiple_of(4) && self.height.is_multiple_of(4))
+        {
+            return Err(RenderError::InvalidData(format!(
+                "a picture in blocks cannot be {}x{}",
+                self.width, self.height
+            )));
         }
         if self.pixels.len() as u64 != expected {
             return Err(RenderError::InvalidData(format!(
@@ -108,6 +148,25 @@ impl TextureData {
             )));
         }
         Ok(())
+    }
+
+    /// Refuses a picture in blocks that the renderer with these capabilities did not name.
+    pub fn is_taken_by(&self, capabilities: &RenderCapabilities) -> Result<(), RenderError> {
+        match self.format {
+            TextureFormat::Blocks(format) if capabilities.block_pictures != Some(format) => Err(
+                RenderError::Unsupported(format!("pictures in {format:?} blocks")),
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// How many bytes of graphics memory the picture takes, with its smaller copies.
+    pub fn held_bytes(&self) -> u64 {
+        match self.format {
+            TextureFormat::Blocks(_) => self.pixels.len() as u64,
+            // Those are a third of the whole one together.
+            _ => self.pixels.len() as u64 * 4 / 3,
+        }
     }
 }
 
@@ -595,5 +654,23 @@ mod tests {
             .is_err()
         );
         assert!(TextureData { width: 0, ..good }.validate().is_err());
+    }
+
+    #[test]
+    fn a_picture_in_blocks_brings_its_smaller_copies() {
+        // 8 by 8 pixels are 4 blocks; 4, 2 and 1 pixels are one each.
+        assert_eq!(BlockFormat::chain_bytes(8, 8), 7 * 8);
+        let blocks = |width: u32, bytes: usize| TextureData {
+            width,
+            height: 8,
+            format: TextureFormat::Blocks(BlockFormat::Bc1),
+            pixels: vec![0; bytes],
+            repeat: false,
+        };
+        assert_eq!(blocks(8, 56).validate(), Ok(()));
+        assert_eq!(blocks(8, 56).held_bytes(), 56);
+        assert!(blocks(8, 32).validate().is_err());
+        let whole = BlockFormat::chain_bytes(6, 8) as usize;
+        assert!(blocks(6, whole).validate().is_err());
     }
 }

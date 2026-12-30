@@ -155,6 +155,8 @@ const TOLD_EVERY_S: f64 = 2.0;
 /// everything is to shut ones, in stops.
 const EYES_SHUT_IN_S: f64 = 1.2;
 const SHUT_STOPS: f32 = 14.0;
+/// How many kinds of surface of the town the log names as the heaviest.
+const HEAVIEST_NAMED: usize = 12;
 /// How many times a second the view moves up and down in an earthquake.
 const SHAKE_HZ: f64 = 2.3;
 /// How far the view turns for each metre the ground travels in an
@@ -1070,6 +1072,29 @@ impl EarthViewer {
         pose.heading_rad = 0.0;
         pose.pitch_rad = MAP_TILT_RAD - std::f64::consts::FRAC_PI_2;
         self.camera.set_pose(pose);
+    }
+
+    /// Says what the town in sight takes most memory for, so that a new feature that weighs too
+    /// much is found by name: each kind of surface with the level of its tiles.
+    fn log_what_weighs_most(&self, context: &mut ClientContext<'_>) {
+        let Some(built) = &self.built else {
+            return;
+        };
+        let megabytes = |bytes: u64| bytes as f64 / 1_048_576.0;
+        let heaviest: Vec<String> = built
+            .weights()
+            .iter()
+            .take(HEAVIEST_NAMED)
+            .map(|(name, bytes)| format!("{name} {:.1}", megabytes(*bytes)))
+            .collect();
+        context.ports.telemetry.log(
+            Severity::Info,
+            "earth_viewer",
+            &format!(
+                "built detail drawn, in MB by kind and tile level: {}",
+                heaviest.join(", ")
+            ),
+        );
     }
 
     /// Notes whether the tiles can be had at all, for the player and the log.
@@ -3320,6 +3345,11 @@ impl ClientModule for EarthViewer {
             &self.config.state,
             settings,
         ));
+        // A tab has little memory. Where there is more, the pictures stay as they are.
+        let blocks = render.block_pictures.filter(|_| platform.browser);
+        if let Some(terrain) = &mut self.terrain {
+            terrain.set_blocks(blocks);
+        }
         if self.config.built {
             let mut built = BuiltLayer::new(&self.config.state, settings);
             built.leave_out(&crate::landmarks::cleared_by(
@@ -3635,6 +3665,7 @@ impl ClientModule for EarthViewer {
         if !self.announced_settled && self.is_settled() {
             self.announced_settled = true;
             self.settled_at = Some(self.frames);
+            self.log_what_weighs_most(context);
             let terrain = self.terrain_stats();
             let built = self.built_stats();
             context.ports.telemetry.log(
