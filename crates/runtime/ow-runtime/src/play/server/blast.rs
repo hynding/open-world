@@ -327,6 +327,7 @@ impl PlayServer {
             let _ = self.power.ask(self.power.rules.pole_cut_s);
         }
         let kpa = |at: DVec3| blast_kpa(energy_j, at.distance(middle));
+        self.blow_castles_down(&kpa, context);
         let felled = felled + self.blast_panels(&kpa, &|at| outward(middle, at), context);
         self.blasts.watch.felled += felled + self.blow_down_landmarks(&push, middle, context);
     }

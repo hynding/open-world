@@ -110,6 +110,7 @@ mod gas;
 mod golf;
 mod laps;
 mod occasions;
+mod sandcastle;
 mod sport;
 mod telescopes;
 mod trail;
@@ -169,6 +170,7 @@ pub use refresh::RefreshWatch;
 pub use rescue::{GetIntoTrouble, RescueWatch};
 pub use rides::WheelWatch;
 pub use rings::{PlacedRings, RingsWatch};
+pub use sandcastle::SandcastleWatch;
 pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
 pub use skunks::SkunkWatch;
@@ -1163,6 +1165,7 @@ pub struct PlayServer {
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
     holes: dig::Holes,
+    castles: sandcastle::Castles,
     carpentry: carpentry::Carpentry,
     detectors: detector::Detectors,
     medics: medics::Medics,
@@ -1424,6 +1427,7 @@ impl PlayServer {
         let mut mending_rules = ow_destruction::MendingRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
+        let mut castle_rules = ow_destruction::SandcastleRules::default();
         let mut carpentry_rules = ow_carpentry::CarpentryRules::default();
         let built_due = config
             .load
@@ -1534,6 +1538,7 @@ impl PlayServer {
             .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| mending_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
+            .and_then(|()| castle_rules.apply(&rules))
             .and_then(|()| carpentry_rules.apply(&rules))
             .and_then(|()| buried_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
@@ -1647,6 +1652,7 @@ impl PlayServer {
             mending: mending::Mending::new(mending_rules, &book, &kept_marks),
             host: None,
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
+            castles: sandcastle::Castles::new(castle_rules),
             carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
@@ -1790,6 +1796,7 @@ impl PlayServer {
             self.collapses.rules().rule_set(),
             self.mending.rules().rule_set(),
             self.holes.rules.rule_set(),
+            self.castles.rules.rule_set(),
             self.detectors.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
@@ -4252,6 +4259,7 @@ impl ServerModule for PlayServer {
                     && !self.throw_load(peer, &input, context)
                     && !self.send_off(peer, &input, context)
                     && !self.dig(peer, heading_rad, context)
+                    && !self.mould(peer, heading_rad, context)
                     && !self.build(peer, (heading_rad, f64::from(input.pitch_rad)), context)
                 {
                     self.strike_pressed(peer, heading_rad);
@@ -4311,6 +4319,7 @@ impl ServerModule for PlayServer {
             self.step_quake(context);
             self.step_slides(dt, context);
             self.step_holes(context);
+            self.step_castles(context);
             self.step_carpentry(context);
             self.step_detectors(context);
             self.step_surge(context);

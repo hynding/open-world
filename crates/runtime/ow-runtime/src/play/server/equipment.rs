@@ -1173,6 +1173,9 @@ impl PlayServer {
                 "{name}: {left} left. R puts up {kind} or takes it down. Q changes it"
             ));
         }
+        if held.effect == Effect::Mould {
+            return Some(format!("{name}. R adds a bucketful to a sandcastle"));
+        }
         if let Some(launcher) = &held.launcher {
             return Some(match player.inventory.count(&launcher.shot) {
                 0 => format!("{name}: empty"),

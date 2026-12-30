@@ -93,6 +93,8 @@ pub enum Effect {
     Spikes,
     /// Digs in sand and earth while it is in the hand.
     Dig,
+    /// Has castles made of sand with it while it is in the hand.
+    Mould,
     /// Goes up as a floor, a wall or a ramp while it is in the hand.
     Build,
     /// Is stood on and ridden, and is kept.
@@ -538,6 +540,15 @@ look panel 0.4 0.05 1.1 0.62 0.43 0.24
 held
 sold-by hardware
 
+item sand-bucket
+name Bucket and spade
+mass 0.5
+price 12.00
+effect mould
+look beach-bucket 0.2 0.26 0.2 0.1 0.35 0.75
+held
+sold-by general sport yard-sale
+
 item spade
 name Spade
 mass 1.9
@@ -956,6 +967,7 @@ fn effect(words: &str) -> Result<Effect, String> {
         "spikes" => Effect::Spikes,
         "dig" => Effect::Dig,
         "build" => Effect::Build,
+        "mould" => Effect::Mould,
         "skateboard" => Effect::Skateboard,
         "mend" => Effect::Mend {
             share: share(words.next(), "the share of its strength")?,
@@ -1178,7 +1190,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 55);
+        assert_eq!(catalogue.len(), 56);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1277,7 +1289,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 56);
+        assert_eq!(catalogue.len(), 57);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

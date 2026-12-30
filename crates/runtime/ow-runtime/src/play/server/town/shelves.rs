@@ -356,6 +356,8 @@ impl PlayServer {
                 format!("{name}: in your hand. Press R to throw it where you look.")
             } else if item.effect == Effect::Dig {
                 format!("{name}: in your hand. On sand or earth, R digs with it.")
+            } else if item.effect == Effect::Mould {
+                format!("{name}: in your hand. On the beach, R builds a sandcastle with it.")
             } else if item.effect == Effect::Build {
                 format!(
                     "{name}: in your hand. R puts up a floor where you look, or takes it down. \

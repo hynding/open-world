@@ -2358,6 +2358,7 @@ impl PlayServer {
                 | Effect::Spikes
                 | Effect::Dig
                 | Effect::Build
+                | Effect::Mould
                 | Effect::Skateboard
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
