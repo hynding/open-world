@@ -457,3 +457,6 @@ core crate, and any exception to the engineering standards.
 | [0870](0870-meshes-say-how-they-are-packed.md) | A mesh says how it is packed, and the budget counts what the graphics card holds |
 | [0871](0871-ground-pictures-in-blocks.md) | A browser tab keeps ground pictures in blocks, in an eighth of the memory |
 | [0872](0872-far-houses-leave-out-what-is-hidden.md) | Houses that are not close leave out boards, rafters and what the ground covers |
+| [0880](0880-asking-people-things.md) | Anybody can be asked the same things, at desks and on seats too, and says what is so |
+| [0881](0881-typed-words-change-only-what-is-said.md) | Words a player types to somebody change what is said and nothing else |
+| [0882](0882-other-words-from-a-dialogue-adapter.md) | A dialogue adapter may reword small talk, never facts |

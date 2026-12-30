@@ -7,6 +7,7 @@
 //! runs the server can put someone out or keep them out, and the list
 //! of members is sent to all whenever it changes.
 
+use crate::play::{InTalk, SaidInTalk};
 use crate::voice_relay::{Speaker, VoiceRelay};
 use crate::{Eyes, Groups, HouseInvitation, KnownDevices, Secrets, VoiceRules};
 use ow_entity::World;
@@ -1246,11 +1247,26 @@ impl Lobby {
                             }
                             continue;
                         }
+                        let is_in_talk = world
+                            .resource::<InTalk>()
+                            .is_some_and(|talk| talk.0.contains(from));
                         let said = Chat {
                             from: member.name.clone(),
                             text,
                             to_group: false,
                         };
+                        if is_in_talk {
+                            // It is meant for whoever of the town they talk with: they
+                            // alone see what they said.
+                            send(net, telemetry, *from, said.encode());
+                            if world.resource::<SaidInTalk>().is_none() {
+                                world.insert_resource(SaidInTalk::default());
+                            }
+                            if let Some(typed) = world.resource_mut::<SaidInTalk>() {
+                                typed.0.push((*from, said.text));
+                            }
+                            continue;
+                        }
                         self.pass_on(&members, net, telemetry, *from, &said, &groups);
                     }
                     _ => {}

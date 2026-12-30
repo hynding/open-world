@@ -8,6 +8,7 @@
 //! goes, while a shop's stock is remembered for the whole session.
 
 mod aim;
+mod asking;
 mod block;
 mod brawl;
 mod buskers;
@@ -53,6 +54,9 @@ mod work;
 mod yard_sales;
 
 pub(super) use aim::{Arrival, Target};
+pub use asking::AskingWatch;
+pub(super) use asking::{AskPage, Whom};
+pub(crate) use asking::{InTalk, OWN_WORDS, SaidInTalk};
 pub(super) use brawl::Fighter;
 pub use brawl::StrikeWatch;
 pub use buskers::StreetWatch;
@@ -256,6 +260,12 @@ pub(super) enum Panel {
     },
     /// A talk with someone on the street, and what they last said.
     Talk { person: u64, said: String },
+    /// Asking somebody of the town about this and that, and what they last said.
+    Ask {
+        whom: Whom,
+        page: AskPage,
+        said: String,
+    },
     /// A damaged car being looked over.
     Car { car: usize },
     /// The door of a house, what is being done there, and what came of it.
@@ -680,6 +690,8 @@ pub(super) struct Town {
     fallen: BTreeSet<(TileId, u32)>,
     /// Who each line asked of the dialogue adapter is for.
     asked: BTreeMap<DialogueRequestId, PeerId>,
+    /// What players have asked people.
+    asking_watch: AskingWatch,
     /// The buildings people walk into near the players, with whoever is in them.
     halls: halls::Halls,
 }
@@ -890,6 +902,7 @@ impl Town {
             settled: BTreeSet::new(),
             fallen: BTreeSet::new(),
             asked: BTreeMap::new(),
+            asking_watch: AskingWatch::default(),
             halls: halls::Halls::new(HallRules::default()),
         }
     }
@@ -1703,6 +1716,10 @@ impl Town {
                 Some((who.place, said.as_str()))
             }
             Panel::Shop { shop, said, .. } => Some((self.shops.get(*shop)?.counter, said.as_str())),
+            Panel::Hall { hall, said, .. } => {
+                Some((self.whereabouts_of(Whom::Desk(*hall))?, said.as_str()))
+            }
+            Panel::Ask { whom, said, .. } => Some((self.whereabouts_of(*whom)?, said.as_str())),
             _ => None,
         };
         told.filter(|(_, said)| !said.is_empty())
@@ -2161,6 +2178,7 @@ impl PlayServer {
                 Panel::Friend { .. } => by_friend.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
                 Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
+                Panel::Ask { whom, .. } => self.town.is_by_whom(player, *whom),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
                     player.driving.is_none()
@@ -2190,10 +2208,18 @@ impl PlayServer {
             let (Ok(line), Some(player)) = (response.result, self.players.get_mut(&peer)) else {
                 continue;
             };
-            if let Panel::Shop { said, .. } | Panel::Talk { said, .. } = &mut player.panel {
+            let Some(line) = asking::presentable(&line) else {
+                continue;
+            };
+            if let Panel::Shop { said, .. }
+            | Panel::Talk { said, .. }
+            | Panel::Hall { said, .. }
+            | Panel::Ask { said, .. } = &mut player.panel
+            {
                 *said = line;
             }
         }
+        self.step_asking(context);
     }
 
     /// The scripted line, which is shown at once. When a dialogue adapter
@@ -2286,6 +2312,7 @@ impl PlayServer {
             || self.help_up(peer, context)
             || self.hand_over_order(peer, context)
             || self.use_hall(peer)
+            || self.use_sitter(peer)
         {
             return true;
         }
@@ -2359,6 +2386,9 @@ impl PlayServer {
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
+            Panel::Ask { whom, page, .. } => {
+                self.choose_asking_of(peer, (whom, page), line, context);
+            }
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
             Panel::Chess { picks, .. } => self.choose_at_chess(peer, picks, line, context),
             Panel::Hall { hall, asks, .. } => {
@@ -2598,6 +2628,10 @@ impl PlayServer {
             1 => self.way_to_a_shop(&who, from),
             2 => self.give_errand(peer, person, from, context),
             3 => say(&who, &Topic::Farewell),
+            5 => {
+                self.begin_asking(peer, Whom::Street(person), None);
+                return;
+            }
             4 if self.town.is_playing(person) => self.give_coin(peer, person),
             4 if self.town.hire.enabled >= 0.5 => self.ask_along(peer, person, &who, context),
             _ => return,
@@ -2637,7 +2671,8 @@ impl PlayServer {
         }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
         let prompt = at_feet.or_else(|| self.order_prompt(peer, player));
-        if let Some(prompt) = prompt.or_else(|| self.hall_prompt(player)) {
+        let prompt = prompt.or_else(|| self.hall_prompt(player));
+        if let Some(prompt) = prompt.or_else(|| self.sitter_prompt(player)) {
             return Some(prompt);
         }
         self.town
@@ -2653,6 +2688,7 @@ impl PlayServer {
             Panel::Closed => Vec::new(),
             Panel::Job => self.job_lines(player),
             Panel::Friend { friend, said, page } => self.friend_lines(player, *friend, said, *page),
+            Panel::Ask { whom, page, said } => self.asking_lines_of(*whom, *page, said),
             Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),
@@ -2690,6 +2726,7 @@ impl PlayServer {
                 } else {
                     lines.extend(self.hire_line(player, *person));
                 }
+                lines.push(format!("6 {}", asking::MORE));
                 lines.push("0 Walk away".to_owned());
                 lines
             }

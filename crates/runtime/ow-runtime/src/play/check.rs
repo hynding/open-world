@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 mod along;
 mod animals;
 mod apart;
+mod asking;
 mod attempt;
 mod attempt_mission;
 #[cfg(test)]
@@ -213,6 +214,7 @@ mod yards;
 pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
 pub use apart::{ApartReport, check_apart};
+pub use asking::{AskingReport, check_asking};
 pub use attempt::{Attempt, attempt_scenario};
 pub use attempt_mission::{MissionAttempt, attempt_mission};
 pub use bench::{BenchReport, check_bench};
