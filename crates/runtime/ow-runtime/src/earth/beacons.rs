@@ -1,6 +1,7 @@
 //! The flashing lights of ambulances, fire engines and police cars, on their way and where
 //! they are wanted: red and blue in turn, on
-//! the bar over the cab and on the street round it.
+//! the bar over the cab and on the street round it. The lamps of alarms on buildings that ring
+//! flash in the same way, in one colour.
 
 use crate::ClientPorts;
 use crate::car_mesh::police_lights;
@@ -11,7 +12,8 @@ use ow_port_render::{
     InstanceDesc, InstanceHandle, LightDesc, LightHandle, LightKind, MaterialDesc, MaterialHandle,
     MeshData, MeshHandle, RenderError, RenderPort,
 };
-use ow_session::{Appearance, NetId, ReplicatedEntity, Snapshot, StandIn};
+use ow_props::{Prop, is_fire_alarm};
+use ow_session::{Appearance, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How far from the eye they are drawn, in metres.
@@ -34,6 +36,14 @@ const GLARE: f32 = 1.06;
 const POWER_LUMENS: f32 = 60_000.0;
 const REACH_M: f32 = 30.0;
 const OVER_BAR_M: f32 = 0.5;
+
+/// How often the lamp of an alarm flashes, in times a second, and the share of that in which it
+/// is lit.
+const ALARM_HZ: f64 = 1.3;
+const ALARM_LIT_SHARE: f64 = 0.35;
+/// Where that lamp is from the middle of its box and half its size, in metres.
+const ALARM_LAMP_M: Vec3 = Vec3::new(0.0, 0.06, -0.03);
+const ALARM_HALF_M: Vec3 = Vec3::new(0.05, 0.05, 0.035);
 
 /// The lights of one ambulance.
 #[derive(Debug, Default)]
@@ -87,6 +97,23 @@ impl BeaconLayer {
         let render = ports.render.as_mut();
         let mut seen = BTreeSet::new();
         for entity in &snapshot.entities {
+            if entity.transform.translation.distance(eye) > SEEN_WITHIN_M {
+                continue;
+            }
+            if let Appearance::Primitive {
+                shape: PrimitiveShape::Prop(Prop::AlarmBox),
+                color,
+                ..
+            } = entity.appearance
+            {
+                seen.insert(entity.id);
+                let phase_s = entity.id.0 as f64 * 0.37;
+                let is_lit = calm || ((seconds + phase_s) * ALARM_HZ).fract() < ALARM_LIT_SHARE;
+                let side = usize::from(!is_fire_alarm(color));
+                let bar = ([ALARM_LAMP_M; 2], ALARM_HALF_M);
+                let _ = self.flash(render, entity, bar, is_lit.then_some(side));
+                continue;
+            }
             let Appearance::Figure {
                 kind:
                     kind @ (StandIn::AmbulanceHurrying
@@ -102,9 +129,6 @@ impl BeaconLayer {
             else {
                 continue;
             };
-            if entity.transform.translation.distance(eye) > SEEN_WITHIN_M {
-                continue;
-            }
             seen.insert(entity.id);
             // No two of them flash together.
             let now = lit_at(seconds + entity.id.0 as f64 * 0.37, calm);

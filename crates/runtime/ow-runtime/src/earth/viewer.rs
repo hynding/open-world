@@ -151,6 +151,10 @@ const SHADOWS_BACK_AFTER_S: f64 = 60.0;
 const TOLD_EVERY_M: f64 = 50.0;
 /// The least time between two such lines, in seconds.
 const TOLD_EVERY_S: f64 = 2.0;
+/// How long the eyes of somebody who falls asleep take to shut, in seconds, and how much darker
+/// everything is to shut ones, in stops.
+const EYES_SHUT_IN_S: f64 = 1.2;
+const SHUT_STOPS: f32 = 14.0;
 /// How many times a second the view moves up and down in an earthquake.
 const SHAKE_HZ: f64 = 2.3;
 /// How far the view turns for each metre the ground travels in an
@@ -430,6 +434,8 @@ pub struct EarthViewer {
     /// The dark edge of what is seen through a telescope, and whether the player looks
     /// through one.
     scope: (ScopeEdge, bool),
+    /// How far the player's eyes are shut in sleep, 0 to 1.
+    eyes_shut: f64,
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -878,6 +884,7 @@ impl EarthViewer {
             airliners: AirlinerLayer::default(),
             voyages: VoyageLayer::default(),
             scope: (ScopeEdge::default(), false),
+            eyes_shut: 0.0,
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             kites: KiteLayer::default(),
             flags: FlagLayer::default(),
@@ -4252,7 +4259,14 @@ impl ClientModule for EarthViewer {
             .as_ref()
             .and_then(|play| play.photo.as_ref())
             .map_or(0.0, |photo| photo.stops);
-        let exposure_ev100 = light.exposure_ev100 - opened - stops as f32;
+        let asleep = context
+            .status
+            .is_some_and(|status| status.activity == PlayerActivity::Sleeping);
+        let shuts = if asleep { 1.0 } else { -1.0 } * elapsed / EYES_SHUT_IN_S;
+        self.eyes_shut = (self.eyes_shut + shuts).clamp(0.0, 1.0);
+        // The hours go by behind shut eyes.
+        let shut = self.eyes_shut as f32 * SHUT_STOPS;
+        let exposure_ev100 = light.exposure_ev100 - opened - stops as f32 + shut;
         let mut desc = self.camera.camera_desc(ground, exposure_ev100);
         desc.focus = self.studio.focus().or_else(|| self.photo_focus(context));
         self.studio.copy_frame(context);

@@ -20,6 +20,7 @@ mod drivers;
 mod fares;
 pub(super) mod festive;
 mod film;
+mod fixtures;
 mod grip;
 pub(super) mod guises;
 mod halls;
@@ -61,6 +62,8 @@ pub use doings::DailyWatch;
 pub use fares::FareWatch;
 pub(super) use fares::Shift;
 pub(super) use film::Extra;
+pub use fixtures::FixtureWatch;
+pub(super) use fixtures::Fixtures;
 pub use halls::HallWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
@@ -74,6 +77,8 @@ pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
+pub use sleep::SleepWatch;
+pub(super) use sleep::{Asleep, sleep_prompt};
 pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
@@ -649,8 +654,6 @@ pub(super) struct Town {
     officers: Vec<law::Officer>,
     /// Where the police saw each player last whom they look for.
     last_seen: BTreeMap<PeerId, Geodetic>,
-    /// Who lies asleep, at home or in a hotel.
-    asleep: BTreeSet<PeerId>,
     /// How each player who is at the wheel drives, for the police on patrol.
     driven: BTreeMap<PeerId, patrol::Driven>,
     /// Their helicopters.
@@ -702,7 +705,7 @@ pub(crate) fn inside(corners: &[(f64, f64)], point: (f64, f64)) -> bool {
 }
 
 /// The place a distance east and north of a frame's origin, at a height.
-fn offset(frame: &LocalFrame, east_m: f64, north_m: f64, height_m: f64) -> Geodetic {
+pub(super) fn offset(frame: &LocalFrame, east_m: f64, north_m: f64, height_m: f64) -> Geodetic {
     let at = Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, -north_m)));
     Geodetic::new(at.latitude_rad, at.longitude_rad, height_m)
 }
@@ -873,7 +876,6 @@ impl Town {
             driven_on_s: BTreeMap::new(),
             officers: Vec::new(),
             last_seen: BTreeMap::new(),
-            asleep: BTreeSet::new(),
             driven: BTreeMap::new(),
             eyes: Vec::new(),
             law_watch: LawWatch::default(),
@@ -2062,7 +2064,7 @@ impl PlayServer {
         }
 
         self.step_knocks(dt, context);
-        self.step_sleep(context);
+        self.step_sleep(dt, context);
         self.step_patrols(context);
         self.step_law(dt, context);
         self.step_blocks(context);

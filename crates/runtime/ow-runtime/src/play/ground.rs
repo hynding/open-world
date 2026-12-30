@@ -826,6 +826,13 @@ impl GroundTiles {
         })
     }
 
+    /// The record a building was worked over with if its front door stands open.
+    pub(super) fn open_record(&self, tile: TileId, building: u32) -> Option<u64> {
+        let open = self.doors.stand.get(&tile)?;
+        let opened = open.iter().find(|opened| opened.building == building)?;
+        door_steps(opened.record).map(|_| opened.record)
+    }
+
     /// Works the tiles over in which a door is to be opened or shut. Each
     /// stays as it was until that is done.
     fn step_doors(

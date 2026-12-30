@@ -29,6 +29,7 @@ mod escalator;
 mod facade;
 mod fittings;
 mod foot_shade;
+mod garage;
 mod garden;
 mod glass;
 mod golf;
@@ -98,6 +99,10 @@ pub use fittings::{
     add_fittings, fittings,
 };
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
+pub use garage::{
+    DoorPart, GARAGE_RISE_M, GARAGE_UP, GaragePart, HomeParts, MOST_GARAGE_UP, OPEN_GARAGE, Spot,
+    TapKind, TapPart, home_parts, with_garage,
+};
 pub use garden::gardens_look_alike;
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};

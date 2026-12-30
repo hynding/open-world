@@ -20,6 +20,7 @@
 //! [`lettering`] writes words in pieces, for signs.
 
 mod assembly;
+mod bells;
 mod carousel;
 mod drop;
 mod escalator;
@@ -34,6 +35,7 @@ mod track;
 mod wheel;
 
 pub use assembly::{Assembly, AssemblyError, Connection, Part, Piece, PieceShape, Placed};
+pub use bells::BellRules;
 pub use carousel::{Carousel, CarouselError, CarouselShape, Mount};
 pub use drop::{DropError, DropLeg, DropShape, DropTower};
 pub use escalator::EscalatorRules;

@@ -166,6 +166,7 @@ impl PlayServer {
         );
         let middle = over.to_ecef();
         self.noise.make(NoiseKind::Blast, middle, energy_j);
+        self.bells.smells_smoke(middle);
         self.blasts.recent.push(Recent {
             at_s: now_s,
             middle,

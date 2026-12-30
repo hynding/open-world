@@ -440,6 +440,10 @@ core crate, and any exception to the engineering standards.
 | [0820](0820-weather-warnings-come-on-the-phone.md) | Warnings of the weather come on the phone |
 | [0821](0821-films-are-cut-from-moments-of-play.md) | Films are cut from moments of play that the client keeps |
 | [0822](0822-the-core-is-given-copies-of-frames.md) | The core can ask for a copy of a frame, and for a focus |
+| [0830](0830-sleepers-lie-down.md) | Whoever sleeps lies down with shut eyes, until the morning or the evening |
+| [0831](0831-garages-driven-into.md) | The garage of a house a player owns is a room with a door that opens |
+| [0832](0832-doors-taps-and-beds.md) | Doors, taps and beds in a house are worked where they are |
+| [0833](0833-alarms-of-buildings.md) | Buildings have burglar alarms and halls have fire alarms |
 | [0840](0840-a-saved-hitch-is-found-again.md) | What was hitched when a game was saved is hitched when it goes on |
 | [0841](0841-a-car-stands-where-it-is-near-level.md) | A car left to itself stands where the ground is nearly level |
 | [0842](0842-the-camera-goes-back-for-what-is-towed.md) | The camera goes back for what is towed |

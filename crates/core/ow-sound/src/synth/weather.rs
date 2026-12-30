@@ -196,6 +196,21 @@ pub(super) fn brook() -> Tape {
     out
 }
 
+pub(super) fn running_tap() -> Tape {
+    // A thin fall of water into a basin: mostly hiss, and the drops that ring as they land.
+    let seconds = 4.0;
+    let mut out = Tape::noise(seconds + 0.5, 481)
+        .band(3_200.0, 0.4)
+        .with(&Tape::noise(seconds + 0.5, 482).band(1_100.0, 0.7), 0.6)
+        .seamless(0.5)
+        .shaped(|t| 0.5 + 0.08 * wander(t, seconds, 7.0, 481));
+    let drop = Tape::tone(0.06, |t| 900.0 + 9_000.0 * t, &[1.0]).struck(0.001, 0.012);
+    for (at, size) in scattered(seconds, 30.0, 483) {
+        out = out.round(&drop, at, 0.1 + 0.25 * size);
+    }
+    out
+}
+
 pub(super) fn city() -> Tape {
     // Tyres and engines by the thousand, dulled by a mile of air.
     let seconds = 16.0;
