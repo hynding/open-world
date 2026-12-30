@@ -684,7 +684,10 @@ impl PlayServer {
                         })
                         .filter_map(|at| {
                             let out = (at - panel.lies.translation).as_vec3();
-                            if !is_wall && out.dot(upper) > 0.0 {
+                            // Where it was a tick ago counts too: the nose of a car that
+                            // drives up quickly dips into a ramp before the wheels lift it.
+                            let was_out = out - car.velocity * dt as f32;
+                            if !is_wall && out.dot(upper).max(was_out.dot(upper)) > 0.0 {
                                 return None;
                             }
                             let (away_m, nearest) = from_box_m(at, &panel.lies, panel.size_m);
