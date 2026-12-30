@@ -38,6 +38,17 @@ pub enum RuleError {
         /// The rule's name.
         name: String,
     },
+    /// A value was past what the model can work with.
+    OutOfRange {
+        /// The rule's name.
+        name: String,
+        /// The value it was given.
+        value: f64,
+        /// The least it may be.
+        least: f64,
+        /// The most it may be.
+        most: f64,
+    },
 }
 
 impl fmt::Display for RuleError {
@@ -48,6 +59,12 @@ impl fmt::Display for RuleError {
             }
             Self::NotFinite { name } => write!(f, "rule {name} is not a finite number"),
             Self::UnknownRule { name } => write!(f, "no model reads a rule named {name}"),
+            Self::OutOfRange {
+                name,
+                value,
+                least,
+                most,
+            } => write!(f, "rule {name} may be {least} to {most} and not {value}"),
         }
     }
 }
@@ -160,9 +177,12 @@ impl RuleSet {
 /// Declares a struct of tunable numbers, each with a rule name, a default and
 /// a description that says its unit.
 ///
+/// A default may be followed by the least and the most the number may be, as
+/// in `share: 0.5 => (0.0, 1.0)`. A rule set that goes past them is refused.
+///
 /// The struct gets `Default`, `RULES` (every rule name), `apply` (take the
 /// values a rule set names, and report names under the struct's prefix that
-/// it does not read) and `rule_set`.
+/// it does not read), `rule_set` and `range`.
 #[macro_export]
 macro_rules! rule_struct {
     (
@@ -170,7 +190,7 @@ macro_rules! rule_struct {
         pub struct $name:ident under $prefix:literal {
             $(
                 $(#[$field_meta:meta])*
-                $field:ident: $default:expr,
+                $field:ident: $default:expr $(=> ($least:expr, $most:expr))?,
             )+
         }
     ) => {
@@ -198,6 +218,8 @@ macro_rules! rule_struct {
             /// Takes the values a rule set names. A name under this model's
             /// prefix that it does not read is an error, so a misspelt rule
             /// is noticed.
+            ///
+            /// Nothing is taken from a rule set with an error in it.
             pub fn apply(&mut self, rules: &$crate::RuleSet) -> Result<(), $crate::RuleError> {
                 if let Some(name) = rules
                     .unknown_under(concat!($prefix, "."), Self::RULES)
@@ -205,12 +227,36 @@ macro_rules! rule_struct {
                 {
                     return Err($crate::RuleError::UnknownRule { name: (*name).to_owned() });
                 }
+                for name in Self::RULES {
+                    if let (Some(value), Some((least, most))) = (rules.get(name), Self::range(name))
+                        && !(least..=most).contains(&value)
+                    {
+                        return Err($crate::RuleError::OutOfRange {
+                            name: (*name).to_owned(),
+                            value,
+                            least,
+                            most,
+                        });
+                    }
+                }
                 $(
                     if let Some(value) = rules.get(concat!($prefix, ".", stringify!($field))) {
                         self.$field = value;
                     }
                 )+
                 Ok(())
+            }
+
+            /// The least and the most a rule of this model may be, by its name, if there
+            /// is such a limit.
+            pub fn range(name: &str) -> Option<(f64, f64)> {
+                $($(
+                    if name == concat!($prefix, ".", stringify!($field)) {
+                        return Some(($least, $most));
+                    }
+                )?)+
+                let _ = name;
+                None
             }
 
             /// Every value as a rule set.
@@ -237,7 +283,7 @@ mod tests {
             /// Speed in metres per second.
             speed_m_s: 3.0,
             /// Height in metres.
-            height_m: 1.8,
+            height_m: 1.8 => (0.5, 2.5),
         }
     }
 
@@ -291,6 +337,20 @@ mod tests {
         let mut back = Sample::default();
         back.apply(&sample.rule_set()).unwrap();
         assert_eq!(back, sample);
+    }
+
+    #[test]
+    fn a_value_past_its_range_is_refused_and_nothing_is_taken() {
+        let mut sample = Sample::default();
+        let wrong = RuleSet::parse("sample.speed_m_s 9\nsample.height_m 40").unwrap();
+        let refused = sample.apply(&wrong).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "rule sample.height_m may be 0.5 to 2.5 and not 40"
+        );
+        assert_eq!(sample, Sample::default());
+        assert_eq!(Sample::range("sample.height_m"), Some((0.5, 2.5)));
+        assert_eq!(Sample::range("sample.speed_m_s"), None);
     }
 
     #[test]

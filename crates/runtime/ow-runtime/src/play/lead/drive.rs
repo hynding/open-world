@@ -9,7 +9,9 @@
 //! server is heard, how fast the car really went and turned is set
 //! against how fast the shadow did, and the shadow is put right.
 
+use crate::play::server::laws::car_in_world;
 use ow_math::{DVec3, Quat, Vec3};
+use ow_nature::NatureRules;
 use ow_rules::{RuleError, RuleSet};
 use ow_session::PlayerInput;
 use ow_terrain::Ground;
@@ -120,6 +122,8 @@ pub(crate) struct CarLead {
     tune: TuneRules,
     /// What the ground does.
     ground: GroundRules,
+    /// What the world is like.
+    nature: NatureRules,
     /// How far the car's parts have been made better.
     stages: TuneStages,
     now: Pose,
@@ -148,6 +152,7 @@ impl CarLead {
             kind: CarKind::Saloon,
             tune: TuneRules::default(),
             ground: GroundRules::default(),
+            nature: NatureRules::default(),
             stages: TuneStages::default(),
             now: Pose::default(),
             velocity: Vec3::ZERO,
@@ -168,7 +173,10 @@ impl CarLead {
         tune.apply(rules)?;
         let mut ground = GroundRules::default();
         ground.apply(rules)?;
-        *self = Self::new(in_force);
+        let mut nature = NatureRules::default();
+        nature.apply(rules)?;
+        *self = Self::new(car_in_world(&in_force, &nature));
+        self.nature = nature;
         self.tune = tune;
         self.ground = ground;
         Ok(())
@@ -177,10 +185,11 @@ impl CarLead {
     /// Forgets everything: the player is not driving, or not led.
     pub(crate) fn rest(&mut self) {
         if self.heard.is_some() || !self.unanswered.is_empty() {
-            let (tune, ground) = (self.tune, self.ground);
+            let (tune, ground, nature) = (self.tune, self.ground, self.nature);
             *self = Self::new(self.made);
             self.tune = tune;
             self.ground = ground;
+            self.nature = nature;
         }
     }
 
@@ -200,7 +209,9 @@ impl CarLead {
 
     /// Goes on over ground of this kind in this weather.
     pub(crate) fn stands_on(&mut self, ground: Ground, weather: &Weather) {
-        self.car.footing = self.ground.footing(ground, weather.wetness, weather.grip());
+        self.car.footing =
+            self.ground
+                .footing(ground, weather.wetness, weather.grip() * self.nature.grip);
     }
 
     /// Notes controls as they are sent. `seconds` is how long they stand
@@ -249,7 +260,7 @@ impl CarLead {
             rotation,
             linear_velocity: self.velocity,
             angular_velocity: Vec3::Y * -self.turning_rad_s,
-            gravity: Vec3::Y * -GRAVITY_M_S2,
+            gravity: Vec3::Y * -self.nature.gravity_m_s2 as f32,
         };
         let (mut force, mut turn_n_m) = (Vec3::ZERO, 0.0);
         for one in self.car.step(dt, &controls, &view, &contacts) {

@@ -607,6 +607,10 @@ fn lies_there(lane: &Lane, closure: &Closure) -> Vec<(Transform, Appearance)> {
     lies
 }
 
+/// How dense the cones and barrels are on the whole, in kilograms per cubic metre: they
+/// float.
+const DENSE_KG_M3: f64 = 600.0;
+
 /// Makes something that stands on a wide, heavy foot and can be knocked over.
 fn loose_body(
     physics: &mut dyn PhysicsPort,
@@ -640,5 +644,11 @@ fn loose_body(
         body,
         entity,
         mass_kg: thing.mass_kg,
+        loose: Some(ow_nature::Loose {
+            half_m: (size * 0.5).as_dvec3(),
+            middle_m: DVec3::ZERO,
+            mass_kg: f64::from(thing.mass_kg),
+            takes_m3: [f64::from(thing.mass_kg) / DENSE_KG_M3 * 0.5; 2],
+        }),
     })
 }

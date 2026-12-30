@@ -101,6 +101,8 @@ pub(in crate::play::server) struct Limp<'a> {
     pub(in crate::play::server) room: usize,
     /// The height of the sea's surface, in metres above the ellipsoid.
     pub(in crate::play::server) sea_m: f64,
+    /// The pull of gravity in metres per second squared.
+    pub(in crate::play::server) gravity_m_s2: f64,
     pub(in crate::play::server) physics: &'a mut dyn PhysicsPort,
 }
 
@@ -163,7 +165,7 @@ impl Person {
         if self.composure.is_flat() {
             let water = under
                 .filter(|under| *under < limp.sea_m)
-                .map(|_| limp.sea_m);
+                .map(|_| (limp.sea_m, limp.gravity_m_s2));
             let landed = ragdoll.step(dt, under, water, &limp.rules, limp.physics, world);
             self.place = ragdoll.place();
             return landed;
@@ -568,6 +570,7 @@ impl PlayServer {
             rules: self.ragdoll_rules,
             room,
             sea_m: self.config.ocean.level_m(),
+            gravity_m_s2: self.gear.nature.gravity_m_s2,
             physics: context.ports.physics.as_mut(),
         };
         let landed = self

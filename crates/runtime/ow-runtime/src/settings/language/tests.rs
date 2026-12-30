@@ -189,6 +189,14 @@ fn every_line_of_the_settings_is_in_every_book() {
     for page in [Key::Digit4, Key::Digit8, Key::Digit9] {
         ways.push(vec![Key::Digit3, page]);
     }
+    // The physics, as each of its choices reads one after the other.
+    for (choice, times) in [(Key::Digit1, 3), (Key::Digit2, 5), (Key::Digit3, 1)] {
+        for more in 0..times {
+            let mut way = vec![Key::Digit3, Key::Digit8, Key::Digit8];
+            way.extend([choice].repeat(more + 1));
+            ways.push(way);
+        }
+    }
     for more in 0..3 {
         let mut way = vec![Key::Digit3, Key::Digit4, Key::Digit1];
         way.extend([Key::Digit6].repeat(more));
@@ -314,5 +322,47 @@ fn the_maker_of_challenges_speaks_it() {
         ),
     ] {
         assert_eq!(spanish(line), said);
+    }
+}
+
+#[test]
+fn a_mission_is_told_in_spanish() {
+    for (text, said) in [
+        ("8 Jobs", "8 Encargos"),
+        (
+            "Rosa Delmar: You there! Have you got good eyes?",
+            "Rosa Delmar: ¡Eh, tú! ¿Tienes buena vista?",
+        ),
+        (
+            "2 Here it is. Keep your money.",
+            "2 Aquí está. Guárdate el dinero.",
+        ),
+        (
+            "1 The ring in the sand: done, do it again",
+            "1 El anillo en la arena: hecho, repetir",
+        ),
+        (
+            "3 Where does Theo go?: 120 m to the north",
+            "3 ¿Adónde va Theo?: 120 m al norte",
+        ),
+        (
+            "Go after Theo. Stay out of his sight, and do not lose him. (30 m north-west)",
+            "Sigue a Theo. Que no te vea, y no lo pierdas. (30 m al noroeste)",
+        ),
+        (
+            "Press E to pick up the ring",
+            "Pulsa E para recoger: anillo",
+        ),
+        (
+            "You are on this: Down from the ridge",
+            "Estás en esto: Bajar de la loma",
+        ),
+        ("You hurt Theo Ashby.", "Has hecho daño a Theo Ashby."),
+        (
+            "A marker shows where Nell Okada is.",
+            "Una marca muestra dónde está Nell Okada.",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
     }
 }

@@ -1,7 +1,8 @@
 //! Following a player through a scenario.
 
 use crate::timing::minutes;
-use crate::{Goal, Outcome, Scenario};
+use crate::{Effect, Goal, Need, Next, Outcome, Scenario, Talk};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The mean radius of the Earth in metres, for distances between two places.
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
@@ -82,6 +83,48 @@ pub enum ScenarioEvent {
     /// A finished timed scenario is back at its first step, to be tried
     /// again.
     Again,
+    /// A mission does something to its world.
+    Does(Effect),
+    /// A mission is over, with this of its endings, counted from 0.
+    Ended(usize),
+    /// A mission was dropped before it ended.
+    Left,
+}
+
+/// What is known of a member of a mission's cast.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct KnownMember {
+    /// Where they are, as a latitude and a longitude in degrees; `None` while
+    /// they are not in the world.
+    pub at: Option<(f64, f64)>,
+    /// Whether they are on their way to somewhere by themselves.
+    pub goes: bool,
+    /// Whether the player has done them harm since the last checkpoint.
+    pub harmed: bool,
+    /// Whether they went along with the player and were left behind.
+    pub lost: bool,
+}
+
+/// What a mission has to know of its world.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Known {
+    /// Each member of the cast.
+    pub cast: Vec<KnownMember>,
+    /// What the player has in money, in cents.
+    pub money_cents: i64,
+    /// How many of each item that the mission names the player carries.
+    pub items: BTreeMap<String, u32>,
+}
+
+/// Where a mission goes on from after something went wrong, or another day.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Checkpoint {
+    /// The step, counted from 0.
+    pub step: usize,
+    /// What was noted by then.
+    pub marks: BTreeSet<String>,
+    /// Which of its things had been picked up.
+    pub taken: BTreeSet<usize>,
 }
 
 /// A scenario in progress.
@@ -104,6 +147,15 @@ pub struct Runner {
     /// Whether the player still stands at the start line, where they finished the last
     /// attempt: the next begins when they come back to it.
     lingers: bool,
+    /// How far each of the other ways on from the step in progress is done.
+    ways: Vec<f64>,
+    /// What the mission has noted, and which of its things were picked up.
+    marks: BTreeSet<String>,
+    taken: BTreeSet<usize>,
+    checkpoint: Checkpoint,
+    /// How the mission ended, once it has.
+    ending: Option<usize>,
+    known: Known,
 }
 
 /// The distance over the ground between two places, each a latitude and a
@@ -150,7 +202,172 @@ impl Runner {
             ended_for_s: 0.0,
             failure: None,
             lingers: false,
+            ways: Vec::new(),
+            marks: BTreeSet::new(),
+            taken: BTreeSet::new(),
+            checkpoint: Checkpoint::default(),
+            ending: None,
+            known: Known::default(),
         }
+    }
+
+    /// Takes up a mission at a checkpoint. One that is not in it is taken for
+    /// its beginning.
+    pub fn go_on_from(&mut self, checkpoint: Checkpoint) {
+        let is_there = checkpoint.step < self.scenario.steps.len();
+        self.checkpoint = if is_there {
+            checkpoint
+        } else {
+            Checkpoint::default()
+        };
+        self.back_to_checkpoint();
+        self.failure = None;
+    }
+
+    /// How the mission stands now, as something to go on from.
+    pub fn now(&self) -> Checkpoint {
+        Checkpoint {
+            step: self.step,
+            marks: self.marks.clone(),
+            taken: self.taken.clone(),
+        }
+    }
+
+    /// Where the mission goes on from after something went wrong.
+    pub fn checkpoint(&self) -> &Checkpoint {
+        &self.checkpoint
+    }
+
+    /// Whether this of the mission's things has been picked up, and whether
+    /// the step in progress is about it.
+    pub fn thing(&self, thing: usize) -> (bool, bool) {
+        let step = self.scenario.steps.get(self.step);
+        let is_asked = step.is_some_and(|step| {
+            step.goal == Goal::Take(thing)
+                || step.ways.iter().any(|way| way.goal == Goal::Take(thing))
+        });
+        (self.taken.contains(&thing), is_asked)
+    }
+
+    /// The player picks up this of the mission's things.
+    pub fn pick_up(&mut self, thing: usize) {
+        self.taken.insert(thing);
+    }
+
+    /// Tells the runner how the mission's world stands.
+    pub fn know(&mut self, known: Known) {
+        self.known = known;
+    }
+
+    /// Whether what an answer asks for is there.
+    fn has(&self, need: &Need) -> bool {
+        match need {
+            Need::Money(cents) => self.known.money_cents >= *cents,
+            Need::Item(item, count) => self.known.items.get(item).is_some_and(|has| has >= count),
+            Need::Mark(word) => self.marks.contains(word),
+            Need::NoMark(word) => !self.marks.contains(word),
+        }
+    }
+
+    /// The talk the step in progress asks for: with which member of the cast,
+    /// what is said, and which of the answers can be given, by their number in
+    /// it.
+    pub fn talk(&self) -> Option<(usize, &Talk, Vec<usize>)> {
+        let step = self.scenario.steps.get(self.step)?;
+        let Goal::Talk(member) = step.goal else {
+            return None;
+        };
+        let talk = step.talk.as_ref()?;
+        let open = (talk.answers.iter().enumerate())
+            .filter(|(_, answer)| answer.needs.iter().all(|need| self.has(need)))
+            .map(|(index, _)| index)
+            .collect();
+        Some((member, talk, open))
+    }
+
+    /// The player gives this answer, by its number in the talk. Nothing
+    /// happens if it cannot be given.
+    pub fn answer(&mut self, answer: usize) -> Vec<ScenarioEvent> {
+        let Some((_, talk, open)) = self.talk() else {
+            return Vec::new();
+        };
+        let Some(given) = talk.answers.get(answer).filter(|_| open.contains(&answer)) else {
+            return Vec::new();
+        };
+        let (next, effects) = (given.next, given.effects.clone());
+        self.failure = None;
+        self.go_on(next, effects)
+    }
+
+    /// Leaves the step in progress of a mission for another.
+    fn go_on(&mut self, next: Option<Next>, effects: Vec<Effect>) -> Vec<ScenarioEvent> {
+        let mut events = vec![ScenarioEvent::StepDone(self.step)];
+        let mut is_kept = !effects.is_empty();
+        self.marks
+            .extend(effects.iter().filter_map(|effect| match effect {
+                Effect::Mark(word) => Some(word.clone()),
+                _ => None,
+            }));
+        events.extend(effects.into_iter().map(ScenarioEvent::Does));
+        self.progress = 0.0;
+        self.ways.clear();
+        match next.unwrap_or(Next::Step(self.step + 1)) {
+            Next::Step(step) => {
+                self.step = step;
+                let steps = &self.scenario.steps;
+                is_kept |= steps.get(step).is_some_and(|step| step.stage.is_some());
+                if is_kept {
+                    self.checkpoint = Checkpoint {
+                        step,
+                        marks: self.marks.clone(),
+                        taken: self.taken.clone(),
+                    };
+                }
+            }
+            Next::End(ending) => {
+                self.step = self.scenario.steps.len();
+                self.ending = Some(ending);
+                self.failure = None;
+                let effects = self.scenario.plot.endings.get(ending);
+                let effects = effects.map(|ending| ending.effects.clone());
+                events.extend(effects.into_iter().flatten().map(ScenarioEvent::Does));
+                events.push(ScenarioEvent::Ended(ending));
+            }
+            Next::Fail(failure) => {
+                let reason = self.scenario.plot.failures.get(failure);
+                let reason = reason.map(|failure| failure.text.clone());
+                events.extend(self.fail(&reason.unwrap_or_default()));
+            }
+            Next::Leave => events.push(ScenarioEvent::Left),
+        }
+        events
+    }
+
+    fn back_to_checkpoint(&mut self) {
+        self.step = self.checkpoint.step;
+        self.marks.clone_from(&self.checkpoint.marks);
+        self.taken.clone_from(&self.checkpoint.taken);
+        self.progress = 0.0;
+        self.ways.clear();
+        self.ending = None;
+        self.ended_for_s = 0.0;
+        for member in &mut self.known.cast {
+            (member.harmed, member.lost) = (false, false);
+        }
+    }
+
+    /// Where the step in progress puts a marker for everybody to see: its
+    /// place, but not somebody who is followed.
+    pub fn marker(&self) -> Option<(f64, f64)> {
+        let is_followed = match self.scenario.steps.get(self.step)?.goal {
+            Goal::Arrive { member, .. } | Goal::Near { member, .. } | Goal::Talk(member) => {
+                self.known.cast.get(member).is_some_and(|known| known.goes)
+            }
+            Goal::Take(_) => true,
+            _ => false,
+        };
+        let (latitude_deg, longitude_deg, _) = self.target().filter(|_| !is_followed)?;
+        Some((latitude_deg, longitude_deg))
     }
 
     /// Puts the scenario at a step, counted from 0, so much of it done and
@@ -196,6 +413,28 @@ impl Runner {
                 within_m,
                 ..
             } => Some((latitude_deg, longitude_deg, within_m)),
+            Goal::Arrive {
+                member,
+                latitude_deg,
+                longitude_deg,
+                within_m,
+            } => match self.known.cast.get(member) {
+                // Where they go is for the player to find out.
+                Some(KnownMember {
+                    at: Some((latitude_deg, longitude_deg)),
+                    goes: true,
+                    ..
+                }) => Some((*latitude_deg, *longitude_deg, 0.0)),
+                _ => Some((latitude_deg, longitude_deg, within_m)),
+            },
+            Goal::Talk(member) | Goal::Near { member, .. } => {
+                let known = self.known.cast.get(member).and_then(|known| known.at);
+                let (latitude_deg, longitude_deg) = known.or_else(|| {
+                    let member = self.scenario.plot.cast.get(member)?;
+                    Some((member.latitude_deg, member.longitude_deg))
+                })?;
+                Some((latitude_deg, longitude_deg, 0.0))
+            }
             _ => None,
         }
     }
@@ -214,7 +453,11 @@ impl Runner {
     /// scenario that is finished or has no steps.
     pub fn fail(&mut self, reason: &str) -> Option<ScenarioEvent> {
         self.current_step()?;
-        self.rewind();
+        if self.scenario.is_mission() {
+            self.back_to_checkpoint();
+        } else {
+            self.rewind();
+        }
         self.failure = Some(reason.to_owned());
         Some(ScenarioEvent::Failed(reason.to_owned()))
     }
@@ -254,7 +497,10 @@ impl Runner {
             return format!("{medal}! {:.1} seconds.", outcome.seconds);
         }
         let Some(step) = self.scenario.steps.get(self.step) else {
-            return String::new();
+            let ending = self
+                .ending
+                .and_then(|at| self.scenario.plot.endings.get(at));
+            return ending.map_or(String::new(), |ending| ending.text.clone());
         };
         let mut told = String::new();
         if let Some(reason) = &self.failure {
@@ -330,7 +576,17 @@ impl Runner {
             Goal::Jump(n) => n,
             Goal::Look(rad) => rad,
             Goal::Speed(m_s) => m_s,
-            Goal::Enter | Goal::Exit | Goal::Reach { .. } | Goal::Script => 1.0,
+            Goal::Near { for_s, .. } => for_s,
+            Goal::Have(count) => count,
+            Goal::Enter
+            | Goal::Exit
+            | Goal::Reach { .. }
+            | Goal::Script
+            | Goal::Talk(_)
+            | Goal::Arrive { .. }
+            | Goal::Far { .. }
+            | Goal::Harm(_)
+            | Goal::Take(_) => 1.0,
         };
         (self.progress / needed.max(f64::EPSILON)).clamp(0.0, 1.0)
     }
@@ -363,69 +619,17 @@ impl Runner {
         let Some(step) = self.scenario.steps.get(self.step) else {
             return events;
         };
-        let moved = seen.moved_m.max(0.0);
-        let done = match step.goal {
-            Goal::Travel(m) => {
-                if matches!(seen.activity, Activity::OnFoot | Activity::Airborne) {
-                    self.progress += moved;
-                }
-                self.progress >= m
-            }
-            Goal::Swim(m) => {
-                if seen.activity == Activity::Swimming {
-                    self.progress += moved;
-                }
-                self.progress >= m
-            }
-            Goal::Drive(m) => {
-                if seen.activity == Activity::Driving {
-                    self.progress += moved;
-                }
-                self.progress >= m
-            }
-            Goal::Sprint(s) => {
-                if seen.sprinting {
-                    self.progress += dt;
-                }
-                self.progress >= s
-            }
-            Goal::Wait(s) => {
-                self.progress += dt;
-                self.progress >= s
-            }
-            Goal::Jump(n) => {
-                if seen.jumped {
-                    self.progress += 1.0;
-                }
-                self.progress >= n
-            }
-            Goal::Look(rad) => {
-                self.progress += seen.looked_rad.abs();
-                self.progress >= rad
-            }
-            Goal::Speed(m_s) => {
-                if seen.activity == Activity::Driving {
-                    self.progress = self.progress.max(seen.speed_m_s);
-                }
-                self.progress >= m_s
-            }
-            Goal::Script => seen.script_done,
-            Goal::Enter => seen.activity == Activity::Driving,
-            Goal::Exit => was == Activity::Driving && seen.activity != Activity::Driving,
-            Goal::Reach {
-                latitude_deg,
-                longitude_deg,
-                within_m,
-                on_foot,
-            } => {
-                let is_there = distance_m(
-                    (seen.latitude_deg, seen.longitude_deg),
-                    (latitude_deg, longitude_deg),
-                ) <= within_m;
-                self.lingers &= is_there;
-                (!on_foot || seen.activity == Activity::OnFoot) && is_there && !self.lingers
-            }
-        };
+        if let Goal::Reach { .. } = step.goal {
+            self.lingers &= self.is_at_target((seen.latitude_deg, seen.longitude_deg));
+        }
+        let mut progress = self.progress;
+        let done =
+            self.is_done((step.goal, &step.function), &mut progress, (seen, was)) && !self.lingers;
+        self.progress = progress;
+        if self.scenario.is_mission() {
+            events.extend(self.observe_mission(done, (seen, was)));
+            return events;
+        }
         if done {
             events.push(ScenarioEvent::StepDone(self.step));
             self.step += 1;
@@ -438,6 +642,135 @@ impl Runner {
             }
         }
         events
+    }
+
+    /// What becomes of a mission in one tick, `done` saying whether what the
+    /// step in progress asks is.
+    fn observe_mission(
+        &mut self,
+        done: bool,
+        seen: (&Observation, Activity),
+    ) -> Vec<ScenarioEvent> {
+        let Some(step) = self.scenario.steps.get(self.step) else {
+            return Vec::new();
+        };
+        if done {
+            let (next, effects) = (step.next, step.effects.clone());
+            return self.go_on(next, effects);
+        }
+        let mut ways = std::mem::take(&mut self.ways);
+        ways.resize(step.ways.len(), 0.0);
+        // Every one goes on, even in the tick another is taken.
+        let mut taken = None;
+        for (way, progress) in step.ways.iter().zip(&mut ways) {
+            let is_done = self.is_done((way.goal, &way.function), progress, seen);
+            if is_done && taken.is_none() {
+                taken = Some((way.next, way.effects.clone()));
+            }
+        }
+        if let Some((next, effects)) = taken {
+            return self.go_on(Some(next), effects);
+        }
+        // Nobody goes on with a player who harms them or leaves them behind,
+        // unless the step says what comes of it.
+        let reason = self
+            .known
+            .cast
+            .iter()
+            .zip(&self.scenario.plot.cast)
+            .find_map(|(known, member)| match (known.harmed, known.lost) {
+                (true, _) => Some(format!("You hurt {}.", member.name)),
+                (_, true) => Some(format!("You left {} behind.", member.name)),
+                _ => None,
+            });
+        self.ways = ways;
+        reason
+            .and_then(|reason| self.fail(&reason))
+            .into_iter()
+            .collect()
+    }
+
+    /// Whether a goal is reached, adding what was done this tick to how far
+    /// it was: metres, seconds, radians or times.
+    fn is_done(
+        &self,
+        (goal, item): (Goal, &str),
+        progress: &mut f64,
+        (seen, was): (&Observation, Activity),
+    ) -> bool {
+        let dt = seen.dt_seconds.max(0.0);
+        let moved = seen.moved_m.max(0.0);
+        let here = (seen.latitude_deg, seen.longitude_deg);
+        let member = |member: usize| self.known.cast.get(member).copied().unwrap_or_default();
+        let from_m = |who: usize| member(who).at.map(|at| distance_m(here, at));
+        let mut counts = |is_so: bool, by: f64, needed: f64| {
+            if is_so {
+                *progress += by;
+            }
+            *progress >= needed
+        };
+        match goal {
+            Goal::Travel(m) => counts(
+                matches!(seen.activity, Activity::OnFoot | Activity::Airborne),
+                moved,
+                m,
+            ),
+            Goal::Swim(m) => counts(seen.activity == Activity::Swimming, moved, m),
+            Goal::Drive(m) => counts(seen.activity == Activity::Driving, moved, m),
+            Goal::Sprint(s) => counts(seen.sprinting, dt, s),
+            Goal::Wait(s) => counts(true, dt, s),
+            Goal::Jump(n) => counts(seen.jumped, 1.0, n),
+            Goal::Look(rad) => counts(true, seen.looked_rad.abs(), rad),
+            Goal::Speed(m_s) => {
+                if seen.activity == Activity::Driving {
+                    *progress = progress.max(seen.speed_m_s);
+                }
+                *progress >= m_s
+            }
+            Goal::Script => seen.script_done,
+            Goal::Enter => seen.activity == Activity::Driving,
+            Goal::Exit => was == Activity::Driving && seen.activity != Activity::Driving,
+            Goal::Reach {
+                latitude_deg,
+                longitude_deg,
+                within_m,
+                on_foot,
+            } => {
+                (!on_foot || seen.activity == Activity::OnFoot)
+                    && distance_m(here, (latitude_deg, longitude_deg)) <= within_m
+            }
+            // It is done by an answer.
+            Goal::Talk(_) => false,
+            Goal::Arrive {
+                member: who,
+                latitude_deg,
+                longitude_deg,
+                within_m,
+            } => (member(who).at)
+                .is_some_and(|at| distance_m(at, (latitude_deg, longitude_deg)) <= within_m),
+            Goal::Near {
+                member: who,
+                within_m,
+                for_s,
+            } => {
+                if from_m(who).is_some_and(|away_m| away_m <= within_m) {
+                    *progress += dt;
+                } else {
+                    *progress = 0.0;
+                }
+                *progress >= for_s
+            }
+            Goal::Far {
+                member: who,
+                beyond_m,
+            } => from_m(who).is_some_and(|away_m| away_m > beyond_m),
+            Goal::Harm(who) => member(who).harmed,
+            Goal::Take(thing) => self.taken.contains(&thing),
+            Goal::Have(count) => {
+                *progress = f64::from(self.known.items.get(item).copied().unwrap_or(0));
+                *progress >= count
+            }
+        }
     }
 }
 

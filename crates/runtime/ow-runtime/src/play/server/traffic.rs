@@ -674,6 +674,8 @@ pub(super) struct Traffic {
     settled: BTreeSet<TileId>,
     /// The stretches that road works close.
     closed: Vec<works::Closure>,
+    /// How fast everybody goes for the grip there is in this world, as a share of usual.
+    pub(super) pace: f64,
     /// How drivers make way for a siren.
     emergency: EmergencyRules,
     /// When garbage trucks come, and the tiles they come to now.
@@ -1116,6 +1118,7 @@ impl Traffic {
             lights: BTreeMap::new(),
             dark: false,
             settled: BTreeSet::new(),
+            pace: 1.0,
             closed: Vec::new(),
             since_filled: FILL_EVERY_TICKS,
             touching: BTreeSet::new(),
@@ -2268,7 +2271,8 @@ impl Traffic {
                     weather.visibility_m,
                     lane.class.speed_m_s(),
                     self.rules.braking_m_s2,
-                );
+                )
+                * self.pace;
             let usual = if turn.is_some_and(|turn| turn.is_corner()) {
                 usual.min(self.rules.corner_m_s)
             } else if corner {
@@ -2811,6 +2815,7 @@ impl PlayServer {
             }
         }));
         let weather = self.weather;
+        self.traffic.pace = super::laws::traffic_pace(&self.gear.nature);
         self.traffic.drive(
             dt,
             &self.ground,

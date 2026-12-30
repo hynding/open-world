@@ -3,12 +3,14 @@
 # record in docs/adr/.
 ow-math
 ow-geo
+ow-props
 ow-wire
 ow-terrain
 ow-built
 ow-world
 ow-sky
 ow-rules
+ow-nature
 ow-ocean
 ow-assembly
 ow-bodies

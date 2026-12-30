@@ -1,0 +1,15 @@
+[package]
+name = "ow-nature"
+description = "What the world itself is like: the pull of gravity, how thick air and water are, how well things grip and bounce."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true

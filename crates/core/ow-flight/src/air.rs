@@ -2,26 +2,6 @@
 
 use ow_math::DVec3;
 
-/// The pull of gravity in metres per second squared.
-pub const GRAVITY_M_S2: f64 = 9.806_65;
-/// The density of air at sea level in kilograms per cubic metre.
-const SEA_LEVEL_DENSITY_KG_M3: f64 = 1.225;
-/// The height over which the air thins by a factor of e, in metres.
-const SCALE_HEIGHT_M: f64 = 8_500.0;
-/// The greatest height the thinning is worked out for, in metres.
-const TOP_M: f64 = 40_000.0;
-
-/// The density of the air at a height above sea level, in kilograms per
-/// cubic metre. It thins by about a tenth for each kilometre climbed.
-pub fn air_density_kg_m3(height_m: f64) -> f64 {
-    let height = if height_m.is_finite() {
-        height_m.clamp(-500.0, TOP_M)
-    } else {
-        0.0
-    };
-    SEA_LEVEL_DENSITY_KG_M3 * (-height / SCALE_HEIGHT_M).exp()
-}
-
 /// The compass heading a velocity points along, in radians clockwise from
 /// north, or `None` when it has almost no sideways part.
 pub fn heading_of(velocity: DVec3) -> Option<f64> {
@@ -64,14 +44,6 @@ pub(crate) fn substeps(dt_seconds: f64) -> (u32, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_air_thins_with_height() {
-        assert!((air_density_kg_m3(0.0) - 1.225).abs() < 1e-9);
-        let at_3_km = air_density_kg_m3(3_000.0);
-        assert!((0.82..0.92).contains(&at_3_km), "{at_3_km}");
-        assert!(air_density_kg_m3(f64::NAN) > 1.0);
-    }
 
     #[test]
     fn headings_run_clockwise_from_north() {

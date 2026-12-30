@@ -78,6 +78,8 @@ pub(super) struct Hurt<'a> {
     pub(super) room: bool,
     /// The height of the sea's surface, in metres above the ellipsoid.
     pub(super) sea_m: f64,
+    /// The pull of gravity in metres per second squared.
+    pub(super) gravity_m_s2: f64,
     pub(super) ground: &'a GroundTiles,
     pub(super) physics: &'a mut dyn PhysicsPort,
     pub(super) world: &'a mut World,
@@ -169,7 +171,7 @@ impl Downed {
             if let Some(ragdoll) = &mut self.ragdoll {
                 let water = under
                     .filter(|under| *under < hurt.sea_m)
-                    .map(|_| hurt.sea_m);
+                    .map(|_| (hurt.sea_m, hurt.gravity_m_s2));
                 ragdoll.step(dt, under, water, &hurt.rules, hurt.physics, hurt.world);
                 self.place = ragdoll.place();
             } else {

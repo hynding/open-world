@@ -13,6 +13,7 @@ use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_script::ScriptValue;
 use ow_port_telemetry::Severity;
+use ow_props::Prop as Model;
 use ow_rules::RuleSet;
 use ow_scenario::{Activity, Observation, Runner, Scenario, ScenarioEvent};
 use ow_session::{
@@ -23,6 +24,7 @@ use ow_vehicles::{Car, CarControls, CarKind, CarRules, CarView, WHEELS, WheelCon
 use std::collections::BTreeMap;
 
 mod aboard;
+mod adrift;
 mod beast;
 mod bench;
 mod berths;
@@ -55,6 +57,7 @@ mod kept;
 mod kerb;
 mod ladders;
 mod landmarks;
+pub(crate) mod laws;
 mod lifts;
 mod medics;
 mod mods;
@@ -114,6 +117,7 @@ pub(crate) mod weather;
 mod wildlife;
 mod window_cleaners;
 
+pub use adrift::AdriftWatch;
 pub use bench::BenchWatch;
 pub use blast::{BlastWatch, GoOff};
 pub use brigade::BrigadeWatch;
@@ -171,7 +175,7 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, HouseWatch, LawWatch,
-    RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch, TheftWatch,
+    MissionState, MissionWatch, RiderWatch, RunWatch, Seek, StreetWatch, StrikeWatch, TheftWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
@@ -191,8 +195,6 @@ const TERRAIN_LAYER: &str = "terrain";
 const BUILT_LAYER: &str = "built";
 /// The radius used to turn angles on the globe into metres for the sea's map.
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
-/// The pull of gravity in metres per second squared.
-const GRAVITY_M_S2: f64 = 9.806_65;
 /// How near a player must be to a car to get in, in metres.
 const CAR_REACH_M: f64 = 3.5;
 /// How deep under water the middle of a car is when nobody can drive it, in metres.
@@ -384,6 +386,8 @@ pub struct PlayConfig {
     pub landmarks: Vec<crate::PlacedLandmark>,
     /// The volleyball courts of the world, for people to play on.
     pub courts: Vec<PlacedCourt>,
+    /// The missions people on the streets offer.
+    pub missions: Vec<Scenario>,
     /// Where cabs that are called go.
     pub cab_stops: Vec<CabStop>,
     /// The stables of the world, where horses wait to be ridden.
@@ -436,6 +440,7 @@ impl PlayConfig {
             wheels: Vec::new(),
             landmarks: Vec::new(),
             courts: Vec::new(),
+            missions: Vec::new(),
             cab_stops: Vec::new(),
             stables: Vec::new(),
             sea_routes: Vec::new(),
@@ -499,6 +504,8 @@ struct Player {
     shift: Option<town::Shift>,
     /// The errand they are on.
     errand: Option<town::Errand>,
+    /// Their missions.
+    jobs: town::Jobs,
     /// What people think of them.
     regard: ow_agents::Regard,
     /// The houses they own.
@@ -656,6 +663,9 @@ struct CarUnit {
     stages: ow_vehicles::TuneStages,
     /// True while a mending that has been paid for is under way.
     mending: bool,
+    /// How full of water it is, and how much of it is under water, both 0 to 1.
+    full: f64,
+    under: f64,
     /// True once the car has been driven off to a neighbouring server.
     /// Its place in the list is kept, so that the numbers other cars are
     /// known by stay good, and the next car to arrive takes it.
@@ -696,6 +706,8 @@ struct Prop {
     body: BodyId,
     entity: Entity,
     mass_kg: f32,
+    /// How it sits in the water.
+    loose: Option<ow_nature::Loose>,
 }
 
 /// What is kept of a player who left, for when they come back.
@@ -717,6 +729,8 @@ struct Parked {
     /// Whoever they had along where they came from, until they are put out
     /// beside them here.
     brings: Vec<ow_session::KeptCompanion>,
+    /// The missions they have been through and the one they are on.
+    missions: ow_session::KeptMissions,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
     /// The car a neighbouring server handed over with them, to be put
@@ -1067,8 +1081,10 @@ impl Surroundings for Around<'_> {
 pub struct PlayServer {
     config: PlayConfig,
     ground: GroundTiles,
+    /// The rules of people, cars and all other gear as they come to in this world.
     character_rules: CharacterRules,
     car_rules: CarRules,
+    laws: laws::Laws,
     players: BTreeMap<PeerId, Player>,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
@@ -1076,6 +1092,8 @@ pub struct PlayServer {
     /// bicycle and the helicopter have been dealt with: put out, or found to have nowhere to go.
     craft_spawned: [bool; 6],
     gear: GearRules,
+    /// How loose things float and sink.
+    afloat: ow_nature::AfloatRules,
     town: Town,
     traffic: traffic::Traffic,
     trams: trams::Trams,
@@ -1127,6 +1145,7 @@ pub struct PlayServer {
     /// The masts the phones talk to.
     masts: ow_assembly::Masts,
     houses: town::Houses,
+    missions: town::Missions,
     haul: haul::Haul,
     surf: surf::Surfing,
     rides: rides::Rides,
@@ -1199,6 +1218,9 @@ pub struct PlayServer {
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
     config_at_start: PlayConfig,
+    /// The mission that the session was started for, as text, which a
+    /// recording of it keeps for its scenario.
+    given_mission: Option<String>,
     time_rules: TimeRules,
     /// World seconds this server's clock has been put forward to keep
     /// time with its neighbours.
@@ -1237,6 +1259,26 @@ fn opaque([red, green, blue]: [f32; 3]) -> [f32; 4] {
 impl PlayServer {
     /// A play session that has not started yet.
     pub fn new(mut config: PlayConfig) -> Self {
+        // A mission is offered on the street, and nothing a session is about.
+        let mut given_mission = None;
+        if !config.scenario.is_mission() && !config.scenario.steps.is_empty() {
+            // Nobody calls out to a player who has something else to do.
+            config.missions.clear();
+        }
+        if config.scenario.is_mission() {
+            given_mission = Some(config.scenario.to_text());
+            let free = Scenario {
+                id: "free-play".to_owned(),
+                title: "Free play".to_owned(),
+                ..Scenario::default()
+            };
+            // One given in a file stands for the one of its name that ships.
+            let given = std::mem::replace(&mut config.scenario, free);
+            match config.missions.iter_mut().find(|it| it.id == given.id) {
+                Some(shipped) => *shipped = given,
+                None => config.missions.push(given),
+            }
+        }
         let mut load_problem = None;
         if let Some(save) = &config.load {
             config.start = Geodetic::new(save.latitude_rad, save.longitude_rad, 0.0);
@@ -1269,12 +1311,7 @@ impl PlayServer {
             .as_ref()
             .map(|save| save.damage.clone())
             .unwrap_or_default();
-        let (mut character_rules, mut car_rules) = if config.arcade {
-            (CharacterRules::arcade(), CarRules::arcade())
-        } else {
-            (CharacterRules::realistic(), CarRules::realistic())
-        };
-        let mut gear = GearRules::preset(config.arcade);
+        let mut made = laws::Models::preset(config.arcade);
         let cars_due = config
             .load
             .as_ref()
@@ -1285,10 +1322,12 @@ impl PlayServer {
             .as_ref()
             .map(|save| save.crafts.clone())
             .unwrap_or_default();
+        let mut afloat = ow_nature::AfloatRules::default();
         let mut economy = EconomyRules::default();
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
         let mut fare_rules = ow_economy::FareRules::default();
+        let mut mission_rules = ow_scenario::MissionRules::default();
         let mut theft_rules = ow_agents::TheftRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
@@ -1368,18 +1407,19 @@ impl PlayServer {
         let (mods, mut rules, mod_problems) =
             mods::ready(std::mem::take(&mut config.mods), config.arcade);
         config.mods = mods;
+        let of_mods = rules.clone();
         // Whoever runs the world has the last word, and a scenario is played
         // by its own rules.
         rules.overlay(&config.rules);
         rules.overlay(&config.scenario.rules);
-        let rule_problem = character_rules
+        let rule_problem = made
             .apply(&rules)
-            .and_then(|()| car_rules.apply(&rules))
-            .and_then(|()| gear.apply(&rules))
+            .and_then(|()| afloat.apply(&rules))
             .and_then(|()| economy.apply(&rules))
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
             .and_then(|()| fare_rules.apply(&rules))
+            .and_then(|()| mission_rules.apply(&rules))
             .and_then(|()| theft_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
@@ -1461,6 +1501,8 @@ impl PlayServer {
             .and_then(|()| strike_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
+        let laws = laws::Laws::new(made, config.arcade, of_mods, config.rules.clone());
+        let here = made.in_world();
         let weather_model =
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
@@ -1488,13 +1530,15 @@ impl PlayServer {
                 ground
             },
             config,
-            character_rules,
-            car_rules,
+            character_rules: here.character,
+            car_rules: here.car,
+            laws,
             players: BTreeMap::new(),
             cars: Vec::new(),
             crafts: Vec::new(),
             craft_spawned: [false; 6],
-            gear,
+            gear: here.gear,
+            afloat,
             town: Town::new(
                 mods::catalogue_with(&config_at_start.mods),
                 economy,
@@ -1558,6 +1602,7 @@ impl PlayServer {
             signal_rules,
             masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
+            missions: town::Missions::new(mission_rules, &config_at_start),
             haul: haul::Haul::new(handling_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
@@ -1605,6 +1650,7 @@ impl PlayServer {
             course: stage::course_of(&config_at_start),
             playback: None,
             config_at_start,
+            given_mission,
             time_rules,
             clock_lead_s: 0.0,
             weather_model,
@@ -1629,15 +1675,15 @@ impl PlayServer {
     /// them. Written out with `RuleSet::to_text`, it is a rule file that
     /// names everything that can be changed.
     pub fn rules_in_force(&self) -> RuleSet {
-        let mut rules = self.character_rules.rule_set();
+        let mut rules = self.laws.made.rule_set();
         for part in [
-            self.car_rules.rule_set(),
-            self.gear.rule_set(),
+            self.afloat.rule_set(),
             self.town.economy.rule_set(),
             self.town.work.rule_set(),
             self.town.hire.rule_set(),
             self.town.fares.rule_set(),
             self.theft_rules(),
+            self.missions.rules.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
@@ -1914,6 +1960,7 @@ impl PlayServer {
             Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
         let mut inventory = self.starting_inventory();
         let mut errand = None;
+        let mut missions = ow_session::KeptMissions::default();
         let mut regard = ow_agents::Regard::default();
         let mut homes = Vec::new();
         let mut brings = Vec::new();
@@ -1950,6 +1997,7 @@ impl PlayServer {
                     .map(|(id, thinks)| (*id, f64::from(*thinks))),
             );
             inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
+            missions = save.missions.clone();
             errand = save
                 .errand
                 .clone()
@@ -1982,6 +2030,7 @@ impl PlayServer {
             fighter.injuries = parked.injuries;
             inventory = parked.inventory;
             errand = parked.errand;
+            missions = parked.missions;
             regard = parked.regard;
             homes = parked.homes;
             brings = parked.brings;
@@ -2038,6 +2087,7 @@ impl PlayServer {
                 keeps_hold: false,
                 lifts: None,
                 errand,
+                jobs: town::Jobs::kept(&missions.done),
                 regard,
                 homes,
                 brings,
@@ -2089,6 +2139,9 @@ impl PlayServer {
                 stands: stands::Stands::default(),
             },
         );
+        if let Some(on) = missions.on {
+            self.go_on_with(peer, on, context);
+        }
         let friend = context
             .world
             .resource_mut::<crate::Groups>()
@@ -2126,6 +2179,10 @@ impl PlayServer {
     /// Takes a player out of the world. Their place is kept for a
     /// while when `keep` is set and they have a private number.
     fn take_out(&mut self, peer: PeerId, context: &mut ServerContext<'_>, keep: bool) {
+        let missions = (self.players.get(&peer))
+            .map(|player| self.kept_missions(player, true))
+            .unwrap_or_default();
+        self.free_mission(peer, context);
         let Some(mut player) = self.players.remove(&peer) else {
             return;
         };
@@ -2160,6 +2217,7 @@ impl PlayServer {
                     injuries: player.fighter.injuries,
                     inventory: player.inventory.clone(),
                     errand: player.errand.clone(),
+                    missions,
                     regard: player.regard.clone(),
                     homes: player.homes.clone(),
                     brings: Vec::new(),
@@ -2276,6 +2334,8 @@ impl PlayServer {
             charging: None,
             stages: [0; ow_vehicles::TUNED_PARTS],
             mending: false,
+            full: 0.0,
+            under: 0.0,
             gone: false,
         };
         // A car takes the place of one that was driven off, if any.
@@ -2522,7 +2582,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2533,7 +2593,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2544,7 +2604,7 @@ impl PlayServer {
                 },
                 Vec3::splat(0.6),
                 crate_color,
-                PrimitiveShape::Cuboid,
+                PrimitiveShape::Prop(Model::Crate),
                 180.0,
             ),
             (
@@ -2553,7 +2613,7 @@ impl PlayServer {
                 Shape::Sphere { radius_m: 0.22 },
                 Vec3::splat(0.44),
                 ball_color,
-                PrimitiveShape::Sphere,
+                PrimitiveShape::Prop(Model::BeachBall),
                 90.0,
             ),
             (
@@ -2562,7 +2622,7 @@ impl PlayServer {
                 Shape::Sphere { radius_m: 0.22 },
                 Vec3::splat(0.44),
                 ball_color,
-                PrimitiveShape::Sphere,
+                PrimitiveShape::Prop(Model::BeachBall),
                 90.0,
             ),
         ];
@@ -2591,9 +2651,9 @@ impl PlayServer {
             let Ok(body) = physics.create_body(BodyDesc::new(BodyKind::Dynamic, transform)) else {
                 continue;
             };
-            let mut collider = ColliderDesc::new(shape);
+            let mut collider = ColliderDesc::new(shape.clone());
             collider.density_kg_m3 = density;
-            collider.restitution = if look == PrimitiveShape::Sphere {
+            collider.restitution = if look == PrimitiveShape::Prop(Model::BeachBall) {
                 0.6
             } else {
                 0.1
@@ -2613,6 +2673,7 @@ impl PlayServer {
                 body,
                 entity,
                 mass_kg,
+                loose: adrift::sits_as(&shape, body, physics),
             });
         }
     }
@@ -2653,6 +2714,7 @@ impl PlayServer {
 
     fn drive(&mut self, inputs: &PlayerInputs, dt: f32, context: &mut ServerContext<'_>) {
         let towed = self.towed_cars(context.ports.physics.as_ref());
+        let gravity_m_s2 = self.nature().gravity_m_s2;
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
             if unit.gone {
@@ -2699,7 +2761,7 @@ impl PlayServer {
                 Some(input) => {
                     // A damaged car limps. A wrecked one does not go, nor
                     // does one with an empty tank.
-                    let power = if unit.has_fuel(&self.garage.fuel) {
+                    let power = if unit.has_fuel(&self.garage.fuel) && !unit.is_drowned() {
                         ow_destruction::power_left(unit.health, &self.damage.rules) as f32
                     } else {
                         0.0
@@ -2718,7 +2780,7 @@ impl PlayServer {
                 rotation,
                 linear_velocity: state.linear_velocity,
                 angular_velocity: state.angular_velocity,
-                gravity: (frame.up * -GRAVITY_M_S2).as_vec3(),
+                gravity: (frame.up * -gravity_m_s2).as_vec3(),
             };
             for force in unit.car.step(dt, &controls, &view, &contacts) {
                 let _ = physics.apply_force_at_point(
@@ -2783,6 +2845,10 @@ impl PlayServer {
             return;
         }
         let seconds = context.clock.simulated_seconds();
+        // Whoever hails a player comes before what happens to stand about.
+        if !in_a_car && !panel_open && (self.use_mission(peer) || self.use_offer(peer)) {
+            return;
+        }
         if !in_a_car && !panel_open && self.use_film_set(peer, seconds) {
             return;
         }
@@ -3065,6 +3131,9 @@ impl PlayServer {
     ) -> String {
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
+            if let Some(words) = unit.water_words() {
+                return words.to_owned();
+            }
             let flat = ow_vehicles::has_flat_tyres(unit.stages);
             return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
                 true if unit.electric && unit.fuel < self.garage.electric.low_below => {
@@ -3118,6 +3187,11 @@ impl PlayServer {
             return prompt;
         }
         if let Some(prompt) = self.lift_prompt(player) {
+            return prompt;
+        }
+        if let Some(prompt) =
+            (self.mission_prompt(player)).or_else(|| self.offer_prompt(peer, player))
+        {
             return prompt;
         }
         if let Some(prompt) = self.film_prompt(player, seconds) {
@@ -3648,7 +3722,7 @@ impl PlayServer {
                 (false, Mode::Swimming) => Activity::Swimming,
                 (false, _) => Activity::OnFoot,
             };
-            let news = player.runner.observe(&Observation {
+            player.did(&Observation {
                 dt_seconds: dt,
                 activity,
                 // A jump in place is not travel; a teleport is not either,
@@ -3666,7 +3740,6 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
             });
-            player.news.extend(news);
         }
         for (peer, ridden_m, came_off) in rides_ended {
             self.end_ride(peer, ridden_m, came_off, context);
@@ -3706,7 +3779,7 @@ impl PlayServer {
             let breath_s =
                 self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
             let unit = player.driving.and_then(|index| self.cars.get(index));
-            let steps = player.runner.scenario().steps.len() as u16;
+            let task = player.task(seconds);
             let craft = self.ridden(player);
             let dressed_for = self.dressed_for(seconds);
             let status = PlayerStatus {
@@ -3751,19 +3824,10 @@ impl PlayServer {
                         _ => prompt,
                     }
                 },
-                scenario_title: player.runner.scenario().title.clone(),
-                scenario_text: player.runner.told(
-                    player.place.latitude_rad.to_degrees(),
-                    player.place.longitude_rad.to_degrees(),
-                ),
-                scenario_progress: player.runner.progress() as f32,
-                scenario_step: (
-                    player
-                        .runner
-                        .current_step()
-                        .map_or(0, |step| step as u16 + 1),
-                    steps,
-                ),
+                scenario_title: task.title,
+                scenario_text: task.text,
+                scenario_progress: task.progress,
+                scenario_step: task.step,
                 money_cents: player.inventory.money_cents,
                 panel: self.panel_lines(player, context.clock.simulated_seconds()),
                 world_seconds: self
@@ -3834,6 +3898,14 @@ impl ServerModule for PlayServer {
             }),
             rules: self.rules_in_force().to_text(),
         });
+        let nature = *self.nature();
+        context
+            .ports
+            .physics
+            .set_surfaces(ow_port_physics::Surfaces {
+                grip: nature.grip as f32,
+                bounce: nature.bounce as f32,
+            });
         if let Some(problem) = &self.rule_problem {
             context.ports.telemetry.log(
                 Severity::Warning,
@@ -3875,6 +3947,7 @@ impl ServerModule for PlayServer {
                 self.join(*peer, context);
             }
         }
+        self.step_laws(context);
         self.step_challenges(context);
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());
@@ -3934,7 +4007,7 @@ impl ServerModule for PlayServer {
         context
             .ports
             .physics
-            .set_gravity((up * -GRAVITY_M_S2).as_vec3());
+            .set_gravity((up * -self.gear.nature.gravity_m_s2).as_vec3());
         if self
             .origin
             .is_none_or(|origin| origin.distance(middle) > ORIGIN_LAG_M)
@@ -4054,6 +4127,7 @@ impl ServerModule for PlayServer {
         context.timed("play.vehicles", |context| {
             self.step_footing(context);
             self.drive(&inputs, dt as f32, context);
+            self.step_adrift(dt, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
             self.step_horses(context);
@@ -4099,7 +4173,10 @@ impl ServerModule for PlayServer {
             self.step_surge(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });
-        context.timed("play.town", |context| self.step_town(dt, context));
+        context.timed("play.town", |context| {
+            self.step_town(dt, context);
+            self.step_missions(dt, context);
+        });
         context.timed("play.equipment", |context| {
             self.step_equipment(dt, context);
             self.step_haul(&inputs, dt, context);

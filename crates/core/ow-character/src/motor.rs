@@ -699,15 +699,15 @@ impl Character {
             top *= 1.0 - rules.wading_drag.clamp(0.0, 1.0) * share;
         }
         let target = wish * top;
-        // Feet that slip have nothing left to push with.
-        let pushes = if slips {
-            0.0
+        let sideways = if slips {
+            // Feet that slip have nothing left to push with.
+            flat(self.velocity)
         } else {
-            rules.ground_acceleration_m_s2 * dt
+            self.carried_on(dt, wish, ground, rules).unwrap_or_else(|| {
+                let step = rules.ground_acceleration_m_s2 * dt;
+                approach(flat(self.velocity), target, step)
+            })
         };
-        let sideways = self
-            .carried_on(dt, wish, ground, rules)
-            .unwrap_or_else(|| approach(flat(self.velocity), target, pushes));
         self.velocity = DVec3::new(sideways.x, 0.0, sideways.z);
 
         let before = self.position;
@@ -838,7 +838,8 @@ impl Character {
         self.velocity.z = sideways.z;
 
         let under = submerged_fraction(self.position.y, rules.height_m, surface);
-        let lift = float_acceleration_m_s2(under, rules.body_density_kg_m3);
+        let lift = float_acceleration_m_s2(under, rules.body_density_kg_m3)
+            * (rules.gravity_m_s2 / ow_nature::EARTH_GRAVITY_M_S2);
         // Swimming down, or up from under the water, works against the
         // body's own lift; otherwise it bobs to where it floats.
         let stroke = if !self.is_alive() {

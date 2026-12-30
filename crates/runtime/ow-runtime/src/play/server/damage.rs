@@ -34,6 +34,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
+use ow_props::Broken;
 use ow_session::{Appearance, Dents, NetId, PrimitiveShape, SaveGame};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -505,6 +506,24 @@ impl Trunk {
     }
 }
 
+/// How long a piece goes on moving in the water before it may be cleared away like one
+/// that lies still, in seconds.
+const AFLOAT_S: f64 = 120.0;
+
+/// What a piece of a material looks like, for those that have a look of their own.
+fn broken_of(material: Material) -> Option<Broken> {
+    Some(match material {
+        Material::Glass => Broken::Glass,
+        Material::Concrete => Broken::Concrete,
+        Material::Masonry => Broken::Brick,
+        Material::Steel | Material::Aluminium => Broken::Metal,
+        Material::Wood => Broken::Timber,
+        Material::Plastic => Broken::Plastic,
+        Material::Plant => Broken::Leaves,
+        Material::Fabric | Material::Rope | Material::Soil => return None,
+    })
+}
+
 /// A loose piece of something broken.
 struct PieceUnit {
     /// What it was part of, where that can be put together again.
@@ -513,6 +532,9 @@ struct PieceUnit {
     material: Material,
     entity: Entity,
     life: Debris,
+    /// How it sits in the water, and whether it does.
+    loose: Option<ow_nature::Loose>,
+    afloat: bool,
 }
 
 /// The damage done in a session and the things it has left lying about.
@@ -854,6 +876,11 @@ impl Damage {
         spin: Vec3,
     ) {
         let (drawn, size, color) = look;
+        let drawn = match (drawn, broken_of(material)) {
+            // What is said to be a box is a piece of its material.
+            (PrimitiveShape::Cuboid, Some(broken)) => PrimitiveShape::Broken(broken),
+            _ => drawn,
+        };
         let look = Appearance::Primitive {
             shape: drawn,
             size,
@@ -881,7 +908,7 @@ impl Damage {
         desc.angular_velocity = spin;
         desc.angular_damping = 0.6;
         let body = physics.create_body(desc).ok().and_then(|body| {
-            let mut collider = ColliderDesc::new(shape);
+            let mut collider = ColliderDesc::new(shape.clone());
             collider.density_kg_m3 = density_kg_m3;
             collider.friction = 0.8;
             match physics.add_collider(body, collider) {
@@ -892,6 +919,7 @@ impl Damage {
                 }
             }
         });
+        let loose = body.and_then(|body| super::adrift::sits_as(&shape, body, physics));
         let (entity, _) = spawn_replicated(context.world, transform, look);
         self.pieces.push_back(PieceUnit {
             of: None,
@@ -899,6 +927,8 @@ impl Damage {
             material,
             entity,
             life: Debris::new(),
+            loose,
+            afloat: false,
         });
     }
 
@@ -958,7 +988,10 @@ impl Damage {
             let velocity = along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * lift;
             let turned = rotation * Quat::from_rotation_y(-heading_rad as f32);
             let already = self.pieces.len();
-            for part in kind.parts(FITTING_PARTS) {
+            // What stays whole looks as it did where it stood.
+            let model = kind.model().filter(|_| kind.holds_together());
+            let parts = model.map_or_else(|| kind.parts(FITTING_PARTS), |_| vec![kind.whole()]);
+            for part in parts {
                 let (long, deep, high) = part.size_m;
                 let size = Vec3::new(long as f32, high as f32, deep as f32);
                 // None of it starts in the ground it was let into.
@@ -971,13 +1004,16 @@ impl Damage {
                 });
                 let share = rng.range(1.0 - FITTING_SCATTER, 1.0 + FITTING_SCATTER) as f32;
                 let turns = rng.range(-FITTING_SPINS_RAD_S, FITTING_SPINS_RAD_S) as f32;
+                let look = model.map_or((PrimitiveShape::Cuboid, size), |model| {
+                    (PrimitiveShape::Prop(model), model.size_m())
+                });
                 self.throw(
                     context,
                     Transform::from_translation(at).with_rotation(turned),
                     Shape::Cuboid {
                         half_extents_m: size * 0.5,
                     },
-                    (PrimitiveShape::Cuboid, size, [red, green, blue, 1.0]),
+                    (look.0, look.1, [red, green, blue, 1.0]),
                     (
                         trunk.top.material(),
                         (part.mass_kg / (long * deep * high).max(1e-6)) as f32,
@@ -1022,7 +1058,11 @@ impl Damage {
                 Shape::Cuboid {
                     half_extents_m: LAMP_SIZE_M * 0.5,
                 },
-                (PrimitiveShape::Cuboid, LAMP_SIZE_M, LAMP_COLOR),
+                (
+                    PrimitiveShape::Broken(Broken::Metal),
+                    LAMP_SIZE_M,
+                    LAMP_COLOR,
+                ),
                 (Material::Glass, LAMP_DENSITY_KG_M3),
                 velocity,
                 spin,
@@ -1041,7 +1081,7 @@ impl Damage {
                     Shape::Cuboid {
                         half_extents_m: log.size * 0.5,
                     },
-                    (PrimitiveShape::Cuboid, log.size, PILE_COLOR),
+                    (PrimitiveShape::Broken(Broken::Trunk), log.size, PILE_COLOR),
                     (Material::Wood, Material::Wood.density_kg_m3() as f32),
                     velocity,
                     spin,
@@ -1062,7 +1102,7 @@ impl Damage {
                 Shape::Cuboid {
                     half_extents_m: log.size * 0.5,
                 },
-                (PrimitiveShape::Cuboid, log.size, BARK_COLOR),
+                (PrimitiveShape::Broken(Broken::Trunk), log.size, BARK_COLOR),
                 (Material::Wood, Material::Plant.density_kg_m3() as f32),
                 velocity,
                 spin,
@@ -1084,7 +1124,10 @@ impl Damage {
                     .with_rotation(rotation),
                 Shape::Sphere { radius_m: crown_m },
                 (
-                    PrimitiveShape::Sphere,
+                    PrimitiveShape::Broken(match kind {
+                        TreeKind::Palm => Broken::Fronds,
+                        TreeKind::Broadleaf | TreeKind::Conifer => Broken::Leaves,
+                    }),
                     Vec3::splat(crown_m * 2.0),
                     LEAF_COLOR,
                 ),
@@ -1149,6 +1192,22 @@ impl Damage {
         self.panels_down += 1;
     }
 
+    /// Has `push` move each loose piece as the water and the wind do, which says whether it
+    /// is in the water. Returns how many are.
+    pub(super) fn drift(
+        &mut self,
+        mut push: impl FnMut(BodyId, &ow_nature::Loose) -> bool,
+    ) -> usize {
+        let mut in_water = 0;
+        for piece in &mut self.pieces {
+            if let (Some(body), Some(loose)) = (piece.body, &piece.loose) {
+                piece.afloat = push(body, loose);
+                in_water += usize::from(piece.afloat);
+            }
+        }
+        in_water
+    }
+
     /// Moves the loose pieces with their bodies, lets the ones at rest
     /// lie still, and clears away the old.
     fn step_pieces(&mut self, dt: f64, context: &mut ServerContext<'_>) {
@@ -1163,6 +1222,10 @@ impl Damage {
                     transform.translation = state.transform.translation;
                     transform.rotation = state.transform.rotation;
                 }
+            }
+            // What floats comes to rest when it has been long enough in the water.
+            if piece.afloat && piece.life.age_s < AFLOAT_S {
+                speed = speed.max(1.0);
             }
             let stage = piece.life.step(dt, speed, &self.rules);
             if stage != DebrisStage::Free
@@ -1345,6 +1408,7 @@ impl PlayServer {
                 .map(|errand| errand.kept(simulated_seconds)),
             regard: super::handover::kept_regard(&player.regard),
             homes: player.homes.clone(),
+            missions: self.kept_missions(player, false),
             company: self.company_of(*peer, simulated_seconds),
             damage: self.damage.book.clone(),
             car: self

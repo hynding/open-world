@@ -25,6 +25,7 @@ mod law;
 mod mail;
 mod mail_trucks;
 pub(super) mod market;
+mod missions;
 mod onlook;
 mod onward;
 mod property;
@@ -52,6 +53,8 @@ pub(super) use film::Extra;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
 pub use law::{LawWatch, Seek};
+pub(super) use missions::{Jobs, Missions};
+pub use missions::{MissionState, MissionWatch};
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
 pub(super) use race::Entrant;
@@ -91,6 +94,7 @@ use ow_port_dialogue::{DialogueRequest, DialogueRequestId};
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 use riders::{AtStop, Rider};
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,8 +128,6 @@ const KEEPER_DEPTHS_M: [f64; 3] = [2.6, 2.0, 1.5];
 const DOORWAY_KEEPER_M: f64 = 0.8;
 /// How far in front of the keeper the counter is, in metres.
 const COUNTER_AHEAD_M: f64 = 0.8;
-/// The counter's width, height and depth, in metres.
-const COUNTER_SIZE_M: Vec3 = Vec3::new(1.6, 1.0, 0.5);
 /// The counter's colour: wood.
 const COUNTER_COLOR: [f32; 4] = [0.42, 0.27, 0.14, 1.0];
 /// A shopkeeper's colour: a green apron.
@@ -221,6 +223,8 @@ pub(super) enum Panel {
     /// The game of chess the player sits at, and the squares picked for the next move:
     /// each column and row, 0 to 7.
     Chess { picks: Vec<u8>, said: String },
+    /// A talk in the mission they are on, or are being asked about.
+    Job,
     /// The player's phone, and what it last said.
     Phone {
         page: super::phone::Page,
@@ -400,6 +404,8 @@ struct Person {
     rested_at: Option<Geodetic>,
     /// What they have to do with music on the street.
     music: Option<Music>,
+    /// How a mission has them be where they stand.
+    poses: ow_scenario::Pose,
     /// Whether they run, and whether that is in a race.
     runs: bool,
     races: bool,
@@ -814,14 +820,14 @@ impl Town {
                 &frame,
                 toward_door.0 * COUNTER_AHEAD_M,
                 toward_door.1 * COUNTER_AHEAD_M,
-                counter.height_m + f64::from(COUNTER_SIZE_M.y) * 0.5,
+                counter.height_m + f64::from(Prop::ShopCounter.size_m().y) * 0.5,
             );
             let (desk, _) = spawn_replicated(
                 world,
                 PlayServer::person_transform(middle, facing_door),
                 Appearance::Primitive {
-                    shape: PrimitiveShape::Cuboid,
-                    size: COUNTER_SIZE_M,
+                    shape: PrimitiveShape::Prop(Prop::ShopCounter),
+                    size: Prop::ShopCounter.size_m(),
                     color: COUNTER_COLOR,
                 },
             );
@@ -1085,6 +1091,7 @@ impl Town {
                         rest: None,
                         rested_at: None,
                         music: None,
+                        poses: ow_scenario::Pose::Stands,
                         runs: runs.is_some(),
                         races: slot.races,
                         on_wide_path,
@@ -1307,7 +1314,7 @@ impl Town {
                 // Whoever is along steps aside for whom they go with.
                 !person.composure.is_down()
                     && !person.composure.is_held()
-                    && person.hired.is_none()
+                    && (person.hired.is_none() || person.stays_in_part())
                     && !person.sits()
             })
             .map(|person| person.place.to_ecef())
@@ -1966,9 +1973,14 @@ impl PlayServer {
         context.world.insert_resource(self.town.crossing_watch);
         self.town.mark_trails(context.clock.tick().0);
 
-        for player in self.players.values_mut() {
+        let talking: Vec<PeerId> = (self.players.iter())
+            .filter(|(_, player)| player.panel == Panel::Job && self.is_in_talk(player))
+            .map(|(peer, _)| *peer)
+            .collect();
+        for (peer, player) in &mut self.players {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
+                Panel::Job => talking.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
@@ -2145,6 +2157,7 @@ impl PlayServer {
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
             Panel::Closed => self.choose_aboard(peer, line, context),
+            Panel::Job => self.answer_job(peer, line, context),
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
@@ -2427,6 +2440,7 @@ impl PlayServer {
     pub(super) fn panel_lines(&self, player: &Player, seconds: f64) -> Vec<String> {
         match &player.panel {
             Panel::Closed => Vec::new(),
+            Panel::Job => self.job_lines(player),
             Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),

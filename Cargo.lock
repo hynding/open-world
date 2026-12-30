@@ -32,6 +32,7 @@ version = "0.1.0"
 dependencies = [
  "ow-geo",
  "ow-math",
+ "ow-props",
  "ow-wire",
 ]
 
@@ -40,6 +41,7 @@ name = "ow-character"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-nature",
  "ow-ocean",
  "ow-rules",
 ]
@@ -112,6 +114,7 @@ name = "ow-flight"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-nature",
  "ow-rules",
 ]
 
@@ -133,6 +136,9 @@ dependencies = [
 [[package]]
 name = "ow-inventory"
 version = "0.1.0"
+dependencies = [
+ "ow-props",
+]
 
 [[package]]
 name = "ow-math"
@@ -145,6 +151,14 @@ dependencies = [
  "ow-assembly",
  "ow-destruction",
  "ow-inventory",
+ "ow-math",
+ "ow-rules",
+]
+
+[[package]]
+name = "ow-nature"
+version = "0.1.0"
+dependencies = [
  "ow-math",
  "ow-rules",
 ]
@@ -272,6 +286,13 @@ name = "ow-port-voice"
 version = "0.1.0"
 
 [[package]]
+name = "ow-props"
+version = "0.1.0"
+dependencies = [
+ "ow-math",
+]
+
+[[package]]
 name = "ow-routes"
 version = "0.1.0"
 
@@ -298,6 +319,7 @@ dependencies = [
  "ow-inventory",
  "ow-math",
  "ow-mods",
+ "ow-nature",
  "ow-null",
  "ow-ocean",
  "ow-port-animation",
@@ -317,6 +339,7 @@ dependencies = [
  "ow-port-telemetry",
  "ow-port-ui",
  "ow-port-voice",
+ "ow-props",
  "ow-routes",
  "ow-rules",
  "ow-scenario",
@@ -352,6 +375,7 @@ dependencies = [
  "ow-geo",
  "ow-math",
  "ow-mods",
+ "ow-props",
  "ow-rules",
  "ow-scenario",
  "ow-sound",
@@ -415,6 +439,7 @@ name = "ow-vehicles"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-nature",
  "ow-rules",
  "ow-terrain",
 ]

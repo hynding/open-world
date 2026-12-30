@@ -256,7 +256,7 @@ impl PlayServer {
             first.longitude_deg + east,
             base_m + height_m * 0.3,
         );
-        let energy_j = weighs * floor_m2 * height_m * super::GRAVITY_M_S2 * height_m * 0.5;
+        let energy_j = weighs * floor_m2 * height_m * self.nature().gravity_m_s2 * height_m * 0.5;
         self.noise
             .make(NoiseKind::Broke(material), middle.to_ecef(), energy_j);
         if self.is_seen(building) {

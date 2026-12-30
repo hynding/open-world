@@ -6,6 +6,7 @@ use crate::play::server::PlayServer;
 use crate::spawn_replicated;
 use ow_entity::{Entity, World};
 use ow_math::{SeededRng, Vec3};
+use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, PrimitiveShape, Replicated};
 
 /// How wide and how high an ice cream is with its cone, in metres.
@@ -38,9 +39,9 @@ pub(super) enum Bought {
 }
 
 /// The width, height and depth of a cup and of a bag, in metres.
-const CUP_M: Vec3 = Vec3::new(0.08, 0.13, 0.08);
-const BAG_M: Vec3 = Vec3::new(0.3, 0.34, 0.13);
-const CUP_COLOR: [f32; 4] = [0.88, 0.86, 0.82, 1.0];
+const CUP_M: Vec3 = Vec3::new(0.09, 0.14, 0.09);
+const BAG_M: Vec3 = Vec3::new(0.13, 0.46, 0.28);
+const CUP_COLOR: [f32; 4] = [0.45, 0.28, 0.14, 1.0];
 /// What colours bags are: brown paper, white, blue and green.
 const BAG_COLORS: [[f32; 4]; 4] = [
     [0.52, 0.36, 0.2, 1.0],
@@ -75,10 +76,19 @@ impl Person {
     pub(super) fn takes(&mut self, bought: Bought, lasts_s: f64, world: &mut World) {
         let color = (self.id >> 16) as usize % BAG_COLORS.len();
         let color = BAG_COLORS.get(color).copied().unwrap_or([1.0; 4]);
-        let shape = PrimitiveShape::Cuboid;
         let look = match bought {
-            Bought::Cup => (CarriedAt::Raised, shape, CUP_M, CUP_COLOR),
-            Bought::Bag => (CarriedAt::Hand, shape, BAG_M, color),
+            Bought::Cup => (
+                CarriedAt::Raised,
+                PrimitiveShape::Prop(Prop::Cup),
+                CUP_M,
+                CUP_COLOR,
+            ),
+            Bought::Bag => (
+                CarriedAt::Hand,
+                PrimitiveShape::Prop(Prop::ShoppingBag),
+                BAG_M,
+                color,
+            ),
         };
         self.holds(look, lasts_s, true, world);
     }

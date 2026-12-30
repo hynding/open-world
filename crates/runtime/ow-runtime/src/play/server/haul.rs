@@ -6,7 +6,7 @@
 //! taut, and parts when it is pulled too hard.
 
 use super::kerb::PlaceKey;
-use super::{CAR_REACH_M, GRAVITY_M_S2, KICK_REACH_M, PlayServer, Player};
+use super::{CAR_REACH_M, KICK_REACH_M, PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{HandlingRules, heading_vector};
 use ow_entity::Entity;
@@ -550,6 +550,7 @@ impl PlayServer {
             return;
         }
         let rules = self.haul.rules;
+        let gravity_m_s2 = self.nature().gravity_m_s2;
         let physics = context.ports.physics.as_mut();
         for (peer, player) in &mut self.players {
             let Some(load) = player.lifts else {
@@ -579,7 +580,7 @@ impl PlayServer {
                 load.mass_kg,
                 off,
                 state.linear_velocity.as_dvec3() - own,
-                (frame.up, GRAVITY_M_S2),
+                (frame.up, gravity_m_s2),
                 dt,
             );
             let _ = physics.set_body_velocity(

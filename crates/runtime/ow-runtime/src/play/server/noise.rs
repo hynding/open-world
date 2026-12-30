@@ -270,7 +270,7 @@ impl PlayServer {
     fn hear_players(&mut self) {
         let mut stand = BTreeMap::new();
         for (peer, player) in &self.players {
-            let told = self.town.told(&player.panel);
+            let told = (self.town.told(&player.panel)).or_else(|| self.told_in_job(player));
             let now = Stood {
                 told: told.map(|(_, said)| said.to_owned()),
                 in_car: player.driving.is_some(),

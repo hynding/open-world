@@ -16,6 +16,7 @@ use ow_inventory::money_text;
 use ow_math::{SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape};
 
 /// Mixed into the session's number for when bags are snatched.
@@ -27,7 +28,7 @@ const TOO_NEAR_M: f64 = 5.0;
 /// How long a thief runs on before it is looked at again, in seconds.
 const RUNS_ON_S: f64 = 1.0;
 /// How large a bag is, in metres, and its colour.
-const BAG_SIZE_M: Vec3 = Vec3::new(0.34, 0.26, 0.13);
+const BAG_SIZE_M: Vec3 = Vec3::new(0.32, 0.36, 0.14);
 const BAG_COLOR: [f32; 4] = [0.33, 0.12, 0.05, 1.0];
 /// How high and how far to the side of whoever carries it a bag is, in metres.
 const CARRIED_AT_M: (f64, f64) = (0.75, 0.32);
@@ -281,7 +282,7 @@ impl PlayServer {
             self.town.runs_from(thief, player);
         }
         let look = Appearance::Primitive {
-            shape: PrimitiveShape::Cuboid,
+            shape: PrimitiveShape::Prop(Prop::Handbag),
             size: BAG_SIZE_M,
             color: BAG_COLOR,
         };

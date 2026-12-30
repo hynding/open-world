@@ -368,10 +368,16 @@ impl Phrasebook {
             .map(|(at, _)| text.split_at(at))
             .filter(|(before, _)| before.ends_with(['.', '!', '?']))
             .find_map(|(before, after)| {
-                let said = self.whole.get(before)?;
+                // The book leaves out the last full stop.
+                let (words, stop) = match before.strip_suffix('.') {
+                    Some(words) => (words, "."),
+                    None => (before, ""),
+                };
+                let said = self.whole.get(words)?;
                 let after = after.trim_start();
                 let rest = self.say(after, depth);
-                Some(format!("{said} {}", rest.as_deref().unwrap_or(after)))
+                let rest = rest.as_deref().unwrap_or(after);
+                Some(format!("{said}{stop} {rest}"))
             })
     }
 

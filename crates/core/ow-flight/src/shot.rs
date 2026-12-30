@@ -1,8 +1,8 @@
 //! Things thrown and fired: a small body that flies under gravity, drag
 //! and wind, and bounces.
 
-use crate::{GRAVITY_M_S2, air_density_kg_m3};
 use ow_math::DVec3;
+use ow_nature::Aloft;
 use ow_rules::rule_struct;
 
 rule_struct! {
@@ -78,10 +78,9 @@ impl Shot {
         self.holds_m2_kg
     }
 
-    /// Lets `dt` seconds pass in air that moves at `wind`, in metres per
-    /// second, `height_m` metres above the sea.
-    pub fn step(&mut self, dt: f64, wind: DVec3, height_m: f64) {
-        let density = air_density_kg_m3(height_m);
+    /// Lets `dt` seconds pass in the `air` around it.
+    pub fn step(&mut self, dt: f64, air: &Aloft) {
+        let (density, wind) = (air.density_kg_m3, air.wind);
         let mut left_s = dt.max(0.0);
         while left_s > 0.0 {
             let step = left_s.min(STEP_S);
@@ -91,7 +90,7 @@ impl Shot {
             // is ever strong enough to turn it round.
             let slows = density * self.holds_m2_kg * through_air.length() * step;
             let mut velocity = wind + through_air / (1.0 + slows);
-            velocity.y -= GRAVITY_M_S2 * step;
+            velocity.y -= air.gravity_m_s2 * step;
             self.position += (self.velocity + velocity) * (0.5 * step);
             self.velocity = velocity;
         }
@@ -154,7 +153,7 @@ mod tests {
     /// How far it goes before it is back at the height it left, in metres.
     fn range_m(mut shot: Shot, wind: DVec3) -> f64 {
         for _ in 0..6_000 {
-            shot.step(1.0 / 60.0, wind, 0.0);
+            shot.step(1.0 / 60.0, &Aloft::on_earth(wind, 1.225));
             if shot.position.y < 0.0 {
                 break;
             }
@@ -167,7 +166,7 @@ mod tests {
         let v = 20.0;
         let at_45 = DVec3::new(1.0, 1.0, 0.0) * (v / std::f64::consts::SQRT_2);
         let far = range_m(ball(at_45, 0.0), DVec3::ZERO);
-        let books = v * v / GRAVITY_M_S2;
+        let books = v * v / ow_nature::EARTH_GRAVITY_M_S2;
         assert!((far - books).abs() < 0.4, "{far} against {books}");
     }
 
@@ -181,7 +180,7 @@ mod tests {
         assert!(ahead < still && still < behind);
         // Something as light and wide as a net soon hangs in the air.
         let mut net = Shot::new(DVec3::ZERO, DVec3::new(200.0, 0.0, 0.0), 0.01, 0.5, 1.0);
-        net.step(1.0, DVec3::ZERO, 0.0);
+        net.step(1.0, &Aloft::on_earth(DVec3::ZERO, 1.225));
         assert!(net.velocity.x > 0.0 && net.velocity.x < 5.0);
     }
 

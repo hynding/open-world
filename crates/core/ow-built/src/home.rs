@@ -543,7 +543,8 @@ pub(crate) fn add_home(
             _ => Story::Upper,
         };
         let heights = (level.floor_m, WALL_THICKNESS_M);
-        furnish(mesh, site, (&home.outline, from, &taken), story, heights);
+        let room = (home.outline.as_slice(), from, taken.as_slice());
+        furnish(mesh, site, room, story, heights, around.sees);
         for lamp in &lamps {
             let placed = Placed {
                 foot: *lamp,

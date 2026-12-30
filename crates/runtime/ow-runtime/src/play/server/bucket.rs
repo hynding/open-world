@@ -272,7 +272,13 @@ impl PlayServer {
                 at: frame.to_local(bucket.load.at),
                 velocity: frame.direction_to_local(bucket.load.velocity),
             };
-            load.step(dt, frame.to_local(hook_of(place)), &rules, ground_m);
+            load.step(
+                dt,
+                frame.to_local(hook_of(place)),
+                &rules,
+                self.gear.nature.gravity_m_s2,
+                ground_m,
+            );
             bucket.load = SlungLoad {
                 at: frame.to_world(load.at),
                 velocity: frame.direction_to_world(load.velocity),

@@ -3,10 +3,11 @@
 use crate::NetId;
 use crate::fit::{read_parts, write_parts};
 use ow_math::Vec3;
+use ow_props::{Broken, Prop};
 use ow_vehicles::{Build, Held, Parts};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
-/// A simple solid the client can build without loading a model.
+/// A shape the client can build without loading a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PrimitiveShape {
     /// A box. Its size is the full length of each side.
@@ -30,6 +31,11 @@ pub enum PrimitiveShape {
     /// A metal detector with its coil towards -Z. Its size is how wide the coil is, how high
     /// all of it is and how long it is altogether; the box on its shaft has its colour.
     Detector,
+    /// A model of the library, stretched to its size. Its main parts have its colour.
+    Prop(Prop),
+    /// A piece that has come off something: a box of its size, as far as it falls and lies,
+    /// drawn as what it broke from.
+    Broken(Broken),
 }
 
 /// A simple figure the client builds from a few solids, standing in for a
@@ -709,7 +715,18 @@ pub enum Appearance {
 }
 
 impl PrimitiveShape {
-    /// Every solid, in the order of their codes on the wire.
+    /// Whether something that looks so holds up whoever walks into it as a box of its size
+    /// does. A ball rolls away, and leaves give way.
+    pub fn is_like_a_box(self) -> bool {
+        match self {
+            Self::Cuboid => true,
+            Self::Prop(prop) => !prop.is_ball(),
+            Self::Broken(broken) => !matches!(broken, Broken::Leaves | Broken::Fronds),
+            _ => false,
+        }
+    }
+
+    /// Every plain solid, in the order of their codes on the wire.
     const ALL: [Self; 8] = [
         Self::Cuboid,
         Self::Sphere,
@@ -721,15 +738,27 @@ impl PrimitiveShape {
         Self::Detector,
     ];
 
+    /// Where the codes of the library's models begin, and those of broken pieces.
+    const PROPS_FROM: u8 = 64;
+    const BROKEN_FROM: u8 = 192;
+
     fn code(self) -> u8 {
-        self as u8
+        match self {
+            Self::Prop(prop) => Self::PROPS_FROM + prop.number(),
+            Self::Broken(broken) => Self::BROKEN_FROM + broken.number(),
+            _ => Self::ALL.iter().position(|one| *one == self).unwrap_or(0) as u8,
+        }
     }
 
     fn of(code: u8) -> Result<Self, WireError> {
-        Self::ALL
-            .get(usize::from(code))
-            .copied()
-            .ok_or(WireError::UnknownTag(code))
+        let found = if let Some(number) = code.checked_sub(Self::BROKEN_FROM) {
+            Broken::from_number(number).map(Self::Broken)
+        } else if let Some(number) = code.checked_sub(Self::PROPS_FROM) {
+            Prop::from_number(number).map(Self::Prop)
+        } else {
+            Self::ALL.get(usize::from(code)).copied()
+        };
+        found.ok_or(WireError::UnknownTag(code))
     }
 }
 
@@ -915,7 +944,11 @@ mod tests {
     #[test]
     fn what_is_carried_round_trips_wherever_it_is() {
         for at in CarriedAt::ALL {
-            for shape in PrimitiveShape::ALL {
+            let models = Prop::ALL.iter().map(|prop| PrimitiveShape::Prop(*prop));
+            let pieces = Broken::ALL
+                .iter()
+                .map(|broken| PrimitiveShape::Broken(*broken));
+            for shape in PrimitiveShape::ALL.into_iter().chain(models).chain(pieces) {
                 let carried = Appearance::Carried {
                     by: NetId(700),
                     at,

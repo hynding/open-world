@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ow-props.workspace = true
 ow-math.workspace = true
 ow-terrain.workspace = true
 ow-wire.workspace = true
