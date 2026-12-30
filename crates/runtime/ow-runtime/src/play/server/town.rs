@@ -8,6 +8,7 @@
 //! goes, while a shop's stock is remembered for the whole session.
 
 mod aim;
+mod block;
 mod brawl;
 mod buskers;
 mod chats;
@@ -640,6 +641,10 @@ pub(super) struct Town {
     strike_watch: StrikeWatch,
     /// How many blows have landed or missed, for drawing where they land.
     blows: u64,
+    /// The roads the police have closed, and how long each player has driven on with the
+    /// police after them, in seconds.
+    blocks: Vec<block::Block>,
+    driven_on_s: BTreeMap<PeerId, f64>,
     /// The officers out looking for players.
     officers: Vec<law::Officer>,
     /// Where the police saw each player last whom they look for.
@@ -864,6 +869,8 @@ impl Town {
             strike,
             strike_watch: StrikeWatch::default(),
             blows: 0,
+            blocks: Vec::new(),
+            driven_on_s: BTreeMap::new(),
             officers: Vec::new(),
             last_seen: BTreeMap::new(),
             asleep: BTreeSet::new(),
@@ -2058,6 +2065,7 @@ impl PlayServer {
         self.step_sleep(context);
         self.step_patrols(context);
         self.step_law(dt, context);
+        self.step_blocks(context);
         self.step_company(dt, context);
         self.step_fares(dt, context);
         self.step_rounds(context);

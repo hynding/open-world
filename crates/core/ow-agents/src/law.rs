@@ -61,6 +61,15 @@ rule_struct! {
         search_at: 9.0,
         /// 1 has a helicopter come at that; 0 has none.
         helicopter: 1.0,
+        /// How many officers have to be wanted after a player who drives on for the police to
+        /// block the road ahead of them; 0 has them never do it.
+        block_from: 2.0,
+        /// How long such a player has driven on before they do, in seconds.
+        block_after_s: 25.0,
+        /// How long after one road block the next may come, in seconds.
+        block_every_s: 60.0,
+        /// How far ahead along the road it is at least, in metres.
+        block_ahead_m: 170.0,
         /// How long one unit of attention takes to fade while nobody
         /// is looking for the player, in seconds.
         cool_seconds: 45.0,

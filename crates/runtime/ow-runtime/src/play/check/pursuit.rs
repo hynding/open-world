@@ -8,7 +8,7 @@
 
 use super::strike::resource;
 use super::{Coast, Session, expect};
-use crate::play::{LawWatch, Seek};
+use crate::play::{EquipmentWatch, LawWatch, Seek};
 use ow_port_physics::PhysicsPort;
 use ow_session::{CarFit, PlayerActivity, SaveGame, SavedCar, StandIn};
 
@@ -247,6 +247,80 @@ pub fn check_patrol(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Patrol
     })
 }
 
+/// What the check of road blocks measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlockReport {
+    /// How many police cars stood across the road.
+    pub cars: usize,
+    /// How far ahead of the player that was when they were put there, in metres.
+    pub ahead_m: f64,
+    /// How far past the middle of them the player came in the car, in metres; less than 0
+    /// when they were kept from it.
+    pub past_m: f64,
+    /// How fast the player went as the spikes let the tyres down, in metres per second.
+    pub at_m_s: f64,
+}
+
+/// Has a player drive on with the police after them on `physics` until the road ahead is
+/// closed, and drive on into that. Fails with a description if no road is closed, if the
+/// spikes before the cars do nothing, or if the road stays closed once the player was
+/// stopped.
+pub fn check_block(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<BlockReport, String> {
+    let rules = [
+        ("traffic.density", 0.0),
+        ("law.block_from", 1.0),
+        ("law.block_after_s", 0.5),
+        ("law.block_every_s", 1_000.0),
+        ("law.block_ahead_m", 90.0),
+        ("law.too_fast_times", 0.0),
+    ];
+    let mut session = seated(physics(), &rules)?;
+    seek(&mut session)?;
+    session.set(|input| input.forward = 0.7);
+    let mut driven_s = 0.0;
+    while resource::<LawWatch>(&session).blocks == 0 {
+        expect(driven_s < 6.0, || "no road was closed".to_owned())?;
+        session.run("driving on", 0.25)?;
+        driven_s += 0.25;
+    }
+    let watch: LawWatch = resource(&session);
+    let block = watch.last_block.ok_or("the road block is nowhere")?;
+    let across_m = session.around(&[block]).first().map_or(0.0, |at| at.0);
+    let mut at_m = session.run("seeing it", 0.1)?.east_m;
+    let (cars, ahead_m) = (watch.blocking, across_m - at_m);
+    expect(cars == 4 && ahead_m > 60.0, || {
+        format!("{cars} cars stand across the road {ahead_m:.0} m ahead")
+    })?;
+    let (mut at_m_s, mut furthest_m) = (0.0, f64::MIN);
+    for _ in 0..60 {
+        at_m = session.run("driving into it", 0.25)?.east_m;
+        furthest_m = furthest_m.max(at_m - across_m);
+        let let_down = resource::<EquipmentWatch>(&session).tyres_let_down;
+        if at_m_s == 0.0 && let_down > 0 {
+            at_m_s = f64::from(session.status().speed_m_s);
+            session.set(|input| input.forward = 0.0);
+        }
+    }
+    expect(at_m_s > 0.0, || {
+        format!("no tyre was let down; the car came to {furthest_m:.1} m past the cars")
+    })?;
+    session.set(|input| input.forward = -1.0);
+    session.until("stopping", 20.0, |m| m.speed_m_s < 0.5)?;
+    session.set(|input| input.forward = 0.0);
+    until_stopped(&mut session)?;
+    session.run("the road being opened again", 40.0)?;
+    let after: LawWatch = resource(&session);
+    expect(after.blocking == 0 && after.blocks == 1, || {
+        format!("the road is still closed: {after:?}")
+    })?;
+    Ok(BlockReport {
+        cars,
+        ahead_m,
+        past_m: furthest_m,
+        at_m_s,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +330,12 @@ mod tests {
     fn a_police_car_comes_after_a_player_who_drives() {
         let report = check_pursuit(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.took_s > 5.0, "{report:?}");
+    }
+
+    #[test]
+    fn the_police_close_the_road_ahead_of_who_drives_on() {
+        let report = check_block(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(report.at_m_s > 3.0, "{report:?}");
     }
 
     #[test]

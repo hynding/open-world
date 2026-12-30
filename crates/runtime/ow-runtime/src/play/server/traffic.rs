@@ -9,6 +9,7 @@
 //! vanish out of the players' way, so the same streets are busy wherever
 //! the players go without the whole city being driven.
 
+mod block;
 mod breakdowns;
 mod buses;
 mod cabs;
@@ -33,6 +34,7 @@ use crate::dates::clock_text;
 use crate::play::GroundTiles;
 use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
+pub(super) use block::placed;
 pub use breakdowns::BreakdownWatch;
 pub(super) use breakdowns::Breakdowns;
 use buses::{BUS_LOOKS_M, BUS_WEIGHS, BusRun};
@@ -705,6 +707,8 @@ struct TrafficCar {
     lean_rad: f64,
     /// How steeply the road rises ahead of it, in radians.
     slope_rad: f64,
+    /// How far it stands turned across its lane, in radians, if it blocks the road.
+    across_rad: f64,
 }
 
 /// The traffic.
@@ -1153,6 +1157,7 @@ fn put_out(
         aside_m: keeps_m,
         lean_rad: 0.0,
         slope_rad: 0.0,
+        across_rad: 0.0,
     }
 }
 
@@ -1253,7 +1258,9 @@ impl Traffic {
     /// metres, and how fast it goes. Returns where they were.
     pub(super) fn let_tyres_down(&mut self, is_over: impl Fn(DVec3, f64) -> bool) -> Vec<DVec3> {
         let mut over = Vec::new();
-        for car in self.cars.iter_mut().filter(|car| !car.is_flat) {
+        // The police know where theirs lie.
+        let minds = |car: &&mut TrafficCar| !car.is_flat && car.ride != Ride::PoliceCar;
+        for car in self.cars.iter_mut().filter(minds) {
             let frame = LocalFrame::at(car.place);
             let (sin, cos) = car.heading_rad.sin_cos();
             // Half way out to the sides and to the ends or beyond, where
@@ -2851,11 +2858,12 @@ impl Traffic {
         let step_m = hypot(step.x, step.z);
         car.place = place;
         car.slope_rad = pitch_rad;
-        car.heading_rad = heading_rad;
+        let across_rad = car.turned_across(step_m);
+        car.heading_rad = heading_rad + across_rad;
         let transform = car_transform(
             stood_on(place, car.ground_drop),
-            heading_rad + car.lean_rad,
-            pitch_rad,
+            car.heading_rad + car.lean_rad,
+            pitch_rad * across_rad.cos(),
         );
         if let Some(shown) = world.get_mut::<Transform>(car.entity) {
             *shown = transform;

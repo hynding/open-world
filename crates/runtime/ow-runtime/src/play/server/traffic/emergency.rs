@@ -70,7 +70,7 @@ pub(in crate::play::server) enum Service {
 }
 
 impl Service {
-    fn ride(self) -> Ride {
+    pub(super) fn ride(self) -> Ride {
         match self {
             Self::Ambulance => Ride::Ambulance,
             Self::Police => Ride::PoliceCar,
@@ -99,6 +99,17 @@ pub(super) struct Errand {
     stage: Stage,
     /// How long it has stood still on its way, in seconds.
     stood_s: f64,
+}
+
+/// The errand of one that stands where it is wanted: on a lane, with its front so many metres
+/// along it.
+pub(super) fn standing_at(lane: LaneKey, gone_m: f64) -> Errand {
+    Errand {
+        ways: BTreeMap::from([(lane, gone_m)]),
+        goal: (lane, gone_m),
+        stage: Stage::There,
+        stood_s: 0.0,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
