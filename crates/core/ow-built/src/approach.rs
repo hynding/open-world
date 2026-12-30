@@ -147,10 +147,7 @@ pub fn paved_ways(tile: &BuiltTile) -> Vec<PavedWay> {
 /// The paving between the walls of a tile's shops, offices and blocks of flats and the
 /// pavements of the streets they look on. `beside` are the roads of the tiles next to it: a
 /// building at the edge of a tile often looks on one of those.
-pub fn frontages<'r>(
-    tile: &'r BuiltTile,
-    beside: impl IntoIterator<Item = &'r Road> + Clone,
-) -> Vec<PavedWay> {
+pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
     let mut paved = Vec::new();
     if tile.id.level < PAINT_FROM_LEVEL {
         return paved;
@@ -158,9 +155,9 @@ pub fn frontages<'r>(
     let Some(mut streets) = Streets::of(tile) else {
         return paved;
     };
-    streets.add(beside.clone());
+    streets.add(beside.iter().copied());
     let mut paved_streets = streets.clone();
-    paved_streets.add_on_foot(tile.roads.iter().chain(beside));
+    paved_streets.add_on_foot(tile.roads.iter().chain(beside.iter().copied()));
     let trades: BTreeSet<u32> = tile.places.iter().map(|place| place.building).collect();
     for (index, building) in (0_u32..).zip(&tile.buildings) {
         let Some(first) = building.footprint.first().copied() else {
@@ -556,9 +553,9 @@ mod tests {
 
     #[test]
     fn the_ground_before_a_shop_is_paved_as_far_as_the_pavement() {
-        assert!(frontages(&house(0), []).is_empty(), "a house has a garden");
+        assert!(frontages(&house(0), &[]).is_empty(), "a house has a garden");
         let mut tile = sample();
-        let laid = frontages(&tile, []);
+        let laid = frontages(&tile, &[]);
         assert!(!laid.is_empty());
         let wall = tile.buildings[0].footprint[0].latitude_deg;
         let north_m = |at: GeoPoint| (at.latitude_deg - wall) * 110_900.0;
@@ -574,8 +571,8 @@ mod tests {
         }
         // It is the same if the street is one of the tile beside it.
         let roads = std::mem::take(&mut tile.roads);
-        assert!(frontages(&tile, []).is_empty());
-        assert_eq!(frontages(&tile, &roads), laid);
+        assert!(frontages(&tile, &[]).is_empty());
+        assert_eq!(frontages(&tile, &roads.iter().collect::<Vec<_>>()), laid);
     }
 
     #[test]

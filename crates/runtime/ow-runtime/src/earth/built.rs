@@ -2560,7 +2560,7 @@ impl BuiltLayer {
         }
         if kind == WayKind::Frontage {
             let beside = self.beside(id).flat_map(|(_, drawn)| drawn.roads.iter());
-            return frontages(&tile, beside);
+            return frontages(&tile, &beside.collect::<Vec<_>>());
         }
         tile.trees = drawn.trees.to_vec();
         paved_areas(&tile, kind)
