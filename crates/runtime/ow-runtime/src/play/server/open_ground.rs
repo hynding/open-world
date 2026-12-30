@@ -81,12 +81,12 @@ impl Taken {
 }
 
 /// The level frame at the sea under or over a place.
-fn level(at: Geodetic) -> LocalFrame {
+pub(super) fn level(at: Geodetic) -> LocalFrame {
     LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0))
 }
 
 /// A point of the map in metres east and north in a frame.
-fn flat(frame: &LocalFrame, point: GeoPoint) -> (f64, f64) {
+pub(super) fn flat(frame: &LocalFrame, point: GeoPoint) -> (f64, f64) {
     let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
     let local = frame.to_local(at.to_ecef());
     (local.x, -local.z)

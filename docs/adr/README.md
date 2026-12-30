@@ -299,6 +299,7 @@ core crate, and any exception to the engineering standards.
 | [0342](0342-sleep-passes-the-night.md) | Sleep at home or in a hotel puts the clock forward to the morning once everybody sleeps |
 | [0343](0343-parked-cars-have-alarms.md) | Some cars at the kerb sound their horn and flash when they are taken or run into |
 | [0344](0344-the-police-close-the-road-ahead.md) | The police close the road ahead of whoever drives on for long |
+| [0345](0345-the-land-bends-the-wind.md) | Slopes, crests and buildings bend the wind near them, as part of a player's weather |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

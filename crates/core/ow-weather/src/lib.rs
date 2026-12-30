@@ -18,6 +18,7 @@ mod kind;
 mod lightning;
 mod low_cloud;
 mod model;
+mod relief;
 mod state;
 mod warning;
 
@@ -29,5 +30,6 @@ pub use kind::WeatherKind;
 pub use lightning::{Strike, strikes};
 pub use low_cloud::LowCloud;
 pub use model::{DayWeather, Site, WeatherModel, WeatherRules};
+pub use relief::LandWind;
 pub use state::Weather;
 pub use warning::{Danger, Warning, WarningRules};

@@ -5,17 +5,17 @@ use ow_assembly::WheelState;
 use ow_ecology::Growth;
 use ow_math::{Quat, Vec3};
 use ow_terrain::Ground;
-use ow_weather::{LowCloud, Weather, WeatherKind};
+use ow_weather::{LandWind, LowCloud, Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// Which of a weather's numbers are 0 on most days: the rain, how wet the
-/// ground is, the lightning and the low cloud off the sea.
-const MOSTLY_ZERO_IN_WEATHER: [usize; 6] = [1, 8, 9, 11, 12, 13];
+/// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
+const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 91;
+pub const PLAY_FORMAT_VERSION: u32 = 94;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -718,7 +718,7 @@ pub struct HeldLine {
 }
 
 /// A weather's numbers in the order they travel in.
-fn weather_numbers(weather: &Weather) -> [f64; 14] {
+fn weather_numbers(weather: &Weather) -> [f64; 18] {
     [
         weather.cloud_cover,
         weather.rain_mm_h,
@@ -734,6 +734,10 @@ fn weather_numbers(weather: &Weather) -> [f64; 14] {
         weather.low_cloud.reach_m,
         weather.low_cloud.base_m,
         weather.low_cloud.top_m,
+        weather.land.rises,
+        weather.land.faster,
+        weather.land.sheltered,
+        weather.land.shelter_m,
     ]
 }
 
@@ -961,7 +965,7 @@ impl PlayerStatus {
         };
         let code = r.u8()?;
         let kind = WeatherKind::from_number(code).ok_or(WireError::UnknownTag(code))?;
-        let mut numbers = [0.0; 14];
+        let mut numbers = [0.0; 18];
         for (index, number) in numbers.iter_mut().enumerate() {
             *number = f64::from(if MOSTLY_ZERO_IN_WEATHER.contains(&index) {
                 r.short_f32()?
@@ -984,6 +988,10 @@ impl PlayerStatus {
             reach_m,
             base_m,
             top_m,
+            rises,
+            faster,
+            sheltered,
+            shelter_m,
         ] = numbers;
         status.weather = Weather {
             kind,
@@ -1002,6 +1010,12 @@ impl PlayerStatus {
                 reach_m,
                 base_m,
                 top_m,
+            },
+            land: LandWind {
+                rises,
+                faster,
+                sheltered,
+                shelter_m,
             },
         };
         status.input_sequence = small(r.varint()?);
@@ -1260,6 +1274,12 @@ mod tests {
                     reach_m: -2_500.0,
                     base_m: 150.0,
                     top_m: 325.5,
+                },
+                land: LandWind {
+                    rises: 0.25,
+                    faster: -0.125,
+                    sheltered: 0.5,
+                    shelter_m: 12.0,
                 },
             },
         };
