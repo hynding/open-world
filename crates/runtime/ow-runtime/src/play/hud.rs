@@ -76,6 +76,8 @@ const ARABIC_WIDTH_SHARE: f32 = 0.5;
 /// How much room there is right of the middle for what the player is told, before the
 /// time and the weather, in logical pixels.
 const TOLD_ROOM_PX: f32 = 250.0;
+/// How much room the time and the weather take at the right, in logical pixels.
+const CLOCK_ROOM_PX: f32 = 260.0;
 /// How far down the screen what is told, the money and the time and weather reach, in
 /// logical pixels. No name in the world is written there.
 pub(crate) const TOP_LINES_PX: f32 = 2.0 * MARGIN_PX + 2.0 * TEXT_PX + 4.0;
@@ -957,7 +959,8 @@ impl Hud {
 
     /// Whether something the player is told has room on a screen as wide as that.
     pub(crate) fn told_fits(words: &str, wide_px: f32) -> bool {
-        text_width_px(words, TEXT_PX) <= wide_px * 0.5 + TOLD_ROOM_PX - MARGIN_PX
+        let ends_px = (wide_px * 0.5 + TOLD_ROOM_PX).min(wide_px - CLOCK_ROOM_PX);
+        text_width_px(words, TEXT_PX) <= ends_px - MARGIN_PX
     }
 
     /// The widgets of an open list: a heading, what was said, and the choices.
