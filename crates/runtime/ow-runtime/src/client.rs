@@ -7,6 +7,7 @@ use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::SettingsKeeper;
 use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, SaveWish, Settings, StoredGame};
+use ow_built::Changes;
 use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
@@ -138,6 +139,19 @@ pub struct PlaceUp {
 }
 
 impl ModsHere {
+    /// What the mods and the places that are up change of the map, in the order the server has
+    /// them in.
+    pub fn map_changes(&self) -> Changes {
+        let up = self.up.values().map(|up| &up.put.shown.things);
+        Changes::of_all(
+            self.mods
+                .iter()
+                .map(|it| &it.things)
+                .chain(up)
+                .map(|it| &it.map),
+        )
+    }
+
     fn replace(&mut self, mods: Vec<ModShown>) {
         self.files.turn_to(&mods);
         self.mods = mods;
@@ -2092,6 +2106,8 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                         | StandIn::PoliceCarHurrying
                         | StandIn::PoliceCarThere
                         | StandIn::Tram
+                        | StandIn::Locomotive
+                        | StandIn::FreightLocomotive
                         | StandIn::Bike),
                     size,
                     ground_drop,

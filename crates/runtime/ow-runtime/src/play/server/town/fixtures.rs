@@ -11,7 +11,9 @@ use super::{REACH_HEIGHT_M, apart};
 use crate::dates::clock_text;
 use crate::play::server::{CAR_REACH_M, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{DoorPart, HomeParts, Spot, TapKind, TapPart, home_parts, open_flats, with_hall};
+use ow_built::{
+    BuiltTile, DoorPart, HomeParts, Spot, TapKind, TapPart, home_parts, open_flats, with_hall,
+};
 use ow_character::{AT_EASE_C, Mode};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
@@ -51,6 +53,8 @@ const GARAGE_REACH_M: f64 = 1.9;
 const REACH_M: f64 = 1.25;
 /// How much nearer what somebody looks at counts than what is at their back, in metres.
 const LOOKS_AT_M: f64 = 0.6;
+/// How near a door somebody opens it who goes through the rooms, in metres.
+const OFFICERS_OPEN_M: f64 = 1.1;
 /// How far up and down somebody reaches, in metres: not to the floor above.
 const REACH_UP_M: f64 = 1.2;
 /// How long water runs before the tap is shut again, in seconds.
@@ -268,6 +272,21 @@ pub(in crate::play::server) struct Fixtures {
     ticks: u64,
 }
 
+impl Fixtures {
+    /// Has the fixtures of the houses that were put into a tile be hung anew: another may have
+    /// the number of one that was taken out.
+    pub(in crate::play::server) fn forget_added(&mut self, tile: &BuiltTile) {
+        let first = ((tile.id, tile.changed.had.0), 0);
+        let last = ((tile.id, u32::MAX), u8::MAX);
+        for (_, house) in self.houses.range_mut(first..=last) {
+            house.record = NO_RECORD;
+        }
+    }
+}
+
+/// A record that no house has.
+pub(super) const NO_RECORD: u64 = u64::MAX;
+
 /// One of the things in a house, by its place in the list of those.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Which {
@@ -278,6 +297,25 @@ enum Which {
 }
 
 impl Fixtures {
+    /// Opens the doors between rooms that stand shut before somebody at a place. Returns
+    /// whether there was one.
+    pub(super) fn opens_for(&mut self, at: Geodetic) -> bool {
+        let at = at.to_ecef();
+        let houses = self.houses.values_mut();
+        let mut is_opened = false;
+        for leaf in houses.flat_map(|house| &mut house.doors) {
+            if leaf.wanted < 0.5
+                && leaf
+                    .away_m(at)
+                    .is_some_and(|away_m| away_m < OFFICERS_OPEN_M)
+            {
+                leaf.wanted = 1.0;
+                is_opened = true;
+            }
+        }
+        is_opened
+    }
+
     /// What somebody who stands and looks so could open, run or, where the night passes, lie down on, and how far from it
     /// they are, in metres.
     fn near(

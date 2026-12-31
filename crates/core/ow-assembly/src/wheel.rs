@@ -7,7 +7,8 @@
 //! Without power the brake holds it, and a small standby engine brings
 //! down whoever asks to get off.
 
-use crate::{Assembly, Connection, Part, Piece};
+use crate::wheel_parties::Operator;
+use crate::{Assembly, Connection, Part, Piece, WheelParties};
 use ow_math::Vec3;
 use ow_rules::rule_struct;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -30,6 +31,14 @@ rule_struct! {
         /// How near the foot of the wheel someone must be to get on, in
         /// metres.
         reach_m: 5.0,
+        /// The share of its cars that townspeople take at the busiest hours,
+        /// 0 to 1, of those that rides have by the hour.
+        townspeople_share: 0.8,
+        /// How long they stay on, at least, in seconds.
+        ride_s: 180.0,
+        /// How long the wheel turns between two stops for them, at least, in
+        /// seconds.
+        stops_every_s: 25.0,
     }
 }
 
@@ -86,6 +95,8 @@ pub struct WheelState {
     pub rate_rad_s: f64,
     /// Whether it has power, and so whether its lamps are lit.
     pub powered: bool,
+    /// The townspeople on it.
+    pub parties: WheelParties,
 }
 
 impl WheelState {
@@ -93,6 +104,7 @@ impl WheelState {
     /// as it is.
     pub fn after(mut self, seconds: f64) -> Self {
         self.angle_rad = (self.angle_rad + self.rate_rad_s * seconds).rem_euclid(TAU);
+        self.parties = self.parties.after(seconds);
         self
     }
 }
@@ -108,6 +120,8 @@ pub struct BigWheel {
     next: Option<usize>,
     /// The car held at the bottom, and for how many more seconds.
     held: Option<(usize, f64)>,
+    /// Who looks after the townspeople.
+    pub(crate) operator: Operator,
 }
 
 impl BigWheel {
@@ -122,6 +136,7 @@ impl BigWheel {
             calls: Vec::new(),
             next: None,
             held: None,
+            operator: Operator::default(),
         }
     }
 
@@ -133,6 +148,10 @@ impl BigWheel {
     /// Where it is in its turn.
     pub fn state(&self) -> WheelState {
         self.state
+    }
+
+    pub(crate) fn state_mut(&mut self) -> &mut WheelState {
+        &mut self.state
     }
 
     /// Asks for a car to be stopped at the bottom.
@@ -220,7 +239,6 @@ impl BigWheel {
         self.state.rate_rad_s = (self.state.rate_rad_s + change).max(0.0);
         let turn = self.state.rate_rad_s * dt_s;
         if turn + AT_BOTTOM_RAD >= left {
-            self.state = self.state.after(0.0);
             self.state.angle_rad = (self.state.angle_rad + left).rem_euclid(TAU);
             self.state.rate_rad_s = 0.0;
             let car = self.next.take()?;
@@ -249,6 +267,12 @@ impl BigWheel {
     /// from the middle of its floor. They face the post, along -X.
     pub fn seat_m(&self) -> Vec3 {
         Vec3::X * (car_width_m(&self.shape) * BENCH_OUT_SHARE)
+    }
+
+    /// Where the feet of someone on the bench across from [`BigWheel::seat_m`]
+    /// are. They face the post, along X.
+    pub fn seat_across_m(&self) -> Vec3 {
+        -self.seat_m()
     }
 
     /// The parts the wheel is made of. The first stands still, the second

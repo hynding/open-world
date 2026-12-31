@@ -83,6 +83,15 @@ rule_struct! {
         officer_from_m: 120.0,
         /// How fast the officer comes, in metres per second: a run.
         officer_m_s: 5.0,
+        /// 1 has officers follow players into buildings; 0 has them stay outside.
+        goes_in: 1.0,
+        /// How fast an officer goes after a player inside a building, in metres per second.
+        indoors_m_s: 3.6,
+        /// How fast an officer goes who looks through a building for one, in metres per second.
+        searches_m_s: 1.9,
+        /// How far off an officer inside a building hears a player who does not keep low walk
+        /// about on the same floor, in metres.
+        hears_m: 7.0,
         /// 1 has police cars come after players who drive; 0 has every
         /// officer come on foot.
         cars: 1.0,

@@ -36,7 +36,7 @@ The last has a record of its own, 1141.
 
 ## Consequences
 
-- The version of the play messages goes up to 106 for nine new figures, two kinds of noise and that
+- The version of the play messages goes up to 107 for nine new figures, two kinds of noise and that
   bit.
 - A check or a script that counts on the market on a Sunday around noon sets `march.enabled` to 0.
 

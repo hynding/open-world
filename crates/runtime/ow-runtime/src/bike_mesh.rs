@@ -1,4 +1,4 @@
-//! Motorcycles, bicycles, electric scooters and skateboards, drawn from tubes, wheels and boxes.
+//! Motorcycles, bicycles, electric scooters, skateboards and roller skates, drawn from tubes, wheels and boxes.
 //!
 //! All are the same figure and differ in size: what is narrower than a
 //! motorcycle's bars is a bicycle, what is narrower
@@ -22,6 +22,8 @@ pub(crate) const SCOOTER_BELOW_M: f32 = 0.55;
 
 /// Two wheels narrower than this, in metres, are a skateboard.
 pub(crate) const SKATEBOARD_BELOW_M: f32 = 0.3;
+/// What is as narrow as that and shorter than this, in metres, is a pair of roller skates.
+pub(crate) const SKATES_BELOW_M: f32 = 0.5;
 
 pub(crate) const TYRE: [f32; 4] = [0.025, 0.025, 0.028, 1.0];
 pub(crate) const METAL: [f32; 4] = [0.45, 0.46, 0.48, 1.0];
@@ -129,7 +131,7 @@ pub(crate) fn tyre(
     }
 }
 
-/// Adds a motorcycle, a bicycle, a scooter or a skateboard of a size to a mesh, its wheels on `floor`
+/// Adds a motorcycle, a bicycle, a scooter, a skateboard or roller skates of a size to a mesh, its wheels on `floor`
 /// and facing -Z, and marks the parts of a motorcycle.
 pub(crate) fn push_bike(
     mesh: &mut MeshData,
@@ -142,6 +144,8 @@ pub(crate) fn push_bike(
         push_dirt_bike(mesh, size, floor, color, marks);
     } else if size.x >= MOTORCYCLE_FROM_M {
         push_motorcycle(mesh, size, floor, color, marks);
+    } else if size.x < SKATEBOARD_BELOW_M && size.z < SKATES_BELOW_M {
+        push_skates(mesh, size, floor, color);
     } else if size.x < SKATEBOARD_BELOW_M {
         push_skateboard(mesh, size, floor, color);
     } else if size.x < SCOOTER_BELOW_M {
@@ -256,6 +260,75 @@ fn push_skateboard(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4])
             let out = axle + half * side;
             let wide = Vec3::X * (side * 0.032);
             tube(mesh, out - wide, out, BOARD_WHEEL_M * 0.5, LAMP);
+        }
+    }
+}
+
+/// Where the ankles of whoever has roller skates on are: how far each is from the middle and
+/// how far ahead of it, in metres.
+pub(crate) const SKATES_ANKLES_M: (f32, f32) = (0.091, 0.052);
+/// How far the toe of a skate is from the ankle and how far the heel, how wide the boot is,
+/// and how high over the sole it reaches, in metres.
+const SKATE_TOE_M: f32 = 0.19;
+const SKATE_HEEL_M: f32 = 0.09;
+const SKATE_WIDE_M: f32 = 0.1;
+const SKATE_HIGH_M: f32 = 0.2;
+const SKATE_WHEEL_M: f32 = 0.058;
+
+/// Adds a boot on wheels round each foot: they hide the shoes in them.
+fn push_skates(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    let sole = size.y;
+    let (out_m, ahead_m) = SKATES_ANKLES_M;
+    for side in [-1.0, 1.0] {
+        let at = |x: f32, y: f32, z: f32| Vec3::new(side * out_m + x, floor + y, z - ahead_m);
+        let long = SKATE_TOE_M + SKATE_HEEL_M;
+        let middle = (SKATE_HEEL_M - SKATE_TOE_M) * 0.5;
+        push_box(
+            mesh,
+            at(0.0, sole - 0.008, middle),
+            Vec3::new(SKATE_WIDE_M * 0.9, 0.016, long),
+            DARK,
+        );
+        // Over the toes, and round the ankle.
+        push_box(
+            mesh,
+            at(0.0, sole + 0.045, middle),
+            Vec3::new(SKATE_WIDE_M, 0.09, long),
+            color,
+        );
+        push_box(
+            mesh,
+            at(0.0, sole + SKATE_HIGH_M * 0.5, 0.0),
+            Vec3::new(SKATE_WIDE_M * 1.1, SKATE_HIGH_M, 0.14),
+            color,
+        );
+        for lace in 0..4_u8 {
+            let up = f32::from(lace);
+            push_box(
+                mesh,
+                at(0.0, sole + 0.095 + up * 0.028, -0.075 - (3.0 - up) * 0.006),
+                Vec3::new(SKATE_WIDE_M * 0.6, 0.007, 0.03),
+                DARK,
+            );
+        }
+        // The stop at the toes.
+        let stop = at(0.0, sole * 0.5, -SKATE_TOE_M + 0.01);
+        tube(mesh, stop, stop + Vec3::Y * (sole * 0.5), 0.02, TAIL);
+        for z in [-0.115, 0.045] {
+            let axle = at(0.0, SKATE_WHEEL_M * 0.5, z);
+            let half = Vec3::X * 0.056;
+            tube(mesh, axle - half, axle + half, 0.006, METAL);
+            push_box(
+                mesh,
+                axle + Vec3::Y * (sole - SKATE_WHEEL_M * 0.5) * 0.5,
+                Vec3::new(0.03, sole - SKATE_WHEEL_M * 0.5, 0.03),
+                METAL,
+            );
+            for end in [-1.0, 1.0] {
+                let out = axle + half * end;
+                let wide = Vec3::X * (end * 0.034);
+                tube(mesh, out - wide, out, SKATE_WHEEL_M * 0.5, TAIL);
+            }
         }
     }
 }

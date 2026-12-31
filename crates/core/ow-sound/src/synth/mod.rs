@@ -7,6 +7,7 @@ mod life;
 mod machines;
 mod moves;
 mod outdoors;
+mod rails;
 mod roadside;
 mod ruin;
 mod steps;
@@ -169,6 +170,9 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Compressor => roadside::compressor(),
         Clockwork => roadside::clockwork(),
         Arcade => roadside::arcade(),
+        TrainHorn => rails::train_horn(),
+        TrainWheels => rails::train_wheels(),
+        CrossingBell => rails::crossing_bell(),
         Chant => surprises::chant(),
         Sputter => surprises::sputter(),
         Bees => surprises::bees(),

@@ -4,8 +4,10 @@
 use crate::ModError;
 use crate::files::{FileKind, FileNote, MOST_FILES, note};
 use crate::kit::kit_model;
+use crate::map::MapReader;
 use crate::words::{ends, id, number, shown};
 use ow_assembly::{Piece, PieceShape};
+use ow_built::Changes;
 use ow_destruction::Material;
 use ow_math::{Quat, Vec3};
 use ow_props::Prop;
@@ -239,6 +241,8 @@ pub struct Things {
     pub files: Vec<FileNote>,
     /// What is heard at its places.
     pub sounds: Vec<PlaceSound>,
+    /// What it changes of the map.
+    pub map: Changes,
 }
 
 impl Things {
@@ -253,7 +257,7 @@ impl Things {
     }
 
     /// Reads models and places from text: the `file`, `model`, `place`, `use`, `sound`,
-    /// `person` and `says` lines of a mod.
+    /// `person` and `says` lines of a mod, and those that change the map.
     pub fn parse(text: &str) -> Result<Self, ModError> {
         if text.len() > MOST_THINGS_BYTES {
             return Err(ModError::whole(format!(
@@ -283,6 +287,7 @@ impl Things {
 pub(crate) struct ThingsReader {
     things: Things,
     open: Option<(String, Model)>,
+    map: MapReader,
     /// Whether it reads the kit, which has more models than a mod may.
     is_kit: bool,
 }
@@ -372,6 +377,9 @@ impl ThingsReader {
                     ));
                 }
             }
+            return Ok(true);
+        }
+        if self.map.takes(word, rest)? {
             return Ok(true);
         }
         match word {
@@ -515,6 +523,7 @@ impl ThingsReader {
                 "the model {name:?} does not end with \"end model\""
             )));
         }
+        self.things.map = self.map.finish().map_err(ModError::whole)?;
         let models = &mut self.things.models;
         for place in &mut self.things.places {
             let model = models.get(&place.word).or_else(|| kit_model(&place.word));
@@ -767,12 +776,17 @@ fn picture(words: &str) -> Result<Skin, String> {
     })
 }
 
-/// Where something is and the way it faces, as `LATITUDE LONGITUDE FACING` says.
-fn stands(words: &mut Words<'_>) -> Result<((f64, f64), f64), String> {
-    let at_deg = (
+/// Where something is, in degrees north and east, as `LATITUDE LONGITUDE` says.
+pub(crate) fn place_deg(words: &mut Words<'_>) -> Result<(f64, f64), String> {
+    Ok((
         number(words.next(), "the latitude in degrees", (-85.0, 85.0))?,
         number(words.next(), "the longitude in degrees", (-180.0, 180.0))?,
-    );
+    ))
+}
+
+/// Where something is and the way it faces, as `LATITUDE LONGITUDE FACING` says.
+pub(crate) fn stands(words: &mut Words<'_>) -> Result<((f64, f64), f64), String> {
+    let at_deg = place_deg(words)?;
     let facing = "the way it faces, in degrees,";
     Ok((at_deg, number(words.next(), facing, (-360.0, 360.0))?))
 }

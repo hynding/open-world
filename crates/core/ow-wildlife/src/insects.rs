@@ -26,6 +26,8 @@ pub enum Small {
     Hummingbird,
     /// A Mexican free-tailed bat, which hunts the moths over the street lamps from dusk on.
     Bat,
+    /// A red-legged frog, on the banks of creeks and ponds.
+    Frog,
 }
 
 /// What the day is like, as far as they care.
@@ -87,6 +89,12 @@ fn ramp(value: f64, from: f64, to: f64) -> f64 {
 impl Small {
     /// The share of them that are about, 0 to 1.
     pub fn about(self, day: &Outdoors) -> f64 {
+        if self == Small::Frog {
+            // Rain is nothing to it. Most come out in the dark, and few on a hot day.
+            let night = 1.0 - ramp(day.sun_rad, -0.1, 0.05);
+            let shade = 0.4 * (1.0 - ramp(day.air_c, 26.0, 33.0));
+            return ramp(day.air_c, 5.0, 9.0) * night.max(shade);
+        }
         if day.rain_mm_h > RAIN_MOST_MM_H {
             return 0.0;
         }
@@ -120,10 +128,12 @@ impl Small {
             Small::Lizard => {
                 sunny * ramp(day.air_c, 15.0, 21.0) * (1.0 - ramp(day.air_c, 35.0, 39.0))
             }
+            Small::Frog => 0.0,
         }
     }
 
-    /// How far it is from wing tip to wing tip, or how long a lizard is, in metres.
+    /// How far it is from wing tip to wing tip, or how long a lizard or a frog is, in
+    /// metres.
     pub fn span_m(self) -> f64 {
         match self {
             Small::Butterfly => 0.062,
@@ -134,6 +144,7 @@ impl Small {
             Small::Lizard => 0.17,
             Small::Hummingbird => 0.12,
             Small::Bat => 0.3,
+            Small::Frog => 0.1,
         }
     }
 }
@@ -169,7 +180,7 @@ pub fn flight(kind: Small, seed: u64, seconds: f64) -> Flight {
         Small::Bee => (BEE_ROAMS_M, BEE_BEATS_HZ, 0.3),
         Small::Bat => (BAT_ROAMS_M, BAT_BEATS_HZ, 0.075),
         Small::Hummingbird => return Flight::before_flowers(seed, seconds),
-        Small::Lizard => return Flight::at_rest(seed),
+        Small::Lizard | Small::Frog => return Flight::at_rest(seed),
     };
     let place = |seconds: f64| {
         let mut rng = SeededRng::new(seed);

@@ -41,7 +41,7 @@ pub(super) use block::placed;
 pub use breakdowns::BreakdownWatch;
 pub(super) use breakdowns::{Breakdowns, TowedCar};
 use buses::{BUS_LOOKS_M, BUS_WEIGHS, BusRun};
-pub(super) use buses::{BusSeat, Carrier, OpenBus, PATH_WITHIN_M};
+pub(super) use buses::{BusSeat, Cab, Carrier, OpenBus, PATH_WITHIN_M};
 pub(crate) use collection::round_of_tile;
 pub(super) use emergency::{BESIDE_ROAD_M, Responder, Service};
 use emergency::{Errand, PULLS_OVER_M, PULLS_OVER_M_S};
@@ -3137,18 +3137,20 @@ impl PlayServer {
                     heading_rad: None,
                 }),
         );
-        // Where trams are and are about to be, which is how the crossings
+        // Where trams and trains are and are about to be, which is how the crossings
         // before one close.
-        in_the_way.extend(self.trams.closed().map(|(place, taken)| InTheWay {
-            half_m: None,
-            place,
-            track: if taken { Track::Taken } else { Track::Closed },
-            parked: false,
-            driven: false,
-            moving: true,
-            speed_m_s: 0.0,
-            heading_rad: None,
-        }));
+        in_the_way.extend(self.trams.closed().chain(self.railway.closed()).map(
+            |(place, taken)| InTheWay {
+                half_m: None,
+                place,
+                track: if taken { Track::Taken } else { Track::Closed },
+                parked: false,
+                driven: false,
+                moving: true,
+                speed_m_s: 0.0,
+                heading_rad: None,
+            },
+        ));
         // And what the neighbours show near the edge.
         in_the_way.extend(self.across_in_the_way().map(|held| {
             let place = Geodetic::from_ecef(held.transform.translation);

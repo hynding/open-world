@@ -439,6 +439,7 @@ impl PlayServer {
                 }
                 if descent.is_still() && !was_down {
                     landing.stage = Stage::Stands(0.0);
+                    Self::log_occasion("an aeroplane has come to a stop", place, context);
                     let came_down = &mut self.surprises.watch.came_down;
                     if landing.is_ditch {
                         came_down.1 += 1;

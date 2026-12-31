@@ -26,6 +26,8 @@ const WAITS_S: f64 = 4.0;
 const MOST_SHOVES: u32 = 14;
 /// How far off a floor somebody who stands on it may be, in metres.
 const ON_FLOOR_M: f64 = 0.12;
+/// How many half seconds an offer may be hidden by something said.
+const SAID_FOR_STEPS: u32 = 10;
 /// The storey that the lift is taken to, counted from the street from 1.
 const RIDES_TO: usize = 5;
 
@@ -46,7 +48,7 @@ pub struct FlatsReport {
     pub frames: u32,
 }
 
-fn block(session: &Session) -> Result<OpenFlats, String> {
+pub(super) fn block(session: &Session) -> Result<OpenFlats, String> {
     let blocks = resource::<FlatsWatch>(session).blocks;
     let block = blocks.first().cloned();
     block.ok_or_else(|| "no building of flats stands open".to_owned())
@@ -59,7 +61,12 @@ fn spot(session: &Session, at: DVec3) -> (f64, f64) {
 }
 
 /// Turns to a place and goes up to it.
-fn go(session: &mut Session, what: &str, at: DVec3, within_m: f64) -> Result<Moment, String> {
+pub(super) fn go(
+    session: &mut Session,
+    what: &str,
+    at: DVec3,
+    within_m: f64,
+) -> Result<Moment, String> {
     let to = spot(session, at);
     step_to(session, what, to, within_m, 12.0)
 }
@@ -70,7 +77,7 @@ fn look_at(session: &mut Session, at: DVec3) -> Result<(), String> {
     face(session, (east - here.east_m).atan2(north - here.north_m))
 }
 
-fn stands_on(session: &mut Session, floor_m: f64, what: &str) -> Result<Moment, String> {
+pub(super) fn stands_on(session: &mut Session, floor_m: f64, what: &str) -> Result<Moment, String> {
     let stands = session.run(what, 0.5)?;
     expect(
         stands.activity == PlayerActivity::OnFoot && (stands.height_m - floor_m).abs() < ON_FLOOR_M,
@@ -80,6 +87,13 @@ fn stands_on(session: &mut Session, floor_m: f64, what: &str) -> Result<Moment, 
 }
 
 fn press(session: &mut Session, wants: &str) -> Result<(), String> {
+    // What a player was just told stands in the place of an offer for a few seconds.
+    for _ in 0..SAID_FOR_STEPS {
+        if session.status().prompt == wants {
+            break;
+        }
+        session.run("reading what was said", 0.5)?;
+    }
     let prompt = session.status().prompt;
     expect(prompt == wants, || {
         let (status, before) = (session.status(), session.before);
@@ -123,7 +137,7 @@ fn go_in(session: &mut Session, flat: &Flat, floor_m: f64) -> Result<VisitedHome
 }
 
 /// Calls the lift from the hall of a storey, goes in and presses for a stop.
-fn ride(session: &mut Session, from: usize, line: &str) -> Result<(), String> {
+pub(super) fn ride(session: &mut Session, from: usize, line: &str) -> Result<(), String> {
     let inside = block(session)?.inside;
     let storey = inside.storeys.get(from).ok_or("no such storey")?.clone();
     go(session, "going to the lift", storey.before_lift, 0.25)?;

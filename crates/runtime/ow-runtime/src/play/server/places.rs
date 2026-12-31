@@ -106,6 +106,11 @@ pub struct PlaceWatch {
 }
 
 impl Places {
+    /// The places that are up, by their numbers.
+    pub(super) fn up(&self) -> impl Iterator<Item = &ow_mods::Mod> {
+        self.up.values().map(|it| &it.place)
+    }
+
     /// With the people of the mods the world begins with.
     pub(super) fn new(mods: &[ow_mods::Mod]) -> Self {
         let people = mods.iter().flat_map(|it| &it.things.people);
@@ -246,6 +251,13 @@ impl PlayServer {
                                 .to_owned(),
                         );
                     }
+                    let map = &place.things.map;
+                    let changed = map.taken.len() + map.added.len();
+                    if !moderates && changed > self.lobby_rules.places_take.max(0.0) as usize {
+                        return Err("The place changes more of the map than this server lets \
+                                    players change"
+                            .to_owned());
+                    }
                     let title = place.title.clone();
                     let list = context.world.resource_mut::<PutUpPlaces>();
                     let Some(list) = list else {
@@ -352,6 +364,7 @@ impl PlayServer {
             }
         }
         self.places.up = now;
+        self.change_map();
     }
 
     fn is_own_place(&self, it: &StandingPlace, peer: PeerId, context: &ServerContext<'_>) -> bool {

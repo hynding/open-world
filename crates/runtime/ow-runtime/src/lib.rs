@@ -90,6 +90,7 @@ mod telescope_mesh;
 pub mod test_scene;
 mod tow_truck_mesh;
 mod trailer_mesh;
+mod train_mesh;
 mod truck_mesh;
 mod tube;
 mod van_mesh;

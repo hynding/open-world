@@ -35,7 +35,7 @@ mod windsurfer;
 
 pub use bike::{
     BicycleRules, Bike, BikeControls, BikeRules, DirtBikeRules, DockRules, Flight, ScooterRules,
-    SkateboardRules,
+    SkateRules, SkateboardRules,
 };
 pub use boat::{Boat, BoatControls, BoatRules};
 pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};

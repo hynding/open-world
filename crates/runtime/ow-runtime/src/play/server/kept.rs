@@ -12,7 +12,8 @@ use ow_session::{HandedRide, KeptCraft, RideKind};
 /// one of its kind that would be put out there, in metres.
 const STANDS_IN_WITHIN_M: f64 = 2.0 * THEIRS_WITHIN_M;
 
-/// What a vehicle is called in a save, or nothing for a wreck or a skateboard.
+/// What a vehicle is called in a save, or nothing for a wreck, a skateboard or
+/// roller skates.
 pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
     Some(match craft {
         Craft::Plane { wrecked, .. } | Craft::Helicopter { wrecked, .. } if *wrecked => {
@@ -33,7 +34,7 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::Scooter(_) => RideKind::Scooter,
         Craft::DockCycle(_) => RideKind::DockBicycle,
         // It is in its rider's bag.
-        Craft::Skateboard(_) => return None,
+        Craft::Skateboard(_) | Craft::Skates(_) => return None,
         Craft::Horse { .. } => RideKind::Horse,
         Craft::Sub(_) => RideKind::Submersible,
     })

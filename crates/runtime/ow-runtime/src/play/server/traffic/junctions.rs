@@ -980,4 +980,15 @@ mod tests {
         assert!(clear(8.0, 2.0), "in the lane that comes the other way");
         assert!(turn.is_clear([]));
     }
+
+    #[test]
+    fn the_signs_along_a_road_have_the_speed_that_its_traffic_keeps() {
+        use ow_built::RoadKind::{Major, Minor, Motorway};
+        const M_S_PER_MPH: f64 = 0.44704;
+        for kind in [Motorway, Major, Minor] {
+            let mph = ow_built::speed_limit_mph(kind).map(f64::from).unwrap();
+            let drives_mph = class_of(kind).unwrap().speed_m_s() / M_S_PER_MPH;
+            assert!((mph - drives_mph).abs() < 2.5, "{kind:?}: {drives_mph}");
+        }
+    }
 }

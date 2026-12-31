@@ -595,7 +595,9 @@ impl PlayServer {
     fn forget_homes(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let mut gone: Vec<HomeKey> = Vec::new();
         for home in &mut self.households.homes {
-            let mut places = self.players.values().map(|player| player.place);
+            // No officer who looks for somebody inside is shut in.
+            let players = self.players.values().map(|player| player.place);
+            let mut places = players.chain(self.town.officers_inside());
             let is_flat = home.key.1 != 0;
             let is_by = places.any(|at| {
                 let (away_m, up_m) = apart(at, home.door);

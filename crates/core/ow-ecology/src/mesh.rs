@@ -55,8 +55,24 @@ fn spray_uv(spray: usize, across: f64, down: f64) -> [f32; 2] {
 /// cushion.
 const FAR_TALLER: f64 = 1.25;
 
-/// How much of the slope of the ground a shrub takes on, as a share. From near it is seen to grow
-/// upward, and from afar it stands for all the brush round it.
+/// Half the height of the rounded mass of a shrub, as a share of the height of the shrub. Its lowest
+/// leaves are then at the ground or a little under it, however uneven the mass is.
+const SHRUB_HALF: f64 = 0.72;
+
+/// Shrubs that reach farther than this, in metres, are drawn close by as several masses: one that
+/// has this share of the whole reach, and so many round it with that share.
+const BROAD_FROM_M: f64 = 1.0;
+const MAIN_LOBE: f64 = 0.75;
+const SIDE_LOBE: f64 = 0.5;
+const SIDE_LOBES: u32 = 3;
+/// How many sides and rings one of the masses round the main one has.
+const SIDE_LOBE_SIDES: (usize, usize) = (4, 1);
+/// The share of the single sprays that such a shrub keeps, since its masses break its outline.
+const BROAD_SPRAYS: f64 = 0.5;
+
+/// How much of the slope of the ground the top of a shrub takes on, as a share. From near it is seen
+/// to grow upward, and from afar it stands for all the brush round it. Its lowest leaves lie along
+/// the whole of the slope, or daylight would show under them on the lower side.
 fn lies_along(detail: Detail) -> f64 {
     match detail {
         Detail::Far => 1.0,
@@ -233,14 +249,24 @@ impl PlantMesh {
     }
 
     /// Lays what has been added from the vertex `first` on along ground that rises so many metres
-    /// toward the east and the north for each metre, and has the plant's foot on it.
-    fn lay_along(&mut self, first: usize, foot: DVec3, [east, north]: [f64; 2]) {
+    /// toward the east and the north for each metre, and has the plant's foot on it. What is
+    /// `height_m` above the foot takes on only the share `top` of the slope.
+    fn lay_along(
+        &mut self,
+        first: usize,
+        (foot, height_m, top): (DVec3, f64, f64),
+        rises: [f64; 2],
+    ) {
+        let [east, north] = rises;
         if east == 0.0 && north == 0.0 {
             return;
         }
         let (positions, normals) = (self.positions.iter_mut(), self.normals.iter_mut());
         for ([x, y, z], normal) in positions.zip(normals).skip(first) {
             let (along_x, along_z) = (f64::from(*x) - foot.x, f64::from(*z) - foot.z);
+            let up = ((f64::from(*y) - foot.y) / height_m.max(0.01)).clamp(0.0, 1.0);
+            let share = 1.0 + (top - 1.0) * up;
+            let (east, north) = (east * share, north * share);
             *y += (along_x * east - along_z * north) as f32;
             let [nx, ny, nz] = normal.map(f64::from);
             let leans = DVec3::new(nx - east * ny, ny, nz + north * ny);
@@ -462,7 +488,7 @@ fn add_plant(
             } else {
                 height
             };
-            let half = height * 0.62;
+            let half = height * SHRUB_HALF;
             let blob = Blob {
                 middle: foot + DVec3::Y * (height - half),
                 radius_m: radius * leaf,
@@ -472,9 +498,39 @@ fn add_plant(
                 top_m: foot.y + height,
                 sway: 0.12,
             };
-            mesh.blob(&blob, detail, paint, rng);
+            let is_broad = near && blob.radius_m > BROAD_FROM_M;
+            if is_broad {
+                // A broad bush is several that have grown into one another.
+                mesh.blob(
+                    &Blob {
+                        radius_m: blob.radius_m * MAIN_LOBE,
+                        ..blob
+                    },
+                    detail,
+                    paint,
+                    rng,
+                );
+                let first_way = rng.range(0.0, TAU);
+                for side in 0..SIDE_LOBES {
+                    let way = first_way + TAU * f64::from(side) / f64::from(SIDE_LOBES);
+                    let out = DVec3::new(way.sin(), 0.0, -way.cos()) * blob.radius_m;
+                    let lower = rng.range(0.5, 0.85);
+                    let lobe = Blob {
+                        middle: foot
+                            + out * (1.0 - SIDE_LOBE)
+                            + DVec3::Y * (height * lower * (1.0 - SHRUB_HALF)),
+                        radius_m: blob.radius_m * SIDE_LOBE,
+                        half_m: half * lower,
+                        ..blob
+                    };
+                    mesh.mass(&lobe, SIDE_LOBE_SIDES, paint, true, rng);
+                }
+            } else {
+                mesh.blob(&blob, detail, paint, rng);
+            }
             if near {
-                let leaves = (20.0 * look.leafiness + 4.0) as usize;
+                let share = if is_broad { BROAD_SPRAYS } else { 1.0 };
+                let leaves = ((20.0 * look.leafiness + 4.0) * share) as usize;
                 mesh.sprinkle(
                     &blob,
                     leaves,
@@ -597,8 +653,8 @@ fn add_plant(
         }
     }
     if matches!(plant.kind.form(), PlantForm::Shrub | PlantForm::Mat) {
-        let share = lies_along(detail);
-        mesh.lay_along(first, foot, plant.rises.map(|rise| rise * share));
+        let laid = (foot, plant.height_m, lies_along(detail));
+        mesh.lay_along(first, laid, plant.rises);
     }
 }
 
@@ -894,8 +950,13 @@ mod tests {
             let [flat, laid] =
                 [level, sloping].map(|plant| plants_mesh(&frame(), &[plant], detail, &season));
             assert_eq!(flat.indices, laid.indices);
+            let foot = frame().to_local(
+                Geodetic::new(level.latitude_rad, level.longitude_rad, level.base_m).to_ecef(),
+            );
+            let foot_m = foot.y as f32;
             for (was, now) in flat.positions.iter().zip(&laid.positions) {
-                let share = lies_along(detail) as f32;
+                let high = ((was[1] - foot_m) / level.height_m as f32).clamp(0.0, 1.0);
+                let share = 1.0 + (lies_along(detail) as f32 - 1.0) * high;
                 let up = was[1] + (was[0] * 0.5 + was[2] * 0.25) * share;
                 assert!((now[1] - up).abs() < 0.02, "{was:?} {now:?}");
             }

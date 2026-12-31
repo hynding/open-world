@@ -15,7 +15,7 @@ use crate::play::server::quake::on_map;
 use crate::play::server::{BellKind, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::Identity;
-use ow_built::{Hall, HallInside, hall_inside};
+use ow_built::{Hall, HallDoor, HallInside, hall_inside};
 use ow_destruction::{ObjectKey, ObjectKind};
 use ow_economy::HallRules;
 use ow_entity::{Entity, World};
@@ -143,6 +143,9 @@ fn welcome(hall: Hall) -> &'static str {
 /// metres: about how far in its rooms go.
 const DEEP_M: f64 = 12.0;
 
+/// How far the door of a hall may be from where it was for it to be the same, in metres.
+const SAME_DOOR_M: f64 = 0.1;
+
 /// Which hall: its tile and its building there.
 pub(super) type HallKey = (TileId, u32);
 
@@ -231,6 +234,22 @@ impl Seated {
     fn occupied(&self) -> impl Iterator<Item = Geodetic> + '_ {
         let taken = self.taken.iter();
         taken.filter_map(|(seat, _)| Some(self.seats.get(*seat)?.foot))
+    }
+}
+
+impl Halls {
+    /// Shuts the halls of a tile that are not in it any more, or elsewhere.
+    pub(super) fn renew(&mut self, tile: TileId, doors: &[HallDoor], world: &mut World) {
+        self.open.retain(|key, open| {
+            let is_same = |door: &HallDoor| {
+                door.building == key.1 && door.at.distance(open.inside.door) < SAME_DOOR_M
+            };
+            let stays = key.0 != tile || doors.iter().any(is_same);
+            if !stays {
+                open.empty(world);
+            }
+            stays
+        });
     }
 }
 

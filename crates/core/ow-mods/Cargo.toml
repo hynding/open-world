@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 ow-assembly.workspace = true
+ow-built.workspace = true
 ow-destruction.workspace = true
 ow-inventory.workspace = true
 ow-math.workspace = true

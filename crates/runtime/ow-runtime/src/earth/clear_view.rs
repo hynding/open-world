@@ -26,6 +26,14 @@ fn solid_of(kind: StandIn, size: Vec3, ground_drop: f32) -> Option<(Vec3, Vec3)>
         }
         StandIn::Bus
         | StandIn::Tram
+        | StandIn::Locomotive
+        | StandIn::PassengerCar
+        | StandIn::CabCar
+        | StandIn::FreightLocomotive
+        | StandIn::BoxCar
+        | StandIn::TankCar
+        | StandIn::HopperCar
+        | StandIn::ContainerCar
         | StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching
         | StandIn::GarbageTruckTipping

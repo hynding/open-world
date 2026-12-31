@@ -207,6 +207,8 @@ pub(crate) enum Mount {
     Bicycle,
     Scooter,
     Skateboard,
+    /// Roller skates.
+    Skates,
     Horse,
 }
 
@@ -322,6 +324,7 @@ impl Pose {
             Mount::Bicycle => ON_BICYCLE,
             Mount::Scooter => ON_SCOOTER,
             Mount::Skateboard => return Self::on_skateboard(),
+            Mount::Skates => return Self::on_skates(turns_rad),
             Mount::Horse => ON_HORSE,
         };
         // Only pedals go round.
@@ -377,6 +380,27 @@ impl Pose {
         Self {
             sides: [side; 2],
             leans_rad: 0.2,
+            ..Self::default()
+        }
+    }
+
+    /// Someone in roller skates, both of them on the ground, with the knees bent and the
+    /// arms going to and fro.
+    fn on_skates(turns_rad: f32) -> Self {
+        let swings_rad = 0.45 * turns_rad.sin();
+        let side = |swings_rad: f32| Side {
+            hip_rad: 0.46,
+            knee_rad: 0.8,
+            spread_rad: 0.02,
+            foot_rad: 0.0,
+            shoulder_rad: swings_rad,
+            out_rad: 0.3,
+            elbow_rad: 0.8,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side(swings_rad), side(-swings_rad)],
+            leans_rad: 0.3,
             ..Self::default()
         }
     }
@@ -1805,6 +1829,19 @@ mod tests {
         };
         let (now, next) = (foot(-FRAC_PI_2), foot(-FRAC_PI_2 + 0.1));
         assert!(now.y > foot(FRAC_PI_2).y && next.z < now.z);
+    }
+
+    #[test]
+    fn the_feet_are_in_the_roller_skates() {
+        let (out_m, ahead_m) = crate::bike_mesh::SKATES_ANKLES_M;
+        for turns_rad in [0.0, 1.5, 3.0] {
+            let pose = Pose::on(Mount::Skates, turns_rad);
+            for (foot, side) in [(0, -1.0), (1, 1.0)] {
+                let ankle = Frames::of(&pose).at(Joint::Ankle(foot)).0;
+                assert!((ankle.x - side * out_m).abs() < 0.015, "{ankle:?}");
+                assert!((-ankle.z - ahead_m).abs() < 0.03, "{ankle:?}");
+            }
+        }
     }
 
     #[test]

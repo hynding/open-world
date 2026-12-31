@@ -56,6 +56,9 @@ rule_struct! {
         /// How many places that they built each player may have up at a time; with 0 only
         /// moderators put any up.
         places_each: 4.0,
+        /// How many things of the map each of those may take away and put down, together; with 0
+        /// only moderators change the map.
+        places_take: 60.0,
     }
 }
 

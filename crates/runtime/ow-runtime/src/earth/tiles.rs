@@ -31,6 +31,10 @@ const OUTDATED_PRIORITY: f32 = 1.0e6;
 /// given up. The waits between come to half a minute.
 const INDEX_TRIES: u32 = 6;
 
+/// How soon a tile that is there and is to be made anew is asked for, larger first: before those
+/// that are only wanted for the view.
+const RENEW_PRIORITY: f32 = 1.0e6;
+
 /// The tile answers and finished jobs that arrived this frame, shared by
 /// every layer.
 ///
@@ -166,7 +170,14 @@ pub(crate) trait TileContent {
 
     /// How to make the tile with an address, as the world stands now. What
     /// [`TileContent::errand`] brings is left out when that has been sent off.
-    fn maker(&self, ports: &ClientPorts, id: TileId, errand_sent: bool) -> Maker<Self::Made>;
+    /// `held` is what there is of the tile already, when it is made anew.
+    fn maker(
+        &self,
+        ports: &ClientPorts,
+        id: TileId,
+        errand_sent: bool,
+        held: Option<&Self::Drawn>,
+    ) -> Maker<Self::Made>;
 
     /// The part of making a tile that is worth sending off as an errand: its
     /// name and what it goes by.
@@ -197,6 +208,9 @@ pub(crate) trait TileContent {
         made: Self::Made,
         problems: &mut ProblemLog,
     ) -> Result<Built<Self::Drawn>, String>;
+
+    /// Has a tile that has just been made anew keep what still holds of what there was of it.
+    fn take_over(&mut self, _old: &mut Self::Drawn, _new: &mut Self::Drawn) {}
 
     /// Shows or hides a built tile.
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &Self::Drawn, visible: bool);
@@ -305,6 +319,14 @@ pub(crate) struct TileLayer<C: TileContent> {
     /// The holes in the ground, and the tiles that are not made as they are now.
     openings: Vec<Opening>,
     outdated: BTreeSet<TileId>,
+    /// The tiles that are held and are to be read and made anew, the next one first. One is
+    /// made at a time, and what there is of it is drawn until then.
+    stale: VecDeque<TileId>,
+    renewing: Option<TileId>,
+    /// How reading them again has gone, when one did not come.
+    renew_again: Again,
+    /// The tiles that were made since that was asked, each with whether it was held before.
+    placed: Vec<(TileId, bool)>,
     stats: LayerStats,
     problems: ProblemLog,
 }
@@ -346,6 +368,10 @@ impl<C: TileContent> TileLayer<C> {
             held: BTreeMap::new(),
             openings: Vec::new(),
             outdated: BTreeSet::new(),
+            stale: VecDeque::new(),
+            renewing: None,
+            renew_again: Again::default(),
+            placed: Vec::new(),
             stats: LayerStats::default(),
             problems: ProblemLog::new(layer),
         }
@@ -415,6 +441,57 @@ impl<C: TileContent> TileLayer<C> {
         self.held
             .iter()
             .map(|(id, held)| (*id, &held.drawn, held.shown))
+    }
+
+    /// Has these tiles, of those that are held, be made anew one after another, and no others
+    /// but the one that is being made.
+    pub(crate) fn renew(&mut self, stale: impl IntoIterator<Item = TileId>) {
+        self.stale = stale.into_iter().collect();
+        self.stale.retain(|id| self.renewing != Some(*id));
+    }
+
+    /// Whether any tile is still to be made anew.
+    pub(crate) fn is_renewing(&self) -> bool {
+        self.renewing.is_some() || !self.stale.is_empty()
+    }
+
+    /// The tiles that were made since this was last asked, each with whether it was held before.
+    pub(crate) fn take_placed(&mut self) -> Vec<(TileId, bool)> {
+        std::mem::take(&mut self.placed)
+    }
+
+    /// Asks for the next tile that is to be made anew.
+    fn renew_next(&mut self, ports: &mut ClientPorts, elapsed_s: f64) {
+        if self.renewing.is_some()
+            || self.stale.is_empty()
+            || self.renew_again.failures() > 0 && !self.renew_again.is_due(elapsed_s)
+        {
+            return;
+        }
+        let Some(id) = self
+            .stale
+            .pop_front()
+            .filter(|id| self.held.contains_key(id))
+        else {
+            return;
+        };
+        let request = ports.geodata.request(self.address(id), RENEW_PRIORITY);
+        self.in_flight.insert(request, id);
+        self.request_of.insert(id, (request, RENEW_PRIORITY));
+        self.renewing = Some(id);
+    }
+
+    /// Stops all that is being done to have a tile.
+    fn call_off(&mut self, id: TileId, ports: &mut ClientPorts) {
+        if let Some((request, _)) = self.request_of.remove(&id) {
+            self.in_flight.remove(&request);
+            ports.geodata.cancel(request);
+        }
+        self.arrived.retain(|(arrived, _, _)| *arrived != id);
+        self.making.retain(|_, making| *making != id);
+        self.fetching.retain(|_, fetching| *fetching != id);
+        self.halves.remove(&id);
+        self.made.retain(|(made, _)| *made != id);
     }
 
     /// Hands every built tile, with its address and whether it is shown,
@@ -642,7 +719,13 @@ impl<C: TileContent> TileLayer<C> {
                 Err(GeodataError::Cancelled) => {}
                 Err(error) => {
                     self.source_fails = matches!(error, GeodataError::SourceFailed(_));
-                    self.miss(id);
+                    if self.renewing == Some(id) {
+                        self.renewing = None;
+                        self.stale.push_back(id);
+                        self.renew_again.failed();
+                    } else {
+                        self.miss(id);
+                    }
                     let message =
                         format!("tile {}/{}/{} not loaded: {error}", id.level, id.x, id.y);
                     self.problems
@@ -684,7 +767,8 @@ impl<C: TileContent> TileLayer<C> {
                 };
                 self.halves.insert(id, nothing);
             }
-            let make = self.content.maker(ports, id, errand_sent);
+            let held = self.held.get(&id).map(|held| &held.drawn);
+            let make = self.content.maker(ports, id, errand_sent, held);
             let packer = (openings_in(&self.openings, id), ports.render.mesh_packer());
             let rest: Rest<Result<C::Made, String>> = Box::new(move || {
                 let made = make(&bytes);
@@ -744,22 +828,39 @@ impl<C: TileContent> TileLayer<C> {
             };
             let placed =
                 made.and_then(|made| self.content.place(ports, id, made, &mut self.problems));
+            let is_renewed = self.renewing == Some(id);
+            if is_renewed {
+                self.renewing = None;
+            }
             match placed {
-                Ok(built) => {
+                Ok(mut built) => {
                     self.failed.remove(&id);
+                    let mut old = self.held.remove(&id);
+                    let render = ports.render.as_mut();
+                    let shown = old.as_ref().is_some_and(|old| old.shown);
+                    if let Some(old) = &mut old {
+                        self.renew_again = Again::default();
+                        self.content.take_over(&mut old.drawn, &mut built.drawn);
+                        if shown {
+                            self.content.set_visible(render, &built.drawn, true);
+                        }
+                        self.content.release(render, &old.drawn);
+                    }
+                    self.placed.push((id, old.is_some()));
                     let held = Held {
                         drawn: built.drawn,
-                        shown: false,
+                        shown,
                     };
-                    if let Some(old) = self.held.insert(id, held) {
-                        self.content.release(ports.render.as_mut(), &old.drawn);
-                    }
+                    self.held.insert(id, held);
                     if let Some(streamer) = &mut self.streamer {
                         streamer.tile_ready(id, built.bytes, built.low_m, built.high_m);
                     }
                 }
                 Err(why) => {
-                    self.miss(id);
+                    // One that was to be made anew stays as it is.
+                    if !is_renewed {
+                        self.miss(id);
+                    }
                     let message = format!("tile {}/{}/{} not drawn: {why}", id.level, id.x, id.y);
                     self.problems
                         .log(ports.telemetry.as_mut(), Severity::Warning, &message);
@@ -782,6 +883,7 @@ impl<C: TileContent> TileLayer<C> {
         }
         self.try_again(inbox.elapsed_s);
         self.ask_for_outdated(ports);
+        self.renew_next(ports, inbox.elapsed_s);
         self.receive(ports, inbox);
         self.make_arrived(ports);
         self.take_made(ports, inbox);
@@ -797,15 +899,7 @@ impl<C: TileContent> TileLayer<C> {
         let coarsened_percent = (streamer.memory_pressure() * 100.0).round() as u32;
 
         for id in &update.cancellations {
-            if let Some((request, _)) = self.request_of.remove(id) {
-                self.in_flight.remove(&request);
-                ports.geodata.cancel(request);
-            }
-            self.arrived.retain(|(arrived, _, _)| arrived != id);
-            self.making.retain(|_, making| making != id);
-            self.fetching.retain(|_, fetching| fetching != id);
-            self.halves.remove(id);
-            self.made.retain(|(made, _)| made != id);
+            self.call_off(*id, ports);
         }
         for (id, priority) in &update.requests {
             let request = ports.geodata.request(self.address(*id), *priority);
@@ -815,6 +909,10 @@ impl<C: TileContent> TileLayer<C> {
         for id in &update.evictions {
             if let Some(held) = self.held.remove(id) {
                 self.content.release(ports.render.as_mut(), &held.drawn);
+            }
+            if self.renewing == Some(*id) {
+                self.renewing = None;
+                self.call_off(*id, ports);
             }
         }
         let visible: BTreeSet<TileId> = update.visible.iter().copied().collect();
@@ -834,7 +932,8 @@ impl<C: TileContent> TileLayer<C> {
                 + self.making.len()
                 // Those made here already that wait for what an errand brings.
                 + self.halves.values().filter(|it| it.made.is_some()).count()
-                + self.made.len(),
+                + self.made.len()
+                + self.stale.len(),
             finest_level_shown: self
                 .held
                 .iter()
@@ -868,7 +967,7 @@ mod tests {
         type Drawn = ();
         const BYTES_IN_FRAME: usize = usize::MAX;
 
-        fn maker(&self, _: &ClientPorts, _: TileId, _: bool) -> Maker<()> {
+        fn maker(&self, _: &ClientPorts, _: TileId, _: bool, _: Option<&()>) -> Maker<()> {
             Box::new(|bytes| {
                 Step::Done(if bytes == b"damaged" {
                     Err("damaged".to_owned())
@@ -1043,5 +1142,38 @@ mod tests {
         assert_eq!(layer.stats().finest_level_shown, 7);
         let failures = layer.failed.get(&broken).map(Again::failures);
         assert!((5..9).contains(&failures.unwrap()), "{failures:?}");
+    }
+
+    #[test]
+    fn tiles_are_made_anew_one_by_one_and_stay_to_be_seen_until_then() {
+        let geodata = source();
+        let cut_off = geodata.cut_off_switch();
+        let mut ports = ClientPorts::null();
+        ports.geodata = Box::new(geodata);
+        let mut layer = layer();
+        pass(&mut layer, &mut ports, 30.0);
+        assert!(layer.is_settled() && !layer.is_renewing());
+        assert!(layer.take_placed().iter().all(|(_, was_held)| !was_held));
+        let shown = |layer: &TileLayer<Plain>| -> Vec<TileId> {
+            let held = layer.held().filter(|(_, (), shown)| *shown);
+            held.map(|(id, ..)| id).collect()
+        };
+        let before = shown(&layer);
+        assert!(before.len() > 2);
+        layer.renew(before.clone());
+        cut_off.store(true, Ordering::Relaxed);
+        pass(&mut layer, &mut ports, 2.0);
+        assert!(layer.is_renewing(), "nothing comes");
+        assert_eq!(shown(&layer), before);
+        cut_off.store(false, Ordering::Relaxed);
+        for _ in 0..600 {
+            pass(&mut layer, &mut ports, FRAME_S);
+            assert_eq!(shown(&layer), before);
+        }
+        assert!(!layer.is_renewing());
+        let mut placed = layer.take_placed();
+        placed.sort();
+        let all: Vec<(TileId, bool)> = before.into_iter().map(|id| (id, true)).collect();
+        assert_eq!(placed, all);
     }
 }

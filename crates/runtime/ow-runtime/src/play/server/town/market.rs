@@ -631,7 +631,8 @@ pub(in crate::play::server) fn is_by_tree(
 ) -> bool {
     let nearby = Nearby::new(at, within_m);
     ground.built_tiles().any(|tile| {
-        let mut trees = tile.trees.iter().filter(|tree| nearby.has(tree.point));
+        let mut trees =
+            (tile.trees.iter()).filter(|tree| !tree.is_gone() && nearby.has(tree.point));
         trees.any(|tree| {
             let point = tree.point;
             let foot = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, at.height_m);

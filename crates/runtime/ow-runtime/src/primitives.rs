@@ -436,6 +436,16 @@ pub(crate) fn shade(color: [f32; 4], by: f32) -> [f32; 4] {
     [color[0] * by, color[1] * by, color[2] * by, color[3]]
 }
 
+/// Which light of a level crossing the colour of its post says is lit: whether that is the
+/// left one, or neither.
+pub(crate) fn crossing_light(color: [f32; 4]) -> Option<bool> {
+    match color {
+        [red, ..] if red > 0.5 => Some(true),
+        [_, green, ..] if green > 0.5 => Some(false),
+        _ => None,
+    }
+}
+
 /// How many staves the bucket under a helicopter is drawn with.
 const BUCKET_STAVES: usize = 8;
 
@@ -1264,6 +1274,21 @@ pub(crate) fn figure_mesh_of(
             push_fire_engine(&mut mesh, size, floor, color);
         }
         StandIn::Tram => push_tram(&mut mesh, size, floor, color),
+        StandIn::Locomotive
+        | StandIn::PassengerCar
+        | StandIn::CabCar
+        | StandIn::FreightLocomotive
+        | StandIn::BoxCar
+        | StandIn::TankCar
+        | StandIn::HopperCar
+        | StandIn::ContainerCar => {
+            crate::train_mesh::push_vehicle(&mut mesh, kind, size, floor, color);
+        }
+        StandIn::CrossingSignal => {
+            let left = crossing_light(color);
+            crate::train_mesh::push_crossing_signal(&mut mesh, h, floor, left);
+        }
+        StandIn::CrossingArm => crate::train_mesh::push_crossing_arm(&mut mesh, size),
         StandIn::Helicopter | StandIn::HelicopterRunning => {
             push_helicopter(&mut mesh, size, floor, color, &mut marks);
         }
