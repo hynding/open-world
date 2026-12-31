@@ -27,6 +27,7 @@ mod dressing;
 mod entrance;
 mod escalator;
 mod facade;
+mod finish;
 mod fittings;
 mod foot_shade;
 mod garage;
