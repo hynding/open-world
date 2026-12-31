@@ -83,11 +83,18 @@ pub(super) struct Market {
     solid: Vec<BodyId>,
 }
 
-/// The footpaths that are looked over for where a market can be held, one a tick.
+/// How many places along a footpath are looked at in a tick. Each takes up to a tenth of a
+/// millisecond.
+const PLACES_A_TICK: usize = 16;
+
+/// The footpaths that are looked over for where a market can be held, a stretch a tick.
 pub(super) struct Search {
     /// Those still to be looked over, the next one last: the tile, the place among its
     /// stretches, and the doors of the shops that may be near.
     footpaths: Vec<(TileId, usize, Vec<Geodetic>)>,
+    /// How many places along the next one have been looked at, and those where a stall can
+    /// stand.
+    looked: (usize, Vec<Pitch>),
     /// The best place found so far in each tile, after how many shops are by it.
     found: BTreeMap<TileId, (usize, Vec<Pitch>)>,
 }
@@ -272,20 +279,29 @@ impl Town {
         footpaths.reverse();
         self.market_search = Some(Search {
             footpaths,
+            looked: (0, Vec::new()),
             found: BTreeMap::new(),
         });
     }
 
-    /// Looks over the next footpath that a market may be held on, and once it was the last
-    /// chooses where the markets are. One takes milliseconds, so there is one a tick.
+    /// Looks over a little more of the next footpath that a market may be held on, and once the
+    /// last is done chooses where the markets are.
     pub(super) fn search_for_markets(&mut self, ceded: &[ServerArea], ground: &GroundTiles) {
         let Some(mut search) = self.market_search.take() else {
             return;
         };
         if let Some((tile, index, doors)) = search.footpaths.pop() {
             let stretch = self.stretches.get(&tile).and_then(|list| list.get(index));
+            let (looked_at, mut pitches) = std::mem::take(&mut search.looked);
             if let Some(stretch) = stretch {
-                let pitches = self.pitches_along(stretch, &doors, ground);
+                let until = stalls_beside(stretch).min(looked_at + PLACES_A_TICK);
+                pitches.extend(self.pitches_along(stretch, looked_at..until, &doors, ground));
+                if until < stalls_beside(stretch) {
+                    search.looked = (until, pitches);
+                    search.footpaths.push((tile, index, doors));
+                    self.market_search = Some(search);
+                    return;
+                }
                 if pitches.len() >= STALLS_LEAST {
                     let (shops, pitches) = best_part(&pitches, &doors);
                     let best = search.found.get(&tile);
@@ -355,10 +371,11 @@ impl Town {
     }
 
     /// Where stalls can stand along a footpath, on both sides of it, clear of
-    /// the `doors` of shops.
+    /// the `doors` of shops. Only these of its places are looked at, by their numbers.
     fn pitches_along(
         &self,
         stretch: &Stretch,
+        places: std::ops::Range<usize>,
         doors: &[Geodetic],
         ground: &GroundTiles,
     ) -> Vec<Pitch> {
@@ -371,7 +388,7 @@ impl Town {
             .filter(|building| is_looked_at(building, middle, reach_m))
             .collect();
         let mut pitches = Vec::new();
-        for place in 0..stalls_beside(stretch) {
+        for place in places {
             let along_m = FROM_ENDS_M + (place as f64 + 0.5) * STALL_EVERY_M;
             for side in [1.0, -1.0] {
                 pitches.extend(self.pitch_at(

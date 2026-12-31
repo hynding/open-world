@@ -1,15 +1,22 @@
-//! Cutting the openings of pools, ponds and cuttings out of the ground.
+//! Cutting the openings of pools, ponds, cuttings and caves out of the ground.
 
 use crate::basin::Site;
 use crate::{TerrainMesh, TerrainTile};
 use ow_math::polygon::{signed_area_m2, triangulate};
-use std::collections::HashMap;
 
 /// A place in metres east and north of the south-west corner of a tile.
 type At = (f64, f64);
 
 /// Pieces smaller than this are left out, in square metres.
 const LEAST_M2: f64 = 1e-5;
+
+/// How far what is left of the ground is drawn over its edges, in metres. Where a piece ends in
+/// the middle of the edge of another, a graphics card's rounding would leave a crack as thin as a
+/// hair, through which the sky is seen. The ground is mostly looked at along its slope, so half a
+/// millimetre is not enough.
+const OVERLAP_M: f64 = 0.01;
+/// How far a sharp corner is moved for that at the most, as a multiple of it.
+const SHARPEST: f64 = 4.0;
 
 /// How far `p` is to the left of the way from `a` to `b`, times the length of that.
 fn left_of(p: At, a: At, b: At) -> f64 {
@@ -60,6 +67,28 @@ fn outside(polygon: Vec<At>, triangle: &[At; 3], left: &mut Vec<Vec<At>>) {
     left.extend(pieces);
 }
 
+/// A counter-clockwise convex polygon with each side moved outwards a little.
+fn grown(polygon: &[At]) -> Vec<At> {
+    let out = |from: At, to: At| {
+        let way = (to.0 - from.0, to.1 - from.1);
+        let long = way.0.hypot(way.1).max(1e-9);
+        (way.1 / long, -way.0 / long)
+    };
+    let before = polygon.iter().cycle().skip(polygon.len().max(1) - 1);
+    let after = polygon.iter().cycle().skip(1);
+    before
+        .zip(polygon)
+        .zip(after)
+        .map(|((before, at), after)| {
+            let (one, two) = (out(*before, *at), out(*at, *after));
+            let (east, north) = (one.0 + two.0, one.1 + two.1);
+            let open = 1.0 + one.0 * two.0 + one.1 * two.1;
+            let much = OVERLAP_M / open.max(1.0 / SHARPEST);
+            (at.0 + east * much, at.1 + north * much)
+        })
+        .collect()
+}
+
 /// The least and the most of some places, east and north.
 pub(crate) fn reach(places: &[At]) -> [f64; 4] {
     places.iter().fold(
@@ -85,10 +114,10 @@ fn apart(a: &[f64; 4], b: &[f64; 4]) -> bool {
 }
 
 /// Takes the ground out of a tile's mesh where its pools and ponds are and where the ends
-/// of its tunnels are open above. What is left of a
+/// of its tunnels are open above, and where it runs through a cave. What is left of a
 /// triangle lies as the triangle did.
 pub(crate) fn cut_openings(mesh: &mut TerrainMesh, tile: &TerrainTile) {
-    if tile.basins().is_empty() && tile.bores().is_empty() {
+    if tile.basins().is_empty() && tile.bores().is_empty() && tile.caves().is_empty() {
         return;
     }
     let site = Site::of(tile.id());
@@ -104,14 +133,15 @@ pub(crate) fn cut_openings(mesh: &mut TerrainMesh, tile: &TerrainTile) {
         }
     }
     let whole = site.reach();
-    for corners in tile.bores().iter().flat_map(|bore| bore.openings(&site)) {
+    let bores = tile.bores().iter().flat_map(|bore| bore.openings(&site));
+    let caves = tile.caves().iter();
+    for corners in bores.chain(caves.flat_map(|cave| cave.openings(&site, tile))) {
         if signed_area_m2(&corners) > LEAST_M2 {
             openings.push((corners, reach(&corners)));
         }
     }
     openings.retain(|(_, extent)| !apart(extent, &whole));
     let mut indices = Vec::with_capacity(mesh.indices.len());
-    let mut made: HashMap<[u64; 2], u32> = HashMap::new();
     for triangle in std::mem::take(&mut mesh.indices).as_chunks::<3>().0 {
         let corners = triangle.map(|index| {
             let [u, v] = mesh.uvs.get(index as usize).copied().unwrap_or_default();
@@ -136,20 +166,9 @@ pub(crate) fn cut_openings(mesh: &mut TerrainMesh, tile: &TerrainTile) {
             continue;
         }
         for piece in pieces {
-            let ends: Vec<u32> = piece
-                .iter()
-                .map(|at| {
-                    let known = corners
-                        .iter()
-                        .zip(triangle)
-                        .find(|(corner, _)| *corner == at);
-                    if let Some((_, index)) = known {
-                        return *index;
-                    }
-                    *made
-                        .entry([at.0.to_bits(), at.1.to_bits()])
-                        .or_insert_with(|| mesh.push_within(triangle, &corners, *at))
-                })
+            let ends: Vec<u32> = grown(&piece)
+                .into_iter()
+                .map(|at| mesh.push_within(triangle, &corners, at))
                 .collect();
             let Some((first, rest)) = ends.split_first() else {
                 continue;
@@ -203,6 +222,18 @@ impl TerrainMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_piece_grows_by_the_same_on_every_side_but_at_sharp_corners() {
+        let square = grown(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]);
+        let side = 1.0 + 2.0 * OVERLAP_M;
+        assert!((signed_area_m2(&square) - side * side).abs() < 1e-9);
+        let needle = [(0.0, 0.0), (10.0, 0.0), (10.0, 0.001)];
+        for (at, was) in grown(&needle).iter().zip(needle) {
+            let moved_m = (at.0 - was.0).hypot(at.1 - was.1);
+            assert!(moved_m < 2.0 * SHARPEST * OVERLAP_M, "{moved_m}");
+        }
+    }
 
     #[test]
     fn a_triangle_is_taken_out_of_a_square() {

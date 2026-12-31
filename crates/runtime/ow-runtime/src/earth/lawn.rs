@@ -561,7 +561,7 @@ impl LawnLayer {
             let straw = || seen.map(|channel| linear(channel) * STRAW_BRIGHTER);
             let color = green.or_else(|| is_straw.then(straw))?;
             let is_wet = tile.basin_at(u, v).is_some() || tile.stream_at(u, v).is_some();
-            if is_wet || tile.bore_at(u, v).is_some() || covers.hides(at) {
+            if is_wet || tile.is_bare_at(u, v) || covers.hides(at) {
                 return None;
             }
             let height_m = terrain.ground_height_m(latitude, longitude)?;

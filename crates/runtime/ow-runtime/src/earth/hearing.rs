@@ -12,6 +12,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_audio::Space;
 use ow_session::PlayerActivity;
+use ow_terrain::CaveNear;
 use std::f64::consts::{PI, TAU};
 
 /// How often the surroundings are worked out again, in frames, and how far
@@ -25,6 +26,8 @@ const BLOCKS_WITHIN_M: f64 = 140.0;
 const TOWN_WITHIN_M: f64 = 450.0;
 /// How far off the bells of churches are listened for, in metres.
 const BELLS_WITHIN_M: f64 = 1_400.0;
+/// The same for machines that hum, in metres.
+const MACHINES_WITHIN_M: f64 = 30.0;
 const TOWN_COVER: f64 = 0.28;
 /// How far off the middle of a landmark may be for its rooms to be minded,
 /// in metres.
@@ -55,6 +58,12 @@ const ROOM_ECHO: f32 = 0.45;
 const ROOM: Space = Space {
     dies_s: 0.5,
     dulls: 0.6,
+};
+/// How much comes back between the walls of a cave, 0 to 1, and how it dies away.
+const CAVE_ECHO: f32 = 0.6;
+const CAVE: Space = Space {
+    dies_s: 1.8,
+    dulls: 0.35,
 };
 const STREET: Space = Space {
     dies_s: 1.3,
@@ -326,6 +335,11 @@ impl Surroundings {
                 .into_iter()
                 .filter(|fire| fire.distance(world) < FIRES_WITHIN_M)
                 .collect(),
+            cave: None,
+            placed: Vec::new(),
+            machines: built.map_or_else(Vec::new, |built| {
+                built.machines_near(world, MACHINES_WITHIN_M)
+            }),
         };
         let given_back: f64 = (0..ECHO_WAYS)
             .filter_map(|way| {
@@ -342,6 +356,22 @@ impl Surroundings {
         if self.is_indoors() {
             self.around.echo = ROOM_ECHO;
             self.around.space = ROOM;
+        }
+    }
+}
+
+impl Around {
+    /// Takes the cave the player is in, or one near by. In it everything is heard as it is
+    /// between walls of rock.
+    pub(crate) fn go_by_a_cave(&mut self, cave: Option<CaveNear>) {
+        self.cave = cave;
+        let Some(cave) = cave.filter(|cave| cave.in_m.is_some()) else {
+            return;
+        };
+        self.echo = CAVE_ECHO;
+        self.space = CAVE;
+        if cave.has_floor {
+            self.underfoot = Underfoot::Rock;
         }
     }
 }

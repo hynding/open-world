@@ -6,6 +6,8 @@ mod fair;
 mod life;
 mod machines;
 mod moves;
+mod outdoors;
+mod roadside;
 mod ruin;
 mod steps;
 mod weather;
@@ -145,6 +147,27 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Purr => life::purr(),
         Parrot => life::parrot(),
         Crunch => life::crunch(),
+        Drip => outdoors::drip(),
+        Moan => outdoors::moan(),
+        Surge => outdoors::surge(),
+        StepStone => outdoors::step_stone(),
+        Downpour => outdoors::downpour(),
+        Grit => outdoors::grit(),
+        Cicadas => outdoors::cicadas(),
+        GreatFall => ruin::great_fall(),
+        Groan => ruin::groan(),
+        FlatTyre => roadside::flat_tyre(),
+        Burst => roadside::burst(),
+        Cranking => roadside::cranking(),
+        Steam => roadside::steam(),
+        FuelPump => roadside::fuel_pump(),
+        Pour => roadside::pour(),
+        Jack => roadside::jack(),
+        Charger => roadside::charger(),
+        PutDown => roadside::put_down(),
+        Compressor => roadside::compressor(),
+        Clockwork => roadside::clockwork(),
+        Arcade => roadside::arcade(),
 
         Tick => fair::tick(),
         Open => fair::open(),

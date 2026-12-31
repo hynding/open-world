@@ -138,6 +138,8 @@ const BESIDE_MAST_RAD: f64 = 1.9;
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
 const BONNET: (f32, f32) = (0.3, 0.33);
+/// How far off what somebody has put down hums, in metres.
+const MACHINES_HEARD_M: f64 = 20.0;
 /// How far off fountains are seen and heard, in metres.
 const FOUNTAIN_SEEN_M: f64 = 400.0;
 const FOUNTAIN_HEARD_M: f64 = 60.0;
@@ -1100,13 +1102,13 @@ impl EarthViewer {
                 .is_some_and(|play| play.surroundings.is_shaded(sun_direction))
     }
 
-    /// Whether `eye`, in Earth-centred metres, is under the ceiling of a tunnel.
+    /// Whether `eye`, in Earth-centred metres, is under the ceiling of a tunnel or a cave.
     fn in_tunnel(&self, eye: DVec3) -> bool {
         let terrain = self.terrain.as_ref();
         terrain.is_some_and(|terrain| terrain.is_in_tunnel(Geodetic::from_ecef(eye)))
     }
 
-    /// Whether `eye`, in Earth-centred metres, is in a tunnel or in a room of a
+    /// Whether `eye`, in Earth-centred metres, is in a tunnel or a cave, or in a room of a
     /// landmark, of a shop or of a house with an open door.
     fn indoors(&self, eye: DVec3) -> bool {
         self.in_tunnel(eye)
@@ -1779,6 +1781,7 @@ impl EarthViewer {
             .collect();
         let things = &context.snapshot.entities;
         let wall_m = |from, to| built.and_then(|built| built.wall_between(from, to));
+        let rock_m = |from, to| terrain.and_then(|terrain| terrain.rock_before_camera(from, to));
         let landmarks = &self.landmarks;
         let first_m = |from, to| {
             let thing = clear_view::met_m(things, &signs, followed.id, from, to);
@@ -1786,6 +1789,7 @@ impl EarthViewer {
                 .into_iter()
                 .chain(thing)
                 .chain(landmarks.met_m(from, to))
+                .chain(rock_m(from, to))
                 .min_by(f64::total_cmp)
         };
         let room = CameraRoom {
@@ -2178,8 +2182,8 @@ impl EarthViewer {
                 },
             );
         }
-        // The player hears from where they stand, turned as they look. A film is heard from
-        // where its camera is.
+        // The player hears from where they stand, turned as they look, and whoever builds from
+        // where their camera is, as a film is heard.
         let film = self.studio.listened();
         if film.as_ref().map_or(play.hears_film, |film| film.begins)
             || film.is_some() != play.hears_film
@@ -2188,9 +2192,11 @@ impl EarthViewer {
             play.heard_from = None;
         }
         play.hears_film = film.is_some();
-        let world =
-            (film.as_ref().and_then(|film| film.ear)).unwrap_or(followed.transform.translation);
-        let place = if film.is_some() {
+        let builds_at = self.builder.eye().filter(|_| film.is_none());
+        let world = (film.as_ref().and_then(|film| film.ear))
+            .or(builds_at)
+            .unwrap_or(followed.transform.translation);
+        let place = if film.is_some() || builds_at.is_some() {
             Geodetic::from_ecef(world)
         } else {
             place
@@ -2233,6 +2239,9 @@ impl EarthViewer {
             &self.config.landmarks,
             &ground_m,
         );
+        let cave = (self.terrain.as_ref()).and_then(|terrain| terrain.cave_near(place));
+        around.go_by_a_cave(cave);
+        around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });
@@ -2450,8 +2459,8 @@ impl EarthViewer {
                     self.burials.update(render, eye, terrain, built);
                 }
                 if looks(turn, 2) || !self.drives.is_settled() {
-                    let render = context.ports.render.as_mut();
-                    self.drives.update(render, eye, terrain, built);
+                    self.drives
+                        .update(context.ports, &mut self.inbox, eye, terrain, built);
                 }
                 if looks(turn, 3) || !self.skirting.is_settled() {
                     let render = context.ports.render.as_mut();
@@ -3321,6 +3330,9 @@ impl EarthViewer {
         if let Some(words) = told {
             self.tell(words);
         }
+        if let (Some(puts_down), Some(play)) = (self.builder.take_touched(), &mut self.play) {
+            play.sound.builds(puts_down);
+        }
         if self.builder.is_flying() && self.map_on {
             self.set_map(false);
         }
@@ -4082,6 +4094,7 @@ impl ClientModule for EarthViewer {
             widgets.extend_from_slice(context.on_screen);
             self.interpreter.reword(widgets.iter_mut());
             self.break_words(&mut widgets, context.viewport);
+            context.leave_room_below(self.credits_px(context.viewport));
             UiFrame {
                 widgets,
                 ..UiFrame::default()
@@ -4092,6 +4105,7 @@ impl ClientModule for EarthViewer {
             widgets.extend(self.studio.bare_widgets(context));
             self.interpreter.reword(widgets.iter_mut());
             self.break_words(&mut widgets, context.viewport);
+            context.leave_room_below(self.credits_px(context.viewport));
             UiFrame {
                 widgets,
                 ..UiFrame::default()

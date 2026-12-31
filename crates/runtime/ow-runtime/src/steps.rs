@@ -26,6 +26,17 @@ impl<T> Step<T> {
         Self::More(Box::new(rest))
     }
 
+    /// Goes on with `next` once this is done.
+    pub(crate) fn then<U>(self, next: impl FnOnce(T) -> Step<U> + Send + 'static) -> Step<U>
+    where
+        T: Send + 'static,
+    {
+        match self {
+            Self::More(rest) => Step::more(move || rest().then(next)),
+            Self::Done(made) => Step::more(move || next(made)),
+        }
+    }
+
     /// Does all that is left.
     pub(crate) fn finish(mut self) -> T {
         loop {
@@ -134,6 +145,16 @@ mod tests {
             done.push(3);
         },
     ];
+
+    #[test]
+    fn work_goes_on_with_what_comes_after_it() {
+        let begun = go_through(vec![0], ACTS.into_iter(), |done| done);
+        let both = begun.then(|mut done| {
+            done.push(4);
+            Step::more(move || Step::Done(done.len()))
+        });
+        assert_eq!(both.finish(), 5);
+    }
 
     /// Does the work over a port; gives what came of it and how often the
     /// port was asked.

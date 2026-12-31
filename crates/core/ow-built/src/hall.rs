@@ -9,6 +9,7 @@ use crate::entrance::{Doorway, OpenDoors, add_block};
 use crate::home::{Home, sides};
 use crate::interior::{Standing, touch};
 use crate::lettering::letters;
+use crate::machines::{Machine, runs};
 use crate::mesh::{
     BuiltMesh, FLOOR_LIFT_M, OPEN_DOOR, Site, WALL_THICKNESS_M, door_in_wall, is_reversed, linear,
     local_corners,
@@ -1101,6 +1102,28 @@ fn laid_out(tile: &BuiltTile, doors: &mut OpenDoors<'_>, building: u32) -> Optio
     let windows = home.windows(&walls, &corners, &doorway);
     let pieces = pieces_in(&home, within, &windows);
     Some((site, home, within, pieces))
+}
+
+/// The machines in a hall that run all day.
+pub(crate) fn hall_machines(
+    tile: &BuiltTile,
+    doors: &mut OpenDoors<'_>,
+    building: u32,
+) -> Vec<Machine> {
+    let Some((site, home, _, pieces)) = laid_out(tile, doors, building) else {
+        return Vec::new();
+    };
+    let levels = home.levels.iter().zip(&pieces);
+    let all = levels.flat_map(|(level, pieces)| pieces.iter().map(move |piece| (level, piece)));
+    all.filter(|(_, piece)| runs(piece.prop))
+        .map(|(level, Piece { prop, at, .. })| {
+            let up_m = level.floor_m + f64::from(prop.size_m().y) * 0.5;
+            Machine {
+                prop: *prop,
+                at: site.world(at.0, at.1, up_m),
+            }
+        })
+        .collect()
 }
 
 /// What is seen in the rooms of a hall from near by: its furniture, and the coloured windows

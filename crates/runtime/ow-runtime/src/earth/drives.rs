@@ -5,14 +5,18 @@
 //! for the drives and paths, and larger ones that reach farther for car parks. They are drawn
 //! only here and are nothing to anybody else.
 
+use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
 use crate::earth::terrain::TerrainLayer;
+use crate::earth::tiles::TileInbox;
+use crate::steps;
 use ow_built::{GeoPoint, PavedWay, WayKind};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, hypot};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
+use ow_port_task::TaskId;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One size of patches.
@@ -72,6 +76,10 @@ const KINDS: [WayKind; 5] = [
 ];
 /// How many times farther than it is drawn from a patch is kept.
 const KEEPS: f64 = 1.2;
+/// How soon a job that finds the ways of a tile is done, among the tiles themselves.
+const PRIORITY: f32 = 0.0;
+/// How many tiles have their ways found at once: a tile may have hundreds of houses.
+const MOST_FOUND_AT_ONCE: usize = 6;
 /// How far down their sides go, in metres.
 const DEEP_M: f64 = 0.35;
 
@@ -91,6 +99,20 @@ struct Known {
     beside: usize,
     /// The patches that have some of it, and how many ways.
     patches: BTreeMap<PatchId, usize>,
+}
+
+impl Known {
+    fn of(ways: Vec<PavedWay>, beside: usize) -> Self {
+        let mut patches = BTreeMap::new();
+        for way in &ways {
+            *patches.entry(patch_of(way)).or_insert(0) += 1;
+        }
+        Self {
+            ways,
+            beside,
+            patches,
+        }
+    }
 }
 
 /// Which of [`PATCHES`] a way is laid with.
@@ -118,6 +140,9 @@ pub(crate) struct DriveLayer {
     patches: BTreeMap<PatchId, Patch>,
     material: Option<MaterialHandle>,
     waiting: usize,
+    /// The jobs that find the ways of tiles: which tile it is, and how many there were next to
+    /// it.
+    finding: BTreeMap<TaskId, (PatchId, usize)>,
 }
 
 /// The area within some metres of a place.
@@ -251,7 +276,8 @@ impl DriveLayer {
     /// Runs one frame for an eye at `eye`, in Earth-centred metres.
     pub(crate) fn update(
         &mut self,
-        render: &mut dyn RenderPort,
+        ports: &mut ClientPorts,
+        inbox: &mut TileInbox,
         eye: DVec3,
         terrain: &TerrainLayer,
         built: &BuiltLayer,
@@ -269,6 +295,15 @@ impl DriveLayer {
             }
         }
         self.known.retain(|id, _| shown.contains(id));
+        if !self.finding.is_empty() {
+            inbox.collect_jobs(ports);
+        }
+        while let Some(((id, beside), output)) = inbox.take_job(|job| self.finding.remove(&job)) {
+            let ways = steps::outcome(output).filter(|_| shown.contains(&id));
+            if let Some(ways) = ways {
+                self.known.insert(id, Known::of(ways, beside));
+            }
+        }
         let beside = |id: &PatchId| {
             if KINDS[id.0] == WayKind::Frontage {
                 built.count_beside(id.1)
@@ -277,7 +312,13 @@ impl DriveLayer {
             }
         };
         for id in &shown {
+            if self.finding.len() >= MOST_FOUND_AT_ONCE {
+                break;
+            }
             let beside = beside(id);
+            if self.finding.values().any(|(found, _)| found == id) {
+                continue;
+            }
             if self
                 .known
                 .get(id)
@@ -285,24 +326,12 @@ impl DriveLayer {
             {
                 continue;
             }
-            let ways = built.ways_in(id.1, KINDS[id.0]);
-            let mut patches = BTreeMap::new();
-            for way in &ways {
-                *patches.entry(patch_of(way)).or_insert(0) += 1;
+            if let Some(find) = built.ways_in(id.1, KINDS[id.0]) {
+                let job = steps::spawn(ports.task.as_mut(), PRIORITY, find);
+                self.finding.insert(job, (*id, beside));
+                continue;
             }
-            let is_bare = ways.is_empty();
-            self.known.insert(
-                *id,
-                Known {
-                    ways,
-                    beside,
-                    patches,
-                },
-            );
-            // One a frame that has any, for a tile may have hundreds of houses.
-            if !is_bare {
-                break;
-            }
+            self.known.insert(*id, Known::of(Vec::new(), beside));
         }
         let is_known = |id: &&PatchId| {
             let known = self.known.get(*id);
@@ -314,6 +343,7 @@ impl DriveLayer {
         for (id, count) in self.known.values().flat_map(|known| &known.patches) {
             *around.entry(*id).or_insert(0) += count;
         }
+        let render = ports.render.as_mut();
         let mut kept = BTreeSet::new();
         let mut next: Option<(f64, PatchId, (u8, usize))> = None;
         for (id, count) in around {

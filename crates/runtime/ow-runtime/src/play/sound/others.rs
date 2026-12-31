@@ -36,6 +36,11 @@ const RUNS_ON_S: f64 = 60.0;
 /// What has not gone this far over the ground from where it was first seen is
 /// parked, in metres. Less than that is settling on its wheels.
 const SET_OFF_M: f64 = 3.0;
+/// A seaplane whose engine runs goes faster over the water than this, in metres per second:
+/// the wind and the waves push one that is moored about more slowly.
+const TAXIES_M_S: f64 = 4.0;
+/// A boat drifts and rocks at its mooring by up to this, in metres per second.
+const ROCKS_M_S: f64 = 1.5;
 /// What goes faster than this in a film is not only settling, in metres per second.
 const MOVES_FROM_M_S: f64 = 1.0;
 /// A driver changes up at these speeds, in metres per second.
@@ -129,6 +134,10 @@ const PERCHED_DB: f32 = -14.0;
 /// Mud is heard for this long after it was last seen to spread, in seconds: it does so in
 /// steps.
 const SPREADS_FOR_S: f64 = 1.5;
+/// How often the driver of a car that has broken down may try its engine, in seconds, and how
+/// likely it is that they do.
+const CRANKS_EVERY_S: f64 = 14.0;
+const CRANKS_CHANCE: f64 = 0.6;
 /// How much less a trailer that goes at ten metres a second knocks than a car with loose
 /// doors does, in decibels.
 const TRAILER_DB: f32 = -10.0;
@@ -266,6 +275,17 @@ fn calls_between(id: NetId, before_s: f64, now_s: f64, calls: &Calls) -> bool {
     rng.next_f64() < calls.chance && (before_s..now_s).contains(&at_s)
 }
 
+/// Whether the driver of a car whose engine has given up tries it once more between two
+/// moments of the time everyone shares.
+fn cranks(id: NetId, before_s: f64, now_s: f64) -> bool {
+    let tries = Calls {
+        recipe: Recipe::Cranking,
+        every_s: CRANKS_EVERY_S,
+        chance: CRANKS_CHANCE,
+    };
+    calls_between(id, before_s, now_s, &tries)
+}
+
 /// What is heard of somebody who does something new: an arm that swings, or clothes as they
 /// roll or pull themselves up.
 pub(super) fn begins(was: StandIn, now: StandIn) -> Option<Sounding> {
@@ -293,6 +313,7 @@ pub(super) fn slide(underfoot: Underfoot, speed_m_s: f32) -> Sounding {
         Underfoot::Boards => (0.85, 0.0),
         Underfoot::Sand => (0.8, -5.0),
         Underfoot::Grass => (0.7, -4.0),
+        Underfoot::Rock => (1.1, 1.0),
     };
     let fast = (speed_m_s / SLIDES_AT_M_S).clamp(0.2, 2.0);
     Sounding::here(Recipe::Scuff)
@@ -338,7 +359,14 @@ impl Others {
         let up = at.normalize_or(DVec3::Y);
         let over_ground = (went - up * went.dot(up)).length();
         let has_set_off = mover.still_s.is_some() || over_ground > SET_OFF_M;
-        if speed > 0.5 && has_set_off {
+        // What lies at its mooring goes up and down all day with its engine off.
+        let along = mover.velocity - up * mover.velocity.dot(up);
+        let moves_from_m_s = match mover.kind {
+            Some(StandIn::Seaplane) => TAXIES_M_S,
+            Some(StandIn::Boat) => ROCKS_M_S,
+            _ => 0.5,
+        };
+        if along.length() > moves_from_m_s && has_set_off {
             mover.still_s = Some(0.0);
         } else if let Some(still_s) = &mut mover.still_s {
             *still_s += elapsed_s;
@@ -468,6 +496,12 @@ impl Others {
                 }
                 _ => vehicle(entity, *kind, *size, &mover, scene, mixer),
             }
+            if *kind == StandIn::OpenHood
+                && let Some(before_s) = before_s
+                && cranks(entity.id, before_s, scene.seconds)
+            {
+                mixer.once(Sounding::at(Recipe::Cranking, at));
+            }
             if let Some(calls) = calls_of(*kind, *size, *color, &mover, scene)
                 && let Some(before_s) = before_s
                 && calls_between(entity.id, before_s, scene.seconds, &calls)
@@ -542,6 +576,7 @@ impl Others {
                 Underfoot::Sand => Recipe::StepSand,
                 Underfoot::Grass => Recipe::StepGrass,
                 Underfoot::Paving => Recipe::StepPaving,
+                Underfoot::Rock => Recipe::StepStone,
             };
             Sounding::at(recipe, mover.at)
         });
@@ -661,7 +696,7 @@ pub(super) fn hoof_beat_m(speed_m_s: f32) -> f32 {
 pub(super) fn hoof_beat(underfoot: Underfoot, speed_m_s: f32) -> Sounding {
     let (recipe, pitch) = match underfoot {
         Underfoot::Boards => (Recipe::StepBoards, 0.8),
-        Underfoot::Paving => (Recipe::StepBoards, 1.9),
+        Underfoot::Paving | Underfoot::Rock => (Recipe::StepBoards, 1.9),
         Underfoot::Sand => (Recipe::StepSand, 0.6),
         Underfoot::Grass => (Recipe::StepGrass, 0.55),
     };
@@ -823,6 +858,8 @@ fn vehicle(
                 );
             }
         }
+        // What is under it has boiled over.
+        StandIn::OpenHood => hold("steam", Sounding::here(Recipe::Steam)),
         StandIn::SnakeRattling => hold("rattle", Sounding::here(Recipe::Rattle)),
         StandIn::BrokenHydrant => hold(
             "hydrant",

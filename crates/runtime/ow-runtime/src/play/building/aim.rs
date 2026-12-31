@@ -63,6 +63,14 @@ pub(crate) struct Met {
     out: DVec3,
 }
 
+/// An eye nearer than this to what is put down is taken to be in it, in metres.
+const TOUCHES_M: f64 = 0.4;
+/// How far from it the eye goes, as a share of its longest side, and in what steps of so many
+/// metres that is looked for.
+const SEEN_FROM_SHARE: f64 = 1.2;
+const OUT_STEPS: u32 = 160;
+const OUT_STEP_M: f64 = 0.5;
+
 /// The box round a piece of something that is put down, in the world.
 #[derive(Debug, Clone)]
 struct Block {
@@ -111,6 +119,36 @@ fn reaches_m(layout: &Layout, put: &Put) -> (Vec3, Vec3) {
             (-half, half + Vec3::Y * PERSON_M.y)
         }
     }
+}
+
+/// Where an eye goes that something was put down around, so that it can be seen: back the way
+/// it does not look until it is out, and a little further for a larger thing. `None` for an eye
+/// that is outside already.
+pub(super) fn out_of(
+    layout: &Layout,
+    put: &Put,
+    eye: DVec3,
+    back: DVec3,
+    ground_m: GroundM<'_>,
+) -> Option<DVec3> {
+    let frame = LocalFrame::at(foot_of(put, ground_m)?);
+    let own = turned(put.facing_deg).inverse();
+    let (low, high) = reaches_m(layout, put);
+    let size_m = (high - low).as_dvec3();
+    let is_in = |at: DVec3, room_m: f64| {
+        let at = own.rotate(frame.to_local(at));
+        let (low, high) = (low.as_dvec3(), high.as_dvec3());
+        (at.x > low.x - room_m && at.x < high.x + room_m)
+            && (at.y > low.y - room_m && at.y < high.y + room_m)
+            && (at.z > low.z - room_m && at.z < high.z + room_m)
+    };
+    if !is_in(eye, TOUCHES_M) {
+        return None;
+    }
+    let room_m = size_m.x.max(size_m.y).max(size_m.z) * SEEN_FROM_SHARE;
+    (1..=OUT_STEPS)
+        .map(|step| eye + back * (f64::from(step) * OUT_STEP_M))
+        .find(|at| !is_in(*at, room_m))
 }
 
 /// How something that faces so is turned in the frame of its foot.
