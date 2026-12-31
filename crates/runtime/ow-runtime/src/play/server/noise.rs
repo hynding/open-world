@@ -369,7 +369,8 @@ impl PlayServer {
         self.noise.players = stand;
     }
 
-    /// The horns of drivers who are held up, and the brakes of buses.
+    /// The horns of drivers who are held up, the brakes of buses, and the doors of cars before a
+    /// school.
     fn hear_drivers(&mut self) {
         let (mut held, mut standing) = (BTreeSet::new(), BTreeSet::new());
         for car in self.traffic.heard() {
@@ -387,8 +388,13 @@ impl PlayServer {
             if car.at_stop {
                 standing.insert(car.id);
                 if !self.noise.standing.contains(&car.id) {
-                    self.noise
-                        .make(NoiseKind::AirBrake, car.place.to_ecef(), 0.0);
+                    // Who stops before a school lets somebody out, and has no brakes that hiss.
+                    let kind = if car.is_bus {
+                        NoiseKind::AirBrake
+                    } else {
+                        NoiseKind::Door
+                    };
+                    self.noise.make(kind, car.place.to_ecef(), 0.0);
                 }
             }
         }

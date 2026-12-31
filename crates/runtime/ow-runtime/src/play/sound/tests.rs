@@ -1556,3 +1556,20 @@ fn a_building_is_put_down_heavier_than_a_chair() {
     assert_eq!(levels.len(), 3);
     assert!(levels[1] > levels[0]);
 }
+
+#[test]
+fn a_lit_arcade_machine_plays_its_tune_at_times_and_a_dark_one_does_not() {
+    for (lit, least) in [(true, 2), (false, 0)] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.put(12, StandIn::Bird, Vec3::ONE, aside(4.0));
+        listener.alter(12, |entity| {
+            entity.appearance = Appearance::Screen {
+                size: [0.5, 0.35],
+                cells: [u8::from(lit); ow_session::SCREEN_BYTES],
+            };
+        });
+        listener.run(120.0);
+        let played = listener.times(Recipe::ArcadeTune);
+        assert!((least..=least + 1).contains(&played), "{played}");
+    }
+}

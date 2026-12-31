@@ -25,6 +25,8 @@ const FROM_END_M: f64 = 8.0;
 /// How far from the edge of the road those stand who wait, in metres: over the planted strip
 /// and the pavement.
 const WAIT_BESIDE_M: f64 = 4.2;
+/// How high over its gate the bell of a school hangs, in metres.
+const BELL_UP_M: f64 = 4.0;
 /// There is room for one more car in so many metres of a street near a gate.
 const MORE_EVERY_M: f64 = 38.0;
 /// Mixed into the number of a tile for them, and into that of a gate.
@@ -181,6 +183,19 @@ impl Traffic {
     /// Notes whether it is the hour of the school run.
     pub(super) fn set_school_run(&mut self, is_on: bool) {
         self.school_run = is_on;
+    }
+
+    /// Where school bells ring now that it is `hour`, 0 to 24, in Earth-centred metres.
+    pub(super) fn school_bells(&mut self, hour: f64) -> Vec<DVec3> {
+        let before = self.school_hour.replace(hour);
+        if !before.is_some_and(|before| self.schools.rings(before, hour)) {
+            return Vec::new();
+        }
+        let above = |gate: Gate| Geodetic {
+            height_m: gate.at.height_m + BELL_UP_M,
+            ..gate.at
+        };
+        self.gates().map(|gate| above(gate).to_ecef()).collect()
     }
 
     /// The share of the places for more cars near schools that have one now, from 0 to 1.

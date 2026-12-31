@@ -416,6 +416,15 @@ impl Others {
                 kind, size, color, ..
             } = &entity.appearance
             else {
+                if let Appearance::Screen { cells, .. } = &entity.appearance {
+                    let is_lit = cells.iter().any(|cell| *cell != 0);
+                    if is_lit && calls_people(scene, before_s, entity.id) {
+                        let at = entity.transform.translation;
+                        let pitch = 0.8 + 0.05 * (entity.id.0 % 9) as f32;
+                        mixer.once(Sounding::at(Recipe::ArcadeTune, at).pitched(pitch));
+                    }
+                    continue;
+                }
                 fitting(entity, scene.around, ear, mixer);
                 continue;
             };
@@ -756,6 +765,19 @@ const SKATES: (f32, f32) = (-5.0, 1.3);
 
 /// The slowest a car of a train is heard to roll, in metres per second.
 const ROLLS_FROM_M_S: f32 = 0.4;
+
+/// How often an arcade machine plays its tune, in seconds.
+const TUNE_EVERY_S: f64 = 45.0;
+
+/// Whether an arcade machine calls people over in this frame. Each has its own turn, by its
+/// number, so that a hall of them does not play as one.
+fn calls_people(scene: &SoundScene<'_>, before_s: Option<f64>, id: NetId) -> bool {
+    let turn = |seconds: f64| (seconds / TUNE_EVERY_S + (id.0 as f64 * GOLDEN).fract()).floor();
+    before_s.is_some_and(|before_s| turn(scene.seconds) > turn(before_s))
+}
+
+/// Multiples of it are spread evenly over what lies between whole numbers.
+const GOLDEN: f64 = 0.618_033_988_75;
 
 /// The water that runs in a house, and the alarm of a building that rings.
 fn fitting(entity: &ReplicatedEntity, around: &Around, ear: DVec3, mixer: &mut Mixer) {

@@ -72,6 +72,27 @@ pub(super) fn police_radio() -> Tape {
         .with_at(&key, said_s + 0.26, 0.8)
 }
 
+pub(super) fn school_bell() -> Tape {
+    // A steel gong on an outer wall, with a clapper that a magnet drives.
+    const STROKES_A_S: f32 = 22.0;
+    let (seconds, rings_s) = (3.2, 2.5);
+    let stroke = Tape::ring(
+        0.7,
+        &[
+            (1_180.0, 0.2, 0.8),
+            (1_960.0, 0.16, 1.0),
+            (2_890.0, 0.1, 0.7),
+            (4_310.0, 0.05, 0.35),
+        ],
+    );
+    let mut out = Tape::blank(seconds);
+    for number in 0..(rings_s * STROKES_A_S) as usize {
+        let loud = if number % 2 == 0 { 1.0 } else { 0.8 };
+        out = out.with_at(&stroke, number as f32 / STROKES_A_S, loud);
+    }
+    out
+}
+
 pub(super) fn door_bell() -> Tape {
     // Two bars struck one after the other, the second lower.
     let bar = |hz: f32| {

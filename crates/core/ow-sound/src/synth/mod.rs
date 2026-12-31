@@ -195,6 +195,9 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Chant => surprises::chant(),
         Sputter => surprises::sputter(),
         Bees => surprises::bees(),
+        ArcadeTune => fair::arcade_tune(),
+        BallRolls => fair::ball_rolls(),
+        SchoolBell => errands::school_bell(),
 
         Tick => fair::tick(),
         Open => fair::open(),
