@@ -33,6 +33,7 @@ const FIRES_MOST: usize = 6;
 const SEEN_WITHIN_M: f64 = 250.0;
 /// Mixed into the numbers of each kind, so that no two are the same.
 const HURT: u64 = 0x6875_7274 << 32;
+const GATE: u64 = 0x6761_7465 << 32;
 const HELPERS: u64 = 0x6865_6c70 << 32;
 const WATER: u64 = 0x7761_7465 << 32;
 const ICE_CREAM: u64 = 0x636f_6e65 << 32;
@@ -94,6 +95,13 @@ impl PlayServer {
             at,
             faces_rad,
             kind: StageKind::IceCream,
+        }));
+        let gates = self.traffic.gates().filter(|gate| near(gate.at));
+        sights.extend(gates.map(|gate| Stage {
+            id: GATE ^ gate.id,
+            at: gate.at,
+            faces_rad: gate.faces_rad,
+            kind: StageKind::Gate,
         }));
         let mut fires: Vec<Stage> = Vec::new();
         for (tile, things) in self.damage.book.tiles() {

@@ -55,9 +55,11 @@ impl MailTruck {
 }
 
 impl Town {
-    /// Where mail trucks stop, whether or not they are there, in Earth-centred metres.
+    /// Where mail trucks and those of people who move house stop, whether or not they are
+    /// there, in Earth-centred metres.
     pub(in crate::play::server) fn mail_truck_places(&self) -> impl Iterator<Item = DVec3> + '_ {
-        self.mail_trucks.iter().map(|truck| truck.at)
+        let mail = self.mail_trucks.iter().map(|truck| truck.at);
+        mail.chain(self.moving_truck_places())
     }
 
     /// Finds where the trucks stop in one tile with mail that has not been looked over yet.

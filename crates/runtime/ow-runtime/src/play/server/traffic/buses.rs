@@ -188,6 +188,13 @@ impl TrafficCar {
             })
     }
 
+    /// Has it stand at nothing any more.
+    pub(super) fn stops_standing(&mut self) {
+        if let Some(bus) = &mut self.bus {
+            bus.stood_s = None;
+        }
+    }
+
     /// Whether the last place it stood at was the one with a number on the lane it is on.
     pub(super) fn has_been_at(&self, number: usize) -> bool {
         self.bus
@@ -196,9 +203,16 @@ impl TrafficCar {
 
     /// Stands a bus at a stop once it has come to it, for `stands_s` seconds.
     /// Returns whether it sets off again now.
-    pub(super) fn stand_at(&mut self, stop: usize, gap_m: f64, dt: f64, stands_s: f64) -> bool {
+    /// Within `there_m` metres of it is near enough.
+    pub(super) fn stand_at(
+        &mut self,
+        stop: usize,
+        (gap_m, there_m): (f64, f64),
+        dt: f64,
+        stands_s: f64,
+    ) -> bool {
         let here = (self.tile, self.lane);
-        let stands = self.driver.speed_m_s < STANDS_BELOW_M_S && gap_m < self.ride.at_stop_m();
+        let stands = self.driver.speed_m_s < STANDS_BELOW_M_S && gap_m < there_m;
         let Some(bus) = self.bus.as_mut() else {
             return false;
         };

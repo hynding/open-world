@@ -128,6 +128,7 @@ impl Town {
             let calm = person.composure == Composure::Calm
                 && person.hired.is_none()
                 && !person.runs
+                && !person.leads_tour()
                 && person.music.is_none();
             let Some(mut rest) = person.rest else {
                 let free = calm && person.crossing.is_none() && person.at_stop.is_none();

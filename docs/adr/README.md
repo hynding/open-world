@@ -537,5 +537,8 @@ core crate, and any exception to the engineering standards.
 | [1131](1131-stands-are-part-of-a-landmark-and-only-what-moves-is-sent.md) | Stands are part of a landmark, and only what moves in them is sent |
 | [1140](1140-what-nobody-planned.md) | A lost walker, a march, bees, an aeroplane in trouble and an air show |
 | [1141](1141-the-ground-opens-while-the-world-runs.md) | The ground opens while the world runs |
+| [1150](1150-people-are-out-in-groups.md) | People are out in families, with friends, and on guided tours |
+| [1151](1151-the-school-run-is-traffic.md) | The school run is traffic, with grown-ups at the gate |
+| [1152](1152-lives-go-on-over-the-years.md) | People move house, change jobs and grow older over the years |
 | [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
 | [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |

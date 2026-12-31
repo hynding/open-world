@@ -65,6 +65,11 @@ impl Stretch {
 }
 
 impl Person {
+    /// Whether they walk on a wide path that does not end at a road here.
+    pub(super) fn is_on_a_long_path(&self) -> bool {
+        self.on_wide_path && self.junction_ahead().is_none()
+    }
+
     /// Comes to the end of the road they walk beside, and settles where to
     /// go from there. False where there is nothing to do but turn round.
     pub(super) fn come_to_end(&mut self, stretches: &BTreeMap<TileId, Vec<Stretch>>) -> bool {

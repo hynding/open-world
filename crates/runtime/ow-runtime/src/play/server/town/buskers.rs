@@ -7,7 +7,10 @@
 //! and stand before them for a while, and some of these leave a coin.
 
 use super::super::traffic::PATH_WITHIN_M;
-use super::chats::{Beside, Chat};
+use super::chats::Chat;
+use super::gates::{WAITS_AT, looks_to};
+use super::moving::Moves;
+use super::parties::{Beside, Halt};
 use super::residents::Stay;
 use super::riders::nearest_path;
 use super::visits::Visit;
@@ -121,6 +124,10 @@ pub(super) enum Music {
     Chats(Chat),
     /// They walk with somebody.
     Beside(Beside),
+    /// They stand with those who walk with them: to take a picture, or to tell them something.
+    Halts(Halt),
+    /// They carry things into a house or out of it.
+    Moves(Moves),
     /// They come out of their house.
     SetsOut,
     /// They are in their home, where somebody visits them.
@@ -142,6 +149,8 @@ pub(super) enum StageKind {
     Film,
     /// The window of an ice cream truck that sells.
     IceCream,
+    /// The gate of a school, where grown-ups wait.
+    Gate,
     /// Something that has happened, and how far off people stay, in metres.
     Sight(u8),
 }
@@ -164,6 +173,7 @@ impl Stage {
             StageKind::Stall => STANDS_AT.len(),
             StageKind::Concert | StageKind::Film => CROWD_ROWS * CROWD_ACROSS,
             StageKind::IceCream => IN_LINE_M.len(),
+            StageKind::Gate => WAITS_AT.len(),
             StageKind::Sight(_) => onlook::ROUND * onlook::ROWS,
         }
     }
@@ -174,6 +184,7 @@ impl Stage {
         let known: &[(f64, f64)] = match self.kind {
             StageKind::Guitar => &LISTENS_AT,
             StageKind::Stall => &STANDS_AT,
+            StageKind::Gate => &WAITS_AT,
             StageKind::Concert | StageKind::Film => return in_the_crowd(place),
             StageKind::IceCream => {
                 let at = IN_LINE_M.get(place).copied().unwrap_or(IN_LINE_M[0]);
@@ -197,6 +208,9 @@ impl Stage {
         let frame = LocalFrame::at(self.at);
         let (east, north) = (way.sin() * away_m, way.cos() * away_m);
         let at = offset(&frame, east, north, self.at.height_m);
+        if self.kind == StageKind::Gate {
+            return (at, self.faces_rad + looks_to(place));
+        }
         (at, way + std::f64::consts::PI)
     }
 }
@@ -389,7 +403,8 @@ impl Person {
         matches!(
             self.music,
             Some(Music::Stops { films: true, at, .. }) if apart(self.place, at).0 < THERE_M
-        )
+        ) || matches!(self.music, Some(Music::Beside(Beside { films: true, .. })))
+            || self.takes_picture()
     }
 
     /// Whether they play on the street now.
@@ -654,13 +669,29 @@ impl Town {
                 }
                 Some(Music::Beside(_)) if talking.contains(&person.id) => {}
                 Some(Music::Beside(with)) => {
-                    let ahead = walked_with.get(&with.who);
-                    let beside_m = with.is_beside_m(daily.together_apart_m);
-                    if !person.keeps_beside(ahead, beside_m, dt, ground, world) {
+                    let ahead = walked_with.get(&person.id);
+                    let is_there = ahead.is_some_and(|it| apart(person.place, it.to).0 < THERE_M);
+                    with.films = is_there && with.is_to_film(person.id, ahead);
+                    if !person.keeps_beside(ahead, dt, ground, world) {
                         person.finds_path(stretches);
                         person.music = Some(Music::Leaves);
                     }
                 }
+                Some(Music::Halts(_)) if talking.contains(&person.id) => {}
+                Some(Music::Halts(halt)) => {
+                    let faces_rad = halt.faces_rad;
+                    halt.left_s -= dt;
+                    let is_over = halt.left_s <= 0.0;
+                    if person.heading_rad != faces_rad {
+                        person.heading_rad = faces_rad;
+                        person.show(world);
+                    }
+                    if is_over {
+                        person.music = Some(Music::Leaves);
+                    }
+                }
+                Some(Music::Moves(_)) if talking.contains(&person.id) => {}
+                Some(Music::Moves(_)) => person.moves_things(dt, ground, world),
                 Some(Music::SetsOut) if talking.contains(&person.id) => {}
                 Some(Music::SetsOut) => {
                     if person.comes_out(dt, ground, world) {
@@ -728,6 +759,7 @@ impl Town {
                 None => {
                     let free = calm
                         && !person.runs
+                        && !person.leads_tour()
                         && person.crossing.is_none()
                         && person.at_stop.is_none()
                         && person.rest.is_none();
@@ -743,6 +775,8 @@ impl Town {
                             StageKind::Concert | StageKind::Film => HEARS_WITHIN_M,
                             StageKind::IceCream => rules.ice_cream_within_m,
                             StageKind::Sight(_) => rules.onlooks_within_m,
+                            // Those who wait come for it.
+                            StageKind::Gate => 0.0,
                         };
                         person.heard != Some(stage.id)
                             && away_m < within_m
@@ -767,6 +801,7 @@ impl Town {
                         StageKind::Stall => {
                             rules.browses(person.id, stage.id).map(|for_s| (for_s, 0))
                         }
+                        StageKind::Gate => None,
                         StageKind::Concert | StageKind::Film => {
                             rules.stays(person.id, stage.id).map(|for_s| (for_s, 0))
                         }
@@ -815,7 +850,7 @@ impl Town {
                             StageKind::Guitar | StageKind::Concert => Some(Seen::Music),
                             StageKind::Film => Some(Seen::Film),
                             StageKind::Sight(off_m) => Some(onlook::seen_from(off_m)),
-                            StageKind::Stall | StageKind::IceCream => None,
+                            StageKind::Stall | StageKind::IceCream | StageKind::Gate => None,
                         };
                         if let Some(news) = news {
                             person.hears_of(news, false, daily.speaks_of_it_s);
