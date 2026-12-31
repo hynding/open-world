@@ -147,6 +147,9 @@ struct Station {
     /// The best way away from each of its places, for each of the two ways a car may face
     /// there: the first two are those of the first place.
     outs: Vec<Option<Out>>,
+    /// How many lanes have been looked at for the next of them, with the best so far and what
+    /// it is worth.
+    next_out: (usize, Option<(f64, Out)>),
     /// The ways there are, each with the way a car faces, and how many lanes and places have
     /// been looked at for them.
     ways: Vec<(usize, LaneKey, Way)>,
@@ -248,6 +251,7 @@ impl Station {
             court: court.clone(),
             near: None,
             outs: Vec::new(),
+            next_out: (0, None),
             ways: Vec::new(),
             looked_at: 0,
         }
@@ -255,7 +259,7 @@ impl Station {
 
     /// Has everything worked out again.
     fn forgets(&mut self) {
-        (self.near, self.looked_at) = (None, 0);
+        (self.near, self.looked_at, self.next_out) = (None, 0, (0, None));
         self.outs.clear();
         self.ways.clear();
     }
@@ -293,20 +297,21 @@ impl Station {
     /// Whether a car can drive a way without running into anything that stands there, or over
     /// a road it has nothing to do with.
     fn is_clear(&self, curve: &Curve, others: &[&Lane]) -> bool {
-        curve.poses(LOOK_EVERY_M).all(|pose| {
-            let stands_clear = |at: (f64, f64)| self.court.room_m(at) > DISC_M;
-            let off_roads = || {
-                let at = self
-                    .frame
-                    .to_world(DVec3::new(pose.at_m.0, 0.0, -pose.at_m.1));
-                others.iter().all(|lane| {
-                    lane.beside(at).is_none_or(|(_, right_m)| {
-                        right_m.abs() > lane.edge_m() + OFF_ROADS_M || lane.edge_m() <= 0.0
-                    })
+        let stands_clear = |at: (f64, f64)| self.court.room_m(at) > DISC_M;
+        let off_roads = |pose: Pose| {
+            let at = self
+                .frame
+                .to_world(DVec3::new(pose.at_m.0, 0.0, -pose.at_m.1));
+            others.iter().all(|lane| {
+                lane.beside(at).is_none_or(|(_, right_m)| {
+                    right_m.abs() > lane.edge_m() + OFF_ROADS_M || lane.edge_m() <= 0.0
                 })
-            };
-            discs(pose).into_iter().all(stands_clear) && off_roads()
-        })
+            })
+        };
+        // Most ways run into something, which takes less to find out than where the roads are.
+        let mut poses = curve.poses(LOOK_EVERY_M);
+        poses.all(|pose| discs(pose).into_iter().all(stands_clear))
+            && curve.poses(LOOK_EVERY_M).all(off_roads)
     }
 
     /// The lanes that pass near enough.
@@ -328,8 +333,8 @@ impl Station {
         by_the_edge.map(|(key, _)| key).collect()
     }
 
-    /// Works out a little more of the ways: how to get away from one place, or how to get to
-    /// one from one lane.
+    /// Works out a little more of the ways: how to get from one place to one lane, or from one
+    /// lane to one place.
     fn find_more(&mut self, lanes: &BTreeMap<TileId, Vec<Lane>>) {
         let Some(near) = &self.near else {
             self.near = Some(self.passing(lanes));
@@ -347,18 +352,34 @@ impl Station {
         let places = self.court.bays.len() * 2;
         if self.outs.len() < places {
             let stands = self.stands(self.outs.len());
-            let ways = roads.iter().filter_map(|(key, lane)| {
-                let (joins_m, curve) = self.best(lane, stands?, false, &besides((*key, lane)))?;
-                Some((worth(&curve)?, *key, *lane, joins_m, curve))
-            });
-            let best = ways.min_by(|a, b| a.0.total_cmp(&b.0));
-            let out = best.map(|(_, onto, lane, joins_m, curve)| Out {
-                holds_m: self.holds_m(&curve, lane),
-                curve,
-                onto,
-                joins_m,
-            });
-            self.outs.push(out);
+            while self.next_out.0 < near.len() {
+                let onto = near.get(self.next_out.0).and_then(|key| of(*key));
+                self.next_out.0 += 1;
+                let (Some((key, lane)), Some(stands)) = (onto, stands) else {
+                    continue;
+                };
+                if !lane.leads_to_pumps() {
+                    continue;
+                }
+                let best = self.best(lane, stands, false, &besides((key, lane)));
+                let found =
+                    best.and_then(|(joins_m, curve)| Some((worth(&curve)?, joins_m, curve)));
+                let before = self.next_out.1.as_ref().map(|(worth, _)| *worth);
+                if let Some((worth, joins_m, curve)) = found
+                    && before.is_none_or(|before| worth < before)
+                {
+                    let out = Out {
+                        holds_m: self.holds_m(&curve, lane),
+                        curve,
+                        onto: key,
+                        joins_m,
+                    };
+                    self.next_out.1 = Some((worth, out));
+                }
+                return;
+            }
+            let (_, best) = std::mem::take(&mut self.next_out);
+            self.outs.push(best.map(|(_, out)| out));
             return;
         }
         // Whatever cannot lead anywhere is passed over at once.

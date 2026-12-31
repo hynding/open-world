@@ -506,3 +506,7 @@ core crate, and any exception to the engineering standards.
 | [1040](1040-a-piece-can-be-a-model-of-the-library.md) | A piece of a model can be a model of the library |
 | [1041](1041-themes-groups-and-models-in-the-editor.md) | The editor's lists go from themes to groups to models |
 | [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |
+| [1010](1010-caves-and-leaning-rocks-are-part-of-the-terrain-tile.md) | Caves, arches and leaning rocks are part of the terrain tile, as tunnels are |
+| [1000](1000-touch-buttons-keep-clear-of-the-words.md) | Buttons under the thumbs and words on the screen make room for each other |
+| [1070](1070-a-mesh-is-made-ready-beside-the-frame.md) | A mesh is made ready for the renderer beside the frame |
+| [1071](1071-what-is-worked-out-about-streets-goes-in-steps.md) | What is worked out about streets, doors and shops goes in small steps |

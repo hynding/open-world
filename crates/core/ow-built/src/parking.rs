@@ -60,6 +60,7 @@ pub struct ParkingPlace {
 pub struct ParkingRoom {
     frame: LocalFrame,
     clear: Clear,
+    /// Its street lights, from west to east.
     lights: Vec<(f64, f64)>,
     /// From each shop's door straight out.
     ways_out: Vec<((f64, f64), (f64, f64))>,
@@ -85,13 +86,13 @@ impl ParkingRoom {
         } else {
             Vec::new()
         };
+        let lights = street_lights(tile);
+        let mut lights: Vec<(f64, f64)> = lights.iter().map(|light| here(light.point)).collect();
+        lights.sort_by(|a, b| a.0.total_cmp(&b.0));
         Self {
             clear,
             bays,
-            lights: street_lights(tile)
-                .iter()
-                .map(|light| here(light.point))
-                .collect(),
+            lights,
             ways_out: tile
                 .places
                 .iter()
@@ -135,11 +136,19 @@ impl ParkingRoom {
                     .ways_out
                     .iter()
                     .all(|(door, out)| !within_of_stretch(spot, *door, *out, CLEAR_OF_WAY_M))
-                && self
-                    .lights
-                    .iter()
-                    .all(|light| !shorter_2d(light.0 - spot.0, light.1 - spot.1, CLEAR_OF_LIGHTS_M))
+                && !self.is_by_light(spot)
         })
+    }
+
+    fn is_by_light(&self, at: (f64, f64)) -> bool {
+        let first = self
+            .lights
+            .partition_point(|light| light.0 < at.0 - CLEAR_OF_LIGHTS_M);
+        self.lights
+            .iter()
+            .skip(first)
+            .take_while(|light| light.0 <= at.0 + CLEAR_OF_LIGHTS_M)
+            .any(|light| shorter_2d(light.0 - at.0, light.1 - at.1, CLEAR_OF_LIGHTS_M))
     }
 }
 

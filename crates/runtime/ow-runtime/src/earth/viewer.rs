@@ -2438,8 +2438,8 @@ impl EarthViewer {
                     self.burials.update(render, eye, terrain, built);
                 }
                 if looks(turn, 2) || !self.drives.is_settled() {
-                    let render = context.ports.render.as_mut();
-                    self.drives.update(render, eye, terrain, built);
+                    self.drives
+                        .update(context.ports, &mut self.inbox, eye, terrain, built);
                 }
                 if looks(turn, 3) || !self.skirting.is_settled() {
                     let render = context.ports.render.as_mut();

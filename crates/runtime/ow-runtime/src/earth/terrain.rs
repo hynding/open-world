@@ -16,8 +16,8 @@ use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
     BlockFormat, Bluffs, Foam, Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc,
-    MaterialHandle, MeshData, MeshHandle, RenderError, RenderPort, Ripple, Shallows, Swell,
-    TextureData, TextureFormat, TextureHandle,
+    MaterialHandle, MeshData, MeshHandle, MeshPacker, ReadyMesh, RenderError, RenderPort, Ripple,
+    Shallows, Swell, TextureData, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
@@ -429,6 +429,8 @@ fn streams_of(tile: &TerrainTile) -> Vec<(Option<(StreamRuns, usize)>, Placeable
 pub(crate) struct MadeTile {
     tile: TerrainTile,
     ground: Placeable,
+    /// The mesh of the ground made ready for the renderer, which leaves none in `ground`.
+    ready: Option<ReadyMesh>,
     water: Option<Placeable>,
     basins: Option<Basins>,
     streams: Vec<(Option<(StreamRuns, usize)>, Placeable)>,
@@ -706,6 +708,7 @@ fn make(
     };
     let made = MadeTile {
         ground,
+        ready: None,
         water,
         basins: None,
         streams: Vec::new(),
@@ -1282,6 +1285,14 @@ impl TileContent for TerrainContent {
         add_ground(made, brought).map_err(|error| format!("its ground did not come: {error}"))
     }
 
+    fn pack(id: TileId, mut made: MadeTile, packer: MeshPacker) -> Step<MadeTile> {
+        Step::more(move || {
+            let mesh = std::mem::take(&mut made.ground.mesh);
+            made.ready = Some(packer(mesh, rough_m(id.level)));
+            Step::Done(made)
+        })
+    }
+
     fn is_ready(&mut self, _ports: &mut ClientPorts, _inbox: &mut TileInbox) -> bool {
         true
     }
@@ -1296,6 +1307,7 @@ impl TileContent for TerrainContent {
         let MadeTile {
             tile,
             ground,
+            ready,
             water,
             basins,
             streams,
@@ -1304,8 +1316,8 @@ impl TileContent for TerrainContent {
             painted,
             file_bytes,
         } = made;
-        let rough_m = rough_m(id.level);
-        let mut size = ground.mesh.packed_bytes(rough_m) + file_bytes;
+        let ready = ready.unwrap_or_else(|| ReadyMesh::plain(ground.mesh, rough_m(id.level)));
+        let mut size = ready.bytes() + file_bytes;
         let (low, high) = tile.height_range_m();
         let failed = |error: RenderError| error.to_string();
         let picture = match picture {
@@ -1321,9 +1333,7 @@ impl TileContent for TerrainContent {
             None => None,
         };
         let render = ports.render.as_mut();
-        let mesh_handle = render
-            .create_rough_mesh(ground.mesh, rough_m)
-            .map_err(failed)?;
+        let mesh_handle = render.create_ready_mesh(ready).map_err(failed)?;
         let texture = match picture {
             Some(picture) => {
                 size += picture.held_bytes();
