@@ -48,6 +48,9 @@ rule_struct! {
         frame_falls_without: 0.6,
         /// How long a wing that has lost too much holds, in seconds.
         wing_gives_way_after_s: 1.8,
+        /// How far a building that falls, or a wing of it, strikes those beside it, in metres
+        /// for each metre of its height.
+        strikes_share: 0.25,
         /// The pressure of a blast that breaks a timber wall, in kilopascals.
         timber_kpa: 22.0,
         /// The same for a masonry wall.

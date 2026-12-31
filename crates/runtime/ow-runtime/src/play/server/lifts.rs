@@ -9,7 +9,7 @@ use ow_assembly::lift_share;
 use ow_built::Lift;
 use ow_character::{Character, Mode};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::DVec3;
+use ow_math::{DVec3, SeededRng};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 
@@ -18,6 +18,11 @@ const SAME_FLOOR_M: f64 = 2.5;
 /// How much farther from the wall than the step before the door the cabin is, in
 /// metres.
 const CABIN_OUT_M: f64 = 0.6;
+/// Sets the numbers drawn for lifts that get stuck apart from other uses of the same seed.
+const STUCK_SALT: u64 = 0x11f7_570c;
+/// Between which shares of its time a ride gets stuck.
+const STUCK_BETWEEN: (f64, f64) = (0.35, 0.65);
+
 /// How far over the roof or the step someone is put down, in metres.
 const PUT_DOWN_M: f64 = 0.02;
 
@@ -31,6 +36,29 @@ pub(super) struct LiftRide {
     takes_s: f64,
     /// How long it has been without power, in seconds, if it is.
     dark_s: Option<f64>,
+    /// How it is stuck, or will be further on.
+    stuck: Option<Stuck>,
+}
+
+/// How a lift gets stuck between floors on one ride.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stuck {
+    /// How long the ride has gone on then, in seconds.
+    at_s: f64,
+    /// How long it still stays there, in seconds.
+    left_s: f64,
+    /// Whether somebody has rung for help.
+    has_rung: bool,
+}
+
+impl LiftRide {
+    /// How it is stuck, if it is now.
+    fn stuck_now(&mut self) -> Option<&mut Stuck> {
+        let gone_s = self.gone_s;
+        self.stuck
+            .as_mut()
+            .filter(|stuck| gone_s >= stuck.at_s && stuck.left_s > 0.0)
+    }
 }
 
 /// What lifts have done in a session, kept as a resource of the server's world for
@@ -41,6 +69,8 @@ pub struct LiftWatch {
     pub up: u32,
     /// How many have reached the street.
     pub down: u32,
+    /// How many have been stuck between floors and gone on.
+    pub stuck: u32,
 }
 
 impl PlayServer {
@@ -82,6 +112,16 @@ impl PlayServer {
 
     /// What someone in a lift or before the door of one is told.
     pub(super) fn lift_prompt(&self, player: &super::Player) -> Option<String> {
+        if let Some(stuck) = player.hoist.and_then(|mut ride| ride.stuck_now().copied()) {
+            return Some(if stuck.has_rung {
+                format!(
+                    "Help is at work on the lift: it goes on in {:.0} s",
+                    stuck.left_s.ceil()
+                )
+            } else {
+                "The lift is stuck between floors. Press E to ring for help".to_owned()
+            });
+        }
         if let Some(ride) = player.hoist {
             let words = match (ride.dark_s, ride.is_up) {
                 (Some(dark_s), _) if dark_s < self.lift_rules.standby_after_s => {
@@ -111,6 +151,7 @@ impl PlayServer {
     /// The use key before the door of a lift or in one. Returns whether it was for
     /// that.
     pub(super) fn use_lift(&mut self, peer: PeerId) -> bool {
+        self.ring_in_lift(peer);
         let Some(player) = self.players.get(&peer) else {
             return false;
         };
@@ -125,6 +166,30 @@ impl PlayServer {
         }
         self.board_lift(peer, lift, is_up);
         true
+    }
+
+    /// Rings for help in a lift that is stuck.
+    fn ring_in_lift(&mut self, peer: PeerId) {
+        let helped_in_s = self.lift_rules.helped_in_s;
+        let ride = self.players.get_mut(&peer).and_then(|it| it.hoist.as_mut());
+        if let Some(stuck) = ride.and_then(LiftRide::stuck_now) {
+            stuck.has_rung = true;
+            stuck.left_s = stuck.left_s.min(helped_in_s);
+        }
+    }
+
+    /// How the next ride in a lift gets stuck, if it does.
+    fn sticks(&self, lift: &Lift, takes_s: f64) -> Option<Stuck> {
+        let rides = u64::from(self.lift_watch.up) + u64::from(self.lift_watch.down);
+        let mut rng = SeededRng::new(self.config.weather_seed ^ STUCK_SALT)
+            .fork(lift.street.0.longitude_rad.to_bits())
+            .fork(rides);
+        let (from, to) = STUCK_BETWEEN;
+        (rng.next_f64() < self.lift_rules.sticks_share).then(|| Stuck {
+            at_s: takes_s * (from + (to - from) * rng.next_f64()),
+            left_s: self.lift_rules.stuck_s,
+            has_rung: false,
+        })
     }
 
     /// The line about the lift behind the same front door as a flat, for a player who
@@ -154,16 +219,19 @@ impl PlayServer {
         if !self.power.is_on() {
             return false;
         }
+        let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
+        let takes_s = self.lift_rules.takes_s(rise_m);
+        let stuck = self.sticks(&lift, takes_s);
         let Some(player) = self.players.get_mut(&peer) else {
             return false;
         };
-        let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
         player.hoist = Some(LiftRide {
             lift,
             is_up,
             gone_s: 0.0,
-            takes_s: self.lift_rules.takes_s(rise_m),
+            takes_s,
             dark_s: None,
+            stuck,
         });
         player.surf = None;
         true
@@ -182,7 +250,14 @@ impl PlayServer {
                 continue;
             };
             ride.dark_s = is_dark.then(|| ride.dark_s.map_or(0.0, |dark_s| dark_s + dt));
-            ride.gone_s += dt * self.lift_rules.goes_on(ride.dark_s);
+            if let Some(stuck) = ride.stuck_now() {
+                stuck.left_s -= dt;
+                if stuck.left_s <= 0.0 {
+                    self.lift_watch.stuck += 1;
+                }
+            } else {
+                ride.gone_s += dt * self.lift_rules.goes_on(ride.dark_s);
+            }
             let ride = *ride;
             let (street, out_rad) = ride.lift.street;
             let (roof, roof_rad) = ride.lift.roof;

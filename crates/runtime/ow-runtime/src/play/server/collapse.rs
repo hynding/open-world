@@ -65,6 +65,10 @@ const BUILT_BEYOND_M: f64 = 300.0;
 /// rubble.
 const MOST_BLASTED: usize = 60;
 const MOST_BLASTED_RUBBLE: usize = 8;
+/// How far a building strikes those beside it as it falls at most, in metres, and how many
+/// sections of their walls it breaks at most.
+const STRIKES_WITHIN_M: f64 = 30.0;
+const MOST_STRUCK: usize = 10;
 /// How far off a blast is felt by walls at most, in metres.
 const BLASTS_WITHIN_M: f64 = 80.0;
 
@@ -79,6 +83,8 @@ pub struct CollapseWatch {
     pub gave_way: u32,
     /// How many wall sections blasts have broken.
     pub blasted: u32,
+    /// How many wall sections were broken by a building that fell beside them.
+    pub struck: u32,
     /// How many buildings have fallen.
     pub fallen: u32,
     /// How many wings of large buildings have come down.
@@ -533,6 +539,7 @@ impl PlayServer {
         }
         self.throw_clear(building, coming);
         self.hit_cars_by(building, coming);
+        self.strike_beside(key, building, coming, context);
         let frightens_m = FRIGHTENS_M.max(height_m * FRIGHTENS_HEIGHTS);
         self.town.frighten(middle, frightens_m)
     }
@@ -602,6 +609,78 @@ impl PlayServer {
                 unit.health = (unit.health - CAR_LOSES).max(0.0);
                 unit.mending = false;
                 struck(&mut unit.blows, -Vec3::Z, CAR_LOSES);
+            }
+        }
+    }
+
+    /// Breaks the walls of the buildings beside one that falls, the nearest first, where they
+    /// look its way and what comes down reaches them. They may fall for it in their turn.
+    fn strike_beside(
+        &mut self,
+        key: BuildingKey,
+        building: &Building,
+        coming: &Coming<'_>,
+        context: &mut ServerContext<'_>,
+    ) {
+        let share = self.collapses.rules.strikes_share.max(0.0);
+        let strikes_m = (f64::from(building.height_m) * share).min(STRIKES_WITHIN_M);
+        let middle = Geodetic::from_degrees(
+            coming.middle.latitude_deg,
+            coming.middle.longitude_deg,
+            f64::from(building.base_m),
+        );
+        let to = middle.to_ecef();
+        let reach = |at: GeoPoint, by_m: f64| {
+            clear_of(building, at, by_m).is_some() && (coming.holds)(at, by_m)
+        };
+        // How far the farthest corner of what falls is from its middle.
+        let out_m = building
+            .footprint
+            .iter()
+            .map(|corner| {
+                let height_m = f64::from(building.base_m);
+                Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, height_m)
+                    .to_ecef()
+                    .distance(to)
+            })
+            .fold(0.0, f64::max);
+        let mut struck: Vec<(f64, BuildingKey, u32)> = Vec::new();
+        for (tile, worked) in self.ground.built_worked() {
+            let buildings = (0_u32..).zip(&tile.buildings).zip(&worked.reaches);
+            for ((index, other), about) in buildings {
+                let is_near = about
+                    .is_some_and(|(at, reach_m)| at.distance(to) <= reach_m + out_m + strikes_m);
+                let other_key = (tile.id, index);
+                if !is_near || other_key == key || other.roof == Roof::Deck {
+                    continue;
+                }
+                for section in 0..WALL_SECTIONS {
+                    let Some(hole) = ow_built::breach_of(other, section) else {
+                        continue;
+                    };
+                    let at = Geodetic::from_degrees(
+                        hole.point.latitude_deg,
+                        hole.point.longitude_deg,
+                        f64::from(hole.base_m),
+                    );
+                    let away = LocalFrame::at(at).to_local(to);
+                    let (sin, cos) = hole.inward_rad.sin_cos();
+                    let faces = away.z * cos - away.x * sin > 0.0;
+                    if faces && reach(hole.point, strikes_m) {
+                        struck.push((away.length(), other_key, section));
+                    }
+                }
+            }
+        }
+        struck.sort_by(|a, b| a.0.total_cmp(&b.0));
+        struck.truncate(MOST_STRUCK);
+        for (_, other_key, section) in struck {
+            let Some(other) = self.building(other_key).cloned() else {
+                continue;
+            };
+            let is_seen = self.is_seen(&other);
+            if self.bring_down(context, other_key, &other, section, is_seen) {
+                self.collapses.watch.struck += 1;
             }
         }
     }

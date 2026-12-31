@@ -99,6 +99,7 @@ fn begins(
     };
     let hospital = named("the made-up hospital", HOSPITAL_AT_M);
     let mut config = PlayConfig::free_play(start, 0.0);
+    let _ = config.rules.set("far_rescue.ropes_share", 0.0);
     adjust(&mut config, &coast);
     let (posts, aloft_m, rules) = (config.lifeguard_posts, config.aloft_m, config.rules);
     let mut session = Session::start(physics, coast, |config| {
@@ -360,6 +361,40 @@ pub fn check_far_rescue(
     })
 }
 
+/// Has a townsperson and then a player fetched from a cliff by a crew with ropes from its top,
+/// on `physics`. Returns how long each took, in seconds, or says what went wrong.
+pub fn check_rope_crew(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<[f64; 2], String> {
+    let top_east_m = CLIFF_EAST_M + CLIFF_WIDE_M;
+    let on_cliff_m = CLIFF_EAST_M + CLIFF_WIDE_M * 0.6;
+    let mut session = begins(physics(), cliff()?, (20.0, 40.0), |config, _| {
+        let _ = config.rules.set("far_rescue.sets_out_after_s", 1.0);
+        let _ = config.rules.set("far_rescue.ropes_share", 1.0);
+    })?;
+    gets_stuck(&mut session, GetStuck::OnACliff, "stuck on the cliff")?;
+    let before = count(&session, StandIn::Person);
+    let (person_s, told, _) = wait_for_crew(&mut session, 4)?;
+    is_told(&told, "A rope crew is on its way")?;
+    // The two of the crew are still there.
+    expect(count(&session, StandIn::Person) == before + 3, || {
+        format!("{} people after {before}", count(&session, StandIn::Person))
+    })?;
+    session.run("the crew going home", 60.0)?;
+    expect(count(&session, StandIn::Person) <= before + 1, || {
+        "the crew does not go home".to_owned()
+    })?;
+    drop(session);
+
+    let session = begins(physics(), cliff()?, (on_cliff_m, 40.0), |config, _| {
+        let _ = config.rules.set("far_rescue.ropes_share", 1.0);
+    })?;
+    let mut frames = 0;
+    let (player_s, _, at) = calls_for_crew(session, 4, &mut frames)?;
+    expect(at.east_m > top_east_m - 4.0, || {
+        format!("they are not on the top of the cliff, {top_east_m} m east: {at:?}")
+    })?;
+    Ok([person_s, player_s])
+}
+
 /// Steers what the player is aboard to a place, turning by hand and slowing down before it,
 /// until `is_there`.
 fn steers(
@@ -544,6 +579,15 @@ pub fn check_stations(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn a_crew_with_ropes_brings_people_up_a_cliff() {
+        let took_s = check_rope_crew(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(
+            took_s.iter().all(|s| (15.0..140.0).contains(s)),
+            "{took_s:?}"
+        );
+    }
 
     #[test]
     fn whoever_is_stuck_is_fetched_on_the_null_engine() {

@@ -1220,7 +1220,12 @@ impl EarthViewer {
                 notice.push_str(&session.board.join("\n"));
             }
             self.interpreter.turn(&mut notice);
-            widgets.extend(Hud::talk_widgets(&lines, play.controls.saying(), &notice));
+            widgets.extend(Hud::talk_widgets(
+                &lines,
+                play.controls.saying(),
+                play.controls.other_letters(),
+                &notice,
+            ));
             let mut voice: Vec<PlacedWidget> = Hud::voice_widget(
                 play.voice.is_talking(),
                 play.voice.problem(),
@@ -4022,6 +4027,8 @@ impl ClientModule for EarthViewer {
             play.hud.fit(context.settings.text_scale(context.viewport));
             play.hud.set_easy_colors(context.settings.easy_colors);
             play.hud.set_past(self.studio.is_showing());
+            play.controls
+                .know_arabic(context.settings.language == crate::settings::Language::Arabic);
             play.hud.set_crowded(Hud::is_crowded(
                 !context.on_screen.is_empty(),
                 context.viewport,
