@@ -23,17 +23,18 @@ use std::f64::consts::TAU;
 const PARTS: usize = 8;
 const COLUMNS: usize = 20;
 /// The heights its rows lie at, in metres above the sea.
-const ROWS_M: [f64; 12] = [
-    -40.0, 25.0, 60.0, 100.0, 140.0, 180.0, 260.0, 450.0, 750.0, 1_100.0, 1_400.0, 1_650.0,
+const ROWS_M: [f64; 14] = [
+    -40.0, 25.0, 60.0, 100.0, 140.0, 180.0, 260.0, 450.0, 750.0, 1_100.0, 1_500.0, 2_200.0,
+    3_100.0, 4_200.0,
 ];
 /// Between which heights the wall itself fades out, in metres.
-const TOP_FADES_M: (f64, f64) = (1_650.0, 900.0);
+const TOP_FADES_M: (f64, f64) = (4_200.0, 1_100.0);
 /// The nearest and the farthest place along a ray that is looked at, in metres, and in how
 /// many steps, each longer than the one before.
 const LOOKS_M: (f64, f64) = (1_200.0, 36_000.0);
 const STEPS: usize = 18;
-/// Between which heights rain comes out of its clouds, in metres.
-const CLOUDS_M: (f64, f64) = (1_550.0, 950.0);
+/// How high the dark bank of clouds that rain has faded out, and their underside, in metres.
+const CLOUDS_M: (f64, f64) = (4_200.0, 950.0);
 /// How much a kilometre of rain of one millimetre per hour hides, as an exponent, and by what
 /// power of the rain that grows.
 const RAIN_HIDES: f64 = 0.26;
@@ -44,6 +45,8 @@ const FOG_HIDES: f64 = 1.1;
 const FOG_RAGGED_M: f64 = 45.0;
 /// Under this height low cloud lies on the ground, in metres.
 const FOG_UNDER_M: f64 = 25.0;
+/// Behind how much of all there is to see along a ray the wall stands, as a share.
+const STANDS_AT: f64 = 0.3;
 /// Rain falls in shafts so far across, in metres, and they have so much more or less of it
 /// than the mean, as a share.
 const SHAFT_M: f64 = 2_600.0;
@@ -54,9 +57,9 @@ const SLANTS: f64 = 0.5;
 const GOES_M_S: f64 = 11.0;
 /// How much of it is seen through the haze between: at the distance one sees, this is the
 /// exponent. A thing as large as a front is made out when a hill no longer is.
-const HAZE: f64 = 0.7;
+const HAZE: f64 = 0.2;
 /// The colours of rain and fog against the brightest of the two, linear.
-const RAIN_COLOR: [f32; 3] = [0.24, 0.27, 0.31];
+const RAIN_COLOR: [f32; 3] = [0.17, 0.195, 0.23];
 const FOG_COLOR: [f32; 3] = [1.0, 1.0, 1.0];
 /// How much brighter that is than the haze at the horizon.
 const BRIGHTER: f32 = 1.22;
@@ -150,7 +153,8 @@ fn column(
         let long_km = (far_m - near_m) / 1_000.0;
         near_m = far_m;
         let (east_m, north_m) = (sin * away_m, cos * away_m);
-        let rain = horizon.rain_mm_h(east_m, north_m);
+        // What falls here as well is in the light and the haze already.
+        let rain = horizon.rain_mm_h(east_m, north_m) - weather.rain_mm_h;
         let along = (horizon.toward_m(east_m, north_m) + GOES_M_S * world_s) / SHAFT_M;
         let across = (east_m * horizon.from_rad.cos() - north_m * horizon.from_rad.sin()) / SHAFT_M;
         let rains = if rain > 0.0 {
@@ -173,14 +177,17 @@ fn column(
     }
     // It stands where the first good part of it is.
     let whole: f64 = steps.iter().map(|step| (step.1 + step.2) * step.4).sum();
-    let mut sum = 0.0;
-    let away_m = steps
-        .iter()
-        .find(|step| {
-            sum += (step.1 + step.2) * step.4;
-            sum >= whole * 0.3
-        })
-        .map_or(LOOKS_M.1, |step| step.0);
+    let (mut sum, mut away_m) = (0.0, LOOKS_M.1);
+    for step in &steps {
+        let more = (step.1 + step.2) * step.4;
+        if more > 0.0 && sum + more >= whole * STANDS_AT {
+            // Between the two ends of the step, or neighbours would stand a whole one apart.
+            let share = (whole * STANDS_AT - sum) / more;
+            away_m = step.0 * grows.powf(share - 0.5);
+            break;
+        }
+        sum += more;
+    }
     let rows = ROWS_M.map(|row_m| {
         let (mut left, mut hides, mut by_rain) = (1.0, 0.0, 0.0);
         for (at_m, rains, fog, top_m, seen) in steps {
@@ -403,7 +410,12 @@ mod tests {
         assert!(west.rows[6].1 > 0.99);
         assert!((9_000.0..20_000.0).contains(&west.away_m));
         assert_eq!(hides(&east), [0.0; ROWS_M.len()]);
-        // Its clouds are drawn by others.
+        // In the midst of such rain there is nothing more to see of it.
+        let within = Weather {
+            rain_mm_h: 8.0,
+            ..coming()
+        };
+        assert_eq!(hides(&toward(&within, 270.0)), [0.0; ROWS_M.len()]);
         assert_eq!(hides(&west)[ROWS_M.len() - 1], 0.0);
     }
 

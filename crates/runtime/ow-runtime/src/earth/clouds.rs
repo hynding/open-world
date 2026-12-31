@@ -74,9 +74,14 @@ const SEEN_BELOW_M: f64 = 25_000.0;
 
 /// The share of its light that a cloud loses where it rains hard, the rain at which most of
 /// that is lost, in millimetres per hour, and in how many steps it is drawn.
-const RAIN_CLOUD_DARKER: f64 = 0.5;
+const RAIN_CLOUD_DARKER: f64 = 0.65;
 const RAIN_CLOUD_MM_H: f64 = 2.5;
 const RAIN_CLOUD_STEPS: f64 = 20.0;
+/// From how far off, in metres, clouds that rain are left to the dark bank that is drawn with
+/// their rain, for haze would make them as pale as the others there; and what share of being the
+/// darkest is enough for all of a cloud to be left out.
+const BANK_FROM_M: (f64, f64) = (3_000.0, 9_000.0);
+const RAINS_FULLY: f64 = 0.5;
 
 /// The clouds over the camera.
 #[derive(Debug, Default)]
@@ -229,6 +234,9 @@ fn disc(shaded: &[u8]) -> MeshData {
         let bright = shaded
             .get(index)
             .map_or(1.0, |step| (f64::from(*step) / RAIN_CLOUD_STEPS) as f32);
+        let rains = (1.0 - bright) / (RAIN_CLOUD_DARKER * RAINS_FULLY) as f32;
+        let far = smoothstep(BANK_FROM_M.0, BANK_FROM_M.1, ow_math::hypot(x, z)) as f32;
+        let solid = solid * (1.0 - rains.clamp(0.0, 1.0) * far);
         mesh.colors.push([bright, bright, bright, solid]);
     }
     for ring in 0..RINGS.len() as u32 - 1 {

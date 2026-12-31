@@ -16,8 +16,8 @@ each. A front then went from one to the next, and nothing was seen of it within 
   everywhere on a line across it, so this tells the whole land within sight.
 - **It takes one byte while all of it is dry** and 35 while it is not. The server works it
   out once a second for each player.
-- **The client hangs what is told in the sky**: curtains of rain and darker clouds where it
-  rains, and a bank of fog off the shore where low cloud lies on the sea. They are one
+- **The client hangs what is told in the sky**: curtains of rain under a dark bank of cloud
+  where it rains harder than here, before which the far part of the cloud layer gives way, and a bank of fog off the shore where low cloud lies on the sea. They are one
   ring of eight parts, made again when the eye has moved 300 m or 12 seconds of the
   world's time have passed. Rain slants down across it, as it did in 0348.
 - **Lightning strikes by how often it does at the place it strikes**, so that a storm
