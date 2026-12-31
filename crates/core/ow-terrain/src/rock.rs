@@ -28,6 +28,28 @@ const ROUGH_M: f64 = 0.4;
 const ROUGH_OUT: f64 = 0.5;
 /// How large the lumps of rock are, in metres.
 const LUMP_M: f64 = 2.3;
+/// How large the bulges of the outside are, in metres, and how far they stand out at the most,
+/// as a share of its thickness.
+const BULGE_M: f64 = 5.5;
+const BULGES: f64 = 1.5;
+/// How many sections it takes the bulges to come to nothing where the ground covers the rock.
+const LEVELS_OUT: f64 = 3.0;
+/// How much wider the outside is at the ground than its thickness alone makes it, as a share
+/// of its half width.
+const FLARE: f64 = 0.22;
+/// How far the outline of a crag goes in and out, and how uneven its top is, as shares of its
+/// reach and of how high it is over its edge.
+const UNEVEN: [f64; 2] = [0.13, 0.55];
+/// How thick the rock over a cave is where the ground covers it, in metres. Nobody sees it: it
+/// keeps the sun out, for the ground casts no shadow.
+const COVERED_M: f64 = 0.6;
+/// How far behind its last section a shut cave ends, in metres, or half its width.
+const ENDS_M: f64 = 1.2;
+/// How far the rock round a mouth stands out from it at the most, in metres.
+const FACE_M: f64 = 1.5;
+/// How high the ledges of a rock are, in metres, and how far they stand out, in metres.
+const LEDGE_M: f64 = 0.7;
+const LEDGES_M: f64 = 0.45;
 /// How far the outside goes down into the ground, in metres.
 const INTO_M: f64 = 2.0;
 /// How far over the middle of an arch someone still counts as under it, in metres.
@@ -36,13 +58,15 @@ const UNDER_M: f64 = 0.3;
 /// long a piece is along it at the most, in metres.
 const STRIPS: usize = 10;
 const PIECE_M: f64 = 0.7;
-/// How far over the inside of the rock the ground still has to be taken out, in metres.
-const SPARE_M: f64 = 0.15;
+/// How far over the smooth inside of the rock the ground still has to be taken out, in metres.
+const SPARE_M: f64 = ROUGH_M + 0.15;
 /// How far in the light of day reaches, in metres, and how much of it is left there.
 const LIGHT_REACHES_M: f64 = 14.0;
 const LIGHT_LEFT: f64 = 0.12;
 /// Into how many pieces a crag is cut round about.
-const ROUND: usize = 22;
+const ROUND: usize = 28;
+/// Into how many parts it is cut between one level of its shape and the next.
+const PARTS: usize = 2;
 
 /// What a rock is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,8 +114,8 @@ pub struct CaveSection {
     pub floor_m: f64,
     /// How high the middle of the arch is over that, in metres.
     pub high_m: f64,
-    /// How thick the rock over it is, in metres, or 0 where it needs no outside, for the
-    /// ground lies over it.
+    /// How thick the rock over it is, in metres, or 0 where the ground covers it and nobody
+    /// sees its outside.
     pub thick_m: f64,
 }
 
@@ -171,6 +195,12 @@ fn rough(seed: u32, at_m: [f64; 3]) -> f64 {
     let large = lumps(seed, at_m, LUMP_M);
     let small = lumps(seed ^ 0x5bd1, at_m, LUMP_M * 0.37);
     large * 0.7 + small * 0.3
+}
+
+/// How far a ledge stands out at a height, in metres, from the middle between the least and
+/// the most: hard layers of the rock do, and soft ones are worn back.
+fn ledge_m(seed: u32, height_m: f64) -> f64 {
+    (lumps(seed ^ 0x9E1, [0.0, 0.0, height_m], LEDGE_M) - 0.5) * LEDGES_M
 }
 
 /// A section in metres from the tile's south-west corner.
@@ -316,14 +346,21 @@ impl Cave {
     /// What there is of it at a place, as shares of the tile's side.
     pub(crate) fn at(&self, site: &Site, tile: &TerrainTile, u: f64, v: f64) -> Option<InBore> {
         let at = site.at(u, v);
-        self.cuts(site).windows(2).find_map(|pair| {
+        let cuts = self.cuts(site);
+        cuts.windows(2).enumerate().find_map(|(index, pair)| {
             let [near, far] = pair else { return None };
             let way = (far.at.0 - near.at.0, far.at.1 - near.at.1);
             let from = (at.0 - near.at.0, at.1 - near.at.1);
             let long2 = (way.0 * way.0 + way.1 * way.1).max(1e-9);
             let share = (from.0 * way.0 + from.1 * way.1) / long2;
-            // A little over the end, for the bends.
-            if !(-0.05..=1.05).contains(&share) {
+            // A little over the end, for the bends, and as far as it goes behind the last.
+            let is_last = self.is_shut && index + 2 == cuts.len();
+            let over = if is_last {
+                far.of.half_m.min(ENDS_M) / long2.sqrt()
+            } else {
+                0.05
+            };
+            if !(-0.05..=1.0 + over).contains(&share) {
                 return None;
             }
             let cut = Self::between(near, far, share.clamp(0.0, 1.0));
@@ -350,7 +387,8 @@ impl Cave {
         self.sections.windows(2).filter_map(|pair| match pair {
             [near, far] if near.thick_m > 0.0 => {
                 let wide_m = near.half_m.max(far.half_m) + near.thick_m.max(far.thick_m);
-                Some((near.at, far.at, wide_m * (1.0 + ROUGH_OUT * 0.5)))
+                let out_m = near.thick_m.max(far.thick_m) * (ROUGH_OUT + BULGES * 0.6);
+                Some((near.at, far.at, wide_m + out_m))
             }
             _ => None,
         })
@@ -415,7 +453,10 @@ impl Crag {
     /// Where its middle is, as shares of the tile's side, and how far it reaches from there,
     /// in metres.
     pub(crate) fn reaches(&self) -> ([f64; 2], f64) {
-        (self.at, self.half_m[0].max(self.half_m[1]) * 1.15)
+        (
+            self.at,
+            self.half_m[0].max(self.half_m[1]) * (1.05 + UNEVEN[0]),
+        )
     }
 
     pub(crate) fn write(&self, w: &mut ByteWriter) {
@@ -491,7 +532,14 @@ pub(crate) fn add_cave(maker: &mut Maker<'_>, cave: &Cave, site: &Site) {
     let mut outside: Rows = Vec::new();
     let mut floors: Rows = Vec::new();
     let mut lights = Vec::new();
+    let bare_cuts = cuts.iter().take_while(|cut| cut.of.thick_m > 0.0).count();
     for (index, cut) in cuts.iter().enumerate() {
+        let is_covered_on = bare_cuts < cuts.len();
+        let bulges = if is_covered_on {
+            (bare_cuts.saturating_sub(index + 1) as f64 / LEVELS_OUT).min(1.0)
+        } else {
+            1.0
+        };
         let CaveSection {
             half_m,
             floor_m,
@@ -499,6 +547,7 @@ pub(crate) fn add_cave(maker: &mut Maker<'_>, cave: &Cave, site: &Site) {
             thick_m,
             ..
         } = cut.of;
+        let thick_m = thick_m.max(COVERED_M);
         // The mouth leans out, the more the higher up, and so does the other end of an arch.
         let leans_m = if index == 0 {
             -cave.leans_m
@@ -524,9 +573,13 @@ pub(crate) fn add_cave(maker: &mut Maker<'_>, cave: &Cave, site: &Site) {
             };
             let smooth = shape(half_m, high_m, 0.0);
             within.push(shape(half_m, high_m, rough_at(1, smooth) * ROUGH_M));
-            let smooth = shape(half_m + thick_m, high_m + thick_m, 0.0);
-            let out_m = (rough_at(2, smooth) - 0.5) * 2.0 * ROUGH_OUT * thick_m;
-            without.push(shape(half_m + thick_m, high_m + thick_m, out_m));
+            let wide_m = half_m * (1.0 + FLARE * (1.0 - up) * bulges) + thick_m;
+            let smooth = shape(wide_m, high_m + thick_m, 0.0);
+            let bulge = lumps(cave.seed ^ 3, [smooth.0.0, smooth.0.1, smooth.1], BULGE_M);
+            let out_m = (rough_at(2, smooth) - 0.5) * 2.0 * ROUGH_OUT * thick_m
+                + bulge * bulges * BULGES * thick_m
+                + ledge_m(cave.seed, smooth.1) * bulges * across.abs();
+            without.push(shape(wide_m, high_m + thick_m, out_m));
         }
         if let (Some(first), Some(last)) = (within.first().copied(), within.last().copied()) {
             let middle = cut.beside(0.0, 0.0);
@@ -557,17 +610,31 @@ pub(crate) fn add_cave(maker: &mut Maker<'_>, cave: &Cave, site: &Site) {
         maker.rows(&floors, false, &|row| lit(floor, light(row)));
     }
     let bare = lit(rock, 1.0);
-    // The outside where there is any, and the face of the rock at an open end.
-    for (rows, pair) in outside.windows(2).zip(cuts.windows(2)) {
-        if pair.iter().all(|cut| cut.of.thick_m > 0.0) {
-            maker.rows(rows, false, &|_| bare);
-        }
-    }
+    // The outside, and the face of the rock at an open end.
+    maker.rows(&outside, false, &|_| bare);
     let face = |maker: &mut Maker<'_>, inner: Option<&Row>, outer: Option<&Row>, is_mouth: bool| {
         let (Some(inner), Some(outer)) = (inner, outer) else {
             return;
         };
-        maker.rows(&[outer.clone(), inner.clone()], is_mouth, &|_| bare);
+        // Rough between the two, and it stands out from the cave.
+        let out = if is_mouth { -1.0 } else { 1.0 };
+        let ahead = if is_mouth { cuts.first() } else { cuts.last() };
+        let ahead = ahead.map_or((0.0, 0.0), |cut| (cut.ahead.0 * out, cut.ahead.1 * out));
+        let between = |share: f64| -> Row {
+            let corners = outer.iter().zip(inner.iter());
+            corners
+                .map(|(outer, inner)| {
+                    let mix = |a: f64, b: f64| lerp(a, b, share);
+                    let place = (mix(outer.0.0, inner.0.0), mix(outer.0.1, inner.0.1));
+                    let height_m = mix(outer.1, inner.1);
+                    let by_m = FACE_M * rough(cave.seed ^ 4, [place.0, place.1, height_m]);
+                    let place = (place.0 + ahead.0 * by_m, place.1 + ahead.1 * by_m);
+                    (place, height_m)
+                })
+                .collect()
+        };
+        let rows = [outer.clone(), between(0.3), between(0.65), inner.clone()];
+        maker.rows(&rows, is_mouth, &|_| bare);
         // The sill under it, from the ground to the floor.
         if let (true, [low_right, ..], [.., low_left], [in_right, ..], [.., in_left]) = (
             cave.has_floor,
@@ -606,29 +673,40 @@ pub(crate) fn add_cave(maker: &mut Maker<'_>, cave: &Cave, site: &Site) {
             last.beside(0.0, by_m),
             last.of.floor_m + last.of.high_m * 0.4,
         );
-        let point = vec![end; row.len()];
+        // Its feet go straight back, to meet the floor.
+        let to_end = |corner: &(At, f64)| {
+            let is_foot = corner.1 <= last.of.floor_m;
+            (end.0, if is_foot { corner.1 } else { end.1 })
+        };
+        let point: Row = row.iter().map(to_end).collect();
         maker.rows(&[row.clone(), near, point], flip, &|_| color);
     };
     if let Some(row) = inside.last() {
         shut(
             maker,
             row,
-            last.of.half_m.min(1.2),
+            last.of.half_m.min(ENDS_M),
             true,
             in_rock(cuts.len() - 1),
         );
         if let Some(floors) = floors.last().filter(|_| cave.has_floor) {
-            let end = (last.beside(0.0, last.of.half_m.min(1.2)), last.of.floor_m);
-            maker.rows(&[floors.clone(), vec![end; floors.len()]], false, &|_| {
-                lit(floor, light(cuts.len() - 1))
-            });
+            let end = (
+                last.beside(0.0, last.of.half_m.min(ENDS_M)),
+                last.of.floor_m,
+            );
+            let near = deep(floors, last.of.half_m.min(ENDS_M));
+            maker.rows(
+                &[floors.clone(), near, vec![end; floors.len()]],
+                false,
+                &|_| lit(floor, light(cuts.len() - 1)),
+            );
         }
     }
-    if let Some(row) = outside.last().filter(|_| last.of.thick_m > 0.0) {
+    if let Some(row) = outside.last() {
         shut(
             maker,
             row,
-            last.of.half_m.min(1.2) + last.of.thick_m,
+            last.of.half_m.min(ENDS_M) + last.of.thick_m.max(COVERED_M),
             false,
             bare,
         );
@@ -645,7 +723,7 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
     let foot = crag.foot;
     // From the foot up: how far out as a share of the reach, how high, how far the middle is
     // moved aside as a share of what the foot is, and how light it is there.
-    let levels = [
+    let shape = [
         (foot * 1.1, -INTO_M, 1.0, 0.8),
         (foot, edge_m * 0.15, 1.0, 0.7),
         (foot * 0.94, edge_m * 0.55, 1.0, 0.6),
@@ -658,6 +736,21 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
         (0.42, edge_m + over_m * 0.96, 0.0, 1.0),
         (0.0, crag.high_m, 0.0, 1.0),
     ];
+    let mut levels = Vec::with_capacity(shape.len() * PARTS);
+    for (low, high) in shape.iter().zip(shape.iter().skip(1)) {
+        for part in 0..PARTS {
+            let mix = |a: f64, b: f64| lerp(a, b, part as f64 / PARTS as f64);
+            let (share, height_m) = (mix(low.0, high.0), mix(low.1, high.1));
+            levels.push((share, height_m, mix(low.2, high.2), mix(low.3, high.3)));
+        }
+    }
+    levels.extend(shape.last());
+    let mut draws = SeededRng::new(u64::from(crag.seed) ^ 0x0C2A6);
+    let turns = [draws.range(0.0, TAU), draws.range(0.0, TAU)];
+    let outline = |turn: f64| {
+        let waves = (turn * 2.0 + turns[0]).sin() * 0.6 + (turn * 3.0 + turns[1]).sin() * 0.4;
+        1.0 + UNEVEN[0] * waves
+    };
     let mut rows: Rows = Vec::new();
     for (index, (share, height_m, aside, _)) in levels.iter().enumerate() {
         let row = (0..=ROUND).map(|step| {
@@ -665,6 +758,7 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
             let turn = TAU * (step % ROUND) as f64 / ROUND as f64;
             let (ahead, left) = (turn.cos(), turn.sin());
             let place = |share: f64| {
+                let share = share * outline(turn);
                 let ahead_m = ahead * share * long_m;
                 let left_m = left * share * wide_m + crag.foot_aside * aside * wide_m;
                 (
@@ -675,8 +769,16 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
             let smooth = place(*share);
             let lump = rough(crag.seed, [smooth.0, smooth.1, *height_m]) - 0.5;
             let is_end = index == 0 || *share == 0.0;
-            let grown = if is_end { 0.0 } else { lump * 0.3 };
-            let up_m = if is_end { 0.0 } else { lump * 0.14 * over_m };
+            let grown = if is_end {
+                0.0
+            } else {
+                lump * 0.4 + ledge_m(crag.seed, *height_m) / wide_m
+            };
+            // Its top is higher here and lower there, and its edge is not.
+            let bulge = lumps(crag.seed ^ 3, [smooth.0, smooth.1, 0.0], BULGE_M * 0.6) - 0.5;
+            let over = ((height_m - edge_m) / over_m).clamp(0.0, 1.0);
+            let up_m =
+                bulge * over * UNEVEN[1] * over_m + if is_end { 0.0 } else { lump * 0.14 * over_m };
             (place(share * (1.0 + grown)), crag.base_m + height_m + up_m)
         });
         rows.push(row.collect());
@@ -730,7 +832,7 @@ mod tests {
                 half_m: 2.0,
                 floor_m: GROUND_M + 5.5,
                 high_m: 3.0,
-                thick_m: if in_m < 13.0 { 0.8 } else { 0.0 },
+                thick_m: if in_m < 13.0 { 1.2 } else { 0.0 },
             }
         });
         Cave {
@@ -753,8 +855,8 @@ mod tests {
             half_m: [3.0, 3.0],
             high_m: 4.0,
             edge_m: 2.4,
-            foot: 0.45,
-            foot_aside: 0.3,
+            foot: 0.6,
+            foot_aside: 0.28,
         }
     }
 
@@ -835,6 +937,46 @@ mod tests {
     }
 
     #[test]
+    fn a_shut_cave_has_no_hole_inside() {
+        let tile = hillside().with_rocks(vec![cave()], Vec::new());
+        let mesh = build_basin_mesh(&tile).unwrap();
+        let corner = |index: u32| {
+            let at = mesh.rock.positions[index as usize].map(f64::from);
+            at.map(|metres| (metres * 200.0).round() as i64)
+        };
+        let mut edges = std::collections::HashMap::new();
+        for [a, b, c] in mesh.rock.indices.as_chunks::<3>().0 {
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                let (from, to) = (corner(*from), corner(*to));
+                *edges.entry((from, to)).or_insert(0) += 1;
+                *edges.entry((to, from)).or_insert(0) -= 1;
+            }
+        }
+        let site = site();
+        let foot = site.place(site.at(0.0, 0.0), 0.0).to_ecef();
+        let [u, v] = share(300.0, 226.0);
+        let middle = site.place(site.at(u, v), GROUND_M + 7.0).to_ecef();
+        let up = (site.place(site.at(0.0, 0.0), 1.0).to_ecef() - foot).normalize_or(DVec3::Z);
+        let east = site.place(site.at(1.0, 0.0), 0.0).to_ecef();
+        let east = (east - foot).normalize_or(DVec3::X);
+        for ((from, _), count) in edges {
+            let place =
+                DVec3::new(from[0] as f64, from[1] as f64, from[2] as f64) * 0.005 + mesh.center;
+            let away = place - middle;
+            let is_inside = away.length() < 11.0
+                && away.dot(east).abs() < 2.5
+                && (-2.0..0.6).contains(&away.dot(up));
+            assert!(
+                !is_inside || count == 0,
+                "an open edge {:.2} m east, {:.2} m north and {:.2} m up from the middle",
+                away.dot(east),
+                away.dot(up.cross(east)),
+                away.dot(up)
+            );
+        }
+    }
+
+    #[test]
     fn the_ground_is_gone_from_the_room_of_a_cave_and_goes_on_over_it() {
         let tile = hillside().with_rocks(vec![cave()], Vec::new());
         let ground = build_mesh(&tile, 0.0, 1.0);
@@ -857,6 +999,28 @@ mod tests {
         let floor_m = GROUND_M + 5.5;
         assert!((inside(floor_m + 0.1, 230.0) - floor_m).abs() < 0.01);
         assert!((inside(GROUND_M + 15.2, 230.0) - GROUND_M - 15.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn no_ground_hangs_into_a_cave() {
+        let tile = hillside().with_rocks(vec![cave()], Vec::new());
+        let ground = build_mesh(&tile, 0.0, 1.0);
+        let mesh = build_basin_mesh(&tile).unwrap();
+        for step in 0..60 {
+            for side in -7..=7 {
+                let at = share(
+                    300.03 + 0.25 * f64::from(side),
+                    210.9 + 0.37 * f64::from(step),
+                );
+                let rock = rock_met_m(&mesh.rock, mesh.center, at);
+                let over = met_m(&ground.positions, &ground.indices, ground.center, at);
+                let (floor, ceiling) = (rock[0].0, rock[1].0);
+                let hangs = over
+                    .iter()
+                    .find(|met| met.0 > floor + 0.03 && met.0 < ceiling - 0.03);
+                assert!(hangs.is_none(), "at {side}, {step}: {hangs:?} in {rock:?}");
+            }
+        }
     }
 
     #[test]

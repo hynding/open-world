@@ -5,7 +5,7 @@
 //! They stand under the edge of a leaning rock, and swim through an arch in the sea.
 
 use super::traversal::walk_to;
-use super::{Coast, RINGS, Session, coast_height_m, expect};
+use super::{Coast, RATE_HZ, RINGS, Session, coast_height_m, expect};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{OnFoot, Swimming};
 use ow_terrain::{Cave, CaveSection, Crag, Stone};
@@ -30,6 +30,9 @@ const THICK_M: f64 = 0.8;
 const CRAG_AT_M: (f64, f64) = (-14.0, 8.0);
 const CRAG_HALF_M: f64 = 2.6;
 const CRAG_EDGE_M: f64 = 2.3;
+/// How large its foot is and how far that is moved to the west, as shares of its reach.
+const CRAG_FOOT: f64 = 0.55;
+const CRAG_FOOT_ASIDE: f64 = 0.32;
 /// How far from its middle someone stands under its edge, in metres to the east.
 const UNDER_IT_M: f64 = 1.7;
 /// Where the arch in the sea begins and ends, in metres north of the start, and how wide it
@@ -55,7 +58,7 @@ pub struct CaveReport {
     pub past_end_m: f64,
     /// How high over the ground whoever walked over the cave stood, in metres.
     pub walked_over_m: f64,
-    /// How far from the middle of the leaning rock its foot stopped them, in metres.
+    /// How near to the middle of the foot of the leaning rock they came, in metres.
     pub foot_m: f64,
     /// How far from the middle of the arch in the sea its wall stopped a swimmer, in metres.
     pub wall_m: f64,
@@ -133,8 +136,8 @@ fn rocky_coast() -> Result<Coast, String> {
             half_m: [CRAG_HALF_M; 2],
             high_m: 3.8,
             edge_m: CRAG_EDGE_M,
-            foot: 0.45,
-            foot_aside: 0.35,
+            foot: CRAG_FOOT,
+            foot_aside: CRAG_FOOT_ASIDE,
         };
         *tile = tile.clone().with_rocks(vec![cave, arch], vec![crag]);
     }
@@ -171,10 +174,17 @@ pub fn check_caves(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CaveRep
         input.heading_rad = -std::f32::consts::FRAC_PI_2;
         input.forward = 1.0;
     });
-    let stopped = session.run("walking against the foot of the rock", 2.0)?;
-    let foot_m = stopped.east_m - rock_east_m;
-    expect(!is_solid || foot_m > 0.0, || {
-        format!("walked through the foot of the rock: {stopped:?}")
+    // It is round, so they may slide past it.
+    let foot_east_m = rock_east_m - CRAG_FOOT_ASIDE * CRAG_HALF_M;
+    let mut foot_m = f64::INFINITY;
+    for _ in 0..(2.0 * RATE_HZ) as u32 {
+        if let Some(moment) = session.step()? {
+            let away_m = (moment.east_m - foot_east_m).hypot(moment.north_m - rock_north_m);
+            foot_m = foot_m.min(away_m);
+        }
+    }
+    expect(!is_solid || foot_m > CRAG_HALF_M * CRAG_FOOT * 0.8, || {
+        format!("walked into the foot of the rock, {foot_m:.2} m from its middle")
     })?;
     walk_to(&mut session, "coming out again", before, 0.5, WITHIN_S)?;
 

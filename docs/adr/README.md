@@ -439,6 +439,7 @@ core crate, and any exception to the engineering standards.
 | [0800](0800-hitches-are-forces.md) | What is towed is held by forces, and nothing is joined |
 | [0801](0801-dirt-bikes-and-kayaks.md) | A dirt bike flies when the ground falls away, and a kayak is a board with a hollow |
 | [0802](0802-yards.md) | Vehicles wait in yards that the game names |
+| [0810](0810-light-patterns-on-the-sea-floor.md) | The sun throws a net of light on the shallow sea floor |
 | [0811](0811-the-sea-takes-footprints-away.md) | The sea takes footprints away |
 | [0812](0812-swimmers-with-bodies-that-bend.md) | Dolphins, whales, sharks and sea lions have bodies that bend |
 | [0813](0813-crabs-and-an-octopus.md) | Crabs on the wet sand, crabs and octopus on the sea floor |
@@ -482,5 +483,4 @@ core crate, and any exception to the engineering standards.
 | [0952](0952-places-are-built-at-a-camera-in-the-world.md) | Places are built in the world itself, at a camera |
 | [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
 | [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
-| [0810](0810-light-patterns-on-the-sea-floor.md) | The sun throws a net of light on the shallow sea floor |
 | [1010](1010-caves-and-leaning-rocks-are-part-of-the-terrain-tile.md) | Caves, arches and leaning rocks are part of the terrain tile, as tunnels are |

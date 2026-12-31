@@ -1707,7 +1707,7 @@ impl EarthViewer {
             .collect();
         let things = &context.snapshot.entities;
         let wall_m = |from, to| built.and_then(|built| built.wall_between(from, to));
-        let rock_m = |from, to| terrain.and_then(|terrain| terrain.rock_between(from, to));
+        let rock_m = |from, to| terrain.and_then(|terrain| terrain.rock_before_camera(from, to));
         let landmarks = &self.landmarks;
         let first_m = |from, to| {
             let thing = clear_view::met_m(things, &signs, followed.id, from, to);

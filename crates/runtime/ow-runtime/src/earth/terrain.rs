@@ -401,6 +401,10 @@ impl Rock {
     }
 }
 
+/// How much room a camera has to have above it and to its sides, in metres: a little more than
+/// the corners of what it sees are from it where that begins.
+const CAMERA_ROOM_M: f64 = 0.6;
+
 /// The pools and ponds of a tile, ready for the renderer.
 fn basins_of(tile: &TerrainTile) -> Option<(Basins, Placeable)> {
     let BasinMesh {
@@ -1854,6 +1858,26 @@ impl TerrainLayer {
         ids.into_iter()
             .filter_map(|id| self.rock_met_m(id, from, to))
             .min_by(f64::total_cmp)
+    }
+
+    /// The same for a camera that goes from one place to the other: it has to have room above
+    /// it and to its sides as well, for under a low arch it goes along close to the rock.
+    pub(crate) fn rock_before_camera(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
+        self.rock_near(from)?;
+        let frame = LocalFrame::at(to);
+        let (start, end) = (from.to_ecef(), to.to_ecef());
+        let across = (end - start).cross(frame.up).normalize_or(frame.east) * CAMERA_ROOM_M;
+        let above = frame.up * CAMERA_ROOM_M;
+        [DVec3::ZERO, above, across, across * -1.0]
+            .into_iter()
+            .filter_map(|aside| self.rock_between(from, Geodetic::from_ecef(end + aside)))
+            .min_by(f64::total_cmp)
+    }
+
+    /// The rock of the caves and crags of the finest tile at a place, if there is any.
+    fn rock_near(&self, at: Geodetic) -> Option<&Rock> {
+        let (tile, ..) = self.finest_at(at.latitude_rad, at.longitude_rad)?;
+        self.tiles.get(tile.id())?.rock.as_ref()
     }
 
     fn rock_met_m(&self, id: TileId, from: Geodetic, to: Geodetic) -> Option<f64> {
