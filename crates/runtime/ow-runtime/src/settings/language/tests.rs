@@ -780,3 +780,40 @@ fn building_a_place_is_in_every_book() {
     }
     assert!(missing.is_empty(), "{missing:#?}");
 }
+
+#[test]
+fn what_nobody_planned_is_told() {
+    for (text, said) in [
+        (
+            "Noor left the trail and did not come back. Look about 150 m to the north-east, and listen.",
+            "Noor dejó el sendero y no ha vuelto. Busca a unos 150 m al noreste y escucha.",
+        ),
+        (
+            "Noor! I was so worried. Take this for your trouble: $40.00.",
+            "¡Noor! Qué preocupación. Toma esto por la molestia: $40.00.",
+        ),
+        (
+            "An aeroplane is in trouble! It comes down in the water, 120 m to the west.",
+            "¡Un avión está en apuros! Baja en el agua, a 120 m al oeste.",
+        ),
+        (
+            "The road cracks and sags, 24 m to the south. Keep away!",
+            "La calzada se agrieta y se hunde, a 24 m al sur. ¡No te acerques!",
+        ),
+        (
+            "The pilot is in the water, 80 m to the south.",
+            "Hay un piloto en el agua, a 80 m al sur.",
+        ),
+        (
+            "Somebody calls for help, to the east.",
+            "Alguien pide ayuda, al este.",
+        ),
+        (
+            "Press E to ask the pilot if they are hurt",
+            "Pulsa E para preguntar si hay heridas",
+        ),
+        ("The road has fallen in!", "¡La calzada se ha hundido!"),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}

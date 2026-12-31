@@ -111,12 +111,16 @@ pub enum NoiseKind {
     Pours,
     /// An electric car is being charged. Said like that too.
     Charges,
+    /// People who march called out together.
+    Chant,
+    /// The engine of an aeroplane missed.
+    Sputter,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 33] = [
+    const PLAIN: [(Self, Recipe); 35] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -150,6 +154,8 @@ impl NoiseKind {
         (Self::Pump, Recipe::FuelPump),
         (Self::Pours, Recipe::Pour),
         (Self::Charges, Recipe::Charger),
+        (Self::Chant, Recipe::Chant),
+        (Self::Sputter, Recipe::Sputter),
     ];
 
     fn numbers(self) -> [u8; 3] {

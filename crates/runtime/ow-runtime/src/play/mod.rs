@@ -53,10 +53,11 @@ pub use server::{
     PowerWatch, QuakeWatch, RefreshWatch, RefuelWatch, Refuge, RescueStations, RescueWatch,
     RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek, SeenFrom,
     Shake, SkunkWatch, SleepWatch, SlideWatch, Slip, SnakeWatch, SportWatch, Stable, StreetWatch,
-    StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch, TheftWatch, ThicketWatch,
-    TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VisitWatch,
-    VisitedHome, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch,
-    WishWatch, WorksWatch, Yard, YardKind, YardWatch, look_over_mod, permission_for,
+    StrikeWatch, SurfWatch, SurgeWatch, Surprise, SurpriseWatch, TakeIll, TelescopeWatch,
+    TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch,
+    TsunamiWave, VisitWatch, VisitedHome, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch,
+    WindowCleanerWatch, WishWatch, WorksWatch, Yard, YardKind, YardWatch, look_over_mod,
+    permission_for,
 };
 pub(crate) use server::{CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, own_color};
 pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk};

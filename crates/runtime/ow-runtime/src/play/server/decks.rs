@@ -43,16 +43,7 @@ fn solid_parts(craft: &Craft, gear: &GearRules) -> Vec<(Vec3, Vec3)> {
             .to_vec()
         }
         Craft::Plane { floats, .. } => {
-            let half_span_m = (gear.plane.span_m * 0.5) as f32;
-            // The body with its cabin, the tail behind it, and the wing over both.
-            let mut parts = vec![
-                aircraft_body(StandIn::Plane, Vec3::ONE, 0.0),
-                (Vec3::new(0.0, 0.2, 3.1), Vec3::new(0.4, 0.5, 2.0)),
-                (
-                    Vec3::new(0.0, 1.07, -0.62),
-                    Vec3::new(half_span_m * 2.0, 0.15, 1.5),
-                ),
-            ];
+            let mut parts = plane_parts(gear);
             if *floats {
                 let floor = -(gear.plane_on(true).gear_height_m as f32);
                 parts.extend([-1.0, 1.0].map(|side| {
@@ -80,6 +71,20 @@ fn solid_parts(craft: &Craft, gear: &GearRules) -> Vec<(Vec3, Vec3)> {
         }
         _ => Vec::new(),
     }
+}
+
+/// The same of a small aeroplane without what it stands on: the body with its cabin, the tail
+/// behind it, and the wing over both.
+pub(super) fn plane_parts(gear: &GearRules) -> Vec<(Vec3, Vec3)> {
+    let half_span_m = (gear.plane.span_m * 0.5) as f32;
+    vec![
+        aircraft_body(StandIn::Plane, Vec3::ONE, 0.0),
+        (Vec3::new(0.0, 0.2, 3.1), Vec3::new(0.4, 0.5, 2.0)),
+        (
+            Vec3::new(0.0, 1.07, -0.62),
+            Vec3::new(half_span_m * 2.0, 0.15, 1.5),
+        ),
+    ]
 }
 
 /// Whether a craft is solid as it is: a boat always, and an aircraft that stands with nobody

@@ -41,13 +41,13 @@ const PIER_CLEAR_M: f64 = 6.0;
 const DEEP_M: f64 = 1.6;
 
 /// The place so far east and north of another, in metres, at the same height.
-pub(super) fn aside(place: Geodetic, east_m: f64, north_m: f64) -> Geodetic {
+pub(in crate::play::server) fn aside(place: Geodetic, east_m: f64, north_m: f64) -> Geodetic {
     super::super::medics::from_here(place, east_m, north_m)
 }
 
 /// Where somebody is brought ashore.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Shore {
+pub(in crate::play::server) struct Shore {
     /// Dry sand.
     pub(super) dry: Geodetic,
     /// How far that is, in metres.
@@ -68,7 +68,7 @@ impl PlayServer {
     }
 
     /// How steep the ground is at a place, in radians.
-    pub(super) fn slope_rad(&self, place: Geodetic) -> Option<f64> {
+    pub(in crate::play::server) fn slope_rad(&self, place: Geodetic) -> Option<f64> {
         let over = |east: f64, north: f64| {
             let up = self.ground_beside_m(place, east, north)?;
             let down = self.ground_beside_m(place, -east, -north)?;
@@ -80,7 +80,7 @@ impl PlayServer {
 
     /// How far the sea stands over the ground at a place, in metres; less than nothing over
     /// dry land.
-    pub(super) fn sea_over_m(&self, place: Geodetic) -> Option<f64> {
+    pub(in crate::play::server) fn sea_over_m(&self, place: Geodetic) -> Option<f64> {
         let floor_m = self
             .ground
             .height_m(place.latitude_rad, place.longitude_rad)?;
@@ -88,7 +88,7 @@ impl PlayServer {
     }
 
     /// Whether a place is on the face of a cliff: steep, with a drop below and more above.
-    pub(super) fn is_on_cliff(&self, place: Geodetic) -> bool {
+    pub(in crate::play::server) fn is_on_cliff(&self, place: Geodetic) -> bool {
         let steep = self.far.rules.steep_rad;
         if self.slope_rad(place).is_none_or(|slope| slope < steep) {
             return false;
@@ -114,7 +114,11 @@ impl PlayServer {
     }
 
     /// Somewhere on a cliff near a player where somebody can be stuck.
-    pub(super) fn cliff_near(&self, near: Geodetic, rng: &mut SeededRng) -> Option<Geodetic> {
+    pub(in crate::play::server) fn cliff_near(
+        &self,
+        near: Geodetic,
+        rng: &mut SeededRng,
+    ) -> Option<Geodetic> {
         let mut clear: Option<(LocalFrame, Clear)> = None;
         let within_m = self.far.rules.within_m.max(LEAST_AWAY_M);
         (0..TRIES).find_map(|_| {
@@ -141,7 +145,7 @@ impl PlayServer {
 
     /// The nearest level ground with room round it that is dry, where somebody who was
     /// stuck is put down.
-    pub(super) fn level_ground_near(&self, near: Geodetic) -> Option<Geodetic> {
+    pub(in crate::play::server) fn level_ground_near(&self, near: Geodetic) -> Option<Geodetic> {
         let frame = LocalFrame::at(Geodetic {
             height_m: 0.0,
             ..near
@@ -175,7 +179,7 @@ impl PlayServer {
 
     /// The nearest dry sand from somewhere on the water, straight over water that is deep
     /// enough for a boat until just before it.
-    pub(super) fn shore_near(&self, at: Geodetic) -> Option<Shore> {
+    pub(in crate::play::server) fn shore_near(&self, at: Geodetic) -> Option<Shore> {
         let frame = LocalFrame::at(Geodetic {
             height_m: 0.0,
             ..at
@@ -230,7 +234,7 @@ impl PlayServer {
 
     /// Where somebody who gets out of a boat over its bow can stand, given the compass
     /// direction the shore is in, in radians.
-    pub(super) fn wades_from(&self, boat: Geodetic, shore_rad: f64) -> Geodetic {
+    pub(in crate::play::server) fn wades_from(&self, boat: Geodetic, shore_rad: f64) -> Geodetic {
         let (sin, cos) = shore_rad.sin_cos();
         let on = |number: u32| {
             let away_m = f64::from(number);
@@ -243,7 +247,7 @@ impl PlayServer {
     }
 
     /// Water near a player where somebody can have been carried out to.
-    pub(super) fn far_out_near(
+    pub(in crate::play::server) fn far_out_near(
         &self,
         near: Geodetic,
         rng: &mut SeededRng,
@@ -271,7 +275,11 @@ impl PlayServer {
 
     /// Where a boat comes into view that comes to a place from a compass direction, as
     /// nearly as there is water for it.
-    pub(super) fn boat_comes_from(&self, to: Geodetic, from_rad: f64) -> Option<Geodetic> {
+    pub(in crate::play::server) fn boat_comes_from(
+        &self,
+        to: Geodetic,
+        from_rad: f64,
+    ) -> Option<Geodetic> {
         let frame = LocalFrame::at(Geodetic {
             height_m: 0.0,
             ..to
@@ -303,7 +311,7 @@ impl PlayServer {
 
     /// How high a helicopter stands over somebody, in metres above the ellipsoid, so that
     /// its rotor is clear of the slope.
-    pub(super) fn hovers_at_m(&self, over: Geodetic) -> f64 {
+    pub(in crate::play::server) fn hovers_at_m(&self, over: Geodetic) -> f64 {
         let reach_m = self.gear.helicopter.rotor_radius_m + 3.0;
         let around_m = (0..12)
             .filter_map(|number| {
@@ -316,7 +324,7 @@ impl PlayServer {
 }
 
 /// A direction from one place to another in words.
-pub(super) fn direction_words(bearing_rad: f64) -> &'static str {
+pub(in crate::play::server) fn direction_words(bearing_rad: f64) -> &'static str {
     const WORDS: [&str; 8] = [
         "north",
         "north-east",

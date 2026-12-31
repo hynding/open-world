@@ -10,6 +10,7 @@ mod outdoors;
 mod roadside;
 mod ruin;
 mod steps;
+mod surprises;
 mod weather;
 
 use crate::Recipe;
@@ -168,6 +169,9 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Compressor => roadside::compressor(),
         Clockwork => roadside::clockwork(),
         Arcade => roadside::arcade(),
+        Chant => surprises::chant(),
+        Sputter => surprises::sputter(),
+        Bees => surprises::bees(),
 
         Tick => fair::tick(),
         Open => fair::open(),

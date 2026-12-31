@@ -504,6 +504,8 @@ impl PlayServer {
         for (is_so, what) in [
             (!self.power.is_on(), Happening::PowerOut),
             (self.has_parade(seconds), Happening::Parade),
+            (self.has_march(seconds), Happening::March),
+            (self.has_air_show(seconds), Happening::AirShow),
             (self.has_fireworks(seconds), Happening::Fireworks),
         ] {
             found.extend(is_so.then_some((what, None)));

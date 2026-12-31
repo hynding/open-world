@@ -399,11 +399,35 @@ pub enum StandIn {
     LookingOver,
     /// A person in the air on the way from one edge to another, hands ahead.
     Leaping,
+    /// A person who holds a sign on a stick up, for something they want: the colour of their
+    /// shirt says for what.
+    Placard,
+    /// A wide cloth between two poles that people carry ahead of a march. The colour says
+    /// what it is for.
+    Banner,
+    /// A person in the hat and the veil of somebody who keeps bees.
+    Beekeeper,
+    /// A cluster of bees, as large as its size; the origin is in its middle. The client has
+    /// some fly about it.
+    Bees,
+    /// The same with more of them in the air, because somebody is too close.
+    BeesRestless,
+    /// The same when all of them are after somebody.
+    BeesRoused,
+    /// A light aeroplane whose engine has quit, measured as other aeroplanes are. The client
+    /// has it smoke.
+    TroubledPlane,
+    /// A part of a road that sags and cracks. The size is how far across it is, how deep and
+    /// how far across again; the origin is on the road in the middle.
+    Sagging,
+    /// A hole where a road has fallen in, measured in the same way. The client opens the road
+    /// over it.
+    Sinkhole,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 133] = [
+    pub const ALL: [Self; 142] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -537,6 +561,15 @@ impl StandIn {
         Self::LookingRight,
         Self::LookingOver,
         Self::Leaping,
+        Self::Placard,
+        Self::Banner,
+        Self::Beekeeper,
+        Self::Bees,
+        Self::BeesRestless,
+        Self::BeesRoused,
+        Self::TroubledPlane,
+        Self::Sagging,
+        Self::Sinkhole,
     ];
 
     /// Whether it is a whole person, who has looks of their own.
@@ -570,6 +603,8 @@ impl StandIn {
                 | Self::LookingRight
                 | Self::LookingOver
                 | Self::Leaping
+                | Self::Placard
+                | Self::Beekeeper
                 | Self::OnLadder
                 | Self::OnRings
                 | Self::Struggling

@@ -7,6 +7,7 @@ use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
 };
 use crate::errands;
+use crate::opening::{Opening, Skin, open_in};
 use crate::play::sound::Creek;
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use crate::steps::Step;
@@ -1404,9 +1405,23 @@ impl TileContent for TerrainContent {
         add_ground(made, brought).map_err(|error| format!("its ground did not come: {error}"))
     }
 
-    fn pack(id: TileId, mut made: MadeTile, packer: MeshPacker) -> Step<MadeTile> {
+    fn pack(
+        id: TileId,
+        mut made: MadeTile,
+        openings: Vec<Opening>,
+        packer: MeshPacker,
+    ) -> Step<MadeTile> {
         Step::more(move || {
-            let mesh = std::mem::take(&mut made.ground.mesh);
+            let mut mesh = std::mem::take(&mut made.ground.mesh);
+            let skin = Skin {
+                center: made.ground.center,
+                positions: &mut mesh.positions,
+                normals: &mut mesh.normals,
+                colors: &mut mesh.colors,
+                uvs: &mut mesh.uvs,
+                indices: &mut mesh.indices,
+            };
+            open_in(&openings, skin);
             made.ready = Some(packer(mesh, rough_m(id.level)));
             Step::Done(made)
         })
@@ -1584,6 +1599,8 @@ pub struct TerrainLayer {
     paint: Paint,
     /// The tiles whose pictures are being made anew, and what they are painted for.
     repainting: Vec<(TaskId, TileId, (f64, MapStyle))>,
+    /// The holes in the ground.
+    openings: Vec<Opening>,
 }
 
 impl TerrainLayer {
@@ -1602,6 +1619,15 @@ impl TerrainLayer {
             ),
             paint: Paint::default(),
             repainting: Vec::new(),
+            openings: Vec::new(),
+        }
+    }
+
+    /// Has the ground be open where these say, and nowhere else.
+    pub(crate) fn set_openings(&mut self, openings: &[Opening]) {
+        if self.openings != openings {
+            self.openings = openings.to_vec();
+            self.tiles.set_openings(openings);
         }
     }
 
@@ -1876,7 +1902,10 @@ impl TerrainLayer {
         near_m: f64,
     ) -> Option<f64> {
         let (tile, u, v) = self.finest_at(latitude_rad, longitude_rad)?;
-        Some(tile.height_under_m(u, v, near_m))
+        let height_m = tile.height_under_m(u, v, near_m);
+        let at = Geodetic::new(latitude_rad, longitude_rad, height_m);
+        let deep_m = self.openings.iter().find_map(|opening| opening.deep_m(at));
+        Some(height_m - deep_m.unwrap_or(0.0))
     }
 
     /// Whether a place is in a tunnel, under its ceiling.

@@ -8,6 +8,7 @@
 //! with null adapters.
 
 mod aim;
+mod air_show;
 mod airliners;
 mod atlas;
 mod bathers;
@@ -73,6 +74,7 @@ mod plans;
 mod puddles;
 mod rain;
 mod rainbow;
+mod ribbons;
 mod rim;
 mod roam;
 mod run_layer;
@@ -93,6 +95,7 @@ mod sprinklers;
 mod squirrels;
 mod standing;
 mod studio;
+mod surprises;
 mod swash;
 mod terrain;
 mod tiles;
@@ -111,6 +114,7 @@ mod wrack;
 /// and fall back to this one for the rest.
 pub const BASE_STATE: &str = "base";
 
+pub use air_show::ShowSite;
 pub use atlas::AtlasLayer;
 pub use built::{BUILT_LAYER, BuiltLayer};
 pub(crate) use built::{street_things, town_errand};

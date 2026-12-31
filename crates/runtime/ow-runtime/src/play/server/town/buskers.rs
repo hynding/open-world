@@ -940,8 +940,8 @@ impl PlayServer {
         let local_hours = self.local_hours(simulated_seconds);
         let outdoors = self.weather.outdoor_share();
         let (number, plays) = self.town.street.turn(local_hours, outdoors);
-        // The streets without cars are where a parade goes.
-        let parade = self.has_parade(simulated_seconds);
+        // The streets without cars are where a parade goes, and people who march.
+        let parade = self.has_parade(simulated_seconds) || self.has_march(simulated_seconds);
         Turn {
             number,
             plays,

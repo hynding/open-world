@@ -34,6 +34,7 @@ use crate::snake_mesh::push_snake;
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
 use crate::surfboard_mesh::{push_paddleboard, push_surfboard};
+use crate::surprise_mesh::{push_banner, push_bees, push_sagging, push_sinkhole};
 use crate::telescope_mesh::push_telescope;
 use crate::truck_mesh::push_food_truck;
 use crate::wind_board_mesh::push_wind_board;
@@ -1204,6 +1205,8 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Kayaking
         | StandIn::Drumming
         | StandIn::BearingFlag
+        | StandIn::Placard
+        | StandIn::Beekeeper
         | StandIn::Gowned
         | StandIn::Ghost
         | StandIn::Witch
@@ -1213,7 +1216,7 @@ pub(crate) fn figure_mesh_of(
                 .with_paddle(kind == StandIn::Paddling)
                 .with_two_blades(kind == StandIn::Kayaking)
                 .with_phone(kind == StandIn::Filming)
-                .in_costume(Costume::of(kind));
+                .in_costume(Costume::of(kind, color));
             let mut pose = Pose::of(kind);
             if looks.is_under_umbrella() {
                 pose = pose.under_umbrella();
@@ -1264,7 +1267,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Helicopter | StandIn::HelicopterRunning => {
             push_helicopter(&mut mesh, size, floor, color, &mut marks);
         }
-        StandIn::Plane | StandIn::Seaplane => {
+        StandIn::Plane | StandIn::TroubledPlane | StandIn::Seaplane => {
             let floats = kind == StandIn::Seaplane;
             push_plane(&mut mesh, size, floor, color, floats, &mut marks);
         }
@@ -1306,6 +1309,12 @@ pub(crate) fn figure_mesh_of(
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Hole => push_hole(&mut mesh, size, floor, color),
         StandIn::Mud => push_mud(&mut mesh, size, floor, color),
+        StandIn::Banner => push_banner(&mut mesh, size, floor, color),
+        StandIn::Bees | StandIn::BeesRestless | StandIn::BeesRoused => {
+            push_bees(&mut mesh, size, floor, color);
+        }
+        StandIn::Sagging => push_sagging(&mut mesh, size, floor),
+        StandIn::Sinkhole => push_sinkhole(&mut mesh, size, floor),
         StandIn::Flier | StandIn::Wingsuit => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
             // of the body, `w` the arm span. The origin is under the belly.
@@ -1670,6 +1679,11 @@ mod figure_tests {
             (StandIn::Heap, Vec3::new(1.2, 0.4, 1.2), 0.0, 1.0),
             (StandIn::Hole, Vec3::new(0.8, 0.07, 0.8), 0.0, 1.0),
             (StandIn::Mud, Vec3::new(18.0, 0.3, 11.0), 0.0, 1.0),
+            (StandIn::Placard, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.4),
+            (StandIn::Beekeeper, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.02),
+            (StandIn::Banner, crate::surprise_mesh::BANNER_M, 0.0, 1.0),
+            (StandIn::Bees, crate::surprise_mesh::BEES_M, 0.3, 1.0),
+            (StandIn::TroubledPlane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Kneeling, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.805),

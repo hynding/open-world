@@ -17,6 +17,7 @@ use crate::earth::tiles::{
 };
 use crate::errands::{self, Pictures};
 use crate::landmarks::make_room;
+use crate::opening::{Opening, Skin, open_in};
 use crate::paving::{Flat, is_road_at, laid_at_m};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
@@ -2461,8 +2462,28 @@ impl TileContent for BuiltContent {
         Ok(())
     }
 
-    fn pack(id: TileId, mut made: MadeBuilt, packer: MeshPacker) -> Step<MadeBuilt> {
-        let meshes = std::mem::take(&mut made.meshes).into_iter();
+    fn pack(
+        id: TileId,
+        mut made: MadeBuilt,
+        openings: Vec<Opening>,
+        packer: MeshPacker,
+    ) -> Step<MadeBuilt> {
+        let mut meshes = std::mem::take(&mut made.meshes);
+        let laid = meshes
+            .iter_mut()
+            .filter(|(part, _)| matches!(part, Part::Roads | Part::Pools));
+        for (_, mesh) in laid {
+            let skin = Skin {
+                center: mesh.center,
+                positions: &mut mesh.positions,
+                normals: &mut mesh.normals,
+                colors: &mut mesh.colors,
+                uvs: &mut mesh.uvs,
+                indices: &mut mesh.indices,
+            };
+            open_in(&openings, skin);
+        }
+        let meshes = meshes.into_iter();
         let cut = meshes
             .map(|(part, mesh)| (part, Cutting::of(mesh, Vec::new())))
             .collect();
@@ -2629,6 +2650,11 @@ impl BuiltLayer {
                 + lent_bytes,
             ..settings
         }
+    }
+
+    /// Has the roads be open where these say, and nowhere else.
+    pub(crate) fn set_openings(&mut self, openings: &[Opening]) {
+        self.tiles.set_openings(openings);
     }
 
     /// Leaves out blocks that something drawn on its own stands in place
@@ -3815,7 +3841,7 @@ mod tests {
         problems: &mut ProblemLog,
     ) -> Result<Built<DrawnBuilt>, String> {
         let made = content.maker(ports, id, false)(bytes).finish()?;
-        let made = BuiltContent::pack(id, made, ports.render.mesh_packer()).finish();
+        let made = BuiltContent::pack(id, made, Vec::new(), ports.render.mesh_packer()).finish();
         content.place(ports, id, made, problems)
     }
 

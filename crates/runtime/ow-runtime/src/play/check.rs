@@ -187,6 +187,7 @@ mod stuck;
 mod sub;
 mod surf;
 mod surge;
+mod surprises;
 mod swim_lead;
 #[cfg(test)]
 mod telescopes;
@@ -373,6 +374,7 @@ pub use stuck::{StuckReport, check_stuck};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
+pub use surprises::{SurpriseReport, check_surprises};
 pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use theft::{TheftReport, check_theft};
 pub use thicket::{ThicketReport, check_thicket};
@@ -1945,6 +1947,8 @@ impl ClientModule for Scripted {
                                 | StandIn::Filming
                                 | StandIn::Drumming
                                 | StandIn::BearingFlag
+                                | StandIn::Placard
+                                | StandIn::Beekeeper
                                 | StandIn::Gowned
                                 | StandIn::Ghost
                                 | StandIn::Witch
@@ -2110,6 +2114,8 @@ struct Session {
     coast: Coast,
     frame: LocalFrame,
     frames: u32,
+    /// How deep holes in the ground may be that opened since it was made, in metres.
+    dug_m: f64,
     lowest_clearance_m: f64,
     top_speed_m_s: f64,
     /// Where the player was the frame before: metres east and north.
@@ -2195,6 +2201,7 @@ impl Session {
             frame: LocalFrame::at(coast.start),
             coast,
             frames: 0,
+            dug_m: 0.0,
             lowest_clearance_m: f64::INFINITY,
             top_speed_m_s: 0.0,
             before: None,
@@ -2364,7 +2371,7 @@ impl Session {
             } else {
                 FEET_SLACK_M
             };
-            if moment.clearance_m < -slack {
+            if moment.clearance_m < -slack - self.dug_m {
                 return Err(format!(
                     "fell through the ground on frame {}: {moment:?}",
                     self.frames

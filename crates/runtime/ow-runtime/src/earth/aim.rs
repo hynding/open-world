@@ -133,6 +133,8 @@ fn kind_of(kind: StandIn) -> Option<bool> {
         | StandIn::Filming
         | StandIn::Drumming
         | StandIn::BearingFlag
+        | StandIn::Placard
+        | StandIn::Beekeeper
         | StandIn::Gowned
         | StandIn::Ghost
         | StandIn::Witch
