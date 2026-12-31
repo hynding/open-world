@@ -10,7 +10,7 @@ use super::{REACH_HEIGHT_M, apart};
 use crate::dates::clock_text;
 use crate::play::server::{CAR_REACH_M, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{DoorPart, HomeParts, Spot, TapKind, TapPart, home_parts};
+use ow_built::{BuiltTile, DoorPart, HomeParts, Spot, TapKind, TapPart, home_parts};
 use ow_character::{AT_EASE_C, Mode};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -269,6 +269,20 @@ pub(in crate::play::server) struct Fixtures {
     houses: BTreeMap<HouseKey, Fittings>,
     ticks: u64,
 }
+
+impl Fixtures {
+    /// Has the fixtures of the houses that were put into a tile be hung anew: another may have
+    /// the number of one that was taken out.
+    pub(in crate::play::server) fn forget_added(&mut self, tile: &BuiltTile) {
+        let first = (tile.id, tile.changed.had.0);
+        for (_, house) in self.houses.range_mut(first..=(tile.id, u32::MAX)) {
+            house.record = NO_RECORD;
+        }
+    }
+}
+
+/// A record that no house has.
+const NO_RECORD: u64 = u64::MAX;
 
 /// One of the things in a house, by its place in the list of those.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -172,6 +172,12 @@ impl Mending {
         &self.rules
     }
 
+    /// Has the records of a tile that has been read again be held against it: things have been
+    /// taken out of it or put into it.
+    pub(super) fn look_again(&mut self, tile: TileId) {
+        self.unsettled.insert(tile);
+    }
+
     /// What a save keeps of it.
     pub(super) fn marks(&self) -> Vec<KeptMark> {
         self.marks
@@ -290,8 +296,8 @@ impl PlayServer {
             }
             self.damage.count_panes();
             let line = format!(
-                "the map has been made anew since the game was saved: of the broken things in a \
-                 tile {} have another number and {} are gone",
+                "a tile of the map is not as it was when things in it were broken: of those {} \
+                 have another number and {} are gone",
                 now.values().flatten().count(),
                 now.values().filter(|now| now.is_none()).count(),
             );

@@ -26,6 +26,20 @@ impl<T> Step<T> {
         Self::More(Box::new(rest))
     }
 
+    /// The same, and then what follows from what came of it.
+    pub(crate) fn then<U: 'static>(
+        self,
+        next: impl FnOnce(T) -> Step<U> + Send + 'static,
+    ) -> Step<U>
+    where
+        T: 'static,
+    {
+        match self {
+            Self::More(rest) => Step::more(move || rest().then(next)),
+            Self::Done(made) => next(made),
+        }
+    }
+
     /// Does all that is left.
     pub(crate) fn finish(mut self) -> T {
         loop {

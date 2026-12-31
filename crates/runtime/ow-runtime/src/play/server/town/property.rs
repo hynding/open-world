@@ -142,6 +142,11 @@ impl Houses {
         }
     }
 
+    /// Has the houses of a tile be looked for again.
+    pub(in crate::play::server) fn forget(&mut self, tile: TileId) {
+        self.found.remove(&tile);
+    }
+
     /// The houses that have not come down.
     fn standing(&self) -> impl Iterator<Item = &House> + '_ {
         self.found.iter().flat_map(|(tile, houses)| {

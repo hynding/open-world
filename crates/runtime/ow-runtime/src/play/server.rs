@@ -73,6 +73,7 @@ pub(crate) mod laws;
 mod lifts;
 mod lines;
 mod looks;
+mod map_changes;
 mod medics;
 mod mending;
 mod meters;
@@ -1845,6 +1846,7 @@ impl PlayServer {
             ground: {
                 let mut ground = GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state);
                 ground.leave_out(&config.cleared());
+                ground.change(map_changes::changes_of(config.mods.iter()));
                 ground
             },
             config,
@@ -4671,6 +4673,7 @@ impl ServerModule for PlayServer {
             )
         });
 
+        self.settle_renewed(context);
         self.settle_records(context);
 
         // Gravity points at the middle of the Earth from where play is, and

@@ -8,22 +8,27 @@
 //! others for it, as [`Deed`]s. The camera and what is drawn are the viewer's.
 
 mod aim;
+mod own;
 mod shelf;
 
-pub(crate) use aim::{Site, shape_of};
+pub(crate) use aim::{Site, foot_of, shape_of};
+pub(crate) use own::{Own, added_of, boxes_of, meets, put_of, wall_box, without};
 
 use crate::PlaceUp;
 use crate::play::digit;
-use aim::{Blocks, foot_of, goes, meet, out_of};
+use aim::{Blocks, REACH_M, goes, meet, out_of};
+use ow_built::{Added, GeoPoint, MapThing, Shell};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_mods::{
-    Content, Does, KitTheme, LONGEST_LINE, Layout, MOST_LINES, Mod, Put, RAISED_M, SIZED, kit,
+    Content, Does, KitTheme, LONGEST_LINE, Layout, MOST_LINES, Mod, Put, RAISED_M, SIZED, Things,
+    kit,
 };
 use ow_port_platform::Key;
 use ow_session::{PlaceAsk, place_from};
 use shelf::{Kept, Shelf, Store};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// What a file with a place in it ends with.
 pub(crate) const FILE_ENDING: &str = ".mod";
@@ -59,6 +64,12 @@ const NAMES: [&str; 12] = [
 ];
 /// What somebody says until the player has them say something else.
 const FIRST_LINE: &str = "Hello! Nice to see you here.";
+
+/// How much farther than a wall something of the map may be met that is taken to be before it, in
+/// metres.
+const AS_FAR_M: f64 = 0.05;
+/// How far over the ground something of the map is on top of something, in metres.
+const ON_TOP_FROM_M: f64 = 0.05;
 
 /// What a player's choices depend on, beside what is kept here.
 #[derive(Debug, Clone, Copy)]
@@ -115,6 +126,8 @@ enum Page {
     People,
     /// Somebody, by their number.
     Person(usize),
+    /// What is taken away of the map, from a number on.
+    Taken(usize),
     /// What the place is called and who gets it.
     Details,
     /// The player's own, from a number on.
@@ -139,6 +152,8 @@ enum Act {
     LineUp,
     Undo,
     Redo,
+    /// Has the map have something again that was taken away, by its number, or all of it.
+    PutBack(Option<usize>),
     Finish,
     Name,
     NamePerson(usize),
@@ -173,6 +188,69 @@ struct Held {
     lift_m: f64,
     /// Whether it is aimed at somewhere it can go.
     is_somewhere: bool,
+    /// What says that the map is without it, if it was the map's until now.
+    takes: Option<Put>,
+    /// A building as it stands on the ground where it is held, with how high its foot is there,
+    /// in metres above the ellipsoid.
+    grounded: Option<(Arc<Shell>, f64)>,
+}
+
+impl Held {
+    fn new(put: Put, from: Option<usize>) -> Self {
+        Self {
+            put,
+            from,
+            lift_m: 0.0,
+            is_somewhere: from.is_some(),
+            takes: None,
+            grounded: None,
+        }
+    }
+
+    /// Has something like what the map has stand `raised_m` over the ground where it is held.
+    fn ground(&mut self, raised_m: f64, ground_m: aim::GroundM<'_>) {
+        let Content::Map { thing, base_m } = &mut self.put.content else {
+            return;
+        };
+        self.put.raised_m = 0.0;
+        self.grounded = None;
+        let (north, east) = self.put.at_deg;
+        let height_m = ground_m(north.to_radians(), east.to_radians());
+        let Some(height_m) = height_m.map(|height_m| height_m + raised_m) else {
+            self.is_somewhere = false;
+            return;
+        };
+        let mut foot_m = height_m;
+        if let MapThing::Building(shell) = thing {
+            // On a roof it stands on that alone.
+            let under = |at: GeoPoint| {
+                if raised_m > ON_TOP_FROM_M {
+                    return Some(height_m);
+                }
+                ground_m(at.latitude_deg.to_radians(), at.longitude_deg.to_radians())
+            };
+            let turned_rad = self.put.facing_deg.to_radians();
+            match shell.on_ground(GeoPoint::new(east, north), turned_rad, &under) {
+                Some((shell, on_m)) => {
+                    foot_m = on_m;
+                    self.grounded = Some((Arc::new(shell), on_m + self.lift_m));
+                }
+                None => self.is_somewhere = false,
+            }
+        }
+        *base_m = foot_m + self.lift_m;
+    }
+
+    /// It as it is put down.
+    fn put_down(&self) -> Put {
+        let mut put = self.put.clone();
+        if let (Content::Map { thing, base_m }, Some((shell, foot_m))) =
+            (&mut put.content, &self.grounded)
+        {
+            (*thing, *base_m) = (MapThing::Building(Arc::clone(shell)), *foot_m);
+        }
+        put
+    }
 }
 
 /// The place that is being built.
@@ -189,6 +267,8 @@ struct Work {
     facing_deg: Option<f64>,
     /// What is under the aim, when nothing is held.
     aimed: Option<usize>,
+    /// What of the map's own is, when nothing of the place is.
+    aimed_own: Option<Own>,
     blocks: Blocks,
     /// Whether anything has moved since `blocks` were made.
     is_moved: bool,
@@ -236,26 +316,49 @@ fn count(many: usize, one: &str, more: &str) -> String {
     }
 }
 
-/// How many things and people a place has.
-fn holds(things: usize, people: usize) -> String {
-    let things = count(things, "thing", "things");
-    if people == 0 {
-        things
-    } else {
-        format!("{things}, {}", count(people, "person", "people"))
+/// How many things and people a place has, and how much it takes away of the map.
+fn holds((things, people, taken): (usize, usize, usize)) -> String {
+    let mut words = count(things, "thing", "things");
+    if people > 0 {
+        words.push_str(&format!(", {}", count(people, "person", "people")));
     }
+    if taken > 0 {
+        words.push_str(&format!(", {taken} taken from the map"));
+    }
+    words
 }
 
 fn holds_of(place: &Mod) -> String {
-    holds(place.things.places.len(), place.things.people.len())
+    holds(many_of(&place.things))
 }
 
-/// Things and people of a layout, in numbers.
-fn many(layout: &Layout) -> (usize, usize) {
-    let people = (layout.puts().iter())
-        .filter(|put| matches!(put.content, Content::Person { .. }))
-        .count();
-    (layout.puts().len() - people, people)
+fn many_of(things: &Things) -> (usize, usize, usize) {
+    let map = &things.map;
+    (
+        things.places.len() + map.added.len(),
+        things.people.len(),
+        map.taken.len(),
+    )
+}
+
+/// Things and people of a layout and what it takes away of the map, in numbers.
+fn many(layout: &Layout) -> (usize, usize, usize) {
+    let mut many = (0, 0, 0);
+    for put in layout.puts() {
+        match put.content {
+            Content::Thing(_) | Content::Map { .. } => many.0 += 1,
+            Content::Person { .. } => many.1 += 1,
+            Content::Without(_) => many.2 += 1,
+        }
+    }
+    many
+}
+
+/// Words with a capital.
+fn capital(words: &str) -> String {
+    let mut letters = words.chars();
+    let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
 }
 
 /// What a thing is called for the player.
@@ -265,18 +368,14 @@ fn thing_words(layout: &Layout, content: &Content) -> String {
             .find(|model| model.word == word && layout.is_of_kit(word))
             .map_or_else(|| word.clone(), |model| model.about.to_owned()),
         Content::Person { name, .. } => shown_name(name),
+        Content::Without(kind) => capital(kind.name()),
+        Content::Map { thing, .. } => capital(thing.name()),
     }
 }
 
 /// A name with a capital.
 fn shown_name(name: &str) -> String {
-    let mut letters = name.chars();
-    let first = letters.next().map(|letter| letter.to_ascii_uppercase());
-    first
-        .into_iter()
-        .chain(letters)
-        .map(|letter| if letter == '-' { ' ' } else { letter })
-        .collect()
+    capital(name).replace('-', " ")
 }
 
 fn does_words(does: Does) -> &'static str {
@@ -315,6 +414,7 @@ impl Work {
             lines_up: true,
             facing_deg: None,
             aimed: None,
+            aimed_own: None,
             blocks: Blocks::default(),
             is_moved: true,
             people,
@@ -324,31 +424,32 @@ impl Work {
     /// The place as others see it: without what is in the player's hands.
     fn seen(&self) -> Layout {
         let from = self.held.as_ref().and_then(|held| held.from);
-        self.layout.without(from)
+        let mut seen = self.layout.without(from);
+        let takes = self.held.as_ref().and_then(|held| held.takes.clone());
+        // What is too much for the place is told of when it is put down.
+        let _ = seen.add_all(takes);
+        seen
     }
 
     /// Takes something new in hand, which looks at whoever looks so.
     fn hold(&mut self, content: Content, looks_deg: f64) {
         let toward = ((looks_deg + 180.0) / TURN_DEG).round() * TURN_DEG;
-        let first = self.layout.puts().first().filter(|_| self.lines_up);
+        let mut puts = self.layout.puts().iter();
+        let first = puts.find(|put| self.lines_up && !put.content.is_of_map());
         // In line with the first of them, the quarter that comes nearest.
         let toward = first.map_or(toward, |first| {
             let quarters = ((toward - first.facing_deg) / 90.0).round();
             first.facing_deg + quarters * 90.0
         });
-        self.held = Some(Held {
-            put: Put {
-                content,
-                at_deg: (0.0, 0.0),
-                facing_deg: self.facing_deg.unwrap_or(toward).rem_euclid(360.0),
-                raised_m: 0.0,
-                sized: 1.0,
-                color: None,
-            },
-            from: None,
-            lift_m: 0.0,
-            is_somewhere: false,
-        });
+        let put = Put {
+            content,
+            at_deg: (0.0, 0.0),
+            facing_deg: self.facing_deg.unwrap_or(toward).rem_euclid(360.0),
+            raised_m: 0.0,
+            sized: 1.0,
+            color: None,
+        };
+        self.held = Some(Held::new(put, None));
         self.is_moved = true;
     }
 
@@ -592,8 +693,18 @@ impl Builder {
         }
         let is_holding = work.held.is_some();
         let met = along.and_then(|along| meet(eye, along, &work.blocks, site, is_holding));
+        work.aimed_own = None;
         let Some(held) = &mut work.held else {
             work.aimed = met.and_then(|met| met.item);
+            let before_m = match met {
+                Some(met) if met.item.is_some() => met.far_m,
+                Some(met) => met.far_m + AS_FAR_M,
+                None => REACH_M,
+            };
+            let own = along.and_then(|along| (site.own)(eye, along, before_m));
+            if own.is_some() {
+                (work.aimed, work.aimed_own) = (None, own);
+            }
             return;
         };
         work.aimed = None;
@@ -602,7 +713,12 @@ impl Builder {
         held.is_somewhere = place.is_some();
         if let Some((at_deg, raised_m)) = place {
             held.put.at_deg = at_deg;
-            held.put.raised_m = (raised_m + held.lift_m).clamp(RAISED_M.0, RAISED_M.1);
+            if held.put.content.is_of_map() {
+                held.lift_m = held.lift_m.clamp(RAISED_M.0, RAISED_M.1);
+                held.ground(raised_m, ground_m);
+            } else {
+                held.put.raised_m = (raised_m + held.lift_m).clamp(RAISED_M.0, RAISED_M.1);
+            }
         }
     }
 
@@ -614,8 +730,13 @@ impl Builder {
     }
 
     /// What is drawn that the server does not have in the world: what the player holds, and
-    /// with false what they have put down that is not up yet.
-    pub(crate) fn drawn(&self, around: &Around<'_>) -> Vec<(Put, bool)> {
+    /// with false what they have put down that is not up yet. `stands` says whether something
+    /// like what the map has is.
+    pub(crate) fn drawn(
+        &self,
+        around: &Around<'_>,
+        stands: &dyn Fn(&Added) -> bool,
+    ) -> Vec<(Put, bool)> {
         let Some(work) = self.work.as_ref().filter(|_| self.is_flying()) else {
             return Vec::new();
         };
@@ -630,6 +751,9 @@ impl Builder {
             .find(|up| up.put.own && work.kept_as.as_deref() == Some(up.put.shown.id.as_str()));
         let from = held.and_then(|held| held.from);
         let there = |put: &Put| {
+            if put.content.is_of_map() {
+                return added_of(put).is_none_or(|added| stands(&added));
+            }
             let Some(up) = up else {
                 return false;
             };
@@ -650,6 +774,7 @@ impl Builder {
                     .people
                     .iter()
                     .any(|it| it.name == *name && it.at_deg == put.at_deg),
+                Content::Without(_) | Content::Map { .. } => true,
             }
         };
         let puts = work.layout.puts().iter().enumerate();
@@ -664,6 +789,23 @@ impl Builder {
     pub(crate) fn aimed(&self) -> Option<&Put> {
         let work = self.work.as_ref()?;
         work.layout.puts().get(work.aimed?)
+    }
+
+    /// What of the map's own is under the aim, to be marked.
+    pub(crate) fn aimed_own(&self) -> Option<&Own> {
+        self.work.as_ref()?.aimed_own.as_ref()
+    }
+
+    /// Whether what is held or aimed at is like what the map has, which keeps its size and its
+    /// colour, and whether it can only be taken away.
+    pub(crate) fn is_of_map(&self) -> (bool, bool) {
+        let held = self.work.as_ref().and_then(|work| work.held.as_ref());
+        let put = held.map(|held| &held.put).or(self.aimed());
+        let own = self.aimed_own();
+        (
+            own.is_some() || put.is_some_and(|put| put.content.is_of_map()),
+            own.is_some_and(|own| own.put.is_none()),
+        )
     }
 
     /// What is being built.
@@ -689,10 +831,9 @@ impl Builder {
         let what = match (&work.held, self.aimed()) {
             (Some(held), _) => of(&held.put),
             (None, Some(put)) => of(put),
-            (None, None) => String::new(),
+            (None, None) => (self.aimed_own()).map_or_else(String::new, |own| capital(own.name)),
         };
-        let (things, people) = many(&work.layout);
-        let place = format!("{}: {}", work.layout.title, holds(things, people));
+        let place = format!("{}: {}", work.layout.title, holds(many(&work.layout)));
         (what, place)
     }
 
@@ -714,15 +855,23 @@ impl Builder {
             return Ok(());
         };
         let Some(held) = work.held.take() else {
+            if let Some(own) = work.aimed_own.take() {
+                let Some(put) = own.put.clone() else {
+                    let words = format!("A {} can be taken away, but not moved", own.name);
+                    work.aimed_own = Some(own);
+                    return Err(words);
+                };
+                let mut held = Held::new(put, None);
+                (held.is_somewhere, held.takes) = (true, Some(own.without));
+                work.held = Some(held);
+                work.is_moved = true;
+                return Ok(());
+            }
             let Some(put) = work.aimed.and_then(|at| work.layout.puts().get(at)) else {
                 return Err("There is nothing of the place to take there".to_owned());
             };
-            work.held = Some(Held {
-                put: put.clone(),
-                from: work.aimed.take(),
-                lift_m: 0.0,
-                is_somewhere: true,
-            });
+            work.held = Some(Held::new(put.clone(), work.aimed));
+            work.aimed = None;
             work.is_moved = true;
             return Ok(());
         };
@@ -730,18 +879,25 @@ impl Builder {
             work.held = Some(held);
             return Err("Look at the ground, or at something of the place, near by".to_owned());
         }
-        work.facing_deg = Some(held.put.facing_deg);
-        self.put_down = Some(held.put.clone());
+        let put = held.put_down();
+        if !put.content.is_of_map() {
+            work.facing_deg = Some(put.facing_deg);
+        }
+        self.put_down = Some(put.clone());
         let done = match held.from {
-            Some(number) => work.layout.replace(number, held.put.clone()),
-            None => work.layout.add(held.put.clone()),
+            Some(number) => work.layout.replace(number, put),
+            // What was the map's is gone there and put down here in one step.
+            None => work
+                .layout
+                .add_all(held.takes.clone().into_iter().chain([put])),
         };
         if let Err(error) = done {
             work.held = Some(held);
             return Err(error.words().to_owned());
         }
         // Of what is new there is another one to put down; of people there is one of each.
-        if held.from.is_none() && matches!(held.put.content, Content::Thing(_)) {
+        let is_new = held.from.is_none() && held.takes.is_none();
+        if is_new && !matches!(held.put.content, Content::Person { .. }) {
             work.held = Some(held);
         }
         self.changed(store);
@@ -749,20 +905,25 @@ impl Builder {
     }
 
     /// Changes what is held, or what is aimed at where it stands.
-    fn alter(&mut self, change: impl FnOnce(&mut Put, &mut f64), store: Store<'_>) {
+    fn alter(&mut self, change: impl FnOnce(&mut Put, &mut f64), store: Store<'_>) -> Vec<Deed> {
+        let (is_of_map, is_holding) = (self.is_of_map().0, self.is_holding());
         let Some(work) = &mut self.work else {
-            return;
+            return Vec::new();
         };
+        if is_of_map && !is_holding {
+            // It has to find its feet on the ground anew.
+            return vec![Deed::Tell("Take it in your hands first".to_owned())];
+        }
         if let Some(held) = &mut work.held {
             change(&mut held.put, &mut held.lift_m);
             held.put.facing_deg = held.put.facing_deg.rem_euclid(360.0);
-            return;
+            return Vec::new();
         }
         let Some((number, put)) = work
             .aimed
             .and_then(|number| Some((number, work.layout.puts().get(number)?)))
         else {
-            return;
+            return Vec::new();
         };
         let mut put = put.clone();
         let mut lift_m = 0.0;
@@ -771,6 +932,7 @@ impl Builder {
         // What is larger has as many pieces.
         let _ = work.layout.replace(number, put);
         self.changed(store);
+        Vec::new()
     }
 
     /// Takes a key pressed at the camera while no list is open.
@@ -787,18 +949,23 @@ impl Builder {
         };
         let turn = |by: f64| move |put: &mut Put, _: &mut f64| put.facing_deg += by;
         let lift = |by: f64| move |_: &mut Put, lift_m: &mut f64| *lift_m += by;
+        let is_look = matches!(key, Key::Period | Key::Comma | Key::G);
+        if is_look && self.is_of_map().0 {
+            let words = "What the map has keeps its size and its colours";
+            return vec![Deed::Tell(words.to_owned())];
+        }
         match key {
             Key::Space | Key::Enter => {
                 if let Err(problem) = self.put_or_take(store) {
                     return vec![Deed::Tell(problem)];
                 }
             }
-            Key::R => self.alter(turn(TURN_DEG), store),
-            Key::X => self.alter(turn(-TURN_DEG), store),
-            Key::I => self.alter(lift(LIFT_M), store),
-            Key::B => self.alter(lift(-LIFT_M), store),
-            Key::Period => self.alter(grow(GROW), store),
-            Key::Comma => self.alter(grow(1.0 / GROW), store),
+            Key::R => return self.alter(turn(TURN_DEG), store),
+            Key::X => return self.alter(turn(-TURN_DEG), store),
+            Key::I => return self.alter(lift(LIFT_M), store),
+            Key::B => return self.alter(lift(-LIFT_M), store),
+            Key::Period => return self.alter(grow(GROW), store),
+            Key::Comma => return self.alter(grow(1.0 / GROW), store),
             Key::G => {
                 let somebody = self.work.as_ref().and_then(|work| {
                     let aimed = work.aimed.filter(|_| work.held.is_none())?;
@@ -809,7 +976,7 @@ impl Builder {
                     self.page = Some(Page::Person(number));
                     return Vec::new();
                 }
-                self.alter(
+                return self.alter(
                     |put, _| {
                         let now = COLORS.iter().position(|color| Some(*color) == put.color);
                         let next = now.map_or(0, |now| now + 1);
@@ -825,22 +992,25 @@ impl Builder {
                 if work.held.is_some() {
                     return self.remove(store);
                 }
+                let own = work.aimed_own.take();
+                if let Some(Own {
+                    put: None, name, ..
+                }) = &own
+                {
+                    let words = format!("There can be no other {name} like it");
+                    return vec![Deed::Tell(words)];
+                }
                 let aimed = work
                     .aimed
                     .and_then(|at| work.layout.puts().get(at))
                     .cloned();
-                if let Some(mut put) = aimed {
+                if let Some(mut put) = own.and_then(|own| own.put).or(aimed) {
                     if let Content::Person { name, .. } = &mut put.content {
                         *name = work.layout.free_name(name.trim_end_matches(|letter: char| {
                             letter == '-' || letter.is_ascii_digit()
                         }));
                     }
-                    work.held = Some(Held {
-                        put,
-                        from: None,
-                        lift_m: 0.0,
-                        is_somewhere: false,
-                    });
+                    work.held = Some(Held::new(put, None));
                 }
             }
             Key::Backspace => return self.remove(store),
@@ -876,10 +1046,18 @@ impl Builder {
         let Some(work) = &mut self.work else {
             return Vec::new();
         };
-        let number = match work.held.take() {
-            Some(held) => held.from,
-            None => work.aimed.take(),
+        let own = work.aimed_own.take().map(|own| own.without);
+        let (number, takes) = match work.held.take() {
+            Some(held) => (held.from, held.takes),
+            None => (work.aimed.take(), own),
         };
+        if let Some(takes) = takes {
+            if let Err(error) = work.layout.add(takes) {
+                return vec![Deed::Tell(error.words().to_owned())];
+            }
+            self.changed(store);
+            return Vec::new();
+        }
         if let Some(number) = number {
             work.layout.take_away(number);
             self.changed(store);
@@ -892,8 +1070,7 @@ impl Builder {
         let Some(work) = &mut self.work else {
             return Vec::new();
         };
-        work.held = None;
-        work.aimed = None;
+        (work.held, work.aimed, work.aimed_own) = (None, None, None);
         let had = if back {
             work.layout.undo()
         } else {
@@ -951,6 +1128,13 @@ impl Builder {
                     );
                     offer("Take back the last step".to_owned(), Act::Undo);
                     offer("Do it again".to_owned(), Act::Redo);
+                    let taken = many(&work.layout).2;
+                    if taken > 0 {
+                        offer(
+                            format!("Taken from the map: {taken}"),
+                            Act::Go(Page::Taken(0)),
+                        );
+                    }
                     offer("Walk about in it".to_owned(), Act::Walk);
                 } else {
                     offer("Go on building".to_owned(), Act::Fly);
@@ -1009,6 +1193,26 @@ impl Builder {
                 }
                 if !says.is_empty() {
                     offer("Have them say nothing".to_owned(), Act::DropLines(*number));
+                }
+            }
+            Page::Taken(from) => {
+                let puts = self.layout().map_or(&[][..], Layout::puts);
+                let taken: Vec<(usize, &Put)> = (puts.iter().enumerate())
+                    .filter(|(_, put)| matches!(put.content, Content::Without(_)))
+                    .collect();
+                let line = |(number, put): &(usize, &Put)| {
+                    let name = self.layout().map(|it| thing_words(it, &put.content));
+                    let mut words = format!("Put back: {}", name.unwrap_or_default());
+                    if let Some(far_m) = around.here.map(|here| far_from_m(put.at_deg, here)) {
+                        words.push_str(&format!(", {far_m:.0} m away"));
+                    }
+                    (words, Act::PutBack(Some(*number)))
+                };
+                // The last to go comes first.
+                let taken: Vec<_> = taken.into_iter().rev().collect();
+                offers = paged(&taken, *from, line, Page::Taken);
+                if taken.len() > 1 {
+                    offers.push(("Put back everything".to_owned(), Act::PutBack(None)));
                 }
             }
             Page::Details => {
@@ -1112,9 +1316,13 @@ impl Builder {
                 "Put up buildings, things and people, and share them".to_owned(),
             ),
             Page::Building => {
-                let (things, people) = work.map_or((0, 0), |work| many(&work.layout));
-                (title, holds(things, people))
+                let many = work.map_or((0, 0, 0), |work| many(&work.layout));
+                (title, holds(many))
             }
+            Page::Taken(_) => (
+                "Taken from the map".to_owned(),
+                "Only those who use this place are without it".to_owned(),
+            ),
             Page::Themes => ("Things to put down".to_owned(), "Choose one".to_owned()),
             Page::Theme(number) => {
                 let words = kit().get(*number).map_or("", |theme| theme.title);
@@ -1163,7 +1371,7 @@ impl Builder {
                     .get(number)
                     .map_or((String::new(), String::new()), |up| {
                         let things = &up.put.shown.things;
-                        let hint = holds(things.places.len(), things.people.len());
+                        let hint = holds(many_of(things));
                         (format!("{}, by {}", up.put.shown.title, up.put.by), hint)
                     })
             }
@@ -1199,7 +1407,7 @@ impl Builder {
             Page::Main | Page::Building | Page::Themes | Page::Person(_) => None,
             Page::Theme(_) | Page::Own(_) | Page::People => Some(Page::Themes),
             Page::Group(theme, _) => Some(Page::Theme(*theme)),
-            Page::Details => Some(Page::Building),
+            Page::Details | Page::Taken(_) => Some(Page::Building),
             Page::Mine(_) | Page::Here(_) => Some(Page::Main),
             Page::One(_) => Some(Page::Mine(0)),
             Page::ThrowAway(id) => Some(Page::One(id.clone())),
@@ -1282,6 +1490,24 @@ impl Builder {
                         self.hint = words;
                     }
                 }
+            }
+            Act::PutBack(number) => {
+                let Some(work) = &mut self.work else {
+                    return Vec::new();
+                };
+                match number {
+                    Some(number) => work.layout.take_away(number),
+                    None => work
+                        .layout
+                        .take_away_all(|put| matches!(put.content, Content::Without(_))),
+                }
+                let is_done = many(&work.layout).2 == 0;
+                self.page = Some(if is_done {
+                    Page::Building
+                } else {
+                    Page::Taken(0)
+                });
+                self.changed(store);
             }
             Act::Finish => {
                 if let Err(problem) = self.keep(store) {
@@ -1534,17 +1760,24 @@ impl Builder {
 /// How far away a place may be to be built on, in metres: what is there has to be drawn.
 const BUILT_WITHIN_M: f64 = 400.0;
 
+/// How far a place in degrees north and east is from somebody, in metres.
+fn far_from_m((north, east): (f64, f64), here: Geodetic) -> f64 {
+    let at = Geodetic::from_degrees(north, east, here.height_m);
+    at.to_ecef().distance(here.to_ecef())
+}
+
 /// How far away the nearest thing of a place is, in metres.
 fn far_m(place: &Mod, here: Option<Geodetic>) -> Option<f64> {
     let here = here?;
     let things = place.things.places.iter().map(|it| it.at_deg);
     let people = place.things.people.iter().map(|it| it.at_deg);
+    let map = &place.things.map;
+    let taken = map.taken.iter().map(|it| it.at);
+    let of_map = taken.chain(map.added.iter().map(|it| it.at));
     things
         .chain(people)
-        .map(|(north, east)| {
-            let at = Geodetic::from_degrees(north, east, here.height_m);
-            at.to_ecef().distance(here.to_ecef())
-        })
+        .chain(of_map.map(|at| (at.latitude_deg, at.longitude_deg)))
+        .map(|at_deg| far_from_m(at_deg, here))
         .min_by(f64::total_cmp)
 }
 

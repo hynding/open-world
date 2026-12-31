@@ -388,6 +388,9 @@ pub struct EarthViewer {
     /// The count of damage records from the server that the built layer
     /// was last drawn to.
     damage_shown: Option<u64>,
+    /// How many times mods and places had become known when the map was last changed as they
+    /// have it.
+    map_changes: Option<(u64, u64)>,
     inbox: TileInbox,
     labels_on: bool,
     map_on: bool,
@@ -891,6 +894,7 @@ impl EarthViewer {
             terrain: None,
             built: None,
             damage_shown: None,
+            map_changes: None,
             inbox: TileInbox::new(),
             labels_on: config.labels,
             map_on: false,
@@ -3303,6 +3307,8 @@ impl EarthViewer {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         let (told, spelling) =
             (self.builder).step(context, busy, (subject, looks_rad), lens_rad, &site);
@@ -3664,6 +3670,7 @@ impl ClientModule for EarthViewer {
             ));
             self.built = Some(built);
             self.damage_shown = None;
+            self.map_changes = None;
         }
         self.flora.set_tier(self.tier);
         self.lawn.set_tier(self.tier);
@@ -3959,6 +3966,11 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("terrain.megabytes", stats.bytes as f64 / 1_048_576.0);
         }
         if let Some(built) = &mut self.built {
+            let mods = &context.session.mods;
+            if self.map_changes != Some((mods.count, mods.up_count)) {
+                self.map_changes = Some((mods.count, mods.up_count));
+                built.change(mods.map_changes());
+            }
             if self.damage_shown != Some(context.damage.1) {
                 self.damage_shown = Some(context.damage.1);
                 let redrawn = built.show_damage(context.ports.render.as_mut(), context.damage.0);
@@ -4269,6 +4281,8 @@ impl ClientModule for EarthViewer {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         self.builder.draw(context, eye, elapsed, &site);
         self.maker

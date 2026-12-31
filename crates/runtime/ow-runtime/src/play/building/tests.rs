@@ -1,4 +1,5 @@
 use super::*;
+use ow_built::{Changes, Purpose, Roof, Style, TakenKind, TreeSpecies};
 use ow_geo::LocalFrame;
 use ow_null::MemoryStorage;
 use ow_session::{ModShown, PlaceList, PutUp};
@@ -20,6 +21,8 @@ struct Player {
     is_own: bool,
     /// A building of the map: how far north of home its side is, and how high it is, in metres.
     house_m: Option<(f64, f64)>,
+    /// What else the map has.
+    owns: Vec<Own>,
 }
 
 impl Player {
@@ -31,6 +34,7 @@ impl Player {
             up: BTreeMap::new(),
             is_own: true,
             house_m: None,
+            owns: Vec::new(),
         }
     }
 
@@ -80,6 +84,8 @@ impl Player {
             ground_m: &|_, _| Some(0.0),
             wall_m: &wall_m,
             top_m: &|_| house_m.map(|(_, high_m)| high_m),
+            own: &|eye, along, far_m| own_along(&self.owns, eye, along, far_m),
+            stands: &|_| false,
         };
         self.builder
             .look(eye, Some(along.try_normalize().unwrap()), &site);
@@ -191,7 +197,12 @@ fn a_place_is_built_kept_and_put_up_in_ones_own_world() {
     player.hold("house");
     assert_eq!(player.builder.words().1, "My place: 0 things");
     player.look_at(0.0, 0.0, 12.0);
-    assert_eq!(player.with(|it, around, _| it.drawn(around)).len(), 1);
+    assert_eq!(
+        player
+            .with(|it, around, _| it.drawn(around, &|_| false))
+            .len(),
+        1
+    );
     assert_eq!(player.wait(1.0), 0, "nothing is there to put up yet");
     player.tool(Key::Space);
     let (east_m, north_m) = player.at_m(0);
@@ -203,7 +214,11 @@ fn a_place_is_built_kept_and_put_up_in_ones_own_world() {
     assert_eq!(player.wait(1.0), 1);
     assert_eq!(player.up.len(), 1);
     player.tool(Key::C);
-    assert!(player.with(|it, around, _| it.drawn(around)).is_empty());
+    assert!(
+        player
+            .with(|it, around, _| it.drawn(around, &|_| false))
+            .is_empty()
+    );
 
     // What is taken in hand is not up meanwhile, and is again where it was once put back.
     player.look_at(0.0, 1.0, 9.1);
@@ -238,6 +253,8 @@ fn the_camera_comes_out_of_a_house_put_down_round_it() {
         ground_m: &|_, _| Some(0.0),
         wall_m: &|_, _| None,
         top_m: &|_| None,
+        own: &|_, _, _| None,
+        stands: &|_| false,
     };
     let frame = LocalFrame::at(home());
     let at = |up_m: f64| frame.to_world(DVec3::new(0.0, up_m, -12.0));
@@ -569,4 +586,219 @@ fn a_place_has_no_more_detail_than_can_be_drawn() {
     }
     // One place full of the largest of them still stands.
     assert_eq!(player.puts().len(), ow_mods::MOST_PLACES, "{told:?}");
+}
+
+/// Which of some things of the map a look meets first.
+fn own_along(owns: &[Own], eye: DVec3, along: DVec3, far_m: f64) -> Option<Own> {
+    (owns.iter())
+        .filter_map(|own| {
+            let far_m = meets(&own.boxes, (own.foot, own.facing_deg), (eye, along), far_m)?;
+            Some(Own {
+                far_m,
+                ..own.clone()
+            })
+        })
+        .min_by(|a, b| a.far_m.total_cmp(&b.far_m))
+}
+
+/// Something of the map so far east and north of home.
+fn own(thing: MapThing, (east_m, north_m): (f64, f64)) -> Own {
+    let place =
+        Geodetic::from_ecef(LocalFrame::at(home()).to_world(DVec3::new(east_m, 0.0, -north_m)));
+    let at = GeoPoint::new(place.longitude_deg(), place.latitude_deg());
+    let put = put_of(&Added {
+        thing: thing.clone(),
+        at,
+        base_m: 0.0,
+        facing_rad: 0.0,
+    });
+    Own {
+        without: without(thing.kind(), at),
+        put: Some(put),
+        name: thing.name(),
+        foot: Geodetic {
+            height_m: 0.0,
+            ..place
+        },
+        facing_deg: 0.0,
+        boxes: boxes_of(&thing),
+        far_m: 0.0,
+    }
+}
+
+fn tree() -> MapThing {
+    MapThing::Tree {
+        species: TreeSpecies::ALL[2],
+        height_m: 6.0,
+        crown_m: 2.0,
+    }
+}
+
+fn house() -> MapThing {
+    MapThing::Building(Arc::new(Shell {
+        outline_m: vec![(-4.0, -3.0), (4.0, -3.0), (4.0, 3.0), (-4.0, 3.0)],
+        ground_m: vec![0.0, 1.0, 1.0, 0.0],
+        height_m: 5.0,
+        roof: Roof::Flat,
+        roof_height_m: 0.0,
+        wall_color: [200, 190, 180],
+        roof_color: [90; 3],
+        purpose: Purpose::House,
+        style: Style::Plain,
+        inside: Vec::new(),
+    }))
+}
+
+/// Who builds in a world of a tree 5 m west and a house 15 m north.
+fn neighbour() -> Player {
+    let mut player = Player::new();
+    player.owns = vec![own(tree(), (-5.0, 0.0)), own(house(), (0.0, 15.0))];
+    player.with(|builder, _, _| builder.open());
+    player.choose("Build a place here");
+    player.tool(Key::Escape);
+    if player.with(|builder, _, _| builder.is_open()) {
+        player.tool(Key::Escape);
+        player.with(|builder, around, store| builder.press(Key::Digit0, around, 0.0, store));
+    }
+    player
+}
+
+fn contents(player: &Player) -> Vec<&Content> {
+    let puts = player.builder.layout().unwrap().puts();
+    puts.iter().map(|put| &put.content).collect()
+}
+
+fn shown_changes(player: &Player) -> Changes {
+    let up = player.up.values().map(|up| &up.put.shown.things.map);
+    Changes::of_all(up)
+}
+
+#[test]
+fn a_tree_of_the_map_is_moved_in_one_step() {
+    let mut player = neighbour();
+    player.look_at(-5.0, 1.0, 0.0);
+    assert!(player.builder.words().0.len() > 2);
+    assert_eq!(player.builder.is_of_map(), (true, false));
+    assert!(player.tool(Key::Space).is_empty());
+    assert!(player.builder.is_holding());
+    // It is gone where it stood as long as it is held, as others see it.
+    player.look_at(3.0, 0.0, 2.0);
+    player.tool(Key::R);
+    player.tool(Key::I);
+    player.look_at(3.0, 0.0, 2.0);
+    assert!(player.tool(Key::Space).is_empty());
+    assert!(!player.builder.is_holding(), "there is one of it");
+    let [
+        Content::Without(TakenKind::Tree),
+        Content::Map { thing, base_m },
+    ] = contents(&player)[..]
+    else {
+        panic!("{:?}", contents(&player));
+    };
+    assert_eq!((thing, *base_m), (&tree(), LIFT_M));
+    player.wait(3.0);
+    let changes = shown_changes(&player);
+    assert_eq!((changes.taken.len(), changes.added.len()), (1, 1));
+    assert!((changes.added[0].facing_rad.to_degrees() - TURN_DEG).abs() < 0.1);
+
+    player.tool(Key::Z);
+    assert!(contents(&player).is_empty());
+    player.wait(3.0);
+    assert!(shown_changes(&player).is_empty());
+    player.tool(Key::Y);
+    assert_eq!(contents(&player).len(), 2);
+}
+
+#[test]
+fn what_is_held_of_the_map_goes_back_when_it_is_let_go() {
+    let mut player = neighbour();
+    player.look_at(3.0, 0.0, 2.0);
+    player.with(|builder, _, _| {
+        let content = Content::Thing("bench".to_owned());
+        builder.work.as_mut().unwrap().hold(content, 0.0);
+    });
+    player.look_at(3.0, 0.0, 2.0);
+    player.tool(Key::Space);
+    player.tool(Key::C);
+    player.look_at(-5.0, 1.0, 0.0);
+    player.tool(Key::Space);
+    player.wait(3.0);
+    assert_eq!(shown_changes(&player).taken.len(), 1);
+    player.tool(Key::C);
+    player.wait(3.0);
+    assert!(shown_changes(&player).is_empty());
+}
+
+#[test]
+fn a_house_of_the_map_finds_its_feet_where_it_is_put() {
+    let mut player = neighbour();
+    player.look_at(0.0, 5.0, 15.0);
+    assert_eq!(player.builder.words().0, "Building");
+    // It keeps its colour, and is turned in the hands.
+    for key in [Key::G, Key::Period, Key::R] {
+        assert!(matches!(player.tool(key)[..], [Deed::Tell(_)]), "{key:?}");
+    }
+    player.tool(Key::Space);
+    player.owns.clear();
+    player.look_at(0.0, 0.0, 30.0);
+    player.tool(Key::Space);
+    let [
+        Content::Without(TakenKind::Building),
+        Content::Map { thing, base_m },
+    ] = contents(&player)[..]
+    else {
+        panic!("{:?}", contents(&player));
+    };
+    let MapThing::Building(shell) = thing else {
+        panic!("{thing:?}");
+    };
+    assert!(shell.ground_m.is_empty(), "the ground is level there");
+    assert_eq!(*base_m, 0.0);
+    // It is one of the things of the place now.
+    player.look_at(0.0, 5.0, 30.0);
+    assert!(player.builder.aimed().is_some());
+}
+
+#[test]
+fn what_is_taken_from_the_map_can_be_put_back() {
+    let mut player = neighbour();
+    player.look_at(-5.0, 1.0, 0.0);
+    player.tool(Key::Backspace);
+    player.look_at(0.0, 5.0, 15.0);
+    player.tool(Key::Backspace);
+    assert!(player.builder.words().1.ends_with(", 2 taken from the map"));
+    player.with(|builder, _, _| builder.open());
+    player.choose("Taken from the map: 2");
+    player.choose("Building");
+    assert!(matches!(
+        contents(&player)[..],
+        [Content::Without(TakenKind::Tree)]
+    ));
+    player.choose("Tree");
+    assert!(contents(&player).is_empty());
+}
+
+#[test]
+fn a_copy_leaves_the_map_as_it_is_and_a_fence_only_goes() {
+    let mut player = neighbour();
+    player.look_at(-5.0, 1.0, 0.0);
+    player.tool(Key::V);
+    for east_m in [2.0, 5.0] {
+        player.look_at(east_m, 0.0, 2.0);
+        player.tool(Key::Space);
+    }
+    assert!(player.builder.is_holding(), "there is another");
+    assert_eq!(contents(&player).len(), 2);
+    player.tool(Key::C);
+    let mut fence = own(tree(), (-5.0, 0.0));
+    (fence.put, fence.name) = (None, "fence");
+    (fence.without.content) = Content::Without(TakenKind::Fence);
+    player.owns = vec![fence];
+    player.look_at(-5.0, 1.0, 0.0);
+    assert_eq!(player.builder.is_of_map(), (true, true));
+    assert!(matches!(player.tool(Key::Space)[..], [Deed::Tell(_)]));
+    assert!(matches!(player.tool(Key::V)[..], [Deed::Tell(_)]));
+    player.look_at(-5.0, 1.0, 0.0);
+    player.tool(Key::Backspace);
+    assert_eq!(contents(&player).len(), 3);
 }

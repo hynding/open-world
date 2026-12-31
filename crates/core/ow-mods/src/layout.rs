@@ -1,14 +1,17 @@
 //! A place as somebody lays it out: what they put down, moved and took away again.
 //!
-//! What comes out is an ordinary mod of `place`, `person` and `says` lines, and such a mod
+//! What comes out is an ordinary mod of `place`, `person` and `says` lines and those that change
+//! the map, and such a mod
 //! goes back into a layout, whoever wrote it.
 
 use crate::kit::kit_model;
+use crate::map::{self, MOST_ADDED, MOST_MAP_BYTES, MOST_TAKEN};
 use crate::parse::{INTERFACE_VERSION, LONGEST_TITLE, Mod, ModError, Version, fit_to_show};
 use crate::things::{
     Does, LONGEST_LINE, MOST_LINES, MOST_PEOPLE, MOST_PLACES, MOST_STANDING, Model, RAISED_M, SIZED,
 };
 use crate::words::shown;
+use ow_built::{Added, Changes, GeoPoint, MapThing, Taken, TakenKind};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -48,6 +51,22 @@ pub enum Content {
         /// What they say.
         says: Vec<String>,
     },
+    /// Nothing: here something of the map is taken away.
+    Without(TakenKind),
+    /// Something like what the map has: a building, a tree, a light or a thing of the street.
+    Map {
+        /// What it is.
+        thing: MapThing,
+        /// How high its foot is, in metres above the ellipsoid. It is not raised besides.
+        base_m: f64,
+    },
+}
+
+impl Content {
+    /// Whether it is about the map and not made of models or people.
+    pub fn is_of_map(&self) -> bool {
+        matches!(self, Self::Without(_) | Self::Map { .. })
+    }
 }
 
 /// Something that is put down somewhere.
@@ -79,7 +98,34 @@ impl Put {
         if let Content::Person { .. } = self.content {
             (self.sized, self.color) = (1.0, None);
         }
+        if self.content.is_of_map() {
+            (self.raised_m, self.sized, self.color) = (0.0, 1.0, None);
+        }
+        self.content = match self.content {
+            Content::Without(kind) => {
+                self.facing_deg = 0.0;
+                Content::Without(kind)
+            }
+            Content::Map { thing, base_m } => Content::Map {
+                thing: map::tidied(thing),
+                base_m: map::tidy_base_m(base_m),
+            },
+            other => other,
+        };
         self
+    }
+
+    /// Writes its lines if it is about the map.
+    fn write_of_map(&self, text: &mut String) {
+        match &self.content {
+            Content::Without(kind) => map::write_taken(text, *kind, self.at_deg),
+            Content::Map { thing, base_m } => {
+                let (north, east) = self.at_deg;
+                let at = format!("{north} {east} {}", self.facing_deg);
+                map::write_added(text, thing, &at, *base_m);
+            }
+            Content::Thing(_) | Content::Person { .. } => {}
+        }
     }
 }
 
@@ -92,6 +138,8 @@ pub enum LayoutError {
     ManyPeople,
     /// All of it together has more pieces than may stand.
     ManyPieces,
+    /// It changes as much of the map as it may.
+    ManyChanges,
     /// It names a model there is none of.
     NoModel,
     /// The mod holds something that is not laid out: rules, items, a script, files, things to
@@ -106,6 +154,7 @@ impl LayoutError {
             Self::ManyThings => "The place has as many things as it can have",
             Self::ManyPeople => "The place has as many people as it can have",
             Self::ManyPieces => "The place would be too much to draw: take something away first",
+            Self::ManyChanges => "The place changes as much of the map as it can",
             Self::NoModel => "There is no such thing to put down",
             Self::HoldsMore => "That mod holds more than a place: start the game with it instead",
         }
@@ -223,11 +272,30 @@ impl Layout {
             sized: 1.0,
             color: None,
         });
+        let of_map = |content: Content, at: GeoPoint, facing_deg: f64| Put {
+            content,
+            at_deg: (at.latitude_deg, at.longitude_deg),
+            facing_deg,
+            raised_m: 0.0,
+            sized: 1.0,
+            color: None,
+        };
+        let taken = it.things.map.taken.iter();
+        let taken = taken.map(|taken| of_map(Content::Without(taken.kind), taken.at, 0.0));
+        let added = it.things.map.added.iter().map(|added| {
+            let content = Content::Map {
+                thing: added.thing.clone(),
+                base_m: added.base_m,
+            };
+            of_map(content, added.at, added.facing_rad.to_degrees())
+        });
         Ok(Self {
             title: it.title.clone(),
             by: it.by.clone(),
             version: it.version,
-            puts: things.chain(people).map(Put::tidied).collect(),
+            puts: (taken.chain(added).chain(things).chain(people))
+                .map(Put::tidied)
+                .collect(),
             models,
             models_text,
             ..Self::default()
@@ -285,6 +353,7 @@ impl Layout {
     /// Whether all of this can be in one place.
     fn fits(&self, puts: &[Put]) -> Result<(), LayoutError> {
         let (mut things, mut people, mut pieces) = (0, 0, 0);
+        let (mut taken, mut added, mut of_map) = (0, 0, String::new());
         for put in puts {
             match &put.content {
                 Content::Thing(word) => {
@@ -292,7 +361,13 @@ impl Layout {
                     pieces += self.model(word).ok_or(LayoutError::NoModel)?.weight();
                 }
                 Content::Person { .. } => people += 1,
+                Content::Without(_) => taken += 1,
+                Content::Map { .. } => added += 1,
             }
+            put.write_of_map(&mut of_map);
+        }
+        if taken > MOST_TAKEN || added > MOST_ADDED || of_map.len() > MOST_MAP_BYTES {
+            return Err(LayoutError::ManyChanges);
         }
         if things > MOST_PLACES {
             return Err(LayoutError::ManyThings);
@@ -321,9 +396,33 @@ impl Layout {
 
     /// Puts something down.
     pub fn add(&mut self, put: Put) -> Result<(), LayoutError> {
+        self.add_all([put])
+    }
+
+    /// Puts several things down in one step.
+    pub fn add_all(&mut self, more: impl IntoIterator<Item = Put>) -> Result<(), LayoutError> {
         let mut puts = self.puts.clone();
-        puts.push(put.tidied());
+        puts.extend(more.into_iter().map(Put::tidied));
         self.turn_to(puts)
+    }
+
+    /// What it changes of the map.
+    pub fn changes(&self) -> Changes {
+        let mut changes = Changes::default();
+        for put in &self.puts {
+            let at = GeoPoint::new(put.at_deg.1, put.at_deg.0);
+            match &put.content {
+                Content::Without(kind) => changes.taken.push(Taken { kind: *kind, at }),
+                Content::Map { thing, base_m } => changes.added.push(Added {
+                    thing: thing.clone(),
+                    at,
+                    base_m: *base_m,
+                    facing_rad: put.facing_deg.to_radians(),
+                }),
+                Content::Thing(_) | Content::Person { .. } => {}
+            }
+        }
+        changes
     }
 
     /// Has the thing of a number be another, or the same elsewhere. A number that nothing has
@@ -344,6 +443,13 @@ impl Layout {
             // Less always fits.
             let _ = self.turn_to(puts);
         }
+    }
+
+    /// Takes everything away that `is_gone` says so of, in one step.
+    pub fn take_away_all(&mut self, is_gone: impl Fn(&Put) -> bool) {
+        let left = self.puts.iter().filter(|put| !is_gone(put)).cloned();
+        // Less always fits.
+        let _ = self.turn_to(left.collect());
     }
 
     /// Has somebody say this in place of what they said. A line that is empty or cannot be
@@ -414,7 +520,9 @@ impl Layout {
             if put.raised_m != 0.0 {
                 let _ = write!(tail, " raised {}", put.raised_m);
             }
+            put.write_of_map(&mut text);
             match &put.content {
+                Content::Without(_) | Content::Map { .. } => {}
                 Content::Thing(word) => {
                     if put.sized != 1.0 {
                         let _ = write!(tail, " sized {}", put.sized);
@@ -473,6 +581,7 @@ impl Mod {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_built::TreeSpecies;
 
     fn thing(word: &str, east: f64) -> Put {
         Put {
@@ -523,6 +632,54 @@ mod tests {
         let back = Layout::of(&it).unwrap();
         assert_eq!(back.puts(), layout.puts());
         assert_eq!(back.to_text(), layout.to_text());
+    }
+
+    #[test]
+    fn what_is_changed_of_the_map_goes_into_the_mod_too() {
+        let mut layout = park();
+        let oak = TreeSpecies::ALL[3];
+        let tree = |east: f64| Put {
+            content: Content::Map {
+                thing: MapThing::Tree {
+                    species: oak,
+                    height_m: 9.123,
+                    crown_m: 3.0,
+                },
+                base_m: -3.004,
+            },
+            raised_m: 4.0,
+            ..thing("", east)
+        };
+        let away = |kind: TakenKind| Put {
+            content: Content::Without(kind),
+            ..thing("", -118.3)
+        };
+        // Moving is taking away and putting down, in one step.
+        let moved = [away(TakenKind::Tree), tree(-118.4)];
+        layout.add_all(moved).unwrap();
+        assert_eq!(layout.puts().len(), 6);
+        let changes = layout.changes();
+        assert_eq!((changes.taken.len(), changes.added.len()), (1, 1));
+        assert_eq!(changes.added[0].base_m, -3.0);
+        let it = layout.to_mod().unwrap();
+        assert!(it.is_only_a_place());
+        assert_eq!(it.things.map, changes);
+        let back = Layout::of(&it).unwrap();
+        assert_eq!(back.changes(), changes);
+        assert_eq!(back.puts().len(), 6);
+        layout.undo();
+        assert!(layout.changes().is_empty());
+
+        for _ in 0..MOST_TAKEN {
+            layout.add(away(TakenKind::Building)).unwrap();
+        }
+        let full = Err(LayoutError::ManyChanges);
+        assert_eq!(layout.add(away(TakenKind::Building)), full);
+        for _ in 0..MOST_ADDED {
+            layout.add(tree(-118.0)).unwrap();
+        }
+        assert_eq!(layout.add(tree(-118.0)), full);
+        assert!(layout.to_mod().is_ok());
     }
 
     #[test]

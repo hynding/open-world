@@ -3,18 +3,23 @@
 //! A player puts up a place with a wall and somebody to talk to, is held up by the wall, hears
 //! what the other has to say, takes the wall away and walks on. The recording of all that plays
 //! back to the same world. In a second check two players share a server: one puts a place up,
-//! the other sees it and may not take it down, and whoever comes later is told of it too.
+//! the other sees it and may not take it down, and whoever comes later is told of it too. In a
+//! third a player moves a house of the map out of their way and has it back.
 
 use super::replay::replay;
 use super::together::{Table, table};
-use super::{Coast, Session, expect, lock};
+use super::{Coast, LEVEL, SAPLINGS_EAST_M, Session, coast_height_m, expect, lock};
 use crate::PutUpPlaces;
+use crate::play::building::{put_of, without};
 use crate::play::{PlaceWatch, Recording};
+use ow_built::{Added, Building, BuiltTile, GeoPoint, MapThing, Shell, TakenKind};
+use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_mods::{Content, Does, Layout, Put};
 use ow_null::NullScript;
 use ow_port_net::Delivery;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlaceAsk, PlayerActivity};
+use std::sync::Arc;
 
 /// Where the wall is and where somebody stands: metres east and north of where the session
 /// starts.
@@ -23,6 +28,10 @@ const PERSON_AT_M: (f64, f64) = (1.5, 7.0);
 const BENCH_AT_M: (f64, f64) = (6.0, 7.0);
 /// How far from the middle of the wall it may hold somebody.
 const HELD_OFF_M: std::ops::Range<f64> = 0.1..1.2;
+/// How far north of the start the house is that is moved, and where to, in metres.
+const HOUSE_NORTH_M: (f64, f64) = (18.0, 48.0);
+/// How far from its middle its walls are, with room for whoever walks into them, in metres.
+const HOUSE_REACH_M: f64 = 8.0;
 /// How long an answer may take, in seconds.
 const ANSWER_S: f64 = 5.0;
 
@@ -286,6 +295,121 @@ pub fn check_built_together(physics: Box<dyn PhysicsPort>) -> Result<String, Str
     Ok(said)
 }
 
+/// The place of somebody who moved the house that is in the way north.
+fn house_moved(coast: &Coast) -> Result<Layout, String> {
+    let from = coast.place(SAPLINGS_EAST_M, HOUSE_NORTH_M.0);
+    let id = TileId::containing(LEVEL, from.latitude_rad, from.longitude_rad);
+    // As it is read.
+    let tile = BuiltTile::decode(&coast.built_on(id).encode()).map_err(|it| it.to_string())?;
+    let number = tile.buildings.len().saturating_sub(1);
+    let known_at = tile.buildings.get(number).and_then(Building::known_at);
+    let shell = Shell::of(&tile.buildings, &tile.places, number as u32);
+    let ((shell, _), known_at) = shell.zip(known_at).ok_or("the house cannot be moved")?;
+    let ground_m = |at: GeoPoint| {
+        let at = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, 0.0);
+        let start = LocalFrame::at(coast.start);
+        Some(coast_height_m(-start.to_local(at.to_ecef()).z))
+    };
+    let to = coast.place(SAPLINGS_EAST_M, HOUSE_NORTH_M.1);
+    let to = GeoPoint::new(to.longitude_deg(), to.latitude_deg());
+    let (shell, base_m) = (shell.on_ground(to, 0.0, &ground_m)).ok_or("there is no ground")?;
+    let mut layout = Layout::new("Room for a square", "Ada");
+    let added = Added {
+        thing: MapThing::Building(Arc::new(shell)),
+        at: to,
+        base_m,
+        facing_rad: 0.0,
+    };
+    (layout.add_all([without(TakenKind::Building, known_at), put_of(&added)]))
+        .map_err(|error| error.words().to_owned())?;
+    Ok(layout)
+}
+
+/// Has a player walk at a house of the map on `physics`, move it out of their way, walk to where
+/// it stands now, and take the place down again. Plays the recording back.
+pub fn check_map_changed(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<(), String> {
+    let coast = || -> Result<Coast, String> {
+        let mut coast = Coast::new()?;
+        coast.cabin_north_m = Some(HOUSE_NORTH_M.0);
+        Ok(coast)
+    };
+    let layout = house_moved(&coast()?)?;
+    let adapter = physics();
+    let can = adapter.capabilities();
+    let solid = can.shape_casts && can.triangle_meshes;
+    let mut session = Session::start(adapter, coast()?, |config| config.record = true)?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    let is_before =
+        |north_m: f64, house_m: f64| north_m < house_m && north_m > house_m - HOUSE_REACH_M;
+    session.set(|input| {
+        input.heading_rad = 0.0;
+        input.forward = 1.0;
+    });
+    if solid {
+        let stopped = session.run("walking at the house", 14.0)?;
+        expect(is_before(stopped.north_m, HOUSE_NORTH_M.0), || {
+            format!(
+                "the house did not hold the player: {:.1} m north",
+                stopped.north_m
+            )
+        })?;
+    }
+    session.set(|input| input.forward = 0.0);
+    ask(&mut session, &PlaceAsk::Put(layout.to_text()))?;
+    session.run("the house being moved", 1.0)?;
+    let told = lock(&session.shared).mods.map_changes();
+    expect(told == layout.changes(), || {
+        format!("the client was told of {told:?}")
+    })?;
+    session.set(|input| input.forward = 1.0);
+    session.until("walking where the house was", 30.0, |m| {
+        m.north_m > HOUSE_NORTH_M.0 + HOUSE_REACH_M
+    })?;
+    if solid {
+        let stopped = session.run("walking at where it is now", 20.0)?;
+        expect(is_before(stopped.north_m, HOUSE_NORTH_M.1), || {
+            format!(
+                "nothing stands where it was put: {:.1} m north",
+                stopped.north_m
+            )
+        })?;
+    }
+    ask(&mut session, &PlaceAsk::TakeDown(1))?;
+    session.until("walking on", 30.0, |m| {
+        m.north_m > HOUSE_NORTH_M.1 + HOUSE_REACH_M
+    })?;
+    session.set(|input| input.forward = 0.0);
+    let recording = session
+        .simulation
+        .server()
+        .and_then(|server| server.world().resource::<Recording>())
+        .cloned()
+        .ok_or("the session kept no recording")?;
+    let outcome = replay(
+        &recording,
+        &coast()?,
+        physics(),
+        Box::new(NullScript::new()),
+    )?;
+    expect(outcome.matched(), || {
+        format!("the recording does not play back: {outcome:?}")
+    })?;
+    // On a server that lets nobody but moderators change the map nothing comes of it.
+    let mut table = table(physics(), |config| {
+        let _ = config.rules.set("session.places_take", 0.0);
+    })?;
+    table.sit_as("Ada", 11);
+    table.until("standing in the world", 30.0, |table| {
+        table.everyone_sees(0)
+    })?;
+    let said = answer(&mut table, 0, &PlaceAsk::Put(layout.to_text()))?;
+    expect(said.contains("more of the map"), || {
+        format!("Ada was told {said:?}")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,6 +418,11 @@ mod tests {
     #[test]
     fn a_place_is_put_up_changed_and_taken_down_while_somebody_plays() {
         check_built(|| Box::new(NullPhysics::new())).unwrap();
+    }
+
+    #[test]
+    fn a_house_of_the_map_is_moved_while_somebody_plays() {
+        check_map_changed(|| Box::new(NullPhysics::new())).unwrap();
     }
 
     #[test]
