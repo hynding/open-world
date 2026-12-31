@@ -6,7 +6,7 @@ use crate::primitives::shade;
 use crate::tube::{Ring, Tube, push_tube};
 use ow_math::{Quat, Transform, Vec3};
 use ow_port_render::MeshData;
-use ow_wildlife::Species;
+use ow_wildlife::{PetKind, Species};
 use std::f32::consts::TAU;
 
 /// How many corners the body has round it.
@@ -20,6 +20,11 @@ const HAND_FURTHER: f32 = 0.8;
 /// radians.
 const ARMS_FOLD_RAD: f32 = 0.35;
 const HANDS_FOLD_RAD: f32 = 1.95;
+/// How far back the wings and the hands go when it sits, and how far the edge behind comes up
+/// over its back, in radians.
+const ARMS_PERCH_RAD: f32 = 1.35;
+const HANDS_PERCH_RAD: f32 = 0.12;
+const PERCH_TWIST_RAD: f32 = 0.7;
 /// How far one feather at the end of a wing stands from the next, in radians.
 const SPREAD_RAD: f32 = 0.17;
 
@@ -35,6 +40,9 @@ pub(crate) enum Sort {
     Parakeet,
     /// A quail, which goes on foot.
     Quail,
+    /// Somebody's parrot, red or blue.
+    RedParrot,
+    BlueParrot,
 }
 
 /// The sorts there are and the species each is drawn of.
@@ -410,6 +418,43 @@ const PARAKEET: Build = Build {
     plume: &[],
 };
 
+/// A parrot that is somebody's: a stout head and beak, and a long tail.
+const RED_PARROT: Build = Build {
+    beats_hz: 5.5,
+    beats_rad: 0.6,
+    bout_s: 4.0,
+    glides_share: 0.2,
+    chords: [0.4, 0.36, 0.24],
+    tail: (0.45, 0.13, 0.1),
+    coat: Coat {
+        back: [0.62, 0.02, 0.015, 1.0],
+        belly: [0.66, 0.03, 0.02, 1.0],
+        head: [0.68, 0.03, 0.02, 1.0],
+        beak: [0.6, 0.52, 0.42, 1.0],
+        wing: [0.7, 0.42, 0.02, 1.0],
+        feathers: [0.02, 0.1, 0.5, 1.0],
+        tip: [0.02, 0.07, 0.38, 1.0],
+        under: [0.55, 0.05, 0.03, 1.0],
+        tail: [0.5, 0.02, 0.03, 1.0],
+    },
+    ..PARAKEET
+};
+
+const BLUE_PARROT: Build = Build {
+    coat: Coat {
+        back: [0.02, 0.19, 0.55, 1.0],
+        belly: [0.8, 0.44, 0.02, 1.0],
+        head: [0.03, 0.22, 0.5, 1.0],
+        beak: grey(0.02),
+        wing: [0.02, 0.18, 0.56, 1.0],
+        feathers: [0.015, 0.09, 0.42, 1.0],
+        tip: [0.01, 0.06, 0.3, 1.0],
+        under: [0.68, 0.4, 0.04, 1.0],
+        tail: [0.02, 0.14, 0.5, 1.0],
+    },
+    ..RED_PARROT
+};
+
 const QUAIL: Build = Build {
     body: &[
         (0.34, 0.38, 0.04, 0.025),
@@ -467,15 +512,19 @@ impl Sort {
     /// The sort that is most like a bird of a size in metres and a colour. What is sent of a
     /// bird is rounded a little, so none need be just alike.
     pub(super) fn of(size: Vec3, [red, green, blue, _]: [f32; 4]) -> Self {
-        let unlike = |species: Species| {
-            let (span_m, _, long_m) = species.size_m();
-            let [r, g, b, _] = species.color();
+        let unlike = |(span_m, _, long_m): (f64, f64, f64), [r, g, b, _]: [f32; 4]| {
             let sized = (size.x / span_m as f32 - 1.0).abs() + (size.z / long_m as f32 - 1.0).abs();
             sized + (red - r).abs() + (green - g).abs() + (blue - b).abs()
         };
-        SORTS
+        let wild = SORTS
             .into_iter()
-            .min_by(|a, b| unlike(a.1).total_cmp(&unlike(b.1)))
+            .map(|(sort, species)| (sort, unlike(species.size_m(), species.color())));
+        let pets = [Self::RedParrot, Self::BlueParrot]
+            .into_iter()
+            .zip(PetKind::Parrot.coats())
+            .map(|(sort, coat)| (sort, unlike(coat.size_m, coat.color)));
+        wild.chain(pets)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
             .map_or(Self::Gull, |(sort, _)| sort)
     }
 
@@ -490,6 +539,8 @@ impl Sort {
             Self::Vulture => &VULTURE,
             Self::Parakeet => &PARAKEET,
             Self::Quail => &QUAIL,
+            Self::RedParrot => &RED_PARROT,
+            Self::BlueParrot => &BLUE_PARROT,
         }
     }
 }
@@ -715,16 +766,20 @@ impl Build {
         let hand_rad = (self.beats_rad * HAND_FURTHER * motion.beats * (trails - 0.25)
             - self.held_rad * 0.6)
             * open;
-        let arms_rad = -ARMS_FOLD_RAD * motion.folded;
+        let (perched, up) = (motion.perched, 1.0 - motion.perched);
+        let arms_rad = -ARMS_FOLD_RAD * motion.folded * up + ARMS_PERCH_RAD * perched;
         // It draws its hands in a little on the way up.
         let drawn_in = 0.45 * motion.beats * beat.cos().max(0.0);
-        let hands_rad = HANDS_FOLD_RAD * motion.folded + drawn_in * open;
+        let hands_rad =
+            (HANDS_FOLD_RAD * motion.folded + drawn_in * open) * up + HANDS_PERCH_RAD * perched;
+        let twist = Quat::from_rotation_x(-PERCH_TWIST_RAD * perched);
         let scale = Vec3::new(half_m, half_m, half_m);
         [(false, false), (true, false), (false, true), (true, true)].map(|(is_hand, is_right)| {
             let side = if is_right { 1.0 } else { -1.0 };
             // What is to the right goes up by a turn about Z and back by one against Y.
-            let arm =
-                Quat::from_rotation_y(-side * arms_rad) * Quat::from_rotation_z(side * arm_rad);
+            let arm = Quat::from_rotation_y(-side * arms_rad)
+                * Quat::from_rotation_z(side * arm_rad)
+                * twist;
             let shoulder = Vec3::new(self.shoulder.x * side, self.shoulder.y, self.shoulder.z);
             let shoulder = shoulder * size.z;
             let (at, rotation) = if is_hand {
@@ -798,6 +853,25 @@ mod tests {
             });
             let long = (behind - ahead) / size.z;
             assert!((0.8..1.2).contains(&long), "{species:?} is {long} as long");
+        }
+    }
+
+    #[test]
+    fn somebodys_parrots_are_red_and_blue_and_folded_when_they_sit() {
+        let coats = PetKind::Parrot.coats();
+        for (coat, wanted) in coats.iter().zip([Sort::RedParrot, Sort::BlueParrot]) {
+            let (wide, high, long) = coat.size_m;
+            let size = Vec3::new(wide as f32, high as f32, long as f32);
+            let sort = Sort::of(size, coat.color);
+            assert_eq!(sort, wanted);
+            let mut motion = Motion::new(NetId(1));
+            let out = |motion: &Motion| {
+                let places = wings(sort, size, motion);
+                places.iter().map(|at| at.x).fold(0.0, f32::max)
+            };
+            let open = out(&motion);
+            (motion.folded, motion.perched) = (1.0, 1.0);
+            assert!(out(&motion) < open * 0.6, "{} of {open}", out(&motion));
         }
     }
 

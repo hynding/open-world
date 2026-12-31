@@ -485,7 +485,7 @@ fn within(outline: &[Plan], from: Plan, to: Plan) -> Vec<Plan> {
 
 /// Takes the wings that are down out of a building whose triangles are those of `mesh` from the
 /// index `from_index` on, and adds the sides that they tore open and the heap they left. `sees`
-/// has what nothing is stopped by drawn too.
+/// has what nothing is stopped by drawn too, which only shows from near by.
 pub(crate) fn add_wings(
     mesh: &mut BuiltMesh,
     from_index: usize,

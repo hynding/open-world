@@ -8,9 +8,10 @@ use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
 use crate::earth::small::Host;
+use crate::earth::split_mesh::{data_of, in_pieces, rough_m};
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
-    Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
+    Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
 };
 use crate::errands::{self, Pictures};
 use crate::landmarks::make_room;
@@ -36,8 +37,8 @@ use ow_economy::{ShopKind, shop_name};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
-    Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
-    Relief, RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
+    Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, Relief,
+    RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -94,13 +95,6 @@ const WALL_RELIEF: Relief = Relief {
     moves_m: [22.0, 32.0],
     fades_m: [45.0, 70.0],
 };
-/// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
-/// in 4 and a colour in 8.
-const BYTES_PER_VERTEX: u64 = 24;
-/// Bytes more for the texture coordinates of a vertex within one picture, as walls have, and
-/// for those of streets, which are in metres.
-const BYTES_PER_UV: u64 = 4;
-const BYTES_PER_UV_M: u64 = 8;
 /// The share of the tier's tile memory the built layer may use; the terrain
 /// has its own full share.
 const MEMORY_SHARE: f64 = 0.5;
@@ -130,9 +124,6 @@ const LOOK_PRIORITY: f32 = 0.0;
 /// must be again to be drawn plainly, in metres.
 const NEAR_M: f64 = 180.0;
 const NOT_NEAR_M: f64 = 260.0;
-/// What the tiles drawn so take more, at most, in bytes. The layer keeps this
-/// much of its share free.
-const NEAR_BYTES: u64 = 20 << 20;
 /// How far from the eye the goods of a shop are drawn, those in its windows and those inside,
 /// in metres from behind its door, and how many times farther they are kept.
 const GOODS_M: [(Part, f64); 2] = [(Part::Displays, 90.0), (Part::Stock, 32.0)];
@@ -199,6 +190,8 @@ struct DrawnPart {
     /// The same mesh with its windows lit, which takes the other's place
     /// while the lights are on.
     lit: Option<InstanceHandle>,
+    /// The memory it takes, in bytes.
+    bytes: u64,
 }
 
 impl DrawnPart {
@@ -275,6 +268,8 @@ pub(crate) struct DrawnBuilt {
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
+    /// The size of its file, in bytes.
+    file_bytes: u64,
     /// The buildings whose shops' goods are drawn, for each of [`GOODS_M`].
     goods: [ShownGoods; 2],
     /// The tile's street lights.
@@ -826,9 +821,8 @@ fn buildings_of(tile: &BuiltTile, breached: &Breached, near: bool) -> BuiltMesh 
     let lost = |index| breached.lost(index);
     let mut mesh = BuiltMesh::new(tile);
     for part in 0..BUILDING_PARTS {
-        add_buildings_part(&mut mesh, tile, part, &lost, &|index| {
-            breached.broken(index)
-        });
+        let broken = |index| breached.broken(index);
+        add_buildings_part(&mut mesh, tile, part, &lost, &broken, near);
     }
     if near {
         add_entrances(&mut mesh, tile, &lost);
@@ -1169,34 +1163,24 @@ impl BuiltContent {
         part: Part,
         mesh: BuiltMesh,
         drawn: &mut DrawnBuilt,
-    ) -> Result<u64, RenderError> {
+    ) -> Result<(), RenderError> {
         if mesh.is_empty() {
-            return Ok(0);
+            return Ok(());
         }
-        let per_uv = match part {
-            Part::Roads => BYTES_PER_UV_M,
-            _ => BYTES_PER_UV,
-        };
-        let bytes = mesh.positions.len() as u64 * BYTES_PER_VERTEX
-            + mesh.uvs.len() as u64 * per_uv
-            + mesh.indices.len() as u64 * index_bytes(mesh.positions.len());
         let lit_material = match part {
             Part::Buildings => Some(self.lit_material(render)?),
             _ => None,
         };
         let material = self.material(render, part)?;
-        let handle = render.create_mesh(MeshData {
-            positions: mesh.positions,
-            normals: mesh.normals,
-            uvs: mesh.uvs,
-            colors: mesh.colors,
-            indices: mesh.indices,
-        })?;
+        let (center, within_m) = (mesh.center, rough_m(drawn.lines.id.level));
+        let mesh = data_of(mesh);
+        let bytes = mesh.packed_bytes(within_m);
+        let handle = render.create_rough_mesh(mesh, within_m)?;
         let mut place = |material: MaterialHandle| {
             render.spawn_instance(InstanceDesc {
                 mesh: handle,
                 material,
-                transform: Transform::from_translation(mesh.center),
+                transform: Transform::from_translation(center),
                 casts_shadows: matches!(
                     part,
                     Part::Buildings
@@ -1223,8 +1207,9 @@ impl BuiltContent {
             mesh: handle,
             instance,
             lit,
+            bytes,
         });
-        Ok(bytes)
+        Ok(())
     }
 
     /// Makes one part of a tile again from `mesh`. The tile keeps its
@@ -1237,12 +1222,31 @@ impl BuiltContent {
         drawn: &mut DrawnBuilt,
         shown: bool,
     ) -> Result<(), RenderError> {
+        self.redraw_pieces(render, which, in_pieces(mesh), drawn, shown)
+    }
+
+    /// The same from the pieces of a mesh.
+    fn redraw_pieces(
+        &mut self,
+        render: &mut dyn RenderPort,
+        which: Part,
+        pieces: Vec<BuiltMesh>,
+        drawn: &mut DrawnBuilt,
+        shown: bool,
+    ) -> Result<(), RenderError> {
         let (old, kept): (Vec<DrawnPart>, Vec<DrawnPart>) = std::mem::take(&mut drawn.parts)
             .into_iter()
             .partition(|drawn| drawn.part == which);
         drawn.parts = kept;
-        let made = self.add_part(render, which, mesh, drawn);
+        let made = pieces
+            .into_iter()
+            .try_for_each(|piece| self.add_part(render, which, piece, drawn));
         if let Err(error) = made {
+            let is_new = |drawn: &DrawnPart| drawn.part == which;
+            for part in drawn.parts.iter().filter(|part| is_new(part)) {
+                part.release(render);
+            }
+            drawn.parts.retain(|part| !is_new(part));
             drawn.parts.extend(old);
             return Err(error);
         }
@@ -1330,7 +1334,7 @@ impl BuiltContent {
             self.redraw_part(render, Part::Hedges, hedges, drawn, shown)?;
         }
         self.redraw_part(render, Part::Shade, look.shade, drawn, shown)?;
-        self.redraw_part(render, Part::Buildings, look.buildings, drawn, shown)?;
+        self.redraw_pieces(render, Part::Buildings, look.pieces, drawn, shown)?;
         let Some(fresh) = look.fresh else {
             return Ok(Vec::new());
         };
@@ -1397,6 +1401,8 @@ struct MadeLook {
     plants: Option<(BuiltMesh, BuiltMesh)>,
     shade: BuiltMesh,
     buildings: BuiltMesh,
+    /// The buildings in the end, in pieces.
+    pieces: Vec<BuiltMesh>,
     street_names: Arc<Vec<StreetSign>>,
     /// What else there is to it when something has broken since, or been mended.
     fresh: Option<Fresh>,
@@ -1435,6 +1441,7 @@ impl DrawnBuilt {
                 plants: trees.map(|trees| (trees, BuiltMesh::new(&tile))),
                 shade: BuiltMesh::new(&tile),
                 buildings: BuiltMesh::new(&tile),
+                pieces: Vec::new(),
                 street_names,
                 fresh: has_changed.then(Fresh::default),
             };
@@ -1444,6 +1451,11 @@ impl DrawnBuilt {
 }
 
 impl DrawnBuilt {
+    /// The memory it takes as it is drawn now, in bytes.
+    fn bytes(&self) -> u64 {
+        self.file_bytes + self.parts.iter().map(|part| part.bytes).sum::<u64>()
+    }
+
     /// The buildings that have not come down.
     fn standing_buildings(&self) -> &[Building] {
         self.ruins.standing.as_deref().unwrap_or(&self.buildings)
@@ -1665,11 +1677,10 @@ impl MadeLook {
     /// drawn on them only from near by.
     fn build(mut self, tile: BuiltTile, part: usize) -> Step<Self> {
         if part >= BUILDING_PARTS + NEAR_BY.len() || (part >= BUILDING_PARTS && !self.near) {
-            if self.fresh.is_none() {
-                return Step::Done(self);
-            }
             return Step::more(move || {
                 self.freshen(&tile);
+                let nothing = BuiltMesh::new(&tile);
+                self.pieces = in_pieces(std::mem::replace(&mut self.buildings, nothing));
                 Step::Done(self)
             });
         }
@@ -1682,9 +1693,8 @@ impl MadeLook {
             } else {
                 let breached = &self.breached;
                 let lost = |index| breached.lost(index);
-                add_buildings_part(&mut self.buildings, &tile, part, &lost, &|index| {
-                    breached.broken(index)
-                });
+                let (mesh, broken) = (&mut self.buildings, |index| breached.broken(index));
+                add_buildings_part(mesh, &tile, part, &lost, &broken, self.near);
             }
             self.build(tile, part + 1)
         })
@@ -1723,8 +1733,6 @@ pub(crate) struct MadeBuilt {
     drawn: DrawnBuilt,
     /// The meshes of its parts.
     meshes: Vec<(Part, BuiltMesh)>,
-    /// The size of the tile's file, in bytes.
-    file_bytes: u64,
     low_m: f64,
     high_m: f64,
 }
@@ -1807,9 +1815,9 @@ impl Making {
         const { assert!(PART < BUILDING_PARTS) };
         let breached = &self.damaged.breached;
         let lost = |index| breached.lost(index);
-        add_buildings_part(&mut self.buildings, &self.tile, PART, &lost, &|index| {
-            breached.broken(index)
-        });
+        let broken = |index| breached.broken(index);
+        // Those among them are looked at again once the tile is there.
+        add_buildings_part(&mut self.buildings, &self.tile, PART, &lost, &broken, false);
     }
 }
 
@@ -2103,13 +2111,20 @@ pub(crate) fn town_errand(input: &[u8]) -> Option<Vec<u8>> {
         act(&mut making);
     }
     let mut writer = ByteWriter::new();
-    let buildings = (Part::Buildings, making.buildings);
-    for (part, mesh) in std::iter::once(buildings).chain(making.meshes) {
+    for (part, mesh) in meshes_of(making.buildings, making.meshes) {
         writer.u8(PARTS_SENT.iter().position(|one| *one == part)? as u8);
         let (center, mesh) = errands::plain(mesh);
         errands::put_mesh(&mut writer, center, &mesh);
     }
     Some(writer.into_bytes())
+}
+
+/// All the meshes of a tile, the buildings first, in pieces where they are large.
+fn meshes_of(buildings: BuiltMesh, others: Vec<(Part, BuiltMesh)>) -> Vec<(Part, BuiltMesh)> {
+    std::iter::once((Part::Buildings, buildings))
+        .chain(others)
+        .flat_map(|(part, mesh)| in_pieces(mesh).into_iter().map(move |piece| (part, piece)))
+        .collect()
 }
 
 /// Reads the meshes that [`town_errand`] brought.
@@ -2148,13 +2163,12 @@ fn made_of(making: Making) -> MadeBuilt {
         lights,
         things,
         buildings,
-        meshes: mut others,
+        meshes,
         found,
         file_bytes,
         ..
     } = making;
-    let mut meshes = vec![(Part::Buildings, buildings)];
-    meshes.append(&mut others);
+    let meshes = meshes_of(buildings, meshes);
     let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
     let Found {
         signs,
@@ -2208,10 +2222,10 @@ fn made_of(making: Making) -> MadeBuilt {
             bins,
             escalators,
             near: false,
+            file_bytes,
             goods: Default::default(),
         },
         meshes,
-        file_bytes,
         low_m: f64::from(low),
         high_m: f64::from(high),
     }
@@ -2265,18 +2279,13 @@ impl TileContent for BuiltContent {
         let MadeBuilt {
             mut drawn,
             meshes,
-            file_bytes,
             low_m,
             high_m,
         } = made;
-        let mut size = file_bytes;
         for (part, mesh) in meshes {
-            match self.add_part(render, part, mesh, &mut drawn) {
-                Ok(bytes) => size += bytes,
-                Err(error) => {
-                    self.release(render, &drawn);
-                    return Err(error.to_string());
-                }
+            if let Err(error) = self.add_part(render, part, mesh, &mut drawn) {
+                self.release(render, &drawn);
+                return Err(error.to_string());
             }
         }
         self.note_ruins(id, &drawn.buildings);
@@ -2286,8 +2295,8 @@ impl TileContent for BuiltContent {
         let _ = self.redraw_buildings(render, id, &mut drawn, false);
         let _ = self.redraw_lights(render, id, &mut drawn, false);
         Ok(Built {
+            bytes: drawn.bytes(),
             drawn,
-            bytes: size,
             low_m,
             high_m,
         })
@@ -2377,9 +2386,8 @@ impl BuiltLayer {
     /// The layer's own settings, with so many bytes of memory that the terrain does without.
     fn with_lent(settings: QualitySettings, lent_bytes: u64) -> QualitySettings {
         QualitySettings {
-            tile_memory_bytes: ((settings.tile_memory_bytes as f64 * MEMORY_SHARE) as u64
-                + lent_bytes)
-                .saturating_sub(NEAR_BYTES),
+            tile_memory_bytes: (settings.tile_memory_bytes as f64 * MEMORY_SHARE) as u64
+                + lent_bytes,
             ..settings
         }
     }
@@ -2410,6 +2418,23 @@ impl BuiltLayer {
     /// What the layer holds, as of the last update.
     pub fn stats(&self) -> LayerStats {
         self.tiles.stats()
+    }
+
+    /// What the kinds of surface of the tiles that are drawn take together, in bytes, the
+    /// largest first.
+    pub(crate) fn weights(&self) -> Vec<(String, u64)> {
+        let mut weights: Vec<(String, u64)> = Vec::new();
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        for (id, part) in shown.flat_map(|(id, drawn, _)| drawn.parts.iter().map(move |p| (id, p)))
+        {
+            let name = format!("{:?}{}", part.part, id.level);
+            match weights.iter_mut().find(|(other, _)| *other == name) {
+                Some((_, bytes)) => *bytes += part.bytes,
+                None => weights.push((name, part.bytes)),
+            }
+        }
+        weights.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+        weights
     }
 
     /// The state being drawn: the one asked for, or `base` when the tileset
@@ -3417,6 +3442,8 @@ impl BuiltLayer {
         view: &View,
         error_scale: f64,
     ) {
+        // Those near by, or damaged, were drawn again since.
+        self.tiles.weigh(DrawnBuilt::bytes);
         // The shared materials live as long as the layer; the
         // renderer frees them with everything else when it shuts down.
         self.tiles.update(ports, inbox, view, error_scale);

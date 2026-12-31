@@ -77,7 +77,7 @@ pub fn compass_words(bearing_rad: f64) -> &'static str {
 
 /// A distance as people say it: `50 metres`, `about 400 metres`,
 /// `about 2 kilometres`.
-fn distance_words(distance_m: f64) -> String {
+pub(crate) fn distance_words(distance_m: f64) -> String {
     if distance_m < 100.0 {
         format!("{} metres", ((distance_m / 10.0).round() * 10.0).max(10.0))
     } else if distance_m < 950.0 {

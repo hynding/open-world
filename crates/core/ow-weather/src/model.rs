@@ -13,7 +13,7 @@ use ow_rules::rule_struct;
 use ow_sky::WorldTime;
 
 use crate::calendar::{civil_date, days_in_month};
-use crate::{Climate, LandWind, LowCloud, Month, Weather, WeatherKind};
+use crate::{Climate, FarRain, LandWind, LowCloud, Month, Weather, WeatherKind};
 
 /// The number of seconds in an hour.
 const SECONDS_PER_HOUR: f64 = 3_600.0;
@@ -760,7 +760,15 @@ impl WeatherModel {
             sea_c: month.sea_c,
             low_cloud,
             land: LandWind::NONE,
+            far_rain: FarRain::NONE,
         }
+    }
+
+    /// The rain at a moment where changes of the weather come so many seconds late, in
+    /// millimetres per hour.
+    pub(crate) fn rain_mm_h(&self, time: WorldTime, late_s: f64) -> f64 {
+        let conditions = self.conditions_at(self.local_seconds(time) - late_s).0;
+        conditions.rain_mm_h * self.rules.rain_scale.max(0.0)
     }
 
     /// How wet the ground is at a local time, 0 to 1: the rain of the

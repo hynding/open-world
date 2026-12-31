@@ -62,7 +62,9 @@ pub use handover::{
 };
 pub use home::KeptHome;
 pub use keepsake::{read_look, read_weather, write_look, write_weather};
-pub use lasting::{KeptBearing, KeptDog, KeptMark, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PLAYERS};
+pub use lasting::{
+    KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PETS, MAX_KEPT_PLAYERS,
+};
 pub use laws::{LAWS_FORMAT_VERSION, LAWS_MAGIC, MOST_ASKED_BYTES, Wanted, WorldLaws};
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,

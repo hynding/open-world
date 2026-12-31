@@ -769,6 +769,30 @@ impl Hud {
         }
     }
 
+    /// Breaks the words in the lower middle of a window `wide_px` logical pixels wide, which
+    /// has no small map, where they are wider than it, and keeps them clear of credits that
+    /// reach `credits_px` up it.
+    pub fn break_words(widgets: &mut [PlacedWidget], wide_px: f32, credits_px: f32) {
+        let room_px = (wide_px - 2.0 * MARGIN_PX).max(LEAST_ROOM_PX);
+        for placed in widgets {
+            if placed.anchor == Anchor::BottomCenter
+                && let Widget::Text { text, size_px, .. } = &mut placed.widget
+            {
+                let lines: Vec<String> = text
+                    .lines()
+                    .flat_map(|line| broken_to(line, room_px, *size_px))
+                    .collect();
+                let widest_px = lines
+                    .iter()
+                    .map(|line| text_width_px(line, *size_px))
+                    .fold(0.0, f32::max);
+                let up_px = placed.offset_px[1].min(-credits_px - BESIDE_MAP_PX);
+                placed.offset_px = [-0.5 * widest_px, up_px];
+                *text = lines.join("\n");
+            }
+        }
+    }
+
     /// Writes what is at the left of a window `wide_px` logical pixels wide smaller where it
     /// would reach over the right edge. The lines of a list are as far apart as ever, so one
     /// may not be broken in two, and each is pointed at where it was.
@@ -856,7 +880,8 @@ impl Hud {
 
     /// Moves what the player is told, at the top of a window `wide_px` logical pixels wide,
     /// left until it is clear of what is at the right, such as the time and the weather, and
-    /// down until it lies over no text that begins at the left, such as a long task.
+    /// down until it lies over no text that begins at the left, such as a long task. What is
+    /// at the right is moved down in the same way.
     pub fn clear_task(widgets: &mut [PlacedWidget], wide_px: f32) {
         let text_of = |placed: &PlacedWidget, anchor: Anchor| match &placed.widget {
             Widget::Text { text, size_px, .. } if placed.anchor == anchor => {
@@ -873,6 +898,19 @@ impl Hud {
             })
             .collect();
         left.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        // What is at the right goes under a long line from the left, as the radio under the speed.
+        for placed in widgets.iter_mut() {
+            let Some((width_px, line_px)) = text_of(placed, Anchor::TopRight) else {
+                continue;
+            };
+            let [x, y] = &mut placed.offset_px;
+            for [right_px, top_px, bottom_px] in &left {
+                let meets = wide_px + *x - width_px < right_px + BESIDE_MAP_PX;
+                if meets && *y < *bottom_px && *y + line_px > *top_px {
+                    *y = bottom_px + BESIDE_MAP_PX;
+                }
+            }
+        }
         let right: Vec<[f32; 3]> = widgets
             .iter()
             .filter_map(|placed| {
@@ -1489,6 +1527,41 @@ mod tests {
             kind,
             ..Road::default()
         }
+    }
+
+    #[test]
+    fn words_about_keys_are_broken_in_a_narrow_window_and_clear_of_the_credits() {
+        let said = "Space takes the picture, V turns it round, P puts it away.\nG blurs.";
+        let words = |wide_px, credits_px| {
+            let mut placed = [PlacedWidget {
+                anchor: Anchor::BottomCenter,
+                offset_px: [-200.0, -52.0],
+                widget: Widget::Text {
+                    text: said.to_owned(),
+                    size_px: 16.0,
+                    color: [1.0; 4],
+                },
+            }];
+            Hud::break_words(&mut placed, wide_px, credits_px);
+            let [placed] = placed;
+            let Widget::Text { text, .. } = placed.widget else {
+                unreachable!()
+            };
+            (text, placed.offset_px)
+        };
+        let (wide, [_, up_px]) = words(1600.0, 34.0);
+        assert_eq!(
+            (wide.as_str(), up_px),
+            (said, -52.0),
+            "a wide window is as it was"
+        );
+        let (narrow, [left_px, up_px]) = words(360.0, 90.0);
+        assert!(narrow.lines().count() > 2, "{narrow}");
+        for line in narrow.lines() {
+            assert!(text_width_px(line, 16.0) <= 360.0, "{line}");
+        }
+        assert!(left_px >= -180.0 && up_px < -90.0, "{left_px} {up_px}");
+        assert_eq!(narrow.replace('\n', " "), said.replace('\n', " "));
     }
 
     #[test]
@@ -2119,6 +2192,39 @@ mod tests {
         assert_eq!(usual, Hud::told(String::new()).offset_px[1]);
         let under = told_at_px("On to the turn. (76 m north-west)  0:12 of 2:40, and on");
         assert!((20.0..60.0).contains(&(under - usual)), "{under}");
+    }
+
+    #[test]
+    fn what_is_at_the_right_goes_under_a_long_line_from_the_left() {
+        let line = |anchor, x, y, text: &str| PlacedWidget {
+            anchor,
+            offset_px: [x, y],
+            widget: Widget::Text {
+                text: text.to_owned(),
+                size_px: 16.0,
+                color: [1.0; 4],
+            },
+        };
+        let radio_at_px = |wide_px: f32| {
+            let mut widgets = [
+                line(
+                    Anchor::TopLeft,
+                    14.0,
+                    50.0,
+                    "48 km/h  gear 2  3270 rpm  fuel 100%",
+                ),
+                line(
+                    Anchor::TopRight,
+                    -14.0,
+                    56.0,
+                    "Radio: off   (, and . turn the dial)",
+                ),
+            ];
+            Hud::clear_task(&mut widgets, wide_px);
+            widgets[1].offset_px[1]
+        };
+        assert_eq!(radio_at_px(1280.0), 56.0);
+        assert!(radio_at_px(480.0) >= 50.0 + 16.0 * LINE_SHARE);
     }
 
     #[test]

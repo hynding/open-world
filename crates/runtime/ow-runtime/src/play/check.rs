@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 mod along;
 mod animals;
 mod apart;
+mod asking;
 mod attempt;
 mod attempt_mission;
 #[cfg(test)]
@@ -123,6 +124,7 @@ mod mail;
 mod manners;
 mod market;
 mod medics;
+mod meters;
 mod mission_together;
 mod missions;
 mod mods;
@@ -137,6 +139,7 @@ mod parts;
 mod pass;
 mod passengers;
 mod pet;
+mod pets;
 mod phone;
 mod pile;
 mod pool;
@@ -212,6 +215,7 @@ mod yards;
 pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
 pub use apart::{ApartReport, check_apart};
+pub use asking::{AskingReport, check_asking};
 pub use attempt::{Attempt, attempt_scenario};
 pub use attempt_mission::{MissionAttempt, attempt_mission};
 pub use bench::{BenchReport, check_bench};
@@ -302,6 +306,7 @@ pub use mail::{MailReport, check_mail};
 pub use manners::{MannersReport, check_manners};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
+pub use meters::{MeterReport, check_meters};
 pub use mission_together::{MissionTogetherReport, check_mission_together};
 pub use missions::{MissionReport, check_missions};
 pub use mods::{ModsReport, check_mods};
@@ -316,6 +321,7 @@ pub use parts::{PartsReport, check_parts};
 pub use pass::{PassReport, check_pass};
 pub use passengers::{PassengersReport, check_passengers};
 pub use pet::{PetReport, check_pet};
+pub use pets::{PetsReport, check_pets};
 pub use phone::{PhoneReport, check_phone};
 pub use pile::{PileReport, check_pile};
 pub use pool::{PoolReport, check_pool};
@@ -668,6 +674,8 @@ pub(super) struct Coast {
     drinks_at_m: Option<((f64, f64), (f64, f64))>,
     /// Where a fire hydrant stands, in metres east and north of the start.
     hydrant_at_m: Option<(f64, f64)>,
+    /// Where a parking meter stands, in metres east and north of the start.
+    meter_at_m: Option<(f64, f64)>,
     /// How far north of the start the middle of a tower stands, in metres, with a
     /// street before it.
     tower_north_m: Option<f64>,
@@ -788,6 +796,7 @@ impl Coast {
             bench_at_m: None,
             drinks_at_m: None,
             hydrant_at_m: None,
+            meter_at_m: None,
             tower_north_m: None,
             hall_north_m: None,
             shop_kind: ShopKind::Grocery,
@@ -1619,6 +1628,7 @@ impl Coast {
             (FittingKind::Fountain, self.drinks_at_m.map(|at| at.0)),
             (FittingKind::VendingMachine, self.drinks_at_m.map(|at| at.1)),
             (FittingKind::Hydrant, self.hydrant_at_m),
+            (FittingKind::Meter, self.meter_at_m),
             (FittingKind::BicycleStand, self.bicycle_stand_at_m),
         ] {
             let Some((east_m, north_m)) = at_m else {

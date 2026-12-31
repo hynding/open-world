@@ -33,7 +33,7 @@ mod voice;
 pub use animation::NullAnimation;
 pub use audio::NullAudio;
 pub use codec::NullCodec;
-pub use dialogue::NullDialogue;
+pub use dialogue::{NullDialogue, ScriptedDialogue};
 pub use files::MemoryFiles;
 pub use geodata::NullGeodata;
 pub use hub::{HubNet, LinkQuality, NetHub};

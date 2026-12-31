@@ -1,7 +1,7 @@
 //! The weather of one moment at one place, and what it does to other
 //! things.
 
-use crate::{LandWind, LowCloud, WeatherKind};
+use crate::{FarRain, LandWind, LowCloud, WeatherKind};
 
 /// The height above the ground at which wind is stated, in metres.
 const WIND_REFERENCE_HEIGHT_M: f64 = 10.0;
@@ -69,6 +69,9 @@ pub struct Weather {
     pub low_cloud: LowCloud,
     /// What the land here does to the wind. The numbers above are those over open land.
     pub land: LandWind,
+    /// The rain some way off, where it is not known already by the numbers above. Only what
+    /// a player is told has it.
+    pub far_rain: FarRain,
 }
 
 impl Default for Weather {
@@ -96,6 +99,7 @@ impl Weather {
             sea_c: 17.0,
             low_cloud: LowCloud::NONE,
             land: LandWind::NONE,
+            far_rain: FarRain::NONE,
         }
     }
 

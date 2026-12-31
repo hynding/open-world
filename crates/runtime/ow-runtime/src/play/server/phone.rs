@@ -181,6 +181,18 @@ impl PlayServer {
             .collect()
     }
 
+    /// When the sea is next highest and lowest after a moment.
+    pub(super) fn tides_after(&self, now: WorldTime) -> (Option<WorldTime>, Option<WorldTime>) {
+        let level_m = |at: WorldTime| self.swell.tide.level_at_julian_day_m(at.julian_day());
+        let rises = |at: WorldTime| level_m(at.plus_seconds(LOOKS_EVERY_S)) > level_m(at);
+        (turns(now, |at| !rises(at)), turns(now, rises))
+    }
+
+    /// When the sun next sets at a place after a moment.
+    pub(super) fn sunset_after(&self, now: WorldTime, place: Geodetic) -> Option<WorldTime> {
+        turns(now, |at| sun_elevation_rad(at, place) <= RISES_AT_RAD)
+    }
+
     /// The lines of a phone.
     pub(super) fn phone_lines(
         &self,
@@ -240,10 +252,9 @@ impl PlayServer {
                 let is_up = |at| sun_elevation_rad(at, player.place) > RISES_AT_RAD;
                 let level_m =
                     |at: WorldTime| self.swell.tide.level_at_julian_day_m(at.julian_day());
-                let rises = |at: WorldTime| level_m(at.plus_seconds(LOOKS_EVERY_S)) > level_m(at);
                 for (what, at) in [
                     ("Sunrise", turns(now, is_up)),
-                    ("Sunset", turns(now, |at| !is_up(at))),
+                    ("Sunset", self.sunset_after(now, player.place)),
                 ] {
                     lines.extend(at.map(|at| format!("{what} at {}", clock(at))));
                 }
@@ -256,10 +267,8 @@ impl PlayServer {
                     eclipse_ahead(now, player.place)
                         .map(|(kind, at, share)| eclipse_words(kind, &clock(at), share)),
                 );
-                for (what, at) in [
-                    ("High", turns(now, |at| !rises(at))),
-                    ("Low", turns(now, rises)),
-                ] {
+                let (high, low) = self.tides_after(now);
+                for (what, at) in [("High", high), ("Low", low)] {
                     lines.extend(
                         at.map(|at| format!("{what} tide at {}, {:.1} m", clock(at), level_m(at))),
                     );
