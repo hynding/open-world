@@ -3549,6 +3549,7 @@ Next stop {} = المحطة التالية {}
 {} in {} m = {} بعد {} م
 {} in {} km = {} بعد {} كم
 Limit {} km/h = السرعة القصوى {} كم/س
+The track ends here = تنتهي السكة هنا
 Wait here, another train has the track ahead = انتظر هنا، قطار آخر يشغل السكة أمامك
 Press {} to drive from the other end = اضغط {} للقيادة من الطرف الآخر
 Points in {} set to left, steer to change them = المحول بعد {} موجه إلى اليسار، انعطف لتغييره

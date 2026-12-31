@@ -14,7 +14,9 @@ mod cab;
 mod crossings;
 mod makeup;
 
-pub(super) use cab::{Controls, DRIVEN_FASTER, Hands, ROLLS_M_S2, distance_words, limit_words};
+pub(super) use cab::{
+    Controls, DRIVEN_FASTER, Hands, ROLLS_M_S2, TRACK_ENDS, distance_words, limit_words,
+};
 
 use super::PlayServer;
 use super::struck::Oncoming;
@@ -253,6 +255,8 @@ struct Train {
     hooted: (Option<DVec3>, f64),
     /// The fastest it may go now, in metres per second.
     allowed_m_s: f64,
+    /// Whether the track ends before its nose.
+    at_the_end: bool,
 }
 
 /// The tracks and stations of a tile.
@@ -845,6 +849,7 @@ impl Railway {
             driver: None,
             hooted: (None, 0.0),
             allowed_m_s: 0.0,
+            at_the_end: false,
         });
         self.trains.last_mut()
     }
@@ -1273,6 +1278,7 @@ impl Railway {
                 continue;
             };
             train.allowed_m_s = allowed_m_s;
+            train.at_the_end = at_the_end;
             let gives_up = train.waits_s > rules.gives_way_after_s.max(1.0) * GIVES_UP_AFTER;
             if !train.consist.stays_on(&self.rails) || (is_unseen && gives_up) {
                 leaving.push(index);
@@ -1622,6 +1628,11 @@ impl Railway {
                 id: train.id,
                 name: if is_freight { "freight train" } else { "train" },
                 place,
+                heading_rad: if is_freight || train.is_driven() {
+                    front.heading_rad
+                } else {
+                    car.heading_rad
+                },
                 speed_m_s: train.speed_m_s,
                 doors,
                 is_open,

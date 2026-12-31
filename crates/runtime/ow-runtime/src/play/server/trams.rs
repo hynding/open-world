@@ -6,7 +6,7 @@
 //! wait for cars, but they brake for whoever is on the track.
 
 use super::PlayServer;
-use super::railway::{Controls, DRIVEN_FASTER, ROLLS_M_S2, limit_words};
+use super::railway::{Controls, DRIVEN_FASTER, ROLLS_M_S2, TRACK_ENDS, limit_words};
 use super::struck::Oncoming;
 use super::traffic::{Cab, car_body, car_transform, tile_seed};
 use crate::play::GroundTiles;
@@ -837,6 +837,11 @@ impl Trams {
                 id: tram.id,
                 name: "tram",
                 place: on_the_floor(half.place),
+                // In a bend its front faces another way than its middle.
+                heading_rad: match tram.halves.first() {
+                    Some(front) if tram.driver.is_some() => front.heading_rad,
+                    _ => half.heading_rad,
+                },
                 speed_m_s: tram.speed_m_s,
                 doors: tram.doors().collect(),
                 is_open: tram.is_at_stop()
@@ -912,7 +917,11 @@ impl Trams {
     /// What the driver of a tram reads.
     pub(super) fn cab_words(&self, id: u64) -> Option<String> {
         let tram = self.trams.iter().find(|tram| tram.id == id)?;
-        let limit = limit_words(tram.allowed_m_s);
+        let limit = if tram.may_turn && tram.allowed_m_s < STANDS_BELOW_M_S {
+            TRACK_ENDS.to_owned()
+        } else {
+            limit_words(tram.allowed_m_s)
+        };
         Some(if tram.may_turn {
             format!("{limit}. Press Q to drive from the other end")
         } else {
