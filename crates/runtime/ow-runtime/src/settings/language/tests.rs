@@ -306,6 +306,7 @@ fn every_book_has_what_the_others_have() {
 
 #[test]
 fn every_line_of_the_settings_is_in_every_book() {
+    use crate::devices::InHand;
     use crate::settings::{Menu, Settings};
     use ow_port_platform::Key;
     let digits = [
@@ -319,8 +320,17 @@ fn every_line_of_the_settings_is_in_every_book() {
     ];
     let mut ways: Vec<Vec<Key>> = vec![Vec::new()];
     ways.extend(digits[..4].iter().map(|digit| vec![*digit]));
-    for page in [Key::Digit4, Key::Digit8, Key::Digit9] {
+    for page in [digits[0], digits[1], digits[3], Key::Digit8, Key::Digit9] {
         ways.push(vec![Key::Digit3, page]);
+    }
+    ways.push(vec![Key::Digit3, Key::Digit4, Key::Digit7]);
+    ways.push(vec![Key::Digit3, Key::Digit4, Key::Digit8]);
+    // Every curve and every use of tilting.
+    for more in 0..4 {
+        let sticks = [Key::Digit3, Key::Digit4, Key::Digit3].into_iter();
+        ways.push(sticks.chain([Key::Digit5].repeat(more)).collect());
+        let touch = [Key::Digit3, Key::Digit2].into_iter();
+        ways.push(touch.chain([Key::Digit4].repeat(more)).collect());
     }
     // The physics, as each of its choices reads one after the other.
     for (choice, times) in [(Key::Digit1, 3), (Key::Digit2, 5), (Key::Digit3, 1)] {
@@ -345,8 +355,21 @@ fn every_line_of_the_settings_is_in_every_book() {
     // Named the same by everyone.
     let same = |line: &str| line.contains("English") || line.contains("Shift");
     for language in [Language::Spanish, Language::Arabic] {
-        for way in &ways {
+        // With a gamepad and a phone in the hand, and without.
+        let held = InHand {
+            make: Some(7),
+            away: Some((0.04, 0.02)),
+            can_tilt: true,
+            lean_deg: Some(12.0),
+        };
+        let asked = InHand {
+            can_tilt: true,
+            ..InHand::default()
+        };
+        let hands = [InHand::default(), asked, held];
+        for (way, in_hand) in ways.iter().flat_map(|way| hands.map(|hand| (way, hand))) {
             let (mut menu, mut settings) = (Menu::new(), Settings::default());
+            menu.know(in_hand);
             for key in way {
                 menu.press(*key, &mut settings);
             }
@@ -800,4 +823,87 @@ fn building_a_place_is_in_every_book() {
         }
     }
     assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
+fn the_games_on_the_pier_are_told() {
+    for (line, said) in [
+        (
+            "Milk bottles. Press E to play for $5.00",
+            "Botellas de leche. Pulsa E para jugar por $5.00",
+        ),
+        (
+            "Balls left: 2. Bottles down: 4. Press Q to throw",
+            "Bolas restantes: 2. Botellas derribadas: 4. Pulsa Q para lanzar",
+        ),
+        (
+            "[####-----|----]. Press Q to let go at the line",
+            "[####-----|----]. Pulsa Q para soltar en la línea",
+        ),
+        (
+            "[####-----------]. Press Q to let go: more power reaches farther",
+            "[####-----------]. Pulsa Q para soltar: con más fuerza llega más lejos",
+        ),
+        (
+            "Points: 7. The best here: 12. Press Q to play again for $1.00. Press E to leave",
+            "Puntos: 7. El récord aquí: 12. Pulsa Q para volver a jugar por $1.00. Pulsa E para dejarlo",
+        ),
+        (
+            "Walk to choose a hole. Press Q to strike, or 1 to 9 for a hole",
+            "Camina para elegir un agujero. Pulsa Q para golpear, o de 1 a 9 para un agujero",
+        ),
+        (
+            "You won. Toy robot: yours",
+            "Has ganado. Robot de juguete: ahora es tuyo",
+        ),
+        (
+            "Giant bear: you need 300 tickets. You have 12 tickets",
+            "Oso gigante: necesitas 300 boletos. Tienes 12 boletos",
+        ),
+        ("8 Giant bear: 300 tickets", "8 Oso gigante: 300 boletos"),
+        ("0 Close", "0 Cerrar"),
+    ] {
+        assert_eq!(spanish(line), said);
+    }
+    for kind in ow_games::PierGameKind::ALL {
+        let name = kind.name();
+        assert_ne!(spanish(name), name);
+    }
+}
+
+#[test]
+fn what_nobody_planned_is_told() {
+    for (text, said) in [
+        (
+            "Noor left the trail and did not come back. Look about 150 m to the north-east, and listen.",
+            "Noor dejó el sendero y no ha vuelto. Busca a unos 150 m al noreste y escucha.",
+        ),
+        (
+            "Noor! I was so worried. Take this for your trouble: $40.00.",
+            "¡Noor! Qué preocupación. Toma esto por la molestia: $40.00.",
+        ),
+        (
+            "An aeroplane is in trouble! It comes down in the water, 120 m to the west.",
+            "¡Un avión está en apuros! Baja en el agua, a 120 m al oeste.",
+        ),
+        (
+            "The road cracks and sags, 24 m to the south. Keep away!",
+            "La calzada se agrieta y se hunde, a 24 m al sur. ¡No te acerques!",
+        ),
+        (
+            "The pilot is in the water, 80 m to the south.",
+            "Hay un piloto en el agua, a 80 m al sur.",
+        ),
+        (
+            "Somebody calls for help, to the east.",
+            "Alguien pide ayuda, al este.",
+        ),
+        (
+            "Press E to ask the pilot if they are hurt",
+            "Pulsa E para preguntar si hay heridas",
+        ),
+        ("The road has fallen in!", "¡La calzada se ha hundido!"),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
 }

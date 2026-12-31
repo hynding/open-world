@@ -1,4 +1,5 @@
-//! Games people play with a ball or at a board, and laps on a running track.
+//! Games people play with a ball or at a board, those of a pier and its arcade, and laps on a
+//! running track.
 //!
 //! A game here knows its court, its ball, its rules and how someone who
 //! knows it plays. It knows nothing of the world around the court: whoever
@@ -8,6 +9,7 @@ mod basketball;
 mod chess;
 mod golf;
 mod laps;
+mod pier;
 mod rings;
 mod tennis;
 mod volleyball;
@@ -18,6 +20,13 @@ pub use basketball::{
 pub use chess::{Chess, ChessMove, ChessPiece, ChessRules, ChessSide, ChessState, square_name};
 pub use golf::{Club, Golf, GolfEvent, GolfPhase, GolfRules, Links, Turf, putt_power, score_name};
 pub use laps::{LapClock, LapNews, LapRules, Runner};
+pub use pier::{
+    BALLOON_M, BEST_POWER, BOTTLE_M, BOTTLES_AT_M, CLAW_FLOOR_M, CLAW_REACH_M, GOPHER_TOP_M, NECKS,
+    PIER_EYE_M, PIER_STANDS_M, PierEvent, PierGame, PierGameKind, PierHands, PierLook, PierPart,
+    PierRegular, PierRules, PierStanding, PrizeSize, ROLLER_CUPS, ROLLER_LANE_M, RollerCup,
+    SCREEN_CELLS, SCREEN_HIGH, SCREEN_WIDE, Screen, ScreenTint, Winnings, gopher_hole_at, neck_at,
+    pier_balloon_at, roller_board_at,
+};
 pub use rings::{RING_HANGS_M, RINGS, RINGS_APART_M, RingSwing, RingSwinger, RingsRules};
 pub use tennis::{
     RALLIERS, Rallier, Stroke, Tennis, TennisEvent, TennisFault, TennisPhase, TennisRules,

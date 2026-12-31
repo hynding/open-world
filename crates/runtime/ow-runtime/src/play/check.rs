@@ -52,6 +52,7 @@ mod carousel;
 mod carpentry;
 mod cave;
 mod challenge;
+mod changes;
 mod charging;
 #[cfg(test)]
 mod chess;
@@ -93,6 +94,7 @@ mod friends_share;
 mod garage;
 mod gas;
 mod golf;
+mod groups;
 #[cfg(test)]
 mod habits;
 mod halls;
@@ -145,6 +147,8 @@ mod passengers;
 mod pet;
 mod pets;
 mod phone;
+#[cfg(test)]
+mod pier;
 mod pile;
 mod pool;
 mod poor_lines;
@@ -190,6 +194,7 @@ mod stuck;
 mod sub;
 mod surf;
 mod surge;
+mod surprises;
 mod swim_lead;
 #[cfg(test)]
 mod telescopes;
@@ -247,6 +252,7 @@ pub use carousel::{CarouselReport, check_carousel};
 pub use carpentry::{CarpentryReport, check_carpentry};
 pub use cave::{CaveReport, check_caves};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
+pub use changes::{ChangeReport, check_changes};
 pub use charging::{ChargingReport, check_charging};
 pub use chosen::{ChosenReport, PassedOnReport, check_chosen, check_passed_on};
 pub use climb::{ClimbReport, check_climb};
@@ -294,6 +300,7 @@ pub use friends_share::{FriendsShareReport, check_friends_share};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
+pub use groups::{GroupReport, check_groups};
 pub use halls::{HallReport, check_halls};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
@@ -384,6 +391,7 @@ pub use stuck::{StuckReport, check_stuck};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
+pub use surprises::{SurpriseReport, check_surprises};
 pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use theft::{TheftReport, check_theft};
 pub use thicket::{ThicketReport, check_thicket};
@@ -696,6 +704,8 @@ pub(super) struct Coast {
     bus_road: bool,
     /// Whether houses stand along a street north of the start.
     homes: bool,
+    /// Whether they are the buildings of a school instead.
+    school: bool,
     /// How far north of the start the middle of a tall building of offices is, in metres.
     offices_north_m: Option<f64>,
     /// Whether the ground where the first car stands is paved, and north of it.
@@ -830,6 +840,7 @@ impl Coast {
             grounds: Vec::new(),
             bus_road: false,
             homes: false,
+            school: false,
             offices_north_m: None,
             driveway: false,
             bench_at_m: None,
@@ -1830,7 +1841,15 @@ impl Coast {
         {
             things.roads.push(self.street());
             let homes = collection::HOMES_EAST_M
-                .map(|east_m| self.block(east_m, collection::HOMES_NORTH_M));
+                .map(|east_m| self.block(east_m, collection::HOMES_NORTH_M))
+                .map(|home| Building {
+                    purpose: if self.school {
+                        ow_built::Purpose::School
+                    } else {
+                        home.purpose
+                    },
+                    ..home
+                });
             things.buildings.extend(homes);
         }
         if let Some(north_m) = self.offices_north_m
@@ -2067,6 +2086,8 @@ impl ClientModule for Scripted {
                                 | StandIn::Filming
                                 | StandIn::Drumming
                                 | StandIn::BearingFlag
+                                | StandIn::Placard
+                                | StandIn::Beekeeper
                                 | StandIn::Gowned
                                 | StandIn::Ghost
                                 | StandIn::Witch
@@ -2232,6 +2253,8 @@ struct Session {
     coast: Coast,
     frame: LocalFrame,
     frames: u32,
+    /// How deep holes in the ground may be that opened since it was made, in metres.
+    dug_m: f64,
     lowest_clearance_m: f64,
     top_speed_m_s: f64,
     /// Where the player was the frame before: metres east and north.
@@ -2317,6 +2340,7 @@ impl Session {
             frame: LocalFrame::at(coast.start),
             coast,
             frames: 0,
+            dug_m: 0.0,
             lowest_clearance_m: f64::INFINITY,
             top_speed_m_s: 0.0,
             before: None,
@@ -2486,7 +2510,7 @@ impl Session {
             } else {
                 FEET_SLACK_M
             };
-            if moment.clearance_m < -slack {
+            if moment.clearance_m < -slack - self.dug_m {
                 return Err(format!(
                     "fell through the ground on frame {}: {moment:?}",
                     self.frames

@@ -1760,6 +1760,112 @@ made-of aluminium
 prop telescope 0 0 0 0.8 0.78 0.72
 end model
 
+# == Games of a fair
+
+# A stall of a fair
+model fair-stall
+made-of wood
+prop fair-stall 0 0 0 0.6 0.05 0.04 lit
+end model
+
+# A shelf for milk bottles
+model bottle-shelf
+made-of wood
+prop bottle-shelf 0 0 0 0.6 0.05 0.04
+end model
+
+# A table of bottles for a ring toss
+model bottle-table
+made-of wood
+prop bottle-table 0 0 0 0.05 0.15 0.45
+end model
+
+# A board for darts
+model dart-board
+made-of wood
+prop dart-board 0 0 0 0.05 0.15 0.45
+end model
+
+# A lane to roll a ball up
+model ball-lane
+made-of wood
+prop ball-lane 0 0 0 0.05 0.15 0.45 lit
+end model
+
+# A case with a claw over it
+model claw-case
+made-of steel
+prop claw-case 0 0 0 0.6 0.05 0.04 lit
+end model
+
+# Holes for toy gophers
+model gopher-garden
+made-of wood
+prop gopher-garden 0 0 0 0.05 0.35 0.1 lit
+end model
+
+# A game with a screen
+model game-cabinet
+made-of wood
+prop game-cabinet 0 0 0 0.35 0.05 0.45
+end model
+
+# == Things of a fair
+
+# A milk bottle to knock down
+model milk-bottle
+made-of wood
+prop milk-bottle 0 0 0 0.7 0.05 0.04
+end model
+
+# A ring of rope
+model rope-ring
+made-of cloth
+prop rope-ring 0 0 0 0.7 0.08 0.04
+end model
+
+# A balloon
+model toy-balloon
+made-of plastic
+prop toy-balloon 0 0 0 0.75 0.03 0.03
+end model
+
+# A dart
+model dart
+made-of steel
+prop dart 0 0 0 0.8 0.08 0.05
+end model
+
+# A toy gopher
+model gopher
+made-of plastic
+prop gopher 0 0 0 0.32 0.17 0.07
+end model
+
+# A soft mallet
+model soft-mallet
+made-of plastic
+prop soft-mallet 0 0 0 0.75 0.06 0.05
+end model
+
+# A claw to take toys with
+model crane-claw
+made-of steel
+prop crane-claw 0 0 0 0.8 0.5 0.05
+end model
+
+# A plush dolphin
+model plush-dolphin
+made-of cloth
+prop plush-dolphin 0 0 0 0.12 0.32 0.6
+end model
+
+# A plush octopus
+model plush-octopus
+made-of cloth
+prop plush-octopus 0 0 0 0.55 0.16 0.5
+end model
+
 # === Streets, lights and signs
 
 # == Street

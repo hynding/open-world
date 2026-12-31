@@ -29,6 +29,8 @@ rule_struct! {
         parakeet_share: 0.3,
         /// The share, 0 to 1, of the places on the hills rabbits might be that quail have.
         quail_share: 0.4,
+        /// The share of the groups of sea lions that are harbour seals instead.
+        seal_share: 0.35,
         /// The share of the usual distance at which animals run from someone
         /// who keeps low, 0 to 1.
         crouched_share: 0.45,
@@ -72,6 +74,9 @@ pub enum Species {
     GrayWhale,
     /// A California sea lion: a few that hunt and rest off the beach.
     SeaLion,
+    /// A harbour seal: one or two close in by the rocks, where sea lions might be
+    /// instead. It keeps quiet, and well away from people.
+    HarbourSeal,
     /// A young white shark: on its own in the warm shallows of summer, after
     /// rays and not after people.
     WhiteShark,
@@ -136,7 +141,7 @@ pub(crate) const CATS: [[f32; 4]; 6] = [
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 21] = [
+    pub const ALL: [Species; 22] = [
         Species::Gull,
         Species::Pelican,
         Species::Crow,
@@ -158,6 +163,7 @@ impl Species {
         Species::Parakeet,
         Species::Quail,
         Species::Cat,
+        Species::HarbourSeal,
     ];
 
     /// The species' name.
@@ -172,6 +178,7 @@ impl Species {
             Species::Coyote => "coyote",
             Species::Rabbit => "rabbit",
             Species::GrayWhale => "gray whale",
+            Species::HarbourSeal => "harbour seal",
             Species::SeaLion => "sea lion",
             Species::WhiteShark => "young white shark",
             Species::Raccoon => "raccoon",
@@ -195,6 +202,7 @@ impl Species {
             | Species::Dolphin
             | Species::GrayWhale
             | Species::SeaLion
+            | Species::HarbourSeal
             | Species::WhiteShark => Habitat::Sea,
             Species::Crow
             | Species::Raccoon
@@ -218,7 +226,11 @@ impl Species {
     pub fn swims(self) -> bool {
         matches!(
             self,
-            Species::Dolphin | Species::GrayWhale | Species::SeaLion | Species::WhiteShark
+            Species::Dolphin
+                | Species::GrayWhale
+                | Species::SeaLion
+                | Species::HarbourSeal
+                | Species::WhiteShark
         )
     }
 
@@ -270,6 +282,7 @@ impl Species {
             Species::Deer => 24.0,
             Species::Coyote => 16.0,
             Species::Rabbit => 9.0,
+            Species::HarbourSeal => 11.0,
             Species::SeaLion => 5.0,
             Species::WhiteShark => 7.0,
             Species::Raccoon => 5.0,
@@ -297,6 +310,7 @@ impl Species {
             Species::Coyote => 14.0,
             Species::Rabbit => 0.8,
             Species::GrayWhale => 20_000.0,
+            Species::HarbourSeal => 80.0,
             Species::SeaLion => 90.0,
             Species::WhiteShark => 150.0,
             Species::Raccoon => 7.0,
@@ -324,6 +338,7 @@ impl Species {
             Species::Coyote => (1, 2),
             Species::Rabbit => (2, 4),
             Species::GrayWhale => (1, 2),
+            Species::HarbourSeal => (1, 2),
             Species::SeaLion => (2, 5),
             Species::WhiteShark => (1, 1),
             Species::Raccoon => (1, 4),
@@ -348,6 +363,7 @@ impl Species {
             Species::Coyote => 1.7,
             Species::Rabbit => 0.5,
             Species::GrayWhale => 2.0,
+            Species::HarbourSeal => 1.5,
             Species::SeaLion => 2.2,
             Species::WhiteShark => 1.4,
             Species::Raccoon => 0.6,
@@ -373,6 +389,7 @@ impl Species {
             Species::Hawk => (60.0, 160.0),
             Species::Dolphin => (-3.0, -0.3),
             Species::GrayWhale => (-7.0, -4.5),
+            Species::HarbourSeal => (-2.2, -0.8),
             Species::SeaLion => (-2.5, -0.9),
             Species::WhiteShark => (-1.8, -1.0),
             Species::Deer
@@ -404,6 +421,7 @@ impl Species {
             Species::Coyote => (0.26, 0.66, 1.1),
             Species::Rabbit => (0.13, 0.24, 0.34),
             Species::GrayWhale => (5.0, 2.6, 12.5),
+            Species::HarbourSeal => (0.95, 0.52, 1.65),
             Species::SeaLion => (1.5, 0.75, 2.1),
             Species::WhiteShark => (1.1, 0.8, 2.4),
             Species::Raccoon => (0.24, 0.34, 0.85),
@@ -431,6 +449,7 @@ impl Species {
             Species::Coyote => [0.38, 0.31, 0.22, 1.0],
             Species::Rabbit => [0.27, 0.2, 0.13, 1.0],
             Species::GrayWhale => [0.13, 0.14, 0.15, 1.0],
+            Species::HarbourSeal => [0.3, 0.29, 0.26, 1.0],
             Species::SeaLion => [0.1, 0.06, 0.035, 1.0],
             Species::WhiteShark => [0.2, 0.22, 0.24, 1.0],
             Species::Raccoon => [0.16, 0.15, 0.14, 1.0],
@@ -459,6 +478,7 @@ impl Species {
             Species::Coyote => 110.0,
             Species::Rabbit => 22.0,
             Species::GrayWhale => 320.0,
+            Species::HarbourSeal => 45.0,
             Species::SeaLion => 90.0,
             Species::WhiteShark => 110.0,
             Species::Raccoon => 18.0,
@@ -497,6 +517,7 @@ impl Species {
             Species::Hawk => bump(13.0, 3.5),
             // Under way by day and by night.
             Species::GrayWhale => 0.8,
+            Species::HarbourSeal => 0.4 + 0.3 * day,
             Species::SeaLion => 0.45 + 0.4 * day,
             Species::WhiteShark => 0.3 + 0.5 * day,
             Species::Dolphin => 0.35 + 0.45 * (bump(8.0, 2.5) + bump(17.0, 2.5)).min(1.0),
@@ -549,6 +570,7 @@ impl Species {
         match self {
             Species::GrayWhale => 8.5,
             Species::Dolphin => 3.5,
+            Species::HarbourSeal => 2.6,
             Species::SeaLion => 3.0,
             Species::WhiteShark => 2.0,
             _ => 0.0,
@@ -561,6 +583,8 @@ impl Species {
     pub(crate) fn surfacing(self) -> (f64, f64) {
         match self {
             Species::GrayWhale => (26.0, -1.9),
+            // It shows no more than its round head.
+            Species::HarbourSeal => (13.0, -0.26),
             Species::SeaLion => (16.0, -0.35),
             Species::WhiteShark => (30.0, -0.66),
             _ => (9.0, 0.35),
@@ -597,8 +621,9 @@ impl Species {
         match self {
             Species::Pelican | Species::Dolphin => 3,
             Species::SeaLion => 2,
-            // Only where a coyote, a raccoon or a hawk might have been.
+            // Only where a coyote, a raccoon, a hawk or a sea lion might have been.
             Species::Bobcat
+            | Species::HarbourSeal
             | Species::MountainLion
             | Species::Skunk
             | Species::Opossum
@@ -623,6 +648,7 @@ impl Species {
             Species::Hawk if drawn < rules.owl_share => Some(Species::Owl),
             Species::Hawk if drawn >= 1.0 - rules.vulture_share => Some(Species::Vulture),
             Species::Crow if drawn < rules.parakeet_share => Some(Species::Parakeet),
+            Species::SeaLion if drawn < rules.seal_share => Some(Species::HarbourSeal),
             Species::Rabbit if drawn < rules.quail_share => Some(Species::Quail),
             _ => None,
         }

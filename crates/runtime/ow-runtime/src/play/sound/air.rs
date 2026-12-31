@@ -475,6 +475,9 @@ fn cave(scene: &SoundScene<'_>, (before_s, now_s): (f64, f64), mixer: &mut Mixer
 
 /// How fast the engines of an airship turn, of those of a light aeroplane.
 const SHIP_PITCH: f32 = 0.62;
+/// How much higher and louder the engines of an air show are than that of a small aeroplane.
+const SHOW_PITCH: f32 = 1.3;
+const SHOW_LOUDER_DB: f32 = 9.0;
 /// Airliners high over, and airships lower down.
 fn airliners(scene: &SoundScene<'_>, mixer: &mut Mixer) {
     for (id, sort, from) in scene.airliners {
@@ -488,6 +491,19 @@ fn airliners(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             Sounding {
                 bus: AudioBus::Ambience,
                 ..sound
+            },
+        );
+    }
+    for (id, from) in scene.show_planes {
+        // No two engines turn quite as fast.
+        let pitch = SHOW_PITCH * (1.0 + 0.012 * *id as f32);
+        mixer.hold(
+            ("air show", *id),
+            Sounding {
+                bus: AudioBus::Ambience,
+                ..Sounding::at(Recipe::Propeller, *from)
+                    .pitched(pitch)
+                    .louder(SHOW_LOUDER_DB)
             },
         );
     }

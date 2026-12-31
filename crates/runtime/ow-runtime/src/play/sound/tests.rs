@@ -24,6 +24,7 @@ struct Listener {
     rides: Vec<Ride>,
     fixed: Vec<FixedSound>,
     airliners: Vec<(u64, AirSort, DVec3)>,
+    show_planes: Vec<(u64, DVec3)>,
     flocks_up: Vec<DVec3>,
     crabs_off: Vec<DVec3>,
     sun_rad: f64,
@@ -65,6 +66,7 @@ impl Listener {
             rides: Vec::new(),
             fixed: Vec::new(),
             airliners: Vec::new(),
+            show_planes: Vec::new(),
             flocks_up: Vec::new(),
             crabs_off: Vec::new(),
             sun_rad: 1.0,
@@ -115,6 +117,7 @@ impl Listener {
             fixed: &self.fixed,
             fireworks_from: Some(Geodetic::from_ecef(aside(500.0))),
             airliners: &self.airliners,
+            show_planes: &self.show_planes,
             flocks_up: &self.flocks_up,
             crabs_off: &self.crabs_off,
             sun_rad: self.sun_rad,
@@ -463,6 +466,9 @@ fn an_airliner_is_heard_as_it_passes_over() {
     listener.airliners.clear();
     listener.run(2.0);
     assert!(!listener.goes_on(Recipe::Airliner));
+    listener.show_planes = vec![(2, here() + up * 300.0)];
+    listener.run(2.0);
+    assert!(listener.goes_on(Recipe::Propeller));
 }
 
 #[test]
@@ -1190,6 +1196,7 @@ fn a_film_is_written_with_as_much_sound_as_it_is_long_and_nothing_comes_late() {
         fixed: &[],
         fireworks_from: None,
         airliners: &[],
+        show_planes: &[],
         flocks_up: &[],
         crabs_off: &[],
         sun_rad: 1.0,

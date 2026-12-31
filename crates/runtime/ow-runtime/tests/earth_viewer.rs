@@ -518,6 +518,7 @@ impl ow_port_platform::PlatformPort for HoldsForward {
         }
     }
     fn set_pointer_captured(&mut self, _captured: bool) {}
+    fn watch_tilt(&mut self, _watched: bool) {}
     fn rumble(&mut self, _: ow_port_platform::Rumble) {}
     fn copy_text(&mut self, _: &str) -> Result<(), String> {
         Ok(())
@@ -706,6 +707,7 @@ impl ow_port_platform::PlatformPort for Types {
             .collect()
     }
     fn set_pointer_captured(&mut self, _captured: bool) {}
+    fn watch_tilt(&mut self, _watched: bool) {}
     fn rumble(&mut self, _: ow_port_platform::Rumble) {}
     fn copy_text(&mut self, _: &str) -> Result<(), String> {
         Ok(())
@@ -793,6 +795,7 @@ impl PlatformPort for Pressed {
         std::mem::take(&mut self.0.lock().unwrap())
     }
     fn set_pointer_captured(&mut self, _captured: bool) {}
+    fn watch_tilt(&mut self, _watched: bool) {}
     fn rumble(&mut self, _: ow_port_platform::Rumble) {}
     fn copy_text(&mut self, _: &str) -> Result<(), String> {
         Ok(())

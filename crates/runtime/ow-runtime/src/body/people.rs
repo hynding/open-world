@@ -349,7 +349,7 @@ impl People {
             .with_paddle(paddles(&body))
             .with_two_blades(kayaks(&body))
             .with_phone(body.kind == StandIn::Filming)
-            .in_costume(Costume::of(body.kind))
+            .in_costume(Costume::of(body.kind, body.shirt))
             .under_umbrella(body.umbrella)
             .reading(stance.arms == Arms::AtPhone)
             .seen_close(fineness == Fineness::Whole)
@@ -365,7 +365,7 @@ impl People {
                 plays(body),
                 (paddles(body), kayaks(body)),
                 body.kind == StandIn::Filming,
-                Costume::of(body.kind),
+                Costume::of(body.kind, body.shirt),
                 body.umbrella,
             )
         };
@@ -514,9 +514,9 @@ fn standing(
         StandIn::Strumming => walks.strumming(turns_rad),
         StandIn::Dancing => Pose::dancing(turns_rad),
         StandIn::Drumming => walks.drumming(turns_rad),
-        StandIn::BearingFlag => walks.holding(true),
+        StandIn::BearingFlag | StandIn::Placard => walks.holding(true),
         StandIn::Gowned => walks.holding(false),
-        StandIn::Ghost | StandIn::Witch => walks,
+        StandIn::Ghost | StandIn::Witch | StandIn::Beekeeper => walks,
         StandIn::Climbing => Pose::climbing(turns_rad),
         StandIn::Struggling => Pose::struggling(turns_rad),
         StandIn::OnLadder => Pose::on_ladder(turns_rad),
@@ -586,6 +586,8 @@ impl Drawn {
                 | StandIn::Drumming
                 | StandIn::Gowned
                 | StandIn::BearingFlag
+                | StandIn::Placard
+                | StandIn::Beekeeper
                 | StandIn::Riding
                 | StandIn::Paddling
                 | StandIn::Kayaking

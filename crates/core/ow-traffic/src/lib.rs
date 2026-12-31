@@ -10,7 +10,7 @@
 //! fill up, and [`EmergencyRules`] when an
 //! ambulance is needed; [`FarRescueRules`] say when a crew has to fetch somebody no road
 //! leads to. [`CollectionRules`] say when garbage trucks come and
-//! [`IceCreamRules`] when ice cream trucks do. A [`BusLine`] is where the buses of a number go.
+//! [`IceCreamRules`] when ice cream trucks do, and [`SchoolRules`] when schools begin and end. A [`BusLine`] is where the buses of a number go.
 //! All of it is plain maths, the same on every
 //! machine.
 
@@ -27,6 +27,7 @@ mod junction;
 mod line;
 mod rails;
 mod refuel;
+mod school;
 mod works;
 
 pub use breakdown::{BreakdownRules, Fault};
@@ -44,4 +45,5 @@ pub use junction::{Arm, Control, Lamp, controls};
 pub use line::{height_on, length_of, place_on};
 pub use rails::{Consist, Leg, PieceId, PointsAhead, Rails, Route, TrackLine};
 pub use refuel::{RefuelRules, cruising_w};
+pub use school::SchoolRules;
 pub use works::WorksRules;

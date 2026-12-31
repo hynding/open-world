@@ -141,6 +141,8 @@ pub struct RoadMark {
 /// What a strip along a road keeps off beside every other road.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeepsOff {
+    /// Ways for cars alone: footpaths and other tracks beside a railway do not stop it.
+    Cars,
     /// The road alone.
     Road,
     /// The strip to park on as well. What is laid along one of two streets that slope apart
@@ -288,10 +290,12 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
         RoadKind::Rail => {
             strips.push(Strip {
                 clear_m: -BED_UNDER_M.1,
+                keeps_off: KeepsOff::Cars,
                 ..Strip::slab(-half_m, half_m, BED_UNDER_M.0, BALLAST_COLOR)
             });
             strips.push(Strip {
                 dashes: Some(SLEEPERS_M),
+                keeps_off: KeepsOff::Cars,
                 ..Strip::slab(
                     -SLEEPER_HALF_M,
                     SLEEPER_HALF_M,
@@ -391,7 +395,8 @@ pub(crate) struct InTheWay {
     roads: BTreeMap<(i64, i64), Vec<Stretch>>,
     /// The numbers of buildings.
     buildings: BTreeMap<(i64, i64), Vec<usize>>,
-    outlines: Vec<Footing>,
+    /// The outlines, each with the height its building begins at, in metres.
+    outlines: Vec<(Footing, f64)>,
     /// The grass between the two halves of wide streets.
     medians: Vec<Footing>,
 }
@@ -496,7 +501,9 @@ impl InTheWay {
                 let here = found.buildings.entry(square).or_default();
                 here.push(found.outlines.len());
             }
-            found.outlines.push(Footing::new(outline));
+            found
+                .outlines
+                .push((Footing::new(outline), f64::from(building.base_m)));
         }
         let medians = tile.areas.iter();
         let medians = medians.filter(|area| area.kind == PavedKind::Median);
@@ -533,7 +540,7 @@ impl InTheWay {
                     && other.is_near(at, clear_m(other))
             })
         });
-        !crossed && !self.is_indoors(at)
+        !crossed && !self.is_built_on(at, height_m)
     }
 
     /// Whether a place is on the grass in the middle of a wide street.
@@ -564,13 +571,19 @@ impl InTheWay {
         (alone && !self.is_on_median(at)).then_some(stretch)
     }
 
-    /// Whether a place is within a building.
+    /// Whether a place is within a building, or under one.
     pub(crate) fn is_indoors(&self, at: Plan) -> bool {
+        self.is_built_on(at, f64::INFINITY)
+    }
+
+    /// Whether a building stands on a place so many metres high. One that begins well over it,
+    /// such as the roof of a platform, does not.
+    fn is_built_on(&self, at: Plan, height_m: f64) -> bool {
         self.buildings.get(&square(at)).is_some_and(|numbers| {
             numbers
                 .iter()
                 .filter_map(|number| self.outlines.get(*number))
-                .any(|outline| outline.holds(at))
+                .any(|(outline, base_m)| *base_m < height_m + OVER_OR_UNDER_M && outline.holds(at))
         })
     }
 }
@@ -784,7 +797,8 @@ impl Laid {
             }
             places.iter().all(|at| {
                 way.clear_of((*at, height_m), own, &|other| match strip.keeps_off {
-                    KeepsOff::Road => strip.clear_m,
+                    KeepsOff::Cars if other.rank.is_none() => ACROSS_ROADS_M,
+                    KeepsOff::Cars | KeepsOff::Road => strip.clear_m,
                     KeepsOff::Parking => strip.clear_m.max(other.parking_m),
                     KeepsOff::Pavement => strip.clear_m.max(other.beside_m),
                 })
@@ -803,7 +817,7 @@ impl Laid {
     ) -> Vec<(f64, f64)> {
         let is_partly = |places: &[Plan; 3], height_m: f64| {
             places.iter().any(|at| way.clear((*at, height_m), own, 0.0))
-                && !places.iter().any(|at| way.is_indoors(*at))
+                && !places.iter().any(|at| way.is_built_on(*at, height_m))
         };
         // On from there in finer steps to where it is all in the other road.
         let on = |mut along_m: f64, sign: f64| {
@@ -1798,7 +1812,36 @@ mod tests {
             .to_vec();
         tile.roads.push(road);
         assert_eq!(of(&tile, RAIL_COLOR).len(), rails.len());
+        // A footpath along it takes nothing away.
+        let crossed = of(&tile, SLEEPER_COLOR).len();
+        let mut path = tile.roads[0].clone();
+        path.kind = RoadKind::Path;
+        tile.roads.push(path);
+        assert_eq!(of(&tile, SLEEPER_COLOR).len(), crossed);
         assert!(of(&tile, SLEEPER_COLOR).len() < sleepers.len());
+    }
+
+    #[test]
+    fn a_street_is_painted_under_a_roof_high_over_it_and_not_in_a_building() {
+        let mut tile = street();
+        let line = tile.roads[0].points.clone();
+        let (a, b) = (line[0].point, line[line.len() - 1].point);
+        let mut roof = crate::tile::tests::sample().buildings[0].clone();
+        let aside = 2e-4;
+        roof.footprint = vec![
+            GeoPoint::new(a.longitude_deg - aside, a.latitude_deg - aside),
+            GeoPoint::new(b.longitude_deg + aside, a.latitude_deg - aside),
+            GeoPoint::new(b.longitude_deg + aside, b.latitude_deg + aside),
+            GeoPoint::new(a.longitude_deg - aside, b.latitude_deg + aside),
+        ];
+        let highest_m = line.iter().map(|p| p.height_m).fold(f32::MIN, f32::max);
+        roof.base_m = highest_m + 4.0;
+        tile.buildings.clear();
+        let open = painted(&tile, &[]).len();
+        tile.buildings = vec![roof];
+        assert_eq!(painted(&tile, &[]).len(), open);
+        tile.buildings[0].base_m = line[0].height_m - 1.0;
+        assert!(painted(&tile, &[]).len() < open);
     }
 
     #[test]

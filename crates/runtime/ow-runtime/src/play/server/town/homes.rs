@@ -64,6 +64,18 @@ impl Home {
         self.gate
     }
 
+    /// Puts its door and the end of its path on the ground. Returns whether there is any.
+    pub(super) fn stands_on(&mut self, ground: &GroundTiles) -> bool {
+        for at in [&mut self.door, &mut self.gate] {
+            let height = ground.surface_m(at.latitude_rad, at.longitude_rad, at.height_m);
+            let Some(height_m) = height else {
+                return false;
+            };
+            at.height_m = height_m;
+        }
+        true
+    }
+
     /// The house of somebody who stands at its door.
     pub(super) fn at_door(door: Geodetic, gate: Geodetic) -> Self {
         Self {

@@ -357,6 +357,21 @@ impl Landmarks {
             .is_some_and(|it| !it.lost.is_empty())
     }
 
+    /// Whether anything of a landmark is gone within so many metres of a place on it, given by
+    /// its place in the list.
+    pub(super) fn has_lost_near(&self, index: usize, at: Vec3, within_m: f32) -> bool {
+        let Some(standing) = self.standing.get(index).filter(|it| !it.lost.is_empty()) else {
+            return false;
+        };
+        standing.works.as_ref().is_some_and(|works| {
+            standing
+                .lost
+                .iter()
+                .filter_map(|piece| works.pieces.get(*piece as usize))
+                .any(|piece| piece.center.distance(at) < within_m)
+        })
+    }
+
     /// Reads what is broken from the damage, if that has changed.
     fn read(&mut self, damage: &Damage, physics: &mut dyn PhysicsPort) {
         let change = damage.book.revision();

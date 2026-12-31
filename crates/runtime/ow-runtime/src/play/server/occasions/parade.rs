@@ -1,16 +1,25 @@
-//! The parade on 4 July: up one side of a street without cars and down the other, again and
-//! again, with people along both sides.
+//! The parade on 4 July, and people who march for something they want: up one side of a street
+//! without cars and down the other, again and again, with people along both sides.
 
 use super::super::PlayServer;
 use super::super::town::festive::Route;
+use super::super::town::festive::way_to;
 use super::super::town::market::is_by_tree;
-use super::{APPEAR_WITHIN_M, Figure, SEEN_WITHIN_M, VANISH_BEYOND_M, nearest_m};
+use super::{
+    APPEAR_WITHIN_M, Figure, Offer, SEEN_WITHIN_M, VANISH_BEYOND_M, is_in_reach, nearest_m,
+};
 use crate::ServerContext;
 use crate::occasion_mesh::FLOAT_M;
+use crate::play::server::Player;
+use crate::surprise_mesh::BANNER_M;
+use ow_agents::Cause;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Vec3, hypot};
+use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::StandIn;
+use ow_sound::NoiseKind;
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 /// How far apart those who watch are along each side, how far outside the way of the parade
@@ -61,6 +70,42 @@ const MARCH: [(f64, f64, StandIn, [f32; 4]); 27] = [
     (48.4, -0.6, StandIn::BearingFlag, BLUE),
     (48.4, 0.7, StandIn::BearingFlag, RED),
 ];
+/// The same of people who march for something: a cloth between two of them ahead, drums, and
+/// signs. The last is how light their shirt is, whose colour is that of what they march for.
+const PROTEST: [(f64, f64, StandIn, f32); 25] = [
+    (0.0, 0.0, StandIn::Banner, 1.0),
+    (0.12, -1.72, StandIn::Person, 1.0),
+    (0.12, 1.72, StandIn::Person, 0.8),
+    (3.0, -0.9, StandIn::Drumming, 0.7),
+    (3.0, 0.8, StandIn::Drumming, 0.7),
+    (5.0, 0.0, StandIn::Placard, 1.2),
+    (6.3, -1.2, StandIn::Placard, 0.8),
+    (6.6, 1.1, StandIn::Person, 1.0),
+    (8.0, -0.2, StandIn::Placard, 1.0),
+    (8.8, -1.4, StandIn::Person, 1.3),
+    (9.4, 1.2, StandIn::Placard, 0.9),
+    (10.9, -0.9, StandIn::Placard, 1.1),
+    (11.2, 0.5, StandIn::Person, 0.8),
+    (12.7, 1.4, StandIn::Placard, 1.0),
+    (13.2, -0.4, StandIn::Placard, 1.3),
+    (14.4, -1.5, StandIn::Person, 1.0),
+    (15.3, 0.6, StandIn::Placard, 0.8),
+    (16.8, -0.7, StandIn::Placard, 1.0),
+    (17.4, 1.3, StandIn::Person, 1.2),
+    (18.6, 0.2, StandIn::Placard, 0.9),
+    (19.9, -1.2, StandIn::Placard, 1.1),
+    (20.3, 1.0, StandIn::Placard, 1.0),
+    (21.8, -0.1, StandIn::Person, 0.9),
+    (22.9, -1.0, StandIn::Placard, 1.2),
+    (23.4, 0.9, StandIn::Placard, 0.8),
+];
+/// The most who watch those.
+const ONLOOKERS_MOST: usize = 16;
+/// How near one of them a player has to be to ask what it is about, and to walk with them, in
+/// metres.
+const ASKS_WITHIN_M: f64 = 2.8;
+const WITH_THEM_M: f64 = 6.0;
+
 /// Those of these numbers are children, and how tall they are against a grown person.
 const CHILDREN: [usize; 4] = [11, 14, 18, 21];
 const CHILD_SHARE: f32 = 0.7;
@@ -150,9 +195,57 @@ impl Loop {
     }
 }
 
+/// What goes through the street.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Procession {
+    /// The parade of 4 July.
+    Parade,
+    /// People who want something.
+    March(Cause),
+}
+
+/// One who goes in it: how far behind the first and how far to the right of the middle, in
+/// metres, what they are, in which colour, and how tall against a grown person.
+type Row = (f64, f64, StandIn, [f32; 4], f32);
+
+impl Procession {
+    fn rows(self) -> Vec<Row> {
+        match self {
+            Self::Parade => {
+                let rows = MARCH.into_iter().enumerate();
+                rows.map(|(number, (behind_m, aside_m, kind, color))| {
+                    let is_child = CHILDREN.contains(&number);
+                    let share = if is_child { CHILD_SHARE } else { 1.0 };
+                    (behind_m, aside_m, kind, color, share)
+                })
+                .collect()
+            }
+            Self::March(cause) => {
+                let [red, green, blue, _] = cause.color();
+                let rows = PROTEST.into_iter();
+                rows.map(|(behind_m, aside_m, kind, light)| {
+                    let shirt = [red * light, green * light, blue * light, 1.0];
+                    (behind_m, aside_m, kind, shirt, 1.0)
+                })
+                .collect()
+            }
+        }
+    }
+
+    /// The most who stand and watch it.
+    fn watched_by(self) -> usize {
+        match self {
+            Self::Parade => WATCHERS_MOST,
+            Self::March(_) => ONLOOKERS_MOST,
+        }
+    }
+}
+
 struct Parade {
+    kind: Procession,
+    rows: Vec<Row>,
     route: Loop,
-    /// Each who goes in it, by their place in [`MARCH`].
+    /// Each who goes in it, by their place in the rows.
     march: Vec<(usize, Figure)>,
     floats: Vec<(usize, BodyId)>,
     watching: Vec<Figure>,
@@ -166,12 +259,25 @@ pub(super) struct Marching {
     now: Option<Parade>,
     /// Whether it was looked at since a player came near.
     seen: bool,
+    /// How long it is until those who march call out again, in seconds.
+    calls_in_s: f64,
+    /// How long each player has walked with those who march, in seconds, and whether they
+    /// were thanked for it.
+    along: BTreeMap<PeerId, (f64, bool)>,
 }
 
 impl Marching {
     pub(super) fn places(&self) -> impl Iterator<Item = Geodetic> {
         let march = self.now.iter().flat_map(|parade| &parade.march);
         march.map(|(_, figure)| figure.place)
+    }
+
+    /// What those who march want, while there are some.
+    pub(super) fn cause(&self) -> Option<Cause> {
+        match self.now.as_ref()?.kind {
+            Procession::March(cause) => Some(cause),
+            Procession::Parade => None,
+        }
     }
 
     pub(super) fn watching(&self) -> usize {
@@ -200,7 +306,7 @@ fn float_body(physics: &mut dyn PhysicsPort, at: ow_math::Transform) -> Option<B
 impl PlayServer {
     /// Has the parade begin on a street without cars near a player, and end.
     pub(super) fn look_for_parade(&mut self, players: &[DVec3], context: &mut ServerContext<'_>) {
-        let is_on = self.has_parade(context.clock.simulated_seconds());
+        let goes = self.procession(context.clock.simulated_seconds());
         let near_m = |along: &[DVec3]| {
             along
                 .iter()
@@ -209,7 +315,7 @@ impl PlayServer {
         };
         if let Some(parade) = &self.occasions.parade.now {
             let away_m = near_m(&parade.along);
-            if away_m < VANISH_BEYOND_M && (is_on || away_m < SEEN_WITHIN_M) {
+            if away_m < VANISH_BEYOND_M && (goes == Some(parade.kind) || away_m < SEEN_WITHIN_M) {
                 return;
             }
             if let Some(parade) = self.occasions.parade.now.take() {
@@ -221,13 +327,14 @@ impl PlayServer {
                 for figure in march.chain(parade.watching) {
                     context.world.despawn(figure.entity);
                 }
+                self.occasions.parade.along.clear();
             }
         }
-        if !is_on {
+        let Some(goes) = goes else {
             // One that begins later on begins before the eyes of whoever is there.
             self.occasions.parade.seen = true;
             return;
-        }
+        };
         let route = self
             .town
             .parade_street(players, APPEAR_WITHIN_M, &self.ground);
@@ -244,12 +351,16 @@ impl PlayServer {
             return;
         }
         // Until the ground is there whoever has just come is still to find it going.
-        let parade = self.set_marching(&route, along, context);
+        let parade = self.set_marching(goes, &route, along, context);
         self.occasions.parade.seen = parade.is_some();
         if let Some(parade) = parade {
             let at = parade.march.first().map(|(_, figure)| figure.place);
             if let Some(at) = at {
-                Self::log_occasion("a parade goes", at, context);
+                let what = match goes {
+                    Procession::Parade => "a parade goes",
+                    Procession::March(_) => "people march",
+                };
+                Self::log_occasion(what, at, context);
             }
             self.occasions.parade.now = Some(parade);
         }
@@ -257,6 +368,7 @@ impl PlayServer {
 
     fn set_marching(
         &self,
+        goes: Procession,
         route: &Route,
         along: Vec<DVec3>,
         context: &mut ServerContext<'_>,
@@ -275,10 +387,11 @@ impl PlayServer {
                 ..at
             }
         };
-        let gone_m = context.clock.simulated_seconds() * self.occasions.holiday.parade_m_s;
+        let gone_m = context.clock.simulated_seconds() * self.goes_m_s(goes);
+        let rows = goes.rows();
         let mut march = Vec::new();
         let mut floats = Vec::new();
-        for (number, (behind_m, aside_m, kind, color)) in MARCH.into_iter().enumerate() {
+        for (number, (behind_m, aside_m, kind, color, share)) in rows.iter().copied().enumerate() {
             // It has to end before it begins.
             let is_float = kind == StandIn::Float;
             if (is_float && !is_clear) || behind_m > route.round_m() - 8.0 {
@@ -286,10 +399,10 @@ impl PlayServer {
             }
             let size = if is_float {
                 FLOAT_M
-            } else if CHILDREN.contains(&number) {
-                Vec3::new(person.x, person.y, person.z) * CHILD_SHARE
+            } else if kind == StandIn::Banner {
+                BANNER_M
             } else {
-                person
+                person * share
             };
             let (at, way_rad) = route.place(gone_m - behind_m, aside_m);
             let place = on_ground(route.world(at));
@@ -302,12 +415,14 @@ impl PlayServer {
             march.push((number, figure));
         }
         let mut rng = SeededRng::new(route.long_m().to_bits());
+        let most = goes.watched_by();
+        let taken = PLACES_TAKEN * most as f64 / WATCHERS_MOST as f64;
         let mut watching = Vec::new();
         let steps = (route.long_m() / WATCHERS_EVERY_M).floor() as u32;
         for (step, side) in (0..=steps).flat_map(|step| [(step, -1.0), (step, 1.0)]) {
             let aside_m = side * (route.lane_m + WATCHERS_ASIDE_M + rng.range(-0.35, 0.5));
             let along_m = (f64::from(step) + rng.range(-0.3, 0.3)) * WATCHERS_EVERY_M;
-            if watching.len() >= WATCHERS_MOST || !rng.chance(PLACES_TAKEN) {
+            if watching.len() >= most || !rng.chance(taken) {
                 continue;
             }
             let (middle, way_rad) = route.middle(along_m.max(0.0));
@@ -333,6 +448,8 @@ impl PlayServer {
             ));
         }
         Some(Parade {
+            kind: goes,
+            rows,
             route,
             march,
             floats,
@@ -341,13 +458,88 @@ impl PlayServer {
         })
     }
 
-    pub(super) fn parade_goes_on(&mut self, context: &mut ServerContext<'_>) {
-        let gone_m = context.clock.simulated_seconds() * self.occasions.holiday.parade_m_s;
+    /// How fast it goes, in metres per second.
+    fn goes_m_s(&self, goes: Procession) -> f64 {
+        match goes {
+            Procession::Parade => self.occasions.holiday.parade_m_s,
+            Procession::March(_) => self.occasions.march.march_m_s,
+        }
+    }
+
+    /// What goes through the streets without cars at a moment, if anything.
+    pub(super) fn procession(&self, seconds: f64) -> Option<Procession> {
+        if self.has_parade(seconds) {
+            return Some(Procession::Parade);
+        }
+        let outdoors = self.weather.outdoor_share();
+        let day = self
+            .occasions
+            .march
+            .on(self.local_hours(seconds), outdoors)?;
+        Some(Procession::March(Cause::of_day(day)))
+    }
+
+    /// Whether a player can ask one of those who march what it is about.
+    pub(super) fn march_offer(&self, player: &Player) -> Option<Offer> {
+        let parade = &self.occasions.parade;
+        let cause = parade.cause()?;
+        parade
+            .places()
+            .any(|at| is_in_reach(player, at, ASKS_WITHIN_M))
+            .then_some(Offer::AskMarch(cause))
+    }
+
+    /// Has those who march call out, and thanks players who go with them.
+    fn march_goes_on(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let rules = self.occasions.march;
+        if self.occasions.parade.cause().is_none() {
+            return;
+        }
+        let places: Vec<Geodetic> = self.occasions.parade.places().collect();
+        let marching = &mut self.occasions.parade;
+        marching.calls_in_s -= dt;
+        if marching.calls_in_s <= 0.0 {
+            marching.calls_in_s = rules.calls_every_s.max(1.0);
+            if let Some(middle) = places.get(places.len() / 2) {
+                self.noise.make(NoiseKind::Chant, middle.to_ecef(), 0.0);
+            }
+        }
+        let mut thanked = Vec::new();
+        for (peer, player) in &self.players {
+            let is_with = player.character.mode == ow_character::Mode::OnFoot
+                && player.driving.is_none()
+                && player.riding.is_none()
+                && places
+                    .iter()
+                    .any(|at| way_to(player.place, *at).0 < WITH_THEM_M);
+            let (with_s, was_thanked) = self.occasions.parade.along.entry(*peer).or_default();
+            if is_with {
+                *with_s += dt;
+                if *with_s > rules.joins_after_s && !*was_thanked {
+                    *was_thanked = true;
+                    thanked.push(*peer);
+                }
+            }
+        }
+        for peer in thanked {
+            self.occasions.watch.marched_along += 1;
+            let said = "Thank you for walking with us. Every one of us counts.";
+            self.tell_of_occasion(peer, said.to_owned(), context);
+        }
+    }
+
+    pub(super) fn parade_goes_on(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        self.march_goes_on(dt, context);
+        let goes = self.occasions.parade.now.as_ref().map(|now| now.kind);
+        let Some(speed_m_s) = goes.map(|goes| self.goes_m_s(goes)) else {
+            return;
+        };
+        let gone_m = context.clock.simulated_seconds() * speed_m_s;
         let Some(parade) = &mut self.occasions.parade.now else {
             return;
         };
         for (number, figure) in &mut parade.march {
-            let Some((behind_m, aside_m, ..)) = MARCH.get(*number) else {
+            let Some((behind_m, aside_m, ..)) = parade.rows.get(*number) else {
                 continue;
             };
             let (at, way_rad) = parade.route.place(gone_m - behind_m, *aside_m);
@@ -365,6 +557,17 @@ impl PlayServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn those_who_march_have_shirts_and_signs_for_the_same_thing() {
+        for cause in Cause::ALL {
+            let rows = Procession::March(cause).rows();
+            assert!(rows.iter().all(|row| Cause::of_color(row.3) == cause));
+            let signs = rows.iter().filter(|row| row.2 == StandIn::Placard);
+            assert!(signs.count() > 10);
+        }
+        assert_eq!(Procession::Parade.rows().len(), MARCH.len());
+    }
 
     #[test]
     fn a_parade_goes_up_one_side_and_down_the_other_without_a_leap() {

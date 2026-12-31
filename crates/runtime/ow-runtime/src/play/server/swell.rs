@@ -55,8 +55,7 @@ impl PlayServer {
     /// How high the sea stands without waves or a storm surge, in metres over
     /// the zero of the ground's heights.
     pub fn tide_level_m(&self) -> f64 {
-        // What a surge or a tsunami adds is shown by itself; what a tsunami takes away
-        // is gone from the sea.
+        // What a tsunami takes away is gone from the sea.
         self.config.ocean.level_m() - self.surges.rise_m().max(0.0)
     }
 

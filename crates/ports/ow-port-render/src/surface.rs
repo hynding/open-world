@@ -307,9 +307,9 @@ pub struct Foam {
 
 impl Foam {
     /// The depths a vertex colour's red of 0 and of 1 stand for, in metres, with the sea where
-    /// its mesh is made: less than 0 is land the tide may cover. [`crate::SeaDesc::tide_m`] is
+    /// its mesh is made: less than 0 is land the tide or a flood may cover. [`crate::SeaDesc::tide_m`] is
     /// added to it.
-    pub const DEPTHS_M: [f32; 2] = [-2.0, 12.0];
+    pub const DEPTHS_M: [f32; 2] = [-6.0, 12.0];
 }
 
 /// How far a surface seen from near stands out or is set back from place to place: windows lie

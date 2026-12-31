@@ -142,12 +142,6 @@ impl DailyRules {
         let mut rng = SeededRng::new(who).fork(PAIR_SALT);
         (rng.next_f64() < self.together_share).then(|| rng.next_u64())
     }
-
-    /// The share of those who would be out alone that are, when some have somebody with them,
-    /// so that as many people are out in all.
-    pub fn alone_share(&self) -> f64 {
-        1.0 / (1.0 + self.together_share.clamp(0.0, 1.0))
-    }
 }
 
 /// How much an hour of the day speaks for going where there is something to eat, from 0.15
@@ -250,13 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn as_many_are_out_with_pairs_as_without() {
-        let rules = DailyRules::default();
-        let pairs = (0..9_000)
-            .filter(|who| rules.walks_with(*who).is_some())
-            .count() as f64
-            / 9_000.0;
-        assert!((rules.alone_share() * (1.0 + pairs) - 1.0).abs() < 0.02);
+    fn people_are_hungry_at_noon() {
         assert!(meal_appeal(12.75) > 0.99 && meal_appeal(16.0) < 0.3);
     }
 }

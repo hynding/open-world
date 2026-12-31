@@ -81,6 +81,7 @@ mod mods;
 mod noise;
 mod pet;
 mod phone;
+mod pier;
 mod places;
 mod power;
 mod quake;
@@ -98,6 +99,7 @@ mod struck;
 mod stuck;
 mod surf;
 mod surge;
+mod surprises;
 mod swell;
 mod thicket;
 pub(crate) mod town;
@@ -178,6 +180,7 @@ pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
+pub use pier::PierWatch;
 pub use places::PlaceWatch;
 pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
@@ -221,12 +224,13 @@ pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
+pub use surprises::{Surprise, SurpriseWatch};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
-    FixtureWatch, FlatsWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
+    FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
     MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch,
     StreetWatch, StrikeWatch, TheftWatch, TillWatch, VisitWatch, VisitedHome,
 };
@@ -276,10 +280,20 @@ const JOINING_CLEAR_M: f64 = 1.0;
 const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
 /// How far from the walls of buildings its middle is, in metres.
 const CAR_ROOM_M: f64 = 2.6;
+/// How far from the side of the sleepers of a track whatever is put out for a new player
+/// stands, besides the room it takes, in metres: trains and trams are wider than their track.
+const TRACK_ROOM_M: f64 = 0.8;
+/// How far along the way the player looks a place for it is looked for when all those round
+/// about are taken, and in what steps, in metres.
+const ALONG_WITHIN_M: f64 = 40.0;
+const ALONG_STEP_M: f64 = 2.0;
 /// Where the middle of the crates and balls is, as for the car, and how far
 /// from the walls of buildings that is, in metres.
 const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
 const LOOSE_ROOM_M: f64 = 2.2;
+/// How far from the front of a stand on a pier whoever plays there and whoever waits are, in
+/// metres.
+const AT_A_STAND_M: f32 = 1.5;
 /// How many ways round a place, and at which shares of the room it needs, a pool is looked for.
 const POOL_WAYS: u32 = 16;
 const POOL_REACHES: [f64; 3] = [0.0, 0.5, 1.0];
@@ -699,6 +713,8 @@ struct Player {
     looks: Option<telescopes::Looks>,
     /// The seat at a chess table they sit on: which table, and 0 for white and 1 for black.
     at_chess: Option<(usize, usize)>,
+    /// The game of a pier they play, and what they do there.
+    at_pier: Option<pier::AtPier>,
     /// How they hang from a row of rings.
     on_rings: Option<rings::OnRings>,
     /// The bus they ride, if they ride one.
@@ -1377,6 +1393,7 @@ pub struct PlayServer {
     lines: lines::Lines,
     felling: ow_destruction::FellingRules,
     chess: chess::Tables,
+    pier: pier::Pier,
     rings: rings::Rows,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
@@ -1419,6 +1436,7 @@ pub struct PlayServer {
     golf: golf::Courses,
     laps: laps::Laps,
     occasions: occasions::Occasions,
+    surprises: surprises::Surprises,
     /// The boats on the berths of harbours.
     berths: berths::Berths,
     power: power::Power,
@@ -1635,14 +1653,19 @@ impl PlayServer {
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
         let mut daily_rules = ow_agents::DailyRules::default();
+        let mut group_rules = ow_agents::GroupRules::default();
+        let mut life_rules = ow_agents::LifeRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
         let mut holiday_rules = ow_agents::HolidayRules::default();
         let mut beach_rules = ow_agents::BeachRules::default();
         let mut find_rules = ow_agents::FindRules::default();
+        let mut march_rules = ow_agents::MarchRules::default();
+        let mut surprise_rules = surprises::Rules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
         let mut ice_cream_rules = ow_traffic::IceCreamRules::default();
+        let mut school_rules = ow_traffic::SchoolRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
         let mut railway_rules = ow_traffic::RailwayRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
@@ -1703,6 +1726,7 @@ impl PlayServer {
         let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut chess_rules = ow_games::ChessRules::default();
+        let mut pier_rules = ow_games::PierRules::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
@@ -1751,14 +1775,23 @@ impl PlayServer {
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
             .and_then(|()| daily_rules.apply(&rules))
+            .and_then(|()| group_rules.apply(&rules))
+            .and_then(|()| life_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| holiday_rules.apply(&rules))
             .and_then(|()| beach_rules.apply(&rules))
             .and_then(|()| find_rules.apply(&rules))
+            .and_then(|()| march_rules.apply(&rules))
+            .and_then(|()| surprise_rules.hiker.apply(&rules))
+            .and_then(|()| surprise_rules.bees.apply(&rules))
+            .and_then(|()| surprise_rules.landing.apply(&rules))
+            .and_then(|()| surprise_rules.sinkhole.apply(&rules))
+            .and_then(|()| surprise_rules.air_show.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
             .and_then(|()| ice_cream_rules.apply(&rules))
+            .and_then(|()| school_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
             .and_then(|()| railway_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
@@ -1817,6 +1850,7 @@ impl PlayServer {
             .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
             .and_then(|()| chess_rules.apply(&rules))
+            .and_then(|()| pier_rules.apply(&rules))
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
@@ -1846,6 +1880,7 @@ impl PlayServer {
         let weather_model =
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
+        let pier = pier::Pier::new(pier_rules, &config.landmarks);
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
         let landmarks =
             landmarks::Landmarks::new(&config.landmarks, mods::Mods::added(&config.mods));
@@ -1860,9 +1895,10 @@ impl PlayServer {
         );
         let laps = laps::Laps::new(lap_rules, config.weather_seed);
         let occasions = occasions::Occasions::new(
-            (holiday_rules, beach_rules, find_rules),
+            (holiday_rules, beach_rules, find_rules, march_rules),
             config.weather_seed,
         );
+        let surprises = surprises::Surprises::new(surprise_rules, config.weather_seed);
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
@@ -1887,7 +1923,14 @@ impl PlayServer {
                 economy,
                 (work_rules, hire_rules, fare_rules, regard_rules),
                 (round_rules, till_rules, trade_rules),
-                (street_rules, run_rules, daily_rules, theft_rules),
+                (
+                    street_rules,
+                    run_rules,
+                    daily_rules,
+                    group_rules,
+                    life_rules,
+                    theft_rules,
+                ),
                 (
                     conflict_rules,
                     law_rules,
@@ -1905,6 +1948,7 @@ impl PlayServer {
                     emergency_rules,
                     collection_rules,
                     ice_cream_rules,
+                    school_rules,
                     refuel_rules,
                     bus_lines,
                 );
@@ -1935,6 +1979,7 @@ impl PlayServer {
             telescopes: telescopes::Telescopes::default(),
             guises: BTreeMap::new(),
             chess: chess::Tables::new(chess_rules),
+            pier,
             rings: rings::Rows::new(rings_rules),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
@@ -1992,6 +2037,7 @@ impl PlayServer {
             golf: golf::Courses::new(golf_rules),
             laps,
             occasions,
+            surprises,
             berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
             bells: bells::Bells::new(bell_rules),
@@ -2098,6 +2144,7 @@ impl PlayServer {
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
             self.chess.rules.rule_set(),
+            self.pier.rules.rule_set(),
             self.rings.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
@@ -2126,6 +2173,12 @@ impl PlayServer {
             self.occasions.holiday.rule_set(),
             self.occasions.beach.rule_set(),
             self.occasions.finds.rule_set(),
+            self.occasions.march.rule_set(),
+            self.surprises.rules.hiker.rule_set(),
+            self.surprises.rules.bees.rule_set(),
+            self.surprises.rules.landing.rule_set(),
+            self.surprises.rules.sinkhole.rule_set(),
+            self.surprises.rules.air_show.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
@@ -2223,6 +2276,8 @@ impl PlayServer {
             PlayerActivity::Down
         } else if player.asleep.is_some() {
             PlayerActivity::Sleeping
+        } else if player.at_pier.is_some() {
+            PlayerActivity::AtGame
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
         } else if player.on_rings.is_some() {
@@ -2554,6 +2609,7 @@ impl PlayServer {
                 sits: None,
                 looks: None,
                 at_chess: None,
+                at_pier: None,
                 on_rings: None,
                 bus: None,
                 shift: None,
@@ -2578,7 +2634,7 @@ impl PlayServer {
             .resource_mut::<crate::Groups>()
             .and_then(|groups| groups.take_beside(peer));
         if let Some(friend) = friend.filter(|_| !back) {
-            self.start_beside(peer, friend);
+            self.start_beside(peer, friend, context);
         }
         // Someone who left at the wheel is back at it, if nobody has
         // taken the car since.
@@ -2830,8 +2886,9 @@ impl PlayServer {
 
     /// Where to put something out that would go `at` metres ahead and to the
     /// right of the start: there, or behind the start or on its other side when
-    /// a building is in the way within `room_m` metres, or water is there. `spot` says
-    /// where such a place is on the map.
+    /// a building or a railway is in the way within `room_m` metres, or water is there. On a
+    /// platform between two tracks it stands on the platform. `spot` says where such a place
+    /// is on the map.
     fn clear_of_buildings(
         &self,
         spot: &dyn Fn(f64, f64) -> Geodetic,
@@ -2842,6 +2899,8 @@ impl PlayServer {
             let place = spot(ahead_m, right_m);
             self.is_dry(place)
                 && !self.is_by_a_pool(place, room_m)
+                && !self.is_by_a_track(place, room_m + TRACK_ROOM_M)
+                && !self.is_in_a_landmark(place, room_m)
                 && !self
                     .ground
                     .built_tiles()
@@ -2850,15 +2909,79 @@ impl PlayServer {
                     .any(|building| is_within(place, building, room_m))
         };
         let (ahead_m, right_m) = at;
-        [
+        let round_about = [
             at,
             (-ahead_m, right_m),
             (-ahead_m, -right_m),
             (ahead_m, -right_m),
-        ]
-        .into_iter()
-        .find(|place| is_clear(*place))
-        .unwrap_or(at)
+        ];
+        let steps = (ALONG_WITHIN_M / ALONG_STEP_M) as u32;
+        let along = (1..=steps).flat_map(|step| {
+            let far_m = ahead_m.abs() + f64::from(step) * ALONG_STEP_M;
+            [(far_m, 0.0), (-far_m, 0.0)]
+        });
+        if let Some(place) = round_about.into_iter().find(|place| is_clear(*place)) {
+            return place;
+        }
+        // Whoever starts within a house finds it there; only a track or a stand on a pier has
+        // to be kept free.
+        let wanted = spot(ahead_m, right_m);
+        let has_to_go = self.is_by_a_track(wanted, room_m + TRACK_ROOM_M)
+            || self.is_in_a_landmark(wanted, room_m);
+        has_to_go
+            .then(|| along.into_iter().find(|place| is_clear(*place)))
+            .flatten()
+            .unwrap_or(at)
+    }
+
+    /// Whether the track of a train or a tram runs within `room_m` metres of a place, over or
+    /// under it too.
+    fn is_by_a_track(&self, place: Geodetic, room_m: f64) -> bool {
+        let frame = LocalFrame::at(place);
+        let flat = |point: &ow_built::RoadPoint| {
+            let point = point.point;
+            let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+            let at = frame.to_local(at.to_ecef());
+            (at.x, -at.z)
+        };
+        let tracks = self
+            .ground
+            .built_tiles()
+            .flat_map(|tile| &tile.roads)
+            .filter(|road| road.kind == ow_built::RoadKind::Rail);
+        tracks.into_iter().any(|road| {
+            let reach_m = room_m + f64::from(road.width_m) / 2.0;
+            let nearby = ow_built::Nearby::new(place, reach_m);
+            road.points.windows(2).any(|ends| match ends {
+                [from, to] => {
+                    nearby.may_meet([&from.point, &to.point])
+                        && origin_from_wall_m(flat(from), flat(to)) < reach_m
+                }
+                _ => false,
+            })
+        })
+    }
+
+    /// Whether a place on the map is within `room_m` metres of a hall of a landmark, or of
+    /// where somebody plays at one of its stands.
+    fn is_in_a_landmark(&self, place: Geodetic, room_m: f64) -> bool {
+        self.config.landmarks.iter().any(|landmark| {
+            let at = Geodetic {
+                height_m: landmark.foot.height_m,
+                ..place
+            };
+            let at = landmark.local(at.to_ecef());
+            let (x, z, room_m) = (at.x, at.z, room_m as f32);
+            let in_hall = landmark.model.rooms.iter().any(|room| {
+                (room.low.x - room_m..room.high.x + room_m).contains(&x)
+                    && (room.low.z - room_m..room.high.z + room_m).contains(&z)
+            });
+            let stands = &landmark.model.games;
+            in_hall
+                || stands
+                    .iter()
+                    .any(|spot| (spot.at.x - x).hypot(spot.at.z - z) < room_m + AT_A_STAND_M)
+        })
     }
 
     /// Whether a place on the ground is neither in a pool nor within reach of the sea, as far
@@ -3041,7 +3164,10 @@ impl PlayServer {
         };
         // Out at sea there is nowhere to put them, and from a steep hillside they would roll.
         let is_unfit = !self.is_dry(car_at) || self.is_steep(car_at);
-        if kept.is_none() && self.config.deck_m.is_none() && is_unfit {
+        let is_unfit = is_unfit && self.config.deck_m.is_none();
+        // Nor is there room for them in a hall, or where somebody plays.
+        let is_unfit = is_unfit || self.is_in_a_landmark(car_at, 0.0);
+        if kept.is_none() && is_unfit {
             self.world_spawned = true;
             return;
         }
@@ -3427,6 +3553,14 @@ impl PlayServer {
         if self
             .players
             .get(&peer)
+            .is_some_and(|player| player.at_pier.is_some())
+        {
+            self.use_pier(peer, context);
+            return;
+        }
+        if self
+            .players
+            .get(&peer)
             .is_some_and(|player| player.looks.is_some())
         {
             self.use_telescope(peer, context);
@@ -3481,6 +3615,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.use_occasion(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_surprise(peer, context) {
+            return;
+        }
         // What lies at their feet comes before who stands about.
         if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
             return;
@@ -3518,6 +3655,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_chess(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_pier(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_rings(peer, context) {
@@ -3830,6 +3970,9 @@ impl PlayServer {
         {
             return prompt;
         }
+        if player.at_pier.is_some() {
+            return self.pier_prompt(player, hour).unwrap_or_default();
+        }
         // Nobody on a wave gets into the boat it carries them past.
         if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
             return prompt;
@@ -3917,6 +4060,7 @@ impl PlayServer {
             self.ride_prompt(peer)
                 .or_else(|| self.breakdown_prompt(peer, player))
                 .or_else(|| self.occasion_prompt(peer, player))
+                .or_else(|| self.surprise_prompt(player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.mod_prompt(player))
                 .or_else(|| self.placed_person_prompt(player))
@@ -3929,6 +4073,7 @@ impl PlayServer {
                 .or_else(|| self.golf_prompt(player, peer))
                 .or_else(|| self.golf_offer(player))
                 .or_else(|| self.telescope_prompt(player))
+                .or_else(|| self.pier_prompt(player, hour))
                 .or_else(|| self.chess_prompt(player))
                 .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.detector_prompt(peer))
@@ -4570,7 +4715,7 @@ impl PlayServer {
                 weather: player.weather,
                 wheels: self.rides.states_for(player.place),
                 wave_height_m: self.wave_height_m() as f32,
-                sea_level_m: self.tide_level_m() as f32,
+                sea_level_m: self.config.ocean.level_m() as f32,
                 grunion: self.grunion() as f32,
                 sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
                 power_on: self.power.is_on(),
@@ -4581,7 +4726,9 @@ impl PlayServer {
                 holiday: dressed_for.0,
                 dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
+                close_up: self.close_up(player),
                 has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
+                has_air_show: self.has_air_show(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
                 police: self.police_status(*peer, player),
@@ -4841,6 +4988,7 @@ impl ServerModule for PlayServer {
                 let guards = player.fighter.bout.is_guarding();
                 let free = player.lifts.is_none();
                 if free
+                    && !self.press_at_pier(peer)
                     && !self.hit_ball(peer)
                     && !self.play_ball(peer)
                     && !self.swing_club(peer)
@@ -4859,7 +5007,8 @@ impl ServerModule for PlayServer {
             if input.strike_presses != player.strike_presses {
                 player.strike_presses = input.strike_presses;
                 let heading_rad = f64::from(input.heading_rad);
-                if !self.pour(peer, context)
+                if !self.press_at_pier(peer)
+                    && !self.pour(peer, context)
                     && !self.throw_load(peer, &input, context)
                     && !self.send_off(peer, &input, context)
                     && !self.dig(peer, heading_rad, context)
@@ -4903,6 +5052,7 @@ impl ServerModule for PlayServer {
             self.step_benches(&inputs, dt, context);
             self.step_telescopes(&inputs, dt, context);
             self.step_chess(&inputs, dt, context);
+            self.step_pier(&inputs, dt, context);
             self.step_rings(&inputs, dt, context);
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);
@@ -4926,6 +5076,7 @@ impl ServerModule for PlayServer {
             self.step_golf(&inputs, dt, context);
             self.step_laps(dt, context);
             self.step_occasions(dt, context);
+            self.step_surprises(dt, context);
             self.step_berths(context);
             self.step_quake(context);
             self.step_slides(dt, context);

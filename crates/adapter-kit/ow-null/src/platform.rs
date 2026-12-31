@@ -13,6 +13,7 @@ pub struct NullPlatform {
     queued: Vec<InputEvent>,
     exit_requested: bool,
     pointer_captured: bool,
+    tilt_watched: bool,
     rumbles: Vec<Rumble>,
     copied: Option<String>,
 }
@@ -43,6 +44,11 @@ impl NullPlatform {
         self.copied.as_deref()
     }
 
+    /// True while the core wants to be told how the device is tilted.
+    pub fn tilt_watched(&self) -> bool {
+        self.tilt_watched
+    }
+
     /// True while the core has the pointer captured.
     pub fn pointer_captured(&self) -> bool {
         self.pointer_captured
@@ -57,6 +63,7 @@ impl PlatformPort for NullPlatform {
             memory_bytes: None,
             local_files: false,
             touch: false,
+            tilt: false,
             browser: false,
         }
     }
@@ -71,6 +78,10 @@ impl PlatformPort for NullPlatform {
 
     fn set_pointer_captured(&mut self, captured: bool) {
         self.pointer_captured = captured;
+    }
+
+    fn watch_tilt(&mut self, watched: bool) {
+        self.tilt_watched = watched;
     }
 
     fn rumble(&mut self, rumble: Rumble) {

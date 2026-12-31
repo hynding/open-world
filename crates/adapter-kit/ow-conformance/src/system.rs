@@ -4,7 +4,7 @@ use crate::report::{Report, ensure, ensure_eq, ensure_err, must, poll_until};
 use ow_math::DVec3;
 use ow_port_dialogue::{DialoguePort, DialogueRequest};
 use ow_port_nav::{AgentSize, NavMeshHandle, NavPort};
-use ow_port_platform::{FileError, FilePort, PlatformPort, Rumble};
+use ow_port_platform::{FileError, FilePort, InputEvent, PlatformPort, Rumble};
 use ow_port_script::{ScriptError, ScriptHandle, ScriptHost, ScriptPort, ScriptValue};
 use ow_port_task::{Errand, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
@@ -94,6 +94,29 @@ pub fn check_platform(port: &mut dyn PlatformPort) -> Report {
         port.set_pointer_captured(false);
         Ok(())
     });
+
+    report.check(
+        "a tilt is watched only while it is wanted, and points up",
+        || {
+            port.watch_tilt(true);
+            let told = port.poll_input();
+            port.watch_tilt(false);
+            port.poll_input();
+            ensure(
+                port.poll_input()
+                    .iter()
+                    .all(|event| !matches!(event, InputEvent::Tilted { .. })),
+                || "a tilt is told that nobody asked for".to_owned(),
+            )?;
+            for event in told {
+                if let InputEvent::Tilted { up } = event {
+                    let long = up.iter().map(|part| part * part).sum::<f32>().sqrt();
+                    ensure((long - 1.0).abs() < 0.01, || format!("up is {up:?}"))?;
+                }
+            }
+            Ok(())
+        },
+    );
 
     report.check("a text is copied, or it is said why not", || {
         for text in ["", "https://localhost/?invitation=abc#sha256=0", "añil"] {

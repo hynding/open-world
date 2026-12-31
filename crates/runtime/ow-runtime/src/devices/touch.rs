@@ -141,6 +141,7 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
             ("Down", Key::C),
         ],
         PlayerActivity::OnRings => &[("Let go", Key::E)],
+        PlayerActivity::AtGame => &[("Play", Key::Q), ("Leave", Key::E)],
         PlayerActivity::Sleeping => &[("Get up", Key::E)],
         PlayerActivity::Surfing => &[("Jump", Key::Space), ("Off", Key::C)],
         PlayerActivity::Driving | PlayerActivity::Riding => &[
@@ -378,6 +379,11 @@ impl Touches {
         self.fingers.clear();
     }
 
+    /// Whether a thumb is on the stick.
+    pub(super) fn has_stick(&self) -> bool {
+        self.fingers.iter().any(|finger| finger.role == Role::Stick)
+    }
+
     /// Every finger on the screen has done what it came for.
     pub(super) fn rest(&mut self) {
         for finger in &mut self.fingers {
@@ -469,7 +475,7 @@ impl Touches {
         let steered = moment
             .activity
             .is_some_and(|activity| Way::of(activity) != Way::Aboard);
-        let taken = self.fingers.iter().any(|finger| finger.role == Role::Stick);
+        let taken = self.has_stick();
         if steered && !taken && at.0 < width * STICK_WIDTH && at.1 > height * STICK_TOP {
             Role::Stick
         } else {

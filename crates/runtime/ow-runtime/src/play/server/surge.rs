@@ -4,35 +4,23 @@
 //! level, stands and falls back (`ow_ocean::Surge`). The sea's level is
 //! the one thing changed: everything that asks how deep the water is
 //! finds out for itself, so people on the sand are afloat and the surf
-//! runs further up the beach. The townspeople run when it begins. The players are told, and are shown the
-//! risen water as a sheet lying over the low ground around the first
-//! of them.
+//! runs further up the beach. The townspeople run when it begins. The players are told, and
+//! their clients draw the water over the land the sea has come over.
 //!
 //! A tsunami (`ow_ocean::Tsunami`) changes the sea's level in the same way, but
 //! everyone is warned a while before, and the sea draws back before each wave.
 
 use super::PlayServer;
+use crate::ServerContext;
 use crate::play::ground::GroundTiles;
 use crate::sea::sea_map;
-use crate::{ServerContext, spawn_replicated};
-use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::DVec3;
 use ow_ocean::{
     CurrentRules, Drift, RipRules, SurfRules, Surge, SurgeRules, Tsunami, TsunamiRules,
 };
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, PrimitiveShape};
 
-/// How far the sheet of risen water reaches each way, in metres.
-const SHEET_ACROSS_M: f32 = 3_000.0;
-/// How thick the sheet is, in metres.
-const SHEET_THICK_M: f32 = 0.04;
-/// The sea must stand this far over its level for the sheet to be
-/// shown, in metres.
-const SHEET_FROM_M: f64 = 0.05;
-/// The colour of the risen water: the sea's, stirred up.
-const SHEET_COLOR: [f32; 4] = [0.1, 0.24, 0.27, 1.0];
 /// How long a player is told about a surge, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
 /// How long the townspeople run when the sea begins to rise, in seconds.
@@ -66,8 +54,6 @@ pub struct SurgeWatch {
     pub tsunamis: u32,
     /// How high the surge under way, or the last one, rises, in metres.
     pub peak_m: f64,
-    /// Whether the risen water is shown to the players now.
-    pub shown: bool,
     /// How many townspeople ran when the last surge began.
     pub people_ran: u32,
 }
@@ -95,7 +81,6 @@ pub(super) struct Surges {
     asked: Option<f64>,
     /// The sea's own level, to which it goes back, in metres.
     level_m: f64,
-    sheet: Option<Entity>,
     watch: SurgeWatch,
 }
 
@@ -123,7 +108,6 @@ impl Surges {
             has_begun: false,
             asked: None,
             level_m: 0.0,
-            sheet: None,
             watch: SurgeWatch::default(),
         }
     }
@@ -330,50 +314,6 @@ impl PlayServer {
             self.tell_everyone("The sea has gone back.", seconds + TOLD_FOR_S);
         }
 
-        // The risen water, lying over the low ground around the first
-        // player.
-        let shown = rise >= SHEET_FROM_M;
-        let around = self
-            .players
-            .values()
-            .find(|player| player.world_known)
-            .map(|player| player.place);
-        if let Some(place) = around {
-            let surface = Geodetic::new(
-                place.latitude_rad,
-                place.longitude_rad,
-                self.config.ocean.level_m() - f64::from(SHEET_THICK_M) * 0.5,
-            );
-            let frame = LocalFrame::at(surface);
-            let transform = Transform::from_translation(frame.origin)
-                .with_rotation(frame.orientation().as_quat());
-            let look = if shown {
-                Appearance::Primitive {
-                    shape: PrimitiveShape::Cuboid,
-                    size: Vec3::new(SHEET_ACROSS_M, SHEET_THICK_M, SHEET_ACROSS_M),
-                    color: SHEET_COLOR,
-                }
-            } else {
-                Appearance::Hidden
-            };
-            match self.surges.sheet {
-                Some(entity) => {
-                    if let Some(held) = context.world.get_mut::<Transform>(entity) {
-                        *held = transform;
-                    }
-                    if let Some(appearance) = context.world.get_mut::<Appearance>(entity)
-                        && *appearance != look
-                    {
-                        *appearance = look;
-                    }
-                }
-                None if shown => {
-                    let (entity, _) = spawn_replicated(context.world, transform, look);
-                    self.surges.sheet = Some(entity);
-                }
-                None => {}
-            }
-        }
         let dt = context.clock.scaled_step_seconds();
         self.surges.inflow.rises_m_s = if over || dt <= 0.0 {
             0.0
@@ -381,7 +321,6 @@ impl PlayServer {
             (rise - self.surges.watch.rise_m) / dt
         };
         self.surges.watch.rise_m = rise;
-        self.surges.watch.shown = shown && self.surges.sheet.is_some();
         context.world.insert_resource(self.surges.watch);
     }
 

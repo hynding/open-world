@@ -2,7 +2,7 @@
 
 use crate::basin::Site;
 use crate::{TerrainMesh, TerrainTile};
-use ow_math::polygon::{signed_area_m2, triangulate};
+use ow_math::polygon::{holds_point, signed_area_m2, triangulate};
 
 /// A place in metres east and north of the south-west corner of a tile.
 type At = (f64, f64);
@@ -183,6 +183,114 @@ pub(crate) fn cut_openings(mesh: &mut TerrainMesh, tile: &TerrainTile) {
     mesh.indices = indices;
 }
 
+/// What is left of a mesh out of which something was cut.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Cut {
+    /// The triangles that are left, three numbers of vertices each.
+    pub indices: Vec<u32>,
+    /// The vertices to add after those there are, in their order: the three vertices each lies
+    /// between, and the share of each of them, which add up to 1.
+    pub added: Vec<([u32; 3], [f32; 3])>,
+}
+
+/// Cuts an opening out of a mesh whose vertices lie at `places`, in metres east and north of
+/// some point, however high they are. The opening is a simple polygon, counter-clockwise from
+/// above. `None` when none of the mesh is in it.
+pub fn cut_out(places: &[(f64, f64)], indices: &[u32], opening: &[(f64, f64)]) -> Option<Cut> {
+    let corner = |index: usize| opening.get(index).copied().unwrap_or_default();
+    let parts: Vec<([At; 3], [f64; 4])> = triangulate(opening)
+        .into_iter()
+        .map(|triangle| triangle.map(corner))
+        .filter(|corners| signed_area_m2(corners) > LEAST_M2)
+        .map(|corners| (corners, reach(&corners)))
+        .collect();
+    let whole = reach(opening);
+    let mut cut = Cut::default();
+    let mut is_cut = false;
+    for triangle in indices.as_chunks::<3>().0 {
+        let at = |index: u32| places.get(index as usize).copied().unwrap_or_default();
+        let corners = triangle.map(at);
+        let extent = reach(&corners);
+        if apart(&extent, &whole) {
+            cut.indices.extend(triangle);
+            continue;
+        }
+        let area_m2 = signed_area_m2(&corners);
+        if area_m2.abs() <= LEAST_M2 {
+            // What stands upright goes as a whole, or not at all.
+            let middle = corners.iter().fold((0.0, 0.0), |sum: At, at| {
+                (sum.0 + at.0 / 3.0, sum.1 + at.1 / 3.0)
+            });
+            if holds_point(opening, middle) {
+                is_cut = true;
+            } else {
+                cut.indices.extend(triangle);
+            }
+            continue;
+        }
+        // What faces down goes round the other way.
+        let is_turned = area_m2 < 0.0;
+        let [a, b, c] = corners;
+        let mut pieces = vec![if is_turned {
+            vec![a, c, b]
+        } else {
+            vec![a, b, c]
+        }];
+        let mut is_whole = true;
+        for (part, _) in parts.iter().filter(|(_, other)| !apart(other, &extent)) {
+            for piece in std::mem::take(&mut pieces) {
+                if apart(&reach(&piece), &reach(part)) {
+                    pieces.push(piece);
+                    continue;
+                }
+                let area_m2 = signed_area_m2(&piece);
+                let before = pieces.len();
+                outside(piece.clone(), part, &mut pieces);
+                let left_m2: f64 = pieces
+                    .iter()
+                    .skip(before)
+                    .map(|piece| signed_area_m2(piece))
+                    .sum();
+                if area_m2 - left_m2 <= LEAST_M2 {
+                    // They only touch.
+                    pieces.truncate(before);
+                    pieces.push(piece);
+                } else {
+                    is_whole = false;
+                }
+            }
+        }
+        if is_whole {
+            cut.indices.extend(triangle);
+            continue;
+        }
+        is_cut = true;
+        let double_m2 = left_of(c, a, b);
+        for piece in pieces {
+            let first = (places.len() + cut.added.len()) as u32;
+            let ends = grown(&piece);
+            for at in &ends {
+                let shares = [
+                    left_of(*at, b, c) / double_m2,
+                    left_of(*at, c, a) / double_m2,
+                    left_of(*at, a, b) / double_m2,
+                ];
+                cut.added
+                    .push((*triangle, shares.map(|share| share as f32)));
+            }
+            for next in 1..(ends.len() as u32).saturating_sub(1) {
+                let (second, third) = (first + next, first + next + 1);
+                cut.indices.extend(if is_turned {
+                    [first, third, second]
+                } else {
+                    [first, second, third]
+                });
+            }
+        }
+    }
+    is_cut.then_some(cut)
+}
+
 impl TerrainMesh {
     /// Adds a vertex in a triangle, whose corners are given as places too, and returns its
     /// number.
@@ -251,5 +359,48 @@ mod tests {
             let area: f64 = left.iter().map(|piece| signed_area_m2(piece)).sum();
             assert!((area - (whole - taken)).abs() < 1e-6, "{area} {taken}");
         }
+    }
+
+    #[test]
+    fn an_opening_is_cut_out_of_what_lies_over_and_under_it() {
+        // Two squares of 10 m, one over the other and the lower facing down, and a wall
+        // through the middle and one at the edge.
+        let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let walls = [(4.0, 5.0), (6.0, 5.0), (0.0, 0.0), (0.0, 10.0)];
+        let places: Vec<At> = [&square[..], &square, &walls].concat();
+        let indices = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 8, 9, 9, 10, 11, 11];
+        let opening = [(3.0, 3.0), (7.0, 3.0), (8.0, 5.0), (7.0, 7.0), (3.0, 7.0)];
+        let opens_m2 = signed_area_m2(&opening);
+        let cut = cut_out(&places, &indices, &opening).unwrap();
+        let mut all = places.clone();
+        for (triangle, shares) in &cut.added {
+            let part = |of: fn(&At) -> f64| -> f64 {
+                triangle
+                    .iter()
+                    .zip(shares)
+                    .map(|(index, share)| of(&places[*index as usize]) * f64::from(*share))
+                    .sum()
+            };
+            assert!((shares.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            all.push((part(|at| at.0), part(|at| at.1)));
+        }
+        let (mut up_m2, mut down_m2) = (0.0, 0.0);
+        for triangle in cut.indices.as_chunks::<3>().0 {
+            let area_m2 = signed_area_m2(&triangle.map(|index| all[index as usize]));
+            if area_m2 > 0.0 {
+                up_m2 += area_m2;
+            } else {
+                down_m2 -= area_m2;
+            }
+        }
+        // They overlap by a centimetre at their edges.
+        for area_m2 in [up_m2, down_m2] {
+            let more_m2 = area_m2 - (100.0 - opens_m2);
+            assert!((0.0..2.5).contains(&more_m2), "{more_m2}");
+        }
+        let has = |index: u32| cut.indices.contains(&index);
+        assert!(!has(8) && has(10), "only the wall in the opening goes");
+        let beside = opening.map(|(east, north)| (east + 20.0, north));
+        assert_eq!(cut_out(&places, &indices, &beside), None);
     }
 }

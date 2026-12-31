@@ -125,7 +125,7 @@ fn check_tsunami(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
         format!("the sea is shown at {shown_m:.2} m, and at {before_m:.2} m before")
     })?;
     let after = watch(&session);
-    expect(after.rise_m == 0.0 && !after.shown, || {
+    expect(after.rise_m == 0.0, || {
         format!("the sea did not go back to its level: {after:?}")
     })?;
     Ok(-least_m)
@@ -143,6 +143,7 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
         input.sprint = false;
     });
     let waiting = session.run("waiting on the sand", 1.0)?;
+    let shown_before_m = session.status().sea_level_m;
     expect(waiting.activity == OnFoot, || {
         format!("the player is not standing on the beach: {waiting:?}")
     })?;
@@ -168,7 +169,7 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
     })?;
     let afloat_at = session.frames;
     let rising = watch(&session);
-    expect(rising.rise_m > 1.0 && rising.shown, || {
+    expect(rising.rise_m > 1.0, || {
         format!("a swimmer on the beach, but the sea is not shown risen: {rising:?}")
     })?;
 
@@ -180,6 +181,10 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
         at_height.surges == 1 && (at_height.rise_m - ASKED_M).abs() < 0.05,
         || format!("the sea should stand {ASKED_M} m over its level: {at_height:?}"),
     )?;
+    let shown_m = f64::from(session.status().sea_level_m - shown_before_m);
+    expect((shown_m - ASKED_M).abs() < 0.1, || {
+        format!("the sea is drawn {shown_m:.2} m higher, not {ASKED_M} m")
+    })?;
     expect(
         high.activity == Swimming && high.height_m > waiting.height_m + LIFTED_M,
         || format!("the swimmer did not rise with the sea: {waiting:?} then {high:?}"),
@@ -197,10 +202,9 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
     let down_at = session.frames;
     session.run("the surge ending", FALL_S + 1.0)?;
     let after = watch(&session);
-    expect(
-        after.surges == 1 && after.rise_m == 0.0 && !after.shown,
-        || format!("the sea did not go back to its level: {after:?}"),
-    )?;
+    expect(after.surges == 1 && after.rise_m == 0.0, || {
+        format!("the sea did not go back to its level: {after:?}")
+    })?;
     let told = session.status().prompt;
     expect(told.contains("gone back"), || {
         format!("the player was not told the sea has gone back: {told:?}")
