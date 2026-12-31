@@ -18,7 +18,7 @@ mod year;
 
 pub use community::{Community, Ground, community_at};
 pub use food::{Creature, Numbers};
-pub use ground::color_ground;
+pub use ground::{color_ground, looks_dry};
 pub use mesh::{PlantMesh, plants_mesh};
 pub use plant::{Look, PlantForm, PlantKind};
 pub use scatter::{CELL_LEVEL, Detail, Plant, plants_in};

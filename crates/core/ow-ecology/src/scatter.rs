@@ -13,6 +13,8 @@ const ROWS: [usize; 3] = [16, 42, 72];
 /// How much broader a shrub is drawn far off for the share of places between it and the next
 /// that carry others, which are left out there.
 const FAR_BROADER: f64 = 1.4;
+/// The steepest that a plant is laid along the ground, in metres up for each metre along.
+const LIES_ON_MOST: f64 = 1.2;
 /// How much broader than one plant a shrub of the brush is: there several grow into a clump.
 const CLUMP_BROADER: f64 = 1.8;
 /// The size of the slow variation over the land, in cells: about 100 m.
@@ -47,6 +49,9 @@ pub struct Plant {
     pub height_m: f64,
     /// How far it spreads from its middle, in metres.
     pub radius_m: f64,
+    /// How much the ground under it rises toward the east and toward the north, in metres for
+    /// each metre: a shrub lies along a slope.
+    pub rises: [f64; 2],
     /// Its own number, 0 to 1, for what differs between two of a kind.
     pub own: f64,
     /// Its number in its cell, the same at every detail and whatever else
@@ -176,6 +181,7 @@ pub fn plants_in(
                 let [_, between, _] = cover(community);
                 radius_m *= 1.0 + FAR_BROADER * between;
             }
+            let steep = ground.slope_rad.tan().min(LIES_ON_MOST);
             plants.push(Plant {
                 kind,
                 latitude_rad,
@@ -183,6 +189,8 @@ pub fn plants_in(
                 base_m: ground.height_m + sea_m,
                 height_m,
                 radius_m,
+                // Up is the other way than down.
+                rises: [-ground.east * steep, -ground.north * steep],
                 own: rng.next_f64(),
                 number: (first + place) as u32,
                 felled: false,
@@ -222,6 +230,7 @@ mod tests {
             height_m: 350.0,
             slope_rad: 0.4,
             north: 0.2,
+            east: 0.0,
             hollow_m: 0.0,
             coast_m: 4_000.0,
         })

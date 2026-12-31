@@ -70,6 +70,8 @@ pub struct Ground {
     /// Which way it faces, as the northward part of the way downhill: 1
     /// faces north, -1 south, 0 east, west or nowhere.
     pub north: f64,
+    /// The eastward part of the way downhill: 1 faces east and -1 west.
+    pub east: f64,
     /// How far it lies below the ground some tens of metres around it, in
     /// metres; below zero on a ridge.
     pub hollow_m: f64,
@@ -121,6 +123,7 @@ mod tests {
             height_m: 350.0,
             slope_rad: 0.4,
             north: 0.0,
+            east: 0.0,
             hollow_m: 0.0,
             coast_m: 4_000.0,
         }
