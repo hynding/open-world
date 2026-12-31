@@ -3,7 +3,8 @@
 use crate::region::{Eye, TileShape};
 use crate::view::Frustum;
 use crate::{QualitySettings, TileRegion, TilesetIndex, View};
-use ow_geo::TileId;
+use ow_geo::{MEAN_RADIUS_M, TileId};
+use ow_math::DVec3;
 use ow_terrain::geometric_error_m;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -104,6 +105,22 @@ const PRESSURE_LIMIT: f64 = 6.0;
 /// The share of the budget the tiles in use must fall below before detail
 /// is given back. Well under 1 so detail does not swing back and forth.
 const PRESSURE_RELIEF_SHARE: f64 = 0.55;
+
+/// The screen error in pixels that is allowed from space whatever the tier: the globe is a
+/// few dozen tiles then, so that every device can show it as sharp as a good one does.
+const ERROR_FROM_SPACE_PX: f64 = 1.5;
+/// The heights of the eye in metres between which the tier's own screen error gives way to
+/// that from space.
+const SPACE_BEGINS_M: (f64, f64) = (150_000.0, 600_000.0);
+
+/// The screen error in pixels allowed for an eye at a position in Earth-centred metres, where
+/// near the ground it is `near_px`.
+fn allowed_error_px(near_px: f64, position: DVec3) -> f64 {
+    let height_m = position.length() - MEAN_RADIUS_M;
+    let (from_m, to_m) = SPACE_BEGINS_M;
+    let in_space = ((height_m - from_m) / (to_m - from_m)).clamp(0.0, 1.0);
+    near_px + (near_px.min(ERROR_FROM_SPACE_PX) - near_px) * in_space
+}
 
 impl TileStreamer {
     /// A streamer for the tiles an index lists, at the detail a tier allows.
@@ -290,7 +307,8 @@ impl TileStreamer {
     /// governor's scale, or 1 for the tier's own detail.
     pub fn update(&mut self, view: &View, error_scale: f64) -> StreamUpdate {
         self.frame += 1;
-        let max_error_px = self.settings.max_screen_error_px * error_scale.max(1.0) * self.pressure;
+        let allowed_px = allowed_error_px(self.settings.max_screen_error_px, view.position);
+        let max_error_px = allowed_px * error_scale.max(1.0) * self.pressure;
         let mut update = StreamUpdate::default();
         let mut wanted = BTreeMap::new();
         let look = Look {
@@ -541,6 +559,17 @@ mod tests {
             );
         }
         index
+    }
+
+    #[test]
+    fn the_globe_is_sharp_from_space_whatever_the_tier() {
+        let at = |height_m: f64| DVec3::new(MEAN_RADIUS_M + height_m, 0.0, 0.0);
+        assert_eq!(allowed_error_px(3.0, at(1000.0)), 3.0);
+        assert_eq!(allowed_error_px(3.0, at(9.0e6)), ERROR_FROM_SPACE_PX);
+        let between = allowed_error_px(3.0, at(300_000.0));
+        assert!(between > ERROR_FROM_SPACE_PX && between < 3.0);
+        // What is sharper already stays so.
+        assert_eq!(allowed_error_px(0.5, at(9.0e6)), 0.5);
     }
 
     #[test]

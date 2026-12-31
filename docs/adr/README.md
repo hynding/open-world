@@ -309,6 +309,7 @@ core crate, and any exception to the engineering standards.
 | [0352](0352-leaves-are-cut-back-at-walls.md) | Leaves that would grow through the walls of a building are left out |
 | [0353](0353-dry-hills-have-straw-and-brush-lies-along-slopes.md) | Dry hills have straw close by, and brush lies along the slope it grows on |
 | [0354](0354-streets-lean-with-the-ground.md) | Streets lean with the ground, and what stands along them asks how high they are |
+| [0355](0355-the-globe-has-clouds-and-city-lights.md) | The globe has clouds and city lights |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use super::globe_clouds::GlobeClouds;
 use crate::airliners::AirRoute;
 use crate::body::Fineness;
 use crate::dates::moment_text;
@@ -116,7 +117,7 @@ use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
 use ow_session::{
     Appearance, Dents, NetId, PlayerActivity, PlayerStatus, ReplicatedEntity, Snapshot, StandIn,
 };
-use ow_sky::WorldTime;
+use ow_sky::{WorldTime, sun_direction};
 use ow_sound::NoiseKind;
 use ow_terrain::{Ground, TerrainTile};
 use ow_traffic::Lamp;
@@ -144,6 +145,8 @@ const FAR_FOCUS_M: f64 = 300.0;
 const NAMED_WITHIN_M: f64 = 120.0;
 /// Something no farther than this over or under the land, in metres, stands on it.
 const ON_LAND_WITHIN_M: f64 = 0.9;
+/// The weather is clear for whoever looks from space with less of the sky in cloud than this.
+const CLEAR_COVER: f64 = 0.1;
 /// Once detail is this many times coarser than the tier's own, because the
 /// device cannot keep up, the sun's shadows go too.
 const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
@@ -419,6 +422,7 @@ pub struct EarthViewer {
     docks: DockLayer,
     lawn: LawnLayer,
     clouds: CloudLayer,
+    globe_clouds: GlobeClouds,
     rain: RainLayer,
     wakes: WakeLayer,
     spouts: SpoutLayer,
@@ -890,6 +894,7 @@ impl EarthViewer {
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
             clouds: CloudLayer::new(),
+            globe_clouds: GlobeClouds::default(),
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
@@ -3477,6 +3482,11 @@ impl EarthViewer {
             is_shown,
             &ground_m,
         );
+        // A map is drawn as if it were day everywhere.
+        let is_photo = self.play.is_some() || self.roam.style() == MapStyle::Satellite;
+        let sun = (is_photo && !self.map_on).then(|| sun_direction(self.sky.time()));
+        self.atlas
+            .light_cities(context.ports.render.as_mut(), sun, above_m, &ground_m);
     }
 
     fn pressed(input: &[InputEvent], wanted: Key) -> bool {
@@ -4178,6 +4188,15 @@ impl ClientModule for EarthViewer {
         self.low_deck
             .update(context.ports, eye, elapsed, weather, &light);
         let world_s = self.sky.time().unix_seconds;
+        // Whoever looks at a map, or has asked for clear weather, wants to see the ground.
+        let is_clear = weather.is_some_and(|weather| weather.cloud_cover < CLEAR_COVER);
+        let is_photo = !self.map_on && self.roam.style() == MapStyle::Satellite;
+        self.globe_clouds.update(
+            context.ports,
+            Geodetic::from_ecef(eye).height_m,
+            world_s,
+            is_photo && !is_clear,
+        );
         self.curtains
             .update(context.ports, eye, world_s, weather, &light);
         let cloud = weather.map(|weather| weather.cloud_cover);
