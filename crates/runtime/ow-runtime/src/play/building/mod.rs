@@ -1410,11 +1410,12 @@ impl Builder {
         self.changed(store);
     }
 
-    /// Whether files that come are for this. Whoever asks takes them.
-    pub(crate) fn take_awaits_files(&mut self) -> bool {
-        std::mem::take(&mut self.awaits_files)
+    /// Has files that come from now on be for something else.
+    pub(crate) fn forget_files(&mut self) {
+        self.awaits_files = false;
     }
 
+    /// Whether files that come are for this.
     pub(crate) fn awaits_files(&self) -> bool {
         self.awaits_files
     }

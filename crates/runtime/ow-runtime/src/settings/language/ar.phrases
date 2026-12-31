@@ -2933,6 +2933,7 @@ There was no place = لم يكن هناك مكان
 You have as many places as can be kept = لديك أكثر ما يمكن حفظه من الأماكن
 You have as many places as can be kept: throw one away first = لديك أكثر ما يمكن حفظه من الأماكن: ارم واحدا أولا
 Another of your places has that name = لديك مكان آخر بهذا الاسم
+A place cannot be called that = لا يمكن تسمية مكان بهذا
 It is far away: go there first = إنه بعيد: اذهب إلى هناك أولا
 That file holds no place that reads: {} = لا يحوي ذلك الملف مكانا مقروءا: {}
 line {}: {} = السطر {}: {}

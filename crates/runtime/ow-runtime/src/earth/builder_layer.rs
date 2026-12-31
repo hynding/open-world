@@ -16,6 +16,7 @@ use ow_port_platform::{InputEvent, Key, PointerButton, Viewport};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
 };
+use ow_port_storage::StoragePort;
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_session::{Appearance, Dents, NetId, ReplicatedEntity, Snapshot};
@@ -348,17 +349,7 @@ impl BuilderLayer {
         self.said.1 = (self.said.1 - context.elapsed_seconds).max(0.0);
         let mut store = context.take_runs_store();
         let mut tell = context.place_news.last().cloned();
-        if self.builder.awaits_files() {
-            let texts: Vec<String> = context
-                .taken_files()
-                .into_iter()
-                .map(|file| String::from_utf8(file.bytes).unwrap_or_default())
-                .collect();
-            if !texts.is_empty() {
-                self.builder.take_awaits_files();
-                tell = Some(self.builder.take_in(&texts, store.as_deref_mut()));
-            }
-        }
+        tell = self.take_files(context, store.as_deref_mut()).or(tell);
         let mut deeds = Vec::new();
         let looks_deg = self
             .flight
@@ -433,9 +424,11 @@ impl BuilderLayer {
                     .follow(&around, elapsed_s, store.as_deref_mut()),
             );
         }
-        context.give_back_runs_store(store);
         let (said, spelling) = Self::do_all(deeds, context);
-        let tell = said.or(tell);
+        // Some places give the files as soon as they are asked for them.
+        let took = self.take_files(context, store.as_deref_mut());
+        context.give_back_runs_store(store);
+        let tell = took.or(said).or(tell);
         if let Some(words) = &tell {
             context.ports.telemetry.log(
                 Severity::Info,
@@ -454,6 +447,31 @@ impl BuilderLayer {
             return (None, spelling);
         }
         (tell, spelling)
+    }
+
+    /// Takes in the files the player chose, if it was for this that they were asked for them.
+    /// Returns what to tell them.
+    fn take_files(
+        &mut self,
+        context: &mut ClientContext<'_>,
+        store: Option<&mut (dyn StoragePort + 'static)>,
+    ) -> Option<String> {
+        if !self.builder.awaits_files() {
+            return None;
+        }
+        let texts: Vec<String> = (context.taken_files().into_iter())
+            .map(|file| String::from_utf8(file.bytes).unwrap_or_default())
+            .collect();
+        if texts.is_empty() {
+            return None;
+        }
+        self.builder.forget_files();
+        Some(self.builder.take_in(&texts, store))
+    }
+
+    /// Has files that come from now on be for something else.
+    pub(super) fn forget_files(&mut self) {
+        self.builder.forget_files();
     }
 
     /// Does what was chosen. Returns something to tell the player, and what they are to type.

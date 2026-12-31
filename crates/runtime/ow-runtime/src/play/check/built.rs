@@ -188,15 +188,20 @@ pub fn check_built(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<BuiltRe
     })
 }
 
+fn send(table: &mut Table, seat: usize, ask: &PlaceAsk) -> Result<(), String> {
+    let seat = table.seats.get_mut(seat).ok_or("nobody sits there")?;
+    let net = &mut seat.client.ports_mut().net;
+    (net.broadcast(Delivery::ReliableOrdered, ask.encode())).map_err(|error| error.to_string())
+}
+
 /// Asks and waits for the words of the answer.
 fn answer(table: &mut Table, seat: usize, ask: &PlaceAsk) -> Result<String, String> {
     // Nobody asks twice in a second.
     table.run(1.2);
     if let Some(seat) = table.seats.get_mut(seat) {
         lock(&seat.shared).place_news.clear();
-        let net = &mut seat.client.ports_mut().net;
-        let _ = net.broadcast(Delivery::ReliableOrdered, ask.encode());
     }
+    send(table, seat, ask)?;
     let told = |table: &Table| {
         let seat = table.seats.get(seat)?;
         lock(&seat.shared).place_news.last().cloned()
@@ -241,6 +246,30 @@ pub fn check_built_together(physics: Box<dyn PhysicsPort>) -> Result<String, Str
                 .eq([true, false, false]),
         || format!("the players were told {owns:?}"),
     )?;
+    // Whoever builds sends faster than the server takes it: the last is what counts.
+    let mut changed = yard(&coast)?;
+    for east_m in [8.0, 9.0, 10.0] {
+        let bench = Content::Thing("bench".to_owned());
+        (changed.add(put(&coast, bench, (east_m, 7.0)))).map_err(|error| error.words())?;
+        send(&mut table, 0, &PlaceAsk::Put(changed.to_text()))?;
+    }
+    let things = changed.puts().len();
+    table.until("the last of what was sent", ANSWER_S, |table| {
+        (0..3).all(|seat| {
+            let up = table
+                .seats
+                .get(seat)
+                .map(|seat| &seat.client.session().mods.up);
+            up.and_then(|up| up.values().next()).is_some_and(|it| {
+                let shown = &it.put.shown.things;
+                shown.places.len() + shown.people.len() == things
+            })
+        })
+    })?;
+    let told = (table.seats.first()).and_then(|seat| lock(&seat.shared).place_news.last().cloned());
+    expect(told.as_ref() == Some(&said), || {
+        format!("Ada was told {told:?} as she built on")
+    })?;
     let number = owns[1].as_ref().map_or(0, |it| it.0);
     let words = answer(&mut table, 1, &PlaceAsk::TakeDown(number))?;
     expect(words.starts_with("Only whoever"), || {

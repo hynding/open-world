@@ -3023,6 +3023,14 @@ impl EarthViewer {
             } else {
                 self.maker.named(&name, context);
             }
+        } else if self.builder.awaits_words() && self.spells.is_none() && !play.controls.is_typing()
+        {
+            // They thought better of it.
+            self.builder.typed("", context);
+        }
+        if self.maker.is_up() {
+            // It asks for files too.
+            self.builder.forget_files();
         }
         let can_begin_again = self.maker.can_begin_again();
         // The key for one is the key for the other: a list that is open has it, and whoever
