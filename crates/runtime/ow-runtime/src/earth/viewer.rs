@@ -8,11 +8,13 @@ use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::bay::{self, BayLife};
 use crate::earth::beacons::BeaconLayer;
+use crate::earth::blown::BlownLayer;
 use crate::earth::bolts::Bolts;
 use crate::earth::burials::BurialLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::crawlers::{self, Crawlers};
+use crate::earth::curtains::Curtains;
 use crate::earth::deep;
 use crate::earth::docks::DockLayer;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal};
@@ -60,6 +62,7 @@ use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
 use crate::earth::skins::SkinLayer;
 use crate::earth::skirting::SkirtingLayer;
+use crate::earth::sky::shimmer;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
@@ -113,7 +116,7 @@ use ow_session::{
 };
 use ow_sky::WorldTime;
 use ow_sound::NoiseKind;
-use ow_terrain::TerrainTile;
+use ow_terrain::{Ground, TerrainTile};
 use ow_traffic::Lamp;
 use ow_viewer::MapStyle;
 use ow_weather::Weather;
@@ -416,6 +419,10 @@ pub struct EarthViewer {
     wakes: WakeLayer,
     spouts: SpoutLayer,
     dust: DustLayer,
+    blown: BlownLayer,
+    /// Which effects of the weather are in sight: hot air, what the wind drives, and rain or
+    /// fog far off.
+    effects_shown: [bool; 3],
     marks: MarkLayer,
     puddles: PuddleLayer,
     runoff: RunoffLayer,
@@ -427,6 +434,7 @@ pub struct EarthViewer {
     sparks: SparkLayer,
     rainbow: Rainbow,
     low_deck: LowDeck,
+    curtains: Curtains,
     wisps: Wisps,
     bolts: Bolts,
     airliners: AirlinerLayer,
@@ -801,6 +809,14 @@ fn pace_after(pace: usize, elapsed_s: f64) -> usize {
     }
 }
 
+/// Grass greener than this, and soil with more water in it, each 0 to 1, hold their dust.
+const DUST_UNDER_GREEN: f64 = 0.55;
+const DUST_UNDER_WATER: f64 = 0.4;
+/// Sand is dry from so high over the sea, in metres, and a beach lies up to so high over it and
+/// so near the coast.
+const DRY_SAND_FROM_M: f64 = 1.2;
+const BEACH_UP_TO_M: f64 = 5.5;
+const BEACH_WITHIN_M: f64 = 350.0;
 /// The share of the sky under low cloud from which it begins to hide the clouds over it, and
 /// at which it hides them all.
 const HIDES_CLOUDS: (f64, f64) = (0.6, 0.95);
@@ -870,6 +886,8 @@ impl EarthViewer {
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
+            blown: BlownLayer::default(),
+            effects_shown: [false; 3],
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
             runoff: RunoffLayer::default(),
@@ -879,6 +897,7 @@ impl EarthViewer {
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
             low_deck: LowDeck::default(),
+            curtains: Curtains::default(),
             wisps: Wisps::default(),
             bolts: Bolts::default(),
             airliners: AirlinerLayer::default(),
@@ -2535,6 +2554,108 @@ impl EarthViewer {
         telemetry.gauge("sky.low_cloud", f64::from(self.low_deck.is_drawn()));
     }
 
+    /// How high an eye is over the ground, in metres, where that is known.
+    fn over_ground_m(&self, eye: DVec3) -> Option<f64> {
+        let place = Geodetic::from_ecef(eye);
+        let ground_m = self
+            .terrain
+            .as_ref()?
+            .ground_height_m(place.latitude_rad, place.longitude_rad)?;
+        Some(place.height_m - ground_m)
+    }
+
+    /// Has the air waver where the sun has heated the ground.
+    fn waver(&mut self, context: &mut ClientContext<'_>) {
+        let eye = self.camera.eye();
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let coast_m = self.low_deck.coast_m(eye);
+        let shimmer = self
+            .sky
+            .weather()
+            .filter(|_| self.under_sea_m.is_none())
+            .zip(self.over_ground_m(eye))
+            .and_then(|(weather, over_m)| {
+                let up = eye.normalize_or(DVec3::Y);
+                shimmer(weather, (over_m, coast_m), self.sun_rad, up, seconds)
+            });
+        self.sky.set_shimmer(shimmer);
+        let wavers = shimmer.map_or(0.0, |shimmer| f64::from(shimmer.wavers));
+        let words = "sky: the air wavers over hot ground";
+        self.begins_to_show(context, 0, wavers > 0.0, words);
+        context.ports.telemetry.gauge("sky.shimmer", wavers);
+    }
+
+    /// Shows the sand and the dust that the wind drives over the ground, `lit` as light as it
+    /// is as a share of by day.
+    fn blow(&mut self, context: &mut ClientContext<'_>, eye: DVec3, lit: f32) {
+        let hidden = self.under_sea_m.is_some()
+            || self.in_tunnel(eye)
+            || self
+                .play
+                .as_ref()
+                .is_some_and(|play| play.surroundings.is_indoors());
+        let weather = self.sky.weather().filter(|_| !hidden);
+        let coast_m = self.low_deck.coast_m(eye);
+        let over_m = self.over_ground_m(eye).unwrap_or(f64::MAX);
+        let (sea_m, terrain, built) = (self.sea_level_m, &self.terrain, &self.built);
+        // Green grass and wet soil hold the dust.
+        let growth = self.flora.growth().unwrap_or_default();
+        let is_bare = growth.grass < DUST_UNDER_GREEN && growth.topsoil < DUST_UNDER_WATER;
+        let ground = |at: Geodetic| {
+            let height_m = terrain
+                .as_ref()?
+                .ground_height_m(at.latitude_rad, at.longitude_rad)?;
+            let above_m = height_m - sea_m;
+            if above_m < DRY_SAND_FROM_M {
+                return None;
+            }
+            let at = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m).to_ecef();
+            if let Some(built) = built.as_ref().filter(|built| built.is_paved(at)) {
+                return Some((height_m + built.laid_at_m(at), Ground::Paved));
+            }
+            if coast_m < BEACH_WITHIN_M && above_m < BEACH_UP_TO_M {
+                Some((height_m, Ground::Sand))
+            } else {
+                is_bare.then_some((height_m, Ground::Earth))
+            }
+        };
+        let elapsed_s = context.elapsed_seconds;
+        self.blown.update(
+            context.ports,
+            (eye, over_m),
+            elapsed_s,
+            weather,
+            lit,
+            &ground,
+        );
+        let count = self.blown.count() as f64;
+        let words = "sky: the wind drives sand or dust along the ground";
+        self.begins_to_show(context, 1, count > 0.0, words);
+        let words = "sky: rain or fog far off is in sight";
+        self.begins_to_show(context, 2, self.curtains.count() > 0, words);
+        context.ports.telemetry.gauge("sky.blown", count);
+    }
+
+    /// Notes in the log that one of the effects of the weather has come into sight.
+    fn begins_to_show(
+        &mut self,
+        context: &mut ClientContext<'_>,
+        which: usize,
+        shows: bool,
+        words: &str,
+    ) {
+        let Some(shown) = self.effects_shown.get_mut(which) else {
+            return;
+        };
+        if shows && !*shown {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "earth_viewer", words);
+        }
+        *shown = shows;
+    }
+
     /// Shows the airliners that pass over.
     fn show_airliners(&mut self, context: &mut ClientContext<'_>, light: &ow_sky::SkyLight) {
         let eye = self.camera.eye();
@@ -3830,6 +3951,7 @@ impl ClientModule for EarthViewer {
             });
         self.sky.set_shade(shade);
         self.strike(context);
+        self.waver(context);
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
@@ -3853,6 +3975,9 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, elapsed, over.as_ref(), &light);
         self.low_deck
             .update(context.ports, eye, elapsed, weather, &light);
+        let world_s = self.sky.time().unix_seconds;
+        self.curtains
+            .update(context.ports, eye, world_s, weather, &light);
         let cloud = weather.map(|weather| weather.cloud_cover);
         self.wisps
             .update(context.ports, eye, self.sky.time(), cloud, &light);
@@ -3863,6 +3988,8 @@ impl ClientModule for EarthViewer {
             .ports
             .telemetry
             .gauge("sky.rainbow", f64::from(self.rainbow.shows()));
+        let curtains = self.curtains.count() as f64;
+        context.ports.telemetry.gauge("sky.curtains", curtains);
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.runs.draw(context, eye, elapsed);
         let terrain = self.terrain.as_ref();
@@ -4149,6 +4276,7 @@ impl ClientModule for EarthViewer {
                     .map_or(&[], |status| status.signals.as_slice()),
             },
         );
+        self.blow(context, eye, lit(by_light_rad));
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels

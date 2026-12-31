@@ -453,3 +453,6 @@ core crate, and any exception to the engineering standards.
 | [0852](0852-engines-set-out-from-stations.md) | Ambulances and fire engines set out from the station nearest to the call |
 | [0860](0860-cover-behind-whatever-is-solid.md) | Whoever crouches before something solid keeps behind it, looks out from it and is hidden by it |
 | [0861](0861-round-corners-and-from-edge-to-edge.md) | Whoever hangs goes round corners and leaps to an edge beside, behind or over them |
+| [0940](0940-a-status-tells-the-rain-along-the-way-the-weather-comes.md) | A player's status tells the rain up to 35 km off along the way weather comes, so that fronts are seen coming |
+| [0941](0941-wind-lifts-dust-from-dry-ground.md) | Strong dry wind lifts dust, which shortens the view, and sand streams along the beach |
+| [0942](0942-the-render-port-draws-hot-air.md) | The render port draws hot air near the horizon, with the sky shown in distant ground |

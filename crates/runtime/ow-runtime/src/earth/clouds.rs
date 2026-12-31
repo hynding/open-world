@@ -16,7 +16,7 @@ use ow_port_render::{
 };
 use ow_port_telemetry::Severity;
 use ow_sky::SkyLight;
-use ow_weather::Weather;
+use ow_weather::{Horizon, Weather};
 use std::f64::consts::TAU;
 
 /// The height of the layer above the ellipsoid, in metres.
@@ -72,10 +72,18 @@ const UNDERLIT_COVER: (f64, f64) = (0.7, 0.95);
 /// from there it would be a small patch on a large globe.
 const SEEN_BELOW_M: f64 = 25_000.0;
 
+/// The share of its light that a cloud loses where it rains hard, the rain at which most of
+/// that is lost, in millimetres per hour, and in how many steps it is drawn.
+const RAIN_CLOUD_DARKER: f64 = 0.5;
+const RAIN_CLOUD_MM_H: f64 = 2.5;
+const RAIN_CLOUD_STEPS: f64 = 20.0;
+
 /// The clouds over the camera.
 #[derive(Debug, Default)]
 pub struct CloudLayer {
     mesh: Option<MeshHandle>,
+    /// How that is shaded; empty for all alike.
+    shaded: Vec<u8>,
     /// The noise the patterns are cut from, once made.
     noise: Vec<f32>,
     /// The step of cover drawn, and its pattern.
@@ -178,20 +186,50 @@ fn pattern(noise: &[f32], level: f32) -> TextureData {
     }
 }
 
-/// The disc the pattern lies on, its middle at the origin.
-fn disc() -> MeshData {
-    let mut mesh = MeshData::default();
-    for (radius_m, solid) in RINGS {
-        for corner in 0..CORNERS {
+/// How bright each corner of the disc is, in steps, for an eye so far east and south of its
+/// middle, in metres: clouds that rain are the darker ones. Empty where all are alike.
+fn shaded(horizon: &Horizon, (east_m, south_m): (f64, f64)) -> Vec<u8> {
+    if horizon.is_dry() {
+        return Vec::new();
+    }
+    let bright = |east_m: f64, north_m: f64| {
+        let rain = horizon.rain_mm_h(east_m, north_m);
+        1.0 - RAIN_CLOUD_DARKER * (1.0 - (-rain / RAIN_CLOUD_MM_H).exp())
+    };
+    // The light has what the rain here does in it already.
+    let here = bright(0.0, 0.0);
+    corners()
+        .map(|(x, z, _)| {
+            let there = (bright(x - east_m, south_m - z) / here).min(1.0);
+            (there * RAIN_CLOUD_STEPS).round() as u8
+        })
+        .collect()
+}
+
+/// The corners of the disc, ring by ring: how far each is east and south of its middle, in
+/// metres, and how solid the layer is there.
+fn corners() -> impl Iterator<Item = (f64, f64, f32)> {
+    RINGS.into_iter().flat_map(|(radius_m, solid)| {
+        (0..CORNERS).map(move |corner| {
             let angle = f64::from(corner) / f64::from(CORNERS) * TAU;
-            let (x, z) = (radius_m * angle.cos(), radius_m * angle.sin());
-            let drop_m = radius_m * radius_m / (2.0 * EARTH_M);
-            mesh.positions.push([x as f32, -drop_m as f32, z as f32]);
-            mesh.normals.push([0.0, -1.0, 0.0]);
-            mesh.uvs
-                .push([(x / REPEAT_M) as f32, (z / REPEAT_M) as f32]);
-            mesh.colors.push([1.0, 1.0, 1.0, solid]);
-        }
+            (radius_m * angle.cos(), radius_m * angle.sin(), solid)
+        })
+    })
+}
+
+/// The disc the pattern lies on, its middle at the origin, shaded as [`shaded`] says.
+fn disc(shaded: &[u8]) -> MeshData {
+    let mut mesh = MeshData::default();
+    for (index, (x, z, solid)) in corners().enumerate() {
+        let drop_m = (x * x + z * z) / (2.0 * EARTH_M);
+        mesh.positions.push([x as f32, -drop_m as f32, z as f32]);
+        mesh.normals.push([0.0, -1.0, 0.0]);
+        mesh.uvs
+            .push([(x / REPEAT_M) as f32, (z / REPEAT_M) as f32]);
+        let bright = shaded
+            .get(index)
+            .map_or(1.0, |step| (f64::from(*step) / RAIN_CLOUD_STEPS) as f32);
+        mesh.colors.push([bright, bright, bright, solid]);
     }
     for ring in 0..RINGS.len() as u32 - 1 {
         for corner in 0..CORNERS {
@@ -332,10 +370,6 @@ impl CloudLayer {
         let Some(weather) = seen.filter(|_| step > 0) else {
             return self.clear(render);
         };
-        let mesh = match self.mesh {
-            Some(mesh) => mesh,
-            None => *self.mesh.insert(render.create_mesh(disc())?),
-        };
         let texture = match self.pattern {
             Some((drawn, texture)) if drawn == step => texture,
             old => {
@@ -369,6 +403,19 @@ impl CloudLayer {
         let at = frame.to_local(eye);
         let over = |eye: f64, moved: f64| ((eye - moved) / REPEAT_M).round() * REPEAT_M + moved;
         let (east, south) = (over(at.x, self.moved_m.0), over(at.z, self.moved_m.1));
+        let shaded = shaded(&weather.horizon, (at.x - east, at.z - south));
+        let mesh = match self.mesh {
+            Some(mesh) if shaded == self.shaded => mesh,
+            old => {
+                self.clear(render)?;
+                if let Some(old) = old {
+                    render.destroy_mesh(old)?;
+                }
+                let mesh = render.create_mesh(disc(&shaded))?;
+                self.shaded = shaded;
+                *self.mesh.insert(mesh)
+            }
+        };
         let drop_m = (east * east + south * south) / (2.0 * EARTH_M);
         let transform =
             Transform::from_translation(frame.to_world(DVec3::new(east, HEIGHT_M - drop_m, south)))
@@ -468,6 +515,25 @@ mod tests {
 
     #[test]
     fn the_disc_is_a_sound_mesh() {
-        assert!(disc().validate().is_ok());
+        assert!(disc(&[]).validate().is_ok());
+    }
+
+    #[test]
+    fn clouds_that_rain_are_darker_and_the_others_stay_as_they_are() {
+        // Rain from 10 km on to the west.
+        let horizon = Horizon::along(TAU * 0.75, |toward_m| {
+            (if toward_m > 9_000.0 { 8.0 } else { 0.0 }, 0.0)
+        });
+        assert!(shaded(&Horizon::NONE, (0.0, 0.0)).is_empty());
+        let shades = shaded(&horizon, (0.0, 0.0));
+        let disc = disc(&shades);
+        assert!(disc.validate().is_ok());
+        for (position, color) in disc.positions.iter().zip(&disc.colors) {
+            if position[0] < -15_000.0 {
+                assert!(color[0] < 0.6, "{position:?} {color:?}");
+            } else if position[0] > -5_000.0 {
+                assert_eq!(color[0], 1.0);
+            }
+        }
     }
 }

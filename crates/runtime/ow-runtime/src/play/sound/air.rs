@@ -10,7 +10,7 @@ use ow_math::{DVec3, SeededRng};
 use ow_port_audio::AudioBus;
 use ow_session::PlayerActivity;
 use ow_sound::Recipe;
-use ow_weather::strikes;
+use ow_weather::strikes_where;
 use std::f64::consts::TAU;
 
 /// The rain, in millimetres an hour, that the sound of rain was made for.
@@ -434,13 +434,15 @@ fn waves(scene: &SoundScene<'_>, (before_s, now_s): (f64, f64), mixer: &mut Mixe
 /// Thunder, as late as it is far. It is the thunder of the strikes that are
 /// seen.
 fn thunder(scene: &SoundScene<'_>, (before_s, now_s): (f64, f64), mixer: &mut Mixer) {
-    let per_min = scene.status.weather.lightning_per_min;
-    if per_min <= 0.0 {
+    let weather = &scene.status.weather;
+    let most = weather.most_lightning_per_min();
+    if most <= 0.0 {
         return;
     }
     let ear = Geodetic::from_ecef(scene.ear.translation);
     let here = (ear.latitude_rad, ear.longitude_rad);
-    for strike in strikes(here, HEARD_WITHIN_M, per_min, (before_s, now_s)) {
+    let per_min = |east_m: f64, north_m: f64| weather.lightning_at(east_m, north_m);
+    for strike in strikes_where(here, HEARD_WITHIN_M, most, per_min, (before_s, now_s)) {
         let (latitude_rad, longitude_rad) = (strike.latitude_rad, strike.longitude_rad);
         let place = Geodetic::new(latitude_rad, longitude_rad, ear.height_m + 300.0).to_ecef();
         let recipe = if place.distance(scene.ear.translation) < CRACKS_WITHIN_M {

@@ -13,7 +13,7 @@ mod surface;
 pub use capabilities::{RenderCapabilities, RenderStats};
 pub use scene::{
     CameraDesc, EnvironmentDesc, Focus, InstanceDesc, LightDesc, LightKind, LightMask, Projection,
-    SeaDesc,
+    SeaDesc, Shimmer,
 };
 pub use surface::{
     Bluffs, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Relief, Ripple, Shallows,

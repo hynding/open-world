@@ -29,6 +29,8 @@ const SECONDS_PER_DAY: f64 = 86_400.0;
 const STRIKES_LINES_WITHIN_M: f64 = 1_500.0;
 /// How long the power is out after that, in seconds.
 const STRUCK_LINES_OUT_S: f64 = 75.0;
+/// How often it is looked what weather is on its way to a player, in ticks.
+const HORIZON_EVERY_TICKS: u64 = 60;
 /// Mixed into a stroke's own number to say whether it hits a line.
 const LINES_SALT: u64 = 0x706f_6c65;
 
@@ -174,12 +176,20 @@ impl PlayServer {
             })
             .unwrap_or(self.config.start);
         self.weather = self.weather_at(time, on_ground);
-        for player in self.players.values_mut() {
+        let tick = context.clock.tick().0;
+        for (index, player) in self.players.values_mut().enumerate() {
             let place = player.place;
             let site =
                 self.weather_model
                     .site(place.latitude_rad, place.longitude_rad, place.height_m);
             player.weather = self.weather_model.at(time, site);
+            let is_due = (tick + index as u64).is_multiple_of(HORIZON_EVERY_TICKS);
+            player.weather.horizon = match player.horizon.filter(|_| !is_due) {
+                Some(horizon) => horizon,
+                None => *player
+                    .horizon
+                    .insert(self.weather_model.horizon(time, site)),
+            };
         }
         self.step_land_wind(context);
         self.watch_for_strikes(context);

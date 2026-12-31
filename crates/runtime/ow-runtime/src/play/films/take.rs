@@ -6,16 +6,18 @@
 
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_session::{
-    Appearance, Guise, NetId, PlayerActivity, ReplicatedEntity, read_look, read_weather,
-    write_look, write_weather,
+    Appearance, Guise, NetId, PlayerActivity, ReplicatedEntity, read_horizon, read_look,
+    read_weather, write_horizon, write_look, write_weather,
 };
 use ow_weather::Weather;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The first four bytes of a moment that is kept.
 const TAKE_MAGIC: [u8; 4] = *b"OWMO";
-/// The version of the format this build writes and reads.
-const TAKE_FORMAT_VERSION: u64 = 1;
+/// The version of the format this build writes, and since which the rain all round is in it.
+/// It reads every one up to its own.
+const TAKE_FORMAT_VERSION: u64 = 2;
+const HORIZON_SINCE_VERSION: u64 = 2;
 /// How finely places are written, in steps to a metre, and times, in steps to a second.
 const STEPS_PER_M: f32 = 200.0;
 const STEPS_PER_S: f64 = 100.0;
@@ -177,6 +179,7 @@ impl Take {
             w.f64(scene.world_s);
             w.f64(scene.sea_s);
             write_weather(&mut w, &scene.weather);
+            write_horizon(&mut w, &scene.weather.horizon);
         }
         w.varint(self.tracks.len() as u64);
         for track in &self.tracks {
@@ -219,7 +222,7 @@ impl Take {
             }
         }
         let version = r.varint()?;
-        if version != TAKE_FORMAT_VERSION {
+        if !(1..=TAKE_FORMAT_VERSION).contains(&version) {
             return Err(WireError::UnsupportedVersion(
                 version.min(u64::from(u32::MAX)) as u32,
             ));
@@ -240,7 +243,13 @@ impl Take {
                 activity: activity.unwrap_or(PlayerActivity::OnFoot),
                 world_s: r.f64()?,
                 sea_s: r.f64()?,
-                weather: read_weather(&mut r)?,
+                weather: {
+                    let mut weather = read_weather(&mut r)?;
+                    if version >= HORIZON_SINCE_VERSION {
+                        weather.horizon = read_horizon(&mut r)?;
+                    }
+                    weather
+                },
             });
         }
         let mut tracks: Vec<Track> = Vec::new();

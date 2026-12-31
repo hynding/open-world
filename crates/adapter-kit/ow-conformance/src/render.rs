@@ -5,7 +5,7 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle, LightDesc,
     LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData,
-    MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Shallows, Slabs, Swell,
+    MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Shallows, Shimmer, Slabs, Swell,
     TextureData, TextureFormat, TextureHandle,
 };
 
@@ -520,6 +520,15 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
 
     report.check("camera, environment and origin are accepted", || {
         port.set_camera(CameraDesc::default());
+        port.set_environment(EnvironmentDesc {
+            shimmer: Some(Shimmer {
+                wavers: 1.0,
+                mirrors: 0.5,
+                up: ow_math::Vec3::Y,
+                seconds: 12.5,
+            }),
+            ..EnvironmentDesc::default()
+        });
         port.set_environment(EnvironmentDesc::default());
         port.set_sea(SeaDesc {
             seconds: 1.0e6,

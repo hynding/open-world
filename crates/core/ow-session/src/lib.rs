@@ -61,7 +61,9 @@ pub use handover::{
     HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
 };
 pub use home::KeptHome;
-pub use keepsake::{read_look, read_weather, write_look, write_weather};
+pub use keepsake::{
+    read_horizon, read_look, read_weather, write_horizon, write_look, write_weather,
+};
 pub use lasting::{KeptBearing, KeptDog, KeptMark, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PLAYERS};
 pub use laws::{LAWS_FORMAT_VERSION, LAWS_MAGIC, MOST_ASKED_BYTES, Wanted, WorldLaws};
 pub use lobby::{

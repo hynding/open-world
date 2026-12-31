@@ -1,6 +1,6 @@
 //! What a player sends to the server and what the server tells that player.
 
-use crate::{AttemptStatus, NetId};
+use crate::{AttemptStatus, NetId, read_horizon, write_horizon};
 use ow_assembly::WheelState;
 use ow_ecology::Growth;
 use ow_math::{Quat, Vec3};
@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 95;
+pub const PLAY_FORMAT_VERSION: u32 = 96;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -824,6 +824,7 @@ impl PlayerStatus {
                 w.f32(value as f32);
             }
         }
+        write_horizon(&mut w, &self.weather.horizon);
         w.varint(u64::from(self.input_sequence));
         let wheels = self.wheels.len().min(MAX_WHEELS);
         w.varint(wheels as u64);
@@ -1026,6 +1027,7 @@ impl PlayerStatus {
                 sheltered,
                 shelter_m,
             },
+            horizon: read_horizon(&mut r)?,
         };
         status.input_sequence = small(r.varint()?);
         let wheels = r.varint()?;
@@ -1114,6 +1116,7 @@ impl PlayerStatus {
 mod tests {
     use super::*;
     use crate::Snapshot;
+    use ow_weather::Horizon;
 
     #[test]
     fn input_round_trips_and_is_pulled_into_range() {
@@ -1289,6 +1292,11 @@ mod tests {
                     faster: -0.125,
                     sheltered: 0.5,
                     shelter_m: 12.0,
+                },
+                horizon: {
+                    let made = Horizon::along(5.0, |toward_m| (toward_m.max(0.0) / 5_000.0, 0.5));
+                    let bytes = made.bytes().unwrap();
+                    Horizon::from_bytes(5.0, &bytes)
                 },
             },
         };

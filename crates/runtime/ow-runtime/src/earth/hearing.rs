@@ -228,7 +228,8 @@ impl Surroundings {
             .is_behind_wall(ear + sun_direction * BLOCKS_WITHIN_M)
     }
 
-    fn is_indoors(&self) -> bool {
+    /// Whether the player's ear is within the walls of a building.
+    pub(crate) fn is_indoors(&self) -> bool {
         let (east, north, up) = self.around.ear;
         self.around.blocks.iter().any(|block| {
             (block.height_m.0..block.height_m.1).contains(&up)
