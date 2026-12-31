@@ -3095,6 +3095,7 @@ impl EarthViewer {
             _ => {}
         }
         if let Some(menu) = &mut self.menu {
+            menu.know(context.in_hand());
             menu.feel(context.input, context.real_seconds, context.settings);
             for event in context.input {
                 let InputEvent::Key { key, pressed: true } = event else {
@@ -4270,7 +4271,7 @@ impl ClientModule for EarthViewer {
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
             } else {
-                let mirrored = context.settings.left_handed.then_some(wide_px);
+                let mirrored = context.settings.touch.left_handed.then_some(wide_px);
                 let buttons = taken_by(context.on_screen, mirrored);
                 Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
             }
@@ -4279,7 +4280,7 @@ impl ClientModule for EarthViewer {
             let turned_round = if context.on_screen.is_empty() {
                 context.settings.language.is_from_the_right()
             } else {
-                context.settings.left_handed
+                context.settings.touch.left_handed
             };
             if turned_round {
                 Hud::mirror(&mut own, text_scale - 1.0);

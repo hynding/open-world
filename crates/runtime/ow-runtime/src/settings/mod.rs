@@ -9,6 +9,8 @@ mod keys;
 mod language;
 mod look;
 mod menu;
+mod pads;
+mod touch;
 mod units;
 mod world;
 
@@ -19,6 +21,8 @@ pub(crate) use language::Interpreter;
 pub use language::Language;
 pub use menu::{Menu, Pressed};
 pub(crate) use menu::{Stands, Todo, Whereabouts};
+pub use pads::{Curve, PadProfile, Pads};
+pub use touch::{Tilting, TouchProfile};
 pub use units::Units;
 pub use world::OwnWorld;
 
@@ -47,7 +51,13 @@ const NARRATOR_PERCENT: [u32; 5] = [0, 100, 150, 200, 300];
 /// How fast a world of the player's own goes, as percent of the usual.
 const PACE_PERCENT: [u32; 5] = [50, 60, 70, 85, 100];
 /// How far a gamepad's stick may lie from its middle and still be at rest, in percent.
-const STICK_REST_PERCENT: [u32; 6] = [5, 10, 15, 25, 35, 50];
+const STICK_REST_PERCENT: [u32; 8] = [3, 5, 10, 15, 20, 25, 35, 50];
+/// How far it goes to count as all the way over, in percent.
+const STICK_FULL_PERCENT: [u32; 5] = [70, 80, 90, 95, 100];
+/// How far a trigger may be pulled and still be at rest, in percent.
+const TRIGGER_REST_PERCENT: [u32; 5] = [3, 6, 12, 20, 35];
+/// How far a phone is tilted for all the way over, in degrees.
+const TILT_FULL_DEG: [u32; 6] = [15, 20, 25, 30, 40, 50];
 /// How loud a group of sounds can be, as percent.
 const VOLUME_PERCENT: [u32; 6] = [0, 20, 40, 60, 80, 100];
 /// The height and width of the screen that text of the usual size needs, in
@@ -94,9 +104,9 @@ pub struct Settings {
     pub units: Units,
     /// How the world is heard.
     pub hearing: Hearing,
-    /// How fast the view turns, as percent of the usual.
+    /// How fast the view turns with a mouse, as percent of the usual.
     pub look_percent: u32,
-    /// Looking up is down, as in an aeroplane.
+    /// Looking up with a mouse is down, as in an aeroplane.
     pub inverted: bool,
     /// The key to run with is pressed to begin and pressed again to stop.
     pub run_toggles: bool,
@@ -127,17 +137,10 @@ pub struct Settings {
     pub pace_percent: u32,
     /// What a world of the player's own is like.
     pub world: OwnWorld,
-    /// A touch screen's buttons are under the left thumb and its stick under the right.
-    pub left_handed: bool,
-    /// A gamepad shakes with what happens to the player.
-    pub rumble: bool,
-    /// How far a gamepad's stick may lie from its middle and still be at rest, in
-    /// percent of all the way.
-    pub stick_rest_percent: u32,
-    /// The right stick moves and the left one looks around.
-    pub sticks_swapped: bool,
-    /// The player's own gamepad buttons.
-    pub buttons: ButtonMap,
+    /// How a touch screen is held.
+    pub touch: TouchProfile,
+    /// How gamepads are held.
+    pub pads: Pads,
     /// How fast lists and what the player is told are read aloud, in percent of the
     /// usual speed; 0 for not at all.
     pub narration_percent: u32,
@@ -175,11 +178,8 @@ impl Default for Settings {
             race: Race::Best,
             pace_percent: 100,
             world: OwnWorld::default(),
-            left_handed: false,
-            rumble: true,
-            stick_rest_percent: 15,
-            sticks_swapped: false,
-            buttons: ButtonMap::default(),
+            touch: TouchProfile::default(),
+            pads: Pads::default(),
             narration_percent: 0,
             keys: KeyMap::default(),
             rigs: Rigs::default(),
@@ -269,10 +269,6 @@ impl Settings {
             ("mouse_looks", bit(self.mouse_looks)),
             ("hints", bit(self.hints)),
             ("pace_percent", self.pace_percent),
-            ("left_handed", bit(self.left_handed)),
-            ("rumble", bit(self.rumble)),
-            ("stick_rest_percent", self.stick_rest_percent),
-            ("sticks_swapped", bit(self.sticks_swapped)),
             ("narration_percent", self.narration_percent),
             ("captions", bit(self.hearing.captions)),
             ("mono", bit(self.hearing.mono)),
@@ -296,7 +292,8 @@ impl Settings {
         }
         self.first_steps.write(&mut text);
         self.keys.write(&mut text);
-        self.buttons.write(&mut text);
+        self.touch.write(&mut text);
+        self.pads.write(&mut text);
         self.rigs.wheel.write("wheel", &mut text);
         self.rigs.stick.write("stick", &mut text);
         text
@@ -319,10 +316,7 @@ impl Settings {
                 self.keys.read(value);
                 continue;
             }
-            if name == "button" {
-                self.buttons.read(value);
-                continue;
-            }
+            self.pads.read(name, value);
             match name {
                 "wheel" => self.rigs.wheel = Rig::read(value),
                 "stick" => self.rigs.stick = Rig::read(value),
@@ -355,6 +349,7 @@ impl Settings {
                 continue;
             };
             self.world.read(name, number);
+            self.touch.read(name, number);
             let on = number != 0;
             let gain = number.min(100) as f32 / 100.0;
             match name {
@@ -367,8 +362,18 @@ impl Settings {
                 "imperial_units" => {
                     self.units = if on { Units::Imperial } else { Units::Metric };
                 }
-                "look_percent" => self.look_percent = number.clamp(10, 400),
-                "look_inverted" => self.inverted = on,
+                // Once it was one for every device, so it is until theirs are read, which
+                // are written after it.
+                "look_percent" => {
+                    self.look_percent = number.clamp(10, 400);
+                    self.touch.look_percent = self.look_percent;
+                    self.pads.every.look_percent = self.look_percent;
+                }
+                "look_inverted" => {
+                    self.inverted = on;
+                    self.touch.inverted = on;
+                    self.pads.every.inverted = on;
+                }
                 "run_toggles" => self.run_toggles = on,
                 "holds_toggle" => self.holds_toggle = on,
                 "sides_turn" => self.sides_turn = on,
@@ -378,10 +383,6 @@ impl Settings {
                 "mouse_looks" => self.mouse_looks = on,
                 "hints" => self.hints = on,
                 "pace_percent" => self.pace_percent = number.clamp(50, 100),
-                "left_handed" => self.left_handed = on,
-                "rumble" => self.rumble = on,
-                "stick_rest_percent" => self.stick_rest_percent = number.clamp(5, 50),
-                "sticks_swapped" => self.sticks_swapped = on,
                 "narration_percent" => {
                     let (_, fastest) = NARRATION_PERCENT;
                     self.narration_percent = number.min(fastest);
@@ -483,13 +484,17 @@ mod tests {
             units: Units::Imperial,
             look_percent: 50,
             inverted: true,
-            rumble: false,
             easy_colors: true,
             calm_lights: true,
             pace_percent: 70,
-            left_handed: true,
-            stick_rest_percent: 25,
-            sticks_swapped: true,
+            touch: TouchProfile {
+                left_handed: true,
+                look_percent: 75,
+                tilting: Tilting::Everywhere,
+                tilt_full_deg: 40,
+                tilt_curve: Curve::Fine,
+                ..TouchProfile::default()
+            },
             race: Race::Last,
             mouse_looks: false,
             hints: false,
@@ -501,7 +506,18 @@ mod tests {
         settings.hearing.captions = true;
         settings.hearing.volumes.music = 0.2;
         settings.keys.bind(Key::E, Key::J);
-        settings
+        settings.pads.every = PadProfile {
+            rumble: false,
+            move_rest_percent: 25,
+            swapped: true,
+            full_percent: 90,
+            steer: Curve::Finest,
+            ..PadProfile::default()
+        };
+        settings.pads.set_own(7, true);
+        settings.pads.of_mut(Some(7)).inverted = true;
+        let every = &mut settings.pads.every;
+        every
             .buttons
             .bind(GamepadButton::South, GamepadButton::RightTrigger);
         settings.rigs.wheel = Rig::read("right 7 0 0 1 faster 7 2 1 -0.98");
@@ -513,6 +529,16 @@ mod tests {
         let mut read = Settings::default();
         read.read(&changed().to_text());
         assert_eq!(read, changed());
+    }
+
+    #[test]
+    fn what_was_one_setting_for_every_device_is_taken_for_each() {
+        let mut read = Settings::default();
+        read.read("look_percent 50\nlook_inverted 1\nstick_rest_percent 35\nbutton use south");
+        let pad = &read.pads.every;
+        assert_eq!((pad.look_percent, pad.inverted), (50, true));
+        assert_eq!((pad.move_rest_percent, pad.look_rest_percent), (35, 35));
+        assert_eq!((read.touch.look_percent, read.touch.inverted), (50, true));
     }
 
     #[test]

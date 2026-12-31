@@ -290,7 +290,7 @@ impl Welcome {
             scenario_text: shown.step.words(
                 status.activity,
                 context.device,
-                context.settings.left_handed,
+                context.settings.touch.left_handed,
                 &|key| context.name_of(key),
             ),
             scenario_progress: shown.progress,

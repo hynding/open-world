@@ -306,6 +306,7 @@ fn every_book_has_what_the_others_have() {
 
 #[test]
 fn every_line_of_the_settings_is_in_every_book() {
+    use crate::devices::InHand;
     use crate::settings::{Menu, Settings};
     use ow_port_platform::Key;
     let digits = [
@@ -319,8 +320,17 @@ fn every_line_of_the_settings_is_in_every_book() {
     ];
     let mut ways: Vec<Vec<Key>> = vec![Vec::new()];
     ways.extend(digits[..4].iter().map(|digit| vec![*digit]));
-    for page in [Key::Digit4, Key::Digit8, Key::Digit9] {
+    for page in [digits[0], digits[1], digits[3], Key::Digit8, Key::Digit9] {
         ways.push(vec![Key::Digit3, page]);
+    }
+    ways.push(vec![Key::Digit3, Key::Digit4, Key::Digit7]);
+    ways.push(vec![Key::Digit3, Key::Digit4, Key::Digit8]);
+    // Every curve and every use of tilting.
+    for more in 0..4 {
+        let sticks = [Key::Digit3, Key::Digit4, Key::Digit3].into_iter();
+        ways.push(sticks.chain([Key::Digit5].repeat(more)).collect());
+        let touch = [Key::Digit3, Key::Digit2].into_iter();
+        ways.push(touch.chain([Key::Digit4].repeat(more)).collect());
     }
     // The physics, as each of its choices reads one after the other.
     for (choice, times) in [(Key::Digit1, 3), (Key::Digit2, 5), (Key::Digit3, 1)] {
@@ -345,8 +355,21 @@ fn every_line_of_the_settings_is_in_every_book() {
     // Named the same by everyone.
     let same = |line: &str| line.contains("English") || line.contains("Shift");
     for language in [Language::Spanish, Language::Arabic] {
-        for way in &ways {
+        // With a gamepad and a phone in the hand, and without.
+        let held = InHand {
+            make: Some(7),
+            away: Some((0.04, 0.02)),
+            can_tilt: true,
+            lean_deg: Some(12.0),
+        };
+        let asked = InHand {
+            can_tilt: true,
+            ..InHand::default()
+        };
+        let hands = [InHand::default(), asked, held];
+        for (way, in_hand) in ways.iter().flat_map(|way| hands.map(|hand| (way, hand))) {
             let (mut menu, mut settings) = (Menu::new(), Settings::default());
+            menu.know(in_hand);
             for key in way {
                 menu.press(*key, &mut settings);
             }
