@@ -115,3 +115,17 @@ pub(super) fn stroke() -> Tape {
     }
     out
 }
+
+pub(super) fn paddle() -> Tape {
+    // The blade goes in with a plop, pulls the water round itself, and drips as it comes out.
+    let seconds = 0.95;
+    let dip = Tape::tone(0.12, |t| 260.0 + 1_900.0 * t, &[1.0, 0.3]).struck(0.004, 0.03);
+    let pull = Tape::noise(seconds, 91)
+        .sweeping(|t| 420.0 + 700.0 * t, 0.8)
+        .shaped(|t| (std::f32::consts::PI * (t / 0.7).min(1.0)).sin().powi(2));
+    let mut out = pull.with_at(&dip, 0.02, 0.9);
+    for (at, size) in scattered(0.3, 45.0, 92) {
+        out = out.with_at(&drop(800.0 + 1_800.0 * size), 0.6 + at, 0.3 * (1.0 - at));
+    }
+    out
+}

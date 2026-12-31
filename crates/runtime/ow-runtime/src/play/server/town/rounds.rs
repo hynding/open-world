@@ -18,6 +18,7 @@ use ow_math::hypot;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{KeptOrder, KeptRound};
+use ow_sound::NoiseKind;
 
 /// What the catalogue calls the bag an order is in.
 const ORDER: &str = "order";
@@ -519,6 +520,10 @@ impl PlayServer {
                     .note(order.kept.house, Deed::Talked, &self.town.regard);
             }
             self.town.goes_in_from_door(order.kept.house, by);
+        }
+        if let Some(player) = self.players.get(&peer) {
+            let door = player.place.to_ecef();
+            self.noise.make(NoiseKind::DoorBell, door, 0.0);
         }
         for one in &all {
             let cents = if *one == peer { own_cents } else { share_cents };

@@ -149,6 +149,15 @@ pub struct Played {
     pub samples: Vec<f32>,
 }
 
+/// An engine whose sound goes onto a tape in place of the loudspeakers, such as the sound of a
+/// film. Nothing goes on but as it is wound, however long that takes.
+pub trait AudioTape: AudioPort {
+    /// Plays on for so many moments, of which there are as many to a second as the tape was
+    /// opened with. Returns what was played, two samples from -1 to 1 for each moment: the
+    /// left one and then the right one.
+    fn wind(&mut self, moments: u32) -> Vec<f32>;
+}
+
 /// What the core needs from an audio engine.
 pub trait AudioPort: Send {
     /// What this adapter can do.
@@ -197,6 +206,10 @@ pub trait AudioPort: Send {
     /// to be kept. Silence counts: it has as many samples as were played. An
     /// adapter keeps no more than about a second that is not taken.
     fn take_played(&mut self) -> Played;
+    /// Opens a tape with `rate_hz` moments of sound to a second, beside what is heard. It has
+    /// every sound that is loaded here under the same handle; what is loaded or released on
+    /// either afterwards is no matter to the other. `None` if the adapter has no tapes.
+    fn open_tape(&mut self, rate_hz: u32) -> Option<Box<dyn AudioTape>>;
     /// The number of sounds playing now.
     fn active_voices(&self) -> usize;
 }

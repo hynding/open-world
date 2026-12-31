@@ -20,6 +20,7 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_sky::sun_elevation_rad;
+use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -454,6 +455,8 @@ impl PlayServer {
                 self.dry_along(&frame, rescue.along, rules.comes_from_m)
             };
             rescue.guard = Some(self.appears(&frame, from, GUARD_COLOR, context));
+            let blown_at = frame.to_world(from);
+            self.noise.make(NoiseKind::Whistle, blown_at, 0.0);
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",

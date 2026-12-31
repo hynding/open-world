@@ -536,3 +536,71 @@ pub(super) fn ask() -> Tape {
         1_701,
     )
 }
+
+pub(super) fn help() -> Tape {
+    // One long word, shouted so that it carries: up at its beginning and down at its end.
+    let seconds = 1.15;
+    let shout = Tape::voice(
+        seconds,
+        |t| 330.0 + 120.0 * hump(t, 0.7) - 70.0 * t,
+        (EH, AH),
+        0.35,
+        1_711,
+    )
+    .high(520.0)
+    .shaped(|t| (t / 0.05).min(1.0) * ((seconds - t) / 0.35).clamp(0.0, 1.0));
+    // The lips shut on it.
+    let lips = Tape::noise(0.03, 1_712)
+        .band(1_300.0, 0.7)
+        .struck(0.001, 0.007);
+    shout.with_at(&lips, seconds - 0.06, 0.3)
+}
+
+pub(super) fn purr() -> Tape {
+    // Twenty-five small beats a second, on the breath out and, more softly, on the breath in.
+    let seconds = 3.2;
+    let beat = Tape::ring(0.05, &[(118.0, 0.012, 1.0), (260.0, 0.008, 0.9)]).with(
+        &Tape::noise(0.05, 1_721)
+            .band(480.0, 0.7)
+            .struck(0.002, 0.008),
+        1.0,
+    );
+    let mut out = Tape::blank(seconds);
+    for one in 0..76 {
+        let at = one as f32 * 0.0405 + 0.03;
+        let breath = (at / 1.6).fract();
+        let loud = if at < 1.6 { 1.0 } else { 0.65 } * hump(breath, 0.4).max(0.0);
+        out = out.with_at(&beat, at, loud);
+    }
+    out
+}
+
+pub(super) fn parrot() -> Tape {
+    // Two harsh cries, the second longer and falling.
+    let cry = |seconds: f32, seed: u64| {
+        Tape::tone(
+            seconds,
+            move |t| (840.0 + 420.0 * hump(t, seconds)) * (1.0 + 0.05 * (TAU * 62.0 * t).sin()),
+            &[0.7, 1.0, 0.8, 0.5, 0.3, 0.15],
+        )
+        .with(&Tape::noise(seconds, seed).band(2_400.0, 0.9), 0.5)
+        .shaped(move |t| hump(t, seconds))
+    };
+    Tape::blank(0.95)
+        .with_at(&cry(0.22, 1_731), 0.02, 0.8)
+        .with_at(&cry(0.5, 1_732), 0.36, 1.0)
+}
+
+pub(super) fn crunch() -> Tape {
+    // Four bites, each of many small breaks.
+    let snap = Tape::noise(0.012, 1_741)
+        .band(2_700.0, 0.7)
+        .struck(0.0006, 0.0022);
+    let mut out = Tape::blank(1.1);
+    for bite in 0..4_u64 {
+        for (at, size) in scattered(0.13, 130.0, 1_742 + bite) {
+            out = out.with_at(&snap, 0.02 + bite as f32 * 0.25 + at, 0.3 + 0.7 * size);
+        }
+    }
+    out
+}

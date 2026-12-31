@@ -138,3 +138,26 @@ pub(super) fn clatter() -> Tape {
     }
     out
 }
+
+pub(super) fn mudflow() -> Tape {
+    // Wet earth that slides over itself, bubbles that burst in it, and stones it rolls along.
+    let seconds = 5.0;
+    let slides = Tape::noise(seconds + 0.5, 1_371)
+        .low(260.0)
+        .with(&Tape::noise(seconds + 0.5, 1_372).band(620.0, 0.5), 0.45)
+        .seamless(0.5)
+        .shaped(|t| 0.7 + 0.5 * wander(t, seconds, 6.0, 1_371));
+    let bubble = |hz: f32| Tape::tone(0.07, move |t| hz * (1.0 + 7.0 * t), &[1.0, 0.3]);
+    let sizes: Vec<Tape> = (0..4)
+        .map(|size| bubble(170.0 + 80.0 * size as f32).struck(0.006, 0.018))
+        .collect();
+    let mut out = slides;
+    for (at_s, size) in scattered(seconds, 16.0, 1_373) {
+        out = out.round(&sizes[(size * 3.99) as usize], at_s, 0.35 + 0.4 * size);
+    }
+    let stone = Tape::ring(0.08, &[(310.0, 0.012, 0.8), (840.0, 0.008, 0.6)]);
+    for (at_s, size) in scattered(seconds, 5.0, 1_374) {
+        out = out.round(&stone, at_s, 0.2 + 0.5 * size);
+    }
+    out
+}

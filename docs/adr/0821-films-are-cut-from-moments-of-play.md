@@ -37,4 +37,4 @@ player wants the last minute from another side.
 
 ## Left out
 
-Sound in the film, titles, and moments of longer than a minute.
+Sound in the film (since then in [0921](0921-films-have-sound.md)), titles, and moments of longer than a minute.

@@ -24,12 +24,14 @@ struct Listener {
     fixed: Vec<FixedSound>,
     airliners: Vec<(u64, AirSort, DVec3)>,
     flocks_up: Vec<DVec3>,
+    crabs_off: Vec<DVec3>,
     sun_rad: f64,
     hour: f64,
     seconds: f64,
     mods: Option<ModsHere>,
     played_by_mods: Vec<ModSound>,
     quiet: BTreeSet<u32>,
+    film: Option<Filmed>,
 }
 
 fn here() -> DVec3 {
@@ -63,12 +65,14 @@ impl Listener {
             fixed: Vec::new(),
             airliners: Vec::new(),
             flocks_up: Vec::new(),
+            crabs_off: Vec::new(),
             sun_rad: 1.0,
             hour: 12.0,
             seconds: 1_000.0,
             mods: None,
             played_by_mods: Vec::new(),
             quiet: BTreeSet::new(),
+            film: None,
         }
     }
 
@@ -111,8 +115,10 @@ impl Listener {
             fireworks_from: Some(Geodetic::from_ecef(aside(500.0))),
             airliners: &self.airliners,
             flocks_up: &self.flocks_up,
+            crabs_off: &self.crabs_off,
             sun_rad: self.sun_rad,
             hour: self.hour,
+            film: self.film,
             from_mods: self.mods.as_ref().map(|mods| FromMods {
                 mods,
                 played: &self.played_by_mods,
@@ -948,4 +954,238 @@ fn a_skateboard_rolls_and_does_not_tick_like_a_bicycle() {
     listener.put(1, StandIn::Bike, Vec3::new(0.2, 0.12, 0.8), here());
     listener.run(0.5);
     assert!(listener.goes_on(Recipe::Rolling) && !listener.goes_on(Recipe::Freewheel));
+}
+
+/// Has something go past the player at a speed in metres per second, for so many seconds.
+fn goes_by(listener: &mut Listener, (kind, size): (StandIn, Vec3), speed_m_s: f64, seconds: f64) {
+    let frames = (seconds / FRAME_S) as u32;
+    for frame in 0..frames {
+        let along = (f64::from(frame) * FRAME_S - seconds * 0.5) * speed_m_s;
+        listener.put(8, kind, size, aside(5.0) + DVec3::Y * along);
+        listener.frame();
+    }
+}
+
+#[test]
+fn a_dirt_bike_barks_a_kayak_dips_and_a_trailer_knocks_and_has_no_radio() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    goes_by(
+        &mut listener,
+        (StandIn::Bike, Vec3::new(0.8, 1.6, 2.1)),
+        12.0,
+        2.0,
+    );
+    assert!(listener.goes_on(Recipe::DirtBike) && !listener.goes_on(Recipe::Motorcycle));
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    goes_by(
+        &mut listener,
+        (StandIn::Kayak, Vec3::new(0.6, 1.0, 3.0)),
+        1.5,
+        10.0,
+    );
+    // Fifteen metres, a stroke every two.
+    let dips = listener.times(Recipe::Paddle);
+    assert!((5..=8).contains(&dips), "{dips} strokes");
+    let trailer = ow_vehicles::CarKind::Trailer.size_m(CAR);
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    goes_by(&mut listener, (StandIn::Car, trailer), 12.0, 2.0);
+    assert!(listener.goes_on(Recipe::Clatter) && listener.goes_on(Recipe::Tyres));
+    assert!(!listener.goes_on(Recipe::EngineLow) && !listener.goes_on(Recipe::EngineHigh));
+    assert_eq!(listener.sound.mixer.stations().len(), 0);
+}
+
+#[test]
+fn whoever_paddles_or_rides_a_dirt_bike_hears_themselves() {
+    for (activity, kind, size, recipe) in [
+        (
+            PlayerActivity::Kayaking,
+            StandIn::Kayak,
+            Vec3::new(0.6, 1.0, 3.0),
+            Recipe::Paddle,
+        ),
+        (
+            PlayerActivity::Paddling,
+            StandIn::Paddleboard,
+            Vec3::new(0.8, 1.8, 3.2),
+            Recipe::Paddle,
+        ),
+        (
+            PlayerActivity::Riding,
+            StandIn::Bike,
+            Vec3::new(0.8, 1.6, 2.1),
+            Recipe::DirtBike,
+        ),
+    ] {
+        let mut listener = Listener::new(activity);
+        listener.put(1, kind, size, here());
+        listener.run(3.0);
+        assert_eq!(listener.times(Recipe::Paddle), 0, "{activity:?} at rest");
+        listener.status.speed_m_s = 1.5;
+        listener.run(6.0);
+        assert!(
+            listener.times(recipe) >= 3 || listener.goes_on(recipe),
+            "{activity:?}"
+        );
+    }
+}
+
+#[test]
+fn mud_is_heard_while_it_spreads_and_not_as_it_lies() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let mud = |length_m: f32| Vec3::new(8.0, 0.3, length_m);
+    listener.put(4, StandIn::Mud, mud(3.0), aside(12.0));
+    listener.run(1.0);
+    assert!(!listener.goes_on(Recipe::Mudflow));
+    for step in 0..30 {
+        listener.put(4, StandIn::Mud, mud(3.0 + step as f32 * 0.1), aside(12.0));
+        listener.run(0.2);
+    }
+    assert!(listener.goes_on(Recipe::Mudflow));
+    listener.run(3.0);
+    assert!(!listener.goes_on(Recipe::Mudflow));
+}
+
+#[test]
+fn a_swimmer_in_trouble_calls_a_police_car_has_a_radio_and_a_parrot_is_no_owl() {
+    for (kind, size, color, by_day, recipe) in [
+        (StandIn::Struggling, Vec3::ONE, [0.5; 4], true, Recipe::Help),
+        (
+            StandIn::PoliceCarThere,
+            CAR,
+            [0.1, 0.1, 0.1, 1.0],
+            true,
+            Recipe::PoliceRadio,
+        ),
+        (
+            StandIn::Bird,
+            Vec3::new(0.58, 0.2, 0.5),
+            [0.7, 0.03, 0.02, 1.0],
+            false,
+            Recipe::Parrot,
+        ),
+        (
+            StandIn::Bird,
+            Vec3::new(0.58, 0.2, 0.5),
+            [0.02, 0.2, 0.62, 1.0],
+            true,
+            Recipe::Parrot,
+        ),
+    ] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.sun_rad = if by_day { 1.0 } else { -0.5 };
+        listener.put(11, kind, size, aside(6.0));
+        listener.alter(11, |entity| {
+            if let Appearance::Figure { color: held, .. } = &mut entity.appearance {
+                *held = color;
+            }
+        });
+        listener.run(120.0);
+        let calls = listener.times(recipe);
+        assert!(
+            (2..=40).contains(&calls),
+            "{recipe:?}: {calls} in two minutes"
+        );
+        for other in [Recipe::Hoot, Recipe::Parakeets] {
+            assert_eq!(listener.times(other), 0, "{other:?}");
+        }
+    }
+}
+
+#[test]
+fn a_crab_scuttles_once_a_picture_clicks_and_rain_runs_along_the_kerbs() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.crabs_off = vec![aside(3.0)];
+    listener.frame();
+    listener.crabs_off.clear();
+    listener.sound.takes_picture();
+    listener.run(1.0);
+    assert_eq!(listener.times(Recipe::Scuttle), 1);
+    assert_eq!(listener.times(Recipe::Shutter), 1);
+    listener.status.weather.rain_mm_h = 12.0;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Brook));
+    listener.around.underfoot = Underfoot::Sand;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Brook));
+}
+
+#[test]
+fn whoever_is_filmed_is_heard_from_the_camera_as_one_of_the_others() {
+    let film = |pace: f32| Some(Filmed { pace, runs: true });
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.film = film(1.0);
+    // Their engine runs from the first frame of the shot, though the car stands.
+    listener.put(1, StandIn::Car, CAR, aside(6.0));
+    listener.run(0.2);
+    assert!(listener.goes_on(Recipe::EngineLow));
+    // A splash beside the camera is not the player's own.
+    listener.noises.push(Noise {
+        kind: NoiseKind::Splash,
+        at: aside(1.0),
+        energy_j: 0.0,
+    });
+    listener.run(0.2);
+    assert_eq!(listener.times(Recipe::Splash), 1);
+    // At half the pace all is an octave lower.
+    let pitch = |listener: &Listener| {
+        let held = listener.sound.mixer.held.iter();
+        held.map(|desc| desc.pitch).fold(0.0, f32::max)
+    };
+    let usual = pitch(&listener);
+    listener.film = film(0.5);
+    listener.run(0.2);
+    assert!((pitch(&listener) - usual * 0.5).abs() < 0.05);
+    assert_eq!(listener.sound.mixer.stations().len(), 0);
+    // A picture that stands still is silent.
+    listener.film = film(0.0);
+    listener.run(0.5);
+    assert_eq!(listener.audio.active_voices(), 0);
+}
+
+#[test]
+fn a_film_is_written_with_as_much_sound_as_it_is_long_and_nothing_comes_late() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(0.2);
+    listener.put(1, StandIn::Car, CAR, aside(6.0));
+    let mut film = FilmSound::new(&mut listener.audio, &listener.sound).unwrap();
+    let status = listener.status.clone();
+    let around = Around::default();
+    let mut scene = SoundScene {
+        snapshot: &listener.snapshot,
+        status: &status,
+        own: NetId(1),
+        ear: Transform::from_translation(here()),
+        seconds: 100.0,
+        elapsed_s: 0.0,
+        noises: &[],
+        around: &around,
+        rides: &[],
+        fixed: &[],
+        fireworks_from: None,
+        airliners: &[],
+        flocks_up: &[],
+        crabs_off: &[],
+        sun_rad: 1.0,
+        hour: 12.0,
+        film: Some(Filmed {
+            pace: 1.0,
+            runs: true,
+        }),
+        from_mods: None,
+    };
+    film.get_ready(&[]);
+    for frame in 0..24 {
+        film.cut();
+        let heard = film.frame(&scene, Vec3::ZERO, FILM_SOUND_HZ / 24);
+        assert_eq!(heard.len(), 8_000);
+        // Every sound of it is there in its first frame.
+        assert!(film.goes_on(Recipe::EngineLow), "frame {frame}");
+        scene.elapsed_s = 1.0 / 24.0;
+        scene.seconds += scene.elapsed_s;
+    }
+    assert_eq!(
+        listener.audio.active_voices(),
+        0,
+        "nobody hears it meanwhile"
+    );
 }

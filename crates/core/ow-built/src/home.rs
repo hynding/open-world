@@ -244,6 +244,11 @@ impl Home {
                     .max(level.floor_m),
             };
         }
+        if doorway.is_flat {
+            // What is over it is somebody else's.
+            levels.truncate(1);
+        }
+        let floors: Vec<f64> = levels.iter().map(|level| level.floor_m).collect();
         let rises_m = floors.windows(2).map(|two| two[1] - two[0]);
         let rise_m = rises_m.fold(0.0, f64::max);
         let stairs = (rise_m > 0.0)

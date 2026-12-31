@@ -219,6 +219,17 @@ pub struct FromMods<'a> {
     pub quiet: &'a BTreeSet<u32>,
 }
 
+/// A moment of a film that is heard: whoever is filmed is one among others there, and the ear
+/// is where the camera is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Filmed {
+    /// How many seconds of the moment go by in one of the film: 0 while it stands still, when
+    /// nothing is heard.
+    pub pace: f32,
+    /// Whether whoever is filmed is in something with an engine, which runs even as it stands.
+    pub runs: bool,
+}
+
 /// Everything there is to hear in one frame.
 #[derive(Clone, Copy)]
 pub struct SoundScene<'a> {
@@ -249,10 +260,15 @@ pub struct SoundScene<'a> {
     pub airliners: &'a [(u64, AirSort, DVec3)],
     /// Where flocks of pigeons went up since the frame before, in Earth-centred metres.
     pub flocks_up: &'a [DVec3],
+    /// Where crabs took fright and ran since the frame before, in Earth-centred metres.
+    pub crabs_off: &'a [DVec3],
     /// How high the sun is, in radians.
     pub sun_rad: f64,
     /// The hour of the day by the sun, 0 to 24.
     pub hour: f64,
+    /// How what is heard is filmed, if it is not the player who hears it as it happens. The
+    /// other times here are those of the moment that is filmed.
+    pub film: Option<Filmed>,
     /// What mods bring to be heard, if the server has any.
     pub from_mods: Option<FromMods<'a>>,
 }

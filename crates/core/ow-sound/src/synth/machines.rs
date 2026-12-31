@@ -593,3 +593,25 @@ pub(super) fn fire_horn() -> Tape {
         on * ((within - 0.02) / 0.006).clamp(0.0, 1.0) * ((0.5 - within) / 0.008).clamp(0.0, 1.0)
     })
 }
+
+/// One cylinder with a short pipe: it barks where a motorcycle rumbles.
+pub(super) fn dirt_bike(rpm: f32) -> Tape {
+    engine(
+        &Engine {
+            rpm,
+            fires: 0.5,
+            uneven: 0.2,
+            pipes: &[
+                (190.0, 0.012, 0.8),
+                (430.0, 0.009, 1.0),
+                (980.0, 0.005, 0.8),
+                (2_100.0, 0.003, 0.5),
+            ],
+            rattle: (0.5, 4_000.0),
+            hum: 0.26,
+            breath: 0.25,
+        },
+        1_901,
+    )
+    .driven(1.2)
+}

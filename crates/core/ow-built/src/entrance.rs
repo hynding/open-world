@@ -22,7 +22,9 @@ use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan, is_paving_beside, is_street_on_foot};
 use crate::room::{ASIDE_M, DEEP_M};
 use crate::ruin::clear_ruins;
-use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Road, RoadKind, Roof};
+use crate::tile::{
+    Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Purpose, Road, RoadKind, Roof,
+};
 use crate::trim::{add_balconies, add_trims};
 use crate::verge::verge_beside_m;
 use ow_geo::Geodetic;
@@ -515,6 +517,21 @@ pub(crate) struct Doors {
 
 pub(crate) type DoorIn = (Wall, f64, Plan);
 
+impl Doors {
+    fn front_kind(&self) -> Kind {
+        if self.house {
+            Kind::Single
+        } else {
+            Kind::Double
+        }
+    }
+}
+
+/// Whether people live behind the front door of a building with these doors.
+fn is_home(doors: &Doors, building: &Building) -> bool {
+    doors.house || building.purpose == Purpose::Flats
+}
+
 /// Works out where the doors of a building with the corners `corners`,
 /// counter-clockwise, are. `None` for one too small to have any.
 pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan]) -> Option<Doors> {
@@ -646,7 +663,9 @@ fn add_entrance(
                 match kind {
                     Kind::Single => open.map(|steps| f64::from(steps) * DOOR_STEP_M),
                     Kind::Garage => garage_up,
-                    Kind::Double => None,
+                    Kind::Double => open
+                        .filter(|_| is_home(&doors, building))
+                        .map(|steps| f64::from(steps) * DOOR_STEP_M),
                 },
             );
         }
@@ -713,8 +732,10 @@ pub(crate) struct Doorway {
     pub(crate) deep_m: f64,
     /// How far they go to either side of it, in metres.
     pub(crate) aside_m: f64,
-    /// What people walk into here, if it is not a house.
+    /// What people walk into here, if it is not a home.
     pub(crate) hall: Option<HallIn>,
+    /// Whether it leads into one flat of several, all on one floor.
+    pub(crate) is_flat: bool,
     /// Its garage, if that is to be a room.
     pub(crate) garage: Option<GarageIn>,
 }
@@ -774,7 +795,8 @@ impl<'a> OpenDoors<'a> {
         let streets = streets.as_ref()?;
         let site = Site::at(house.footprint.first().copied()?, f64::from(house.base_m));
         let corners = corners_of(house, &site);
-        let doors = doors_of(streets, house, &corners).filter(|doors| doors.house)?;
+        let doors = doors_of(streets, house, &corners).filter(|doors| is_home(doors, house))?;
+        let kind = doors.front_kind();
         let (wall, middle_m, size_m) = &doors.front?;
         let hung = Hung {
             site: &site,
@@ -783,7 +805,7 @@ impl<'a> OpenDoors<'a> {
             middle_m: *middle_m,
             size_m: *size_m,
         };
-        let foot = hung.foot_m(Kind::Single)? + f64::from(steps) * DOOR_STEP_M;
+        let foot = hung.foot_m(kind)? + f64::from(steps) * DOOR_STEP_M;
         let half = size_m.0 / 2.0;
         let doorway = Doorway {
             wall: corners.iter().position(|corner| *corner == wall.from)?,
@@ -791,6 +813,7 @@ impl<'a> OpenDoors<'a> {
             deep_m: home_deep_m(lost),
             aside_m: ASIDE_M,
             hall: None,
+            is_flat: !doors.house,
             garage: garage_up_m(lost).and_then(|up_m| {
                 let (wall, middle_m, size_m) = doors.garage.as_ref().or(doors.alley.as_ref())?;
                 let hung = Hung {
@@ -862,10 +885,30 @@ fn taken_by(doors: &Doors, building: &Building, corners: &[Plan]) -> Vec<(usize,
 
 /// How high a storey of a house is, in metres.
 const STOREY_M: f64 = 3.0;
+/// The most floor a flat has, in square metres.
+const MOST_FLAT_M2: f64 = 120.0;
 
 /// The front doors of a tile's houses, as they are drawn: a tile too coarse
 /// to have its doors drawn has none.
 pub fn house_doors(tile: &BuiltTile) -> Vec<HouseDoor> {
+    front_doors(tile, |doors, _| doors.house)
+}
+
+/// The same of the buildings with flats in them. Behind each is the flat on the floor of the
+/// street, which is all the floor that is counted.
+pub fn flat_doors(tile: &BuiltTile) -> Vec<HouseDoor> {
+    let is_flats = |doors: &Doors, building: &Building| !doors.house && is_home(doors, building);
+    let mut found = front_doors(tile, is_flats);
+    for door in &mut found {
+        let deep = |building: &Building| f64::from(building.height_m) / STOREY_M;
+        let building = tile.buildings.get(door.building as usize);
+        let storeys = building.map_or(1.0, deep).round().max(1.0);
+        door.floor_m2 = (door.floor_m2 / storeys).min(MOST_FLAT_M2);
+    }
+    found
+}
+
+fn front_doors(tile: &BuiltTile, wanted: impl Fn(&Doors, &Building) -> bool) -> Vec<HouseDoor> {
     if tile.id.level < PAINT_FROM_LEVEL {
         return Vec::new();
     }
@@ -883,7 +926,8 @@ pub fn house_doors(tile: &BuiltTile) -> Vec<HouseDoor> {
         };
         let site = Site::at(first, f64::from(house.base_m));
         let corners = corners_of(house, &site);
-        let Some(doors) = doors_of(&streets, house, &corners).filter(|doors| doors.house) else {
+        let doors = doors_of(&streets, house, &corners).filter(|doors| wanted(doors, house));
+        let Some(doors) = doors else {
             continue;
         };
         let Some((wall, middle_m, size_m)) = &doors.front else {
@@ -896,7 +940,7 @@ pub fn house_doors(tile: &BuiltTile) -> Vec<HouseDoor> {
             middle_m: *middle_m,
             size_m: *size_m,
         };
-        let Some(foot_m) = hung.foot_m(Kind::Single) else {
+        let Some(foot_m) = hung.foot_m(doors.front_kind()) else {
             continue;
         };
         let at = Geodetic::from_ecef(hung.at(*middle_m, foot_m, 0.0));

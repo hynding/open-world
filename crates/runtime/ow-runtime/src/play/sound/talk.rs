@@ -34,7 +34,7 @@ const VOICE_SALT: u64 = 0x766f_6963;
 const TURN_SALT: u64 = 0x7475_726e;
 
 /// How high somebody's voice is: the same whenever they speak, and for everyone near.
-fn voice_of(id: NetId) -> f32 {
+pub(super) fn voice_of(id: NetId) -> f32 {
     let mut rng = SeededRng::new(VOICE_SALT).fork(id.0);
     let (least, most) = if rng.next_f64() < 0.5 { LOW } else { HIGH };
     rng.range(least, most) as f32
@@ -46,7 +46,7 @@ pub(super) fn voice_at(scene: &SoundScene<'_>, place: DVec3) -> f32 {
         let is_person = matches!(
             entity.appearance,
             Appearance::Figure {
-                kind: StandIn::Person | StandIn::Sitting,
+                kind: StandIn::Person | StandIn::Sitting | StandIn::Climbing,
                 ..
             }
         );

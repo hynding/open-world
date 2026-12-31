@@ -290,6 +290,7 @@ pub(crate) fn doorway_of(
     let (deep_m, aside_m) = hall_room_m((place.kind >> SIZE_FROM_BIT) & MOST_SIZE);
     Some(Doorway {
         garage: None,
+        is_flat: false,
         wall,
         hole: (middle_m - half_m, middle_m + half_m, foot_m, top_m),
         deep_m,

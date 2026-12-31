@@ -1,6 +1,7 @@
 //! How each sound is made.
 
 mod blows;
+mod errands;
 mod fair;
 mod life;
 mod machines;
@@ -130,6 +131,20 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         GarageMotor => machines::garage_motor(),
         AlarmBell => machines::alarm_bell(),
         FireHorn => machines::fire_horn(),
+        DirtBike => machines::dirt_bike(recipe.made_at()),
+        Paddle => steps::paddle(),
+        Clank => errands::clank(),
+        Winch => errands::winch(),
+        Mudflow => ruin::mudflow(),
+        Help => life::help(),
+        PoliceRadio => errands::police_radio(),
+        DoorBell => errands::door_bell(),
+        Shutter => errands::shutter(),
+        Buzz => errands::buzz(),
+        Scuttle => moves::scuttle(),
+        Purr => life::purr(),
+        Parrot => life::parrot(),
+        Crunch => life::crunch(),
 
         Tick => fair::tick(),
         Open => fair::open(),

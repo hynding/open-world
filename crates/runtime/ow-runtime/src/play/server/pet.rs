@@ -28,7 +28,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, KeptPet, StandIn};
-use ow_wildlife::{DogRules, Habits, Pet, PetCoat, PetKind, PetMood, PetRules, PetSees};
+use ow_wildlife::{DogRules, Fetch, Habits, Pet, PetCoat, PetKind, PetMood, PetRules, PetSees};
 
 /// Where the stray sits: metres ahead of the start and to its right.
 /// Behind and to the left, clear of the car and the motorcycle.
@@ -56,6 +56,10 @@ const TOLD_FOR_S: f64 = 5.0;
 /// the next, in radians.
 const ROUND_OWNER_M: f64 = 1.1;
 const NEXT_RAD: f64 = 2.399_963;
+/// How far to the right of its owner a dog brings what they threw, as a share of how near them it
+/// likes to be: straight before them they would hide it. It stops half of that short, which must
+/// still be near enough to hand it over.
+const BRINGS_ASIDE: f64 = 0.45;
 /// Where the pets of somebody who walks make for: how far to the right of them and how far
 /// ahead, in metres. They stop short of it, so that they go beside their owner, who sees them.
 const PLACES_M: [(f64, f64); 6] = [
@@ -566,6 +570,11 @@ impl PlayServer {
             let (sin, cos) = player.character.facing_rad.sin_cos();
             unit.beside_m = Some((sin * ahead_m + cos * aside_m, cos * ahead_m - sin * aside_m));
         }
+        if let Some(player) = owner.filter(|_| fetch == Some(Fetch::HasIt)) {
+            let (sin, cos) = player.character.facing_rad.sin_cos();
+            let aside_m = habits.heel_m * BRINGS_ASIDE;
+            unit.beside_m = Some((cos * aside_m, -sin * aside_m));
+        }
         let shoulder = |player: &super::Player| {
             let stands = perches
                 && player.sits.is_none()
@@ -580,7 +589,7 @@ impl PlayServer {
                 let (east, north) = if shoulder(player).is_some() {
                     let left = player.character.facing_rad - std::f64::consts::FRAC_PI_2;
                     (left.sin() * SHOULDER_M.1, left.cos() * SHOULDER_M.1)
-                } else if fetch.is_some() || player.driving.is_some() {
+                } else if player.driving.is_some() {
                     (0.0, 0.0)
                 } else {
                     unit.beside_m.unwrap_or_else(|| {

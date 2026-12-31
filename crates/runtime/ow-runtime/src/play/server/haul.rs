@@ -17,6 +17,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PlayerInput, PrimitiveShape};
+use ow_sound::NoiseKind;
 use ow_vehicles::CarControls;
 
 /// What the catalogue calls a coil of rope.
@@ -707,6 +708,13 @@ impl PlayServer {
                 Some([Geodetic::from_ecef(from), Geodetic::from_ecef(to)])
             })
             .collect();
+        if super::noise::winches_sound(context.clock) {
+            for tow in self.haul.tows.iter().filter(|tow| tow.reels()) {
+                if let Some((at, _)) = tow.ends[0].state(physics) {
+                    self.noise.make(NoiseKind::Winch, at, 0.0);
+                }
+            }
+        }
         self.haul.watch.lines_reeling = self.haul.tows.iter().filter(|tow| tow.reels()).count();
         self.haul.watch.loose = self
             .props
