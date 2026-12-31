@@ -589,6 +589,24 @@ pub(crate) struct Dot {
 }
 
 impl Dot {
+    /// What is between this and another one, a share of the way there, 0 to 1.
+    fn toward(self, to: Self, share: f64) -> Self {
+        let mix = |from: u8, to: u8| {
+            (f64::from(from) + (f64::from(to) - f64::from(from)) * share).round() as u8
+        };
+        let mix_all = |from: [u8; 3], to: [u8; 3]| {
+            let [a, b, c] = from;
+            let [d, e, f] = to;
+            [mix(a, d), mix(b, e), mix(c, f)]
+        };
+        Self {
+            own: mix_all(self.own, to.own),
+            given: mix_all(self.given, to.given),
+            keeps: mix(self.keeps, to.keeps),
+            stands: mix(self.stands, to.stands),
+        }
+    }
+
     /// The same so many centimetres before the wall, or behind it where that is below 0.
     pub(crate) fn out(self, cm: f64) -> Self {
         let stands = (f64::from(FLUSH) + cm * STEPS_PER_CM).round();
@@ -937,19 +955,26 @@ fn arched(window: &Window, at: &Spot) -> Dot {
     }
     // The half round over it, and the wall that leans in round both.
     let above = f64::from(top) - y;
-    let round = |by: f64| {
-        let (across, up) = ((x + 0.5 - middle) / (f64::from(half) + by), above);
-        across.abs() < 1.0 && up < (f64::from(ARCH_PX) + by) * (1.0 - across * across).sqrt()
-    };
-    if is_arch && above > 0.0 && round(0.0) {
-        if !round(-3.0) || (x - middle).abs() < 1.0 {
-            return paint(62, 0.0).out(glass + FRAME_BEFORE_GLASS_CM);
-        }
-        let within = Within {
-            across: (at.x.saturating_sub(left), 2 * half),
-            down: (2, foot - top),
+    let side = wall(TROWELLED + streaked(at, half + 6, foot + 7));
+    if is_arch && above > 0.0 {
+        // How much of the pixel is within the arch made so many pixels wider: its edge would
+        // have steps in it otherwise.
+        let within = |by: f64| {
+            let (wide, high) = (f64::from(half) + by, f64::from(ARCH_PX) + by);
+            let far = ((x + 0.5 - middle) / wide).hypot((above - 0.5) / high);
+            ((1.0 - far) * wide.min(high) + 0.5).clamp(0.0, 1.0)
         };
-        return pane(window, &within).out(glass);
+        let frame = paint(62, 0.0).out(glass + FRAME_BEFORE_GLASS_CM);
+        let is_bar = (x - middle).abs() < 1.0;
+        let in_frame = if is_bar { 0.0 } else { within(-3.0) };
+        if within(0.0) > 0.0 {
+            let place = Within {
+                across: (at.x.saturating_sub(left), 2 * half),
+                down: (2, foot - top),
+            };
+            let inner = frame.toward(pane(window, &place).out(glass), in_frame);
+            return side.toward(inner, within(0.0));
+        }
     }
     if in_window(at, half + 6, (foot, foot + 7)).is_some() {
         // Tiles of clay side by side.
@@ -961,7 +986,7 @@ fn arched(window: &Window, at: &Spot) -> Dot {
         // A beam of dark wood.
         return paint(96, at.grain * 2.0).out(1.0);
     }
-    wall(TROWELLED + streaked(at, half + 6, foot + 7))
+    side
 }
 
 /// A pixel of a front of shingles, with two windows side by side in a broad white frame.
