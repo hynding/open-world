@@ -2920,10 +2920,17 @@ impl PlayServer {
             let far_m = ahead_m.abs() + f64::from(step) * ALONG_STEP_M;
             [(far_m, 0.0), (-far_m, 0.0)]
         });
-        round_about
-            .into_iter()
-            .chain(along)
-            .find(|place| is_clear(*place))
+        if let Some(place) = round_about.into_iter().find(|place| is_clear(*place)) {
+            return place;
+        }
+        // Whoever starts within a house finds it there; only a track or a stand on a pier has
+        // to be kept free.
+        let wanted = spot(ahead_m, right_m);
+        let has_to_go = self.is_by_a_track(wanted, room_m + TRACK_ROOM_M)
+            || self.is_in_a_landmark(wanted, room_m);
+        has_to_go
+            .then(|| along.into_iter().find(|place| is_clear(*place)))
+            .flatten()
             .unwrap_or(at)
     }
 
