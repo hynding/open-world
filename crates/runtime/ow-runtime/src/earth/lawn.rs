@@ -520,7 +520,7 @@ impl LawnLayer {
             let picture = self.pictures.get(&tile.id())?.as_ref()?;
             let color = grassy(color_at(picture, u, v)?)?;
             let is_wet = tile.basin_at(u, v).is_some() || tile.stream_at(u, v).is_some();
-            if is_wet || tile.bore_at(u, v).is_some() || covers.hides(at) {
+            if is_wet || tile.is_bare_at(u, v) || covers.hides(at) {
                 return None;
             }
             Some((terrain.ground_height_m(latitude, longitude)?, color))

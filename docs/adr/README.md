@@ -469,3 +469,4 @@ core crate, and any exception to the engineering standards.
 | [0912](0912-a-flat-on-the-ground-floor.md) | Blocks of flats have one flat to walk into |
 | [0920](0920-what-is-new-is-heard-too.md) | What came after the sixteen sounds is heard too: winches, hitches, paddles, calls for help, pets |
 | [0921](0921-films-have-sound.md) | Films have sound, heard from their camera and wound onto a tape frame by frame |
+| [1010](1010-caves-and-leaning-rocks-are-part-of-the-terrain-tile.md) | Caves, arches and leaning rocks are part of the terrain tile, as tunnels are |

@@ -5,7 +5,7 @@
 //! defines the tile, its file format, and how a tile becomes a mesh that
 //! follows the curve of the Earth and meets its neighbours without gaps. Pools and
 //! ponds are openings in it, with a floor, sides and water of their own, and
-//! creeks lie along it. Tunnels run under it.
+//! creeks lie along it. Tunnels run under it, and so do caves; crags stand on it.
 
 mod basin;
 mod bore;
@@ -13,6 +13,7 @@ mod cut;
 mod error;
 mod ground;
 mod mesh;
+mod rock;
 mod stream;
 mod tile;
 
@@ -24,5 +25,6 @@ pub use bore::{Bore, BoreSection, InBore};
 pub use error::{geometric_error_m, skirt_height_m};
 pub use ground::Ground;
 pub use mesh::{TerrainMesh, WaterMesh, build_mesh, build_water_mesh};
+pub use rock::{Cave, CaveSection, Crag, Stone};
 pub use stream::{STREAM_STAGES, Stream, StreamAt, StreamMesh, StreamRuns, build_stream_mesh};
 pub use tile::{TERRAIN_TILE_FORMAT_VERSION, TerrainTile, TerrainTileError};

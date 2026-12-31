@@ -1,4 +1,4 @@
-//! Cutting the openings of pools, ponds and cuttings out of the ground.
+//! Cutting the openings of pools, ponds, cuttings and caves out of the ground.
 
 use crate::basin::Site;
 use crate::{TerrainMesh, TerrainTile};
@@ -85,10 +85,10 @@ fn apart(a: &[f64; 4], b: &[f64; 4]) -> bool {
 }
 
 /// Takes the ground out of a tile's mesh where its pools and ponds are and where the ends
-/// of its tunnels are open above. What is left of a
+/// of its tunnels are open above, and where it runs through a cave. What is left of a
 /// triangle lies as the triangle did.
 pub(crate) fn cut_openings(mesh: &mut TerrainMesh, tile: &TerrainTile) {
-    if tile.basins().is_empty() && tile.bores().is_empty() {
+    if tile.basins().is_empty() && tile.bores().is_empty() && tile.caves().is_empty() {
         return;
     }
     let site = Site::of(tile.id());
@@ -104,7 +104,9 @@ pub(crate) fn cut_openings(mesh: &mut TerrainMesh, tile: &TerrainTile) {
         }
     }
     let whole = site.reach();
-    for corners in tile.bores().iter().flat_map(|bore| bore.openings(&site)) {
+    let bores = tile.bores().iter().flat_map(|bore| bore.openings(&site));
+    let caves = tile.caves().iter();
+    for corners in bores.chain(caves.flat_map(|cave| cave.openings(&site, tile))) {
         if signed_area_m2(&corners) > LEAST_M2 {
             openings.push((corners, reach(&corners)));
         }

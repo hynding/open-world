@@ -40,6 +40,8 @@ const VERGE_M: f64 = 1.5;
 /// How far from the bed of a creek and from the edge of a pool or a pond, in metres.
 const BANK_M: f64 = 0.5;
 const RIM_M: f64 = 1.5;
+/// How far before and beside the rock of a cave or a crag nothing grows, in metres.
+const BEFORE_ROCK_M: f64 = 2.5;
 /// With this many buildings in or beside a cell its gentle ground is lawns,
 /// yards and parks, on which nothing wild is left to grow.
 const TOWN_BUILDINGS: usize = 3;
@@ -161,7 +163,7 @@ impl Bars {
         }
     }
 
-    /// Takes in the creeks, pools, ponds and cuttings of a tile of ground that reach near `cell`.
+    /// Takes in the creeks, pools, ponds, cuttings and rocks of a tile of ground that reach near `cell`.
     pub(crate) fn add_waters(&mut self, cell: TileId, tile: &TerrainTile) {
         let area = around(cell);
         let bounds = tile.id().bounds();
@@ -194,6 +196,13 @@ impl Bars {
                 }
             }
             self.covered.push(outline);
+        }
+        // Nothing grows where the rock of a cave or a crag stands, nor in the way of its mouth.
+        for (from, to, reach_m) in tile.rock_reaches() {
+            let (from, to) = (place(from[0], from[1]), place(to[0], to[1]));
+            if touches(&area, from, to) {
+                self.kept_clear.push((from, to, reach_m + BEFORE_ROCK_M));
+            }
         }
         // Where the end of a tunnel is open above there is no ground.
         for pair in tile

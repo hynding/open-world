@@ -98,6 +98,11 @@ impl Collidable for TerrainTile {
             mesh.positions.extend(positions);
             let indices = basins.solid.indices.into_iter().map(|index| base + index);
             mesh.indices.extend(indices);
+            let base = mesh.positions.len() as u32;
+            let positions = basins.rock.positions.into_iter().map(shifted);
+            mesh.positions.extend(positions);
+            let indices = basins.rock.indices.into_iter().map(|index| base + index);
+            mesh.indices.extend(indices);
         }
         Some((mesh.center, mesh.positions, mesh.indices))
     }
@@ -1006,6 +1011,16 @@ impl GroundTiles {
     pub(crate) fn has_tunnel(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
         self.in_tile(latitude_rad, longitude_rad)
             .is_some_and(|(tile, u, v)| tile.bore_at(u, v).is_some())
+    }
+
+    /// The height of the floor of a cave that a place is in, in metres above the ellipsoid, if
+    /// it has a floor of its own there.
+    pub(crate) fn cave_floor_m(&self, at: Geodetic) -> Option<f64> {
+        let (tile, u, v) = self.in_tile(at.latitude_rad, at.longitude_rad)?;
+        let cave = tile.cave_at(u, v)?;
+        let is_in = cave.ceiling_m.is_some_and(|top_m| at.height_m < top_m);
+        let is_its_own = (cave.floor_m - tile.sample_height_m(u, v)).abs() > 1e-6;
+        (is_in && is_its_own).then_some(cave.floor_m)
     }
 
     /// The same height, but over a pool or a pond that of the ground it was dug in.
