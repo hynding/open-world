@@ -11,16 +11,49 @@ const MOST_HALVINGS: u32 = 6;
 /// The mesh as it is when it has few enough vertices for short indices, or else in halves by
 /// where its triangles are, until every piece has. All keep the centre of the whole.
 pub(crate) fn in_pieces(mesh: BuiltMesh) -> Vec<BuiltMesh> {
-    let mut pieces = Vec::new();
-    halve(mesh, MOST_HALVINGS, &mut pieces);
-    pieces
+    let mut halving = Halving::new(mesh);
+    while !halving.step() {}
+    halving.into_pieces()
 }
 
-fn halve(mesh: BuiltMesh, times: u32, pieces: &mut Vec<BuiltMesh>) {
-    if mesh.positions.len() <= MOST_VERTICES || times == 0 {
-        pieces.push(mesh);
-        return;
+/// A mesh on its way to pieces, for work that has to stop between two frames.
+pub(crate) struct Halving {
+    /// What may still be too large, the last first, and how many times each may be halved.
+    waiting: Vec<(BuiltMesh, u32)>,
+    pieces: Vec<BuiltMesh>,
+}
+
+impl Halving {
+    pub(crate) fn new(mesh: BuiltMesh) -> Self {
+        Self {
+            waiting: vec![(mesh, MOST_HALVINGS)],
+            pieces: Vec::new(),
+        }
     }
+
+    /// Halves one mesh at the most. Returns whether all are small enough.
+    pub(crate) fn step(&mut self) -> bool {
+        while let Some((mesh, times)) = self.waiting.pop() {
+            if mesh.positions.len() <= MOST_VERTICES || times == 0 {
+                self.pieces.push(mesh);
+                continue;
+            }
+            let [near, beyond] = halves(&mesh);
+            self.waiting.push((beyond, times - 1));
+            self.waiting.push((near, times - 1));
+            return false;
+        }
+        true
+    }
+
+    /// The pieces that are done, in the order [`in_pieces`] has them.
+    pub(crate) fn into_pieces(self) -> Vec<BuiltMesh> {
+        self.pieces
+    }
+}
+
+/// The two halves of a mesh by where its triangles are along its longest side.
+fn halves(mesh: &BuiltMesh) -> [BuiltMesh; 2] {
     let triangles = mesh.indices.as_chunks::<3>().0;
     let place = |index: u32| mesh.positions.get(index as usize).copied();
     // By the first corner: a triangle is small beside a tile.
@@ -40,15 +73,11 @@ fn halve(mesh: BuiltMesh, times: u32, pieces: &mut Vec<BuiltMesh>) {
     let half = sorted.len() / 2;
     let middle = *sorted.select_nth_unstable_by(half, f32::total_cmp).1;
     let is_beyond: Vec<bool> = along(axis).map(|at| *at >= middle).collect();
-    for beyond in [false, true] {
+    [false, true].map(|beyond| {
         let chosen = triangles.iter().zip(&is_beyond);
         let chosen = chosen.filter(|(_, is_beyond)| **is_beyond == beyond);
-        halve(
-            part_of(&mesh, chosen.map(|(one, _)| one)),
-            times - 1,
-            pieces,
-        );
-    }
+        part_of(mesh, chosen.map(|(one, _)| one))
+    })
 }
 
 /// Some triangles of a mesh with the vertices they need.
@@ -160,6 +189,18 @@ mod tests {
         let vertices: usize = pieces.iter().map(|piece| piece.positions.len()).sum();
         assert!(vertices <= whole.positions.len() + 4);
         assert_eq!(corners(&pieces), corners(&[whole]));
+    }
+
+    #[test]
+    fn a_very_large_mesh_is_halved_a_step_at_a_time() {
+        let whole = squares(60_000);
+        let mut halving = Halving::new(whole.clone());
+        let mut steps = 1;
+        while !halving.step() {
+            steps += 1;
+        }
+        assert_eq!(steps, 4, "three halvings and a look at what is left");
+        assert!(halving.into_pieces() == in_pieces(whole));
     }
 
     #[test]

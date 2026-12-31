@@ -8,7 +8,7 @@ use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
 use crate::earth::small::Host;
-use crate::earth::split_mesh::{data_of, in_pieces, rough_m};
+use crate::earth::split_mesh::{Halving, data_of, in_pieces, rough_m};
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
@@ -1691,10 +1691,8 @@ impl MadeLook {
                 self.freshen(&tile);
                 Step::more(move || {
                     let nothing = BuiltMesh::new(&tile);
-                    self.pieces = in_pieces(std::mem::replace(&mut self.buildings, nothing));
-                    // To cut them up takes long enough for one frame, and so does handing them
-                    // to the renderer.
-                    Step::more(move || Step::Done(self))
+                    let whole = std::mem::replace(&mut self.buildings, nothing);
+                    self.cut(Halving::new(whole))
                 })
             });
         }
@@ -1711,6 +1709,18 @@ impl MadeLook {
                 add_buildings_part(mesh, &tile, part, &lost, &broken, self.near);
             }
             self.build(tile, part + 1)
+        })
+    }
+
+    /// Goes on cutting the buildings up, one cut a step: a cut takes long enough for one frame,
+    /// and so does handing the pieces to the renderer.
+    fn cut(mut self, mut halving: Halving) -> Step<Self> {
+        Step::more(move || {
+            if !halving.step() {
+                return self.cut(halving);
+            }
+            self.pieces = halving.into_pieces();
+            Step::Done(self)
         })
     }
 }
