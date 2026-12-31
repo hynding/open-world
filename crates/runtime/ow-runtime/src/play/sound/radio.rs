@@ -1,6 +1,6 @@
 //! Radios in cars: the player's own, and the nearest that goes by. Whoever
 //! plays the guitar on the street or in a band on a stage is heard as a radio
-//! is.
+//! is, and so is a jukebox.
 //!
 //! Which station a car is tuned to follows from the car alone, and what a
 //! station plays from the time everyone shares, so nothing about radios is
@@ -10,6 +10,7 @@ use super::mixer::Mixer;
 use super::scene::SoundScene;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::{AudioPort, PlayDesc, VoiceHandle};
+use ow_props::Prop;
 use ow_session::{Appearance, NetId, PlayerActivity, StandIn};
 use ow_sound::{OnAir, RADIO_HZ, Radio, Station};
 use std::collections::BTreeMap;
@@ -45,6 +46,9 @@ const SPEAKERS_UP_M: f64 = 2.2;
 /// The same for the drums of a parade, which all play one march.
 const DRUMS_DB: f32 = 88.0;
 const DRUMS_WITHIN_M: f64 = 160.0;
+/// The same for a jukebox.
+const JUKEBOX_DB: f32 = 78.0;
+const JUKEBOX_WITHIN_M: f64 = 30.0;
 /// A car that has lost this share of its strength has no power.
 const DEAD_FROM: f32 = 0.995;
 /// How long the station is shown after it is tuned to, in seconds.
@@ -61,11 +65,12 @@ const ENDS_S: f32 = 0.08;
 /// Roads wetter than this are spoken of, 0 to 1.
 const WET_FROM: f64 = 0.55;
 
-/// Which radio it is: the player's own, or that of a car.
+/// Which radio it is: the player's own, that of a car, or a jukebox that stands at a place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Set {
     Own,
     Of(NetId),
+    At(u64),
 }
 
 /// A radio that plays in this frame.
@@ -193,6 +198,37 @@ pub(super) struct Passing {
     pub(super) away_m: f64,
 }
 
+/// The nearest jukebox, if one stands near by and there is power. Each has the records of one
+/// station and goes from one to the next.
+fn jukebox(scene: &SoundScene<'_>, air: OnAir, mixer: &mut Mixer) -> bool {
+    let ear = scene.ear.translation;
+    let around = scene.around;
+    let nearest = (around.machines.iter().chain(&around.placed))
+        .filter(|(prop, _)| *prop == Prop::Jukebox && scene.status.power_on)
+        .map(|(_, at)| (at.distance(ear), *at))
+        .filter(|(away_m, _)| *away_m < JUKEBOX_WITHIN_M)
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, at)) = nearest else {
+        return false;
+    };
+    let which = at.x.to_bits() ^ at.y.to_bits().rotate_left(17) ^ at.z.to_bits();
+    let mut rng = SeededRng::new(0x6a75_6b65).fork(which);
+    let index = (rng.next_f64() * Station::ALL.len() as f64) as usize;
+    let Some(station) = Station::ALL.get(index).copied() else {
+        return false;
+    };
+    mixer.on_air(Playing {
+        set: Set::At(which),
+        station,
+        level_db: JUKEBOX_DB,
+        clear_below_hz: f32::INFINITY,
+        from: Some((at, Vec3::ZERO)),
+        seconds: scene.seconds,
+        air,
+    });
+    true
+}
+
 /// What is remembered of radios from frame to frame.
 #[derive(Default)]
 pub(super) struct Radios {
@@ -249,7 +285,7 @@ impl Radios {
             }
         }
         // A tune on the street is not mixed with another from a car.
-        if !self.on_the_street(scene, air, mixer) {
+        if !self.on_the_street(scene, air, mixer) && !jukebox(scene, air, mixer) {
             self.goes_by(scene, passing, air, mixer);
         }
     }

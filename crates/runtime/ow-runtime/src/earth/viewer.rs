@@ -2278,6 +2278,7 @@ impl EarthViewer {
             .chain(self.landmarks.trains().map(Ride::Train))
             .collect();
         let crabs_off = self.crawlers.take_fled();
+        let small_calls = self.small.take_calls();
         play.sound.turn_dial(play.controls.take_dial());
         let has_mods = !context.session.mods.mods.is_empty() && film.is_none();
         let scene = SoundScene {
@@ -2295,6 +2296,7 @@ impl EarthViewer {
             airliners: self.airliners.heard(),
             flocks_up: self.pigeons.rose(),
             crabs_off: &crabs_off,
+            small_calls: &small_calls,
             sun_rad: self.by_light_rad,
             hour: Hud::hour(status, place.longitude_rad.to_degrees()),
             film: film.as_ref().map(|film| film.film),
@@ -3345,8 +3347,10 @@ impl EarthViewer {
         if let Some(words) = told {
             self.tell(words);
         }
-        if let (Some(puts_down), Some(play)) = (self.builder.take_touched(), &mut self.play) {
-            play.sound.builds(puts_down);
+        if let (Some((puts_down, is_large)), Some(play)) =
+            (self.builder.take_touched(), &mut self.play)
+        {
+            play.sound.builds(puts_down, is_large);
         }
         if self.builder.is_flying() && self.map_on {
             self.set_map(false);

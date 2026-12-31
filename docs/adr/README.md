@@ -529,3 +529,4 @@ core crate, and any exception to the engineering standards.
 | [1117](1117-typed-arabic.md) | Whoever plays in Arabic types its letters, by where the keys are |
 | [1120](1120-officers-feel-their-way-inside.md) | Officers feel their way inside buildings |
 | [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |
+| [1200](1200-trains-lifts-and-rooms-are-heard.md) | Trains, lifts, room doors and floors have sounds, and a storey between takes from them |

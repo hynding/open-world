@@ -20,6 +20,7 @@ use super::indoors::{PLACES_A_TICK, Rooms, faces};
 use super::knock::PUSHED_HIGH;
 use super::{Town, apart, offset};
 use crate::play::GroundTiles;
+use crate::play::server::noise::Hearsay;
 use crate::play::server::ragdoll::Fall;
 use crate::play::server::traffic::{BESIDE_ROAD_M, Responder, Service};
 use crate::play::server::{PlayServer, Player};
@@ -33,6 +34,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
+use ow_sound::NoiseKind;
 
 /// The colour of an officer's uniform.
 const OFFICER_COLOR: [f32; 4] = [0.08, 0.10, 0.28, 1.0];
@@ -158,6 +160,11 @@ pub struct LawWatch {
     pub last_arrival_s: f64,
 }
 
+/// How near to a player whom they see an officer on foot shouts at them, in metres, and how
+/// long after that they do again, in seconds.
+const SHOUTS_WITHIN_M: f64 = 18.0;
+const SHOUTS_EVERY_S: f64 = 9.0;
+
 /// An officer coming for a player.
 pub(in crate::play::server) struct Officer {
     /// Whom they are coming for.
@@ -187,6 +194,8 @@ pub(in crate::play::server) struct Officer {
     /// How long they have told the player to pull over, in seconds; less than nothing for a
     /// while after it was held against them.
     told_s: f64,
+    /// When they may shout at the player once more, in seconds of play.
+    shouts_from_s: f64,
 }
 
 /// How an officer who does not see the player looks for them.
@@ -262,6 +271,7 @@ impl Officer {
             looks: Looks::default(),
             rooms: Rooms::default(),
             told_s: 0.0,
+            shouts_from_s: 0.0,
         }
     }
 
@@ -279,6 +289,15 @@ impl Officer {
         };
         let at = self.place;
         Geodetic::new(at.latitude_rad, at.longitude_rad, at.height_m + up_m)
+    }
+
+    /// Has them shout at the player to stand still, unless they did a moment ago or sit in
+    /// their car.
+    pub(super) fn shouts(&mut self, seconds: f64, noise: &mut Hearsay) {
+        if self.entity.is_some() && seconds >= self.shouts_from_s {
+            self.shouts_from_s = seconds + SHOUTS_EVERY_S;
+            noise.make(NoiseKind::Shout, self.eyes().to_ecef(), 0.0);
+        }
     }
 
     /// Whether they have come to where the player was seen last and look round.
@@ -1198,6 +1217,9 @@ impl PlayServer {
                 officer.sees = apart(officer.place, now.0).0 <= within_m
                     && (!officer.rooms.is_in || faces(officer.place, officer.heading_rad, now.0))
                     && self.sees(officer.eyes(), player, physics);
+                if officer.sees && apart(officer.place, now.0).0 < SHOUTS_WITHIN_M {
+                    officer.shouts(context.clock.simulated_seconds(), &mut self.noise);
+                }
             }
             is_seen |= officer.sees;
         }

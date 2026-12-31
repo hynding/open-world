@@ -113,12 +113,28 @@ pub enum NoiseKind {
     Charges,
     /// The driver of a train sounded its horn.
     TrainHorn,
+    /// The doors of a train or a tram open, or are about to shut.
+    TrainDoors,
+    /// The driver of a tram rang its bell.
+    TramBell,
+    /// A lift runs. It is said anew each second that it does.
+    LiftRuns,
+    /// The doors of a lift began to open or shut.
+    LiftDoors,
+    /// A lift has come to a floor.
+    LiftBell,
+    /// Somebody in a lift that is stuck rang for help.
+    LiftAlarm,
+    /// A door of a house or between two rooms was opened or shut.
+    RoomDoor,
+    /// An officer shouted at somebody.
+    Shout,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 34] = [
+    const PLAIN: [(Self, Recipe); 42] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -153,6 +169,14 @@ impl NoiseKind {
         (Self::Pours, Recipe::Pour),
         (Self::Charges, Recipe::Charger),
         (Self::TrainHorn, Recipe::TrainHorn),
+        (Self::TrainDoors, Recipe::TrainDoors),
+        (Self::TramBell, Recipe::TramBell),
+        (Self::LiftRuns, Recipe::LiftMotor),
+        (Self::LiftDoors, Recipe::LiftDoors),
+        (Self::LiftBell, Recipe::LiftBell),
+        (Self::LiftAlarm, Recipe::LiftAlarm),
+        (Self::RoomDoor, Recipe::RoomDoor),
+        (Self::Shout, Recipe::Shout),
     ];
 
     fn numbers(self) -> [u8; 3] {

@@ -45,6 +45,11 @@ pub(super) fn winches_sound(clock: &SimClock) -> bool {
     clock.tick().0.is_multiple_of(WINCH_EVERY_TICKS)
 }
 
+/// Whether something that has gone on for so many ticks is to be said once more.
+pub(super) fn is_said_anew(ticks: u64) -> bool {
+    ticks.is_multiple_of(WINCH_EVERY_TICKS)
+}
+
 /// What there is to hear of a car in traffic.
 pub(super) struct HeardCar {
     pub(super) id: u64,

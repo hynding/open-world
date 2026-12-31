@@ -314,6 +314,34 @@ pub enum Recipe {
     TrainWheels,
     /// The bell of a level crossing.
     CrossingBell,
+    /// The brakes of a train, whose wheels sing.
+    BrakeSqueal,
+    /// The doors of a train or a tram, and the two notes that tell of them.
+    TrainDoors,
+    /// The bell of a tram, struck twice.
+    TramBell,
+    /// The slack between two cars of a freight train that runs out.
+    Coupling,
+    /// A lift that runs, for a little over a second.
+    LiftMotor,
+    /// The doors of a lift that slide open or shut.
+    LiftDoors,
+    /// The bell of a lift that has come.
+    LiftBell,
+    /// The bell for help in a lift.
+    LiftAlarm,
+    /// A door between two rooms, or that of a house.
+    RoomDoor,
+    /// A shoe on a floor indoors.
+    StepFloor,
+    /// A washing machine at work.
+    Washer,
+    /// An officer who shouts at somebody to stop.
+    Shout,
+    /// One call of a tree frog near by.
+    Ribbit,
+    /// Bats that hunt over a lamp.
+    BatChirps,
 
     /// A choice made.
     Tick,
@@ -348,7 +376,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 149] = [
+        const PLAIN: [Recipe; 163] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -494,6 +522,20 @@ impl Recipe {
             TrainHorn,
             TrainWheels,
             CrossingBell,
+            BrakeSqueal,
+            TrainDoors,
+            TramBell,
+            Coupling,
+            LiftMotor,
+            LiftDoors,
+            LiftBell,
+            LiftAlarm,
+            RoomDoor,
+            StepFloor,
+            Washer,
+            Shout,
+            Ribbit,
+            BatChirps,
             Tick,
             Open,
             Coins,
@@ -577,6 +619,8 @@ impl Recipe {
                 | Arcade
                 | TrainWheels
                 | CrossingBell
+                | BrakeSqueal
+                | Washer
         )
     }
 
@@ -741,6 +785,20 @@ impl Recipe {
             TrainHorn => 136.0,
             TrainWheels => 92.0,
             CrossingBell => 94.0,
+            BrakeSqueal => 92.0,
+            TrainDoors => 78.0,
+            TramBell => 92.0,
+            Coupling => 104.0,
+            LiftMotor => 58.0,
+            LiftDoors => 64.0,
+            LiftBell => 66.0,
+            LiftAlarm => 84.0,
+            RoomDoor => 66.0,
+            StepFloor => 56.0,
+            Washer => 58.0,
+            Shout => 92.0,
+            Ribbit => 76.0,
+            BatChirps => 66.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1010,6 +1068,27 @@ impl Recipe {
             TrainHorn => pitched((1.5, 4.0), (300.0, 1_600.0), (300.0, 1_300.0), (0.0, 0.2)),
             TrainWheels => like((2.0, 6.0), (100.0, 1_200.0), (0.0, 0.7)),
             CrossingBell => like((1.0, 4.0), (600.0, 3_000.0), (0.0, 0.3)),
+            BrakeSqueal => pitched(
+                (2.0, 5.0),
+                (1_500.0, 3_500.0),
+                (2_000.0, 3_000.0),
+                (0.0, 0.4),
+            ),
+            TrainDoors => like((1.5, 2.6), (400.0, 1_500.0), (0.0, 0.5)),
+            TramBell => like((1.2, 2.2), (600.0, 2_500.0), (0.0, 0.3)),
+            Coupling => like((0.4, 1.8), (100.0, 900.0), (0.0, 0.5)),
+            LiftMotor => like((1.0, 1.4), (150.0, 700.0), (0.0, 0.4)),
+            // As long as the doors take.
+            LiftDoors => like((1.0, 1.5), (250.0, 1_600.0), (0.0, 0.8)),
+            LiftBell => pitched((0.6, 1.8), (800.0, 1_800.0), (850.0, 920.0), (0.0, 0.1)),
+            LiftAlarm => like((1.0, 2.0), (1_200.0, 4_000.0), (0.0, 0.3)),
+            RoomDoor => like((0.6, 1.2), (150.0, 1_500.0), (0.0, 0.5)),
+            StepFloor => like((0.08, 0.4), (180.0, 1_400.0), (0.0, 0.5)),
+            Washer => like((4.0, 12.0), (110.0, 700.0), (0.0, 0.5)),
+            Shout => like((0.8, 1.6), (300.0, 1_600.0), (0.0, 0.3)),
+            // Field guides put its call between one and three thousand hertz.
+            Ribbit => like((0.3, 0.8), (1_000.0, 3_200.0), (0.0, 0.3)),
+            BatChirps => like((0.3, 0.9), (7_000.0, 13_000.0), (0.0, 0.5)),
 
             // The bubble that a drop takes under rings at about a thousand hertz.
             Drip => pitched((0.1, 0.5), (700.0, 3_000.0), (800.0, 1_800.0), (0.0, 0.4)),
@@ -1103,6 +1182,13 @@ impl Recipe {
             Winch => "a winch",
             TrainHorn => "a train's horn",
             CrossingBell => "a level crossing's bell",
+            BrakeSqueal => "a train braking",
+            TrainDoors => "a train's doors",
+            TramBell => "a tram's bell",
+            LiftBell => "a lift's bell",
+            LiftAlarm => "a lift's alarm",
+            RoomDoor => "a door",
+            Shout => "an officer shouting",
             Mudflow => "mud running",
             Help => "someone calls for help",
             PoliceRadio => "a police radio",
@@ -1237,6 +1323,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 143 + 28);
+        assert_eq!(Recipe::all().count(), 157 + 28);
     }
 }

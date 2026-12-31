@@ -7,7 +7,7 @@ use super::radio::Passing;
 use super::scene::{Around, Ride, SoundScene, Underfoot};
 use super::talk::voice_of;
 use super::worn::worn;
-use crate::bike_mesh::{DIRT_BIKE_FROM_M, MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
+use crate::bike_mesh::{DIRT_BIKE_FROM_M, MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
 use crate::body::{KAYAKS_M, PADDLES_M};
 use crate::horse_mesh::horse_stride_m;
 use ow_geo::Geodetic;
@@ -27,6 +27,8 @@ const FAR_M: f64 = 2_500.0;
 /// How quickly a speed that is worked out from places follows them, in
 /// seconds.
 const STEADIES_S: f64 = 0.15;
+/// The same for how fast it loses speed, in seconds.
+const SLOWS_STEADIES_S: f64 = 0.6;
 /// Something that is suddenly this much faster was put there, not driven, in
 /// metres per second.
 const TOO_FAST_M_S: f64 = 150.0;
@@ -228,6 +230,13 @@ struct Mover {
     /// How long it was when it was last seen to grow, in metres, and how long ago that was,
     /// in seconds. What is first seen as it lies has not grown.
     grew: (f32, f64),
+    /// How fast it loses speed, in metres per second squared.
+    slows_m_s2: f64,
+    /// How long it has stood on its rails, in seconds.
+    stood_s: f64,
+    /// How far it has gone since it last stood, in metres. `None` for what has not been seen to
+    /// stand, or has been heard to set off since.
+    from_rest_m: Option<f64>,
     /// The frame it was last seen in.
     seen: u64,
 }
@@ -236,6 +245,18 @@ impl Mover {
     /// Whether its engine runs.
     fn runs(&self) -> bool {
         self.still_s.is_some_and(|still_s| still_s < RUNS_ON_S)
+    }
+
+    /// The brakes of something on rails that goes so fast, in metres per second, if they squeal.
+    fn squeals(&self, speed_m_s: f32) -> Option<Sounding> {
+        let (below, loudest) = SQUEALS_M_S;
+        let brakes = self.slows_m_s2 > SQUEALS_FROM_M_S2;
+        (brakes && (ROLLS_FROM_M_S..below).contains(&speed_m_s)).then(|| {
+            let off = ((speed_m_s - loudest) / (below - loudest)).clamp(0.0, 1.0);
+            Sounding::here(Recipe::BrakeSqueal)
+                .louder(SQUEAL_BEGINS_DB * off)
+                .pitched(0.9 + 0.12 * off)
+        })
     }
 }
 
@@ -314,6 +335,7 @@ pub(super) fn slide(underfoot: Underfoot, speed_m_s: f32) -> Sounding {
         Underfoot::Sand => (0.8, -5.0),
         Underfoot::Grass => (0.7, -4.0),
         Underfoot::Rock => (1.1, 1.0),
+        Underfoot::Floor => (0.95, -1.0),
     };
     let fast = (speed_m_s / SLIDES_AT_M_S).clamp(0.2, 2.0);
     Sounding::here(Recipe::Scuff)
@@ -339,6 +361,9 @@ impl Others {
             kind: None,
             under_s: 0.0,
             grew: (f32::INFINITY, f64::INFINITY),
+            slows_m_s2: 0.0,
+            stood_s: 0.0,
+            from_rest_m: None,
             seen: frame,
         });
         mover.seen = frame;
@@ -347,7 +372,11 @@ impl Others {
             let went = (at - mover.at) / elapsed_s;
             if went.length() < TOO_FAST_M_S {
                 let share = 1.0 - (-elapsed_s / STEADIES_S).exp();
+                let before_m_s = mover.velocity.length();
                 mover.velocity += (went - mover.velocity) * share;
+                let slows_m_s2 = (before_m_s - mover.velocity.length()) / elapsed_s;
+                let share = 1.0 - (-elapsed_s / SLOWS_STEADIES_S).exp();
+                mover.slows_m_s2 += (slows_m_s2 - mover.slows_m_s2) * share;
             }
             mover.at = at;
         }
@@ -507,6 +536,9 @@ impl Others {
                 }
                 _ => vehicle(entity, *kind, *size, &mover, scene, mixer),
             }
+            if kind.is_of_train() {
+                self.on_a_train(entity.id, *kind, &mover, scene.elapsed_s, mixer);
+            }
             if *kind == StandIn::OpenHood
                 && let Some(before_s) = before_s
                 && cranks(entity.id, before_s, scene.seconds)
@@ -588,9 +620,50 @@ impl Others {
                 Underfoot::Grass => Recipe::StepGrass,
                 Underfoot::Paving => Recipe::StepPaving,
                 Underfoot::Rock => Recipe::StepStone,
+                Underfoot::Floor => Recipe::StepFloor,
             };
             Sounding::at(recipe, mover.at)
         });
+    }
+
+    /// A car of a train that comes to a stand or sets off.
+    fn on_a_train(
+        &mut self,
+        id: NetId,
+        kind: StandIn,
+        mover: &Mover,
+        elapsed_s: f64,
+        mixer: &mut Mixer,
+    ) {
+        let Some(held) = self.movers.get_mut(&(false, id.0)) else {
+            return;
+        };
+        let speed_m_s = mover.velocity.length();
+        if speed_m_s < STANDS_ON_RAILS_M_S {
+            let stood_s = held.stood_s;
+            held.stood_s += elapsed_s;
+            if stood_s < STOOD_S && held.stood_s >= STOOD_S {
+                held.from_rest_m = Some(0.0);
+                // The brakes let their air go once it has come to a stand.
+                if !is_freight_car(kind) && mover.still_s.is_some() {
+                    mixer.once(Sounding::at(Recipe::AirBrake, mover.at));
+                }
+            }
+            return;
+        }
+        held.stood_s = 0.0;
+        let Some(was_m) = held.from_rest_m else {
+            return;
+        };
+        let gone_m = was_m + speed_m_s * elapsed_s;
+        let (first_m, each_m) = SLACK_M;
+        // The cars of a train have numbers that follow one another.
+        let slack_m = first_m + each_m * (id.0 % SLACK_CARS) as f64;
+        let pulls = gone_m >= slack_m;
+        held.from_rest_m = (!pulls).then_some(gone_m);
+        if pulls && is_freight_car(kind) {
+            mixer.once(Sounding::at(Recipe::Coupling, mover.at));
+        }
     }
 
     /// The rides near by.
@@ -645,6 +718,41 @@ fn on_rails(speed_m_s: f32) -> Option<Sounding> {
             .pitched((speed_m_s / recipe.made_at()).powf(0.6).clamp(0.4, 1.5))
     })
 }
+
+/// Whether something is a car of a freight train, which hangs on the one before it with some
+/// slack.
+fn is_freight_car(kind: StandIn) -> bool {
+    matches!(
+        kind,
+        StandIn::BoxCar | StandIn::TankCar | StandIn::HopperCar | StandIn::ContainerCar
+    )
+}
+
+/// How much quieter the wheels and brakes of a tram are than those of a train, in decibels.
+const TRAM_DB: f32 = -4.0;
+/// Brakes on rails squeal below the first of these speeds, in metres per second, loudest at the
+/// second, as the car loses speed faster than this, in metres per second squared.
+const SQUEALS_M_S: (f32, f32) = (5.0, 1.2);
+const SQUEALS_FROM_M_S2: f64 = 0.2;
+/// How much quieter they are at the first of those speeds, in decibels.
+const SQUEAL_BEGINS_DB: f32 = -18.0;
+/// Of this many cars of a freight train, one squeals.
+const SQUEALS_ONE_IN: u64 = 4;
+/// A car on rails that goes slower than this stands, in metres per second.
+const STANDS_ON_RAILS_M_S: f64 = 0.1;
+/// How long it has to, in seconds: one that has only just come into sight has not come to a stand.
+const STOOD_S: f64 = 0.8;
+/// How far a freight train has gone when the slack to its first car runs out, how much further
+/// for each after it, in metres, and after how many of them it begins anew.
+const SLACK_M: (f64, f64) = (0.05, 0.12);
+const SLACK_CARS: u64 = 16;
+/// How fast the generator of a food truck turns, in turns a minute, and how much quieter it is
+/// than the engine of a car, in decibels.
+const GENERATOR_RPM: f32 = 1_800.0;
+const GENERATOR_DB: f32 = -4.0;
+/// The wheels of roller skates against those of a skateboard: how much louder, in decibels, and
+/// how much faster the sound is played.
+const SKATES: (f32, f32) = (-5.0, 1.3);
 
 /// The slowest a car of a train is heard to roll, in metres per second.
 const ROLLS_FROM_M_S: f32 = 0.4;
@@ -720,7 +828,7 @@ pub(super) fn hoof_beat_m(speed_m_s: f32) -> f32 {
 pub(super) fn hoof_beat(underfoot: Underfoot, speed_m_s: f32) -> Sounding {
     let (recipe, pitch) = match underfoot {
         Underfoot::Boards => (Recipe::StepBoards, 0.8),
-        Underfoot::Paving | Underfoot::Rock => (Recipe::StepBoards, 1.9),
+        Underfoot::Paving | Underfoot::Rock | Underfoot::Floor => (Recipe::StepBoards, 1.9),
         Underfoot::Sand => (Recipe::StepSand, 0.6),
         Underfoot::Grass => (Recipe::StepGrass, 0.55),
     };
@@ -728,12 +836,19 @@ pub(super) fn hoof_beat(underfoot: Underfoot, speed_m_s: f32) -> Sounding {
     Sounding::here(recipe).louder(4.0 + fast_db).pitched(pitch)
 }
 
-/// The wheels of a skateboard that goes so fast, in metres per second.
-pub(super) fn board(speed_m_s: f32) -> Option<Sounding> {
+/// The wheels of a skateboard or a pair of roller skates of a size in metres that goes so fast,
+/// in metres per second.
+pub(super) fn board(size: Vec3, speed_m_s: f32) -> Option<Sounding> {
     let recipe = Recipe::Rolling;
+    // Skates have small hard wheels and no board that sounds along.
+    let (more_db, pitch) = if size.z < SKATES_BELOW_M {
+        SKATES
+    } else {
+        (0.0, 1.0)
+    };
     let sounding = Sounding::here(recipe)
-        .louder(with_speed(recipe, speed_m_s, 24.0))
-        .pitched((speed_m_s / recipe.made_at()).powf(0.6).clamp(0.4, 1.8));
+        .louder(with_speed(recipe, speed_m_s, 24.0) + more_db)
+        .pitched(pitch * (speed_m_s / recipe.made_at()).powf(0.6).clamp(0.4, 1.8));
     (speed_m_s > 0.4).then_some(sounding)
 }
 
@@ -843,6 +958,31 @@ fn vehicle(
                 hold("arm", Sounding::here(Recipe::Hydraulics));
             }
         }
+        // Its kitchen runs on a generator wherever it stands.
+        StandIn::FoodTruck => {
+            let recipe = Recipe::EngineLow;
+            let turns = GENERATOR_RPM / recipe.made_at();
+            hold(
+                "generator",
+                Sounding::here(recipe).louder(GENERATOR_DB).pitched(turns),
+            );
+            if speed > 0.5 {
+                for (sounding, _) in engine(CarKind::Saloon, turns_at(speed * 1.6), from) {
+                    hold("engine", sounding);
+                }
+            }
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
+                hold("tyres", tyres);
+            }
+        }
+        StandIn::MailTruck if runs => {
+            for (sounding, _) in engine(CarKind::Saloon, turns_at(speed * 1.3), from) {
+                hold("engine", sounding);
+            }
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
+                hold("tyres", tyres);
+            }
+        }
         StandIn::IceCreamTruck | StandIn::IceCreamTruckSelling => {
             if kind == StandIn::IceCreamTruck {
                 hold("tune", Sounding::here(Recipe::Chimes));
@@ -925,10 +1065,18 @@ fn vehicle(
             if let Some(wheels) = on_rails(speed) {
                 hold("tyres", wheels);
             }
+            if let Some(squeal) = mover.squeals(speed) {
+                hold("brakes", squeal);
+            }
         }
         kind if kind.is_of_train() => {
             if let Some(wheels) = on_rails(speed) {
                 hold("tyres", wheels);
+            }
+            // Of a long train not every car squeals.
+            let squeals = !is_freight_car(kind) || id.is_multiple_of(SQUEALS_ONE_IN);
+            if let Some(squeal) = mover.squeals(speed).filter(|_| squeals) {
+                hold("brakes", squeal);
             }
         }
         // The hum of its motors, and its wheels on the rails.
@@ -938,15 +1086,18 @@ fn vehicle(
                 "engine",
                 Sounding::here(Recipe::Thrusters).louder(4.0).pitched(pitch),
             );
-            if let Some(wheels) = tyres(speed, 0.0, Ground::Paved) {
-                hold("tyres", wheels.louder(6.0));
+            if let Some(wheels) = on_rails(speed) {
+                hold("tyres", wheels.louder(TRAM_DB));
+            }
+            if let Some(squeal) = mover.squeals(speed) {
+                hold("brakes", squeal.louder(2.0 * TRAM_DB));
             }
         }
         StandIn::Bike if runs && size.x >= MOTORCYCLE_FROM_M => {
             hold("engine", motorcycle(size, speed, false));
         }
         StandIn::Bike if size.x < SKATEBOARD_BELOW_M => {
-            if let Some(wheels) = board(speed) {
+            if let Some(wheels) = board(size, speed) {
                 hold("engine", wheels);
             }
         }

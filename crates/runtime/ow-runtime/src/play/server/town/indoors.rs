@@ -532,6 +532,7 @@ impl PlayServer {
             if rooms.is_in && !was_in && rooms.is_target_in && !rooms.is_told {
                 rooms.is_told = true;
                 self.town.law_watch.went_in += 1;
+                officer.shouts(context.clock.simulated_seconds(), &mut self.noise);
                 let line = "an officer went into a building after a player";
                 context.ports.telemetry.log(Severity::Info, "play", line);
                 let until_s = context.clock.simulated_seconds() + TOLD_S;
@@ -553,7 +554,7 @@ impl PlayServer {
         };
         if rooms.is_in && is_turn && self.fixtures.opens_for(officer.place) {
             let at = officer.place.to_ecef();
-            self.noise.make(ow_sound::NoiseKind::Door, at, 0.0);
+            self.noise.make(ow_sound::NoiseKind::RoomDoor, at, 0.0);
         }
         if rooms.is_in && is_turn {
             let is_looking = officer.is_looking();

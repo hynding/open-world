@@ -3,6 +3,7 @@ use crate::airliners::AirSort;
 use crate::earth::TileInbox;
 use crate::{ClientPorts, ModSound, ModsHere};
 use ow_geo::Geodetic;
+use ow_geo::LocalFrame;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_null::NullAudio;
 use ow_port_task::{Job, TaskCapabilities, TaskId, TaskOutput, TaskPort};
@@ -26,6 +27,7 @@ struct Listener {
     airliners: Vec<(u64, AirSort, DVec3)>,
     flocks_up: Vec<DVec3>,
     crabs_off: Vec<DVec3>,
+    small_calls: Vec<SmallCall>,
     sun_rad: f64,
     hour: f64,
     seconds: f64,
@@ -67,6 +69,7 @@ impl Listener {
             airliners: Vec::new(),
             flocks_up: Vec::new(),
             crabs_off: Vec::new(),
+            small_calls: Vec::new(),
             sun_rad: 1.0,
             hour: 12.0,
             seconds: 1_000.0,
@@ -117,6 +120,7 @@ impl Listener {
             airliners: &self.airliners,
             flocks_up: &self.flocks_up,
             crabs_off: &self.crabs_off,
+            small_calls: &self.small_calls,
             sun_rad: self.sun_rad,
             hour: self.hour,
             film: self.film,
@@ -1192,6 +1196,7 @@ fn a_film_is_written_with_as_much_sound_as_it_is_long_and_nothing_comes_late() {
         airliners: &[],
         flocks_up: &[],
         crabs_off: &[],
+        small_calls: &[],
         sun_rad: 1.0,
         hour: 12.0,
         film: Some(Filmed {
@@ -1375,9 +1380,172 @@ fn what_goes_on_at_a_pump_is_played_as_it_was_made_and_what_is_built_is_heard() 
     for recipe in [Recipe::FuelPump, Recipe::Pour, Recipe::Charger] {
         assert_eq!(listener.times(recipe), 1, "{recipe:?}");
     }
-    listener.sound.builds(true);
-    listener.sound.builds(false);
+    listener.sound.builds(true, false);
+    listener.sound.builds(false, false);
     listener.run(0.2);
     assert_eq!(listener.times(Recipe::PutDown), 1);
     assert_eq!(listener.times(Recipe::Rustle), 1);
+}
+
+/// Has something of a kind go along by the player, at speeds in metres per second that `speed`
+/// gives for each frame.
+fn rolls_by(
+    (listener, gone_m): (&mut Listener, &mut f64),
+    kind: StandIn,
+    frames: u32,
+    speed: impl Fn(u32) -> f64,
+) {
+    let along = here().normalize_or(DVec3::Y);
+    let along = along.cross(aside(1.0) - here()).normalize_or(DVec3::Y);
+    for frame in 0..frames {
+        listener.put(
+            6,
+            kind,
+            Vec3::new(3.0, 4.0, 18.0),
+            aside(6.0) + along * *gone_m,
+        );
+        listener.frame();
+        *gone_m += speed(frame) * FRAME_S;
+    }
+}
+
+#[test]
+fn a_train_squeals_as_it_brakes_and_lets_its_air_go_once_it_stands() {
+    for kind in [StandIn::PassengerCar, StandIn::Tram] {
+        let (mut listener, mut gone_m) = (Listener::new(PlayerActivity::OnFoot), -4.0);
+        // At one speed nothing brakes.
+        rolls_by((&mut listener, &mut gone_m), kind, 60, |_| 3.0);
+        assert!(listener.goes_on(Recipe::TrainWheels), "{kind:?}");
+        assert!(!listener.goes_on(Recipe::BrakeSqueal), "{kind:?}");
+        let slows = |frame: u32| (3.0 - f64::from(frame) * FRAME_S).max(0.6);
+        rolls_by((&mut listener, &mut gone_m), kind, 60, slows);
+        assert!(listener.goes_on(Recipe::BrakeSqueal), "{kind:?}");
+        rolls_by((&mut listener, &mut gone_m), kind, 120, |_| 0.0);
+        assert!(!listener.goes_on(Recipe::BrakeSqueal), "{kind:?}");
+        let hisses = usize::from(kind == StandIn::PassengerCar);
+        assert_eq!(listener.times(Recipe::AirBrake), hisses, "{kind:?}");
+    }
+}
+
+#[test]
+fn the_slack_of_a_freight_train_runs_out_once_as_it_sets_off() {
+    let (mut listener, mut gone_m) = (Listener::new(PlayerActivity::OnFoot), -4.0);
+    rolls_by((&mut listener, &mut gone_m), StandIn::BoxCar, 60, |_| 0.0);
+    assert_eq!(listener.times(Recipe::Coupling), 0);
+    rolls_by(
+        (&mut listener, &mut gone_m),
+        StandIn::BoxCar,
+        240,
+        |frame| f64::from(frame) * FRAME_S * 0.5,
+    );
+    assert_eq!(listener.times(Recipe::Coupling), 1);
+    assert_eq!(listener.times(Recipe::AirBrake), 0);
+}
+
+#[test]
+fn a_mail_truck_and_the_generator_of_a_food_truck_are_heard() {
+    let (mut listener, mut gone_m) = (Listener::new(PlayerActivity::OnFoot), -4.0);
+    rolls_by((&mut listener, &mut gone_m), StandIn::MailTruck, 60, |_| {
+        6.0
+    });
+    assert!(listener.goes_on(Recipe::EngineLow));
+    let (mut listener, mut gone_m) = (Listener::new(PlayerActivity::OnFoot), -4.0);
+    rolls_by((&mut listener, &mut gone_m), StandIn::FoodTruck, 30, |_| {
+        0.0
+    });
+    assert!(listener.goes_on(Recipe::EngineLow));
+}
+
+#[test]
+fn a_house_has_floors_that_sound_and_take_from_what_is_on_another_storey() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 0.0));
+    listener.around = Around {
+        frame,
+        ear: (0.0, 0.0, 11.0),
+        blocks: vec![Block {
+            corners: vec![(-9.0, -9.0), (9.0, -9.0), (9.0, 9.0), (-9.0, 9.0)],
+            height_m: (9.4, 22.0),
+            is_a_hall: false,
+        }],
+        shut: Shut::House,
+        underfoot: Underfoot::Floor,
+        ..Around::default()
+    };
+    listener.status.weather.wetness = 0.9;
+    listener.run(0.2);
+    listener.status.footsteps += 1;
+    listener.run(0.5);
+    assert_eq!(listener.times(Recipe::StepFloor), 1);
+    let up = here().normalize_or(DVec3::Y);
+    let mut level_db = |over_m: f64, is_a_hall: bool| {
+        listener.around.blocks[0].is_a_hall = is_a_hall;
+        listener.around.machines = vec![(Prop::DrinksCooler, aside(4.0) + up * over_m)];
+        listener.run(0.2);
+        let levels = listener.sound.mixer.levels();
+        let found = levels.iter().find(|(it, _)| *it == Recipe::Compressor);
+        found.map_or(f32::NEG_INFINITY, |(_, level_db)| *level_db)
+    };
+    let here_db = level_db(0.0, false);
+    assert!(level_db(3.5, false) < here_db - 14.0);
+    assert!(level_db(3.5, true) > here_db - 6.0);
+}
+
+#[test]
+fn a_hearth_burns_without_power_a_washer_works_at_times_and_small_animals_call() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.status.power_on = false;
+    listener.around.machines = vec![
+        (Prop::Fireplace, aside(2.0)),
+        (Prop::WashingMachine, aside(3.0)),
+    ];
+    listener.run(0.2);
+    assert!(listener.goes_on(Recipe::Fire) && !listener.goes_on(Recipe::Washer));
+    listener.status.power_on = true;
+    let mut washing = 0;
+    for _ in 0..60 {
+        listener.seconds += 2_700.0;
+        listener.frame();
+        washing += u32::from(listener.goes_on(Recipe::Washer));
+    }
+    assert!((5..35).contains(&washing), "{washing}");
+    listener.small_calls = vec![SmallCall {
+        recipe: Recipe::Ribbit,
+        at: aside(4.0),
+        pitch: 1.1,
+    }];
+    listener.frame();
+    listener.small_calls.clear();
+    listener.run(0.3);
+    assert_eq!(listener.times(Recipe::Ribbit), 1);
+}
+
+#[test]
+fn a_jukebox_plays_one_station_while_there_is_power() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.placed = vec![(Prop::Jukebox, aside(5.0))];
+    listener.run(0.3);
+    let first = listener.sound.mixer.stations();
+    assert_eq!(first.len(), 1);
+    listener.run(1.0);
+    assert_eq!(listener.sound.mixer.stations(), first);
+    listener.status.power_on = false;
+    listener.run(0.3);
+    assert!(listener.sound.mixer.stations().is_empty());
+}
+
+#[test]
+fn a_building_is_put_down_heavier_than_a_chair() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.sound.builds(true, false);
+    listener.run(0.2);
+    listener.sound.builds(true, true);
+    listener.sound.builds(false, true);
+    listener.run(0.2);
+    let played = &listener.sound.mixer.played;
+    let levels: Vec<f32> = (played.iter().filter(|(it, _)| *it == Recipe::PutDown))
+        .map(|(_, level_db)| *level_db)
+        .collect();
+    assert_eq!(levels.len(), 3);
+    assert!(levels[1] > levels[0]);
 }

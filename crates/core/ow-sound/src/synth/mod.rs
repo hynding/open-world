@@ -3,6 +3,7 @@
 mod blows;
 mod errands;
 mod fair;
+mod indoors;
 mod life;
 mod machines;
 mod moves;
@@ -172,6 +173,20 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         TrainHorn => rails::train_horn(),
         TrainWheels => rails::train_wheels(),
         CrossingBell => rails::crossing_bell(),
+        BrakeSqueal => rails::brake_squeal(),
+        TrainDoors => rails::train_doors(),
+        TramBell => rails::tram_bell(),
+        Coupling => rails::coupling(),
+        LiftMotor => indoors::lift_motor(),
+        LiftDoors => indoors::lift_doors(),
+        LiftBell => indoors::lift_bell(),
+        LiftAlarm => indoors::lift_alarm(),
+        RoomDoor => indoors::room_door(),
+        StepFloor => indoors::step_floor(),
+        Washer => indoors::washer(),
+        Shout => life::shout(),
+        Ribbit => life::ribbit(),
+        BatChirps => life::bat_chirps(),
 
         Tick => fair::tick(),
         Open => fair::open(),

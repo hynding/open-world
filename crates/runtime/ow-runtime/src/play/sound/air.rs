@@ -35,6 +35,11 @@ const AT_WINDOWS_DB: f32 = -9.0;
 const SWASH_DB_TENFOLD: f32 = 24.0;
 const SLIDES_BACK_DB: f32 = -5.0;
 const SWASH_FROM_M_S: f64 = 0.08;
+/// How far over the ear the roof of a house is on its highest storey, how high another storey
+/// is, in metres, and what each takes from the rain on the roof, in decibels.
+const ATTIC_M: f64 = 3.5;
+const STOREY_M: f64 = 3.0;
+const UNDER_STOREY_DB: f32 = 9.0;
 /// How many trees rustle as loud as the sound of leaves.
 const TREES: f32 = 8.0;
 /// Waves shorter than this lap and do not break, in metres.
@@ -113,6 +118,11 @@ const DRIPS_EVERY_S: f64 = 5.0;
 const DRIPS_DRY: f64 = 0.3;
 /// The air that is blown through a fish tank, against that of a diver, in decibels.
 const TANK_DB: f32 = -24.0;
+/// The fire of a hearth, against that of a bush, in decibels.
+const HEARTH_DB: f32 = -12.0;
+/// How long a washing machine takes, in seconds, and what share of the time one is at work.
+const WASHES_FOR_S: f64 = 2_700.0;
+const WASHES_SHARE: f64 = 0.3;
 /// Mixed into the place of a machine to tell it from others.
 const MACHINE_SALT: u64 = 0x6d61_6368;
 /// The most machines that are heard one by one, and how far off, in metres.
@@ -188,6 +198,9 @@ impl Air {
         near_things(scene, mixer);
         for crab in scene.crabs_off {
             mixer.once(Sounding::at(Recipe::Scuttle, *crab));
+        }
+        for call in scene.small_calls {
+            mixer.once(Sounding::at(call.recipe, call.at).pitched(call.pitch));
         }
         for flock in scene.flocks_up {
             mixer.once(Sounding::at(Recipe::WingClaps, *flock));
@@ -291,7 +304,13 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         let more_db = times_db(weather.rain_mm_h / RAIN_MM_H);
         around("rain", Recipe::Rain, more_db + inside_db);
         if matches!(shut, Shut::Vehicle | Shut::House) {
-            let roof_db = if shut == Shut::Vehicle { 0.0 } else { -14.0 };
+            let roof_db = if shut == Shut::Vehicle {
+                0.0
+            } else {
+                // Each storey between takes more of it.
+                let storeys = ((scene.around.under_roof_m() - ATTIC_M) / STOREY_M).max(0.0);
+                -14.0 - UNDER_STOREY_DB * storeys as f32
+            };
             around("roof", Recipe::RainOnRoof, more_db + roof_db);
         }
         // Along the kerb of every street it runs to the drains.
@@ -529,8 +548,23 @@ fn machine(prop: Prop) -> Option<Sounding> {
         Prop::StreetClock => ticks(8.0),
         Prop::ArcadeMachine => Sounding::here(Recipe::Arcade),
         Prop::FishTank => Sounding::here(Recipe::Bubbles).louder(TANK_DB),
+        Prop::WashingMachine => Sounding::here(Recipe::Washer),
+        Prop::Fireplace => Sounding::here(Recipe::Fire).louder(HEARTH_DB),
         _ => return None,
     })
+}
+
+/// A number for a machine that stands at a place.
+fn number_of(at: DVec3) -> u64 {
+    at.x.to_bits() ^ at.y.to_bits().rotate_left(17) ^ at.z.to_bits()
+}
+
+/// Whether the washing machine at a place is at work at a time that everyone shares, in seconds.
+fn washes(at: DVec3, seconds: f64) -> bool {
+    let rng = SeededRng::new(MACHINE_SALT).fork(number_of(at));
+    let from_s = rng.fork(1).next_f64() * WASHES_FOR_S;
+    let turn = ((seconds + from_s) / WASHES_FOR_S).floor();
+    rng.fork(2).fork(turn.max(0.0) as u64).next_f64() < WASHES_SHARE
 }
 
 /// What hums, ticks and plays in shops, homes and halls.
@@ -541,6 +575,9 @@ fn machines(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         .machines
         .iter()
         .chain(&scene.around.placed)
+        // A fire needs no power.
+        .filter(|(prop, _)| scene.status.power_on || *prop == Prop::Fireplace)
+        .filter(|(prop, at)| *prop != Prop::WashingMachine || washes(*at, scene.seconds))
         .filter_map(|(prop, at)| Some((at.distance(ear), machine(*prop)?, *at)))
         .filter(|(away_m, ..)| *away_m < MACHINES_WITHIN_M)
         .collect();
@@ -548,10 +585,10 @@ fn machines(scene: &SoundScene<'_>, mixer: &mut Mixer) {
     for (_, sounding, at) in near.into_iter().take(MOST_MACHINES) {
         // The place says which it is, so that it goes on as others come nearer. No two run
         // quite alike.
-        let which = at.x.to_bits() ^ at.y.to_bits().rotate_left(17) ^ at.z.to_bits();
+        let which = number_of(at);
         let mut rng = SeededRng::new(MACHINE_SALT).fork(which);
         let pitch = match sounding.recipe {
-            Recipe::Clockwork => 1.0,
+            Recipe::Clockwork | Recipe::Fire => 1.0,
             _ => rng.range(0.96, 1.04) as f32,
         };
         mixer.hold(
@@ -582,9 +619,7 @@ fn near_things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             Sounding::at(Recipe::Fire, fire).louder(10.0),
         );
     }
-    if scene.status.power_on {
-        machines(scene, mixer);
-    }
+    machines(scene, mixer);
     if let Some(creek) = scene.around.creek {
         let fuller_db = creek.stage as f32 * CREEK_STAGE_DB;
         mixer.hold(

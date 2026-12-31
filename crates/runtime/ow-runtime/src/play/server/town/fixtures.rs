@@ -801,7 +801,7 @@ impl PlayServer {
             }
             Which::Door(index) => {
                 if let Some(at) = house.doors.get_mut(index).map(turned) {
-                    self.noise.make(NoiseKind::Door, at, 0.0);
+                    self.noise.make(NoiseKind::RoomDoor, at, 0.0);
                 }
             }
             Which::Tap(index) => {
