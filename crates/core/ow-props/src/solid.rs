@@ -93,7 +93,7 @@ impl Solid {
     }
 
     /// Adds a flat face of a convex shape round `middle`, with its corners either way round.
-    fn face_from(&mut self, middle: Vec3, corners: &[Vec3], color: Color) {
+    pub(crate) fn face_from(&mut self, middle: Vec3, corners: &[Vec3], color: Color) {
         let [a, b, c, ..] = corners else { return };
         if (*b - *a).cross(*c - *a).dot(*a - middle) < 0.0 {
             let back: Vec<Vec3> = corners.iter().rev().copied().collect();

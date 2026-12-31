@@ -21,9 +21,9 @@ use super::noise::LANDS_IN_S;
 use super::parts::Shed;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
-    BarrierKind, BuiltTile, Fitting, FittingKind, GeoPoint, POST_RADIUS_M, Panel, Pile,
-    RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, panels, pier_piles, timber_poles,
-    trunk_of,
+    BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, POST_RADIUS_M, Panel,
+    Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, panels, pier_piles,
+    timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -1023,8 +1023,17 @@ impl Damage {
             let turned = rotation * Quat::from_rotation_y(-heading_rad as f32);
             let already = self.pieces.len();
             // What stays whole looks as it did where it stood.
-            let model = kind.model().filter(|_| kind.holds_together());
-            let parts = model.map_or_else(|| kind.parts(FITTING_PARTS), |_| vec![kind.whole()]);
+            let look = kind.look(key.1.index).filter(|_| kind.holds_together());
+            let parts = look.map_or_else(
+                || kind.parts(FITTING_PARTS),
+                |(_, color)| {
+                    vec![FittingPart {
+                        color,
+                        ..kind.whole()
+                    }]
+                },
+            );
+            let model = look.map(|(model, _)| model);
             for part in parts {
                 let (long, deep, high) = part.size_m;
                 let size = Vec3::new(long as f32, high as f32, deep as f32);

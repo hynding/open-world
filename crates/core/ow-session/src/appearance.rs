@@ -803,7 +803,7 @@ impl PrimitiveShape {
     pub fn is_like_a_box(self) -> bool {
         match self {
             Self::Cuboid => true,
-            Self::Prop(prop) => !prop.is_ball() && prop != Prop::RunningWater,
+            Self::Prop(prop) => prop.is_like_a_box(),
             Self::Broken(broken) => !matches!(broken, Broken::Leaves | Broken::Fronds),
             _ => false,
         }
@@ -824,20 +824,37 @@ impl PrimitiveShape {
     /// Where the codes of the library's models begin, and those of broken pieces.
     const PROPS_FROM: u8 = 64;
     const BROKEN_FROM: u8 = 192;
+    /// Stands before the number of a model for which no code is left.
+    const PROP_FOLLOWS: u8 = u8::MAX;
 
-    fn code(self) -> u8 {
+    /// Models keep the one byte they had while there is one for them, so that what was
+    /// recorded before there were more of them still reads.
+    fn write(self, w: &mut ByteWriter) {
         match self {
-            Self::Prop(prop) => Self::PROPS_FROM + prop.number(),
-            Self::Broken(broken) => Self::BROKEN_FROM + broken.number(),
-            _ => Self::ALL.iter().position(|one| *one == self).unwrap_or(0) as u8,
+            Self::Prop(prop) => {
+                let left = Self::BROKEN_FROM - Self::PROPS_FROM;
+                match u8::try_from(prop.number()) {
+                    Ok(number) if number < left => w.u8(Self::PROPS_FROM + number),
+                    _ => {
+                        w.u8(Self::PROP_FOLLOWS);
+                        w.varint(u64::from(prop.number()));
+                    }
+                }
+            }
+            Self::Broken(broken) => w.u8(Self::BROKEN_FROM + broken.number()),
+            _ => w.u8(Self::ALL.iter().position(|one| *one == self).unwrap_or(0) as u8),
         }
     }
 
-    fn of(code: u8) -> Result<Self, WireError> {
-        let found = if let Some(number) = code.checked_sub(Self::BROKEN_FROM) {
+    fn read(r: &mut ByteReader<'_>) -> Result<Self, WireError> {
+        let code = r.u8()?;
+        let found = if code == Self::PROP_FOLLOWS {
+            let number = u16::try_from(r.varint()?).ok();
+            number.and_then(Prop::from_number).map(Self::Prop)
+        } else if let Some(number) = code.checked_sub(Self::BROKEN_FROM) {
             Broken::from_number(number).map(Self::Broken)
         } else if let Some(number) = code.checked_sub(Self::PROPS_FROM) {
-            Prop::from_number(number).map(Self::Prop)
+            Prop::from_number(u16::from(number)).map(Self::Prop)
         } else {
             Self::ALL.get(usize::from(code)).copied()
         };
@@ -851,7 +868,7 @@ impl Appearance {
             Self::Hidden => w.u8(0),
             Self::Primitive { shape, size, color } => {
                 w.u8(1);
-                w.u8(shape.code());
+                shape.write(w);
                 for v in size.to_array().into_iter().chain(*color) {
                     w.f32(v);
                 }
@@ -890,7 +907,7 @@ impl Appearance {
                 w.u8(4);
                 w.varint(by.0);
                 w.u8(*at as u8);
-                w.u8(shape.code());
+                shape.write(w);
                 for v in size.to_array().into_iter().chain(*color) {
                     w.f32(v);
                 }
@@ -909,7 +926,7 @@ impl Appearance {
         match r.u8()? {
             0 => Ok(Self::Hidden),
             1 => {
-                let shape = PrimitiveShape::of(r.u8()?)?;
+                let shape = PrimitiveShape::read(r)?;
                 let size = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
                 let color = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
                 Ok(Self::Primitive { shape, size, color })
@@ -945,7 +962,7 @@ impl Appearance {
                 Ok(Self::Carried {
                     by,
                     at,
-                    shape: PrimitiveShape::of(r.u8()?)?,
+                    shape: PrimitiveShape::read(r)?,
                     size: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
                     color: [r.f32()?, r.f32()?, r.f32()?, r.f32()?],
                     lights_m: r.f32()?,

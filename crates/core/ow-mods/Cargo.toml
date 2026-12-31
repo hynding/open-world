@@ -12,6 +12,7 @@ ow-assembly.workspace = true
 ow-destruction.workspace = true
 ow-inventory.workspace = true
 ow-math.workspace = true
+ow-props.workspace = true
 ow-rules.workspace = true
 
 [lints]

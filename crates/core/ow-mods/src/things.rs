@@ -8,6 +8,7 @@ use crate::words::{ends, id, number, shown};
 use ow_assembly::{Piece, PieceShape};
 use ow_destruction::Material;
 use ow_math::{Quat, Vec3};
+use ow_props::Prop;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most text that models and places may take in one mod, in bytes.
@@ -19,7 +20,8 @@ pub const MOST_PIECES: usize = 512;
 /// The most places in one mod.
 pub const MOST_PLACES: usize = 200;
 /// The most pieces that stand in the world for all mods together, counting a
-/// model again wherever it stands.
+/// model again wherever it stands. One of the game's detailed models counts for as many plain
+/// pieces as it takes to draw ([`Piece::weight`]).
 pub const MOST_STANDING: usize = 8_192;
 
 /// The most files and pictures that one model is dressed in.
@@ -241,13 +243,13 @@ pub struct Things {
 
 impl Things {
     /// How many pieces stand in the world, counting a model again wherever it
-    /// stands.
+    /// stands, and a detailed one for as many as it weighs.
     pub fn standing(&self) -> usize {
         let models = self
             .places
             .iter()
             .filter_map(|it| self.models.get(&it.model));
-        models.map(|model| model.pieces.len()).sum()
+        models.map(Model::weight).sum()
     }
 
     /// Reads models and places from text: the `file`, `model`, `place`, `use`, `sound`,
@@ -327,13 +329,15 @@ impl ThingsReader {
         }
         if let Some((name, model)) = &mut self.open {
             match word {
-                "piece" | "solid" => {
+                "piece" | "solid" | "prop" => {
                     if model.pieces.len() >= MOST_PIECES {
                         return Err(format!("a model has at most {MOST_PIECES} pieces"));
                     }
                     if word == "solid" {
                         model.unseen.insert(model.pieces.len() as u32);
                         model.pieces.push(solid(rest)?);
+                    } else if word == "prop" {
+                        model.pieces.push(prop(rest)?);
                     } else {
                         model.pieces.push(piece(rest)?);
                     }
@@ -363,7 +367,7 @@ impl ThingsReader {
                 }
                 other => {
                     return Err(format!(
-                        "a model has piece, solid, mesh, picture and made-of lines and ends \
+                        "a model has piece, prop, solid, mesh, picture and made-of lines and ends \
                          with \"end model\", not {other:?}"
                     ));
                 }
@@ -548,6 +552,11 @@ fn known_as(word: &str, sized: f64, color: Option<[f32; 3]>) -> String {
 }
 
 impl Model {
+    /// How many plain pieces it counts for where it stands.
+    pub fn weight(&self) -> usize {
+        self.pieces.iter().map(Piece::weight).sum()
+    }
+
     /// The same model so many times its size, and with this colour, as linear red, green and
     /// blue, wherever it has its main one: that of its first piece.
     pub fn as_put_up(&self, sized: f32, color: Option<[f32; 3]>) -> Self {
@@ -702,6 +711,20 @@ fn piece(words: &str) -> Result<Piece, String> {
     piece.color = [red, green, blue, 1.0];
     let (rotation, lit) = turned(&mut words, true)?;
     let piece = piece.turned(rotation);
+    Ok(if lit { piece.lit() } else { piece })
+}
+
+/// Reads `WORD X Y Z RED GREEN BLUE [turn DEGREES] [tilt DEGREES] [lean DEGREES] [lit]`: a
+/// model of the library in its own size, its foot at the place.
+fn prop(words: &str) -> Result<Piece, String> {
+    let mut words = words.split_whitespace();
+    let word = words.next().ok_or("the word for the model is missing")?;
+    let prop =
+        Prop::from_word(word).ok_or_else(|| format!("the game has no model it calls {word:?}"))?;
+    let at = middle(&mut words)?;
+    let [red, green, blue] = three(&mut words, "a share of its colour", (0.0, 1.0))?;
+    let (rotation, lit) = turned(&mut words, true)?;
+    let piece = Piece::prop(prop, at, rotation, [red, green, blue, 1.0]);
     Ok(if lit { piece.lit() } else { piece })
 }
 
