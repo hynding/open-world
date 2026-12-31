@@ -506,3 +506,11 @@ core crate, and any exception to the engineering standards.
 | [1040](1040-a-piece-can-be-a-model-of-the-library.md) | A piece of a model can be a model of the library |
 | [1041](1041-themes-groups-and-models-in-the-editor.md) | The editor's lists go from themes to groups to models |
 | [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |
+| [1110](1110-townspeople-ride-the-big-wheel.md) | Townspeople ride the big wheel, and the server says who sits where |
+| [1111](1111-frogs-and-bat-rays-are-the-clients.md) | Frogs and bat rays are drawn by the client from its clock |
+| [1112](1112-where-speed-limits-stand.md) | Speed limit signs stand along main roads, by the speeds that traffic keeps |
+| [1113](1113-roller-skates-are-a-ride-from-the-bag.md) | Roller skates are put on from the bag and ride as the skateboard does |
+| [1114](1114-lifts-that-get-stuck.md) | A lift may get stuck between floors, and whoever rings is helped sooner |
+| [1115](1115-what-falls-strikes-its-neighbours.md) | A large building that falls breaks the walls beside it |
+| [1116](1116-crews-with-ropes.md) | Half of those stuck on a cliff are fetched by a crew with ropes |
+| [1117](1117-typed-arabic.md) | Whoever plays in Arabic types its letters, by where the keys are |
