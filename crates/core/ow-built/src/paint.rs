@@ -349,12 +349,12 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
 pub(crate) type Plan = (f64, f64);
 
 /// A straight stretch of road.
-struct Stretch {
+pub(crate) struct Stretch {
     /// The number of its road, and what that gives way to.
     road: usize,
     rank: Option<u8>,
-    from: Plan,
-    to: Plan,
+    pub(crate) from: Plan,
+    pub(crate) to: Plan,
     /// Half its width, in metres.
     half_m: f64,
     /// How far beyond its edge the strip to park on ends, in metres, or none.
@@ -364,9 +364,22 @@ struct Stretch {
     height_m: f64,
     /// How high it is at its two ends.
     heights_m: (f64, f64),
+    /// How much it rises to its left there, as metres up for each metre across.
+    leans: (f64, f64),
 }
 
 impl Stretch {
+    /// How high its surface is at a place on it or beside it.
+    pub(crate) fn surface_m(&self, at: Plan) -> f64 {
+        let along = (self.to.0 - self.from.0, self.to.1 - self.from.1);
+        let long_m = hypot(along.0, along.1).max(1e-6);
+        let off = (at.0 - self.from.0, at.1 - self.from.1);
+        let share = (off.0 * along.0 + off.1 * along.1) / (long_m * long_m);
+        let left_m = (off.1 * along.0 - off.0 * along.1) / long_m;
+        let mix = |(one, other): (f64, f64)| one + (other - one) * share.clamp(0.0, 1.0);
+        mix(self.heights_m) + mix(self.leans) * left_m
+    }
+
     fn is_near(&self, at: Plan, clear_m: f64) -> bool {
         within_of_stretch(at, self.from, self.to, self.half_m + clear_m)
     }
@@ -450,7 +463,9 @@ impl InTheWay {
             let half_m = f64::from(road.width_m) * 0.5;
             let (wide_m, parking_m) = pavement(road.kind).unwrap_or_default();
             let beside_m = wide_m + parking_m;
-            for (pair, points) in line.windows(2).zip(road.points.windows(2)) {
+            let lean = |point: usize| f64::from(road.leans.get(point).copied().unwrap_or(0.0));
+            let stretches = line.windows(2).zip(road.points.windows(2));
+            for (index, (pair, points)) in stretches.enumerate() {
                 let ([a, b], [from, to]) = (pair, points) else {
                     continue;
                 };
@@ -467,6 +482,7 @@ impl InTheWay {
                         beside_m,
                         height_m,
                         heights_m: (f64::from(from.height_m), f64::from(to.height_m)),
+                        leans: (lean(index), lean(index + 1)),
                     });
                 }
             }
@@ -526,14 +542,13 @@ impl InTheWay {
     }
 
     /// The stretch of road whose pavement a place is in, wholly within `room_m` metres round
-    /// it, by the ends of the stretch and how high the road is at each. Only for a road
-    /// that has its pavement right beside it.
+    /// it. Only for a road that has its pavement right beside it.
     pub(crate) fn pavement_under(
         &self,
         tile: &BuiltTile,
         at: Plan,
         room_m: f64,
-    ) -> Option<((Plan, Plan), (f64, f64))> {
+    ) -> Option<&Stretch> {
         let near = self.roads.get(&square(at))?;
         let is_paved = |stretch: &&Stretch| {
             let is_larger = tile
@@ -546,7 +561,7 @@ impl InTheWay {
         };
         let stretch = near.iter().find(is_paved)?;
         let alone = !near.iter().any(|other| other.is_near(at, room_m));
-        (alone && !self.is_on_median(at)).then_some(((stretch.from, stretch.to), stretch.heights_m))
+        (alone && !self.is_on_median(at)).then_some(stretch)
     }
 
     /// Whether a place is within a building.
@@ -602,6 +617,17 @@ pub(crate) struct LaidPoint {
     pub(crate) height_m: f64,
     /// How much the surface rises to the left, as metres up for each metre across.
     pub(crate) lean: f64,
+}
+
+impl LaidPoint {
+    /// A place so many metres to the left, and how high the surface is there.
+    pub(crate) fn beside(&self, left_m: f64) -> (Plan, f64) {
+        let at = (
+            self.at.0 + self.left.0 * left_m,
+            self.at.1 + self.left.1 * left_m,
+        );
+        (at, self.height_m + self.lean * left_m)
+    }
 }
 
 /// The sharpest a strip is widened at a bend, as a multiple of its width.
@@ -688,13 +714,8 @@ impl Laid {
 
     /// The middle of a strip a way along the road, and how high the surface is there.
     pub(crate) fn beside(&self, strip: &Strip, along_m: f64) -> Option<(Plan, f64)> {
-        let point = self.at(along_m)?;
         let out_m = (strip.from_m + strip.to_m) * 0.5;
-        let at = (
-            point.at.0 + point.left.0 * out_m,
-            point.at.1 + point.left.1 * out_m,
-        );
-        Some((at, point.height_m))
+        Some(self.at(along_m)?.beside(out_m))
     }
 
     /// The stretches of a road that are not wholly within one it gives way to, from one place
@@ -1178,12 +1199,7 @@ fn add_bicycles(
             };
             let place = |right_m: f64, ahead_m: f64| {
                 let point = laid.at(from_m + ahead_m * runs)?;
-                let left_m = -runs * (out_m + right_m);
-                let at = (
-                    point.at.0 + point.left.0 * left_m,
-                    point.at.1 + point.left.1 * left_m,
-                );
-                Some((at, point.height_m))
+                Some(point.beside(-runs * (out_m + right_m)))
             };
             if !place(0.0, 1.0).is_some_and(|at| way.clear(at, own, LINE_STOPS_M)) {
                 continue;
@@ -1295,11 +1311,10 @@ pub(crate) fn lay_strip(
         .chain(laid.at(piece.1));
     let mut before: Option<[Option<u32>; 3]> = None;
     for point in along {
-        let height_m = point.height_m + ROAD_LIFT_M + strip.lift_m;
+        let over_m = ROAD_LIFT_M + strip.lift_m;
         let edge = |out_m: f64, height_m: f64| {
-            let east = point.at.0 + point.left.0 * out_m;
-            let north = point.at.1 + point.left.1 * out_m;
-            world((east, north), height_m + point.lean * out_m)
+            let (at, surface_m) = point.beside(out_m);
+            world(at, surface_m + height_m)
         };
         let mut corner = |out_m: f64, height_m: f64| {
             let vertex = mesh.vertex(edge(out_m, height_m), up, color)?;
@@ -1311,10 +1326,10 @@ pub(crate) fn lay_strip(
             }
             Some(vertex)
         };
-        let inner = corner(strip.from_m, height_m);
-        let outer = corner(strip.to_m, height_m);
+        let inner = corner(strip.from_m, over_m);
+        let outer = corner(strip.to_m, over_m);
         let foot = if strip.skirt {
-            corner(strip.to_m, height_m - SKIRT_M)
+            corner(strip.to_m, over_m - SKIRT_M)
         } else {
             None
         };

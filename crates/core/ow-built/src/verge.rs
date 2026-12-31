@@ -256,23 +256,20 @@ pub(crate) fn add_pits(
     };
     for tree in &tile.trees {
         let at = local(tree.point);
-        let Some((ends, heights_m)) = way.pavement_under(tile, at, PIT_HALF_M) else {
+        let Some(stretch) = way.pavement_under(tile, at, PIT_HALF_M) else {
             continue;
         };
+        let ends = (stretch.from, stretch.to);
         let (east, north) = (ends.1.0 - ends.0.0, ends.1.1 - ends.0.1);
         let long_m = hypot(east, north).max(1e-6);
         let along = (east / long_m, north / long_m);
-        let share_of = |at: Plan| {
-            (((at.0 - ends.0.0) * along.0 + (at.1 - ends.0.1) * along.1) / long_m).clamp(0.0, 1.0)
-        };
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(ahead, left)| {
             let (ahead, left) = (ahead * PIT_HALF_M, left * PIT_HALF_M);
             let at = (
                 at.0 + along.0 * ahead - along.1 * left,
                 at.1 + along.1 * ahead + along.0 * left,
             );
-            let road_m = heights_m.0 + (heights_m.1 - heights_m.0) * share_of(at);
-            let height_m = road_m + ROAD_LIFT_M - PAVEMENT_DROP_M + PIT_OVER_M;
+            let height_m = stretch.surface_m(at) + ROAD_LIFT_M - PAVEMENT_DROP_M + PIT_OVER_M;
             mesh.vertex(world(at, height_m), up, color)
         });
         let [a, b, c, d] = corners;
