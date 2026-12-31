@@ -11,7 +11,7 @@ use crate::play::building::{
 use crate::play::text_width_px;
 use crate::{ClientContext, Device, KeyMap, Presenter, Spelling, Steering};
 use ow_assembly::Solid;
-use ow_built::MapThing;
+use ow_built::{MapThing, TakenKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Vec3, wrap_angle};
 use ow_mods::{Content, Put};
@@ -58,6 +58,8 @@ const TOUCH_WORDS_SHARE: f32 = 0.55;
 const HELD_ALPHA: f32 = 0.55;
 const MARK_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 0.22];
 const MARK_WIDER_M: f32 = 0.06;
+/// The mark round the trunk of a tree is so much wider, as trunks spread at the foot, in metres.
+const TRUNK_MARK_WIDER_M: f32 = 0.35;
 /// How long what came of a control stays on the screen, in seconds.
 const SAID_S: f64 = 3.5;
 /// How large somebody is who is drawn before they are up, in metres.
@@ -292,6 +294,18 @@ fn around<'a>(context: &'a ClientContext<'_>, here: Option<Geodetic>) -> Around<
         name: welcome.map_or("", |welcome| welcome.name.as_str()),
         here,
     }
+}
+
+/// Whether it is a tree of the map, there or taken.
+fn is_tree(put: &Put) -> bool {
+    matches!(
+        put.content,
+        Content::Without(TakenKind::Tree)
+            | Content::Map {
+                thing: MapThing::Tree { .. },
+                ..
+            }
+    )
 }
 
 impl BuilderLayer {
@@ -678,22 +692,31 @@ impl BuilderLayer {
             render.despawn_instance(instance)?;
             render.destroy_mesh(mesh)?;
         }
-        let Some(((placed, boxes), put)) = marked else {
+        let Some(((placed, mut boxes), put)) = marked else {
             return Ok(());
+        };
+        // A box round the crown of a tree would hide the tree and all behind it.
+        let wider_m = if is_tree(&put) {
+            boxes.truncate(1);
+            TRUNK_MARK_WIDER_M
+        } else {
+            MARK_WIDER_M
         };
         let [red, green, blue, _] = MARK_COLOR;
         let pieces = boxes.iter().map(|solid| ow_assembly::Piece {
             rotation: solid.rotation,
             ..ow_assembly::Piece::block(
                 solid.middle,
-                solid.half * 2.0 + Vec3::splat(MARK_WIDER_M),
+                solid.half * 2.0 + Vec3::splat(wider_m),
                 [red, green, blue, 1.0],
             )
         });
         let pieces: Vec<_> = pieces.collect();
         let mesh = render.create_mesh(pieces_mesh(&pieces))?;
         let transform = placed.place(Vec3::ZERO, Quat::IDENTITY);
-        let instance = render.spawn_instance(InstanceDesc::new(mesh, paint, transform))?;
+        let mut desc = InstanceDesc::new(mesh, paint, transform);
+        desc.casts_shadows = false;
+        let instance = render.spawn_instance(desc)?;
         self.mark = Some((put, mesh, instance));
         Ok(())
     }
