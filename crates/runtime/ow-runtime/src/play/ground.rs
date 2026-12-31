@@ -61,6 +61,10 @@ const WORLD_FRICTION: f32 = 0.9;
 /// How many tiles of a layer come into the world in one tick, so that a tick
 /// in which many arrive is not a long one.
 const MOST_IN_TICK: usize = 1;
+/// The least time from one working over of a tile to the next, in seconds: where many walls come
+/// down one after another, as in an earthquake, those of a moment are seen to together. It is
+/// twice as long each time for as long as that goes on, and at most the second of these.
+const DOORS_APART_S: (f64, f64) = (0.4, 1.6);
 
 /// The triangles of a tile, from a centre in Earth-centred metres.
 type Solid = (ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>);
@@ -795,6 +799,10 @@ struct OpenDoors {
     stand: BTreeMap<TileId, Open>,
     /// The jobs that are working tiles over.
     making: BTreeMap<TaskId, TileId>,
+    /// The time, and for the tiles that were worked over lately when that was and how long they
+    /// are left alone after it, in seconds.
+    clock_s: f64,
+    done_s: BTreeMap<TileId, (f64, f64)>,
 }
 
 impl OpenDoors {
@@ -1044,6 +1052,8 @@ impl GroundTiles {
                 .get(id)
                 .is_some_and(|held| matches!(held.0, Slot::Ready { .. }))
         });
+        let clock_s = doors.clock_s;
+        (doors.done_s).retain(|_, (at_s, apart_s)| clock_s - *at_s < *apart_s * 2.0);
         if ports.physics.capabilities().triangle_meshes {
             let make_ready = ports.physics.shape_maker();
             let beside = how == MakeTiles::AsTheyCome && !ports.task.capabilities().runs_inline;
@@ -1053,7 +1063,11 @@ impl GroundTiles {
                 };
                 let none = Open::new();
                 let wanted = doors.asked(id);
-                if wanted == *doors.stand.get(id).unwrap_or(&none)
+                let done_s = doors.done_s.get(id).copied();
+                let is_too_soon = how == MakeTiles::AsTheyCome
+                    && done_s.is_some_and(|(at_s, apart_s)| doors.clock_s - at_s < apart_s);
+                if is_too_soon
+                    || wanted == *doors.stand.get(id).unwrap_or(&none)
                     || doors.making.values().any(|making| making == id)
                     || made.iter().any(|(ready, _)| ready == id)
                 {
@@ -1085,6 +1099,10 @@ impl GroundTiles {
                 let _ = ports.physics.remove_body(old);
             }
             doors.stand.insert(id, open);
+            let (least_s, most_s) = DOORS_APART_S;
+            let before = doors.done_s.get(&id);
+            let apart_s = before.map_or(least_s, |(_, apart_s)| (apart_s * 2.0).min(most_s));
+            doors.done_s.insert(id, (doors.clock_s, apart_s));
         }
     }
 
@@ -1129,6 +1147,7 @@ impl GroundTiles {
             }),
         );
         self.renew_changed(&renewing, ports.geodata);
+        self.doors.clock_s += step_s;
         self.step_doors(how, &mut finished, &mut ports);
         self.terrain
             .forget_old(self.tick, ports.geodata, ports.physics);
