@@ -1938,6 +1938,12 @@ made-of plastic
 prop traffic-cone 0 0 0 0.85 0.2 0.02
 end model
 
+# A give way sign on a post
+model give-way-sign
+made-of steel
+prop give-way-sign 0 0 0 0.4 0.42 0.44
+end model
+
 # == Lights, signs and flags
 
 # A lantern on a post
