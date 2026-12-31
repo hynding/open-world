@@ -1,24 +1,19 @@
 //! What a player sends to the server and what the server tells that player.
 
-use crate::{AttemptStatus, NetId};
+use crate::{AttemptStatus, NetId, read_horizon, write_horizon};
 use ow_assembly::WheelState;
 use ow_ecology::Growth;
 use ow_math::{Quat, Vec3};
 use ow_terrain::Ground;
-use ow_weather::{FarRain, LandWind, LowCloud, Weather, WeatherKind};
+use ow_weather::{LandWind, LowCloud, Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// Which of a weather's numbers are 0 on most days: the rain, how wet the
-/// ground is, the lightning, the low cloud off the sea, what the land does to the wind and the
-/// rain far off.
-const MOSTLY_ZERO_IN_WEATHER: [usize; 17] = [
-    1, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-];
-/// How many numbers a weather has.
-const WEATHER_NUMBERS: usize = 25;
+/// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
+const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
 pub const PLAY_FORMAT_VERSION: u32 = 101;
 /// The longest text a status carries, in bytes; longer text is refused.
@@ -167,6 +162,8 @@ pub enum MessageKind {
     Modded,
     /// A [`crate::ModAsk`].
     ModAsk,
+    /// A [`crate::PlaceAsk`].
+    PlaceAsk,
     /// A [`crate::GuiseAsk`].
     GuiseAsk,
     /// A [`crate::WorldLaws`]: rules asked for or told of while playing.
@@ -200,6 +197,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::CHALLENGE_NEWS_MAGIC => Some(MessageKind::ChallengeNews),
         magic if magic == crate::MODDED_MAGIC => Some(MessageKind::Modded),
         magic if magic == crate::MOD_ASK_MAGIC => Some(MessageKind::ModAsk),
+        magic if magic == crate::PLACE_ASK_MAGIC => Some(MessageKind::PlaceAsk),
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
         _ => None,
@@ -732,8 +730,7 @@ pub struct HeldLine {
 }
 
 /// A weather's numbers in the order they travel in.
-fn weather_numbers(weather: &Weather) -> [f64; WEATHER_NUMBERS] {
-    let [a, b, c, d, e, f] = weather.far_rain.mm_h;
+fn weather_numbers(weather: &Weather) -> [f64; 18] {
     [
         weather.cloud_cover,
         weather.rain_mm_h,
@@ -753,13 +750,6 @@ fn weather_numbers(weather: &Weather) -> [f64; WEATHER_NUMBERS] {
         weather.land.faster,
         weather.land.sheltered,
         weather.land.shelter_m,
-        weather.far_rain.from_rad,
-        a,
-        b,
-        c,
-        d,
-        e,
-        f,
     ]
 }
 
@@ -837,6 +827,7 @@ impl PlayerStatus {
                 w.f32(value as f32);
             }
         }
+        write_horizon(&mut w, &self.weather.horizon);
         w.varint(u64::from(self.input_sequence));
         let wheels = self.wheels.len().min(MAX_WHEELS);
         w.varint(wheels as u64);
@@ -987,7 +978,7 @@ impl PlayerStatus {
         };
         let code = r.u8()?;
         let kind = WeatherKind::from_number(code).ok_or(WireError::UnknownTag(code))?;
-        let mut numbers = [0.0; WEATHER_NUMBERS];
+        let mut numbers = [0.0; 18];
         for (index, number) in numbers.iter_mut().enumerate() {
             *number = f64::from(if MOSTLY_ZERO_IN_WEATHER.contains(&index) {
                 r.short_f32()?
@@ -1014,8 +1005,6 @@ impl PlayerStatus {
             faster,
             sheltered,
             shelter_m,
-            from_rad,
-            mm_h @ ..,
         ] = numbers;
         status.weather = Weather {
             kind,
@@ -1041,7 +1030,7 @@ impl PlayerStatus {
                 sheltered,
                 shelter_m,
             },
-            far_rain: FarRain { from_rad, mm_h },
+            horizon: read_horizon(&mut r)?,
         };
         status.input_sequence = small(r.varint()?);
         let wheels = r.varint()?;
@@ -1130,6 +1119,7 @@ impl PlayerStatus {
 mod tests {
     use super::*;
     use crate::Snapshot;
+    use ow_weather::Horizon;
 
     #[test]
     fn input_round_trips_and_is_pulled_into_range() {
@@ -1306,9 +1296,10 @@ mod tests {
                     sheltered: 0.5,
                     shelter_m: 12.0,
                 },
-                far_rain: FarRain {
-                    from_rad: 5.0,
-                    mm_h: [0.0, 0.0, 0.0, 0.5, 2.0, 4.5],
+                horizon: {
+                    let made = Horizon::along(5.0, |toward_m| (toward_m.max(0.0) / 5_000.0, 0.5));
+                    let bytes = made.bytes().unwrap();
+                    Horizon::from_bytes(5.0, &bytes)
                 },
             },
         };

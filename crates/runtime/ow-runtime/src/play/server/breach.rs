@@ -10,6 +10,7 @@
 //! wall is gone that what stood on it comes down too (see `collapse`).
 
 use super::PlayServer;
+use super::collapse::holds_a_wing;
 use super::damage::Damage;
 use crate::ServerContext;
 use ow_built::{Building, BuiltTile, GeoPoint, Roof, WALL_SECTIONS, breach_of, wall_section_near};
@@ -49,7 +50,7 @@ const RUBBLE_THROW_M_S: (f32, f32) = (1.5, 1.5);
 const WORTH_TELLING: f64 = 0.25;
 /// The share of its strength that a building with no wall left still has while it stands, 0
 /// to 1.
-const HOLED_KEEPS: f32 = 0.05;
+pub(super) const HOLED_KEEPS: f32 = 0.05;
 /// Mixed into a section's place to seed how it breaks.
 const BREACH_SALT: u64 = 0x0062_7265_6163_6865;
 
@@ -291,7 +292,9 @@ impl PlayServer {
         };
         let object = ObjectKey::new(ObjectKind::Building, key.1);
         let mut condition: Condition = self.damage.book.condition(key.0, object);
-        if condition.wall_is_lost(section) || condition.is_destroyed() {
+        let is_gone = condition.wall_is_lost(section) || condition.is_destroyed();
+        // A wing with none of its walls left is down, which is for `collapse` to see to.
+        if is_gone || holds_a_wing(building, condition.lost_walls as u32, section) {
             return false;
         }
         condition.lose_wall(section);

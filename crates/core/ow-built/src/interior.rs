@@ -4,7 +4,8 @@
 //! counter, a table, a sofa and a bookcase, each with its back to a wall with room for it, the
 //! same for everybody who holds the same tile. They are solid.
 
-use crate::mesh::{BuiltMesh, Site, linear};
+use crate::home::holes_on;
+use crate::mesh::{BuiltMesh, Hole, Site, linear};
 use ow_math::polygon::holds_point;
 use ow_math::{SeededRng, hypot};
 use ow_props::Prop;
@@ -412,8 +413,8 @@ const PICTURE_EVERY_M: f64 = 1.9;
 const PICTURE_ROOM_M: f64 = 0.08;
 const PICTURE_FROM_DOOR_M: f64 = 0.8;
 const PICTURE_FOOT_M: f64 = 1.18;
-/// How far a window is from the inside of its own wall at most, in metres.
-const WINDOW_NEAR_M: f64 = 0.4;
+/// How high over the floor nothing that hangs reaches, in metres.
+const PICTURE_TOP_M: f64 = 1.95;
 /// Where the number of a home begins, and what mixes its corners into it.
 const SEED: u64 = 0x40_3E5;
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -549,28 +550,37 @@ pub(crate) fn standing(
     stand.map(|(piece, corners)| (piece.model.0, piece.size_m, corners))
 }
 
+/// What a room is drawn with for whoever sees it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Seen<'a> {
+    /// The holes in the insides of the walls, each with a place on its wall and one metre along
+    /// that.
+    pub(crate) holes: &'a [(Plan, Plan, Hole)],
+    /// Whether there are rugs and pictures.
+    pub(crate) is_finished: bool,
+}
+
 /// Adds the furniture of a room of a home to its building's mesh. The room has these corners, the
 /// place people come in by, and floor that is taken. Its floor is `floor_m` above the building's
-/// base. It is drawn with models for whoever has `seen` it, with pictures between the windows that
-/// are given from end to end, and is boxes to what is stopped by it.
+/// base. It is drawn with models where it is `seen`, and is boxes to what is stopped by it.
 pub(crate) fn furnish(
     mesh: &mut BuiltMesh,
     site: &Site,
     room: (&[Plan], Plan, &[Standing]),
     story: Story,
     (floor_m, thick_m): (f64, f64),
-    seen: Option<&[(Plan, Plan)]>,
+    seen: Option<Seen<'_>>,
 ) {
     let stand = places(room, story, thick_m);
     let mut rng = SeededRng::new(seed_of(room.0) ^ story as u64);
-    if let Some(windows) = seen {
+    if let Some(seen) = seen.filter(|seen| seen.is_finished) {
         let looks = Looks {
             site,
             floor_m,
             thick_m,
         };
         looks.lay_rug(mesh, room, &stand, &mut rng);
-        looks.hang_pictures(mesh, room, (&stand, windows), &mut rng);
+        looks.hang_pictures(mesh, room, (&stand, seen.holes), &mut rng);
     }
     for (piece, [back_at, end, _, front]) in stand {
         let (wide, deep) = piece.size_m;
@@ -704,7 +714,7 @@ impl Looks<'_> {
         &self,
         mesh: &mut BuiltMesh,
         (corners, door, taken): (&[Plan], Plan, &[Standing]),
-        (stand, windows): (&[Stood], &[(Plan, Plan)]),
+        (stand, holes): (&[Stood], &[(Plan, Plan, Hole)]),
         rng: &mut SeededRng,
     ) {
         const HUNG: [(Prop, [u8; 3]); 7] = [
@@ -727,6 +737,7 @@ impl Looks<'_> {
             let length_m = apart(*from, *to);
             let along = ((to.0 - from.0) / length_m, (to.1 - from.1) / length_m);
             let inward = (-along.1, along.0);
+            let there = holes_on(holes, *from, along);
             let count = (length_m / PICTURE_EVERY_M).floor() as u32;
             for number in 0..count {
                 if hung == PICTURES {
@@ -750,17 +761,14 @@ impl Looks<'_> {
                     place(-half_m, PICTURE_ROOM_M),
                 ];
                 let middle = place(0.0, 0.0);
-                let is_before_window = windows.iter().any(|(a, b)| {
-                    let across =
-                        |at: &Plan| (at.0 - middle.0) * along.0 + (at.1 - middle.1) * along.1;
-                    let off =
-                        |at: &Plan| (at.0 - middle.0) * inward.0 + (at.1 - middle.1) * inward.1;
-                    let (one, other) = (across(a), across(b));
-                    off(a).abs() < WINDOW_NEAR_M
-                        && one.min(other) < half_m
-                        && one.max(other) > -half_m
+                let is_before_hole = there.iter().any(|(start, end, low, high)| {
+                    let up_m = (self.floor_m + PICTURE_FOOT_M, self.floor_m + PICTURE_TOP_M);
+                    start - along_m < half_m
+                        && along_m - end < half_m
+                        && *low < up_m.1
+                        && *high > up_m.0
                 });
-                if is_before_window
+                if is_before_hole
                     || length_m < 2.0 * (half_m + self.thick_m)
                     || apart(middle, door) < half_m + PICTURE_FROM_DOOR_M
                     || in_the_way.iter().any(|other| touch(other, &ring))
@@ -825,11 +833,10 @@ mod tests {
     fn a_room_is_seen_with_models_and_walked_into_as_boxes() {
         let site = Site::at(crate::tile::GeoPoint::new(-118.4986, 34.0086), 12.0);
         let room = [(0.0, 0.0), (12.0, 0.0), (12.0, 9.0), (0.0, 9.0)];
-        let furnished = |sees: bool| {
-            let seen = sees.then_some(&[][..]);
+        let furnished = |sees: Option<Seen<'_>>| {
             let mut mesh = BuiltMesh::new(&crate::lights::tests::street());
             let room: (&[Plan], Plan, &[Standing]) = (&room, (4.0, 0.0), &[]);
-            furnish(&mut mesh, &site, room, Story::All, (0.2, 0.12), seen);
+            furnish(&mut mesh, &site, room, Story::All, (0.2, 0.12), sees);
             let (mut low, mut high) = ([f64::MAX; 3], [f64::MIN; 3]);
             let origin = site.world(0.0, 0.0, 0.0);
             let ways = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)];
@@ -843,7 +850,13 @@ mod tests {
             }
             (mesh.triangle_count(), low, high)
         };
-        let (boxes, seen) = (furnished(false), furnished(true));
+        let (boxes, seen) = (
+            furnished(None),
+            furnished(Some(Seen {
+                holes: &[],
+                is_finished: false,
+            })),
+        );
         assert!(
             boxes.0 < 900 && seen.0 > 5_000,
             "{} and {}",

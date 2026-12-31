@@ -5,7 +5,9 @@ use super::{Damage, StandingKey, Top};
 use crate::ServerContext;
 use crate::play::ground::{Open, Opened};
 use crate::play::server::PlayServer;
-use ow_built::{ShopWindow, WindowPane, sections_in_bays, window_panes};
+use crate::play::server::breach::BuildingKey;
+use crate::play::server::collapse::Opening;
+use ow_built::{ShopWindow, WindowPane, window_panes};
 use ow_destruction::{
     Condition, LAMP_GLASS, Material, ObjectKey, ObjectKind, SHOP_GLASS, damage_from,
     impact_energy_j,
@@ -383,6 +385,8 @@ impl PlayServer {
     /// broken or they have come down, as the damage book has them.
     pub(in crate::play::server) fn let_through_broken_windows(&mut self) {
         let mut broken: BTreeMap<TileId, Open> = BTreeMap::new();
+        let mut torn: BTreeMap<BuildingKey, u64> = BTreeMap::new();
+        let mut opened_by = BTreeMap::new();
         for tile in self.ground.built_tiles() {
             let Some(damage) = self.damage.book.tile(tile.id) else {
                 continue;
@@ -396,9 +400,19 @@ impl PlayServer {
                         let gone = if ow_built::is_fallen(record) {
                             1 << ow_built::FALLEN
                         } else {
-                            let of = tile.buildings.get(key.index as usize);
-                            let bays = of.map_or(0, |of| sections_in_bays(of, record));
-                            record & GLASS_BITS | bays
+                            // Most are as they were the last time.
+                            let at = (tile.id, key.index);
+                            let last = self.collapses.opened.get(&at).copied();
+                            let opening = last.filter(|last| last.record == record);
+                            let opening = opening.unwrap_or_else(|| {
+                                let of = tile.buildings.get(key.index as usize);
+                                Opening::of(of, record)
+                            });
+                            opened_by.insert(at, opening);
+                            if opening.is_torn {
+                                torn.insert(at, record);
+                            }
+                            record & GLASS_BITS | opening.bays
                         };
                         (key.index, gone, None)
                     }
@@ -416,7 +430,8 @@ impl PlayServer {
                 broken.insert(tile.id, open.into_values().collect());
             }
         }
-        self.ground.let_through(broken);
+        self.collapses.opened = opened_by;
+        self.ground.let_through(broken, torn);
     }
 }
 

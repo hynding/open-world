@@ -7,10 +7,11 @@
 
 use crate::entrance::{Doorway, OpenDoors};
 use crate::facade::Piece;
+use crate::finish::{add_banister, add_boards, add_step};
 use crate::garage::Garage;
 use crate::glass::{HOLLOW_M, InWall, Pane, Walls, add_hollow, add_splinters_in, overlap};
 use crate::hall::{HallIn, add_solid_pieces, pieces_in};
-use crate::interior::{Story, furnish};
+use crate::interior::{Seen, Story, furnish};
 use crate::mesh::{
     BuiltMesh, CEILING, FLOOR, FLOOR_LIFT_M, Hole, INSIDE_WALL, Site, WALL_THICKNESS_M, linear,
     wall_pieces,
@@ -505,7 +506,19 @@ pub(crate) fn add_box(
     mesh: &mut BuiltMesh,
     site: &Site,
     placed: &Placed,
+    sizes: (Plan, Plan, Plan),
+    color: [f32; 4],
+) {
+    add_leaning_box(mesh, site, placed, sizes, 0.0, color);
+}
+
+/// The same of one that goes up by `slope` metres for each metre along.
+pub(crate) fn add_leaning_box(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    placed: &Placed,
     (x, y, z): (Plan, Plan, Plan),
+    slope: f64,
     color: [f32; 4],
 ) {
     let Placed { foot, along, into } = placed;
@@ -513,7 +526,7 @@ pub(crate) fn add_box(
         site.world(
             foot.0 + along.0 * x + into.0 * y,
             foot.1 + along.1 * x + into.1 * y,
-            z,
+            z + slope * x,
         )
     };
     let is_turned = along.0 * into.1 - along.1 * into.0 < 0.0;
@@ -654,8 +667,13 @@ pub(crate) fn add_home(
         .hall
         .map_or(FLOOR, |within| within.hall.floor_color());
     add_rooms(mesh, site, &home, &inner, floor);
+    // Boards, banisters and pictures are for whoever sees them from near by.
+    let is_finished = around.sees && around.near && doorway.hall.is_none();
+    if is_finished {
+        add_boards_in(mesh, site, &home, &inner);
+    }
     if let Some(stairs) = &home.stairs {
-        add_stairs(mesh, site, &home, stairs);
+        add_stairs(mesh, site, &home, stairs, is_finished);
     }
     // What stands in a hall is seen from near by only, and made for that apart.
     if let Some(within) = doorway.hall.filter(|_| !around.sees) {
@@ -663,15 +681,15 @@ pub(crate) fn add_home(
         add_solid_pieces(mesh, site, &home, &pieces_in(&home, within, &windows));
     }
     let lamps = home.lamps();
-    let windows = home.windows(walls, corners, doorway);
     for (index, level) in home.levels.iter().enumerate() {
         let (story, from, taken) = home.room(index);
         let heights = (level.floor_m, WALL_THICKNESS_M);
         let room = (home.outline.as_slice(), from, taken.as_slice());
         if doorway.hall.is_none() {
-            let before = windows.iter().filter(|(at, ..)| *at == index);
-            let before: Vec<(Plan, Plan)> = before.map(|(_, from, to)| (*from, *to)).collect();
-            let seen = around.sees.then_some(before.as_slice());
+            let seen = around.sees.then_some(Seen {
+                holes: &inner,
+                is_finished,
+            });
             furnish(mesh, site, room, story, heights, seen);
         }
         for lamp in &lamps {
@@ -794,8 +812,22 @@ fn add_rooms(
     }
 }
 
+/// Adds the boards at the foot of the walls and round the holes in them, in every storey.
+fn add_boards_in(mesh: &mut BuiltMesh, site: &Site, home: &Home, holes: &[(Plan, Plan, Hole)]) {
+    for level in &home.levels {
+        for (_, foot, along, length_m) in sides(&home.outline) {
+            let into = (-along.1, along.0);
+            let here = holes_on(holes, foot, along);
+            let placed = Placed { foot, along, into };
+            let heights = (level.floor_m, level.ceiling_m);
+            add_boards(mesh, site, &placed, length_m, heights, &here);
+        }
+    }
+}
+
 /// Adds the flights of the stairs, the edges of the gaps over them, and the rails round those.
-fn add_stairs(mesh: &mut BuiltMesh, site: &Site, home: &Home, stairs: &Stairs) {
+/// They have treads and a banister once they are `finished`.
+fn add_stairs(mesh: &mut BuiltMesh, site: &Site, home: &Home, stairs: &Stairs, is_finished: bool) {
     let placed = Placed {
         foot: stairs.foot,
         along: stairs.along,
@@ -816,7 +848,16 @@ fn add_stairs(mesh: &mut BuiltMesh, site: &Site, home: &Home, stairs: &Stairs) {
                 (top_m - FLIGHT_M).max(from_m)
             };
             let along = (tread_m * f64::from(step), tread_m * f64::from(step + 1));
-            add_box(mesh, site, &placed, (along, across, (foot_m, top_m)), wood);
+            let sizes = (along, across, (foot_m, top_m));
+            if is_finished {
+                add_step(mesh, site, &placed, sizes, wood);
+            } else {
+                add_box(mesh, site, &placed, sizes, wood);
+            }
+        }
+        if is_finished {
+            let flight = (count, stairs.run_m, stairs.wide_m);
+            add_banister(mesh, site, &placed, flight, (from_m, to_m), rail);
         }
         let Some((_, opens_m)) = home.opening(index + 1) else {
             continue;

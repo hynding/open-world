@@ -21,8 +21,8 @@ use ow_rules::RuleSet;
 use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Guise, GuiseAsk, Hello,
     MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput,
-    PlayerStatus, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update, Wanted,
-    Welcome, WorldLaws, message_kind,
+    PlayerStatus, PutUp, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update,
+    Wanted, Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::{CarKind, CarRules, HitchRules, Hung};
@@ -112,6 +112,24 @@ pub struct ModsHere {
     pub feet: BTreeMap<u32, f64>,
     /// The files they bring, as far as they have come.
     pub files: FilesHere,
+    /// The places that players have put up while the world runs, by their
+    /// numbers.
+    pub up: BTreeMap<u32, PlaceUp>,
+    /// How many times anything of `up` has become known: it goes up with
+    /// each.
+    pub up_count: u64,
+}
+
+/// A place that a player put up, as the server told of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaceUp {
+    /// The place.
+    pub put: PutUp,
+    /// How high the feet of its things are that are known, by number, in
+    /// metres above the ellipsoid.
+    pub feet: BTreeMap<u32, f64>,
+    /// What [`ModsHere::up_count`] was when the server told of it.
+    pub since: u64,
 }
 
 impl ModsHere {
@@ -120,6 +138,29 @@ impl ModsHere {
         self.mods = mods;
         self.feet.clear();
         self.count += 1;
+    }
+
+    /// Takes in what the server says of places that players put up.
+    fn put_up(&mut self, put: PutUp) {
+        self.up_count += 1;
+        let up = PlaceUp {
+            feet: BTreeMap::new(),
+            since: self.up_count,
+            put,
+        };
+        self.up.insert(up.put.number, up);
+    }
+
+    fn take_down(&mut self, number: u32) {
+        self.up_count += 1;
+        self.up.remove(&number);
+    }
+
+    fn know_feet(&mut self, number: u32, feet: Vec<(u32, f64)>) {
+        if let Some(up) = self.up.get_mut(&number) {
+            self.up_count += 1;
+            up.feet.extend(feet);
+        }
     }
 }
 
@@ -164,6 +205,8 @@ pub struct ClientContext<'a> {
     pub(crate) mod_sounds: &'a [ModSound],
     /// What the server said about challenges since the previous frame.
     pub(crate) challenge_news: &'a [ChallengeNews],
+    /// What the server said about places since the previous frame.
+    pub(crate) place_news: &'a [String],
     /// What the server said was heard since the previous frame.
     pub noises: &'a [Noise],
     /// Input since the previous frame, in the order it happened.
@@ -418,6 +461,12 @@ impl ClientContext<'_> {
         self.aside.making = true;
     }
 
+    /// Says for this frame that the player builds a place at a camera of its own. The world
+    /// goes on.
+    pub(crate) fn show_building(&mut self) {
+        self.aside.building = true;
+    }
+
     /// Asks for the keys of the next frame as they are, and not as what they
     /// mean to this player.
     pub fn take_keys_as_they_are(&mut self) {
@@ -633,6 +682,8 @@ pub struct Client {
     noises: Vec<Noise>,
     /// What the server said about challenges since the last frame.
     challenge_news: Vec<ChallengeNews>,
+    /// What the server said about places since the last frame.
+    place_news: Vec<String>,
     mod_sounds: Vec<ModSound>,
     /// How long this client has run, in real seconds.
     running_s: f64,
@@ -699,6 +750,7 @@ impl Client {
             speech: Vec::new(),
             noises: Vec::new(),
             challenge_news: Vec::new(),
+            place_news: Vec::new(),
             mod_sounds: Vec::new(),
             running_s: 0.0,
             identity: None,
@@ -876,6 +928,8 @@ impl Client {
         self.session.group = GroupNews::default();
         self.session.challenges.clear();
         self.session.mods.replace(Vec::new());
+        self.session.mods.up.clear();
+        self.session.mods.up_count += 1;
         self.session.nature = NatureRules::default();
         self.laws_asked = None;
         self.look_asked = None;
@@ -976,6 +1030,10 @@ impl Client {
                     });
                 }
             }
+            Modded::Put(put) => self.session.mods.put_up(*put),
+            Modded::Down(number) => self.session.mods.take_down(number),
+            Modded::PutFeet { number, feet } => self.session.mods.know_feet(number, feet),
+            Modded::Said(words) => self.place_news.push(words),
         }
     }
 
@@ -1104,6 +1162,7 @@ impl Client {
                     | MessageKind::About
                     | MessageKind::ChallengeAsk
                     | MessageKind::ModAsk
+                    | MessageKind::PlaceAsk
                     | MessageKind::GuiseAsk,
                 )
                 | None => Ok(()),
@@ -1657,6 +1716,7 @@ impl Client {
             album_store,
             files,
             challenge_news,
+            place_news,
             mod_sounds,
             narrator,
             ..
@@ -1676,6 +1736,7 @@ impl Client {
             speech,
             noises,
             challenge_news,
+            place_news,
             mod_sounds,
             input: &input,
             steering,
@@ -1763,6 +1824,7 @@ impl Client {
         self.speech.clear();
         self.noises.clear();
         self.challenge_news.clear();
+        self.place_news.clear();
         self.mod_sounds.clear();
     }
 }

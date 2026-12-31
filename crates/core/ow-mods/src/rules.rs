@@ -8,7 +8,7 @@ pub const MOST_TIMES: f64 = 10.0;
 const FROM_ZERO: f64 = 1.0;
 /// Rules about the server and the lines to it, and not about the world:
 /// whoever runs the server sets these.
-const KEPT_BACK: [&str; 3] = ["lobby.", "voice.", "view."];
+const KEPT_BACK: [&str; 4] = ["lobby.", "session.", "voice.", "view."];
 
 /// The rules out of `asked` that a mod may set, with why for each of the
 /// others. `usual` has every rule there is with its value without mods.

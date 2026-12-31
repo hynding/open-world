@@ -4,7 +4,7 @@
 //! time that grows with the magnitude; the players are told and their
 //! view shakes. As it swells, people lose their footing or run, and
 //! over its strongest seconds a share of the walls around give way,
-//! masonry before timber, and some small buildings fall whole. More of the windows of shops break, a little sooner.
+//! masonry before timber, some small buildings fall whole and some large ones lose a wing. More of the windows of shops break, a little sooner.
 //! Which walls is drawn from the session's
 //! number, the buildings and the count of earthquakes so far, so the
 //! same earthquake in the same world does the same damage. What comes
@@ -16,10 +16,10 @@
 
 use super::PlayServer;
 use super::breach::{BuildingKey, wall_of};
-use super::collapse::may_fall;
+use super::collapse::falls_whole;
 use super::damage::{Glass, PaneKey};
 use crate::ServerContext;
-use ow_built::{GeoPoint, WALL_SECTIONS, wall_section_near};
+use ow_built::{GeoPoint, WALL_SECTIONS, is_large, wall_section_near};
 use ow_destruction::{Material, Quake, aftershocks, share_failing};
 use ow_math::{DVec3, SeededRng};
 use ow_port_telemetry::Severity;
@@ -91,7 +91,8 @@ pub struct QuakeWatch {
     pub seconds: f64,
     /// How many wall sections earthquakes have brought down.
     pub sections_lost: u32,
-    /// How many small buildings the last earthquake is strong enough to bring down whole.
+    /// How many small buildings the last earthquake is strong enough to bring down whole, and
+    /// large ones to bring a wing down of.
     pub buildings_to_fall: u32,
     /// How many shop windows earthquakes have broken.
     pub windows_broken: u32,
@@ -118,7 +119,7 @@ struct Shaking {
     /// The wall sections that will give way, each with the seconds
     /// after the start at which it does, soonest last.
     due: Vec<(f64, BuildingKey, u32)>,
-    /// The buildings that will fall whole, in the same way.
+    /// The buildings that will fall whole, or lose a wing if they are large, in the same way.
     falls_due: Vec<(f64, BuildingKey)>,
     /// The shop windows that will break and where they are, in Earth-centred
     /// metres, in the same way.
@@ -177,7 +178,7 @@ impl Quakes {
 }
 
 /// A place in Earth-centred metres as the map has it.
-fn on_map(at: DVec3) -> GeoPoint {
+pub(super) fn on_map(at: DVec3) -> GeoPoint {
     let place = ow_geo::Geodetic::from_ecef(at);
     GeoPoint {
         longitude_deg: place.longitude_rad.to_degrees(),
@@ -234,8 +235,13 @@ impl PlayServer {
                 let mut rng = rng
                     .fork(u64::from(tile.id.x) << 32 | u64::from(tile.id.y))
                     .fork(index as u64);
-                if may_fall(building, &structure) {
-                    let half_m_s = structure.falls_at_m_s(wall_of(building).0);
+                let is_small = falls_whole(building, &structure);
+                if is_small || is_large(building) && structure.lets_wings_fall() {
+                    let half_m_s = if is_small {
+                        structure.falls_at_m_s(wall_of(building).0)
+                    } else {
+                        structure.quake_frame_m_s
+                    };
                     let mut rng = rng.fork(FALL_SALT);
                     if rng.chance(share_failing(peak_m_s, half_m_s, rules.spread)) {
                         let (from, to) = BUILDINGS_FALL_BETWEEN;
@@ -500,7 +506,13 @@ impl PlayServer {
         while let Some((_, key)) = shaking.falls_due.pop_if(|(at_s, _)| *at_s <= after_s) {
             if let Some(building) = self.building(key).cloned() {
                 // Too many may fall for a line in the log each.
-                let _ = self.fall(key, &building, context);
+                let _ = if falls_whole(&building, self.collapses.rules()) {
+                    self.fall(key, &building, context)
+                } else {
+                    let seed = u64::from(key.0.x) << 32 | u64::from(key.0.y);
+                    let mut rng = SeededRng::new(seed ^ FALL_SALT).fork(u64::from(key.1));
+                    self.fall_of_one(key, &building, &mut rng, context)
+                };
             }
         }
         self.quakes.watch.buildings_damaged = shaking.damaged.len() as u32;
@@ -518,11 +530,14 @@ impl PlayServer {
                 "play",
                 &format!(
                     "the earthquake is over: {} wall sections have come down in this session \
-                     and {} whole buildings, {} people lost their footing and {} ran; {} shop windows \
-                     are broken",
+                     and {} whole buildings and {} wings of large ones, {} people lost their \
+                     footing and {} ran; {} shop windows are broken",
                     watch.sections_lost,
                     self.collapses.fallen(),
-                    watch.people_fell, watch.people_ran, watch.windows_broken
+                    self.collapses.wings_fallen(),
+                    watch.people_fell,
+                    watch.people_ran,
+                    watch.windows_broken
                 ),
             );
         }

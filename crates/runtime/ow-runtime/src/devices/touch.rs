@@ -77,6 +77,18 @@ const WITH_PHONE: &[(&str, Key)] = &[
     ("Blur", Key::G),
 ];
 
+/// What the right thumb has to press while building a place.
+const BUILDING: &[(&str, Key)] = &[
+    ("Put", Key::Space),
+    ("Things", Key::F),
+    ("Turn", Key::R),
+    ("Undo", Key::Z),
+    ("Up", Key::E),
+    ("Down", Key::Q),
+    ("Raise", Key::I),
+    ("Lower", Key::B),
+];
+
 /// What the right thumb has to press while watching a run again.
 const WATCHING: &[(&str, Key)] = &[("Pause", Key::Space), ("On", Key::G), ("Back", Key::Q)];
 
@@ -209,6 +221,16 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Hour+", Key::Period),
             ("Blur", Key::G),
         ]
+    } else if moment.building {
+        vec![
+            ("Back", Key::C),
+            ("Drop", Key::Backspace),
+            ("Copy", Key::V),
+            ("Colour", Key::G),
+            ("Small", Key::Comma),
+            ("Large", Key::Period),
+            ("Menu", Key::Escape),
+        ]
     } else if moment.watching {
         vec![("Leave", Key::U), ("View", Key::V)]
     } else if activity == PlayerActivity::Driving {
@@ -253,6 +275,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         WITH_PHONE
     } else if moment.picturing {
         PICTURING
+    } else if moment.building {
+        BUILDING
     } else if moment.watching {
         WATCHING
     } else {

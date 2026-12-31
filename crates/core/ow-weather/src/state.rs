@@ -1,7 +1,8 @@
 //! The weather of one moment at one place, and what it does to other
 //! things.
 
-use crate::{FarRain, LandWind, LowCloud, WeatherKind};
+use crate::{Horizon, LandWind, LowCloud, WeatherKind};
+use ow_math::smoothstep;
 
 /// The height above the ground at which wind is stated, in metres.
 const WIND_REFERENCE_HEIGHT_M: f64 = 10.0;
@@ -33,6 +34,24 @@ const CALM_WAVE_M: f64 = 0.3;
 const WAVE_PER_WIND_SQUARED: f64 = 0.022;
 /// The tallest wind wave the model gives, in metres.
 const HIGHEST_WAVE_M: f64 = 5.0;
+
+/// Gusts pick up dust and sand from this speed on, and as much as there is from the second on,
+/// in metres per second.
+const DUST_FROM_M_S: (f64, f64) = (11.0, 23.0);
+/// How wet the ground is when nothing blows off it any more, 0 to 1.
+const DUST_WET: f64 = 0.2;
+/// The relative humidity up to which all of the dust stays in the air, and from which on none
+/// does, 0 to 1.
+const DUST_DRY_AIR: (f64, f64) = (0.45, 0.8);
+/// The air temperature from which on ground in the sun makes the air over it waver, and at which
+/// it does so the most, in degrees Celsius.
+const WAVERS_C: (f64, f64) = (20.0, 32.0);
+/// The wind that begins to stir the hot air away, and that leaves little of it, in metres per
+/// second, and what is left then.
+const STIRS_M_S: (f64, f64) = (4.0, 13.0);
+const STIRRED_LEAVES: f64 = 0.25;
+/// Between which heights the sun heats the ground, in radians.
+const SUN_HEATS_RAD: (f64, f64) = (0.12, 0.6);
 
 /// The weather of one moment at one place.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,9 +88,9 @@ pub struct Weather {
     pub low_cloud: LowCloud,
     /// What the land here does to the wind. The numbers above are those over open land.
     pub land: LandWind,
-    /// The rain some way off, where it is not known already by the numbers above. Only what
-    /// a player is told has it.
-    pub far_rain: FarRain,
+    /// The rain that is on its way here, and that which has gone by. The numbers above are
+    /// those of this place alone.
+    pub horizon: Horizon,
 }
 
 impl Default for Weather {
@@ -99,7 +118,7 @@ impl Weather {
             sea_c: 17.0,
             low_cloud: LowCloud::NONE,
             land: LandWind::NONE,
-            far_rain: FarRain::NONE,
+            horizon: Horizon::NONE,
         }
     }
 
@@ -160,6 +179,41 @@ impl Weather {
         ((1.0 - RAIN_KEEPS_IN * rain) * (1.0 - 0.5 * off_comfort * off_comfort)).clamp(0.0, 1.0)
     }
 
+    /// How much dust and sand the wind has in the air here, 0 to 1: strong gusts pick it up
+    /// where the ground is dry, and dry air keeps it.
+    pub fn dust(&self) -> f64 {
+        blown_dust(self.gust_m_s, self.wetness, self.humidity)
+    }
+
+    /// How much the air wavers over ground that the sun has heated, 0 to 1, with the sun so far
+    /// up in radians: on hot, dry days without much cloud or wind.
+    pub fn wavers(&self, sun_elevation_rad: f64) -> f64 {
+        let sunny = smoothstep(SUN_HEATS_RAD.0, SUN_HEATS_RAD.1, sun_elevation_rad)
+            * (1.0 - self.cloud_cover.clamp(0.0, 1.0)).sqrt();
+        let still = 1.0
+            - (1.0 - STIRRED_LEAVES) * smoothstep(STIRS_M_S.0, STIRS_M_S.1, self.wind_speed_m_s());
+        smoothstep(WAVERS_C.0, WAVERS_C.1, self.temperature_c)
+            * sunny
+            * still
+            * (1.0 - self.wetness.clamp(0.0, 1.0)).powi(2)
+    }
+
+    /// The lightning so many metres east and north of here, in strikes within sight of there
+    /// in a minute.
+    pub fn lightning_at(&self, east_m: f64, north_m: f64) -> f64 {
+        if self.horizon.is_dry() {
+            self.lightning_per_min
+        } else {
+            self.horizon.lightning_per_min(east_m, north_m)
+        }
+    }
+
+    /// The most lightning there is here or in sight, in strikes a minute.
+    pub fn most_lightning_per_min(&self) -> f64 {
+        self.lightning_per_min
+            .max(self.horizon.most_lightning_per_min())
+    }
+
     /// The height of the waves this wind raises on open water, trough to
     /// crest, in metres.
     pub fn wave_height_m(&self) -> f64 {
@@ -187,6 +241,14 @@ impl Weather {
             )
         }
     }
+}
+
+/// The share of the dust there can be that gusts of this speed, in metres per second, have in
+/// the air over ground so wet and in air so humid, each 0 to 1.
+pub(crate) fn blown_dust(gust_m_s: f64, wetness: f64, humidity: f64) -> f64 {
+    smoothstep(DUST_FROM_M_S.0, DUST_FROM_M_S.1, gust_m_s)
+        * (1.0 - wetness / DUST_WET).clamp(0.0, 1.0)
+        * smoothstep(DUST_DRY_AIR.1, DUST_DRY_AIR.0, humidity)
 }
 
 /// The nearest of the eight compass points to a bearing in radians
@@ -249,6 +311,64 @@ mod tests {
         assert!((rain.grip() - 0.7).abs() < 1e-9);
         assert!(rain.sunlight() < 0.3);
         assert_eq!(fair.grip(), 1.0);
+    }
+
+    #[test]
+    fn a_dry_gale_raises_dust_and_neither_wet_ground_nor_a_breeze_does() {
+        let gale = Weather {
+            gust_m_s: 20.0,
+            humidity: 0.2,
+            ..Weather::fair()
+        };
+        assert!(gale.dust() > 0.6);
+        assert_eq!(
+            Weather {
+                wetness: 0.4,
+                ..gale
+            }
+            .dust(),
+            0.0
+        );
+        assert_eq!(
+            Weather {
+                humidity: 0.9,
+                ..gale
+            }
+            .dust(),
+            0.0
+        );
+        assert_eq!(
+            Weather {
+                gust_m_s: 7.0,
+                ..gale
+            }
+            .dust(),
+            0.0
+        );
+    }
+
+    #[test]
+    fn the_air_wavers_on_hot_still_afternoons_and_not_in_the_evening_or_the_rain() {
+        let hot = Weather {
+            temperature_c: 34.0,
+            ..Weather::fair()
+        };
+        assert!(hot.wavers(1.0) > 0.8);
+        assert_eq!(hot.wavers(0.0), 0.0);
+        assert_eq!(Weather::fair().wavers(1.0), 0.0);
+        assert_eq!(
+            Weather {
+                wetness: 1.0,
+                ..hot
+            }
+            .wavers(1.0),
+            0.0
+        );
+        let windy = Weather {
+            wind_east_m_s: 15.0,
+            ..hot
+        };
+        assert!((0.1..0.4).contains(&windy.wavers(1.0)));
     }
 
     #[test]

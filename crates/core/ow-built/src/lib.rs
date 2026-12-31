@@ -27,6 +27,7 @@ mod dressing;
 mod entrance;
 mod escalator;
 mod facade;
+mod finish;
 mod fittings;
 mod foot_shade;
 mod garage;
@@ -52,6 +53,7 @@ mod pads;
 mod paint;
 mod parking;
 mod piles;
+mod prune;
 mod roof;
 mod room;
 mod ruin;
@@ -69,6 +71,7 @@ mod tree;
 mod trim;
 mod verge;
 mod wares;
+mod wings;
 mod works;
 mod worn;
 
@@ -163,4 +166,8 @@ pub use tile::{
 pub use tree::trunk_tapers;
 pub use verge::{Planting, planting_at, verge_beside_m};
 pub use wares::Wares;
+pub use wings::{
+    ComingDown, Wing, Wings, coming_down, has_wings_down, is_down_at, is_large, standing_parts,
+    wings_down, wings_of,
+};
 pub use works::begin_sites;

@@ -200,6 +200,20 @@ impl Default for SeaDesc {
     }
 }
 
+/// Hot air close over the ground, which bends the light that comes through it from far off:
+/// what is seen near the horizon wavers, and distant ground shows the sky as water would.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shimmer {
+    /// How much things waver, 0 to 1.
+    pub wavers: f32,
+    /// How much of the sky distant ground shows, 0 to 1.
+    pub mirrors: f32,
+    /// The way up, along the world's axes, of length 1.
+    pub up: Vec3,
+    /// The time the air is drawn at, in seconds. It may start anywhere and run any way.
+    pub seconds: f32,
+}
+
 /// Everything around the scene that is not an object.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EnvironmentDesc {
@@ -213,6 +227,9 @@ pub struct EnvironmentDesc {
     pub fog_color: [f32; 3],
     /// The distance in metres at which fog hides half of an object. `None` turns fog off.
     pub fog_half_distance_m: Option<f32>,
+    /// The hot air over the ground, if there is any. A renderer that cannot bend light leaves
+    /// it out.
+    pub shimmer: Option<Shimmer>,
 }
 
 impl Default for EnvironmentDesc {
@@ -223,6 +240,7 @@ impl Default for EnvironmentDesc {
             ambient_lux: 8_000.0,
             fog_color: [0.7, 0.8, 0.9],
             fog_half_distance_m: None,
+            shimmer: None,
         }
     }
 }

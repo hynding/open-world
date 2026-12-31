@@ -175,6 +175,9 @@ const BUNCH_EVERY_M: f64 = 0.3;
 const BUNCH_M: (f64, f64) = (0.34, 0.6);
 /// How far from the wall its bunches are, in metres.
 const BUNCH_OUT_M: (f64, f64) = (0.1, 0.28);
+/// How near to the wall leaves come, in metres: rooms can be seen into and walked in, and
+/// nothing grows through their walls.
+const AGAINST_WALL_M: f64 = 0.03;
 /// How far over the ground the lowest of them are, in metres.
 const CLIMBER_FROM_M: f64 = 0.4;
 
@@ -384,13 +387,16 @@ impl Bed<'_> {
         let rise = normal.cross(right);
         let (sin, cos) = rng.range(0.0, TAU).sin_cos();
         let (right, rise) = (right * cos + rise * sin, rise * cos - right * sin);
+        let away = self.way((0.0, 1.0, 0.0));
         let picture = rng.index(SPRAYS);
         let color = linear(color, (LEAF_LIFT * rng.range(0.85, 1.1)) as f32);
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
         let [a, b, c, d] = corners.map(|(x, y)| {
-            let at = middle + (right * x + rise * y) * half_m;
+            let aside = (right * x + rise * y) * half_m;
+            // What would go through the wall lies against it.
+            let short_m = (AGAINST_WALL_M - out_m - aside.dot(away)).max(0.0);
             self.vertex(
-                at,
+                middle + aside + away * short_m,
                 normal,
                 color,
                 spray_uv(picture, 0.5 + x * 0.5, 0.5 - y * 0.5),

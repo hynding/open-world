@@ -4,7 +4,9 @@ use crate::{LandmarkModel, PlacedLandmark};
 use ow_assembly::{Assembly, Connection, Part};
 use ow_geo::Geodetic;
 use ow_math::Vec3;
+use ow_mods::Does;
 use ow_mods::{Model, Things};
+use ow_session::{Guise, StandIn};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -18,7 +20,7 @@ pub(crate) struct Added {
     pub raised_m: f64,
 }
 
-fn landmark_of(model: &Model) -> LandmarkModel {
+pub(crate) fn landmark_of(model: &Model) -> LandmarkModel {
     LandmarkModel {
         // One part on nothing cannot be out of order.
         assembly: Assembly::new(vec![Part {
@@ -32,6 +34,26 @@ fn landmark_of(model: &Model) -> LandmarkModel {
         made_of: model.made_of,
         unseen: model.unseen.clone(),
         ..LandmarkModel::default()
+    }
+}
+
+/// Sets the numbers that the looks of people of mods follow from apart from those that the
+/// looks of others do.
+const LOOKS_SALT: u64 = 0x3d0c_77a1_95be_4b13;
+
+/// How somebody of a mod looks, by the number their looks follow from.
+pub(crate) fn guise_of(looks: u32) -> Guise {
+    let looks = u64::from(looks);
+    Guise::invented(looks ^ LOOKS_SALT).in_some_color(looks)
+}
+
+/// The figure of somebody who does something.
+pub(crate) fn pose_of(does: Does) -> StandIn {
+    match does {
+        Does::Stands => StandIn::Person,
+        Does::Sits => StandIn::Sitting,
+        Does::Dances => StandIn::Dancing,
+        Does::Plays => StandIn::Strumming,
     }
 }
 

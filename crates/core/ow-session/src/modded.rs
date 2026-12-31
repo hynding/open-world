@@ -7,9 +7,14 @@
 //! large each is and its digest, and it asks for those it has not had from
 //! anywhere yet, a part at a time, with a [`ModAsk`].
 //!
+//! Places that players put up while the world runs, those of a
+//! [`crate::PlaceList`], come one by one, each whole when it changes.
+//!
 //! The message comes from a stranger's server. A client reads it by the same
 //! limits as a mod's file, and takes all of it or nothing.
 
+use crate::lobby::MAX_NAME_CHARS;
+use crate::places::{MOST_PUT_BYTES, MOST_PUT_UP};
 use ow_mods::{
     FileDigest, HEARD_M, MOST_FILE_BYTES, MOST_FILES, MOST_MOD_FILE_BYTES, MOST_MODS, MOST_PLACES,
     MOST_STANDING, MOST_WORLD_FILE_BYTES, Things, Version, fit_to_show,
@@ -20,7 +25,7 @@ use std::fmt;
 /// The first bytes of a [`Modded`].
 pub const MODDED_MAGIC: [u8; 4] = *b"OWMO";
 /// The version of the message this build writes and reads.
-pub const MODDED_FORMAT_VERSION: u32 = 2;
+pub const MODDED_FORMAT_VERSION: u32 = 3;
 /// The first bytes of a [`ModAsk`].
 pub const MOD_ASK_MAGIC: [u8; 4] = *b"OWMA";
 /// The version of that message this build writes and reads.
@@ -31,6 +36,8 @@ pub const FILE_PART_BYTES: usize = 8 * 1024;
 /// The most files there are in a world.
 pub const MOST_WORLD_FILES: usize = MOST_MODS * MOST_FILES;
 
+/// The longest thing the server says about places, in bytes.
+const MOST_SAID_BYTES: usize = 300;
 /// The lowest and the highest ground there may be, in metres above the
 /// ellipsoid.
 const GROUND_M: std::ops::RangeInclusive<f64> = -12_000.0..=12_000.0;
@@ -59,6 +66,19 @@ pub struct ModShown {
     pub things: Things,
     /// The files those lines name, in their order.
     pub files: Vec<FileShown>,
+}
+
+/// A place that a player put up, as players are told of it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PutUp {
+    /// The number it goes by, from 1.
+    pub number: u32,
+    /// The name of whoever put it up.
+    pub by: String,
+    /// Whether the player who is told may take it down.
+    pub own: bool,
+    /// What there is to draw. It brings no files.
+    pub shown: ModShown,
 }
 
 /// What a server tells of its mods.
@@ -91,6 +111,22 @@ pub enum Modded {
         /// How far off it is heard, in metres.
         within_m: f32,
     },
+    /// A place that a player put up, new or changed. What was known of the
+    /// one of the same number, its feet too, is past.
+    Put(Box<PutUp>),
+    /// The place of this number is not up any more.
+    Down(u32),
+    /// How high the feet of things of a place that is up are, as in
+    /// [`Modded::Feet`], numbered as they come in that place.
+    PutFeet {
+        /// The number of the place.
+        number: u32,
+        /// Which thing, and how high its foot is in metres.
+        feet: Vec<(u32, f64)>,
+    },
+    /// What came of something the player asked with a [`crate::PlaceAsk`],
+    /// in words.
+    Said(String),
 }
 
 /// What a client asks for: a part of a file of the world's mods.
@@ -182,6 +218,70 @@ fn files(r: &mut ByteReader<'_>, things: &Things) -> Result<Vec<FileShown>, Modd
     Ok(files)
 }
 
+fn number_up(r: &mut ByteReader<'_>) -> Result<u32, ModdedError> {
+    below(r, MOST_PUT_UP + 1)
+}
+
+fn write_mod(w: &mut ByteWriter, it: &ModShown) {
+    w.string(&it.id);
+    w.string(&it.title);
+    w.u16(it.version.0);
+    w.u16(it.version.1);
+    w.u16(it.version.2);
+    w.string(&it.things_text);
+    for file in &it.files {
+        w.u32(file.bytes);
+        for byte in file.digest.0 {
+            w.u8(byte);
+        }
+    }
+}
+
+fn read_mod(r: &mut ByteReader<'_>) -> Result<ModShown, ModdedError> {
+    let id = r.string()?.to_owned();
+    let title = r.string()?.to_owned();
+    let version = Version(r.u16()?, r.u16()?, r.u16()?);
+    let things_text = r.string()?.to_owned();
+    let things = Things::parse(&things_text).map_err(|_| ModdedError::NotAllowed)?;
+    let files = files(r, &things)?;
+    if !fit_to_show(&id, &title) {
+        return Err(ModdedError::NotAllowed);
+    }
+    Ok(ModShown {
+        id,
+        title,
+        version,
+        things_text,
+        things,
+        files,
+    })
+}
+
+fn write_feet(w: &mut ByteWriter, feet: &[(u32, f64)]) {
+    w.varint(feet.len() as u64);
+    for (place, height_m) in feet {
+        w.varint(u64::from(*place));
+        w.f64(*height_m);
+    }
+}
+
+fn read_feet(r: &mut ByteReader<'_>, most: usize) -> Result<Vec<(u32, f64)>, ModdedError> {
+    let count = r.count(9)?;
+    if count > most {
+        return Err(ModdedError::NotAllowed);
+    }
+    let mut feet = Vec::with_capacity(count);
+    for _ in 0..count {
+        let place = below(r, most)?;
+        let height_m = r.f64()?;
+        if !GROUND_M.contains(&height_m) {
+            return Err(ModdedError::NotAllowed);
+        }
+        feet.push((place, height_m));
+    }
+    Ok(feet)
+}
+
 /// Why a [`Modded`] could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModdedError {
@@ -221,27 +321,12 @@ impl Modded {
                 w.u8(0);
                 w.varint(mods.len() as u64);
                 for it in mods {
-                    w.string(&it.id);
-                    w.string(&it.title);
-                    w.u16(it.version.0);
-                    w.u16(it.version.1);
-                    w.u16(it.version.2);
-                    w.string(&it.things_text);
-                    for file in &it.files {
-                        w.u32(file.bytes);
-                        for byte in file.digest.0 {
-                            w.u8(byte);
-                        }
-                    }
+                    write_mod(&mut w, it);
                 }
             }
             Self::Feet(feet) => {
                 w.u8(1);
-                w.varint(feet.len() as u64);
-                for (place, height_m) in feet {
-                    w.varint(u64::from(*place));
-                    w.f64(*height_m);
-                }
+                write_feet(&mut w, feet);
             }
             Self::Part { file, part, bytes } => {
                 w.u8(2);
@@ -258,6 +343,26 @@ impl Modded {
                 w.varint(u64::from(*file));
                 w.varint(place.map_or(0, |place| u64::from(place) + 1));
                 w.f32(*within_m);
+            }
+            Self::Put(it) => {
+                w.u8(4);
+                w.varint(u64::from(it.number));
+                w.string(&it.by);
+                w.bool(it.own);
+                write_mod(&mut w, &it.shown);
+            }
+            Self::Down(number) => {
+                w.u8(5);
+                w.varint(u64::from(*number));
+            }
+            Self::PutFeet { number, feet } => {
+                w.u8(6);
+                w.varint(u64::from(*number));
+                write_feet(&mut w, feet);
+            }
+            Self::Said(words) => {
+                w.u8(7);
+                w.string(words);
             }
         }
         w.into_bytes()
@@ -278,49 +383,17 @@ impl Modded {
                 let mut standing = 0;
                 let mut file_bytes = 0;
                 for _ in 0..count {
-                    let id = r.string()?.to_owned();
-                    let title = r.string()?.to_owned();
-                    let version = Version(r.u16()?, r.u16()?, r.u16()?);
-                    let things_text = r.string()?.to_owned();
-                    let things =
-                        Things::parse(&things_text).map_err(|_| ModdedError::NotAllowed)?;
-                    standing += things.standing();
-                    let files = files(&mut r, &things)?;
-                    file_bytes += files.iter().map(|file| file.bytes as usize).sum::<usize>();
-                    if !fit_to_show(&id, &title)
-                        || standing > MOST_STANDING
-                        || file_bytes > MOST_WORLD_FILE_BYTES
-                    {
+                    let it = read_mod(&mut r)?;
+                    standing += it.things.standing();
+                    file_bytes += it.files.iter().map(|it| it.bytes as usize).sum::<usize>();
+                    if standing > MOST_STANDING || file_bytes > MOST_WORLD_FILE_BYTES {
                         return Err(ModdedError::NotAllowed);
                     }
-                    mods.push(ModShown {
-                        id,
-                        title,
-                        version,
-                        things_text,
-                        things,
-                        files,
-                    });
+                    mods.push(it);
                 }
                 Ok(Self::World(mods))
             }
-            1 => {
-                let count = r.count(9)?;
-                let most = MOST_MODS * MOST_PLACES;
-                if count > most {
-                    return Err(ModdedError::NotAllowed);
-                }
-                let mut feet = Vec::with_capacity(count);
-                for _ in 0..count {
-                    let place = r.varint()?;
-                    let height_m = r.f64()?;
-                    if place >= most as u64 || !GROUND_M.contains(&height_m) {
-                        return Err(ModdedError::NotAllowed);
-                    }
-                    feet.push((place as u32, height_m));
-                }
-                Ok(Self::Feet(feet))
-            }
+            1 => Ok(Self::Feet(read_feet(&mut r, MOST_MODS * MOST_PLACES)?)),
             2 => {
                 let (file, part) = (file_number(&mut r)?, part_number(&mut r)?);
                 let bytes = r.bytes()?;
@@ -346,6 +419,36 @@ impl Modded {
                     within_m,
                 })
             }
+            4 => {
+                let number = number_up(&mut r)?;
+                let by = r.string()?.to_owned();
+                let own = r.bool()?;
+                let shown = read_mod(&mut r)?;
+                if by.chars().count() > MAX_NAME_CHARS
+                    || shown.things_text.len() > MOST_PUT_BYTES
+                    || !shown.files.is_empty()
+                {
+                    return Err(ModdedError::NotAllowed);
+                }
+                Ok(Self::Put(Box::new(PutUp {
+                    number,
+                    by,
+                    own,
+                    shown,
+                })))
+            }
+            5 => Ok(Self::Down(number_up(&mut r)?)),
+            6 => Ok(Self::PutFeet {
+                number: number_up(&mut r)?,
+                feet: read_feet(&mut r, MOST_PLACES)?,
+            }),
+            7 => {
+                let words = r.string()?;
+                if words.len() > MOST_SAID_BYTES {
+                    return Err(ModdedError::NotAllowed);
+                }
+                Ok(Self::Said(words.to_owned()))
+            }
             _ => Err(ModdedError::NotAllowed),
         }
     }
@@ -370,6 +473,15 @@ place p a 34 -118 0
             things_text: things_text.to_owned(),
             things: Things::parse(things_text).unwrap_or_default(),
             files: Vec::new(),
+        }
+    }
+
+    fn put(number: u32, shown: ModShown) -> PutUp {
+        PutUp {
+            number,
+            by: "Ann".to_owned(),
+            own: true,
+            shown,
         }
     }
 
@@ -407,6 +519,13 @@ place p a 34 -118 0
                 place: None,
                 within_m: 1.0,
             },
+            Modded::Put(Box::new(put(8, shown("A", THINGS)))),
+            Modded::Down(3),
+            Modded::PutFeet {
+                number: 1,
+                feet: vec![(199, 4.5)],
+            },
+            Modded::Said("Up.".to_owned()),
         ] {
             let bytes = message.encode();
             assert_eq!(Modded::decode(&bytes).unwrap(), message);
@@ -472,6 +591,13 @@ place p a 34 -118 0
                 place: None,
                 within_m: f32::NAN,
             },
+            Modded::Put(Box::new(put(9, shown("A", THINGS)))),
+            Modded::Put(Box::new(put(1, with_files([1, 2])))),
+            Modded::PutFeet {
+                number: 1,
+                feet: vec![(200, 0.0)],
+            },
+            Modded::Said("x".repeat(301)),
         ] {
             assert!(Modded::decode(&bad.encode()).is_err());
         }
