@@ -470,6 +470,8 @@ core crate, and any exception to the engineering standards.
 | [0912](0912-a-flat-on-the-ground-floor.md) | Blocks of flats have one flat to walk into |
 | [0920](0920-what-is-new-is-heard-too.md) | What came after the sixteen sounds is heard too: winches, hitches, paddles, calls for help, pets |
 | [0921](0921-films-have-sound.md) | Films have sound, heard from their camera and wound onto a tape frame by frame |
+| [0930](0930-large-buildings-come-down-a-wing-at-a-time.md) | Large buildings stand on wings, which come down one by one when too much of their walls is gone, and at last all of it |
+| [0931](0931-damage-to-buildings-is-drawn-in-the-background.md) | A tile with damaged buildings is made again in the background, and what falls sinks into its heap |
 | [0940](0940-a-status-tells-the-rain-along-the-way-the-weather-comes.md) | A player's status tells the rain up to 35 km off along the way weather comes, so that fronts are seen coming |
 | [0941](0941-wind-lifts-dust-from-dry-ground.md) | Strong dry wind lifts dust, which shortens the view, and sand streams along the beach |
 | [0942](0942-the-render-port-draws-hot-air.md) | The render port draws hot air near the horizon, with the sky shown in distant ground |

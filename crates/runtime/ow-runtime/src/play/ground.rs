@@ -655,6 +655,8 @@ pub struct GroundTiles {
     /// The blocks that something else stands in place of.
     cleared: Arc<[crate::Cleared]>,
     doors: OpenDoors,
+    /// The records of the large buildings that have wings down.
+    torn: BTreeMap<(TileId, u32), u64>,
     /// The docks and moored boats of each tile that has some, and where the sea was that they
     /// float on, in metres above the ellipsoid.
     docks: BTreeMap<TileId, (Option<BodyId>, f64, Vec<u32>)>,
@@ -723,6 +725,7 @@ impl GroundTiles {
             built: Layer::new(built_layer, state),
             cleared: Arc::new([]),
             doors: OpenDoors::default(),
+            torn: BTreeMap::new(),
             docks: BTreeMap::new(),
             boats_gone: BTreeMap::new(),
             sea_m: 0.0,
@@ -799,9 +802,40 @@ impl GroundTiles {
     }
 
     /// Has the broken windows of these buildings, and of no others, let things
-    /// through.
-    pub(super) fn let_through(&mut self, broken: BTreeMap<TileId, Open>) {
+    /// through. `torn` has the large ones that have wings down, with their records.
+    pub(super) fn let_through(
+        &mut self,
+        broken: BTreeMap<TileId, Open>,
+        torn: BTreeMap<(TileId, u32), u64>,
+    ) {
+        self.torn = torn;
         self.doors.broken = broken;
+    }
+
+    /// The large buildings that have wings down, with their records.
+    pub(super) fn torn(&self) -> &BTreeMap<(TileId, u32), u64> {
+        &self.torn
+    }
+
+    /// Whether what stood so many metres round a place in a building has come down, in part or
+    /// with all of it.
+    pub(super) fn is_down_at(
+        &self,
+        (tile, building): (TileId, u32),
+        at: GeoPoint,
+        by_m: f64,
+    ) -> bool {
+        if self.has_fallen(tile, building) {
+            return true;
+        }
+        let Some(record) = self.torn.get(&(tile, building)) else {
+            return false;
+        };
+        let Some((Slot::Ready { tile: held, .. }, _)) = self.built.tiles.get(&tile) else {
+            return false;
+        };
+        let building = held.buildings.get(building as usize);
+        building.is_some_and(|building| ow_built::is_down_at(building, *record, at, by_m))
     }
 
     /// Whether a building lies in a heap.
