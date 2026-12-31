@@ -585,7 +585,7 @@ impl Breached {
     /// Whether nothing but front doors that have opened or shut, and what goes with them, sets
     /// this apart from `other`.
     fn is_same_but_for_doors(&self, other: &Self) -> bool {
-        const WALLS: u64 = (1 << OPEN_DOOR) - 1 | 3 << SHOP_GLASS;
+        const WALLS: u64 = ((1 << OPEN_DOOR) - 1) | (3 << SHOP_GLASS);
         let numbers = self.walls.iter().chain(&other.walls);
         self.panes == other.panes
             && numbers.map(|(index, _)| *index).all(|index| {
@@ -1336,7 +1336,9 @@ impl MadeWalls {
             if part > BUILDING_PARTS {
                 let nothing = BuiltMesh::new(&tile);
                 self.pieces = in_pieces(std::mem::replace(&mut self.buildings, nothing));
-                return Step::Done(self);
+                // To cut them up takes long enough for one frame, and so does handing them to the
+                // renderer.
+                return Step::more(move || Step::Done(self));
             }
             if part == BUILDING_PARTS {
                 if self.near {

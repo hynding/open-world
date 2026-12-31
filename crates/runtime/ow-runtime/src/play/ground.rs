@@ -26,7 +26,7 @@ use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_terrain::{Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
 use ow_world::TilesetIndex;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 /// How far the tide goes before the docks follow it, in metres.
@@ -200,56 +200,45 @@ fn solid_with(tile: &BuiltTile, open: &[Opened]) -> Option<Solid> {
 
 /// The most triangles of a tile that are made ready to run into at once where a door has opened: a
 /// page takes some milliseconds for them, and for a whole street a tenth of a second.
-const PIECE_TRIANGLES: usize = 3_000;
+const PIECE_TRIANGLES: usize = 700;
 
-/// Cuts triangles into pieces of at most [`PIECE_TRIANGLES`], each with its own corners. Those of
-/// one building follow each other, so that few are cut from what they touch.
-fn cut(vertices: &[[f32; 3]], indices: &[u32]) -> Vec<Shape> {
-    let pieces = indices.chunks(PIECE_TRIANGLES * 3);
-    pieces
-        .map(|piece| {
-            let mut numbers: HashMap<u32, u32> = HashMap::new();
-            let mut corners = Vec::new();
-            let indices = piece.iter().map(|index| {
-                *numbers.entry(*index).or_insert_with(|| {
-                    corners.push(vertices.get(*index as usize).copied().unwrap_or_default());
-                    corners.len() as u32 - 1
-                })
-            });
-            let indices = indices.collect();
-            Shape::TriangleMesh {
-                vertices: corners,
-                indices,
-            }
-        })
-        .collect()
+/// The part of some triangles that begins with number `from` of their corners, at most
+/// [`PIECE_TRIANGLES`], with its own corners. Those of one building follow each other, so that few
+/// are cut from what they touch, and a part has few corners it does not use.
+fn piece_of(vertices: &[[f32; 3]], indices: &[u32], from: usize) -> Option<Shape> {
+    let until = indices.len().min(from + PIECE_TRIANGLES * 3);
+    let part = indices.get(from..until)?;
+    let (first, last) = (*part.iter().min()?, *part.iter().max()?);
+    Some(Shape::TriangleMesh {
+        vertices: vertices.get(first as usize..=last as usize)?.to_vec(),
+        indices: part.iter().map(|index| index - first).collect(),
+    })
 }
 
 /// Works out what there is to run into in a tile with some of its doors open, in steps.
 fn rework(tile: BuiltTile, open: Open, make_ready: ShapeMaker) -> Step<Reworked> {
-    let Some((center, vertices, indices)) = solid_with(&tile, &open) else {
-        return Step::Done((open, None));
-    };
-    Step::more(move || {
-        let raw = cut(&vertices, &indices).into_iter();
-        make_pieces((open, center), raw, Vec::new(), make_ready)
-    })
+    match solid_with(&tile, &open) {
+        Some(solid) => make_pieces(open, solid, 0, Vec::new(), make_ready),
+        None => Step::Done((open, None)),
+    }
 }
 
-/// Makes the pieces of a tile ready, a step each.
+/// Makes the pieces of a tile ready from number `from` of its triangles' corners on, a step each.
 fn make_pieces(
-    (open, center): (Open, DVec3),
-    mut raw: std::vec::IntoIter<Shape>,
+    open: Open,
+    (center, vertices, indices): Solid,
+    from: usize,
     mut ready: Vec<Shape>,
     make_ready: ShapeMaker,
 ) -> Step<Reworked> {
-    match raw.next() {
-        None => Step::Done((open, Some((center, ready)))),
-        Some(piece) => Step::more(move || {
+    Step::more(move || match piece_of(&vertices, &indices, from) {
+        Some(piece) => {
             ready.push(make_ready(piece));
-            make_pieces((open, center), raw, ready, make_ready)
-        }),
-    }
+            let next = from + PIECE_TRIANGLES * 3;
+            make_pieces(open, (center, vertices, indices), next, ready, make_ready)
+        }
+        None => Step::Done((open, Some((center, ready)))),
+    })
 }
 
 /// Gives the physics adapter something that stands where it is, about
@@ -1299,7 +1288,9 @@ mod tests {
         let many = PIECE_TRIANGLES as u32 * 2 + 5;
         let vertices: Vec<[f32; 3]> = (0..many + 2).map(|n| [n as f32, 0.0, 1.0]).collect();
         let indices: Vec<u32> = (0..many).flat_map(|n| [n, n + 1, n + 2]).collect();
-        let pieces = cut(&vertices, &indices);
+        let pieces: Vec<Shape> = (0..)
+            .map_while(|n| piece_of(&vertices, &indices, n * PIECE_TRIANGLES * 3))
+            .collect();
         assert_eq!(pieces.len(), 3);
         let mut found = Vec::new();
         for piece in pieces {
@@ -1311,7 +1302,7 @@ mod tests {
         }
         let all: Vec<[f32; 3]> = indices.iter().map(|n| vertices[*n as usize]).collect();
         assert_eq!(found, all);
-        assert!(cut(&[], &[]).is_empty());
+        assert!(piece_of(&[], &[], 0).is_none());
     }
 
     #[test]

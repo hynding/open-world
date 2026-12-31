@@ -12,7 +12,7 @@ frame itself.
 
 ## Decision
 
-- What there is to run into in a tile whose doors changed is cut into pieces of at most 3,000
+- What there is to run into in a tile whose doors changed is cut into pieces of at most 700
   triangles, one body with several colliders. Making each ready is a step of a job, so that a
   page does other things in between. A tile that comes for the first time is still one mesh.
 - The buildings of a tile are drawn anew in steps too, where only front doors, and what goes with
