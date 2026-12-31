@@ -38,6 +38,8 @@ const PADDING_PX: f32 = 6.0;
 const LIFT_M: f64 = 30.0;
 /// How far away a shop's name is shown from, in metres.
 pub(super) const SIGN_REACH_M: f64 = 45.0;
+/// Nearer than this, in metres, the name painted on the shop's awning is read instead.
+const PAINT_READS_M: f64 = 10.0;
 /// The most shop names shown at once.
 const MAX_SIGNS: usize = 12;
 /// The height of a shop's name, in logical pixels.
@@ -135,7 +137,8 @@ pub fn project(view: &View, viewport: Viewport, point: DVec3) -> Option<([f32; 2
 }
 
 /// Shows the names of shops over their doors, the nearest first: those
-/// within 45 m, at most twelve of them, and none over a nearer one.
+/// within 45 m, at most twelve of them, and none over a nearer one. Right before a shop its name
+/// is read on its awning.
 pub fn place_signs<'a>(
     signs: impl Iterator<Item = &'a ShopSign>,
     view: &View,
@@ -144,7 +147,9 @@ pub fn place_signs<'a>(
     let mut near: Vec<(&ShopSign, [f32; 2], f64)> = signs
         .filter_map(|sign| {
             let (screen, distance) = project(view, viewport, sign.at.to_ecef())?;
-            (distance <= SIGN_REACH_M).then_some((sign, screen, distance))
+            (PAINT_READS_M..=SIGN_REACH_M)
+                .contains(&distance)
+                .then_some((sign, screen, distance))
         })
         .collect();
     near.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.name.cmp(&b.0.name)));

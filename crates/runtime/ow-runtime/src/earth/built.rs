@@ -113,8 +113,9 @@ const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
 /// How brightly the ground under a street lamp shines, in candela per
 /// square metre, as red, green and blue.
 const POOL_CD_M2: [f32; 3] = [2.6, 1.8, 0.95];
-/// How far above the top of its doorway a shop's name is shown, in metres.
-const SIGN_ABOVE_DOOR_M: f64 = 0.6;
+/// How far above the top of its doorway a shop's name is shown, in metres: clear of its awning,
+/// which has the name on it too.
+const SIGN_ABOVE_DOOR_M: f64 = 1.5;
 /// The coarsest level of tiles whose buildings and trees are drawn with more
 /// to them from near: coarser ones leave out what is small anyway.
 const NEAR_FROM_LEVEL: u8 = 15;
