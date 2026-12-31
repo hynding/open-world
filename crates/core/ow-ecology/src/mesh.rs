@@ -55,8 +55,9 @@ fn spray_uv(spray: usize, across: f64, down: f64) -> [f32; 2] {
 /// cushion.
 const FAR_TALLER: f64 = 1.25;
 
-/// How much of the slope of the ground a shrub takes on, as a share. From near it is seen to grow
-/// upward, and from afar it stands for all the brush round it.
+/// How much of the slope of the ground the top of a shrub takes on, as a share. From near it is seen
+/// to grow upward, and from afar it stands for all the brush round it. Its lowest leaves lie along
+/// the whole of the slope, or daylight would show under them on the lower side.
 fn lies_along(detail: Detail) -> f64 {
     match detail {
         Detail::Far => 1.0,
@@ -233,14 +234,24 @@ impl PlantMesh {
     }
 
     /// Lays what has been added from the vertex `first` on along ground that rises so many metres
-    /// toward the east and the north for each metre, and has the plant's foot on it.
-    fn lay_along(&mut self, first: usize, foot: DVec3, [east, north]: [f64; 2]) {
+    /// toward the east and the north for each metre, and has the plant's foot on it. What is
+    /// `height_m` above the foot takes on only the share `top` of the slope.
+    fn lay_along(
+        &mut self,
+        first: usize,
+        (foot, height_m, top): (DVec3, f64, f64),
+        rises: [f64; 2],
+    ) {
+        let [east, north] = rises;
         if east == 0.0 && north == 0.0 {
             return;
         }
         let (positions, normals) = (self.positions.iter_mut(), self.normals.iter_mut());
         for ([x, y, z], normal) in positions.zip(normals).skip(first) {
             let (along_x, along_z) = (f64::from(*x) - foot.x, f64::from(*z) - foot.z);
+            let up = ((f64::from(*y) - foot.y) / height_m.max(0.01)).clamp(0.0, 1.0);
+            let share = 1.0 + (top - 1.0) * up;
+            let (east, north) = (east * share, north * share);
             *y += (along_x * east - along_z * north) as f32;
             let [nx, ny, nz] = normal.map(f64::from);
             let leans = DVec3::new(nx - east * ny, ny, nz + north * ny);
@@ -597,8 +608,8 @@ fn add_plant(
         }
     }
     if matches!(plant.kind.form(), PlantForm::Shrub | PlantForm::Mat) {
-        let share = lies_along(detail);
-        mesh.lay_along(first, foot, plant.rises.map(|rise| rise * share));
+        let laid = (foot, plant.height_m, lies_along(detail));
+        mesh.lay_along(first, laid, plant.rises);
     }
 }
 
@@ -894,8 +905,13 @@ mod tests {
             let [flat, laid] =
                 [level, sloping].map(|plant| plants_mesh(&frame(), &[plant], detail, &season));
             assert_eq!(flat.indices, laid.indices);
+            let foot = frame().to_local(
+                Geodetic::new(level.latitude_rad, level.longitude_rad, level.base_m).to_ecef(),
+            );
+            let foot_m = foot.y as f32;
             for (was, now) in flat.positions.iter().zip(&laid.positions) {
-                let share = lies_along(detail) as f32;
+                let high = ((was[1] - foot_m) / level.height_m as f32).clamp(0.0, 1.0);
+                let share = 1.0 + (lies_along(detail) as f32 - 1.0) * high;
                 let up = was[1] + (was[0] * 0.5 + was[2] * 0.25) * share;
                 assert!((now[1] - up).abs() < 0.02, "{was:?} {now:?}");
             }
