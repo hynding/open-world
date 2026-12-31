@@ -691,7 +691,11 @@ impl Town {
                     }
                 }
                 Some(Music::Moves(_)) if talking.contains(&person.id) => {}
-                Some(Music::Moves(_)) => person.moves_things(dt, ground, world),
+                Some(Music::Moves(_)) => {
+                    if person.moves_things(dt, ground, world) {
+                        self.boxes_down.push(person.place.to_ecef());
+                    }
+                }
                 Some(Music::SetsOut) if talking.contains(&person.id) => {}
                 Some(Music::SetsOut) => {
                     if person.comes_out(dt, ground, world) {

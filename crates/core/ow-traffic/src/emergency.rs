@@ -23,6 +23,17 @@ rule_struct! {
         /// 1 has a fire engine and an ambulance stand before each fire station that has room
         /// for them; 0 leaves them out.
         stands: 1.0,
+        /// 1 has those that belong in a bay of a station drive back into it once they are
+        /// done; 0 has them drive off like anyone else.
+        returns: 1.0,
+        /// How long after one has gone for good another comes back to its bay while a player
+        /// watches the station, in seconds.
+        back_after_s: 120.0,
+        /// From which hour of the day the doors of the bays stand open, 0 to 24. By night they
+        /// go up only for who drives through.
+        doors_open_from_h: 9.0,
+        /// Until which hour of the day they do, 0 to 24.
+        doors_open_until_h: 17.0,
         /// How far from every player it is put on the road at least, in
         /// metres.
         out_of_sight_m: 130.0,

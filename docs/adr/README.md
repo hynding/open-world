@@ -543,6 +543,16 @@ core crate, and any exception to the engineering standards.
 | [1152](1152-lives-go-on-over-the-years.md) | People move house, change jobs and grow older over the years |
 | [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
 | [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |
+| [1170](1170-riders-face-the-way-they-go.md) | Riders face the way they go |
+| [1180](1180-roundabouts-are-gone-round-against-the-clock.md) | Traffic goes round roundabouts against the clock, and streets that lead to them give way |
+| [1181](1181-streets-fall-to-their-gutters-and-have-holes.md) | Streets fall to their gutters and have holes that wheels feel |
+| [1190](1190-fire-stations-with-bays.md) | Fire stations are halls with two bays |
+| [1191](1191-back-into-the-bay.md) | Engines drive out of their bay and back into it in reverse |
+| [1200](1200-trains-lifts-and-rooms-are-heard.md) | Trains, lifts, room doors and floors have sounds, and a storey between takes from them |
+| [1201](1201-games-schools-and-movers-are-heard.md) | Arcade machines play tunes, balls roll, school bells ring and movers put boxes down |
+| [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
+| [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
+| [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |
 | [1240](1240-a-playground-is-a-frame-and-what-moves-in-it.md) | A playground is a frame and what moves in it |
 | [1241](1241-a-tree-is-climbed-to-its-first-branch.md) | A tree is climbed to its first branch, and one sits there |
 | [1242](1242-flowers-are-picked-from-what-is-drawn.md) | Flowers are picked from what is drawn |

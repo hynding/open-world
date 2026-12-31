@@ -55,6 +55,9 @@ impl Hands {
     }
 }
 
+/// What a driver reads where the track goes no farther.
+pub(in crate::play::server) const TRACK_ENDS: &str = "The track ends here";
+
 /// A speed as a driver reads it.
 pub(in crate::play::server) fn limit_words(limit_m_s: f64) -> String {
     let km_h = (limit_m_s * 3.6 / ROUNDED_KM_H).round() * ROUNDED_KM_H;
@@ -166,7 +169,11 @@ impl Railway {
     /// What the driver of a train reads.
     pub(in crate::play::server) fn cab_words(&self, id: u64) -> Option<String> {
         let train = self.trains.iter().find(|train| train.id == id)?;
-        let mut words = limit_words(train.allowed_m_s);
+        let mut words = if train.at_the_end && train.stands() {
+            TRACK_ENDS.to_owned()
+        } else {
+            limit_words(train.allowed_m_s)
+        };
         let waits = train
             .held_m
             .is_some_and(|held_m| held_m < TRAINS_APART_M * 2.0);

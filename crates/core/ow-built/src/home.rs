@@ -5,6 +5,7 @@
 //! the storeys that the windows outside show, the same for everybody who holds
 //! the same tile.
 
+use crate::bays::{add_bays, bays_taken};
 use crate::entrance::{Doorway, OpenDoors};
 use crate::facade::Piece;
 use crate::finish::{add_banister, add_boards, add_step};
@@ -28,7 +29,7 @@ type Plan = (f64, f64);
 /// The least height of a room with an upper floor over it, and of one under the roof, in metres.
 pub(crate) const LEAST_ROOM_M: f64 = 2.2;
 /// The most a room under the roof is high, in metres.
-const MOST_ROOM_M: f64 = 4.0;
+pub(crate) const MOST_ROOM_M: f64 = 4.0;
 /// How thick a floor between two rooms is, in metres.
 pub(crate) const SLAB_M: f64 = 0.24;
 /// How far the ceiling under the roof is below the top of the walls, in metres.
@@ -220,8 +221,7 @@ impl Home {
         let floor_m = doorway.hole.2 + FLOOR_LIFT_M;
         let top_m = walls.height_m();
         let most_levels = doorway.hall.map_or(MOST_LEVELS, HallIn::most_levels);
-        let is_open = doorway.hall.is_some_and(HallIn::is_open_to_the_roof);
-        let most_room_m = if is_open { f64::INFINITY } else { MOST_ROOM_M };
+        let most_room_m = doorway.hall.map_or(MOST_ROOM_M, HallIn::most_room_m);
         let mut levels = vec![Level {
             floor_m,
             ceiling_m: 0.0,
@@ -693,6 +693,10 @@ fn panes_beside(walls: &Walls<'_>, doorway: &Doorway) -> Vec<Pane> {
     panes
         .filter(|pane| pane.wall != doorway.wall || !overlap(pane.hole, frame))
         .filter(|pane| {
+            let mut bays = doorway.bays.iter().flatten();
+            pane.wall != doorway.wall || !bays.any(|bay| overlap(pane.hole, *bay))
+        })
+        .filter(|pane| {
             garage.is_none_or(|(wall, hole)| pane.wall != wall || !overlap(pane.hole, hole))
         })
         .collect()
@@ -748,6 +752,10 @@ pub(crate) fn add_home(
         if index == doorway.wall {
             outer.push(doorway.hole);
             inner.push((from, along, doorway.hole));
+            for bay in doorway.bays.iter().flatten() {
+                outer.push(*bay);
+                inner.push((from, along, *bay));
+            }
         }
         if let Some(garage) = first.garage.as_ref().map(|garage| garage.place)
             && index == garage.wall
@@ -809,6 +817,7 @@ pub(crate) fn add_home(
         .hall
         .map_or(FLOOR, |within| within.hall.floor_color());
     add_rooms(mesh, site, &home, &inner, floor);
+    add_bays(mesh, site, corners, doorway);
     // Boards, banisters and pictures are for whoever sees them from near by.
     let is_finished = around.sees && around.near && doorway.hall.is_none();
     if is_finished {
@@ -820,7 +829,9 @@ pub(crate) fn add_home(
     // What stands in a hall is seen from near by only, and made for that apart.
     if let Some(within) = doorway.hall.filter(|_| !around.sees) {
         let windows = home.windows(walls, corners, doorway);
-        add_solid_pieces(mesh, site, &home, &pieces_in(&home, within, &windows));
+        let bays = bays_taken(doorway, corners);
+        let pieces = pieces_in(&home, within, (&windows, &bays));
+        add_solid_pieces(mesh, site, &home, &pieces);
     }
     let seen = around.sees.then_some(Seen {
         holes: &inner,

@@ -3,11 +3,13 @@
 //! goes back by the other track and lets them off at the next stop. A road
 //! with cars and buses on it crosses the tracks.
 
+use super::sound::said;
 use super::strike::resource;
 use super::{Coast, Session, TRACKS_NORTH_M, TRAM_STOPS_EAST_M, expect};
 use crate::play::{RiderWatch, TramWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{DrivingTrain, OnBus, OnFoot};
+use ow_sound::NoiseKind;
 
 /// Where on the track the player stands, in metres east of the start.
 const STANDS_EAST_M: f64 = 2.0;
@@ -162,6 +164,10 @@ pub fn check_tram(physics: Box<dyn PhysicsPort>) -> Result<TramReport, String> {
         watch.met_cars == 0 && watch.largest_step_m < STEP_MOST_M,
         || format!("a tram went into a car, or jumped: {watch:?}"),
     )?;
+    let heard = [NoiseKind::TrainDoors, NoiseKind::TramBell].map(|kind| said(&session, kind));
+    expect(heard[0] >= 2 && heard[1] >= 1, || {
+        format!("the doors and the bell of a tram were heard {heard:?} times")
+    })?;
     Ok(TramReport {
         stopped_from_m,
         rode_m: off.distance_m(&on),

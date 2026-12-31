@@ -505,6 +505,7 @@ impl PlayServer {
             let to = before_door(house, foot_m + STANDS_CLEAR_M);
             if let Some(height_m) = ground.height_m(to.latitude_rad, to.longitude_rad) {
                 player.place = Geodetic { height_m, ..to };
+                player.put_by_steps = Some(player.place);
             }
         }
     }
@@ -841,7 +842,9 @@ impl PlayServer {
     /// Whether a player still stands where they can use a house.
     pub(super) fn is_at_house(player: &Player, house: &House, rules: &PropertyRules) -> bool {
         let (away_m, up_m) = apart(player.place, house.door);
-        away_m <= rules.reach_m + 1.0 && (house.flat == 0 || up_m.abs() <= REACH_HEIGHT_M)
+        let was_put = |place: Geodetic| apart(player.place, place).0 <= STANDS_CLEAR_M;
+        (away_m <= rules.reach_m + 1.0 && (house.flat == 0 || up_m.abs() <= REACH_HEIGHT_M))
+            || (house.flat == 0 && player.put_by_steps.is_some_and(was_put))
     }
 
     /// The lines a player sees at the door of a house.

@@ -98,7 +98,7 @@ const PAPER: [[u8; 3]; 3] = [[236, 230, 216], [214, 200, 172], [222, 150, 158]];
 const ORANGE: [[u8; 3]; 1] = [[222, 118, 32]];
 const YELLOW: [[u8; 3]; 1] = [[232, 200, 62]];
 
-const PACKETS: [Ware; 14] = [
+const PACKETS: [Ware; 24] = [
     ware(Prop::CerealBox),
     ware(Prop::SoupTin),
     ware(Prop::SodaCan),
@@ -113,8 +113,18 @@ const PACKETS: [Ware; 14] = [
     ware(Prop::IceCreamTub),
     ware(Prop::Tissues),
     tinted(Prop::Loaf, &BREAD),
+    ware(Prop::Pasta),
+    ware(Prop::Flour),
+    ware(Prop::Honey),
+    ware(Prop::OliveOil),
+    along(Prop::FishTin),
+    ware(Prop::TeaBox),
+    ware(Prop::Popcorn),
+    ware(Prop::JuiceBox),
+    ware(Prop::SpiceJars),
+    ware(Prop::SixPack),
 ];
-const BAKES: [Ware; 9] = [
+const BAKES: [Ware; 14] = [
     tinted(Prop::Loaf, &PAPER),
     tinted(Prop::Croissant, &PAPER),
     tinted(Prop::Cupcake, &BREAD),
@@ -124,8 +134,13 @@ const BAKES: [Ware; 9] = [
     ware(Prop::CupStack),
     ware(Prop::CoffeeBag),
     ware(Prop::Teapot),
+    tinted(Prop::Pretzel, &PAPER),
+    tinted(Prop::Muffins, &WOODS),
+    ware(Prop::TeaBox),
+    tinted(Prop::Macarons, &PAPER),
+    tinted(Prop::Honey, &YELLOW),
 ];
-const SHOES: [Ware; 9] = [
+const SHOES: [Ware; 14] = [
     ware(Prop::FoldedShirts),
     ware(Prop::Trainers),
     ware(Prop::Boots),
@@ -135,8 +150,13 @@ const SHOES: [Ware; 9] = [
     ware(Prop::SunHat),
     ware(Prop::Sunglasses),
     ware(Prop::FoldedShirts),
+    ware(Prop::Jeans),
+    ware(Prop::Slippers),
+    ware(Prop::HighHeels),
+    ware(Prop::Socks),
+    ware(Prop::CowboyHat),
 ];
-const PLAYTHINGS: [Ware; 8] = [
+const PLAYTHINGS: [Ware; 12] = [
     tinted(Prop::TeddyBear, &WOODS),
     along(Prop::ToyCar),
     along(Prop::ToyTrain),
@@ -145,8 +165,12 @@ const PLAYTHINGS: [Ware; 8] = [
     ware(Prop::Gift),
     tinted(Prop::ChessSet, &WOODS),
     ware(Prop::SoccerBall),
+    ware(Prop::ToyPlane),
+    ware(Prop::ToyBoat),
+    ware(Prop::Jigsaw),
+    ware(Prop::FlyingDisc),
 ];
-const KITCHENWARE: [Ware; 11] = [
+const KITCHENWARE: [Ware; 17] = [
     ware(Prop::Plates),
     ware(Prop::Mug),
     ware(Prop::Teapot),
@@ -158,13 +182,23 @@ const KITCHENWARE: [Ware; 11] = [
     ware(Prop::CoffeeMachine),
     ware(Prop::Blender),
     ware(Prop::Vase),
+    ware(Prop::StandMixer),
+    ware(Prop::Utensils),
+    tinted(Prop::CuttingBoard, &WOODS),
+    ware(Prop::KitchenScales),
+    ware(Prop::WineGlasses),
+    tinted(Prop::DishRack, &METAL),
 ];
-const PICTURES: [Ware; 5] = [
+const PICTURES: [Ware; 9] = [
     ware(Prop::PierPicture),
     ware(Prop::Portrait),
     ware(Prop::ShapesPicture),
     tinted(Prop::RoundMirror, &WOODS),
     ware(Prop::TableLamp),
+    tinted(Prop::SunMirror, &WOODS),
+    ware(Prop::SurfPoster),
+    ware(Prop::Tapestry),
+    tinted(Prop::CuckooClock, &WOODS),
 ];
 
 const RAILS: [Ware; 3] = [
@@ -172,8 +206,15 @@ const RAILS: [Ware; 3] = [
     ware(Prop::ShopDummy),
     ware(Prop::Dress),
 ];
-const DRESSED: [Ware; 3] = [ware(Prop::ShopDummy), ware(Prop::Coat), ware(Prop::Dress)];
-const FRESH: [Ware; 7] = [
+const DRESSED: [Ware; 6] = [
+    ware(Prop::ShopDummy),
+    ware(Prop::Coat),
+    ware(Prop::Dress),
+    ware(Prop::Hoodie),
+    ware(Prop::Skirt),
+    ware(Prop::Swimsuit),
+];
+const FRESH: [Ware; 12] = [
     tinted(Prop::FruitCrate, &FRUIT),
     tinted(Prop::GreensCrate, &LEAF),
     tinted(Prop::Pineapple, &YELLOW),
@@ -181,20 +222,29 @@ const FRESH: [Ware; 7] = [
     tinted(Prop::Pumpkin, &ORANGE),
     tinted(Prop::Lettuce, &LEAF),
     tinted(Prop::Bananas, &YELLOW),
+    tinted(Prop::Pear, &LEAF),
+    tinted(Prop::Broccoli, &LEAF),
+    tinted(Prop::Avocados, &LEAF),
+    tinted(Prop::Peppers, &FRUIT),
+    tinted(Prop::Strawberries, &PAPER),
 ];
 const COOLERS: [Ware; 1] = [tinted(Prop::DrinksCooler, &METAL)];
-const DRINKS: [Ware; 4] = [
+const DRINKS: [Ware; 8] = [
     ware(Prop::WineBottle),
     tinted(Prop::JuiceBottle, &FRUIT),
     tinted(Prop::Cheese, &YELLOW),
     ware(Prop::CoffeeBag),
+    ware(Prop::OliveOil),
+    ware(Prop::SixPack),
+    tinted(Prop::BeerGlass, &YELLOW),
+    tinted(Prop::Champagne, &METAL),
 ];
 const BREADS: [Ware; 3] = [
     tinted(Prop::Baguettes, &PAPER),
     tinted(Prop::Baguettes, &WOODS),
     ware(Prop::CoffeeMachine),
 ];
-const TABLEWARE: [Ware; 7] = [
+const TABLEWARE: [Ware; 11] = [
     ware(Prop::WineBottle),
     ware(Prop::Plates),
     ware(Prop::CookingPot),
@@ -202,6 +252,10 @@ const TABLEWARE: [Ware; 7] = [
     ware(Prop::CupStack),
     ware(Prop::Vase),
     ware(Prop::SauceBottle),
+    ware(Prop::OliveOil),
+    ware(Prop::SpiceJars),
+    tinted(Prop::BeerGlass, &YELLOW),
+    ware(Prop::CoffeePress),
 ];
 const BOTTLES: [Ware; 3] = [
     ware(Prop::WineRack),
@@ -209,7 +263,7 @@ const BOTTLES: [Ware; 3] = [
     ware(Prop::WineBottle),
 ];
 const BOARDS: [Ware; 1] = [ware(Prop::BoardRack)];
-const SPORTS: [Ware; 9] = [
+const SPORTS: [Ware; 14] = [
     tinted(Prop::SoccerBall, &METAL),
     tinted(Prop::GridironBall, &WOODS),
     tinted(Prop::Basketball, &ORANGE),
@@ -219,16 +273,22 @@ const SPORTS: [Ware; 9] = [
     ware(Prop::CycleHelmet),
     ware(Prop::Trainers),
     ware(Prop::YogaMat),
+    tinted(Prop::BaseballGlove, &WOODS),
+    ware(Prop::FootballHelmet),
+    ware(Prop::FlyingDisc),
+    ware(Prop::DuffelBag),
+    ware(Prop::CampStove),
 ];
-const LONG_SPORTS: [Ware; 4] = [
+const LONG_SPORTS: [Ware; 5] = [
     ware(Prop::TennisRacket),
     ware(Prop::SwimFins),
     ware(Prop::TennisRacket),
     ware(Prop::YogaMat),
+    ware(Prop::CoolBox),
 ];
 const TOOL_BOARDS: [Ware; 1] = [ware(Prop::ToolBoard)];
 const REELS: [Ware; 1] = [ware(Prop::CableReels)];
-const SMALL_TOOLS: [Ware; 9] = [
+const SMALL_TOOLS: [Ware; 13] = [
     ware(Prop::PaintTin),
     along(Prop::PowerDrill),
     ware(Prop::Screwdrivers),
@@ -238,6 +298,10 @@ const SMALL_TOOLS: [Ware; 9] = [
     ware(Prop::Toolbox),
     along(Prop::WateringCan),
     ware(Prop::PaintTin),
+    along(Prop::CircularSaw),
+    ware(Prop::SpiritLevel),
+    ware(Prop::Sander),
+    ware(Prop::NailDrawers),
 ];
 const BOOKS: [Ware; 5] = [
     ware(Prop::BookRow),
@@ -250,11 +314,13 @@ const RACKS: [Ware; 2] = [
     tinted(Prop::MagazineRack, &WOODS),
     tinted(Prop::PostcardRack, &METAL),
 ];
-const SCREENS: [Ware; 2] = [
+const SCREENS: [Ware; 4] = [
     tinted(Prop::Television, &METAL),
     tinted(Prop::Speaker, &METAL),
+    tinted(Prop::DesktopComputer, &METAL),
+    tinted(Prop::Printer, &METAL),
 ];
-const DEVICES: [Ware; 7] = [
+const DEVICES: [Ware; 12] = [
     ware(Prop::Radio),
     ware(Prop::Telephone),
     tinted(Prop::Camera, &METAL),
@@ -262,8 +328,13 @@ const DEVICES: [Ware; 7] = [
     ware(Prop::Headphones),
     along(Prop::RecordPlayer),
     ware(Prop::AlarmClock),
+    tinted(Prop::Tablet, &METAL),
+    tinted(Prop::GameConsole, &METAL),
+    tinted(Prop::Projector, &METAL),
+    ware(Prop::MobilePhone),
+    tinted(Prop::Printer, &METAL),
 ];
-const FOR_ROOMS: [Ware; 7] = [
+const FOR_ROOMS: [Ware; 12] = [
     ware(Prop::TableLamp),
     ware(Prop::Vase),
     ware(Prop::Candles),
@@ -271,8 +342,13 @@ const FOR_ROOMS: [Ware; 7] = [
     tinted(Prop::PhotoFrame, &WOODS),
     ware(Prop::AlarmClock),
     ware(Prop::Gift),
+    ware(Prop::DeskLamp),
+    tinted(Prop::MantelClock, &WOODS),
+    tinted(Prop::ModelShip, &WOODS),
+    ware(Prop::MusicBox),
+    ware(Prop::Trophy),
 ];
-const CURES: [Ware; 7] = [
+const CURES: [Ware; 12] = [
     ware(Prop::PillBottle),
     ware(Prop::SoapBottle),
     ware(Prop::Tissues),
@@ -280,15 +356,27 @@ const CURES: [Ware; 7] = [
     ware(Prop::Sunglasses),
     ware(Prop::SauceBottle),
     ware(Prop::Candles),
+    ware(Prop::Shampoo),
+    ware(Prop::ToiletRolls),
+    ware(Prop::Perfume),
+    ware(Prop::Toothbrushes),
+    ware(Prop::BlowDryer),
 ];
 const STEPS: [Ware; 1] = [ware(Prop::FlowerStand)];
-const POTTED: [Ware; 4] = [
+const POTTED: [Ware; 6] = [
     ware(Prop::Bouquet),
     ware(Prop::Seedlings),
     ware(Prop::Cactus),
     ware(Prop::Vase),
+    ware(Prop::Bonsai),
+    ware(Prop::FlowerPots),
 ];
-const GUITARS: [Ware; 1] = [tinted(Prop::Guitar, &WOODS)];
+const GUITARS: [Ware; 4] = [
+    tinted(Prop::Guitar, &WOODS),
+    ware(Prop::ElectricGuitar),
+    tinted(Prop::Violin, &WOODS),
+    ware(Prop::Ukulele),
+];
 const PLAYERS: [Ware; 4] = [
     along(Prop::RecordPlayer),
     tinted(Prop::Speaker, &METAL),
@@ -296,21 +384,83 @@ const PLAYERS: [Ware; 4] = [
     ware(Prop::Radio),
 ];
 
+const SHOE_STANDS: [Ware; 2] = [
+    tinted(Prop::ShoeStand, &WOODS),
+    tinted(Prop::SunglassesRack, &METAL),
+];
+const WORN: [Ware; 5] = [
+    ware(Prop::Scarf),
+    ware(Prop::DuffelBag),
+    ware(Prop::HatBoxes),
+    ware(Prop::Ties),
+    ware(Prop::Necklace),
+];
+const COLD: [Ware; 1] = [tinted(Prop::FridgeWall, &METAL)];
+const FOR_THE_HOUSE: [Ware; 7] = [
+    ware(Prop::ToiletRolls),
+    ware(Prop::SoapBottle),
+    ware(Prop::Shampoo),
+    ware(Prop::Tissues),
+    ware(Prop::Toothbrushes),
+    ware(Prop::PillBottle),
+    ware(Prop::Candles),
+];
+const BREAD_STANDS: [Ware; 1] = [tinted(Prop::BreadShelves, &WOODS)];
+const COFFEE: [Ware; 1] = [tinted(Prop::CoffeeStation, &WOODS)];
+const OUTDOORS: [Ware; 6] = [
+    ware(Prop::GolfBag),
+    ware(Prop::Snowboard),
+    ware(Prop::CampChair),
+    ware(Prop::Kite),
+    ware(Prop::HockeySticks),
+    ware(Prop::CoolBox),
+];
+const FOR_YARDS: [Ware; 4] = [
+    tinted(Prop::ToolChest, &METAL),
+    ware(Prop::GardenShovel),
+    ware(Prop::BirdHouse),
+    tinted(Prop::GardenRake, &WOODS),
+];
+const CARDS: [Ware; 2] = [
+    tinted(Prop::CardWall, &WOODS),
+    tinted(Prop::SunglassesRack, &METAL),
+];
+const JEWELS: [Ware; 1] = [tinted(Prop::JewelleryCase, &WOODS)];
+const LOUD: [Ware; 4] = [
+    tinted(Prop::Amplifier, &METAL),
+    ware(Prop::ElectricGuitar),
+    tinted(Prop::Synthesizer, &METAL),
+    tinted(Prop::Microphone, &METAL),
+];
+const TREASURES: [Ware; 7] = [
+    ware(Prop::MusicBox),
+    tinted(Prop::MantelClock, &WOODS),
+    ware(Prop::PiggyBank),
+    tinted(Prop::ModelShip, &WOODS),
+    ware(Prop::Trophy),
+    ware(Prop::JewelleryBox),
+    tinted(Prop::Hourglass, &WOODS),
+];
+
+/// How many stands of a shop that sells one thing come first in every such shop. Which of the
+/// others follow is the shop's own.
+const ALWAYS: usize = 2;
+
 impl Wares {
     /// The stand inside with this number, counted from the one seen from the door, in the shop
     /// with this seed. A general shop begins anywhere.
     pub(crate) fn stand(self, number: usize, seed: u32) -> Option<Stand> {
         let stands = self.stands();
-        let first = if self == Self::General {
-            seed as usize
+        let first = seed as usize;
+        let place = if self == Self::General {
+            first.wrapping_add(number) % stands.len()
+        } else if number < ALWAYS {
+            number
         } else {
-            0
+            let others = stands.len().saturating_sub(ALWAYS).max(1);
+            ALWAYS + first.wrapping_add(number) % others
         };
-        stands
-            .iter()
-            .cycle()
-            .nth((first + number) % stands.len())
-            .copied()
+        stands.get(place).or(stands.first()).copied()
     }
 
     /// What stands along the walls inside, the stand seen from the door first.
@@ -320,17 +470,23 @@ impl Wares {
                 Stand::Pieces(0.0, &RAILS),
                 Stand::Shelves(0.38, &SHOES),
                 Stand::Pieces(0.0, &DRESSED),
+                Stand::Pieces(0.0, &SHOE_STANDS),
+                Stand::Shelves(0.62, &WORN),
             ],
             Self::Groceries => &[
                 Stand::Shelves(0.42, &PACKETS),
                 Stand::Pieces(0.0, &COOLERS),
                 Stand::Shelves(0.42, &FRESH),
                 Stand::Shelves(0.42, &DRINKS),
+                Stand::Pieces(0.0, &COLD),
+                Stand::Shelves(0.36, &FOR_THE_HOUSE),
             ],
             Self::Bakery => &[
                 Stand::Shelves(0.36, &BAKES),
                 Stand::Shelves(0.72, &BREADS),
                 Stand::Shelves(0.42, &TABLEWARE),
+                Stand::Pieces(0.0, &BREAD_STANDS),
+                Stand::Pieces(0.0, &COFFEE),
             ],
             Self::Kitchen => &[
                 Stand::Shelves(0.62, &BOTTLES),
@@ -340,11 +496,13 @@ impl Wares {
                 Stand::Pieces(0.0, &BOARDS),
                 Stand::Shelves(0.42, &SPORTS),
                 Stand::Shelves(0.92, &LONG_SPORTS),
+                Stand::Pieces(0.0, &OUTDOORS),
             ],
             Self::Tools => &[
                 Stand::Pieces(0.9, &TOOL_BOARDS),
                 Stand::Shelves(0.46, &SMALL_TOOLS),
                 Stand::Pieces(0.0, &REELS),
+                Stand::Pieces(0.0, &FOR_YARDS),
             ],
             Self::General => &[
                 Stand::Shelves(0.37, &BOOKS),
@@ -360,6 +518,10 @@ impl Wares {
                 Stand::Shelves(0.92, &PICTURES),
                 Stand::Shelves(0.62, &PLAYERS),
                 Stand::Pieces(0.0, &STEPS),
+                Stand::Pieces(0.0, &CARDS),
+                Stand::Shelves(0.46, &TREASURES),
+                Stand::Pieces(0.0, &LOUD),
+                Stand::Pieces(0.0, &JEWELS),
             ],
         }
     }

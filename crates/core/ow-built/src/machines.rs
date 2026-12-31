@@ -1,6 +1,7 @@
 //! The machines that hum in shops, homes and halls, for whoever listens.
 
 use crate::entrance::OpenDoors;
+use crate::flats::Block;
 use crate::glass::Walls;
 use crate::home::Home;
 use crate::interior::standing;
@@ -19,7 +20,7 @@ pub struct Machine {
     pub at: DVec3,
 }
 
-/// Whether something is a machine that runs all day.
+/// Whether something is heard all day, or whenever it is at work.
 pub(crate) fn runs(prop: Prop) -> bool {
     matches!(
         prop,
@@ -31,6 +32,8 @@ pub(crate) fn runs(prop: Prop) -> bool {
             | Prop::ArcadeMachine
             | Prop::WallClock
             | Prop::FishTank
+            | Prop::WashingMachine
+            | Prop::Fireplace
     )
 }
 
@@ -53,20 +56,25 @@ pub fn machines(
             continue;
         }
         let walls = Walls::of(house, &corners, is_reversed(house, &site), false);
-        let Some(home) = Home::of(&walls, &corners, &doorway) else {
-            continue;
-        };
-        for (index, level) in home.levels.iter().enumerate() {
-            let (story, from, taken) = home.room(index);
-            let room = (home.outline.as_slice(), from, taken.as_slice());
-            for (prop, _, [back, _, front, _]) in standing(room, story, WALL_THICKNESS_M) {
-                if runs(prop) {
-                    let middle = ((back.0 + front.0) * 0.5, (back.1 + front.1) * 0.5);
-                    let up_m = level.floor_m + f64::from(prop.size_m().y) * 0.5;
-                    let at = site.world(middle.0, middle.1, up_m);
-                    found.push(Machine { prop, at });
+        let mut listen = |home: &Home| {
+            for (index, level) in home.levels.iter().enumerate() {
+                let (story, from, taken) = home.room(index);
+                let room = (home.outline.as_slice(), from, taken.as_slice());
+                for (prop, _, [back, _, front, _]) in standing(room, story, WALL_THICKNESS_M) {
+                    if runs(prop) {
+                        let middle = ((back.0 + front.0) * 0.5, (back.1 + front.1) * 0.5);
+                        let up_m = level.floor_m + f64::from(prop.size_m().y) * 0.5;
+                        let at = site.world(middle.0, middle.1, up_m);
+                        found.push(Machine { prop, at });
+                    }
                 }
             }
+        };
+        // The halls of a building of flats are bare; its flats are furnished.
+        if let Some(block) = Block::of(&walls, &corners, &doorway) {
+            block.open_flats().for_each(&mut listen);
+        } else if let Some(home) = Home::of(&walls, &corners, &doorway) {
+            listen(&home);
         }
     }
     found

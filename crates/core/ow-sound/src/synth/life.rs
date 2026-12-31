@@ -604,3 +604,58 @@ pub(super) fn crunch() -> Tape {
     }
     out
 }
+
+pub(super) fn shout() -> Tape {
+    // Two short words from the chest, as somebody calls who means to be obeyed.
+    let word = |hz: f32, long: f32, mouth, seed: u64| {
+        Tape::voice(
+            long,
+            move |t| hz * (1.12 - 0.3 * t / long),
+            mouth,
+            0.25,
+            seed,
+        )
+        .shaped(move |t| (t / 0.025).min(1.0) * ((long - t) / 0.08).clamp(0.0, 1.0))
+    };
+    Tape::blank(1.15)
+        .with(&word(205.0, 0.34, (OH, EE), 731), 0.85)
+        .with_at(&word(225.0, 0.52, (OH, AH), 732), 0.5, 1.0)
+        .driven(1.6)
+}
+
+pub(super) fn ribbit() -> Tape {
+    // The Pacific tree frog's two notes, each a run of quick pulses, the second rising.
+    let croak = |from_hz: f32, to_hz: f32, long: f32| {
+        Tape::tone(
+            long,
+            move |t| from_hz + (to_hz - from_hz) * t / long,
+            &[1.0, 0.7, 0.35, 0.2],
+        )
+        .shaped(move |t| {
+            let pulse = (0.5 + 0.5 * (TAU * 82.0 * t).sin()).powi(2);
+            pulse * (t / 0.02).min(1.0) * ((long - t) / 0.04).clamp(0.0, 1.0)
+        })
+    };
+    Tape::blank(0.5)
+        .with(&croak(1_250.0, 1_350.0, 0.16), 0.75)
+        .with_at(&croak(1_450.0, 2_250.0, 0.23), 0.21, 1.0)
+}
+
+pub(super) fn bat_chirps() -> Tape {
+    // What people hear of bats: the lowest of their chatter, a few falling chirps. What they
+    // hunt by is too high.
+    let chirp = |high_hz: f32| {
+        Tape::tone(0.035, move |t| high_hz - 90_000.0 * t, &[1.0, 0.2]).struck(0.003, 0.01)
+    };
+    let mut out = Tape::blank(0.6);
+    for (at, high_hz, loud) in [
+        (0.0, 11_200.0, 0.8),
+        (0.09, 11_800.0, 1.0),
+        (0.17, 11_000.0, 0.7),
+        (0.36, 12_000.0, 0.9),
+        (0.44, 11_300.0, 0.6),
+    ] {
+        out = out.with_at(&chirp(high_hz), at, loud);
+    }
+    out
+}

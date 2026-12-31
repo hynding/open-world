@@ -5,6 +5,7 @@
 //! own that moves, for the walls of a house are remade only when its record changes. The door of
 //! a garage opens by itself for a car of whoever owns the house, and shuts behind them.
 
+use super::bay_doors::Bays;
 use super::flats::HomeKey;
 use super::property::door_of_home;
 use super::{REACH_HEIGHT_M, apart};
@@ -87,7 +88,7 @@ pub struct FixtureWatch {
 
 /// How a door moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Swing {
+pub(super) enum Swing {
     /// Up under the ceiling.
     Up,
     /// Away from whoever pushes it out of a garage, about its left edge.
@@ -97,13 +98,13 @@ enum Swing {
 }
 
 /// A door that hangs in a house.
-struct Leaf {
-    part: DoorPart,
+pub(super) struct Leaf {
+    pub(super) part: DoorPart,
     frame: LocalFrame,
     swing: Swing,
     /// How far open it stands and is to stand, 0 to 1.
-    open: f64,
-    wanted: f64,
+    pub(super) open: f64,
+    pub(super) wanted: f64,
     entity: Entity,
     body: Option<BodyId>,
 }
@@ -178,7 +179,7 @@ impl Leaf {
 
     /// How far from it somebody is, in metres, or `None` where they cannot reach it. A door that
     /// stands open is reached at its doorway.
-    fn away_m(&self, at: DVec3) -> Option<f64> {
+    pub(super) fn away_m(&self, at: DVec3) -> Option<f64> {
         let (right_m, up_m, out_m) = self.off_foot(at);
         let beside_m = (right_m.abs() - self.part.size_m.0 * 0.5).max(0.0);
         let away_m = beside_m.hypot(out_m);
@@ -191,7 +192,7 @@ impl Leaf {
     }
 
     /// Whether somebody on foot stands where it is while it is as far open as it is to be.
-    fn would_hit(&self, at: DVec3) -> bool {
+    pub(super) fn would_hit(&self, at: DVec3) -> bool {
         let (right_m, up_m, out_m) = self.off_foot(at);
         let half_m = self.part.size_m.0 * 0.5;
         if up_m.abs() > REACH_UP_M {
@@ -239,7 +240,28 @@ impl Leaf {
         }
     }
 
-    fn watched(&self) -> (Geodetic, f64, f64) {
+    /// Goes on opening or shutting for `dt` seconds, and holds nobody up on the way.
+    pub(super) fn moves(&mut self, dt: f64, on_foot: &[DVec3], context: &mut ServerContext<'_>) {
+        let physics = context.ports.physics.as_mut();
+        if !self.is_still() {
+            self.give_way(physics);
+            self.step(dt);
+            if let Some(at) = context.world.get_mut::<Transform>(self.entity) {
+                *at = self.pose();
+            }
+        }
+        // Nobody is stuck in a door that comes to rest where they stand.
+        if self.is_solid() && self.body.is_none() && !on_foot.iter().any(|at| self.would_hit(*at)) {
+            self.make_solid(physics);
+        }
+    }
+
+    pub(super) fn take_down(mut self, context: &mut ServerContext<'_>) {
+        self.give_way(context.ports.physics.as_mut());
+        context.world.despawn(self.entity);
+    }
+
+    pub(super) fn watched(&self) -> (Geodetic, f64, f64) {
         let place = Geodetic::from_ecef(self.part.shut.at);
         (place, self.part.shut.heading_rad, self.open)
     }
@@ -269,6 +291,8 @@ struct Fittings {
 #[derive(Default)]
 pub(in crate::play::server) struct Fixtures {
     houses: BTreeMap<HomeKey, Fittings>,
+    /// The doors of fire stations.
+    pub(in crate::play::server) bays: Bays,
     ticks: u64,
 }
 
@@ -384,11 +408,14 @@ fn water(tap: &TapPart) -> Transform {
     PlayServer::person_transform(middle, heading_rad)
 }
 
-fn hang(part: DoorPart, swing: Swing, context: &mut ServerContext<'_>) -> Leaf {
-    let (prop, thick_m) = match swing {
-        Swing::Up => (Prop::GarageDoor, Prop::GarageDoor.size_m().z),
-        _ => (Prop::InsideDoor, Prop::InsideDoor.size_m().z),
-    };
+/// Hangs a door that looks like a prop.
+pub(super) fn hang(
+    part: DoorPart,
+    swing: Swing,
+    prop: Prop,
+    context: &mut ServerContext<'_>,
+) -> Leaf {
+    let thick_m = prop.size_m().z;
     let size = Vec3::new(part.size_m.0 as f32, part.size_m.1 as f32, thick_m);
     let foot = Geodetic::from_ecef(part.shut.at);
     let middle = Geodetic {
@@ -437,32 +464,15 @@ impl PlayServer {
         self.fixtures.ticks += 1;
         if self.fixtures.ticks.is_multiple_of(LOOK_EVERY_TICKS) {
             self.hang_fixtures(context);
+            self.hang_bays(context);
             self.drives_home(context);
         }
+        self.step_bays(dt, context);
         let seconds = context.clock.simulated_seconds();
-        let physics = context.ports.physics.as_mut();
-        let on_foot: Vec<DVec3> = self
-            .players
-            .values()
-            .filter(|player| player.driving.is_none())
-            .map(|player| player.place.to_ecef())
-            .collect();
+        let on_foot = self.on_foot();
         for house in self.fixtures.houses.values_mut() {
             for leaf in house.garage.iter_mut().chain(&mut house.doors) {
-                if !leaf.is_still() {
-                    leaf.give_way(physics);
-                    leaf.step(dt);
-                    if let Some(at) = context.world.get_mut::<Transform>(leaf.entity) {
-                        *at = leaf.pose();
-                    }
-                }
-                // Nobody is stuck in a door that comes to rest where they stand.
-                if leaf.is_solid()
-                    && leaf.body.is_none()
-                    && !on_foot.iter().any(|at| leaf.would_hit(*at))
-                {
-                    leaf.make_solid(physics);
-                }
+                leaf.moves(dt, &on_foot, context);
             }
             for tap in &mut house.taps {
                 if let Some((entity, _)) = tap.runs.filter(|(_, until_s)| seconds >= *until_s) {
@@ -471,6 +481,15 @@ impl PlayServer {
                 }
             }
         }
+    }
+
+    /// Where the players are who do not drive, in Earth-centred metres.
+    pub(super) fn on_foot(&self) -> Vec<DVec3> {
+        let players = self.players.values();
+        players
+            .filter(|player| player.driving.is_none())
+            .map(|player| player.place.to_ecef())
+            .collect()
     }
 
     fn hang_fixtures(&mut self, context: &mut ServerContext<'_>) {
@@ -504,9 +523,8 @@ impl PlayServer {
             let Some(house) = self.fixtures.houses.remove(&key) else {
                 continue;
             };
-            for mut leaf in house.garage.into_iter().chain(house.doors) {
-                leaf.give_way(context.ports.physics.as_mut());
-                context.world.despawn(leaf.entity);
+            for leaf in house.garage.into_iter().chain(house.doors) {
+                leaf.take_down(context);
             }
             for (water, _) in house.taps.iter().filter_map(|tap| tap.runs) {
                 context.world.despawn(water);
@@ -536,7 +554,8 @@ impl PlayServer {
             let fittings = Fittings {
                 record,
                 door,
-                garage: garage.map(|garage| hang(garage.door, Swing::Up, context)),
+                garage: garage
+                    .map(|garage| hang(garage.door, Swing::Up, Prop::GarageDoor, context)),
                 doors: doors
                     .into_iter()
                     .enumerate()
@@ -546,7 +565,7 @@ impl PlayServer {
                         } else {
                             Swing::Back
                         };
-                        hang(part, swing, context)
+                        hang(part, swing, Prop::InsideDoor, context)
                     })
                     .collect(),
                 taps: taps
@@ -688,19 +707,18 @@ impl PlayServer {
         }
     }
 
-    /// What in a house a player on foot could open, run or lie down on.
-    fn fixture_near(&self, player: &Player) -> Option<(HomeKey, Which)> {
-        let is_free = player.character.mode == Mode::OnFoot
+    /// Whether a player is on their feet and can work a door.
+    pub(super) fn has_hands_free_at_door(&self, player: &Player) -> bool {
+        player.character.mode == Mode::OnFoot
             && player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
             && !player.composure.is_down()
-            && player.character.is_alive();
-        let (key, which, away_m) = self
-            .fixtures
-            .near(player.place, player.character.facing_rad, self.has_nights())
-            .filter(|_| is_free)?;
-        // A car, a motorcycle or the front door that is nearer comes first.
+            && player.character.is_alive()
+    }
+
+    /// Whether no car or motorcycle to get on is nearer to a player than `away_m` metres.
+    pub(super) fn is_nearest(&self, player: &Player, away_m: f64) -> bool {
         let here = player.place.to_ecef();
         let car_m = self
             .cars
@@ -710,9 +728,21 @@ impl PlayServer {
             .filter(|car_m| *car_m <= CAR_REACH_M)
             .fold(f64::INFINITY, f64::min);
         let craft_m = self.craft_in_reach(player).map_or(f64::INFINITY, |it| it.1);
+        away_m <= car_m && away_m <= craft_m
+    }
+
+    /// What in a house a player on foot could open, run or lie down on.
+    fn fixture_near(&self, player: &Player) -> Option<(HomeKey, Which)> {
+        let is_free = self.has_hands_free_at_door(player);
+        let (key, which, away_m) = self
+            .fixtures
+            .near(player.place, player.character.facing_rad, self.has_nights())
+            .filter(|_| is_free)?;
+        // A car, a motorcycle or the front door that is nearer comes first.
+        let here = player.place.to_ecef();
         let house = self.fixtures.houses.get(&key)?;
         let door_m = front_door_m(player.place, house.door);
-        if away_m > car_m || away_m > craft_m || away_m > door_m {
+        if !self.is_nearest(player, away_m) || away_m > door_m {
             return None;
         }
         // From the street a garage door is locked to all but whoever lives there.
@@ -739,6 +769,9 @@ impl PlayServer {
     ) -> Option<String> {
         if player.panel != super::Panel::Closed {
             return None;
+        }
+        if let Some(words) = self.bay_prompt(player) {
+            return Some(words.to_owned());
         }
         let (key, which) = self.fixture_near(player)?;
         let house = self.fixtures.houses.get(&key)?;
@@ -775,6 +808,9 @@ impl PlayServer {
         peer: PeerId,
         context: &mut ServerContext<'_>,
     ) -> bool {
+        if self.use_bay(peer, context) {
+            return true;
+        }
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
         let found = self
@@ -801,7 +837,7 @@ impl PlayServer {
             }
             Which::Door(index) => {
                 if let Some(at) = house.doors.get_mut(index).map(turned) {
-                    self.noise.make(NoiseKind::Door, at, 0.0);
+                    self.noise.make(NoiseKind::RoomDoor, at, 0.0);
                 }
             }
             Which::Tap(index) => {

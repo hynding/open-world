@@ -8,6 +8,7 @@
 
 use super::fixtures::{face, step_to};
 use super::lift::at_the_tower;
+use super::sound::said;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::{Moment, Session, expect};
@@ -17,6 +18,7 @@ use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
+use ow_sound::NoiseKind;
 
 /// How near a turn on the way the player goes, in metres.
 const TURNS_WITHIN_M: f64 = 0.25;
@@ -318,6 +320,16 @@ pub fn check_flats(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FlatsRe
     let top = session.run("standing on the roof", 1.0)?;
     report.came_to_roof = top.activity == PlayerActivity::OnFoot;
     report.frames = session.frames;
+    let heard = [
+        NoiseKind::LiftBell,
+        NoiseKind::LiftDoors,
+        NoiseKind::LiftRuns,
+        NoiseKind::RoomDoor,
+    ]
+    .map(|kind| said(&session, kind));
+    expect(heard.iter().all(|times| *times >= 1), || {
+        format!("the lift and the doors were heard {heard:?} times")
+    })?;
     Ok(report)
 }
 

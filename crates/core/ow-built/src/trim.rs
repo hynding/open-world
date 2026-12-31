@@ -8,6 +8,7 @@ use crate::Awning;
 use crate::covering::{Covering, Eaves, Skin};
 use crate::entrance::add_block;
 use crate::facade::{Front, WallWindows, is_house};
+use crate::hall::Hall;
 use crate::mesh::{
     BuiltMesh, OPEN_DOOR, Site, breaches_of, linear, local_corners, tone_of, variation,
 };
@@ -15,7 +16,7 @@ use crate::mural::mural_on;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::shopfront::AWNING_M;
 use crate::style::Style;
-use crate::tile::{Building, BuiltTile, Road, RoadKind, RoadPoint, Roof};
+use crate::tile::{Building, BuiltTile, Place, Road, RoadKind, RoadPoint, Roof};
 use ow_math::hypot;
 use ow_math::polygon::{holds_origin, signed_area_m2};
 
@@ -209,12 +210,24 @@ pub(crate) fn add_trims(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn
             .filter(|place| place.building as usize == index && place.is_shop())
             .map(|place| usize::from(place.edge))
             .collect();
-        add_trim(mesh, building, holes != 0, &shops);
+        // So do the bays of a fire station.
+        let station = |place: &&Place| {
+            place.building as usize == index && place.hall() == Some(Hall::FireStation)
+        };
+        let bays = tile.places.iter().filter(station);
+        let bays: Vec<usize> = bays.map(|place| usize::from(place.edge)).collect();
+        add_trim(mesh, building, holes != 0, (&shops, &bays));
     }
     mesh.bare_from_here();
 }
 
-fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: &[usize]) {
+/// Adds what goes round a building. No band runs along the walls that shops or bays are in.
+fn add_trim(
+    mesh: &mut BuiltMesh,
+    building: &Building,
+    is_damaged: bool,
+    (shops, bays): (&[usize], &[usize]),
+) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -222,7 +235,7 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
     let site = Site::at(first, f64::from(building.base_m));
     let mut corners = local_corners(building, &site);
     let area_m2 = signed_area_m2(&corners);
-    let mut fronts = shops.to_vec();
+    let mut fronts = [shops, bays].concat();
     if area_m2 < 0.0 {
         corners.reverse();
         let count = corners.len();

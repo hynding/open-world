@@ -11,10 +11,15 @@ use ow_sound::{Noise, Recipe};
 use ow_terrain::CaveNear;
 use std::collections::BTreeSet;
 
+/// What is so far over the ear of somebody indoors, or so far under it, is on another storey, in
+/// metres: a ceiling is less than two above it, and the floor less than two below.
+const OVER_CEILING_M: f64 = 2.0;
+const UNDER_FLOOR_M: f64 = 2.1;
+
 /// What lies under someone's feet, as it sounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Underfoot {
-    /// A road, a pavement or a floor.
+    /// A road or a pavement.
     #[default]
     Paving,
     /// The deck of a pier.
@@ -25,6 +30,19 @@ pub enum Underfoot {
     Grass,
     /// Bare rock, as on the floor of a cave.
     Rock,
+    /// The floor of a room.
+    Floor,
+}
+
+/// The call of a small animal near by, or its leap into the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SmallCall {
+    /// What it sounds like.
+    pub recipe: Recipe,
+    /// Where it is, in Earth-centred metres.
+    pub at: DVec3,
+    /// How fast the sound is played: 1 as it was made. Each animal has its own.
+    pub pitch: f32,
 }
 
 /// A creek near by with water in it.
@@ -62,6 +80,8 @@ pub struct Block {
     pub corners: Vec<(f64, f64)>,
     /// Where its walls begin and end.
     pub height_m: (f64, f64),
+    /// Whether it is one high room, with no storeys in it.
+    pub is_a_hall: bool,
 }
 
 /// What stands and grows around the player. It is worked out now and then,
@@ -223,6 +243,27 @@ impl Around {
         })
     }
 
+    /// The building the player is in, if they are in one.
+    fn house(&self) -> Option<&Block> {
+        let (east, north, up) = self.ear;
+        self.blocks.iter().find(|block| {
+            (block.height_m.0..block.height_m.1).contains(&up) && block.is_around((east, north))
+        })
+    }
+
+    /// Whether a floor lies between a player who is indoors and a place in the same building.
+    pub(super) fn is_on_another_storey(&self, place: DVec3) -> bool {
+        let over_m = self.local(place).2 - self.ear.2;
+        !(-UNDER_FLOOR_M..OVER_CEILING_M).contains(&over_m)
+            && self.house().is_some_and(|house| !house.is_a_hall)
+    }
+
+    /// How far over the ear of a player who is indoors the top of the building is, in metres.
+    pub(super) fn under_roof_m(&self) -> f64 {
+        self.house()
+            .map_or(0.0, |house| house.height_m.1 - self.ear.2)
+    }
+
     /// Where something that hangs on the outside of a wall is heard, for a building's own alarm: just
     /// inside for whoever is in the building, as it sounds in its rooms too, and otherwise where
     /// it is.
@@ -381,6 +422,8 @@ pub struct SoundScene<'a> {
     pub flocks_up: &'a [DVec3],
     /// Where crabs took fright and ran since the frame before, in Earth-centred metres.
     pub crabs_off: &'a [DVec3],
+    /// What small animals let hear since the frame before.
+    pub small_calls: &'a [SmallCall],
     /// How high the sun is, in radians.
     pub sun_rad: f64,
     /// The hour of the day by the sun, 0 to 24.
@@ -405,6 +448,7 @@ mod tests {
             blocks: vec![Block {
                 corners: vec![(-5.0, 20.0), (5.0, 20.0), (5.0, 30.0), (-5.0, 30.0)],
                 height_m: (10.0, 17.0),
+                is_a_hall: false,
             }],
             ..Around::default()
         }

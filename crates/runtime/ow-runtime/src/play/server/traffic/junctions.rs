@@ -13,11 +13,31 @@ use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Sha
 use ow_session::{Appearance, StandIn};
 use ow_traffic::{Arm, Control, Lamp, RoadClass, TrafficRules, controls, place_on};
 use std::collections::BTreeMap;
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 /// How far along a road its direction out of a junction is taken, in
 /// metres.
 const HEADING_AT_M: f64 = 6.0;
+/// How much time a driver wants before the next car on a roundabout comes to where they
+/// drive onto it, in seconds, and the least room, in metres.
+const RING_GAP_S: f64 = 2.2;
+const RING_NEAR_M: f64 = 6.5;
+/// How far past that place a car on it is no longer in the way, in metres.
+const RING_PAST_M: f64 = 5.0;
+/// How far from the middle of the road round it a car on it is at most, in metres.
+const RING_HALF_M: f64 = 4.0;
+/// How long before they have to brake for it a driver decides whether to go on, in metres.
+const RING_LOOKS_M: f64 = 4.0;
+/// The share of the way it takes to stop that a driver must still have to do so.
+const RING_COMMITS_SHARE: f64 = 0.6;
+/// The share of the way round that a driver on it minds ahead of them.
+const RING_AHEAD_SHARE: f64 = 0.6;
+/// How hard those who go round are pulled outward, in metres per second squared.
+const RING_PULL_M_S2: f64 = 2.0;
+/// How far past the end of a way onto or off a roundabout a driver looks, in metres.
+const RING_LOOK_PAST_M: f64 = 2.0;
+/// Two places on a roundabout nearer than this are one, in metres.
+const SAME_JOINT_M: f64 = 1.0;
 /// The room for people to cross between a stop line and the road across,
 /// in metres.
 const CROSSWALK_M: f64 = 2.5;
@@ -80,6 +100,8 @@ pub(in crate::play::server) struct Stop {
     control: Control,
     /// How far from the middle the stop line is, in metres.
     pub(super) back_m: f64,
+    /// The roundabout it leads onto, if it does.
+    pub(super) ring: Option<Ring>,
 }
 
 impl Stop {
@@ -160,6 +182,60 @@ impl Light {
     }
 }
 
+/// A roundabout, gone round against the clock as seen from above.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Ring {
+    /// Its middle, in Earth-centred metres.
+    middle: DVec3,
+    /// How far from there the middle of the road round it is, in metres.
+    pub(super) radius_m: f64,
+}
+
+impl Ring {
+    pub(super) fn of(round: &ow_built::Round) -> Self {
+        let (latitude, longitude) = (round.center.latitude_deg, round.center.longitude_deg);
+        Self {
+            middle: Geodetic::from_degrees(latitude, longitude, 0.0).to_ecef(),
+            radius_m: f64::from(round.radius_m).max(1.0),
+        }
+    }
+
+    /// How long the way once round is, in metres.
+    fn length_m(&self) -> f64 {
+        self.radius_m * TAU
+    }
+
+    /// The angle of a place round the middle, against the clock from east, in radians, and how
+    /// far from the middle of the road it is, in metres, more being out.
+    fn about(&self, at: DVec3) -> (f64, f64) {
+        let local = LocalFrame::at_ecef(self.middle).to_local(at);
+        let (east, north) = (local.x, -local.z);
+        (north.atan2(east), hypot(east, north) - self.radius_m)
+    }
+
+    /// How far on round it `to` is from something at `from`, in metres, if that is on the
+    /// road round it.
+    fn on_to_m(&self, from: DVec3, to: DVec3) -> Option<f64> {
+        let ((from_rad, out_m), (to_rad, _)) = (self.about(from), self.about(to));
+        (out_m.abs() < RING_HALF_M).then(|| (to_rad - from_rad).rem_euclid(TAU) * self.radius_m)
+    }
+
+    /// How far on round it from `from` something is, in metres, if it is no more than
+    /// `reach_m` from the way a car there takes and not behind it.
+    pub(super) fn ahead_m(&self, from: DVec3, at: DVec3, reach_m: f64) -> Option<f64> {
+        let ((from_rad, own_m), (at_rad, out_m)) = (self.about(from), self.about(at));
+        let on_m = (at_rad - from_rad).rem_euclid(TAU) * self.radius_m;
+        // One on its way onto it is out from the road still.
+        let is_near = (out_m - own_m.clamp(-reach_m, reach_m)).abs() < reach_m;
+        (is_near && on_m > 0.0 && on_m < self.length_m() * RING_AHEAD_SHARE).then_some(on_m)
+    }
+
+    /// How fast it is gone round, in metres per second.
+    pub(super) fn speed_m_s(&self) -> f64 {
+        (RING_PULL_M_S2 * self.radius_m).sqrt()
+    }
+}
+
 /// One end of a road: the road's number in its tile and whether it is
 /// the road's last point.
 pub(in crate::play::server) type RoadEnd = (usize, bool);
@@ -192,6 +268,8 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
         ends: Vec<(RoadEnd, Arm, f64, (bool, bool))>,
         /// The widest road that goes straight through here, in metres.
         through_m: f64,
+        /// The roundabout it is on, with how wide the road round it is, in metres.
+        ring: Option<(Ring, f64)>,
     }
     let mut meetings: BTreeMap<(i64, i64), Meeting> = BTreeMap::new();
     for (number, road) in tile.roads.iter().enumerate() {
@@ -214,6 +292,9 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
         let last = road.points.len().saturating_sub(1);
         for (index, point) in road.points.iter().enumerate() {
             let meeting = meetings.entry(key(point)).or_default();
+            if let Some(ring) = road.round.as_ref().map(Ring::of) {
+                meeting.ring = Some((ring, f64::from(road.width_m)));
+            }
             if index != 0 && index != last {
                 meeting.through_m = meeting.through_m.max(f64::from(road.width_m));
                 continue;
@@ -242,17 +323,27 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
         }
     }
     let mut stops = BTreeMap::new();
-    for ((latitude, longitude), meeting) in meetings {
+    for ((latitude, longitude), mut meeting) in meetings {
+        if meeting.ring.is_some() {
+            // Whoever is on a roundabout has nothing to stop for.
+            meeting.ends.retain(|((number, _), ..)| {
+                tile.roads
+                    .get(*number)
+                    .is_some_and(|road| road.round.is_none())
+            });
+        }
         let arms: Vec<Arm> = meeting.ends.iter().map(|(_, arm, ..)| *arm).collect();
         if arms.iter().all(|arm| arm.class == RoadClass::Motorway) {
             // Nobody stops on a motorway: ramps run into it.
             continue;
         }
         let ways: Vec<(bool, bool)> = meeting.ends.iter().map(|(.., ways)| *ways).collect();
-        if meeting.through_m == 0.0 && nobody_crosses(&ways) {
+        if meeting.ring.is_none() && meeting.through_m == 0.0 && nobody_crosses(&ways) {
             continue;
         }
-        let run = if meeting.through_m > 0.0 {
+        let run = if meeting.ring.is_some() {
+            vec![Control::Round; arms.len()]
+        } else if meeting.through_m > 0.0 {
             // A road that is not cut here goes first.
             vec![Control::GiveWay; arms.len()]
         } else if let Some(run) = controls(&arms) {
@@ -273,6 +364,7 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
                 .filter(|(other, _)| *other != index)
                 .map(|(_, (_, _, width_m, _))| *width_m)
                 .fold(meeting.through_m, f64::max);
+            let widest_m = meeting.ring.map_or(widest_m, |(_, wide_m)| wide_m);
             stops.insert(
                 *end,
                 Stop {
@@ -280,6 +372,7 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
                     middle,
                     control: run[index],
                     back_m: widest_m * 0.5 + CROSSWALK_M,
+                    ring: meeting.ring.map(|(ring, _)| ring),
                 },
             );
         }
@@ -312,6 +405,7 @@ pub(crate) fn road_marks(tile: &BuiltTile) -> Vec<RoadMark> {
             at_end,
             back_m: stop.back_m,
             crossing: stop.has_lights(),
+            gives_way: stop.control == Control::Round,
         })
         .collect()
 }
@@ -358,9 +452,18 @@ pub(super) struct Turn {
     skewed_rad: f64,
     /// How far right of the middle of the next lane it ends, in metres.
     pub(super) ends_aside_m: f64,
+    /// How far past its end a driver looks for what is in the way, in metres.
+    looks_past_m: f64,
 }
 
 impl Turn {
+    /// The same way, onto or off a roundabout, where what is straight on past its end is
+    /// not where the car goes.
+    pub(super) fn of_a_ring(mut self) -> Self {
+        self.looks_past_m = RING_LOOK_PAST_M;
+        self
+    }
+
     /// The way from one place and compass direction to another, which is
     /// `ends_aside_m` right of the middle of the lane there.
     pub(super) fn between(
@@ -405,6 +508,7 @@ impl Turn {
                 off(from.1).max(off(to.1))
             },
             ends_aside_m,
+            looks_past_m: LOOK_PAST_M,
         };
         const PIECES: u32 = 16;
         turn.length_m = (0..PIECES)
@@ -470,7 +574,7 @@ impl Turn {
         };
         let past = (self.to - self.by).normalize_or(DVec3::ZERO);
         let mut on_m = LOOK_EVERY_M;
-        while self.at_m + on_m <= self.length_m + LOOK_PAST_M {
+        while self.at_m + on_m <= self.length_m + self.looks_past_m {
             let along_m = self.at_m + on_m;
             let place = if along_m <= self.length_m {
                 self.at(along_m / self.length_m)
@@ -507,13 +611,39 @@ pub(super) struct Junctions {
     coming: BTreeMap<u64, Vec<Coming>>,
     /// The cars crossing, or let go to cross.
     crossing: BTreeMap<u64, Vec<(u64, Control)>>,
+    /// The cars on roundabouts, or on the way onto one.
+    going_round: Vec<GoingRound>,
+}
+
+/// A car on a roundabout.
+#[derive(Debug, Clone, Copy)]
+struct GoingRound {
+    id: u64,
+    /// Where it is, in Earth-centred metres.
+    at: DVec3,
+    speed_m_s: f64,
+    /// Where it leaves the roundabout, in the same way, if it does so next.
+    leaves: Option<DVec3>,
 }
 
 impl Junctions {
     /// Notes where the cars are. `dark` is whether the lights are out.
     pub(super) fn of(cars: &[TrafficCar], lanes: &BTreeMap<TileId, Vec<Lane>>, dark: bool) -> Self {
         let mut found = Self::default();
-        for car in cars.iter().filter(|car| !car.is_at_the_pumps()) {
+        let lane_of = |(tile, number): (TileId, usize)| lanes.get(&tile)?.get(number);
+        for car in cars.iter().filter(|car| !car.is_off_the_lanes()) {
+            if let Some(lane) = lane_of((car.tile, car.lane)).filter(|lane| lane.ring.is_some()) {
+                let goes_off = car
+                    .next
+                    .and_then(lane_of)
+                    .is_some_and(|next| next.ring.is_none());
+                found.going_round.push(GoingRound {
+                    id: car.id,
+                    at: car.place.to_ecef(),
+                    speed_m_s: car.driver.speed_m_s,
+                    leaves: goes_off.then_some(lane.ends),
+                });
+            }
             if car.turn.is_some() {
                 if let Some(stop) = car.came_by {
                     found.let_go(&stop.run(dark), car.id);
@@ -622,6 +752,34 @@ impl Junctions {
             })
     }
 
+    /// Whether the car `id` may drive onto the roundabout that `stop` leads onto: nobody on
+    /// it comes round to there soon, or is right there. Whoever leaves before is not minded.
+    fn may_go_round(&self, stop: &Stop, id: u64, players: &[(DVec3, f64)]) -> bool {
+        let Some(ring) = stop.ring else {
+            return true;
+        };
+        let is_clear = |at: DVec3, speed_m_s: f64, leaves: Option<DVec3>| {
+            let Some(to_here_m) = ring.on_to_m(at, stop.middle) else {
+                return true;
+            };
+            let past_m = ring.length_m() - to_here_m;
+            if past_m < RING_PAST_M {
+                return false;
+            }
+            let goes_off = leaves
+                .and_then(|leaves| ring.on_to_m(at, leaves))
+                .is_some_and(|off_m| off_m < to_here_m + SAME_JOINT_M);
+            goes_off || to_here_m > (speed_m_s * RING_GAP_S).max(RING_NEAR_M)
+        };
+        let others = self.going_round.iter().filter(|other| other.id != id);
+        others
+            .into_iter()
+            .all(|other| is_clear(other.at, other.speed_m_s, other.leaves))
+            && players
+                .iter()
+                .all(|(at, speed_m_s)| is_clear(*at, *speed_m_s, None))
+    }
+
     /// Whether a car that has stopped at a sign may go when its driver wants `gap_s` seconds
     /// clear on the main road. `players` are the places of what players are driving, in
     /// Earth-centred metres, with how fast each goes in metres per second.
@@ -660,7 +818,7 @@ impl Junctions {
                 Control::AllStop => {
                     other.waited_s > waited_s || (other.waited_s == waited_s && other.id < id)
                 }
-                Control::GiveWay | Control::Lights(_) => false,
+                Control::GiveWay | Control::Lights(_) | Control::Round => false,
             }
         })
     }
@@ -725,6 +883,21 @@ pub(super) fn order(
                 Order::LetGo
             } else if stops || waits || (lamp == Lamp::Green && blocked(false)) {
                 Order::Stop
+            } else {
+                Order::Go
+            }
+        }
+        Control::Round => {
+            // One who can no longer stop with ease goes on.
+            let speed_m_s = car.driver.speed_m_s;
+            let to_stop_m = speed_m_s * speed_m_s / (2.0 * rules.braking_m_s2.max(0.1));
+            let is_past = front_m < to_stop_m * RING_COMMITS_SHARE;
+            if front_m > RING_LOOKS_M + to_stop_m || is_past {
+                Order::Go
+            } else if !junctions.may_go_round(stop, car.id, players) {
+                Order::Stop
+            } else if car.waited_s > 0.0 {
+                Order::LetGo
             } else {
                 Order::Go
             }
@@ -899,6 +1072,7 @@ mod tests {
             middle: DVec3::ZERO,
             control: Control::Lights(0),
             back_m: 9.0,
+            ring: None,
         };
         for group in [0, 1] {
             let light = Light {

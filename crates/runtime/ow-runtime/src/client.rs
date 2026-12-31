@@ -190,13 +190,20 @@ impl SessionNews {
     pub fn is_coming_back(&self) -> bool {
         self.comes_back
             && self.refusal.is_none()
-            && (self.ended.is_some() || self.welcome.is_none())
+            && (self.lost().is_some() || self.welcome.is_none())
+    }
+
+    /// Why the connection was lost, if it was. A server closes the connection of a
+    /// player whom another server has taken over, and that is no loss while the host
+    /// has yet to follow: a slow frame can bring the word to move and the close at once.
+    pub fn lost(&self) -> Option<&String> {
+        self.ended.as_ref().filter(|_| self.move_to.is_none())
     }
 
     /// What the player is to know of a session that has ended or is being
     /// entered again, or nothing while all is well.
     pub fn standing(&self) -> String {
-        match (&self.refusal, &self.ended) {
+        match (&self.refusal, self.lost()) {
             (Some(refusal), _) => refusal.words.clone(),
             (None, _) if self.is_coming_back() => {
                 "The connection to the server was lost. Trying to join again...".to_owned()
@@ -994,7 +1001,7 @@ impl Client {
     /// Whether this client is in a session, or still waiting to hear
     /// whether it may come in.
     pub fn is_joining_or_in(&self) -> bool {
-        self.session.refusal.is_none() && self.session.ended.is_none()
+        self.session.refusal.is_none() && self.session.lost().is_none()
     }
 
     /// Joins a server the player chose, over a connection the host has made
@@ -1020,6 +1027,12 @@ impl Client {
         self.ports.net = net;
         self.forget_server();
         self.handed = true;
+    }
+
+    /// Stays with the server this client is on, as the host could not reach the one it
+    /// was told to move to. If the connection has ended meanwhile, it now counts as lost.
+    pub fn stay(&mut self) {
+        self.session.move_to = None;
     }
 
     /// Goes back to the server this client was on, over a new connection to it.
@@ -2089,8 +2102,12 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
             match &entity.appearance {
                 Appearance::Primitive { shape, size, .. } if shape.is_like_a_box() => {
                     // The door of a garage lies under its ceiling while it is open.
-                    let is_door =
-                        *shape == ow_session::PrimitiveShape::Prop(ow_props::Prop::GarageDoor);
+                    let is_door = matches!(
+                        shape,
+                        ow_session::PrimitiveShape::Prop(
+                            ow_props::Prop::GarageDoor | ow_props::Prop::StationDoor
+                        )
+                    );
                     let up =
                         frame.direction_to_local((entity.transform.rotation * Vec3::Y).as_dvec3());
                     if is_door && up.y < UPRIGHT_LEAST {
@@ -2494,5 +2511,37 @@ mod tests {
         assert_eq!(seen(on_the_ball_m + 1.0), 0.0);
         assert_eq!(towed_m(std::slice::from_ref(&own), NetId(1)), 0.0);
         assert_eq!(towed_m(std::slice::from_ref(&own), NetId(9)), 0.0);
+    }
+
+    #[test]
+    fn a_connection_closed_after_the_word_to_move_is_not_lost() {
+        let mut news = SessionNews {
+            welcome: Some(Welcome {
+                name: "Ann".to_owned(),
+                server_name: "West".to_owned(),
+                max_players: 8,
+                back: false,
+                start: None,
+                rules: String::new(),
+            }),
+            ended: Some("closed".to_owned()),
+            comes_back: true,
+            ..SessionNews::default()
+        };
+        assert!(news.is_coming_back() && news.standing().contains("lost"));
+        // The word to move and the close came in one frame.
+        news.move_to = Some(MoveTo {
+            server_name: "East".to_owned(),
+            address: "ws://localhost:1/".to_owned(),
+        });
+        assert_eq!(news.lost(), None);
+        assert!(!news.is_coming_back());
+        assert_eq!(news.standing(), "");
+        // The other server cannot be reached, so the player stays, and it counts.
+        let mut client = Client::new(ClientPorts::null());
+        client.session = news;
+        assert!(client.is_joining_or_in());
+        client.stay();
+        assert!(!client.is_joining_or_in() && client.session().is_coming_back());
     }
 }

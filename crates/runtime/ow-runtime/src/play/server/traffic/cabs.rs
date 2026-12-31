@@ -176,6 +176,7 @@ impl PlayServer {
                 id: car.id,
                 name: "cab",
                 place: car.place,
+                heading_rad: car.heading_rad,
                 speed_m_s: car.driver.speed_m_s,
                 // The kerb's side first.
                 doors: [aside_m, -aside_m]
