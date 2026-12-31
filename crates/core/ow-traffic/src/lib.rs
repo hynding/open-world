@@ -6,7 +6,8 @@
 //! Intelligent Driver Model (Treiber, Hennecke and Helbing, 2000). The
 //! hour of the day says how many are out, and [`controls`] who goes first
 //! where roads meet. [`WorksRules`] say which roads have works,
-//! [`BreakdownRules`] how often a car breaks down, and [`EmergencyRules`] when an
+//! [`BreakdownRules`] how often a car breaks down and [`RefuelRules`] when a driver stops to
+//! fill up, and [`EmergencyRules`] when an
 //! ambulance is needed; [`FarRescueRules`] say when a crew has to fetch somebody no road
 //! leads to. [`CollectionRules`] say when garbage trucks come and
 //! [`IceCreamRules`] when ice cream trucks do. A [`BusLine`] is where the buses of a number go.
@@ -16,6 +17,7 @@
 mod breakdown;
 mod bus_line;
 mod collection;
+mod curve;
 mod driver;
 mod emergency;
 mod far_rescue;
@@ -24,11 +26,13 @@ mod ice_cream;
 mod junction;
 mod line;
 mod rails;
+mod refuel;
 mod works;
 
-pub use breakdown::BreakdownRules;
+pub use breakdown::{BreakdownRules, Fault};
 pub use bus_line::{Along, BusLine, corner_name};
 pub use collection::{CollectionRules, ROUNDS, round_of};
+pub use curve::{Curve, Pose};
 pub use driver::{Ahead, Driver, DriverStep, Manner};
 pub use emergency::EmergencyRules;
 pub use far_rescue::FarRescueRules;
@@ -37,4 +41,5 @@ pub use ice_cream::IceCreamRules;
 pub use junction::{Arm, Control, Lamp, controls};
 pub use line::{height_on, length_of, place_on};
 pub use rails::{Consist, Leg, PieceId, Rails, TrackLine};
+pub use refuel::{RefuelRules, cruising_w};
 pub use works::WorksRules;

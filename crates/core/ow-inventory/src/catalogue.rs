@@ -120,6 +120,10 @@ pub enum Effect {
         /// How much there is, in litres.
         litres: f64,
     },
+    /// Lifts one side of a car, so that a wheel can be changed, and is kept.
+    Jack,
+    /// A wheel for a car that has lost one or has a flat tyre, used up when it is put on.
+    Wheel,
     /// A better part for a car, used up when it is fitted.
     Tune(CarPart),
     /// An animal in a carrier, which belongs to whoever lets it out.
@@ -845,6 +849,22 @@ effect paint 0.9 0.68 0.08
 look paint-tin 0.19 0.24 0.18 0.9 0.68 0.08
 sold-by hardware fuel
 
+item car-jack
+name Car jack
+mass 7
+price 48.00
+effect jack
+look car-jack 0.3 0.43 0.9 0.55 0.04 0.03
+sold-by hardware fuel
+
+item spare-wheel
+name Spare wheel
+mass 15
+price 70.00
+effect wheel
+look spare-wheel 0.65 0.21 0.65 0.5 0.51 0.53
+sold-by hardware fuel
+
 item petrol-can
 name Can of petrol
 mass 8
@@ -1118,6 +1138,8 @@ fn effect(words: &str) -> Result<Effect, String> {
         "petrol" => Effect::Petrol {
             litres: number(words.next(), "the litres")?,
         },
+        "jack" => Effect::Jack,
+        "wheel" => Effect::Wheel,
         "tune" => {
             let word = words.next().ok_or("the part is missing")?;
             Effect::Tune(
@@ -1338,7 +1360,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 67);
+        assert_eq!(catalogue.len(), 69);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1437,7 +1459,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 68);
+        assert_eq!(catalogue.len(), 70);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

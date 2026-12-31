@@ -248,6 +248,10 @@ props! {
     RunningWater "running-water" (0.032, 0.2, 0.032) house::running_water;
     /// The box of an alarm with its lamp, as it hangs on a wall.
     AlarmBox "alarm-box" (0.26, 0.28, 0.12) house::alarm_box;
+    /// A trolley jack to lift a car with, its bar towards the hand.
+    CarJack "car-jack" (0.3, 0.43, 0.9) gear::car_jack;
+    /// A wheel with its tyre, lying on its side.
+    SpareWheel "spare-wheel" (0.65, 0.21, 0.65) gear::spare_wheel;
     // The second library.
     /// A box of cereal. It and all that follow stand on what is under
     /// them at zero, with their front away from the hand.

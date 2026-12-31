@@ -11,7 +11,7 @@ use crate::{ServerContext, spawn_replicated};
 use ow_agents::compass_words;
 use ow_built::StreetLight;
 use ow_destruction::{ObjectKey, ObjectKind};
-use ow_entity::Entity;
+use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
 use ow_math::{DVec3, Transform, Vec3};
@@ -26,6 +26,9 @@ const STANDS_BELOW_M_S: f32 = 0.5;
 /// The nearest a driver is told that a charging post is, in metres: nobody
 /// needs the way to one they stand beside.
 const TOLD_IN_STEPS_OF_M: f64 = 10.0;
+
+/// A driver plugs a car in at the kerb whose battery is less full than this, as a share.
+const PLUGS_IN_BELOW: f64 = 0.9;
 
 /// How high on its post the box is that the cable comes out of, and where on a car it goes
 /// in: how far aside, up and behind from its middle, all in metres.
@@ -63,6 +66,19 @@ pub struct ChargingWatch {
     pub paid_cents: i64,
 }
 
+/// Hangs a cable from the charging post at `foot` to the near side of a car.
+fn cable_to(foot: Geodetic, car: &Transform, world: &mut World) -> Vec<Entity> {
+    let from = LocalFrame::at(foot).to_world(DVec3::new(0.0, BOX_UP_M, 0.0));
+    let [near, far] = [-1.0, 1.0]
+        .map(|side| car.transform_point(Vec3::new(SOCKET_M.x * side, SOCKET_M.y, SOCKET_M.z)));
+    let to = if near.distance(from) < far.distance(from) {
+        near
+    } else {
+        far
+    };
+    hang_cable(from, to, LocalFrame::at(foot).up, world)
+}
+
 /// Takes the pieces of a cable away.
 fn take_up(cable: &[Entity], context: &mut ServerContext<'_>) {
     for piece in cable {
@@ -70,10 +86,30 @@ fn take_up(cable: &[Entity], context: &mut ServerContext<'_>) {
     }
 }
 
+/// Hangs a cable or a hose between two places in Earth-centred metres, where `up` is up, and
+/// returns the pieces it is drawn in.
+pub(super) fn hang_cable(from: DVec3, to: DVec3, up: DVec3, world: &mut World) -> Vec<Entity> {
+    let sags_m = SAGS_M.min(from.distance(to) * SAGS_SHARE);
+    let at = |piece: u32| {
+        let share = f64::from(piece) / f64::from(CABLE_PIECES);
+        from.lerp(to, share) - up * (sags_m * 4.0 * share * (1.0 - share))
+    };
+    (0..CABLE_PIECES)
+        .map(|piece| {
+            let look = Appearance::Primitive {
+                shape: PrimitiveShape::Cuboid,
+                size: Vec3::new(CABLE_THICK_M, CABLE_THICK_M, 1.0),
+                color: CABLE_COLOR,
+            };
+            spawn_replicated(world, stretched(at(piece), at(piece + 1)), look).0
+        })
+        .collect()
+}
+
 impl PlayServer {
     /// The nearest street light that works as a charging post, and how far
     /// off it is in metres.
-    fn nearest_charger(&self, from: Geodetic) -> Option<(Geodetic, f64)> {
+    pub(super) fn nearest_charger(&self, from: Geodetic) -> Option<(Geodetic, f64)> {
         let here = from.to_ecef();
         let stands = |tile: TileId, light: &StreetLight| {
             let key = ObjectKey::new(ObjectKind::Prop, light.number);
@@ -151,33 +187,40 @@ impl PlayServer {
         let Some((foot, _)) = self.nearest_charger(unit.place) else {
             return Vec::new();
         };
-        let Some(car) = context.world.get::<Transform>(unit.entity).copied() else {
-            return Vec::new();
-        };
-        let from = LocalFrame::at(foot).to_world(DVec3::new(0.0, BOX_UP_M, 0.0));
-        let [near, far] = [-1.0, 1.0]
-            .map(|side| car.transform_point(Vec3::new(SOCKET_M.x * side, SOCKET_M.y, SOCKET_M.z)));
-        let to = if near.distance(from) < far.distance(from) {
-            near
-        } else {
-            far
-        };
-        let up = LocalFrame::at(foot).up;
-        let sags_m = SAGS_M.min(from.distance(to) * SAGS_SHARE);
-        let at = |piece: u32| {
-            let share = f64::from(piece) / f64::from(CABLE_PIECES);
-            from.lerp(to, share) - up * (sags_m * 4.0 * share * (1.0 - share))
-        };
-        (0..CABLE_PIECES)
-            .map(|piece| {
-                let look = Appearance::Primitive {
-                    shape: PrimitiveShape::Cuboid,
-                    size: Vec3::new(CABLE_THICK_M, CABLE_THICK_M, 1.0),
-                    color: CABLE_COLOR,
-                };
-                spawn_replicated(context.world, stretched(at(piece), at(piece + 1)), look).0
-            })
-            .collect()
+        match context.world.get::<Transform>(unit.entity).copied() {
+            Some(car) => cable_to(foot, &car, context.world),
+            None => Vec::new(),
+        }
+    }
+
+    /// Has the cars charge that drivers have left at the kerb by a charging post, for `dt`
+    /// seconds. They pay for it themselves.
+    pub(super) fn step_kerb_charging(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let rules = self.garage.electric;
+        let is_on = self.power.is_on();
+        let left: Vec<_> = self.kerb.to_charge().collect();
+        for (key, place, car, share, has_cable) in left {
+            let post = self.nearest_charger(place);
+            let post = post.filter(|(_, away_m)| *away_m <= rules.cable_reach_m);
+            let share_now = match post {
+                Some(_) if is_on => (share + rules.charged(dt)).min(1.0),
+                _ => share,
+            };
+            let cable = match post {
+                // Nobody plugs in what is full.
+                Some((foot, _)) if !has_cable && share < PLUGS_IN_BELOW => {
+                    self.traffic.plugged_in();
+                    let line = "a driver plugs an electric car in at the kerb";
+                    context.ports.telemetry.log(Severity::Info, "play", line);
+                    Some(cable_to(foot, &car, context.world))
+                }
+                None if has_cable => Some(Vec::new()),
+                _ => None,
+            };
+            if has_cable || cable.is_some() {
+                self.kerb.charge_to(key, share_now, cable, context.world);
+            }
+        }
     }
 
     /// Plugs a car in for a player who pays, or unplugs it.
