@@ -70,7 +70,7 @@ fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
 }
 
 /// Uses something out of the bag. Returns what the player is told.
-fn use_item(session: &mut Session, name: &str) -> Result<String, String> {
+pub(super) fn use_item(session: &mut Session, name: &str) -> Result<String, String> {
     session.set(|input| input.bag_presses += 1);
     session.run("opening the bag", 0.2)?;
     let bag = session.status();

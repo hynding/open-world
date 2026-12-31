@@ -3,9 +3,11 @@
 //! One has a flat tyre: somebody without a jack is told what it takes, and somebody with a
 //! jack and a spare wheel changes it and is paid for both the work and the wheel. Another is
 //! out of petrol, and a can of it gets it going. A third is lifted by a tow truck and brought
-//! to the gas station.
+//! to the gas station. Somebody's own car with a wheel missing gets a spare one the same way.
 
 use super::breakdown::until_one_stands;
+use super::fares::drive_to;
+use super::pets::use_item;
 use super::strike::resource;
 use super::town::choose;
 use super::traversal::walk_to;
@@ -16,9 +18,11 @@ use ow_geo::Geodetic;
 use ow_inventory::Catalogue;
 use ow_port_physics::PhysicsPort;
 use ow_props::Prop;
-use ow_session::{Appearance, CarFit, CarLook, PlayerActivity, PrimitiveShape, SaveGame, SavedCar};
+use ow_session::{
+    Appearance, CarFit, CarLook, PlayerActivity, PrimitiveShape, SaveGame, SavedCar, StandIn,
+};
 use ow_traffic::{BreakdownRules, Fault};
-use ow_vehicles::TOW_TRUCK_PAINTS;
+use ow_vehicles::{Held, Parts, TOW_TRUCK_PAINTS, car_part};
 
 /// How long the work takes in the check, in seconds.
 const TAKES_S: f64 = 3.0;
@@ -28,8 +32,8 @@ const THANKS: (f64, f64) = (25.0, 60.0);
 /// off it may lift a car in the check.
 const TRUCK_NORTH_M: f64 = 4.5;
 const REACH_M: f64 = 15.0;
-/// How far from the gas station along the street a car is let down, in metres.
-const LET_DOWN_M: f64 = 14.0;
+/// Where the player's own car stands, in metres east and north of them.
+const OWN_CAR_AT_M: (f64, f64) = (2.4, 0.0);
 
 /// What the check of help at the roadside measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,27 +60,30 @@ fn start(
     physics: Box<dyn PhysicsPort>,
     rules: &[(&str, f64)],
     items: &[&str],
-    truck: Option<(f64, f64)>,
+    car: Option<(CarLook, Parts, (f64, f64), f64)>,
 ) -> Result<Session, String> {
     let mut coast = Coast::with_town()?;
     coast.shop_kind = ShopKind::Fuel;
-    let save = truck.map(|(east_m, heading_rad)| {
-        let (here, at) = (coast.place(0.0, 0.0), coast.place(east_m, TRUCK_NORTH_M));
+    let carried: Vec<(String, u32)> = items.iter().map(|item| ((*item).to_owned(), 1)).collect();
+    let save = car.map(|(look, parts, (east_m, north_m), heading_rad)| {
+        let (here, at) = (coast.place(0.0, 0.0), coast.place(east_m, north_m));
         SaveGame {
             latitude_rad: here.latitude_rad,
             longitude_rad: here.longitude_rad,
             health: 1.0,
+            // A saved game brings its own bag.
+            belongings: carried.clone(),
             car: Some(SavedCar {
                 latitude_rad: at.latitude_rad,
                 longitude_rad: at.longitude_rad,
                 height_m: None,
                 heading_rad,
                 health: 1.0,
-                look: Some(CarLook::as_made(TOW_TRUCK_PAINTS[0])),
+                look: Some(look),
                 fit: CarFit {
                     fuel: 1.0,
                     stages: [0; 3],
-                    parts: ow_vehicles::Parts::WHOLE,
+                    parts,
                 },
             }),
             ..SaveGame::default()
@@ -84,7 +91,7 @@ fn start(
     });
     let mut session = Session::start(physics, coast, |config| {
         config.load = save;
-        config.carries = items.iter().map(|item| ((*item).to_owned(), 1)).collect();
+        config.carries.clone_from(&carried);
         for (rule, value) in [
             ("breakdown.every_s", 1.0),
             ("breakdown.stands_s", 1e6),
@@ -108,6 +115,44 @@ fn start(
         m.activity == PlayerActivity::OnFoot
     })?;
     Ok(session)
+}
+
+/// A tow truck beside the street, so far east and facing that way.
+fn tow_truck((east_m, heading_rad): (f64, f64)) -> (CarLook, Parts, (f64, f64), f64) {
+    let look = CarLook::as_made(TOW_TRUCK_PAINTS[0]);
+    (look, Parts::WHOLE, (east_m, TRUCK_NORTH_M), heading_rad)
+}
+
+/// Has somebody put a spare wheel on their own car, which has one missing.
+fn change_own_wheel(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let parts = Parts::WHOLE.with(car_part::WHEELS, Held::Off);
+    let look = CarLook::as_made([0.5, 0.1, 0.1]);
+    let car = (look, parts, OWN_CAR_AT_M, 0.0);
+    let quiet = [("breakdown.enabled", 0.0), ("traffic.density", 0.0)];
+    let mut session = start(physics, &quiet, &["car-jack", "spare-wheel"], Some(car))?;
+    let missing = |session: &Session| {
+        let world = session.simulation.server().map(|server| server.world());
+        let all = world
+            .into_iter()
+            .flat_map(|world| world.iter::<Appearance>());
+        all.filter(|(_, look)| {
+            matches!(look, Appearance::Figure { kind: StandIn::Car, dents, .. }
+                if dents.parts() != Parts::WHOLE)
+        })
+        .count()
+    };
+    let before = missing(&session);
+    let told = use_item(&mut session, "Spare wheel")?;
+    session.run("the wheel on the car", 0.5)?;
+    let after = missing(&session);
+    expect((before, after) == (1, 0), || {
+        format!("{before} cars lacked a wheel and {after} do now: {told:?}")
+    })?;
+    let told = use_item(&mut session, "Car jack")?;
+    expect(told.contains("sound"), || {
+        format!("the jack is gone or the wheel is: {told:?}")
+    })?;
+    Ok(session.frames)
 }
 
 /// Waits until one stands and walks up to where somebody would work on it.
@@ -232,6 +277,8 @@ pub fn check_roadside(
         || format!("the can of petrol brought {for_petrol_cents}"),
     )?;
     frames += session.frames;
+    drop(session);
+    frames += change_own_wheel(physics())?;
     Ok(RoadsideReport {
         for_wheel_cents,
         for_petrol_cents,
@@ -249,7 +296,7 @@ pub fn check_tow_in(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TowInR
         ("hitch.draws_s", 5.0),
     ];
     // Once to see where one stands, and once more with the truck there.
-    let mut first = start(physics(), &rules, &[], Some((0.0, 0.0)))?;
+    let mut first = start(physics(), &rules, &[], Some(tow_truck((0.0, 0.0))))?;
     until_one_stands(&mut first)?;
     let place = |session: &Session| -> Result<(f64, f64), String> {
         let at: Option<Geodetic> = resource::<BreakdownWatch>(session).stands_at;
@@ -264,7 +311,7 @@ pub fn check_tow_in(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TowInR
         its_east_m + towards * 6.0,
         towards * std::f64::consts::FRAC_PI_2,
     );
-    let mut session = start(physics(), &rules, &[], Some(truck))?;
+    let mut session = start(physics(), &rules, &[], Some(tow_truck(truck)))?;
     until_one_stands(&mut session)?;
     let by_door = (truck.0, TRUCK_NORTH_M - 2.4);
     walk_to(&mut session, "walking to the truck", by_door, 0.5, 120.0)?;
@@ -287,21 +334,21 @@ pub fn check_tow_in(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TowInR
     expect(watch.hooked == 1, || {
         format!("the car is not on the hook: {watch:?}")
     })?;
-    session.set(|input| input.forward = 0.5);
-    session.until("driving to the gas station", 60.0, |m| {
-        (m.east_m - SHOP_EAST_M).abs() < LET_DOWN_M || (m.east_m - SHOP_EAST_M) * towards > 0.0
-    })?;
-    session.set(|input| input.forward = -0.6);
-    session.until("slowing down", 20.0, |m| m.speed_m_s < 0.5)?;
-    session.set(|input| (input.forward, input.jump) = (0.0, true));
-    session.run("standing", 1.0)?;
+    let station = Coast::with_town()?.place(SHOP_EAST_M, 0.0);
+    drive_to(&mut session, "driving to the gas station", station, truck.1)?;
+    session.set(|input| input.jump = true);
+    session.run("standing", 3.0)?;
     let before = session.status();
     choose(&mut session, 1)?;
-    session.run("letting it down", 1.0)?;
+    let at = session.run("letting it down", 1.0)?;
+    let at = (at.east_m, at.north_m);
     let paid_cents = session.status().money_cents - before.money_cents;
     let watch: BreakdownWatch = resource(&session);
     expect(watch.towed == 1 && paid_cents > 0, || {
-        format!("nobody paid for the tow: {watch:?}, {:?}", before.prompt)
+        format!(
+            "nobody paid for the tow at {at:.1?}: {watch:?}, {:?}",
+            before.prompt
+        )
     })?;
     frames += session.frames;
     Ok(TowInReport { paid_cents, frames })
