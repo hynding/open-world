@@ -84,7 +84,7 @@ pub enum Key {
 
 impl Key {
     /// Every key, in the order they are declared.
-    pub const ALL: [Self; 71] = [
+    pub const ALL: [Self; 73] = [
         Self::A,
         Self::B,
         Self::C,
