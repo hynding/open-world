@@ -477,7 +477,7 @@ impl Maker<'_> {
                     }
                     for corner in corners {
                         if let Some(sum) = normals.get_mut(corner) {
-                            *sum = *sum + normal;
+                            *sum += normal;
                         }
                     }
                     triangles.push(corners);
@@ -489,7 +489,7 @@ impl Maker<'_> {
         let key = |at: DVec3| [at.x, at.y, at.z].map(|part| (part * 1000.0).round() as i64);
         for ((point, _), normal) in points.iter().zip(&normals) {
             let sum = shared.entry(key(*point)).or_insert(DVec3::ZERO);
-            *sum = *sum + *normal;
+            *sum += *normal;
         }
         let base = self.part.positions.len() as u32;
         for (index, point) in points.iter().enumerate() {
