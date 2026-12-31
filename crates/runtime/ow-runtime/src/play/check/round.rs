@@ -27,6 +27,11 @@ const MOVED_ALLOWED_M: f64 = 0.3;
 /// How far the player walks from the car they leave in the road, in
 /// metres: out of the way of the cars going round it.
 const WALK_AWAY_M: f64 = 10.0;
+/// How long they may take for that, how long each stride of it is, both in seconds, and how
+/// little they come on in one, in metres, when something holds them.
+const WALK_SECONDS: f64 = 20.0;
+const STRIDE_SECONDS: f64 = 0.25;
+const HELD_BELOW_M: f64 = 0.1;
 /// How long the street is given once the car is left, before the cars
 /// going round it are counted, in seconds.
 const SETTLE_SECONDS: f64 = 20.0;
@@ -169,6 +174,32 @@ pub(super) fn into_the_car(session: &mut Session) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// Walks the player south to `to_north_m`, a step aside at a time wherever the nose of a car
+/// that has stopped right beside theirs is in the way.
+fn walk_away(session: &mut Session, to_north_m: f64) -> Result<(), String> {
+    let mut before_m = f64::INFINITY;
+    let mut is_held = false;
+    for _ in 0..(WALK_SECONDS / STRIDE_SECONDS) as u32 {
+        session.set(|input| {
+            input.forward = 1.0;
+            input.heading_rad = if is_held {
+                std::f32::consts::FRAC_PI_2
+            } else {
+                std::f32::consts::PI
+            };
+        });
+        let now = session.run("walking away from the car", STRIDE_SECONDS)?;
+        if now.north_m <= to_north_m {
+            return Ok(());
+        }
+        is_held = !is_held && before_m - now.north_m < HELD_BELOW_M;
+        before_m = now.north_m;
+    }
+    Err(format!(
+        "the player had not walked away from the car within {WALK_SECONDS} s"
+    ))
+}
+
 /// Leaves the player's car in the nearer lane and counts the cars that
 /// go round it, and those of them that stood behind it first.
 fn parked(session: &mut Session) -> Result<(u32, u32), String> {
@@ -208,13 +239,7 @@ fn parked(session: &mut Session) -> Result<(u32, u32), String> {
         input.use_presses += 1;
     });
     session.until("getting out", 2.0, |m| m.activity == OnFoot)?;
-    session.set(|input| {
-        input.forward = 1.0;
-        input.heading_rad = std::f32::consts::PI;
-    });
-    session.until("walking away from the car", 20.0, |m| {
-        left.north_m - m.north_m >= WALK_AWAY_M
-    })?;
+    walk_away(session, left.north_m - WALK_AWAY_M)?;
     session.set(|input| input.forward = 0.0);
     // Whoever was held up while the car was driven in gets away first.
     session.run("the street settling", SETTLE_SECONDS)?;
