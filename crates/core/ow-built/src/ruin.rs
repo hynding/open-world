@@ -72,7 +72,7 @@ const MOST_SPILLS_M: f64 = 3.0;
 /// How far apart the corners of a heap are at least, in metres, and how many there are at most
 /// each way.
 const HEAP_STEP_M: f64 = 1.1;
-const HEAP_STEPS: f64 = 26.0;
+const HEAP_STEPS: f64 = 38.0;
 /// How deep under the ground its edge is, in metres.
 const HEAP_EDGE_M: f64 = 0.4;
 /// One beam, board or slab lies on so many square metres of a heap, and how many at most.
@@ -788,7 +788,7 @@ pub(crate) fn add_fallen(mesh: &mut BuiltMesh, building: &Building, sees: bool) 
         add_piece(mesh, &at, middle, half, turned, dusty(colors[0], 1.0));
     }
     if sees {
-        let area_m2 = signed_area_m2(&corners);
+        let area_m2 = signed_area_m2(&corners).abs();
         add_strewn(mesh, &at, around, &high_m, (&colors, area_m2), &mut rng);
     }
     mesh.bare_from_here();
