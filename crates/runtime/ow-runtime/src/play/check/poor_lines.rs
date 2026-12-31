@@ -14,6 +14,7 @@ use super::{RATE_HZ, expect, lock, voice};
 use ow_null::{LinkQuality, PlainVoiceCodec};
 use ow_port_physics::PhysicsPort;
 use ow_port_voice::{VoiceCodecPort, VoiceDecoder, VoiceEncoder, VoiceError, VoiceFormat};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 /// How long one walks and talks on each line, in seconds.
@@ -80,6 +81,11 @@ impl VoiceCodecPort for ThinCodec {
     }
 }
 
+/// How far back what is seen of someone is held against what they did, in frames.
+const LOOKS_BACK_FRAMES: usize = 60;
+/// What a body may stir in a frame and still count as standing, in metres.
+const STILL_M: f64 = 0.001;
+
 /// The lines tried, by name.
 const LINES: [(&str, LinkQuality); 4] = [
     (
@@ -140,7 +146,8 @@ pub struct PoorLineReport {
     /// their frames, in metres.
     pub own_largest_step_m: f64,
     /// The share of frames in which the other player, walking all the while,
-    /// stood still or went more than twice as fast as they walk.
+    /// stood still or went more than twice as fast as they did within the
+    /// second before.
     pub uneven_share: f64,
     /// How long ago what is seen of the other player was, in seconds, on
     /// average.
@@ -214,13 +221,29 @@ fn try_line(
     let carried = table.hub.carried_bytes(table.seats[1].peer);
     let frames = (WALKS_S * RATE_HZ) as u32;
     let began = on_server(&table, 0).ok_or("Ann is nowhere")?;
-    let (mut steps, mut behind_m, mut own_largest_step_m) = (Vec::new(), 0.0, 0.0_f64);
+    let (mut steps, mut behind_m, mut own_largest_step_m) = (0_usize, 0.0, 0.0_f64);
+    let (mut is_at, mut went) = (began, VecDeque::new());
+    let mut uneven = 0_usize;
     let (mut seen_at, mut own_at) = (seen(&table), table.seats[0].own(&table.frame));
     for _ in 0..frames {
         table.step();
+        // Bodies that get in each other's way slow whoever walks, so what is seen is held against
+        // what happened a moment before, not against an even walk.
+        let is = on_server(&table, 0).ok_or("Ann is nowhere")?;
+        went.push_back(apart_m(is, is_at));
+        is_at = is;
+        if went.len() > LOOKS_BACK_FRAMES {
+            went.pop_front();
+        }
+        let least_m = went.iter().copied().fold(f64::INFINITY, f64::min);
+        let most_m = went.iter().copied().fold(0.0, f64::max);
         let (sees, own) = (seen(&table), table.seats[0].own(&table.frame));
         if let (Some(at), Some(was)) = (sees, seen_at) {
-            steps.push(apart_m(at, was));
+            let step_m = apart_m(at, was);
+            steps += 1;
+            if step_m < least_m * 0.2 || step_m > most_m * 2.0 + STILL_M {
+                uneven += 1;
+            }
         }
         if let (Some(at), Some(was)) = (own, own_at) {
             own_largest_step_m = own_largest_step_m.max(apart_m(at, was));
@@ -232,10 +255,6 @@ fn try_line(
     }
     let ended = on_server(&table, 0).ok_or("Ann is nowhere")?;
     let pace_m = apart_m(ended, began) / f64::from(frames);
-    let uneven = steps
-        .iter()
-        .filter(|step| **step < pace_m * 0.2 || **step > pace_m * 2.0)
-        .count();
     let bytes = table.hub.carried_bytes(table.seats[1].peer) - carried;
     go(&table, &voices, false, 0.0);
     table.run(3.0);
@@ -281,7 +300,7 @@ fn try_line(
         joined_after_s,
         answered_after_s,
         own_largest_step_m,
-        uneven_share: uneven as f64 / steps.len().max(1) as f64,
+        uneven_share: uneven as f64 / steps.max(1) as f64,
         behind_s: behind_m / f64::from(frames) / pace_m / RATE_HZ,
         heard_share,
         moves_again_after_s,
