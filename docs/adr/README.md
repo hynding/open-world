@@ -481,3 +481,5 @@ core crate, and any exception to the engineering standards.
 | [0950](0950-places-are-mods-of-ready-made-things.md) | A place is a mod of ready-made things and people |
 | [0951](0951-places-are-put-up-while-the-world-runs.md) | Places are put up, changed and taken down while the world runs |
 | [0952](0952-places-are-built-at-a-camera-in-the-world.md) | Places are built in the world itself, at a camera |
+| [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
+| [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |

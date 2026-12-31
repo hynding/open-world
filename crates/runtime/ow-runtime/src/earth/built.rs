@@ -120,6 +120,9 @@ const NEAR_FROM_LEVEL: u8 = 15;
 /// How soon the other look of a tile is made among the jobs that wait, larger
 /// first: after the tiles that are not there at all.
 const LOOK_PRIORITY: f32 = 0.0;
+/// The same for a tile where something has broken or a door has opened, which somebody stands at:
+/// before any tile that is not there yet.
+const CHANGED_PRIORITY: f32 = 1.0e8;
 /// How far from the eye the edge of a tile is to be drawn so, and how far it
 /// must be again to be drawn plainly, in metres.
 const NEAR_M: f64 = 180.0;
@@ -1686,9 +1689,13 @@ impl MadeLook {
         if part >= BUILDING_PARTS + NEAR_BY.len() || (part >= BUILDING_PARTS && !self.near) {
             return Step::more(move || {
                 self.freshen(&tile);
-                let nothing = BuiltMesh::new(&tile);
-                self.pieces = in_pieces(std::mem::replace(&mut self.buildings, nothing));
-                Step::Done(self)
+                Step::more(move || {
+                    let nothing = BuiltMesh::new(&tile);
+                    self.pieces = in_pieces(std::mem::replace(&mut self.buildings, nothing));
+                    // To cut them up takes long enough for one frame, and so does handing them
+                    // to the renderer.
+                    Step::more(move || Step::Done(self))
+                })
             });
         }
         Step::more(move || {
@@ -2721,7 +2728,12 @@ impl BuiltLayer {
                     .then(a.3.total_cmp(&b.3))
             })?;
         let make = drawn.look(id, near);
-        let job = steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, make);
+        let priority = if drawn.wanted.is_some() {
+            CHANGED_PRIORITY
+        } else {
+            LOOK_PRIORITY
+        };
+        let job = steps::spawn(ports.task.as_mut(), priority, make);
         Some((id, job))
     }
 
