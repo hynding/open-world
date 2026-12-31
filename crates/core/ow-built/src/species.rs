@@ -411,11 +411,6 @@ impl Dress {
         mix(green, self.turned.1, self.turned.0)
     }
 
-    /// The colour of what is behind the outermost leaf, for leaf of `green` now, as sRGB.
-    pub(crate) fn under_bloom(&self, green: [u8; 3]) -> [u8; 3] {
-        mix(green, self.blooming.1, self.blooming.0 * 0.8)
-    }
-
     /// How much of all the fruit that a tree of a species has at its best is ripe, 0 to 1.
     pub(crate) fn fruiting(&self, species: TreeSpecies) -> f64 {
         match species.row().blooms {

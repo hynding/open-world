@@ -339,11 +339,13 @@ impl Growing<'_> {
         if fullness < THIN && !self.burning {
             return;
         }
-        // What shows between the sprays is as much in flower as they are.
-        let color = if bears {
-            color
+        // What shows between the sprays is in leaf or in flower as they are, a whole ball of it at
+        // a time: red and green in one colour would be brown.
+        let mut own = self.rng.fork(CLUMP_SPRAYS as u64);
+        let color = if own.next_f64() * fullness < in_flower {
+            self.dress.blooming.1
         } else {
-            self.dress.under_bloom(color)
+            color
         };
         let top_m = self.height;
         let place = |growing: &mut Self, (out, up): (f64, f64), angle: f64, across: f64| {
