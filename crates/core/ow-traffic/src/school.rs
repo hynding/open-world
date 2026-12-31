@@ -19,6 +19,10 @@ rule_struct! {
         afternoon_from_hour: 14.3,
         /// The hour of the day at which the last are gone.
         afternoon_until_hour: 15.6,
+        /// The hour of the day at which the bell rings lessons in.
+        first_bell_hour: 8.3,
+        /// The hour of the day at which it rings them out.
+        last_bell_hour: 14.9,
         /// The share of the cars on a street with a gate that stop there, from 0 to 1.
         stops_share: 0.6,
         /// How long one stands there in the middle, in seconds.
@@ -40,6 +44,8 @@ rule_struct! {
 
 /// Mixed into the number of a driver for whether they bring somebody.
 const BRINGS_SALT: u64 = 0x7363_686f_6f6c;
+/// A clock that goes on by more than this at once was put on, in hours.
+const PUT_ON_HOURS: f64 = 0.1;
 /// When there is no school for weeks: from a month and day to another, which is the first with
 /// school again.
 const HOLIDAYS: [((u32, u32), (u32, u32)); 2] = [((6, 12), (8, 21)), ((12, 20), (1, 5))];
@@ -62,6 +68,15 @@ impl SchoolRules {
     pub fn is_run(&self, hour: f64) -> bool {
         (self.morning_from_hour..self.morning_until_hour).contains(&hour)
             || (self.afternoon_from_hour..self.afternoon_until_hour).contains(&hour)
+    }
+
+    /// Whether the bell rings between two hours of a day, 0 to 24, the later one included. It
+    /// does not when more than a few minutes lie between them, for then the clock was put on.
+    pub fn rings(&self, before: f64, hour: f64) -> bool {
+        (0.0..PUT_ON_HOURS).contains(&(hour - before))
+            && [self.first_bell_hour, self.last_bell_hour]
+                .iter()
+                .any(|bell| before < *bell && *bell <= hour)
     }
 
     /// How long the driver of a number stands before a gate, in seconds, if they stop at one.
@@ -90,6 +105,16 @@ mod tests {
             ..rules
         };
         assert!(!off.is_school_day(0, (10, 5)));
+    }
+
+    #[test]
+    fn the_bell_rings_once_in_and_once_out() {
+        let rules = SchoolRules::default();
+        let hours: Vec<f64> = (0..24_000).map(|step| f64::from(step) / 1_000.0).collect();
+        let rung = hours.windows(2).filter(|it| rules.rings(it[0], it[1]));
+        assert_eq!(rung.count(), 2);
+        assert!(!rules.rings(8.0, 9.0) && !rules.rings(8.4, 8.2));
+        assert!(rules.is_run(rules.first_bell_hour) && rules.is_run(rules.last_bell_hour));
     }
 
     #[test]

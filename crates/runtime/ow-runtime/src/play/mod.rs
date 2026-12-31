@@ -39,7 +39,7 @@ pub(crate) use hud::{MAP_ENDS_PX, TOP_LINES_PX, panel_line_at_px, prompt_lines, 
 pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
-    AdriftWatch, AskingWatch, BellKind, BellWatch, BenchWatch, Blackout, BlastWatch,
+    AdriftWatch, AskingWatch, BayWatch, BellKind, BellWatch, BenchWatch, Blackout, BlastWatch,
     BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain, COURT_KEPT_CLEAR_M, CabStop,
     CarpentryWatch, ChargingWatch, ChessWatch, CollapseWatch, CompanyWatch, ConflictWatch,
     CraftWatch, CrossingWatch, DailyWatch, DamageWatch, DetectorWatch, DigWatch, EquipmentWatch,

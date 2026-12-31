@@ -97,6 +97,9 @@ pub fn speed_signs(tile: &BuiltTile, lights: &[StreetLight]) -> Vec<SpeedSign> {
     let rng = SeededRng::new(seed ^ SIGN_SALT);
     let mut signs = Vec::new();
     for (number, road) in tile.roads.iter().enumerate() {
+        if road.round.is_some() {
+            continue;
+        }
         let is_large = road.kind == RoadKind::Motorway;
         let Some(mph) = speed_limit_mph(road.kind) else {
             continue;

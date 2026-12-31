@@ -295,6 +295,53 @@ pub(super) fn balloon_pop() -> Tape {
         .with(&Tape::ring(0.12, &[(1_100.0, 0.012, 1.0)]), 0.4)
 }
 
+pub(super) fn arcade_tune() -> Tape {
+    // Two voices of a small chip, as square as they come: a bass that hops and a run over it.
+    const NOTE_S: f32 = 0.125;
+    const RUN: [i32; 14] = [12, 16, 19, 24, 19, 16, 14, 17, 21, 26, 21, 17, 19, 24];
+    const BASS: [i32; 7] = [0, 12, 0, 5, 17, 5, 7];
+    let chip = |from_middle_c: i32, seconds: f32| {
+        let hz = key(from_middle_c);
+        Tape::tone(seconds, move |_| hz, &[1.0, 0.0, 0.33, 0.0, 0.2, 0.0, 0.14]).shaped(move |t| {
+            (t / 0.004).min(1.0)
+                * (1.0 - 0.6 * t / seconds)
+                * ((seconds - t) / 0.02).clamp(0.0, 1.0)
+        })
+    };
+    let mut out = Tape::blank(NOTE_S * RUN.len() as f32 + 0.3);
+    for (number, note) in RUN.into_iter().enumerate() {
+        let last = number + 1 == RUN.len();
+        let seconds = if last { 3.0 * NOTE_S } else { 0.9 * NOTE_S };
+        out = out.with_at(&chip(note, seconds), number as f32 * NOTE_S, 0.7);
+    }
+    for (number, note) in BASS.into_iter().enumerate() {
+        out = out.with_at(
+            &chip(note - 12, 1.6 * NOTE_S),
+            number as f32 * 2.0 * NOTE_S,
+            0.5,
+        );
+    }
+    out
+}
+
+pub(super) fn ball_rolls() -> Tape {
+    // A ball of wood on a lane of boards: it rumbles, and ticks over the joints.
+    let seconds = 1.2;
+    let joint = Tape::ring(0.08, &[(310.0, 0.014, 1.0), (640.0, 0.008, 0.6)]);
+    let mut out = Tape::noise(seconds, 1_081)
+        .band(240.0, 0.8)
+        .with(&Tape::noise(seconds, 1_082).band(620.0, 1.2), 0.5)
+        .shaped(|t| {
+            (t / 0.03).min(1.0)
+                * ((seconds - t) / 0.35).clamp(0.0, 1.0)
+                * (0.8 + 0.2 * (TAU * 11.0 * t).sin())
+        });
+    for number in 0..5 {
+        out = out.with_at(&joint, 0.05 + number as f32 * 0.21, 0.5);
+    }
+    out
+}
+
 pub(super) fn tick() -> Tape {
     Tape::ring(0.05, &[(1_700.0, 0.006, 1.0), (2_600.0, 0.004, 0.5)])
 }

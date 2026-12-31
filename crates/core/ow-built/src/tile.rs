@@ -9,7 +9,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 19;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 20;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -23,7 +23,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 19;
 /// vending machines, information boards or picnic tables, and do not say how footpaths lean, and versions
 /// before 16 do not say in which style buildings are, and versions before 17 only the general
 /// shape of trees, and versions before 18 no public building that can be walked into, and versions before 19
-/// do not say which railways trains run on, nor where they stop and cross streets.
+/// do not say which railways trains run on, nor where they stop and cross streets, and versions before 20
+/// not how streets fall from their middle to their gutters, nor which go round a roundabout.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -219,6 +220,22 @@ pub struct Road {
     pub leans: Vec<f32>,
     /// Which trains run along it, on a railway.
     pub trains: Trains,
+    /// How much the surface falls from its middle to each edge at each point of the centre
+    /// line, for the rain to run off, as metres down for each metre across. Empty for a road
+    /// that is flat, as all are but streets.
+    pub crowns: Vec<f32>,
+    /// The roundabout it is part of, if it is. Its cars go round the middle against the clock,
+    /// so that it is on their left, and the centre line runs as they do.
+    pub round: Option<Round>,
+}
+
+/// A roundabout: the ring that cars go round on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Round {
+    /// Its middle.
+    pub center: GeoPoint,
+    /// How far from there the centre line of the ring is, in metres.
+    pub radius_m: f32,
 }
 
 /// The steps in which a lean is kept, and the most there is either way, as metres up for each
@@ -229,6 +246,14 @@ const LEANS: u8 = 2;
 /// The bits that say of a railway that trains run along it, and that some of them take people.
 const TRAINS: u8 = 4;
 const PASSENGERS: u8 = 8;
+/// The bits that say of a road that how it falls to its edges at each of its points follows, and
+/// that the roundabout it is part of does.
+const CROWNS: u8 = 16;
+const ROUND: u8 = 32;
+/// The steps in which a crown is kept, and the most there is, as metres down for each metre
+/// across.
+const CROWN_STEP: f32 = 0.001;
+const CROWNS_MOST: f32 = 0.1;
 /// The steepest a road leans, as metres up for each metre across.
 pub const LEANS_MOST: f32 = 1.0;
 
@@ -240,7 +265,8 @@ const MOTORWAY_LANE_LEAST_M: f64 = 3.4;
 impl Road {
     /// How high the surface is at a place on or beside one of its stretches, in metres above
     /// the ellipsoid: `share` of the way from point `stretch` to the next, and so many metres
-    /// to the left of the line. 0 for a road without that point.
+    /// to the left of the line. 0 for a road without that point. It is the height of the plane
+    /// through its edges: [`Self::crown_m`] says how much higher the road itself is.
     pub fn surface_m(&self, stretch: usize, share: f64, left_m: f64) -> f64 {
         let mix = |of: &dyn Fn(usize) -> Option<f32>| {
             let from = of(stretch).map_or(0.0, f64::from);
@@ -248,6 +274,15 @@ impl Road {
         };
         mix(&|at| self.points.get(at).map(|point| point.height_m))
             + mix(&|at| self.leans.get(at).copied()) * left_m
+    }
+
+    /// How much higher the road is there than the plane through its two edges, in metres, for
+    /// the rain to run off to both sides.
+    pub fn crown_m(&self, stretch: usize, share: f64, left_m: f64) -> f64 {
+        let of = |at: usize| self.crowns.get(at).copied().map(f64::from);
+        let from = of(stretch).unwrap_or(0.0);
+        let falls = from + (of(stretch + 1).unwrap_or(from) - from) * share;
+        falls * (f64::from(self.width_m) * 0.5 - left_m.abs()).max(0.0)
     }
 
     /// How far the road reaches from its centre line to each side, with what is paved beside
@@ -736,6 +771,12 @@ coded!(FittingKind {
     BookHouse = 24,
     TrainStop = 25,
     CrossingGate = 26,
+    GiveWaySign = 27,
+    SolarBin = 28,
+    TicketMachine = 29,
+    PhoneBooth = 30,
+    RepairPost = 31,
+    DogStation = 32,
 });
 
 impl FittingKind {
@@ -1088,6 +1129,8 @@ impl BuiltTile {
                     || !road.bridges.is_empty()
                     || !road.leans.is_empty()
                     || road.trains != Trains::None
+                    || !road.crowns.is_empty()
+                    || road.round.is_some()
             })
             .collect();
         w.varint(further.len() as u64);
@@ -1099,7 +1142,13 @@ impl BuiltTile {
                 Trains::Freight => TRAINS,
                 Trains::Passengers => TRAINS | PASSENGERS,
             };
-            w.u8(u8::from(road.one_way) | if leans { LEANS } else { 0 } | trains);
+            let crowns = !road.crowns.is_empty();
+            let flag = |is: bool, bit: u8| if is { bit } else { 0 };
+            w.u8(u8::from(road.one_way)
+                | flag(leans, LEANS)
+                | trains
+                | flag(crowns, CROWNS)
+                | flag(road.round.is_some(), ROUND));
             w.varint(road.bridges.len() as u64);
             for (first, last) in &road.bridges {
                 w.varint(u64::from(*first));
@@ -1110,6 +1159,16 @@ impl BuiltTile {
                 let lean = if lean.is_finite() { lean } else { 0.0 };
                 let steps = lean.clamp(-LEANS_MOST, LEANS_MOST) / LEAN_STEP;
                 w.u8((steps.round() as i8).cast_unsigned());
+            }
+            for point in 0..if crowns { road.points.len() } else { 0 } {
+                let falls = road.crowns.get(point).copied().unwrap_or(0.0);
+                let falls = if falls.is_finite() { falls } else { 0.0 };
+                w.u8((falls.clamp(0.0, CROWNS_MOST) / CROWN_STEP).round() as u8);
+            }
+            if let Some(round) = road.round {
+                coder.restart();
+                coder.write(&mut w, round.center);
+                write_height(&mut w, round.radius_m);
             }
         }
 
@@ -1350,6 +1409,18 @@ impl BuiltTile {
                         let steps = r.u8()?.cast_signed();
                         road.leans.push(f32::from(steps) * LEAN_STEP);
                     }
+                }
+                if says & CROWNS != 0 {
+                    for _ in 0..road.points.len() {
+                        road.crowns.push(f32::from(r.u8()?) * CROWN_STEP);
+                    }
+                }
+                if says & ROUND != 0 {
+                    coder.restart();
+                    road.round = Some(Round {
+                        center: coder.read(&mut r)?,
+                        radius_m: read_height(&mut r)?,
+                    });
                 }
             }
         }
@@ -1677,17 +1748,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 19 says 19.
-        assert_eq!(bytes[4], 19);
+        // poles and wires, and says 1 where version 20 says 20.
+        assert_eq!(bytes[4], 20);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 20;
+        bytes[4] = 21;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(20)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(21)))
         ));
     }
 
@@ -1722,6 +1793,32 @@ pub(crate) mod tests {
         assert_eq!(bytes.split_off(bytes.len() - 7), [0; 7]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.barriers.is_empty() && back.standing.len() == 1);
+    }
+
+    #[test]
+    fn a_street_keeps_its_crown_and_a_ring_its_roundabout() {
+        let mut tile = sample();
+        let points = tile.roads[0].points.len();
+        tile.roads[0].width_m = 8.0;
+        tile.roads[0].crowns = vec![0.02; points];
+        tile.roads.push(tile.roads[0].clone());
+        tile.roads[1].crowns.clear();
+        let round = Round {
+            center: tile.roads[0].points[1].point,
+            radius_m: 9.5,
+        };
+        tile.roads[1].round = Some(round);
+        let back = BuiltTile::decode(&tile.encode()).unwrap();
+        let [street, ring] = [&back.roads[0], &back.roads[1]];
+        assert_eq!((street.round, street.crowns.len()), (None, points));
+        assert!(ring.crowns.is_empty());
+        let kept = ring.round.unwrap();
+        assert!((kept.radius_m - 9.5).abs() < 0.01);
+        assert!((kept.center.latitude_deg - round.center.latitude_deg).abs() < 1e-6);
+        // Highest in the middle, and nothing at the edges and beyond them.
+        assert!((street.crown_m(0, 0.5, 0.0) - 0.08).abs() < 0.001);
+        assert!((street.crown_m(0, 0.5, -2.0) - 0.04).abs() < 0.001);
+        assert!(street.crown_m(0, 0.5, 4.0).abs() < 1e-9 && street.crown_m(0, 0.5, 6.0) == 0.0);
     }
 
     #[test]
@@ -1787,10 +1884,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 20;
+        wrong_version[4] = 21;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(20)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(21)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

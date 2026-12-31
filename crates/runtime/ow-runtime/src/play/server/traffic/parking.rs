@@ -155,7 +155,11 @@ impl TrafficCar {
                 .and_then(|lane| self.stops_to_park_m(lane))
                 .is_some_and(|left_m| left_m < LEAVES_ROOM_WITHIN_M),
         };
-        if backs { LEFT_ROOM_M } else { 0.0 }
+        if backs {
+            LEFT_ROOM_M
+        } else {
+            self.wants_yard_room_m(lane)
+        }
     }
 
     /// Which way they signal at the kerb: whether to the right.

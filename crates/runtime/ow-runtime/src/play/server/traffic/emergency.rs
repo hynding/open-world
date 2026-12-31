@@ -30,6 +30,9 @@ pub(super) const AMBULANCE_WEIGHS: f64 = 3.0;
 const STOPS_SHORT_M: f64 = 7.0;
 /// How far from its place it counts as there, once it stands, in metres.
 const THERE_M: f64 = 8.0;
+/// How far past where it backs in from one that goes back to its bay drives round once more, in
+/// metres.
+const PAST_HOME_M: f64 = 3.0;
 /// The slowest speed that counts as moving, in metres per second.
 const STANDS_BELOW_M_S: f64 = 0.3;
 /// One that stops within so many metres pulls up already.
@@ -60,6 +63,9 @@ const PAST_BY_M: f64 = 6.0;
 /// far along the roads one is from where it is wanted at least.
 const BESIDE_STATION_M: f64 = 45.0;
 pub(super) const LEAST_FROM_STATION_M: f64 = 60.0;
+/// The least way for one that stands in a bay, in metres: from where it comes onto the road to
+/// where it stops.
+pub(super) const LEAST_FROM_BAY_M: f64 = 12.0;
 /// More than any station is away, in metres.
 const TOO_FAR_M: f64 = 1.0e6;
 
@@ -127,6 +133,8 @@ enum Stage {
     There,
     /// Done: it drives off like anyone else.
     Leaving,
+    /// Done: on its way back to its bay, without a siren.
+    Homing,
 }
 
 /// Where an ambulance or a police car is, for those who sent for it.
@@ -165,7 +173,31 @@ impl TrafficCar {
             && self
                 .errand
                 .as_ref()
-                .is_some_and(|errand| errand.stage != Stage::Leaving)
+                .is_some_and(|errand| matches!(errand.stage, Stage::Coming | Stage::There))
+    }
+
+    /// Whether it is on its way back to its bay.
+    pub(super) fn is_homing(&self) -> bool {
+        self.wreck_s.is_none()
+            && self
+                .errand
+                .as_ref()
+                .is_some_and(|errand| errand.stage == Stage::Homing)
+    }
+
+    /// Has it be on its way back from now on.
+    pub(super) fn goes_home(&mut self) {
+        if let Some(errand) = &mut self.errand {
+            errand.stage = Stage::Homing;
+        }
+    }
+
+    /// Has it drive off like anyone else instead of going back to its bay.
+    pub(super) fn gives_up_going_home(&mut self) {
+        self.bay = None;
+        if let Some(errand) = &mut self.errand {
+            errand.stage = Stage::Leaving;
+        }
     }
 
     /// Whether it stands where it was wanted.
@@ -186,7 +218,10 @@ impl TrafficCar {
         let ((tile, number), gone_m) = errand.goal;
         let is_here = tile == self.tile
             && (number == self.lane || goal.is_some_and(|goal| goal.is_beside(lane)));
-        is_here.then(|| gone_m - lane.gone_m(self.driver.along_m) - self.half_m.1)
+        let ahead_m = gone_m - lane.gone_m(self.driver.along_m) - self.half_m.1;
+        // Who goes back drives round once more after passing the place.
+        let is_past = errand.stage == Stage::Homing && ahead_m < -PAST_HOME_M;
+        (is_here && !is_past).then_some(ahead_m)
     }
 
     /// How far it is from the start of a lane to where it is wanted, in metres.
@@ -231,7 +266,7 @@ impl TrafficCar {
         let errand = self
             .errand
             .as_ref()
-            .filter(|errand| errand.stage == Stage::Coming)?;
+            .filter(|errand| matches!(errand.stage, Stage::Coming | Stage::Homing))?;
         lanes
             .filter_map(|lane| Some((lane, *errand.ways.get(&lane)?)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -270,6 +305,21 @@ pub(super) fn along_m_of(lane: &Lane, gone_m: f64) -> f64 {
     } else {
         lane.length_m - gone_m
     }
+}
+
+/// Whether a way on from the end of a lane is among `ways`.
+pub(super) fn ways_from(
+    ways: &BTreeMap<LaneKey, f64>,
+    lanes: &BTreeMap<TileId, Vec<Lane>>,
+    from: LaneKey,
+) -> bool {
+    let Some(lane) = lanes.get(&from.0).and_then(|list| list.get(from.1)) else {
+        return false;
+    };
+    ways.keys().filter(|key| **key != from).any(|key| {
+        let next = lanes.get(&key.0).and_then(|list| list.get(key.1));
+        next.is_some_and(|next| lane.end.distance(next.start) <= JOIN_WITHIN_M)
+    })
 }
 
 /// The square a place is in, for finding what is near it.
@@ -580,13 +630,22 @@ impl Traffic {
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) -> Option<u64> {
-        let (goal, gone_m, ways) = self.lane_from_afar((to, beside_m))?;
-        let rules = self.emergency;
-        let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
-        let station = matches!(service, Service::Ambulance | Service::Fire)
+        let station_at = matches!(service, Service::Ambulance | Service::Fire)
             .then(|| self.station_for(Geodetic::from_ecef(to)))
             .flatten()
             .map(|(_, at)| at);
+        // Where whoever waits at the station can come to goes before what is a little nearer.
+        let by_crew = station_at
+            .and_then(|at| self.standing_lane(service, at))
+            .and_then(|from| {
+                self.lane_beside((to, beside_m), |goal, ways| {
+                    self.is_way_from(from, goal, ways)
+                })
+            });
+        let (goal, gone_m, ways) = by_crew.or_else(|| self.lane_from_afar((to, beside_m)))?;
+        let rules = self.emergency;
+        let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
+        let station = station_at;
         // One that stands before the station is seen to drive out from there.
         if let Some(mut car) = station.and_then(|at| {
             self.drives_out((id, service, at), (goal, &ways), shapes, world, physics)
@@ -706,12 +765,13 @@ impl Traffic {
         }
     }
 
-    /// Lets the responder of a number go.
+    /// Lets the responder of a number go: back to its bay, if it has one, or away.
     pub(in crate::play::server) fn dismiss_responder(&mut self, id: u64) {
         let of_id = self.cars.iter_mut().find(|car| car.id == id);
         if let Some(errand) = of_id.and_then(|car| car.errand.as_mut()) {
             errand.stage = Stage::Leaving;
         }
+        self.heads_home(id);
     }
 
     /// The sirens that are on.

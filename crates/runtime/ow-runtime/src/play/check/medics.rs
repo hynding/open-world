@@ -52,11 +52,20 @@ pub(super) fn town_with(
     physics: Box<dyn PhysicsPort>,
     adjust: impl FnOnce(&mut PlayConfig, &Coast),
 ) -> Result<Session, String> {
-    let coast = Coast::with_crossroads()?;
+    town_on(physics, Coast::with_crossroads()?, adjust)
+}
+
+/// The same on a coast of the check's own.
+pub(super) fn town_on(
+    physics: Box<dyn PhysicsPort>,
+    coast: Coast,
+    adjust: impl FnOnce(&mut PlayConfig, &Coast),
+) -> Result<Session, String> {
     let mut own = PlayConfig::free_play(coast.start, 0.0);
     adjust(&mut own, &coast);
     let mut session = Session::start(physics, coast, |config| {
         config.stations = own.stations;
+        config.rules.overlay(&own.rules);
         for (rule, value) in [
             ("emergency.calls_an_hour", 0.0),
             // The made-up roads are short.

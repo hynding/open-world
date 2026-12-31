@@ -115,6 +115,7 @@ fn step_on(underfoot: Underfoot, wetness: f64, is_in_creek: bool) -> Recipe {
         Underfoot::Grass => Recipe::StepGrass,
         // The rain does not come in to a cave.
         Underfoot::Rock => Recipe::StepStone,
+        Underfoot::Floor => Recipe::StepFloor,
     }
 }
 
@@ -319,7 +320,8 @@ impl Own {
                 } else if rides_a(scene, |kind, size| {
                     kind == StandIn::Bike && size.x < SKATEBOARD_BELOW_M
                 }) {
-                    if let Some(wheels) = board(speed) {
+                    let size = own_figure(scene).map_or(Vec3::ZERO, |(.., size)| size);
+                    if let Some(wheels) = board(size, speed) {
                         hold("own engine", wheels);
                     }
                 } else if speed > 0.8 && rides_a(scene, |kind, _| kind == StandIn::Bike) {

@@ -1154,12 +1154,14 @@ impl Hud {
 
     /// The widgets for talk: the last things said, what the player is
     /// typing to say, with the letters they could change to, and a notice in the middle when the session has
-    /// ended or the server said no.
-    pub fn talk_widgets(
+    /// ended or the server said no. `turn` puts the words of the game in the player's language;
+    /// what people type and say stays as it is.
+    pub(crate) fn talk_widgets(
         lines: &[String],
         saying: Option<&str>,
         letters: Option<&str>,
         notice: &str,
+        turn: &dyn Fn(&mut String),
     ) -> Vec<PlacedWidget> {
         let text = |anchor, offset_px, text: String, size_px| PlacedWidget {
             anchor,
@@ -1176,12 +1178,16 @@ impl Hud {
             // The end of it, which is where the player is.
             let from = saying.chars().count().saturating_sub(SAY_SHOWN);
             let end: String = saying.chars().skip(from).collect();
-            widgets.push(Self::told(format!("Say: {end}_")));
+            let mut line = "Say: _".to_owned();
+            turn(&mut line);
+            widgets.push(Self::told(line.replacen('_', &format!("{end}_"), 1)));
             if let Some(letters) = letters {
+                let mut line = format!("Left Alt: {letters}");
+                turn(&mut line);
                 widgets.push(text(
                     Anchor::BottomLeft,
                     [MARGIN_PX, y],
-                    format!("Left Alt: {letters}"),
+                    line,
                     TEXT_PX - 2.0,
                 ));
                 y -= TEXT_PX + 2.0;

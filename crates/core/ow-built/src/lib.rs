@@ -12,6 +12,7 @@
 
 mod approach;
 mod barrier;
+mod bays;
 mod bike_lane;
 mod billboard;
 mod bridge;
@@ -40,6 +41,7 @@ mod golf;
 mod grounds;
 mod hall;
 mod hedge;
+mod holes;
 mod home;
 mod house_number;
 mod household;
@@ -58,6 +60,7 @@ mod paint;
 mod parking;
 mod piles;
 mod prune;
+mod rings;
 mod roof;
 mod room;
 mod ruin;
@@ -87,6 +90,7 @@ pub use approach::{
 pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
+pub use bays::{BAY_DEEP_M, BAYS_ASIDE_M, BAYS_HIGH_M, StationBay, station_bays};
 pub use billboard::lit_billboards;
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
@@ -121,8 +125,8 @@ pub use flats::{
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
 pub use forecourt::{Forecourt, PumpBay, forecourts};
 pub use garage::{
-    DoorPart, GARAGE_RISE_M, GARAGE_UP, GaragePart, HomeParts, MOST_GARAGE_UP, OPEN_GARAGE, Spot,
-    TapKind, TapPart, home_parts, with_garage,
+    DoorPart, GARAGE_RISE_M, GARAGE_UP, GaragePart, HomeParts, MOST_GARAGE_UP, OPEN_GARAGE,
+    RAMP_DOWN, Spot, TapKind, TapPart, home_parts, with_garage,
 };
 pub use garden::gardens_look_alike;
 pub use glass::{WindowPane, reach_of, window_panes};
@@ -133,6 +137,7 @@ pub use hall::{
     hall_room_m, halls,
 };
 pub use hedge::hedges_mesh;
+pub use holes::{Pothole, add_puddles, potholes};
 pub use home::{HomeRoom, InnerWall, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
 pub use household::{HomeInside, HomeSpot, HomeSpotKind, home_inside};
@@ -179,7 +184,7 @@ pub use terrace::{CHAIR_OUT_M, street_tables};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
-    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Trains, Tree, TreeKind,
+    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Round, Standing, Trains, Tree, TreeKind,
 };
 pub use tree::trunk_tapers;
 pub use trim::balconies;

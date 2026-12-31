@@ -12,6 +12,7 @@ use crate::facade::is_house;
 use crate::fittings::FittingKind;
 use crate::flats::{MOST_OPEN_FLATS, open_flats};
 use crate::garage::{GarageIn, garage_up_m};
+use crate::glass::Walls;
 use crate::hall::{HallIn, add_hall_doors, hall_doorway};
 use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, EIGHT_STEPS_UP, Hole, LESS_DEEP, MOST_LESS_DEEP, OPEN_DOOR, Site,
@@ -59,6 +60,13 @@ const GARAGE_M: Plan = (2.7, 2.15);
 const WIDE_GARAGE_M: Plan = (4.9, 2.15);
 /// How far a garage is from the end of its wall, in metres.
 const FROM_END_M: f64 = 0.7;
+/// How far at most a door or a garage is moved along its wall so that it does not cut a window in
+/// two, in what steps, and how much wall it keeps between it and the end of its room, in metres.
+const DOOR_ASIDE_M: f64 = 1.4;
+const ASIDE_STEP_M: f64 = 0.1;
+const ROOM_BESIDE_M: f64 = 0.25;
+/// How bad it is that a window stands out over a door, where one it cuts in two is 1.
+const STANDS_OUT: f64 = 0.3;
 /// How wide the frame round a door is, and how far the frame and the door in
 /// it stand out from the wall, in metres.
 const FRAME_M: f64 = 0.12;
@@ -588,9 +596,11 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
         doors.front = Some((wall, wall.length_m / 2.0, door_m));
         return Some(doors);
     }
+    let windows = windows_low_on(building, corners, &wall);
     if alley.is_some() || wall.length_m < BOTH_WALL_M {
         let share = rng.range(0.35, 0.65);
         let middle_m = (wall.length_m * share).clamp(door_m.0, wall.length_m - door_m.0);
+        let middle_m = beside_windows(&windows, (middle_m, door_m), (0.0, wall.length_m));
         doors.front = Some((wall, middle_m, door_m));
         return Some(doors);
     }
@@ -609,9 +619,77 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
             wall.length_m - distance
         }
     };
-    doors.garage = Some((wall, from_start(garage_at), garage_m));
-    doors.front = Some((wall, from_start(door_at), door_m));
+    let garage_at = beside_windows(
+        &windows,
+        (from_start(garage_at), garage_m),
+        (0.0, wall.length_m),
+    );
+    // The door has the wall on the longer side of it.
+    let half_m = garage_m.0 / 2.0 + FRAME_M;
+    let room = if at_start {
+        (garage_at + half_m, wall.length_m)
+    } else {
+        (0.0, garage_at - half_m)
+    };
+    let door_at = beside_windows(&windows, (from_start(door_at), door_m), room);
+    doors.garage = Some((wall, garage_at, garage_m));
+    doors.front = Some((wall, door_at, door_m));
     Some(doors)
+}
+
+/// The windows of the lowest storey of a wall: from where to where along it each is and how high
+/// its foot and its top are over the ground at the door, in metres.
+fn windows_low_on(building: &Building, corners: &[Plan], wall: &Wall) -> Vec<Hole> {
+    let Some(index) = corners.iter().position(|corner| *corner == wall.from) else {
+        return Vec::new();
+    };
+    // The first corner of a building is where its own plan begins.
+    let reversed = corners.first() != Some(&(0.0, 0.0));
+    let walls = Walls::of(building, corners, reversed, false);
+    let Some(on) = walls.windows(index, true) else {
+        return Vec::new();
+    };
+    let ground_m = door_ground_m(building, wall, DOOR_M.1).unwrap_or(0.0);
+    let lifted = |(from, to, foot, top): Hole| (from, to, foot - ground_m, top - ground_m);
+    let mut panes: Vec<Hole> = on.panes(wall.length_m).into_iter().map(lifted).collect();
+    panes.retain(|(_, _, foot, top)| *foot < DOOR_M.1 && *top > 0.0);
+    panes
+}
+
+/// Where the middle of a door is along its wall, for one that would be `at` metres along it: as
+/// near to there as it cuts no window in two, if there is such a place in its room, which goes
+/// from where to where along the wall.
+fn beside_windows(windows: &[Hole], (at, size_m): (f64, Plan), room: (f64, f64)) -> f64 {
+    let half_m = size_m.0 / 2.0 + FRAME_M;
+    let spoils = |at: f64| {
+        let of = |(from, to, _, top): &Hole| {
+            if *to <= at - half_m || *from >= at + half_m {
+                0.0
+            } else if *from < at - half_m || *to > at + half_m {
+                1.0
+            } else if *top > size_m.1 {
+                STANDS_OUT
+            } else {
+                0.0
+            }
+        };
+        windows.iter().map(of).sum::<f64>()
+    };
+    let has_room =
+        |at: f64| at - half_m >= room.0 + ROOM_BESIDE_M && at + half_m <= room.1 - ROOM_BESIDE_M;
+    let steps = (DOOR_ASIDE_M / ASIDE_STEP_M) as i32;
+    let aside = (1..=steps).flat_map(|step| [step, -step]);
+    let places = aside
+        .map(|step| at + f64::from(step) * ASIDE_STEP_M)
+        .filter(|at| has_room(*at));
+    let mut best = (at, spoils(at));
+    for place in places {
+        let spoiled = spoils(place);
+        if spoiled < best.1 {
+            best = (place, spoiled);
+        }
+    }
+    best.0
 }
 
 /// Where something may stand along the wall of a building that looks on its street: the wall,
@@ -758,6 +836,8 @@ pub(crate) struct Doorway {
     pub(crate) is_flat: bool,
     /// The numbers of the flats that stand open, or 0, if it leads into a hall with flats off it.
     pub(crate) flats: Option<[u8; MOST_OPEN_FLATS]>,
+    /// The doorways of the two bays beside it, if it is that of a fire station with room for them.
+    pub(crate) bays: Option<[Hole; 2]>,
     /// Its garage, if that is to be a room.
     pub(crate) garage: Option<GarageIn>,
 }
@@ -835,6 +915,7 @@ impl<'a> OpenDoors<'a> {
             deep_m: home_deep_m(lost),
             aside_m: ASIDE_M,
             hall: None,
+            bays: None,
             is_flat: !doors.house,
             flats: open_flats(lost).filter(|_| !doors.house),
             garage: garage_up_m(lost).and_then(|up_m| {
@@ -1743,6 +1824,23 @@ pub(crate) mod tests {
         let (_, front_m, front) = doors.front.unwrap();
         let (_, garage_m, garage) = doors.garage.unwrap();
         assert!((front_m - garage_m).abs() > f64::midpoint(front.0, garage.0));
+    }
+
+    #[test]
+    fn a_door_moves_aside_so_that_it_cuts_no_window_in_two() {
+        let windows = [(2.0, 3.0, 0.8, 2.0), (6.0, 7.0, 0.8, 2.4)];
+        let room = (0.0, 12.0);
+        // It is let be where no window is, or where one is all behind it.
+        assert_eq!(beside_windows(&windows, (4.5, DOOR_M), room), 4.5);
+        assert_eq!(beside_windows(&windows, (2.6, GARAGE_M), room), 2.6);
+        // It goes the shorter way past one that it would cut, and only where there is room.
+        let moved = beside_windows(&windows, (3.3, DOOR_M), room);
+        assert!((3.61..3.75).contains(&moved), "{moved}");
+        let held = beside_windows(&windows, (3.3, DOOR_M), (2.4, 4.3));
+        assert_eq!(held, 3.3);
+        // One that stands out over a garage is better than one cut in two, and none is best.
+        let past = beside_windows(&windows, (5.2, GARAGE_M), room);
+        assert!(past + 1.47 < 6.05 && past - 1.47 > 2.95, "{past}");
     }
 
     #[test]

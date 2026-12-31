@@ -118,6 +118,18 @@ pub enum FittingKind {
     StreetClock,
     /// A small house on a post with books anybody may take.
     BookHouse,
+    /// The sign where cars give way without having to stop, as before a roundabout.
+    GiveWaySign,
+    /// A bin that presses what is thrown in, by the sun.
+    SolarBin,
+    /// A machine that sells tickets for parking.
+    TicketMachine,
+    /// A glazed booth with a telephone.
+    PhoneBooth,
+    /// A post with tools and a pump for bicycles.
+    RepairPost,
+    /// A post with bags for whoever walks a dog, and a bin.
+    DogStation,
 }
 
 impl FittingKind {
@@ -131,6 +143,7 @@ impl FittingKind {
             Self::Meter => "parking meter",
             Self::BusShelter => "bus shelter",
             Self::StopSign => "stop sign",
+            Self::GiveWaySign => "give way sign",
             Self::BusStop => "bus stop",
             Self::Fountain => "drinking fountain",
             Self::BicycleStand => "bicycle stand",
@@ -151,6 +164,11 @@ impl FittingKind {
             Self::TwinBin => "recycling bins",
             Self::StreetClock => "street clock",
             Self::BookHouse => "little library",
+            Self::SolarBin => "solar bin",
+            Self::TicketMachine => "ticket machine",
+            Self::PhoneBooth => "phone booth",
+            Self::RepairPost => "bicycle repair post",
+            Self::DogStation => "dog station",
         }
     }
 
@@ -158,7 +176,7 @@ impl FittingKind {
     pub fn color(self) -> [u8; 3] {
         match self {
             Self::Hydrant => HYDRANT_YELLOW,
-            Self::StopSign => SIGN_RED,
+            Self::StopSign | Self::GiveWaySign => SIGN_RED,
             Self::BusStop => BLUE,
             Self::FlagPole => STEEL,
             _ => blocks(self).first().map_or(IRON, |(_, _, color)| *color),
@@ -174,7 +192,7 @@ impl FittingKind {
             Self::LetterBox => 100.0,
             Self::Meter => 20.0,
             Self::BusShelter => 500.0,
-            Self::StopSign | Self::BicycleStand => 15.0,
+            Self::StopSign | Self::GiveWaySign | Self::BicycleStand => 15.0,
             Self::BusStop => 25.0,
             Self::Fountain => 80.0,
             Self::Pump => 220.0,
@@ -190,6 +208,11 @@ impl FittingKind {
             Self::TwinBin => 90.0,
             Self::StreetClock => 260.0,
             Self::BookHouse => 35.0,
+            Self::SolarBin => 130.0,
+            Self::TicketMachine => 110.0,
+            Self::PhoneBooth => 320.0,
+            Self::RepairPost => 55.0,
+            Self::DogStation => 30.0,
             Self::TramStop | Self::TrainStop | Self::CrossingGate | Self::Helipad => 0.0,
         }
     }
@@ -205,7 +228,7 @@ impl FittingKind {
             Self::Meter => (0.18, 0.12, 1.4),
             Self::BusShelter => (3.4, 1.3, 2.5),
             // The plate is above whoever walks past.
-            Self::StopSign => (0.08, 0.08, SIGN_M.0 + SIGN_M.1),
+            Self::StopSign | Self::GiveWaySign => (0.08, 0.08, SIGN_M.0 + SIGN_M.1),
             Self::BusStop => (0.1, 0.1, 2.75),
             Self::Fountain => (0.45, 0.45, 0.95),
             Self::BicycleStand => (0.75, 0.06, 0.85),
@@ -222,6 +245,12 @@ impl FittingKind {
             Self::TwinBin => (1.04, 0.5, 1.09),
             Self::StreetClock => (0.4, 0.4, 3.63),
             Self::BookHouse => (0.6, 0.45, 1.7),
+            Self::SolarBin => (0.62, 0.65, 1.3),
+            Self::TicketMachine => (0.4, 0.34, 2.07),
+            Self::PhoneBooth => (0.92, 0.92, 2.44),
+            // Its handles are over whoever walks past.
+            Self::RepairPost => (0.5, 0.42, 1.39),
+            Self::DogStation => (0.36, 0.4, 1.8),
             Self::TramStop | Self::TrainStop | Self::CrossingGate | Self::Helipad => {
                 (0.0, 0.0, 0.0)
             }
@@ -279,6 +308,7 @@ impl FittingKind {
             Self::Meter => Prop::ParkingMeter,
             Self::BusShelter => Prop::BusShelter,
             Self::StopSign => Prop::StopSign,
+            Self::GiveWaySign => Prop::GiveWaySign,
             Self::BusStop => Prop::BusStop,
             Self::Fountain => Prop::DrinkingFountain,
             Self::BicycleStand => Prop::BicycleStand,
@@ -294,6 +324,11 @@ impl FittingKind {
             Self::TwinBin => Prop::TwinBin,
             Self::StreetClock => Prop::StreetClock,
             Self::BookHouse => Prop::BookHouse,
+            Self::SolarBin => Prop::SolarBin,
+            Self::TicketMachine => Prop::TicketMachine,
+            Self::PhoneBooth => Prop::PhoneBooth,
+            Self::RepairPost => Prop::RepairPost,
+            Self::DogStation => Prop::DogStation,
             Self::TramStop
             | Self::TrainStop
             | Self::CrossingGate
@@ -310,7 +345,14 @@ impl FittingKind {
         let mut rng = SeededRng::new(u64::from(number));
         let is_other = rng.next_f64() < OTHER_MAKES;
         Some(match self {
-            Self::Bench if is_other => (Prop::SteelBench, IRON),
+            Self::Bench if is_other => {
+                if rng.next_f64() < 0.5 {
+                    (Prop::SteelBench, IRON)
+                } else {
+                    (Prop::PlankBench, BLUE)
+                }
+            }
+            Self::VendingMachine if is_other => (Prop::SnackMachine, SIGN_RED),
             Self::Bin if is_other => {
                 let color = DOMES.get(rng.index(DOMES.len()));
                 (Prop::DomeBin, color.copied().unwrap_or(GREEN))
@@ -347,6 +389,7 @@ impl FittingKind {
                 | Self::PicnicTable
                 | Self::FlagPole
                 | Self::CafeTable
+                | Self::PhoneBooth
         )
     }
 
@@ -410,6 +453,7 @@ pub struct Fitting {
 fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
     use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter, VendingMachine};
     use FittingKind::{BookHouse, NewsBoxes, StreetClock, TwinBin, UtilityBox};
+    use FittingKind::{DogStation, PhoneBooth, RepairPost, SolarBin, TicketMachine};
     match kind {
         RoadKind::Major => Some((
             13.0,
@@ -425,6 +469,10 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (UtilityBox, 0.03),
                 (TwinBin, 0.03),
                 (StreetClock, 0.008),
+                (SolarBin, 0.03),
+                (TicketMachine, 0.025),
+                (RepairPost, 0.012),
+                (PhoneBooth, 0.004),
             ],
         )),
         RoadKind::Minor => Some((
@@ -438,6 +486,11 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (NewsBoxes, 0.03),
                 (UtilityBox, 0.03),
                 (TwinBin, 0.03),
+                (SolarBin, 0.03),
+                (TicketMachine, 0.03),
+                (DogStation, 0.02),
+                (RepairPost, 0.012),
+                (PhoneBooth, 0.004),
             ],
         )),
         RoadKind::Residential => Some((
@@ -447,6 +500,7 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (LetterBox, 0.05),
                 (UtilityBox, 0.05),
                 (BookHouse, 0.05),
+                (DogStation, 0.05),
             ],
         )),
         RoadKind::Motorway
@@ -519,6 +573,9 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         .map(|road| road.points.iter().map(|p| local(p.point)).collect())
         .collect();
     for (number, (road, line)) in tile.roads.iter().zip(&lines).enumerate() {
+        if road.round.is_some() {
+            continue;
+        }
         let (Some(beside_m), Some((every_m, kinds))) = (
             stands_beside_m(road.kind, IN_FROM_KERB_SHARE),
             along(road.kind),
@@ -598,7 +655,11 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
                 taken.push(at);
                 found.push(Fitting {
                     number: its_number,
-                    kind: FittingKind::StopSign,
+                    kind: if mark.gives_way {
+                        FittingKind::GiveWaySign
+                    } else {
+                        FittingKind::StopSign
+                    },
                     point: point_at(at),
                     base_m: base(height_m),
                     heading_rad: (way.0 * side).atan2(way.1 * side),
@@ -850,7 +911,9 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((-0.3, -1.0, 0.15), (0.06, 0.3, 0.6), IRON),
             ((-0.3, 1.0, 0.15), (0.06, 0.3, 0.6), IRON),
         ],
-        FittingKind::StopSign => &[((0.0, 0.0, 1.2), (0.06, 0.06, 2.7), STEEL)],
+        FittingKind::StopSign | FittingKind::GiveWaySign => {
+            &[((0.0, 0.0, 1.2), (0.06, 0.06, 2.7), STEEL)]
+        }
         FittingKind::Hydrant
         | FittingKind::TramStop
         | FittingKind::TrainStop
@@ -975,6 +1038,36 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((0.0, 0.0, 1.3), (0.5, 0.36, 0.5), BLUE),
             ((0.0, 0.0, 1.6), (0.6, 0.45, 0.14), TIMBER),
         ],
+        FittingKind::SolarBin => &[
+            ((0.0, 0.0, 0.53), (0.62, 0.6, 1.36), GREEN),
+            ((0.0, 0.0, 1.25), (0.6, 0.6, 0.08), IRON),
+        ],
+        FittingKind::TicketMachine => &[
+            ((0.0, 0.0, 0.0), (0.4, 0.34, 0.12), CONCRETE),
+            ((0.0, 0.0, 0.78), (0.32, 0.26, 1.46), BLUE),
+            ((0.0, 0.0, 1.7), (0.04, 0.04, 0.4), STEEL),
+            ((0.0, 0.0, 1.95), (0.24, 0.03, 0.24), BLUE),
+        ],
+        FittingKind::PhoneBooth => &[
+            ((0.0, 0.0, 2.3), (0.92, 0.92, 0.28), BLUE),
+            ((0.0, 0.0, 0.0), (0.92, 0.92, 0.2), BLUE),
+            ((-0.41, 0.0, 1.12), (0.8, 0.04, 2.1), GLASS),
+            ((0.0, 0.41, 1.12), (0.04, 0.8, 2.1), GLASS),
+            ((0.0, -0.41, 1.12), (0.04, 0.8, 2.1), GLASS),
+            ((-0.35, 0.0, 1.3), (0.3, 0.1, 0.42), IRON),
+        ],
+        FittingKind::RepairPost => &[
+            ((0.0, 0.0, 0.62), (0.2, 0.13, 1.54), BLUE),
+            ((0.0, 0.0, 1.28), (0.72, 0.04, 0.04), STEEL),
+            ((0.0, 0.0, 0.0), (0.5, 0.42, 0.04), IRON),
+            ((0.0, 0.18, 0.4), (0.05, 0.05, 0.7), STEEL),
+        ],
+        FittingKind::DogStation => &[
+            ((-0.05, 0.0, 0.82), (0.06, 0.06, 1.96), IRON),
+            ((0.0, 0.0, 1.62), (0.32, 0.02, 0.36), GREEN),
+            ((0.02, 0.0, 1.25), (0.24, 0.11, 0.26), GREEN),
+            ((0.14, 0.0, 0.65), (0.36, 0.36, 0.48), IRON),
+        ],
         FittingKind::BicycleStand => &[
             ((0.0, -0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
             ((0.0, 0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
@@ -1015,6 +1108,13 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
                 add_plate(mesh, &site, heading, (0.04, SIGN_M.1), SIGN_WHITE);
                 add_plate(mesh, &site, heading, (0.045, SIGN_M.1 * 0.9), SIGN_RED);
                 add_plate(mesh, &site, heading + PI, (-0.035, SIGN_M.1), STEEL);
+            }
+            FittingKind::GiveWaySign => {
+                for (out_m, share, color) in [(0.04, 1.3, SIGN_RED), (0.045, 0.7, SIGN_WHITE)] {
+                    let plate = (out_m, SIGN_M.1 * share);
+                    add_triangle(mesh, &site, heading, plate, color);
+                }
+                add_triangle(mesh, &site, heading + PI, (-0.035, SIGN_M.1 * 1.3), STEEL);
             }
             FittingKind::Hydrant => add_hydrant(mesh, &site, heading),
             FittingKind::FlagPole => add_flagpole(mesh, &site, heading),
@@ -1132,6 +1232,28 @@ fn add_plate(
     for index in 1..SIGN_SIDES - 1 {
         mesh.join([corner(0), corner(index + 1), corner(index)]);
     }
+}
+
+/// Adds a triangle on its point, as [`add_plate`] adds a plate.
+fn add_triangle(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    heading_rad: f64,
+    (out_m, radius_m): (f64, f64),
+    color: [u8; 3],
+) {
+    let (sin, cos) = heading_rad.sin_cos();
+    let corners = [0.0, 1.0, 2.0].map(|side| {
+        let (up, across) = (PI * (2.0 * side / 3.0 - 0.5)).sin_cos();
+        let across = across * radius_m;
+        site.world(
+            sin * out_m + cos * across,
+            cos * out_m - sin * across,
+            SIGN_M.0 + 0.15 + up * radius_m,
+        )
+    });
+    let [a, b, c] = corners;
+    mesh.triangle([a, c, b], linear(color, 1.0));
 }
 
 /// Joins rings of a thing that is round, each from the one below it.
@@ -1312,6 +1434,7 @@ mod tests {
             at_end,
             back_m: 8.0,
             crossing,
+            gives_way: false,
         };
         let signs = |marks: &[RoadMark]| -> Vec<Fitting> {
             let mut found = fittings(&main_road(), marks);
@@ -1337,6 +1460,7 @@ mod tests {
             at_end: true,
             back_m: 6.0,
             crossing: false,
+            gives_way: false,
         };
         let sign_m = |tile: &BuiltTile| {
             let found = fittings(tile, &[mark]);
@@ -1371,6 +1495,11 @@ mod tests {
             FittingKind::TwinBin,
             FittingKind::StreetClock,
             FittingKind::BookHouse,
+            FittingKind::SolarBin,
+            FittingKind::TicketMachine,
+            FittingKind::PhoneBooth,
+            FittingKind::RepairPost,
+            FittingKind::DogStation,
             Bench,
             Bin,
             Hydrant,
@@ -1488,7 +1617,12 @@ mod tests {
         assert!(back < -0.2 && ahead > 0.2);
     }
 
-    const ALL_KINDS: [FittingKind; 27] = [
+    const ALL_KINDS: [FittingKind; 32] = [
+        FittingKind::SolarBin,
+        FittingKind::TicketMachine,
+        FittingKind::PhoneBooth,
+        FittingKind::RepairPost,
+        FittingKind::DogStation,
         FittingKind::Bench,
         FittingKind::Bin,
         FittingKind::Hydrant,

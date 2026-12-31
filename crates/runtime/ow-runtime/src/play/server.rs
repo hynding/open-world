@@ -137,6 +137,7 @@ mod sport;
 mod stations;
 mod telescopes;
 mod trail;
+mod underfoot;
 mod volley;
 mod voyages;
 mod warmth;
@@ -229,10 +230,10 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    AskingWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch,
-    FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch,
-    OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch,
-    StrikeWatch, TheftWatch, TillWatch, VisitWatch, VisitedHome,
+    AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
+    FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
+    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch,
+    StreetWatch, StrikeWatch, TheftWatch, TillWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -665,6 +666,9 @@ struct Player {
     inventory: Inventory,
     /// What the player has open in front of them.
     panel: Panel,
+    /// Where the player was put when steps came before a door where they stood, at which its
+    /// list stays open although the door is farther off than it opens from.
+    put_by_steps: Option<Geodetic>,
     /// Fuel in the jetpack's tank, in kilograms.
     tank_kg: f64,
     /// Height above the ground or the sea, in metres.
@@ -830,6 +834,8 @@ struct CarUnit {
     /// How full of water it is, and how much of it is under water, both 0 to 1.
     full: f64,
     under: f64,
+    /// The crowns and the holes of the streets about it.
+    underfoot: underfoot::Underfoot,
     /// True once the car has been driven off to a neighbouring server, or written down.
     /// Its place in the list is kept, so that the numbers other cars are
     /// known by stay good, and the next car to arrive takes it.
@@ -2584,6 +2590,7 @@ impl PlayServer {
                 asleep: None,
                 inventory,
                 panel: Panel::Closed,
+                put_by_steps: None,
                 tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
                 above_m: 0.0,
                 climb_m_s: 0.0,
@@ -2875,6 +2882,7 @@ impl PlayServer {
             is_first: false,
             full: 0.0,
             under: 0.0,
+            underfoot: underfoot::Underfoot::default(),
             gone: false,
         };
         // A car takes the place of one that was driven off, if any.
@@ -3383,6 +3391,7 @@ impl PlayServer {
         let mut towed: Vec<(BodyId, CarControls)> = self.hitched_cars().collect();
         towed.extend(self.towed_cars(context.ports.physics.as_ref()));
         let gravity_m_s2 = self.nature().gravity_m_s2;
+        let potholes = self.traffic.rules.potholes.max(0.0);
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
             if unit.gone {
@@ -3440,10 +3449,23 @@ impl PlayServer {
 
             let reach = unit.car.reach_m();
             let mounts = unit.car.mounts();
+            let moves = unit.driver.is_some() || forward_speed.abs() > underfoot::MOVES_FROM_M_S;
+            unit.underfoot
+                .look(center, moves, || self.ground.built_worked());
+            let mut deepest_m = 0.0_f64;
             let contacts: [Option<WheelContact>; WHEELS] = std::array::from_fn(|i| {
                 let mount = center + rotation.rotate(mounts[i]).as_dvec3();
-                Self::wheel_contact(&self.ground, physics, unit.body, mount, down, reach)
+                // A little farther than it reaches, for what lies higher than the ground there.
+                let looks = reach + underfoot::HIGHEST_M;
+                let contact =
+                    Self::wheel_contact(&self.ground, physics, unit.body, mount, down, looks)?;
+                let (contact, hole_m) = unit.underfoot.lies(contact, mount, down, potholes);
+                deepest_m = deepest_m.max(hole_m);
+                (contact.distance_m < reach).then_some(contact)
             });
+            if let Some(energy_j) = unit.underfoot.knocks_j(deepest_m, forward_speed) {
+                self.noise.make(underfoot::KNOCKS_AS, center, energy_j);
+            }
             let view = CarView {
                 rotation,
                 linear_velocity: state.linear_velocity,

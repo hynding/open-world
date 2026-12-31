@@ -68,6 +68,9 @@ rule_struct! {
         /// The clear time on the main road a driver who gives way waits
         /// for, in seconds.
         gap_wanted_s: 5.0,
+        /// How deep the potholes in the streets are for the wheels that run through them and the
+        /// drivers who steer round them, as a multiple of what is seen; 0 for not at all.
+        potholes: 1.0,
         /// The fastest a car takes a square corner, in metres per second.
         corner_m_s: 5.0,
         /// How fast its driver goes on with flat tyres at most, in metres per

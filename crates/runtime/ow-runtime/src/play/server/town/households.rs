@@ -368,7 +368,7 @@ impl PlayServer {
             self.tell_at_door(peer, key, said, seconds);
             return;
         }
-        self.noise.make(NoiseKind::Door, door.to_ecef(), 0.0);
+        self.noise.make(NoiseKind::RoomDoor, door.to_ecef(), 0.0);
         self.households.watch.let_in += 1;
         if let Some(home) = self.households.at_mut(key) {
             home.is_open = true;
