@@ -314,6 +314,7 @@ pub(super) fn table_on(
     hub.set_quality(LinkQuality {
         delay_seconds: DELAY_SECONDS,
         loss: LOSS,
+        ..LinkQuality::PERFECT
     });
     Ok(Table {
         hub,

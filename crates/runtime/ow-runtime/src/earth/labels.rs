@@ -72,7 +72,8 @@ pub fn place_names<'a>(
                 return None;
             }
             let near = (1.0 - distance / NAME_REACH_M) as f32;
-            let size_px = NAME_TEXT_FAR_PX + (NAME_TEXT_PX - NAME_TEXT_FAR_PX) * near;
+            // In whole pixels: a renderer keeps a set of letters for each size it is asked for.
+            let size_px = (NAME_TEXT_FAR_PX + (NAME_TEXT_PX - NAME_TEXT_FAR_PX) * near).round();
             let width = name.chars().count() as f32 * size_px * LETTER_WIDTH;
             Some(PlacedWidget {
                 anchor: Anchor::TopLeft,
@@ -422,6 +423,7 @@ mod tests {
         };
         assert_eq!(text, "Ada");
         assert!(*size_px > NAME_TEXT_FAR_PX && *size_px < NAME_TEXT_PX);
+        assert_eq!(size_px.fract(), 0.0, "a size of its own for every distance");
         let width = 3.0 * size_px * LETTER_WIDTH;
         assert!((widgets[0].offset_px[0] + width / 2.0 - 450.0).abs() < 12.0);
     }

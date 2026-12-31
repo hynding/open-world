@@ -46,6 +46,11 @@ const TRUST_NEEDS_M: f64 = 0.3;
 const CATCH_UP_PER_S: f64 = 20.0;
 /// The gap past which the drawn place jumps rather than slides, in metres.
 const SNAP_M: f64 = 4.0;
+/// How fast the drawn place may slide over the ground, in metres a second, and
+/// how much of the player's own speed is added to that: after messages were
+/// held up it can be a metre off, and is not to get there in one jolt.
+const SLIDES_M_S: f64 = 3.0;
+const SLIDES_OF_SPEED: f64 = 2.0;
 
 /// Open, level ground with nothing on it: what the lead assumes.
 /// How far above the top of a step something must reach to stop a
@@ -615,7 +620,16 @@ impl OwnLead {
         let shown = match self.shown {
             Some(shown) if (target - shown).length() <= SNAP_M => {
                 let share = 1.0 - (-seconds.max(0.0) * CATCH_UP_PER_S).exp();
-                shown + (target - shown) * share
+                let frame = LocalFrame::at_ecef(shown);
+                let mut slides = frame.direction_to_local(target - shown) * share;
+                let speed_m_s = self.moved_m.max(self.asked_m) / TRUST_WINDOW_S;
+                let most_m = (SLIDES_M_S + speed_m_s * SLIDES_OF_SPEED) * seconds.max(0.0);
+                let over = slides.x.hypot(slides.z);
+                if over > most_m {
+                    slides.x *= most_m / over;
+                    slides.z *= most_m / over;
+                }
+                shown + frame.direction_to_world(slides)
             }
             _ => target,
         };

@@ -495,6 +495,11 @@ core crate, and any exception to the engineering standards.
 | [0991](0991-ordinary-mishaps-do-not-end-an-outing.md) | Ordinary mishaps do not end an outing: walls, bills, beach take-offs, warnings |
 | [0992](0992-no-garage-over-a-front-door.md) | No garage over a front door |
 | [1000](1000-touch-buttons-keep-clear-of-the-words.md) | Buttons under the thumbs and words on the screen make room for each other |
+| [1020](1020-others-are-drawn-on-a-steady-clock.md) | Others are drawn on a steady clock, as late as messages usually are |
+| [1021](1021-the-server-sends-what-the-line-carries.md) | The server sends each player what their line carries |
+| [1022](1022-speech-waits-as-long-as-it-must.md) | Speech is held as long as its frames are late, and said twice to those who lose some |
+| [1023](1023-controls-are-let-go-when-a-line-drops.md) | Controls are let go when a player's line drops |
+| [1024](1024-whom-a-player-does-not-hear-goes-with-them.md) | Whom a player does not hear goes with them to the next server |
 | [1030](1030-work-is-told-where-a-mission-is.md) | Work is told where a mission is, and shown on the small map |
 | [1031](1031-people-of-a-mission-turn-to-the-player.md) | The people of a mission look at the player, walk briskly and are kept apart from failures |
 | [1032](1032-rides-say-when-they-leave.md) | Rides say when they leave, and are seen from where they look best |
