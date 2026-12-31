@@ -6,7 +6,11 @@
 //! follows the track, and it can be driven off again the way it came.
 
 use ow_math::DVec3;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+mod routes;
+
+pub use routes::{PointsAhead, Route};
 
 /// How near two ends of track are to be one, in metres.
 const JOIN_M: f64 = 0.6;
@@ -33,6 +37,9 @@ pub struct TrackLine {
     /// Whether trams run along it the way its points do. Others only join
     /// one track to another.
     pub one_way: bool,
+    /// Whether it is a main line, which trains run along either way. The
+    /// others, unless they are one way, are sidings and yards.
+    pub main: bool,
 }
 
 /// The name of a piece of track: whose it is and its number among theirs.
@@ -45,6 +52,7 @@ struct Piece {
     /// How far along it each point is, in metres.
     alongs: Vec<f64>,
     one_way: bool,
+    main: bool,
     /// How far along it trams stop, in metres, in order.
     stops: Vec<f64>,
 }
@@ -67,6 +75,14 @@ pub struct Rails<K> {
     pieces: BTreeMap<PieceId<K>, Piece>,
     /// The legs that lead on from the end of each, the straightest first.
     onward: BTreeMap<Leg<K>, Vec<Leg<K>>>,
+    /// The legs of main lines that another main line lies beside on the
+    /// right: a train that keeps right takes that one.
+    left_hand: BTreeSet<Leg<K>>,
+    /// The pieces that each crosses without a way from one to the other.
+    across: BTreeMap<PieceId<K>, Vec<PieceId<K>>>,
+    /// How far from its start a leg is clear of those that begin with it, in
+    /// metres.
+    clear: BTreeMap<Leg<K>, f64>,
 }
 
 impl<K> Default for Rails<K> {
@@ -74,12 +90,15 @@ impl<K> Default for Rails<K> {
         Self {
             pieces: BTreeMap::new(),
             onward: BTreeMap::new(),
+            left_hand: BTreeSet::new(),
+            across: BTreeMap::new(),
+            clear: BTreeMap::new(),
         }
     }
 }
 
 impl Piece {
-    fn new(points: Vec<DVec3>, one_way: bool) -> Option<Self> {
+    fn new(points: Vec<DVec3>, (one_way, main): (bool, bool)) -> Option<Self> {
         let mut kept: Vec<DVec3> = Vec::with_capacity(points.len());
         let mut alongs = Vec::with_capacity(points.len());
         let mut gone_m = 0.0;
@@ -98,6 +117,7 @@ impl Piece {
             points: kept,
             alongs,
             one_way,
+            main,
             stops: Vec::new(),
         })
     }
@@ -162,15 +182,20 @@ impl<K: Copy + Ord> Rails<K> {
                 let cut =
                     index > 0 && index < last && ends.iter().any(|end| end.distance(*at) < JOIN_M);
                 if cut || index == last {
-                    pieces.extend(Piece::new(std::mem::take(&mut part), line.one_way));
+                    pieces.extend(Piece::new(
+                        std::mem::take(&mut part),
+                        (line.one_way, line.main),
+                    ));
                     part.push(*at);
                 }
             }
         }
+        // Trams stop where they run, not on the tracks that join two others.
+        let some_run = pieces.iter().any(|piece| piece.one_way);
         for stop in stops {
             let nearest = pieces
                 .iter_mut()
-                .filter(|piece| piece.one_way)
+                .filter(|piece| piece.one_way || !some_run)
                 .map(|piece| (piece.nearest(*stop), piece))
                 .min_by(|a, b| a.0.1.total_cmp(&b.0.1));
             if let Some(((along_m, off_m), piece)) = nearest
@@ -283,7 +308,7 @@ impl<K: Copy + Ord> Rails<K> {
     }
 
     /// The legs that lead on from the end of one, the straightest first.
-    fn onward(&self, leg: Leg<K>) -> &[Leg<K>] {
+    pub fn onward(&self, leg: Leg<K>) -> &[Leg<K>] {
         self.onward.get(&leg).map_or(&[], Vec::as_slice)
     }
 
@@ -344,6 +369,10 @@ pub struct Consist<K> {
     nose_m: f64,
     /// How long it is, in metres.
     length_m: f64,
+    /// The legs it is to go to from the last of those, in order.
+    way: VecDeque<Leg<K>>,
+    /// Whether it goes no farther than that.
+    keeps_to_way: bool,
 }
 
 impl<K: Copy + Ord> Consist<K> {
@@ -354,6 +383,35 @@ impl<K: Copy + Ord> Consist<K> {
             legs: VecDeque::from([leg]),
             nose_m,
             length_m,
+            way: VecDeque::new(),
+            keeps_to_way: false,
+        }
+    }
+
+    /// Has it go by these legs from the one its nose is on. It goes no
+    /// farther than the last of them if it `keeps_to` them, and otherwise
+    /// wherever the track leads from there.
+    pub fn go_by(&mut self, legs: impl IntoIterator<Item = Leg<K>>, keeps_to: bool) {
+        self.way = legs.into_iter().collect();
+        self.keeps_to_way = keeps_to;
+    }
+
+    /// The legs it is to go to from the one its nose is on.
+    pub fn way(&self) -> impl Iterator<Item = Leg<K>> + '_ {
+        self.way.iter().copied()
+    }
+
+    /// The legs it lies over, the one its nose is on last, the way it goes.
+    pub fn lies_on(&self) -> impl Iterator<Item = Leg<K>> + '_ {
+        self.legs.iter().copied()
+    }
+
+    /// The leg after `leg`, which is `index` legs on from its nose.
+    fn after(&self, rails: &Rails<K>, leg: Leg<K>, index: usize) -> Option<Leg<K>> {
+        match self.way.get(index) {
+            Some(next) => rails.onward(leg).contains(next).then_some(*next),
+            None if self.keeps_to_way => None,
+            None => rails.next(leg),
         }
     }
 
@@ -373,7 +431,7 @@ impl<K: Copy + Ord> Consist<K> {
 
     /// The stretch of each piece that it lies over, in metres along the way
     /// the piece's points run.
-    fn over(&self, rails: &Rails<K>) -> Vec<(PieceId<K>, f64, f64)> {
+    pub fn over(&self, rails: &Rails<K>) -> Vec<(PieceId<K>, f64, f64)> {
         let mut found = Vec::new();
         let mut end_m = self.nose_m;
         let mut left_m = self.length_m;
@@ -452,11 +510,12 @@ impl<K: Copy + Ord> Consist<K> {
             if self.nose_m <= length_m {
                 break;
             }
-            let Some(next) = rails.next(leg) else {
+            let Some(next) = self.after(rails, leg, 0) else {
                 self.nose_m = length_m;
                 at_end = true;
                 break;
             };
+            self.way.pop_front();
             self.nose_m -= length_m;
             self.legs.push_back(next);
         }
@@ -477,6 +536,22 @@ impl<K: Copy + Ord> Consist<K> {
             self.legs.pop_front();
         }
         at_end
+    }
+
+    /// Takes so many metres off its front, as if its first car were no longer
+    /// there.
+    pub fn shorten(&mut self, rails: &Rails<K>, by_m: f64) {
+        self.length_m = (self.length_m - by_m).max(0.0);
+        self.nose_m -= by_m;
+        while self.nose_m < 0.0 && self.legs.len() > 1 {
+            self.legs.pop_back();
+            self.nose_m += self
+                .legs
+                .back()
+                .map_or(0.0, |leg| rails.length_m(leg.piece));
+            self.way.clear();
+        }
+        self.nose_m = self.nose_m.max(0.0);
     }
 
     /// Has it go back the way it came: its tail becomes its nose.
@@ -505,6 +580,8 @@ impl<K: Copy + Ord> Consist<K> {
             })
             .collect();
         self.nose_m = first_m - tail_m;
+        self.way.clear();
+        self.keeps_to_way = false;
     }
 
     /// The legs before its nose for so many metres, each with how far ahead
@@ -521,7 +598,7 @@ impl<K: Copy + Ord> Consist<K> {
             if start_m > for_m {
                 return (found, None);
             }
-            let Some(next) = rails.next(leg) else {
+            let Some(next) = self.after(rails, leg, found.len() - 1) else {
                 return (found, Some(start_m));
             };
             found.push((next, start_m));
@@ -565,6 +642,7 @@ mod tests {
                 .map(|(x, y)| DVec3::new(*x, *y, 0.0))
                 .collect(),
             one_way,
+            main: false,
         }
     }
 

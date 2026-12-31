@@ -1389,7 +1389,13 @@ impl TileContent for TerrainContent {
     const BYTES_IN_FRAME: usize = usize::MAX;
     type Drawn = DrawnTile;
 
-    fn maker(&self, ports: &ClientPorts, id: TileId, errand_sent: bool) -> Maker<MadeTile> {
+    fn maker(
+        &self,
+        ports: &ClientPorts,
+        id: TileId,
+        errand_sent: bool,
+        _held: Option<&Self::Drawn>,
+    ) -> Maker<MadeTile> {
         let (codec, paint) = (Arc::clone(&ports.codec), self.paint);
         Box::new(move |bytes| {
             make(codec, id, bytes, paint, errand_sent).unwrap_or_else(|why| Step::Done(Err(why)))

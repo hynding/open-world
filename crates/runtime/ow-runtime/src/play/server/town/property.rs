@@ -187,6 +187,11 @@ impl Houses {
         self.found.values().flatten()
     }
 
+    /// Has the houses of a tile be looked for again.
+    pub(in crate::play::server) fn forget(&mut self, tile: TileId) {
+        self.found.remove(&tile);
+    }
+
     /// The houses that have not come down.
     fn standing(&self) -> impl Iterator<Item = &House> + '_ {
         self.found.iter().flat_map(|(tile, houses)| {
@@ -540,7 +545,9 @@ impl PlayServer {
                     || self
                         .players
                         .values()
-                        .any(|player| apart(player.place, house.door).0 < SHUT_BEYOND_M);
+                        .map(|player| player.place)
+                        .chain(self.town.officers_inside())
+                        .any(|at| apart(at, house.door).0 < SHUT_BEYOND_M);
                 let wanted = match house.way_in {
                     _ if !stays => None,
                     Some(WayIn::Up(steps, less_deep_m) | WayIn::Halls(steps, less_deep_m)) => {

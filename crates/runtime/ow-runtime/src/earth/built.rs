@@ -1,5 +1,7 @@
 //! Streaming the built layer: buildings, roads, trees and place names.
 
+mod own;
+
 use super::footing::shade_material;
 use crate::Cleared;
 use crate::ClientPorts;
@@ -22,18 +24,19 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::InnerWall;
 use ow_built::{
-    Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, ComingDown,
-    DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, Frontages, GeoPoint,
-    HouseDoor, KerbBins, Label, Machine, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place,
-    ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook,
-    TreeSpecies, Wares, WayKind, Wings, add_buildings_part, add_displays, add_entrances,
-    add_fitting_models, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
-    add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
+    Awning, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials, Changed,
+    Changes, ComingDown, DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind,
+    Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U, PavedArea,
+    PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, SpeedSign,
+    StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings,
+    add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
+    add_house_numbers, add_porches, add_shop_names, add_speed_signs, add_stock, add_street_signs,
+    balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
     cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings, gardens_look_alike,
     hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
     is_large, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
-    shop_awnings, standing_parts, street_lights, street_lights_meshes, street_signs, street_tables,
-    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    shop_awnings, speed_signs, standing_parts, street_lights, street_lights_meshes, street_signs,
+    street_tables, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -260,6 +263,8 @@ impl Walls<'_> {
 /// One built tile held by the renderer.
 pub(crate) struct DrawnBuilt {
     parts: Vec<DrawnPart>,
+    /// What players have changed of it.
+    changed: Changed,
     /// The tile's trees, kept so that they can be drawn again when one
     /// comes down or is put back.
     trees: Arc<Vec<Tree>>,
@@ -292,7 +297,7 @@ pub(crate) struct DrawnBuilt {
     /// The numbers of those drawn with all there is to them, in order.
     modelled: Vec<u32>,
     /// The signs with the names of its streets.
-    street_names: Arc<Vec<StreetSign>>,
+    street_names: Arc<RoadSigns>,
     /// The tile with nothing but its barriers, poles and wires.
     lines: BuiltTile,
     /// The numbers of all of these that are down.
@@ -389,6 +394,8 @@ pub(crate) struct BuiltContent {
     large_ruins: BTreeMap<(TileId, u32), Building>,
     /// The blocks that something drawn on its own stands in place of.
     cleared: Vec<Cleared>,
+    /// What players have changed of the map.
+    changes: Arc<Changes>,
 }
 
 /// The base colour and the roughness of streets that are so wet, 0 to 1.
@@ -1423,6 +1430,21 @@ impl BuiltContent {
         Ok(if shown { fresh.coming } else { Vec::new() })
     }
 
+    /// Draws what stands along a tile's streets as it has been made.
+    fn place_models(
+        &mut self,
+        render: &mut dyn RenderPort,
+        drawn: &mut DrawnBuilt,
+        shown: bool,
+        made: MadeModels,
+    ) -> Result<(), RenderError> {
+        drawn.modelled = made.modelled;
+        for (part, pieces) in made.ready {
+            self.redraw_pieces(render, part, pieces, drawn, shown)?;
+        }
+        Ok(())
+    }
+
     /// Draws a tile's buildings again after a wall has been knocked out
     /// or put back. The tile keeps its old buildings if the new ones
     /// cannot be made.
@@ -1481,7 +1503,7 @@ struct MadeLook {
     buildings: BuiltMesh,
     /// All its surfaces in the end, in pieces that are ready for the renderer.
     ready: ReadySurfaces<Part>,
-    street_names: Arc<Vec<StreetSign>>,
+    street_names: Arc<RoadSigns>,
     /// What else there is to it when something has broken since, or been mended.
     fresh: Option<Fresh>,
 }
@@ -1802,6 +1824,7 @@ pub(crate) fn street_things(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting
         )
     });
     things.extend(tables);
+    tile.changed.change_things(&mut things);
     things
 }
 
@@ -1818,6 +1841,13 @@ fn wares_of(kind: u8) -> Wares {
     }
 }
 
+/// What is written on posts along the streets of a tile.
+#[derive(Debug, Default)]
+struct RoadSigns {
+    names: Vec<StreetSign>,
+    speeds: Vec<SpeedSign>,
+}
+
 /// What is only drawn on the buildings of a tile from near by, a step each.
 const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
     |look, tile| {
@@ -1830,7 +1860,10 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
         add_porches(&mut look.buildings, tile, &lost);
         clear_ruins(&mut look.buildings, from, tile, &lost);
     },
-    |look, _| add_street_signs(&mut look.buildings, &look.street_names),
+    |look, _| {
+        add_street_signs(&mut look.buildings, &look.street_names.names);
+        add_speed_signs(&mut look.buildings, &look.street_names.speeds);
+    },
     |look, tile| {
         if let Some((_, hedges)) = &mut look.plants {
             *hedges = hedges_mesh(tile, look.day);
@@ -1926,8 +1959,35 @@ pub(crate) struct MadeBuilt {
     meshes: Vec<(Part, BuiltMesh)>,
     /// The same once they are.
     ready: ReadySurfaces<Part>,
+    /// Of a tile that is made anew: how it looks from near by, and what stands along its streets
+    /// with all there is to it, where it was drawn so.
+    look: Option<MadeLook>,
+    models: Option<MadeModels>,
     low_m: f64,
     high_m: f64,
+}
+
+impl MadeBuilt {
+    /// Goes on to make it look as it did before it was made anew: from near by or not, and with
+    /// all there is to these of the things along its streets.
+    fn looking_as_before(
+        mut self,
+        id: TileId,
+        (near, modelled): (bool, Vec<u32>),
+        packer: MeshPacker,
+    ) -> Step<Result<Self, String>> {
+        if !modelled.is_empty() {
+            let models = self.drawn.models_look(id, modelled, packer);
+            self.models = Some(models().finish());
+        }
+        if !near {
+            return Step::Done(Ok(self));
+        }
+        Step::More(self.drawn.look(id, true, packer)).then(move |look| {
+            self.look = Some(look);
+            Step::Done(Ok(self))
+        })
+    }
 }
 
 /// The points of a road.
@@ -1980,7 +2040,7 @@ struct Making {
     lights: Vec<StreetLight>,
     marks: Vec<RoadMark>,
     things: Vec<Fitting>,
-    street_names: Vec<StreetSign>,
+    street_names: RoadSigns,
     buildings: BuiltMesh,
     meshes: Vec<(Part, BuiltMesh)>,
     doors: Vec<HouseDoor>,
@@ -2026,7 +2086,12 @@ const LOOKING: [Act<Making>; 3] = [
     |making| {
         making.things = street_things(&making.tile, &making.marks);
     },
-    |making| making.street_names = street_signs(&making.tile),
+    |making| {
+        making.street_names = RoadSigns {
+            names: street_signs(&making.tile),
+            speeds: speed_signs(&making.tile, &making.lights),
+        };
+    },
 ];
 
 /// Then its meshes are made, here or by an errand.
@@ -2155,11 +2220,11 @@ fn fronts_of(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<HouseFront> {
 fn make(
     id: TileId,
     bytes: &[u8],
-    cleared: &[Cleared],
+    laid_over: (&[Cleared], &Changes),
     damaged: Damaged,
     errand_sent: bool,
 ) -> Result<Step<Result<MadeBuilt, String>>, String> {
-    let making = begin(id, bytes, cleared, damaged)?;
+    let making = begin(id, bytes, laid_over, damaged)?;
     let drawn_here = if errand_sent { &DRAWING[..0] } else { &DRAWING };
     let acts = LOOKING.iter().chain(drawn_here).chain(&FINDING).copied();
     Ok(steps::go_through(making, acts, |making| {
@@ -2171,7 +2236,7 @@ fn make(
 fn begin(
     id: TileId,
     bytes: &[u8],
-    cleared: &[Cleared],
+    (cleared, changes): (&[Cleared], &Changes),
     damaged: Damaged,
 ) -> Result<Making, String> {
     let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
@@ -2180,6 +2245,7 @@ fn begin(
     }
     begin_sites(&mut tile);
     make_room(&mut tile, cleared);
+    tile.change(changes);
     let buildings = BuiltMesh::new(&tile);
     Ok(Making {
         id,
@@ -2188,7 +2254,7 @@ fn begin(
         lights: Vec::new(),
         marks: Vec::new(),
         things: Vec::new(),
-        street_names: Vec::new(),
+        street_names: RoadSigns::default(),
         buildings,
         meshes: Vec::new(),
         doors: Vec::new(),
@@ -2198,7 +2264,12 @@ fn begin(
 }
 
 /// What [`town_errand`] goes by.
-fn town_input(id: TileId, bytes: &[u8], cleared: &[Cleared], damaged: &Damaged) -> Vec<u8> {
+fn town_input(
+    id: TileId,
+    bytes: &[u8],
+    (cleared, changes): (&[Cleared], &Changes),
+    damaged: &Damaged,
+) -> Vec<u8> {
     let mut writer = ByteWriter::new();
     errands::put_tile_id(&mut writer, id);
     writer.varint(cleared.len() as u64);
@@ -2208,6 +2279,7 @@ fn town_input(id: TileId, bytes: &[u8], cleared: &[Cleared], damaged: &Damaged) 
         writer.f64(block.most_m2);
         writer.f64(block.fences_m);
     }
+    changes.write(&mut writer);
     writer.f64(damaged.day);
     writer.varint(damaged.felled.len() as u64);
     for (tree, look) in &damaged.felled {
@@ -2260,7 +2332,7 @@ const PARTS_SENT: [Part; 8] = [
 ];
 
 /// Reads what [`town_input`] wrote, as far as the bytes of the tile.
-fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Damaged), WireError> {
+fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Changes, Damaged), BadChanges> {
     let mut cleared = Vec::new();
     for _ in 0..reader.count(32)? {
         let (longitude_deg, latitude_deg) = (reader.f64()?, reader.f64()?);
@@ -2270,6 +2342,7 @@ fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Damaged), Wi
             fences_m: reader.f64()?,
         });
     }
+    let changes = Changes::read(reader)?;
     let day = reader.f64()?;
     let mut felled = Vec::new();
     for _ in 0..reader.count(5)? {
@@ -2297,7 +2370,7 @@ fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Damaged), Wi
         lights_down,
         lamps_out,
     };
-    Ok((cleared, damaged))
+    Ok((cleared, changes, damaged))
 }
 
 /// Makes the meshes of a built tile, as the errand that its maker leaves them
@@ -2305,8 +2378,8 @@ fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Damaged), Wi
 pub(crate) fn town_errand(input: &[u8]) -> Option<Vec<u8>> {
     let mut reader = ByteReader::new(input);
     let id = errands::tile_id(&mut reader)?;
-    let (cleared, damaged) = town_asked(&mut reader).ok()?;
-    let mut making = begin(id, reader.own_bytes().ok()?, &cleared, damaged).ok()?;
+    let (cleared, changes, damaged) = town_asked(&mut reader).ok()?;
+    let mut making = begin(id, reader.own_bytes().ok()?, (&cleared, &changes), damaged).ok()?;
     for act in LOOKING.iter().chain(&DRAWING) {
         act(&mut making);
     }
@@ -2386,6 +2459,7 @@ fn made_of(making: Making) -> MadeBuilt {
     MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),
+            changed: tile.changed,
             ruins: Ruins::of(&tile.buildings, &breached),
             wanted: None,
             trees: Arc::new(tile.trees),
@@ -2431,6 +2505,8 @@ fn made_of(making: Making) -> MadeBuilt {
         },
         meshes,
         ready: Vec::new(),
+        look: None,
+        models: None,
         low_m: f64::from(low),
         high_m: f64::from(high),
     }
@@ -2442,17 +2518,29 @@ impl TileContent for BuiltContent {
     // Streets and walls take about a third of a millisecond a kilobyte.
     const BYTES_IN_FRAME: usize = 16 * 1024;
 
-    fn maker(&self, _ports: &ClientPorts, id: TileId, errand_sent: bool) -> Maker<MadeBuilt> {
-        let cleared = self.cleared.clone();
+    fn maker(
+        &self,
+        ports: &ClientPorts,
+        id: TileId,
+        errand_sent: bool,
+        held: Option<&DrawnBuilt>,
+    ) -> Maker<MadeBuilt> {
+        let (cleared, changes) = (self.cleared.clone(), Arc::clone(&self.changes));
         let damaged = self.damaged(id);
+        let was = held.map(|held| (held.near, held.modelled.clone()));
+        let packer = ports.render.mesh_packer();
         Box::new(move |bytes| {
-            make(id, bytes, &cleared, damaged, errand_sent)
+            make(id, bytes, (&cleared, &changes), damaged, errand_sent)
                 .unwrap_or_else(|why| Step::Done(Err(why)))
+                .then(move |made| match (made, was) {
+                    (Ok(made), Some(was)) => made.looking_as_before(id, was, packer),
+                    (made, _) => Step::Done(made),
+                })
         })
     }
 
     fn errand(&self, id: TileId, bytes: &[u8]) -> (&'static str, Vec<u8>) {
-        let input = town_input(id, bytes, &self.cleared, &self.damaged(id));
+        let input = town_input(id, bytes, (&self.cleared, &self.changes), &self.damaged(id));
         (errands::TOWN, input)
     }
 
@@ -2496,6 +2584,8 @@ impl TileContent for BuiltContent {
             mut drawn,
             meshes: _,
             ready,
+            look,
+            models,
             low_m,
             high_m,
         } = made;
@@ -2506,6 +2596,12 @@ impl TileContent for BuiltContent {
                 self.release(render, &drawn);
                 return Err(error.to_string());
             }
+        }
+        if let Some(look) = look {
+            let _ = self.place_look(render, &mut drawn, false, look);
+        }
+        if let Some(models) = models {
+            let _ = self.place_models(render, &mut drawn, false, models);
         }
         self.note_ruins(id, &drawn.buildings);
         // Something may have come down, or been put back, while the tile was
@@ -2519,6 +2615,28 @@ impl TileContent for BuiltContent {
             low_m,
             high_m,
         })
+    }
+
+    fn take_over(&mut self, old: &mut DrawnBuilt, new: &mut DrawnBuilt) {
+        let is_there = |shop: &u32| {
+            *shop < new.changed.had.0
+                && (new.buildings.get(*shop as usize)).is_some_and(|it| !it.footprint.is_empty())
+        };
+        // The goods of the shops that are still there: they stay in their windows.
+        for (which, (part, _)) in GOODS_M.iter().enumerate() {
+            let Some(goods) = old.goods.get_mut(which) else {
+                continue;
+            };
+            if !goods.shops.iter().all(is_there) {
+                continue;
+            }
+            let goods = std::mem::take(goods);
+            let its = old.parts.extract_if(.., |held| held.part == *part);
+            new.parts.extend(its);
+            if let Some(held) = new.goods.get_mut(which) {
+                *held = goods;
+            }
+        }
     }
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnBuilt, visible: bool) {
@@ -2586,6 +2704,10 @@ pub struct BuiltLayer {
     modelling: Option<(TileId, TaskId)>,
     /// The parts of buildings that are on their way down.
     falling: Falling,
+    /// Whether the changes of the map are others since the tiles were looked through for them.
+    has_new_changes: bool,
+    /// How often each tile has been made anew because the changes were others.
+    renewals: BTreeMap<TileId, u32>,
 }
 
 impl BuiltLayer {
@@ -2605,6 +2727,8 @@ impl BuiltLayer {
             stocking: None,
             modelling: None,
             falling: Falling::default(),
+            has_new_changes: false,
+            renewals: BTreeMap::new(),
         }
     }
 
@@ -2636,6 +2760,57 @@ impl BuiltLayer {
     pub fn leave_out(&mut self, cleared: &[Cleared]) {
         self.tiles
             .rework_content(|content| content.cleared = cleared.to_vec());
+    }
+
+    /// Has the map be changed like this from now on. The tiles that are held and are otherwise
+    /// are made anew, one after another, and are drawn as they are until then.
+    pub fn change(&mut self, changes: Changes) {
+        let mut is_new = false;
+        self.tiles.rework_content(|content| {
+            is_new = changes != *content.changes;
+            if is_new {
+                content.changes = Arc::new(changes);
+            }
+        });
+        self.has_new_changes |= is_new;
+    }
+
+    /// Whether every tile that is held is as the changes of the map have it.
+    pub(crate) fn has_every_change(&self) -> bool {
+        !self.has_new_changes && !self.tiles.is_renewing()
+    }
+
+    /// Looks which tiles are to be made anew: when the changes are new, and when a tile has
+    /// come that may have been begun before they were.
+    fn renew_changed(&mut self) {
+        let placed = self.tiles.take_placed();
+        for (id, _) in placed.iter().filter(|(_, was_held)| *was_held) {
+            *self.renewals.entry(*id).or_insert(0) += 1;
+            // What is being made of it is of the tile as it was.
+            self.looking.take_if(|(of, _)| of == id);
+            self.stocking.take_if(|(of, ..)| of == id);
+            self.modelling.take_if(|(of, _)| of == id);
+        }
+        if !self.has_new_changes && placed.is_empty() {
+            return;
+        }
+        self.has_new_changes = false;
+        let mut changes = Arc::default();
+        self.tiles
+            .rework_content(|content| changes = Arc::clone(&content.changes));
+        let otherwise = self.tiles.held().filter(|(id, drawn, _)| {
+            let listed = Listed {
+                id: *id,
+                buildings: &drawn.buildings,
+                trees: &drawn.trees,
+                barriers: &drawn.lines.barriers,
+            };
+            drawn.changed.would_change(&listed, &changes)
+        });
+        let mut stale: Vec<(bool, TileId)> = otherwise.map(|(id, _, shown)| (shown, id)).collect();
+        // Those that are seen first, and of those the finest.
+        stale.sort_by_key(|(shown, id)| (!shown, std::cmp::Reverse(id.level)));
+        self.tiles.renew(stale.into_iter().map(|(_, id)| id));
     }
 
     /// Has `pace` times as many tiles taken in with a frame as the settings say.
@@ -2695,7 +2870,7 @@ impl BuiltLayer {
 
     /// True once nothing more will change for the current view.
     pub fn is_settled(&self) -> bool {
-        self.tiles.is_settled()
+        self.tiles.is_settled() && self.has_every_change()
     }
 
     /// Whether the source of the tiles could not be reached when last asked.
@@ -2894,10 +3069,7 @@ impl BuiltLayer {
             let Some(made) = made.take().filter(|made| made.down == drawn.lights_down) else {
                 return;
             };
-            drawn.modelled = made.modelled;
-            for (part, pieces) in made.ready {
-                let _ = content.redraw_pieces(ports.render.as_mut(), part, pieces, drawn, shown);
-            }
+            let _ = content.place_models(ports.render.as_mut(), drawn, shown, made);
         });
     }
 
@@ -3240,6 +3412,19 @@ impl BuiltLayer {
             })
     }
 
+    /// How often a tile has been made anew because the map was changed, for whoever keeps
+    /// something that was made of it.
+    pub(crate) fn renewals_of(&self, tile: TileId) -> u32 {
+        self.renewals.get(&tile).copied().unwrap_or(0)
+    }
+
+    /// The same of the tiles together that touch an area.
+    pub(crate) fn renewals_in(&self, area: &GeoRect) -> u32 {
+        let touching = self.renewals.iter();
+        let touching = touching.filter(|(id, _)| id.bounds().intersects(area));
+        touching.map(|(_, times)| times).sum()
+    }
+
     /// The level of the tile being drawn at a place.
     pub(crate) fn level_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<u8> {
         self.tiles.finest_shown_at(latitude_rad, longitude_rad)
@@ -3374,6 +3559,9 @@ impl BuiltLayer {
         let mut near = Vec::new();
         for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
             for (index, tree) in drawn.trees.iter().enumerate() {
+                if tree.is_gone() {
+                    continue;
+                }
                 let foot = Geodetic::from_degrees(
                     tree.point.latitude_deg,
                     tree.point.longitude_deg,
@@ -3411,7 +3599,8 @@ impl BuiltLayer {
                     (tree.point.latitude_deg - place.latitude_deg()) * north_m,
                     f64::from(tree.base_m) - place.height_m,
                 );
-                if away.length() < within_m && look_of(&drawn.felled, index) == TreeLook::Standing {
+                let stands = !tree.is_gone() && look_of(&drawn.felled, index) == TreeLook::Standing;
+                if away.length() < within_m && stands {
                     near.push(((id, index), *tree));
                 }
             }
@@ -3425,6 +3614,9 @@ impl BuiltLayer {
         let mut near = Vec::new();
         for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
             for (index, tree) in drawn.trees.iter().enumerate() {
+                if tree.is_gone() {
+                    continue;
+                }
                 let foot = Geodetic::from_degrees(
                     tree.point.latitude_deg,
                     tree.point.longitude_deg,
@@ -3490,7 +3682,7 @@ impl BuiltLayer {
                     .filter(|road| road.points.iter().any(|at| is_near(at.point))),
             );
             for (index, tree) in drawn.trees.iter().enumerate() {
-                if !is_near(tree.point) {
+                if tree.is_gone() || !is_near(tree.point) {
                     continue;
                 }
                 let crown = Geodetic::from_degrees(
@@ -3723,6 +3915,7 @@ impl BuiltLayer {
         // The shared materials live as long as the layer; the
         // renderer frees them with everything else when it shuts down.
         self.tiles.update(ports, inbox, view, error_scale);
+        self.renew_changed();
     }
 }
 
@@ -3814,7 +4007,7 @@ mod tests {
         bytes: &[u8],
         problems: &mut ProblemLog,
     ) -> Result<Built<DrawnBuilt>, String> {
-        let made = content.maker(ports, id, false)(bytes).finish()?;
+        let made = content.maker(ports, id, false, None)(bytes).finish()?;
         let made = BuiltContent::pack(id, made, ports.render.mesh_packer()).finish();
         content.place(ports, id, made, problems)
     }
@@ -3859,12 +4052,36 @@ mod tests {
             most_m2: 50.0,
             fences_m: 10.0,
         }];
+        // One tree has gone, and another has come.
+        let changes = Changes {
+            taken: vec![ow_built::Taken {
+                kind: ow_built::TakenKind::Tree,
+                at: tile.trees[1].point,
+            }],
+            added: vec![ow_built::Added {
+                thing: ow_built::MapThing::Tree {
+                    species: TreeSpecies::ALL[1],
+                    height_m: 7.0,
+                    crown_m: 2.0,
+                },
+                at: tile.trees[2].point,
+                base_m: 0.0,
+                facing_rad: 0.0,
+            }],
+        };
         let made = |errand_sent| {
-            let made = make(tile.id, &bytes, &cleared, damaged(), errand_sent).unwrap();
+            let made = make(
+                tile.id,
+                &bytes,
+                (&cleared, &changes),
+                damaged(),
+                errand_sent,
+            )
+            .unwrap();
             made.finish().unwrap()
         };
         let mut apart = made(true);
-        let input = town_input(tile.id, &bytes, &cleared, &damaged());
+        let input = town_input(tile.id, &bytes, (&cleared, &changes), &damaged());
         let brought = town_errand(&input).unwrap();
         BuiltContent::join(&mut apart, &brought).unwrap();
         assert!(!apart.meshes.is_empty());
@@ -4242,7 +4459,7 @@ mod tests {
         let id = tile.id;
         let mut ports = ClientPorts::null();
         let mut content = BuiltContent::default();
-        let made = content.maker(&ports, id, false)(&tile.encode())
+        let made = content.maker(&ports, id, false, None)(&tile.encode())
             .finish()
             .unwrap();
         let mut felled = Condition::AS_BUILT;
@@ -4437,5 +4654,90 @@ mod tests {
         content.note_ruins(id, &tile.buildings);
         assert!(content.large_ruins.is_empty());
         assert_eq!(content.breached(above, &[house]), Breached::default());
+    }
+
+    #[test]
+    fn what_a_look_meets_is_taken_away_and_put_elsewhere_while_it_is_drawn() {
+        use ow_built::{Added, Taken, TakenKind};
+        use ow_port_geodata::TileAddress;
+        use ow_world::{QualityTier, TilesetIndex};
+        let (north, east) = (34.0_f64, -118.5_f64);
+        let id = TileId::containing(15, north.to_radians(), east.to_radians());
+        let middle = id.bounds().center();
+        let mut tile = tile_with_trees();
+        tile.id = id;
+        for (step, tree) in tile.trees.iter_mut().enumerate() {
+            tree.point = GeoPoint::new(
+                middle.longitude_deg() + step as f64 * 1e-4,
+                middle.latitude_deg(),
+            );
+        }
+        let mut index = TilesetIndex::new(BUILT_LAYER, "base", 65, "test");
+        index.add_range(id.level, id.x, id.y, id.x, id.y);
+        let mut geodata = ow_null::NullGeodata::new();
+        geodata.insert_index(BUILT_LAYER, "base", index.to_text().into_bytes());
+        let address = TileAddress {
+            layer: BUILT_LAYER.to_owned(),
+            state: "base".to_owned(),
+            level: id.level,
+            x: id.x,
+            y: id.y,
+        };
+        geodata.insert_tile(address, tile.encode());
+        let mut ports = ClientPorts::null();
+        ports.geodata = Box::new(geodata);
+        let mut layer = BuiltLayer::new("base", QualityTier::High.settings(false));
+        let at = Geodetic::new(middle.latitude_rad, middle.longitude_rad, 30.0);
+        let frame = ow_geo::LocalFrame::at(at);
+        let view = View {
+            position: frame.origin,
+            forward: frame.up * -1.0,
+            up: frame.north,
+            fov_y_rad: 1.0,
+            aspect_ratio: 1.8,
+            viewport_height_px: 720.0,
+        };
+        let mut inbox = TileInbox::new();
+        let mut pass = |layer: &mut BuiltLayer| {
+            for _ in 0..200 {
+                inbox.collect(&mut ports, 0.1);
+                layer.update(&mut ports, &mut inbox, &view, 1.0);
+            }
+            assert!(layer.is_settled() && layer.has_finest_at(at.latitude_rad, at.longitude_rad));
+        };
+        pass(&mut layer);
+        // From above on the first tree, and from beside it on the second.
+        let down = frame.up * -1.0;
+        let own = layer.own_along(frame.origin, down, 100.0).unwrap();
+        assert!((own.far_m - 12.0).abs() < 0.5, "{}", own.far_m);
+        assert_eq!(
+            own.without.content,
+            ow_mods::Content::Without(TakenKind::Tree)
+        );
+        assert!(layer.own_along(frame.origin, frame.up, 100.0).is_none());
+        let beside = frame.origin + frame.up * -14.0 + frame.east * 3.0;
+        let second = layer.own_along(beside, frame.east, 100.0).unwrap();
+        assert!(second.without.at_deg.1 > own.without.at_deg.1);
+
+        let mut added: Added = crate::play::building::added_of(&own.put.unwrap()).unwrap();
+        added.at = GeoPoint::new(added.at.longitude_deg - 2e-4, added.at.latitude_deg);
+        layer.change(Changes {
+            taken: vec![Taken {
+                kind: TakenKind::Tree,
+                at: tile.trees[0].point,
+            }],
+            added: vec![added.clone()],
+        });
+        assert!(!layer.is_settled() && !layer.has_added(&added));
+        pass(&mut layer);
+        assert!(layer.has_added(&added));
+        assert_eq!(layer.renewals_of(id), 1);
+        assert!(layer.own_along(frame.origin, down, 100.0).is_none());
+        // What was put down is not the map's.
+        let over = frame.origin - frame.east * 18.5;
+        assert!(layer.own_along(over, down, 100.0).is_none());
+        layer.change(Changes::default());
+        pass(&mut layer);
+        assert!(layer.own_along(frame.origin, down, 100.0).is_some());
     }
 }

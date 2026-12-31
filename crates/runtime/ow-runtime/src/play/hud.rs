@@ -1153,9 +1153,14 @@ impl Hud {
     }
 
     /// The widgets for talk: the last things said, what the player is
-    /// typing to say, and a notice in the middle when the session has
+    /// typing to say, with the letters they could change to, and a notice in the middle when the session has
     /// ended or the server said no.
-    pub fn talk_widgets(lines: &[String], saying: Option<&str>, notice: &str) -> Vec<PlacedWidget> {
+    pub fn talk_widgets(
+        lines: &[String],
+        saying: Option<&str>,
+        letters: Option<&str>,
+        notice: &str,
+    ) -> Vec<PlacedWidget> {
         let text = |anchor, offset_px, text: String, size_px| PlacedWidget {
             anchor,
             offset_px,
@@ -1172,6 +1177,15 @@ impl Hud {
             let from = saying.chars().count().saturating_sub(SAY_SHOWN);
             let end: String = saying.chars().skip(from).collect();
             widgets.push(Self::told(format!("Say: {end}_")));
+            if let Some(letters) = letters {
+                widgets.push(text(
+                    Anchor::BottomLeft,
+                    [MARGIN_PX, y],
+                    format!("Left Alt: {letters}"),
+                    TEXT_PX - 2.0,
+                ));
+                y -= TEXT_PX + 2.0;
+            }
         }
         for line in lines.iter().rev().take(TALK_LINES) {
             widgets.push(text(
@@ -1542,6 +1556,7 @@ impl Hud {
             | PlayerActivity::JetSkiing
             | PlayerActivity::Riding
             | PlayerActivity::OnBus
+            | PlayerActivity::DrivingTrain
             | PlayerActivity::Passenger
             | PlayerActivity::OnTrain
             | PlayerActivity::Rescued

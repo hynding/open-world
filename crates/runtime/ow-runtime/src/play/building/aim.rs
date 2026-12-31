@@ -1,15 +1,17 @@
 //! Where something is put down: what a look meets, and where a thing goes there.
 
+use super::own::{Own, boxes_of, reaches_of};
 use crate::LandmarkModel;
 use crate::mods::landmark_of;
 use ow_assembly::{PieceShape, Solid};
+use ow_built::Added;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Vec3};
 use ow_mods::{Content, Does, Layout, Put};
 use ow_props::Prop;
 
 /// How far away something can be aimed at, in metres.
-const REACH_M: f64 = 160.0;
+pub(super) const REACH_M: f64 = 160.0;
 /// How far apart the ground is looked at along a look, as a share of how far that is, and at
 /// least, in metres.
 const STEP_SHARE: f64 = 0.02;
@@ -46,6 +48,11 @@ pub(crate) struct Site<'a> {
     /// How high the flat roof or the deck is, in metres above the ellipsoid, that somebody
     /// stands on whose feet are at a place.
     pub(crate) top_m: &'a dyn Fn(Geodetic) -> Option<f64>,
+    /// What of the map's own a look from an eye along one metre of the way meets first within
+    /// so many metres.
+    pub(crate) own: &'a dyn Fn(DVec3, DVec3, f64) -> Option<Own>,
+    /// Whether something of the map that was put down is drawn where it is.
+    pub(crate) stands: &'a dyn Fn(&Added) -> bool,
 }
 
 /// What a look meets.
@@ -54,7 +61,7 @@ pub(crate) struct Met {
     /// Where, in Earth-centred metres.
     at: DVec3,
     /// How far away, in metres.
-    far_m: f64,
+    pub(super) far_m: f64,
     /// The thing of the layout it is part of, by its number, or the ground.
     pub(crate) item: Option<usize>,
     /// Whether it is a building of the map.
@@ -88,8 +95,15 @@ struct Block {
 pub(super) struct Blocks(Vec<Block>);
 
 /// Where the foot of something is, once the ground there is known.
-pub(super) fn foot_of(put: &Put, ground_m: GroundM<'_>) -> Option<Geodetic> {
+pub(crate) fn foot_of(put: &Put, ground_m: GroundM<'_>) -> Option<Geodetic> {
     let foot = Geodetic::from_degrees(put.at_deg.0, put.at_deg.1, 0.0);
+    // What is like the map's says itself how high it is.
+    if let Content::Map { base_m, .. } = &put.content {
+        return Some(Geodetic {
+            height_m: *base_m,
+            ..foot
+        });
+    }
     let height_m = ground_m(foot.latitude_rad, foot.longitude_rad)? + put.raised_m;
     Some(Geodetic { height_m, ..foot })
 }
@@ -107,7 +121,8 @@ pub(crate) fn shape_of(layout: &Layout, put: &Put) -> Option<LandmarkModel> {
 fn reaches_m(layout: &Layout, put: &Put) -> (Vec3, Vec3) {
     let model = match &put.content {
         Content::Thing(word) => layout.model(word),
-        Content::Person { .. } => None,
+        Content::Map { thing, .. } => return reaches_of(&boxes_of(thing)),
+        Content::Person { .. } | Content::Without(_) => None,
     };
     match model {
         Some(model) => {
@@ -168,6 +183,19 @@ impl Blocks {
             let model = match &put.content {
                 Content::Thing(word) => layout.model(word),
                 Content::Person { .. } => None,
+                // There is nothing to meet where something was.
+                Content::Without(_) => continue,
+                Content::Map { thing, .. } => {
+                    let boxes = boxes_of(thing).into_iter();
+                    blocks.extend(boxes.map(|solid| Block {
+                        item: number,
+                        frame,
+                        turn,
+                        solid,
+                        prop: None,
+                    }));
+                    continue;
+                }
             };
             match model {
                 Some(model) => {
@@ -246,7 +274,7 @@ impl Blocks {
 
 /// The share of the way from one place to another at which a box is entered, and the way the
 /// side looks through which that is.
-fn enters(solid: &Solid, from: DVec3, to: DVec3) -> Option<(f64, DVec3)> {
+pub(super) fn enters(solid: &Solid, from: DVec3, to: DVec3) -> Option<(f64, DVec3)> {
     let back = solid.rotation.inverse();
     let own = |at: DVec3| {
         back.rotate((at - solid.middle.as_dvec3()).as_vec3())
@@ -405,7 +433,7 @@ pub(super) fn meet(
 /// apart.
 fn in_line(at: DVec3, layout: &Layout, but: Option<usize>, grid_m: f64) -> DVec3 {
     let first = (layout.puts().iter().enumerate())
-        .find(|(number, _)| Some(*number) != but)
+        .find(|(number, put)| Some(*number) != but && !put.content.is_of_map())
         .map(|(_, put)| put);
     let Some(first) = first else {
         return at;

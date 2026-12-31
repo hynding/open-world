@@ -2,7 +2,9 @@
 
 use crate::ClientPorts;
 use crate::play::lamps::{Shows, shown_by};
+use crate::primitives::crossing_light;
 use crate::signal_mesh::signal_light_mesh;
+use crate::train_mesh::crossing_light_mesh;
 use ow_math::DVec3;
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
@@ -13,11 +15,19 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How far from the eye lenses are lit, in metres.
 const SEEN_WITHIN_M: f64 = 400.0;
 
-/// The lit lenses of the traffic lights near the eye.
+/// What is lit: the lens of a traffic light, or the left or the right light of a level
+/// crossing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Lit {
+    Traffic(Shows),
+    Crossing { is_left: bool },
+}
+
+/// The lit lenses of the traffic lights and the level crossings near the eye.
 #[derive(Debug, Default)]
 pub(crate) struct SignalLayer {
-    lit: BTreeMap<NetId, (Shows, InstanceHandle)>,
-    meshes: BTreeMap<Shows, MeshHandle>,
+    lit: BTreeMap<NetId, (Lit, InstanceHandle)>,
+    meshes: BTreeMap<Lit, MeshHandle>,
     material: Option<MaterialHandle>,
 }
 
@@ -28,7 +38,7 @@ impl SignalLayer {
         let mut seen = BTreeSet::new();
         for entity in &snapshot.entities {
             let Appearance::Figure {
-                kind: StandIn::TrafficLight,
+                kind: kind @ (StandIn::TrafficLight | StandIn::CrossingSignal),
                 size,
                 color,
                 ground_drop,
@@ -37,8 +47,16 @@ impl SignalLayer {
             else {
                 continue;
             };
-            let shows = shown_by(color);
-            if shows.lamp.is_none() || entity.transform.translation.distance(eye) > SEEN_WITHIN_M {
+            let shows = if kind == StandIn::TrafficLight {
+                let shows = shown_by(color);
+                shows.lamp.map(|_| Lit::Traffic(shows))
+            } else {
+                crossing_light(color).map(|is_left| Lit::Crossing { is_left })
+            };
+            let Some(shows) = shows else {
+                continue;
+            };
+            if entity.transform.translation.distance(eye) > SEEN_WITHIN_M {
                 continue;
             }
             seen.insert(entity.id);
@@ -70,14 +88,17 @@ impl SignalLayer {
     fn desc(
         &mut self,
         render: &mut dyn RenderPort,
-        shows: Shows,
+        shows: Lit,
         (high_m, floor): (f32, f32),
     ) -> Result<InstanceDesc, RenderError> {
         // All of them are as high.
         let mesh = match self.meshes.get(&shows) {
             Some(mesh) => *mesh,
             None => {
-                let mesh = render.create_mesh(signal_light_mesh(high_m, floor, shows))?;
+                let mesh = render.create_mesh(match shows {
+                    Lit::Traffic(shows) => signal_light_mesh(high_m, floor, shows),
+                    Lit::Crossing { is_left } => crossing_light_mesh(is_left, floor),
+                })?;
                 self.meshes.insert(shows, mesh);
                 mesh
             }

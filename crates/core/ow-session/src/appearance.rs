@@ -402,11 +402,36 @@ pub enum StandIn {
     LookingOver,
     /// A person in the air on the way from one edge to another, hands ahead.
     Leaping,
+    /// A locomotive for passenger trains, its cab at -Z. The size is width, height above the
+    /// rails and length; the origin is on the rails under its middle, as for every car of a
+    /// train.
+    Locomotive,
+    /// A car with two decks for people.
+    PassengerCar,
+    /// One with a cab at -Z, to drive the train from.
+    CabCar,
+    /// A locomotive for freight trains, its cab at -Z.
+    FreightLocomotive,
+    /// A closed car for goods.
+    BoxCar,
+    /// A car with a tank on it.
+    TankCar,
+    /// A car for grain or gravel, open below.
+    HopperCar,
+    /// A low car with two containers on it, one on the other.
+    ContainerCar,
+    /// The post of a level crossing with its two lights, which are towards +Z, where the cars
+    /// wait. The origin is at its foot. The colour says which light is lit: red the left one,
+    /// green the right one, black neither.
+    CrossingSignal,
+    /// The arm of a level crossing. The size is its length, height and thickness; the origin is
+    /// where it turns, and it reaches out towards -X.
+    CrossingArm,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 133] = [
+    pub const ALL: [Self; 143] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -540,7 +565,32 @@ impl StandIn {
         Self::LookingRight,
         Self::LookingOver,
         Self::Leaping,
+        Self::Locomotive,
+        Self::PassengerCar,
+        Self::CabCar,
+        Self::FreightLocomotive,
+        Self::BoxCar,
+        Self::TankCar,
+        Self::HopperCar,
+        Self::ContainerCar,
+        Self::CrossingSignal,
+        Self::CrossingArm,
     ];
+
+    /// Whether it is a locomotive or a car of a train on a main line.
+    pub fn is_of_train(self) -> bool {
+        matches!(
+            self,
+            Self::Locomotive
+                | Self::PassengerCar
+                | Self::CabCar
+                | Self::FreightLocomotive
+                | Self::BoxCar
+                | Self::TankCar
+                | Self::HopperCar
+                | Self::ContainerCar
+        )
+    }
 
     /// Whether it is a whole person, who has looks of their own.
     pub fn is_person(self) -> bool {

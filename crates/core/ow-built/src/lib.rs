@@ -17,6 +17,7 @@ mod billboard;
 mod bridge;
 mod burials;
 mod car_park;
+mod changes;
 mod cladding;
 mod collection;
 mod corners;
@@ -64,6 +65,7 @@ mod runoff;
 mod shopfront;
 mod solid;
 mod species;
+mod speed_sign;
 mod stock;
 mod street_sign;
 mod style;
@@ -89,6 +91,10 @@ pub use billboard::lit_billboards;
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
+pub use changes::{
+    Added, BadChanges, Changed, Changes, Inside, Listed, MOST_CORNERS, MOST_INSIDE, MapThing,
+    OUTLINE_REACHES_M, Shell, Taken, TakenKind,
+};
 pub use cladding::{CladdingPicture, cladding_picture};
 pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before};
 pub use display::{Goods, Sells, add_displays};
@@ -163,6 +169,7 @@ pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_
 pub use runoff::runoff_mesh;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use species::{Dress, TreeSpecies};
+pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};
 pub use style::Style;
@@ -171,7 +178,7 @@ pub use terrace::{CHAIR_OUT_M, street_tables};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
-    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
+    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Trains, Tree, TreeKind,
 };
 pub use tree::trunk_tapers;
 pub use trim::balconies;

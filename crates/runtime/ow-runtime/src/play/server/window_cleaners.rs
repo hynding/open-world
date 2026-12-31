@@ -52,6 +52,13 @@ pub(super) struct WindowCleaners {
     seen: BTreeSet<TileId>,
 }
 
+impl WindowCleaners {
+    /// Has the walls of a tile be looked for again.
+    pub(super) fn forget(&mut self, tile: TileId) {
+        self.walls.remove(&tile);
+    }
+}
+
 /// What is known of the window cleaners, kept as a resource of the server's world for checks
 /// and tools to read.
 #[derive(Debug, Clone, PartialEq, Default)]

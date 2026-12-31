@@ -5,6 +5,7 @@
 //! back from its edge with an arm out over it. Everybody who holds the
 //! same tile works out the same lights, each with the same number.
 
+use crate::changes::TakenKind;
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{Footing, Plan, is_street_on_foot, square, squares};
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
@@ -299,6 +300,17 @@ impl Clear {
 
 /// The street lights of a tile.
 pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
+    let mut lights = lights_of_the_map(tile);
+    if !tile.changed.by.is_empty() && tile.id.level >= STREET_LIGHTS_FROM_LEVEL {
+        lights.retain(|light| !tile.changed.has_taken(TakenKind::Light, light.point));
+        lights.extend(tile.changed.lights());
+    }
+    lights
+}
+
+/// The street lights of a tile as the map has them, those too that somebody has taken away: no
+/// bench is to come in their place.
+pub(crate) fn lights_of_the_map(tile: &BuiltTile) -> Vec<StreetLight> {
     if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
         return Vec::new();
     }

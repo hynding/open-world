@@ -1,7 +1,7 @@
 //! Where people sit on what is open to view: a boat, a dinghy, a motorcycle
 //! or a bicycle, and where they stand on a scooter or a skateboard.
 
-use crate::bike_mesh::{SCOOTER_BELOW_M, SCOOTER_DECK_UP_M, SKATEBOARD_BELOW_M};
+use crate::bike_mesh::{SCOOTER_BELOW_M, SCOOTER_DECK_UP_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
 use crate::golf_cart_mesh::{BENCH_ASIDE, BENCH_BACK, BENCH_UP};
 use crate::horse_mesh::{HORSE_SEAT_AHEAD_SHARE, HORSE_SEAT_UP_SHARE};
 use crate::kayak_mesh::{HOLLOW_UP, SEAT_BACK};
@@ -109,6 +109,10 @@ pub(crate) fn seat(
         }
         // On a scooter or a skateboard the feet are on the deck, and nobody else has room.
         StandIn::Bike if size.x < SCOOTER_BELOW_M && number > 0 => return None,
+        // In roller skates, facing the way they go.
+        StandIn::Bike if size.x < SKATEBOARD_BELOW_M && size.z < SKATES_BELOW_M => {
+            (Vec3::new(0.0, size.y + HIPS_UP_M, 0.0), 0.0)
+        }
         // Across a skateboard, the left foot ahead.
         StandIn::Bike if size.x < SKATEBOARD_BELOW_M => {
             (Vec3::new(0.0, size.y + HIPS_UP_M, 0.0), -FRAC_PI_2)

@@ -161,6 +161,13 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
         PlayerActivity::Helicopter | PlayerActivity::Submerged => {
             &[("Up", Key::Space), ("Down", Key::C), ("Out", Key::E)]
         }
+        PlayerActivity::DrivingTrain => &[
+            ("Go", Key::W),
+            ("Brake", Key::S),
+            ("Out", Key::E),
+            ("Horn", Key::Space),
+            ("Ends", Key::Q),
+        ],
         PlayerActivity::OnBus
         | PlayerActivity::Passenger
         | PlayerActivity::OnTrain

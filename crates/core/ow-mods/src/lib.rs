@@ -47,6 +47,7 @@ mod files;
 mod items;
 mod kit;
 mod layout;
+mod map;
 mod parse;
 mod permission;
 mod rules;
@@ -62,6 +63,7 @@ pub use files::{
 pub use items::MOST_ITEMS;
 pub use kit::{KitGroup, KitModel, KitTheme, kit, kit_model};
 pub use layout::{Content, Layout, LayoutError, Put, rounded_deg};
+pub use map::{MOST_ADDED, MOST_TAKEN};
 pub use parse::{
     INTERFACE_VERSION, LONGEST_SCRIPT, LONGEST_TITLE, MOST_BYTES, Mod, ModError, Need, Version,
     fit_to_show,

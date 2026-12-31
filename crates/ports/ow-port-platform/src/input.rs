@@ -76,11 +76,15 @@ pub enum Key {
     Period,
     Slash,
     Backquote,
+    /// The key right of L on most keyboards.
+    Semicolon,
+    /// The key after that.
+    Quote,
 }
 
 impl Key {
     /// Every key, in the order they are declared.
-    pub const ALL: [Self; 71] = [
+    pub const ALL: [Self; 73] = [
         Self::A,
         Self::B,
         Self::C,
@@ -152,6 +156,8 @@ impl Key {
         Self::Period,
         Self::Slash,
         Self::Backquote,
+        Self::Semicolon,
+        Self::Quote,
     ];
 
     /// What a person calls the key, on a keyboard laid out as in the United
@@ -229,6 +235,8 @@ impl Key {
             Self::Period => "Full stop",
             Self::Slash => "Slash",
             Self::Backquote => "Backquote",
+            Self::Semicolon => "Semicolon",
+            Self::Quote => "Quote",
         }
     }
 

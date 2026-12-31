@@ -22,6 +22,7 @@
 mod bay;
 mod bottom;
 mod fishing;
+mod frog;
 mod group;
 mod grunion;
 mod haulout;
@@ -42,6 +43,7 @@ pub use bottom::{
     octopus_is_calm, octopus_may_flee,
 };
 pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
+pub use frog::{FROG_SHY_M, Frog, Startle, frog, frog_is_back};
 pub use group::{Animal, Group};
 pub use grunion::{GrunionNight, GrunionRules};
 pub use haulout::{HauloutRules, heave_rad, turned_rad};

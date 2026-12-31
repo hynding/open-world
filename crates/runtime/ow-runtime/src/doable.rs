@@ -218,6 +218,16 @@ fn ways(activity: PlayerActivity) -> Ways {
             ],
         ),
         PlayerActivity::Sleeping => ("Asleep", &[("Get up", USE, Use::Press)]),
+        PlayerActivity::DrivingTrain => (
+            "Driving a train",
+            &[
+                ("Go and brake", AHEAD, Use::Hold),
+                ("Set the points", SIDES, Use::Press),
+                ("Horn", UP, Use::Press),
+                ("Other end", &[Key::Q], Use::Press),
+                GET_OUT,
+            ],
+        ),
         PlayerActivity::OnBus
         | PlayerActivity::Passenger
         | PlayerActivity::OnTrain

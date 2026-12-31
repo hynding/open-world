@@ -1892,6 +1892,9 @@ fn trees_grown_as(
 ) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, tree) in tile.trees.iter().enumerate() {
+        if tree.is_gone() {
+            continue;
+        }
         let first = mesh.positions.len();
         let look = look(index as u32);
         match look {

@@ -98,6 +98,13 @@ pub(super) fn nearest_stem(
         })
 }
 
+impl Ladders {
+    /// Has the ladders be looked for again.
+    pub(super) fn forget(&mut self) {
+        self.settled.clear();
+    }
+}
+
 impl PlayServer {
     /// Learns of the ladders and escalators in the tiles that are here.
     pub(super) fn settle_ladders(&mut self) {

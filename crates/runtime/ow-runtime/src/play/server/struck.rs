@@ -207,7 +207,12 @@ impl PlayServer {
     pub(super) fn nudging(&self) -> Vec<Oncoming> {
         let reach_m = self.character_rules.radius_m as f32 - NUDGES_FROM_M;
         let trams = self.trams.oncoming(reach_m);
-        self.traffic.oncoming(reach_m).chain(trams).collect()
+        let trains = self.railway.oncoming(reach_m);
+        self.traffic
+            .oncoming(reach_m)
+            .chain(trams)
+            .chain(trains)
+            .collect()
     }
 
     /// Everything that moves fast enough to knock someone down.
@@ -246,6 +251,7 @@ impl PlayServer {
                 Craft::Cycle(_) | Craft::DockCycle(_) => ("a bicycle", BIKE_SIZE_M),
                 Craft::Scooter(_) => ("a scooter", SCOOTER_SIZE_M),
                 Craft::Skateboard(_) => ("a skateboard", SCOOTER_SIZE_M),
+                Craft::Skates(_) => ("a skater", SCOOTER_SIZE_M),
                 Craft::Horse { .. } => ("a horse", HORSE_SIZE_M),
                 Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
                 Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),
@@ -272,6 +278,7 @@ impl PlayServer {
         cars.chain(crafts)
             .chain(self.traffic.oncoming(TRAFFIC_REACH_M))
             .chain(self.trams.oncoming(TRAFFIC_REACH_M))
+            .chain(self.railway.oncoming(TRAFFIC_REACH_M))
             .chain(self.slides.oncoming(TRAFFIC_REACH_M))
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
             .collect()

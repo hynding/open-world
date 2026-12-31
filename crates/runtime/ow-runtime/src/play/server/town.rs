@@ -29,6 +29,7 @@ pub(super) mod guises;
 mod halls;
 mod homes;
 mod households;
+mod indoors;
 mod knock;
 mod law;
 mod lookout;
@@ -102,6 +103,7 @@ use super::traffic::{Stop, stops_of};
 use super::trail::Trail;
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
+use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
 use buskers::Music;
 pub(super) use company::on_foot;
@@ -687,6 +689,10 @@ pub(super) struct Town {
     officers: Vec<law::Officer>,
     /// Where the police saw each player last whom they look for.
     last_seen: BTreeMap<PeerId, Geodetic>,
+    /// Where officers inside a building have looked for each player since.
+    rooms_looked: BTreeMap<PeerId, Vec<Geodetic>>,
+    /// How many more places officers may feel for in this tick.
+    room_places: u32,
     /// How each player who is at the wheel drives, for the police on patrol.
     driven: BTreeMap<PeerId, patrol::Driven>,
     /// Their helicopters.
@@ -913,6 +919,8 @@ impl Town {
             driven_on_s: BTreeMap::new(),
             officers: Vec::new(),
             last_seen: BTreeMap::new(),
+            rooms_looked: BTreeMap::new(),
+            room_places: 0,
             driven: BTreeMap::new(),
             eyes: Vec::new(),
             law_watch: LawWatch::default(),
@@ -1342,6 +1350,24 @@ impl Town {
         }
     }
 
+    /// Has a tile that has been read again be settled anew. A shop that is where it was stays
+    /// open.
+    pub(super) fn renew(&mut self, tile: &BuiltTile, worked: &BuiltWork, world: &mut World) {
+        for unit in self.shops.iter_mut().filter(|unit| unit.tile == tile.id) {
+            let mut places = tile.places.iter().filter(|place| place.seed == unit.seed);
+            let door = places.find_map(|place| Self::keeper_place(tile, place));
+            if door.is_none_or(|(door, ..)| door != unit.door) {
+                for entity in unit.entities.drain(..) {
+                    world.despawn(entity);
+                }
+            }
+        }
+        self.halls.renew(tile.id, &worked.halls, world);
+        self.doors.remove(&tile.id);
+        self.mail.remove(&tile.id);
+        self.settled.remove(&tile.id);
+    }
+
     /// Puts out the shops of tiles that have arrived and notes their
     /// roads, and takes away the shops and people of tiles that have gone.
     /// Returns whether anything changed.
@@ -1432,7 +1458,10 @@ impl Town {
                         self.shops.len() - 1
                     }
                 };
-                Self::open_shop(&mut self.shops[index], tile, place, world, size);
+                let unit = &mut self.shops[index];
+                if unit.entities.is_empty() {
+                    Self::open_shop(unit, tile, place, world, size);
+                }
             }
             self.roads_arrive(tile);
         }
@@ -2190,13 +2219,20 @@ impl PlayServer {
         let stops = std::mem::take(&mut self.town.bus_stops);
         let mut open = self.traffic.open_buses();
         open.extend(self.trams.open_doors());
+        open.extend(self.railway.open_doors());
+        let mut tracks = self.trams.waiting_places().to_vec();
+        tracks.extend(self.railway.waiting_places());
         self.town.step_riders(
             dt,
             &stops,
-            self.trams.waiting_places(),
+            &tracks,
             &open,
-            |bus| self.traffic.is_running(bus) || self.trams.is_running(bus),
-            |at| self.trams.is_on_track(at),
+            |bus| {
+                self.traffic.is_running(bus)
+                    || self.trams.is_running(bus)
+                    || self.railway.is_running(bus)
+            },
+            |at| self.trams.is_on_track(at) || self.railway.is_on_track(at),
             &self.ground,
             context.world,
             context.ports.physics.as_mut(),
@@ -2632,6 +2668,7 @@ impl PlayServer {
                 | Effect::Look
                 | Effect::Line
                 | Effect::Skateboard
+                | Effect::Skates
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
                 | Effect::Paint { .. }
