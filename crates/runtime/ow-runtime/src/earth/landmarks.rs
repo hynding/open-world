@@ -9,7 +9,7 @@
 use super::clear_view::enters;
 use crate::landmarks::Kept;
 use crate::mods::added_by;
-use crate::pieces::pieces_mesh;
+use crate::pieces::{pieces_mesh, shining_mesh};
 use crate::play::STREET_COLORS;
 use crate::{ClientPorts, LandmarkModel, ModsHere, PlacedLandmark, RoomLight};
 use ow_assembly::{Piece, PieceShape, Ride, RideRun, Solid, TownspersonAt};
@@ -35,6 +35,12 @@ const WHOLE_LEAST_M: f64 = 350.0;
 /// How far past that it goes before it is drawn plainer, as a share, so
 /// that it does not flicker between the two.
 const WHOLE_SLACK: f64 = 1.1;
+/// Of a model of the library alone it is so many times its reach that it is drawn whole from,
+/// between these, in metres, and so many times its reach that it is drawn from at all: many
+/// small ones are put down together.
+const LIBRARY_WHOLE_WITHIN_REACHES: f64 = 150.0;
+const LIBRARY_WHOLE_M: (f64, f64) = (60.0, WHOLE_LEAST_M);
+const LIBRARY_SHOWN_WITHIN_REACHES: f64 = 1_500.0;
 /// From further off, pieces smaller than this share of its reach are left
 /// out.
 const PLAIN_LEAST_SHARE: f32 = 0.05;
@@ -76,6 +82,9 @@ struct Dressed {
 struct Meshes {
     model: Arc<LandmarkModel>,
     reach_m: f64,
+    /// From how near it is drawn whole, and from how near at all, in metres.
+    whole_m: f64,
+    shown_m: f64,
     /// All of it that stands still.
     whole: Dressed,
     /// Everything but the small pieces, for further off.
@@ -100,7 +109,8 @@ fn blocks_of(pieces: &[Piece]) -> Vec<(u32, Solid)> {
             let fills = match piece.shape {
                 PieceShape::Box => true,
                 PieceShape::Drum { top } | PieceShape::Prism { top, .. } => top > FILLS_FROM,
-                PieceShape::Gable { .. } | PieceShape::Dome => false,
+                // Nor does a model of the library: one sees past a bed or under a parasol.
+                PieceShape::Gable { .. } | PieceShape::Dome | PieceShape::Prop(_) => false,
             };
             fills && opaque >= 1.0 && sides[1] >= HIDES_FROM_M
         })
@@ -739,8 +749,8 @@ impl LandmarkLayer {
         } else {
             1.0
         };
-        let whole_m = (meshes.reach_m * WHOLE_WITHIN_REACHES).max(WHOLE_LEAST_M) * slack;
-        let look = if away >= SHOWN_WITHIN_M {
+        let whole_m = meshes.whole_m * slack;
+        let look = if away >= meshes.shown_m {
             Look::Hidden
         } else if away >= whole_m {
             Look::Plain
@@ -808,13 +818,39 @@ fn plain_pieces(pieces: &[Piece], reach_m: f32) -> impl Iterator<Item = &Piece> 
         .filter(move |piece| piece.extent_m() >= least_m)
 }
 
+/// The same piece as it is drawn from further off: a model of the library as the box it fills.
+fn plainer(piece: &Piece) -> Piece {
+    match piece.shape {
+        PieceShape::Prop(_) => Piece {
+            shape: PieceShape::Box,
+            ..*piece
+        },
+        _ => *piece,
+    }
+}
+
+/// From how near a model that reaches so far from its foot is drawn whole, and from how near
+/// at all, in metres.
+fn seen_from_m(pieces: &[Piece], reach_m: f64) -> (f64, f64) {
+    let is_library = |piece: &Piece| matches!(piece.shape, PieceShape::Prop(_));
+    if !pieces.is_empty() && pieces.iter().all(is_library) {
+        let (least_m, most_m) = LIBRARY_WHOLE_M;
+        let whole_m = (reach_m * LIBRARY_WHOLE_WITHIN_REACHES).clamp(least_m, most_m);
+        let shown_m = (reach_m * LIBRARY_SHOWN_WITHIN_REACHES).max(whole_m);
+        return (whole_m, shown_m.min(SHOWN_WITHIN_M));
+    }
+    let whole_m = (reach_m * WHOLE_WITHIN_REACHES).max(WHOLE_LEAST_M);
+    (whole_m, SHOWN_WITHIN_M)
+}
+
 /// The mesh of those, if there are any.
 fn plain_mesh(
     render: &mut dyn RenderPort,
     pieces: &[Piece],
     reach_m: f32,
 ) -> Result<Option<MeshHandle>, RenderError> {
-    let mesh = pieces_mesh(plain_pieces(pieces, reach_m));
+    let plain: Vec<Piece> = plain_pieces(pieces, reach_m).map(plainer).collect();
+    let mesh = pieces_mesh(&plain);
     if mesh.positions.is_empty() {
         return Ok(None);
     }
@@ -848,9 +884,12 @@ fn make_meshes(
         }
         cars.push(dressed);
     }
+    let (whole_m, shown_m) = seen_from_m(&pieces, reach_m.into());
     Ok(Meshes {
         model: Arc::clone(model),
         reach_m: f64::from(reach_m),
+        whole_m,
+        shown_m,
         whole,
         plain,
         cars,
@@ -866,15 +905,17 @@ fn dress(render: &mut dyn RenderPort, pieces: &[Piece]) -> Result<Dressed, Rende
             lights.push(light);
         }
     }
-    let paint = if pieces.iter().any(|piece| piece.light.is_none()) {
-        let mesh = pieces_mesh(pieces.iter().filter(|piece| piece.light.is_none()));
-        Some(render.create_mesh(mesh)?)
-    } else {
-        None
-    };
+    let unlit = shining_mesh(pieces, false);
+    let paint = (!unlit.positions.is_empty())
+        .then(|| render.create_mesh(unlit))
+        .transpose()?;
     let mut lamps = Vec::new();
     for light in lights {
-        let mesh = pieces_mesh(pieces.iter().filter(|piece| piece.light == Some(light)));
+        let of_it = pieces.iter().filter(|piece| piece.light == Some(light));
+        let mesh = shining_mesh(of_it, true);
+        if mesh.positions.is_empty() {
+            continue;
+        }
         lamps.push((
             render.create_mesh(mesh)?,
             render.create_material(MaterialDesc {

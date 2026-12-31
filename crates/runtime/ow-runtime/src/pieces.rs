@@ -3,6 +3,7 @@
 use ow_assembly::{Piece, PieceShape};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
+use ow_props::Prop;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// How many sides a drum is drawn with.
@@ -13,8 +14,25 @@ const DOME_BANDS: u32 = 5;
 
 /// One mesh of many pieces, coloured per vertex.
 pub(crate) fn pieces_mesh<'a>(pieces: impl IntoIterator<Item = &'a Piece>) -> MeshData {
+    mesh_of(pieces, None)
+}
+
+/// The mesh of what gives light of some pieces that are lit, with true, or of what does not of
+/// any: of a model of the library only its lamps do.
+pub(crate) fn shining_mesh<'a>(
+    pieces: impl IntoIterator<Item = &'a Piece>,
+    shines: bool,
+) -> MeshData {
+    mesh_of(pieces, Some(shines))
+}
+
+fn mesh_of<'a>(pieces: impl IntoIterator<Item = &'a Piece>, shines: Option<bool>) -> MeshData {
     let mut mesh = MeshData::default();
     for piece in pieces {
+        let is_prop = matches!(piece.shape, PieceShape::Prop(_));
+        if !is_prop && shines.is_some_and(|shines| shines != piece.light.is_some()) {
+            continue;
+        }
         match piece.shape {
             PieceShape::Box => {
                 let unit = crate::cuboid_mesh();
@@ -29,9 +47,51 @@ pub(crate) fn pieces_mesh<'a>(pieces: impl IntoIterator<Item = &'a Piece>) -> Me
             PieceShape::Prism { sides, top } => push_prism(&mut mesh, piece, sides, top),
             PieceShape::Gable { ridge } => push_gable(&mut mesh, piece, ridge),
             PieceShape::Dome => push_dome(&mut mesh, piece),
+            PieceShape::Prop(prop) => push_prop(&mut mesh, piece, prop, shines),
         }
     }
     mesh
+}
+
+/// Adds a model of the library, stretched to the size of the piece: all of it, or only the
+/// faces that give light or those that do not.
+fn push_prop(mesh: &mut MeshData, piece: &Piece, prop: Prop, shines: Option<bool>) {
+    let solid = prop.solid(piece.color);
+    let it = prop.measure();
+    let (middle, made) = ((it.low + it.high) * 0.5, it.high - it.low);
+    let times = |size: f32, made: f32| size / made.max(1e-6);
+    let times = Vec3::new(
+        times(piece.size.x, made.x),
+        times(piece.size.y, made.y),
+        times(piece.size.z, made.z),
+    );
+    let is_lit = |color: [f32; 4]| piece.light.is_some() && prop.shines(color, piece.color);
+    // Where each corner went, for those that are wanted.
+    let mut kept: Vec<Option<u32>> = Vec::with_capacity(solid.positions.len());
+    let corners = solid
+        .positions
+        .iter()
+        .zip(&solid.normals)
+        .zip(&solid.colors);
+    for ((position, normal), color) in corners {
+        if shines.is_some_and(|shines| shines != is_lit(*color)) {
+            kept.push(None);
+            continue;
+        }
+        kept.push(Some(mesh.positions.len() as u32));
+        let at = (Vec3::from_array(*position) - middle).mul_elements(times);
+        let out = piece.rotation.rotate(Vec3::from_array(*normal));
+        mesh.positions
+            .push((piece.center + piece.rotation.rotate(at)).to_array());
+        mesh.normals.push(out.to_array());
+        mesh.colors.push(*color);
+    }
+    for triangle in solid.indices.as_chunks::<3>().0 {
+        let [a, b, c] = triangle.map(|corner| kept.get(corner as usize).copied().flatten());
+        if let (Some(a), Some(b), Some(c)) = (a, b, c) {
+            mesh.indices.extend([a, b, c]);
+        }
+    }
 }
 
 /// Adds corners given for a solid one metre each way.

@@ -2,6 +2,7 @@
 //! from the hand.
 
 use super::{IRON, RUBBER, STEEL, WHITE, WOOD, at, lathe, lying};
+use crate::glow::LANTERN_GLASS;
 use crate::solid::{Color, Solid, round, shade};
 use ow_math::{Quat, Vec3};
 use std::f32::consts::TAU;
@@ -270,7 +271,7 @@ pub(crate) fn lantern(it: &mut Solid, color: Color) {
         it,
         &[(0.055, 0.043), (0.1, 0.055), (0.17, 0.04)],
         12,
-        [1.0, 0.72, 0.3, 1.0],
+        LANTERN_GLASS,
     );
     lathe(
         it,

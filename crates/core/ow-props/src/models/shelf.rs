@@ -3,6 +3,7 @@
 //! from the hand.
 
 use super::{IRON, RUBBER, STEEL, WHITE, WOOD, at, lathe, lying};
+use crate::glow::{CANDLE_FLAME, LAMPSHADE};
 use crate::solid::{Color, Solid, round, shade};
 use ow_math::{Quat, Vec3};
 use std::f32::consts::TAU;
@@ -779,7 +780,7 @@ pub(crate) fn table_lamp(it: &mut Solid, color: Color) {
         it,
         &[(0.25, 0.14), (0.42, 0.09), (0.42, 0.086), (0.252, 0.135)],
         18,
-        [0.9, 0.78, 0.55, 1.0],
+        LAMPSHADE,
     );
 }
 
@@ -956,7 +957,7 @@ pub(crate) fn candles(it: &mut Solid, color: Color) {
             foot + Vec3::Y * (high + 0.022),
             at(0.011, 0.028, 0.011),
             6,
-            &|_| [1.0, 0.66, 0.18, 1.0],
+            &|_| CANDLE_FLAME,
         );
     }
 }

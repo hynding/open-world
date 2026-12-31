@@ -1,6 +1,7 @@
 //! Parts, the joints between them, and where they all are.
 
 use ow_math::{Quat, Vec3};
+use ow_props::Prop;
 use std::fmt;
 
 /// The solid a piece is.
@@ -34,7 +35,13 @@ pub enum PieceShape {
     /// The upper half of a ball, standing on its flat side, as large as
     /// the piece along each axis.
     Dome,
+    /// A model of the library, as large as the piece along each axis, with
+    /// the piece's colour for its main one.
+    Prop(Prop),
 }
+
+/// A round solid has about so many triangles, and counts as one.
+const TRIANGLES_IN_WEIGHT: usize = 100;
 
 /// One solid of a part.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,6 +64,9 @@ pub struct Piece {
 
 /// How brightly a lamp shines, in candela per square metre.
 const LAMP_CD_M2: f32 = 900.0;
+/// The light of the lamps and flames on models of the library, as linear red,
+/// green and blue.
+const WARM: [f32; 3] = [1.0, 0.72, 0.38];
 
 impl Piece {
     /// A box that is not turned.
@@ -112,9 +122,30 @@ impl Piece {
             .turned(turn * Quat::from_rotation_y(lean))
     }
 
-    /// The same piece as a lamp that shines in its own colour.
+    /// A model of the library in its own size, with this main colour: `at`
+    /// is where its origin is, which for most is its foot.
+    pub fn prop(prop: Prop, at: Vec3, rotation: Quat, color: [f32; 4]) -> Self {
+        let it = prop.measure();
+        let middle = (it.low + it.high) * 0.5;
+        Self::new(
+            PieceShape::Prop(prop),
+            at + rotation.rotate(middle),
+            it.high - it.low,
+            color,
+        )
+        .turned(rotation)
+    }
+
+    /// The same piece as a lamp that shines in its own colour. Of a model of
+    /// the library it is the lamps and flames on it that shine.
     pub const fn lit(self) -> Self {
-        let [r, g, b, _] = self.color;
+        let [r, g, b] = match self.shape {
+            PieceShape::Prop(_) => WARM,
+            _ => {
+                let [r, g, b, _] = self.color;
+                [r, g, b]
+            }
+        };
         self.glowing([r * LAMP_CD_M2, g * LAMP_CD_M2, b * LAMP_CD_M2])
     }
 
@@ -131,6 +162,17 @@ impl Piece {
         self.center = by + rotation.rotate(self.center);
         self.rotation = rotation * self.rotation;
         self
+    }
+
+    /// How much of what a world can show it takes: 1 for a plain solid, and
+    /// more for a model of the library with many faces.
+    pub fn weight(&self) -> usize {
+        match self.shape {
+            PieceShape::Prop(prop) => (prop.measure().triangles)
+                .div_ceil(TRIANGLES_IN_WEIGHT)
+                .max(1),
+            _ => 1,
+        }
     }
 
     /// Its largest size along any of its axes, in metres.

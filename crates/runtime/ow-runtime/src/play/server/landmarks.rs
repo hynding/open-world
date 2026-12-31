@@ -18,7 +18,7 @@ use crate::mods::Added;
 use crate::pieces::pieces_mesh;
 use crate::play::{GroundTiles, MakeTiles};
 use crate::{LandmarkModel, PlacedLandmark, ServerContext};
-use ow_assembly::{Holding, Piece, Solid};
+use ow_assembly::{Holding, Piece, PieceShape, Solid};
 use ow_destruction::{
     Condition, Material, damage_from, energy_to_break_j, impact_energy_j, lengths,
 };
@@ -57,6 +57,8 @@ const STRUCK_LONG_M: f32 = 2.0;
 /// How thick the walls of what is made of metal are, in metres: beams and
 /// posts are hollow.
 const METAL_WALL_M: f64 = 0.005;
+/// How much of its box a model of the library is made of, as a share: a desk is mostly air.
+const LIBRARY_FILLS: f64 = 0.25;
 /// How far from its middle a car reaches up and down, in metres, and how near
 /// its side must come to a piece to strike it: a little more than a car
 /// covers in one tick at speed.
@@ -404,7 +406,11 @@ fn heavy(piece: &Piece, material: Material) -> (f64, f64) {
         }
         _ => thin * wide,
     };
-    (across_m2 * material.density_kg_m3(), long)
+    let filled = match piece.shape {
+        PieceShape::Prop(_) => LIBRARY_FILLS,
+        _ => 1.0,
+    };
+    (across_m2 * filled * material.density_kg_m3(), long)
 }
 
 /// The mass that has to give way for a piece to break, in kilograms. `None`
@@ -417,7 +423,9 @@ fn breaking_kg(piece: &Piece, material: Material) -> Option<f64> {
 }
 
 fn is_solid(piece: &Piece) -> bool {
-    piece.extent_m() >= SOLID_LEAST_M
+    // People walk over a rug.
+    let is_flat = matches!(piece.shape, PieceShape::Prop(prop) if prop.is_flat());
+    piece.extent_m() >= SOLID_LEAST_M && !is_flat
 }
 
 /// The shape of some pieces of a landmark to collide with, without those that
@@ -858,7 +866,15 @@ impl PlayServer {
         let mut loose = 0;
         for (number, (piece, (velocity, spin))) in all.enumerate() {
             let long_m = piece.size.x.max(piece.size.y).max(piece.size.z);
-            let count = (long_m / LOOSE_LONG_M).ceil().max(1.0) as usize;
+            // A chair stays one thing when it is knocked over, and looks as it did.
+            let whole = match piece.shape {
+                PieceShape::Prop(prop) => Some(PrimitiveShape::Prop(prop)),
+                _ => None,
+            };
+            let count = match whole {
+                Some(_) => 1,
+                None => (long_m / LOOSE_LONG_M).ceil().max(1.0) as usize,
+            };
             if loose + count > MOST_LOOSE {
                 break;
             }
@@ -867,7 +883,10 @@ impl PlayServer {
             let density_kg_m3 = kg_m * whole_m / f64::from(volume(piece)).max(1e-6);
             for part in lengths(piece.size, number as u64, count) {
                 let at = piece.center + piece.rotation.rotate(part.centre);
-                let size = part.size * LOOSE_SHARE;
+                let size = match whole {
+                    Some(_) => piece.size,
+                    None => part.size * LOOSE_SHARE,
+                };
                 let place: Transform = placed.place(at, piece.rotation);
                 self.damage.throw(
                     context,
@@ -875,7 +894,7 @@ impl PlayServer {
                     Shape::Cuboid {
                         half_extents_m: size * 0.5,
                     },
-                    (PrimitiveShape::Cuboid, size, piece.color),
+                    (whole.unwrap_or(PrimitiveShape::Cuboid), size, piece.color),
                     (material, density_kg_m3 as f32),
                     velocity,
                     spin,
