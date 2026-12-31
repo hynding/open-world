@@ -63,6 +63,7 @@ mod room;
 mod ruin;
 mod runoff;
 mod shopfront;
+mod solar;
 mod solid;
 mod species;
 mod speed_sign;
