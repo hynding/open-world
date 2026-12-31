@@ -465,6 +465,14 @@ impl PlayServer {
         })
     }
 
+    /// Whether a player at a game watches its marks to let go at the right moment.
+    pub(super) fn times_a_throw(&self, player: &Player) -> bool {
+        let set_up = player.at_pier.and_then(|at| self.pier.out.get(&at.stand));
+        set_up
+            .and_then(|set_up| set_up.game.as_ref())
+            .is_some_and(|game| !game.is_over() && game.standing().power.is_some())
+    }
+
     /// What is told to a player at a game, or before one.
     pub(super) fn pier_prompt(&self, player: &Player, hour: f64) -> Option<String> {
         if let Some(at) = player.at_pier {

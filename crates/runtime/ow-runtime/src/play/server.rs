@@ -4695,10 +4695,10 @@ impl PlayServer {
                         self.prompt(context.ports.physics.as_ref(), *peer, player, hour, seconds);
                     // Something just said is shown before what the use
                     // control would do; it gives way after a few seconds.
+                    // The marks of a throw that is being timed are not hidden by it.
+                    let is_timing = self.times_a_throw(player) || self.times_a_swing(*peer);
                     match &player.said {
-                        Some((said, until)) if context.clock.simulated_seconds() < *until => {
-                            said.clone()
-                        }
+                        Some((said, until)) if seconds < *until && !is_timing => said.clone(),
                         _ if self.is_pulled_out(player) => {
                             "A rip current pulls you out. Swim along the shore to leave it"
                                 .to_owned()
