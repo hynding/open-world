@@ -255,6 +255,7 @@ impl Recording {
             lifeguard_posts: Vec::new(),
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),
+            train_stations: Vec::new(),
             stations: super::server::RescueStations::default(),
             stables: Vec::new(),
             yards: Vec::new(),

@@ -36,6 +36,7 @@ fn is_followed(activity: PlayerActivity) -> bool {
             | PlayerActivity::Submerged
             | PlayerActivity::Passenger
             | PlayerActivity::OnBus
+            | PlayerActivity::DrivingTrain
     )
 }
 

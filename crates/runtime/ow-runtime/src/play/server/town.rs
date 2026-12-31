@@ -2178,13 +2178,20 @@ impl PlayServer {
         let stops = std::mem::take(&mut self.town.bus_stops);
         let mut open = self.traffic.open_buses();
         open.extend(self.trams.open_doors());
+        open.extend(self.railway.open_doors());
+        let mut tracks = self.trams.waiting_places().to_vec();
+        tracks.extend(self.railway.waiting_places());
         self.town.step_riders(
             dt,
             &stops,
-            self.trams.waiting_places(),
+            &tracks,
             &open,
-            |bus| self.traffic.is_running(bus) || self.trams.is_running(bus),
-            |at| self.trams.is_on_track(at),
+            |bus| {
+                self.traffic.is_running(bus)
+                    || self.trams.is_running(bus)
+                    || self.railway.is_running(bus)
+            },
+            |at| self.trams.is_on_track(at) || self.railway.is_on_track(at),
             &self.ground,
             context.world,
             context.ports.physics.as_mut(),

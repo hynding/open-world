@@ -265,6 +265,12 @@ pub enum Recipe {
     Parrot,
     /// An animal that eats something crisp out of a hand.
     Crunch,
+    /// The horn of a locomotive: five trumpets at once.
+    TrainHorn,
+    /// The wheels of a train on its rails, at [`Recipe::made_at`] metres a second.
+    TrainWheels,
+    /// The bell of a level crossing.
+    CrossingBell,
 
     /// A choice made.
     Tick,
@@ -299,7 +305,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 125] = [
+        const PLAIN: [Recipe; 128] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -421,6 +427,9 @@ impl Recipe {
             Purr,
             Parrot,
             Crunch,
+            TrainHorn,
+            TrainWheels,
+            CrossingBell,
             Tick,
             Open,
             Coins,
@@ -493,6 +502,8 @@ impl Recipe {
                 | FireHorn
                 | DirtBike
                 | Mudflow
+                | TrainWheels
+                | CrossingBell
         )
     }
 
@@ -632,6 +643,10 @@ impl Recipe {
             Purr => 52.0,
             Parrot => 80.0,
             Crunch => 56.0,
+            // 110 decibels at 30 m is what a locomotive's horn has to be at most.
+            TrainHorn => 136.0,
+            TrainWheels => 92.0,
+            CrossingBell => 94.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -661,6 +676,7 @@ impl Recipe {
             DirtBike => 5_600.0,
             Scrape => 10.0,
             Rolling => 4.0,
+            TrainWheels => 15.0,
             Swash => 1.5,
             _ => 1.0,
         }
@@ -895,6 +911,10 @@ impl Recipe {
             Purr => like((2.0, 4.5), (100.0, 900.0), (0.0, 0.5)),
             Parrot => like((0.4, 1.6), (900.0, 3_500.0), (0.0, 0.4)),
             Crunch => like((0.4, 1.6), (900.0, 5_000.0), (0.0, 1.0)),
+            // The chord of the five trumpets that most locomotives in the country have.
+            TrainHorn => pitched((1.5, 4.0), (300.0, 1_600.0), (300.0, 1_300.0), (0.0, 0.2)),
+            TrainWheels => like((2.0, 6.0), (100.0, 1_200.0), (0.0, 0.7)),
+            CrossingBell => like((1.0, 4.0), (600.0, 3_000.0), (0.0, 0.3)),
 
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -964,6 +984,8 @@ impl Recipe {
             FireHorn => "a fire alarm",
             Clank => "a clank of steel",
             Winch => "a winch",
+            TrainHorn => "a train's horn",
+            CrossingBell => "a level crossing's bell",
             Mudflow => "mud running",
             Help => "someone calls for help",
             PoliceRadio => "a police radio",
@@ -1093,6 +1115,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 119 + 28);
+        assert_eq!(Recipe::all().count(), 122 + 28);
     }
 }

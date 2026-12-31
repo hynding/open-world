@@ -97,12 +97,14 @@ pub enum NoiseKind {
     Purr,
     /// An animal ate out of somebody's hand.
     Crunch,
+    /// The driver of a train sounded its horn.
+    TrainHorn,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 28] = [
+    const PLAIN: [(Self, Recipe); 29] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -131,6 +133,7 @@ impl NoiseKind {
         (Self::Help, Recipe::Help),
         (Self::Purr, Recipe::Purr),
         (Self::Crunch, Recipe::Crunch),
+        (Self::TrainHorn, Recipe::TrainHorn),
     ];
 
     fn numbers(self) -> [u8; 3] {

@@ -6,6 +6,7 @@ mod fair;
 mod life;
 mod machines;
 mod moves;
+mod rails;
 mod ruin;
 mod steps;
 mod weather;
@@ -145,6 +146,9 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Purr => life::purr(),
         Parrot => life::parrot(),
         Crunch => life::crunch(),
+        TrainHorn => rails::train_horn(),
+        TrainWheels => rails::train_wheels(),
+        CrossingBell => rails::crossing_bell(),
 
         Tick => fair::tick(),
         Open => fair::open(),

@@ -31,6 +31,8 @@ const TOW_M_S: f64 = 4.0;
 /// How much further back the camera is behind a bus than behind a person,
 /// which has to clear all twelve metres of it.
 const BUS_DISTANCE: f64 = 3.6;
+/// The same behind the cab of a train, to see over the locomotive and along the track.
+const TRAIN_DISTANCE: f64 = 5.4;
 /// How far back it is of someone in a lift, as a share of that behind a person.
 const LIFT_DISTANCE: f64 = 0.05;
 /// Where the eyes of someone who rides a bus are, from its balance point: to
@@ -701,7 +703,10 @@ impl PlayControls {
         activity: PlayerActivity,
         room: &CameraRoom<'_>,
     ) -> (Geodetic, f64, f64) {
-        let in_seat = activity == PlayerActivity::OnBus && self.rig.kind == CameraKind::FirstPerson;
+        let in_seat = matches!(
+            activity,
+            PlayerActivity::OnBus | PlayerActivity::DrivingTrain
+        ) && self.rig.kind == CameraKind::FirstPerson;
         let seat = if in_seat {
             (followed.rotation * BUS_EYE_M).as_dvec3()
         } else {
@@ -746,6 +751,7 @@ impl PlayControls {
             PlayerActivity::Flying | PlayerActivity::Helicopter => PLANE_DISTANCE,
             PlayerActivity::Parachute => PARACHUTE_DISTANCE,
             PlayerActivity::OnBus => BUS_DISTANCE,
+            PlayerActivity::DrivingTrain => TRAIN_DISTANCE,
             // The view is that from the cabin.
             PlayerActivity::OnLift => LIFT_DISTANCE,
             // Indoors, with other horses close behind.

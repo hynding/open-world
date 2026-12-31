@@ -209,6 +209,7 @@ impl Surroundings {
             PlayerActivity::Diving | PlayerActivity::Submerged => Shut::Water,
             PlayerActivity::Driving
             | PlayerActivity::OnBus
+            | PlayerActivity::DrivingTrain
             | PlayerActivity::Passenger
             | PlayerActivity::OnLift
             | PlayerActivity::Flying
