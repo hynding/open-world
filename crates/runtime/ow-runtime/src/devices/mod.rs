@@ -725,7 +725,12 @@ impl Devices {
         };
         let verb = (self.using == Device::Touch).then_some("Tap");
         let mut told = status.clone();
-        told.prompt = words::reword(&status.prompt, verb, &name);
+        let asked = if self.using == Device::Keyboard {
+            status.prompt.clone()
+        } else {
+            words::without_rows_of_digits(&status.prompt)
+        };
+        told.prompt = words::reword(&asked, verb, &name);
         told.scenario_text = words::reword(&status.scenario_text, verb, &name);
         if let Some(line) = at_line
             && let Some(text) = told.panel.get_mut(line)
@@ -1359,7 +1364,10 @@ mod tests {
         let has = |labels: &[String], wanted: &str| labels.iter().any(|label| label == wanted);
         let in_cab = "To the pier: 1.2 km. Press E to get out, Q to be there at once";
         let cab = labels(PlayerActivity::OnBus, in_cab);
-        assert!(has(&cab, "Out") && has(&cab, "Q") && !has(&cab, "E"), "{cab:?}");
+        assert!(
+            has(&cab, "Out") && has(&cab, "Q") && !has(&cab, "E"),
+            "{cab:?}"
+        );
         let bucket = "Press F to let the water bucket down, E to jump out";
         let helicopter = labels(PlayerActivity::Helicopter, bucket);
         assert!(has(&helicopter, "F"), "{helicopter:?}");

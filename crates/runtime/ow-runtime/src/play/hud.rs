@@ -1423,7 +1423,10 @@ impl Hud {
         }
         // What the player is told or offered, in the middle above the
         // bars: a sentence to a line when it is long, the last lowest.
-        let lines = prompt_lines(&status.prompt);
+        let mut lines = prompt_lines(&status.prompt);
+        if self.crowded {
+            lines = packed(lines);
+        }
         let size = TEXT_PX + 4.0;
         for (above, line) in lines.iter().rev().enumerate() {
             let width = text_width_px(line, size);
@@ -1736,6 +1739,21 @@ pub(crate) fn prompt_lines(prompt: &str) -> Vec<String> {
         lines.push(rest.to_owned());
     }
     lines
+}
+
+/// Lines of a prompt with short ones put together, for a screen with little height.
+fn packed(lines: Vec<String>) -> Vec<String> {
+    let mut packed: Vec<String> = Vec::with_capacity(lines.len());
+    for line in lines {
+        match packed.last_mut() {
+            Some(last) if last.chars().count() + 1 + line.chars().count() <= PROMPT_LINE_CHARS => {
+                last.push(' ');
+                last.push_str(&line);
+            }
+            _ => packed.push(line),
+        }
+    }
+    packed
 }
 
 #[cfg(test)]
@@ -2290,6 +2308,23 @@ mod tests {
                 "Once more, and the police will come."
             ]
         );
+    }
+
+    #[test]
+    fn a_game_s_prompt_leaves_the_game_in_sight_on_a_phone() {
+        let prompt =
+            "Time left: 29 s. Points: 0. Walk to choose a hole. Tap Play to strike the gopher";
+        assert_eq!(prompt_lines(prompt).len(), 4);
+        assert_eq!(
+            packed(prompt_lines(prompt)),
+            [
+                "Time left: 29 s. Points: 0.",
+                "Walk to choose a hole.",
+                "Tap Play to strike the gopher"
+            ]
+        );
+        let short = "Time left: 29 s. Points: 0. Walk to choose a hole. Tap Play to strike";
+        assert_eq!(packed(prompt_lines(short)).len(), 2);
     }
 
     #[test]
