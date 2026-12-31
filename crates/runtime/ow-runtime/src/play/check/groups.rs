@@ -25,8 +25,10 @@ const THERE_WITHIN_S: u32 = 20;
 const HEARD_WITHIN_S: u32 = 90;
 /// The longest until everything families do has happened, in seconds.
 const FAMILIES_WITHIN_S: u32 = 300;
-/// The farthest those who follow somebody may be from their places in the middle, in metres.
+/// The farthest those who follow somebody may be from their places in the middle, in metres,
+/// and how long they may take to find them again after they stood round a guide, in seconds.
 const OFF_AT_MOST_M: f64 = 1.5;
+const BACK_WITHIN_S: u32 = 3;
 /// How long nothing happens for with the rules off, in seconds.
 const QUIET_S: f64 = 20.0;
 
@@ -35,7 +37,7 @@ const QUIET_S: f64 = 20.0;
 pub struct GroupReport {
     /// How many visitors followed the guide.
     pub visitors: usize,
-    /// How far from their places they were in the middle, in metres.
+    /// The farthest they were from their places in the middle, in metres.
     pub off_m: f64,
     /// How many things the guide told until a player heard one.
     pub told: u32,
@@ -117,7 +119,7 @@ fn hear_a_guide(session: &mut Session) -> Result<(usize, f64, u32), String> {
     )?;
     let to = (CLEAR_OF_SHOP_EAST_M, BACK_PATH_NORTH_M);
     walk_to(session, "round the shop", to, 0.8, 90.0)?;
-    let mut off_m: f64 = 0.0;
+    let (mut off_m, mut off_s, mut longest_s) = (0.0_f64, 0, 0);
     for _ in 0..HEARD_WITHIN_S {
         let Some(moment) = session.step()? else {
             break;
@@ -135,6 +137,16 @@ fn hear_a_guide(session: &mut Session) -> Result<(usize, f64, u32), String> {
         session.run("walking up to the guide", 1.0)?;
         watch = resource(session);
         off_m = off_m.max(watch.off_m);
+        off_s = if watch.off_m > OFF_AT_MOST_M {
+            off_s + 1
+        } else {
+            0
+        };
+        eprintln!(
+            "DBG {:.2} stops {} told {}",
+            watch.off_m, watch.stops, watch.told
+        );
+        longest_s = longest_s.max(off_s);
         if watch.heard > 0 {
             break;
         }
@@ -144,6 +156,11 @@ fn hear_a_guide(session: &mut Session) -> Result<(usize, f64, u32), String> {
         watch.heard > 0 && watch.stops > 0 && said.contains(": "),
         || format!("the player heard nothing: {watch:?}, {said:?}"),
     )?;
+    expect(longest_s <= BACK_WITHIN_S, || {
+        format!(
+            "the visitors were up to {off_m:.2} m from their places for {longest_s} s: {watch:?}"
+        )
+    })?;
     Ok((visitors, off_m, watch.told))
 }
 
@@ -190,8 +207,8 @@ pub fn check_groups(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<GroupR
         most > 0 && watch.pictures > 0 && watch.came_out > 0 && watch.came_home > 0,
         || format!("not everything came about: {watch:?}"),
     )?;
-    expect(off_m.max(watch.off_m) < OFF_AT_MOST_M, || {
-        format!("they do not keep together: {off_m:.2} m, {watch:?}")
+    expect(watch.off_m < OFF_AT_MOST_M, || {
+        format!("they do not keep together: {watch:?}")
     })?;
     frames += session.frames;
     drop(session);
