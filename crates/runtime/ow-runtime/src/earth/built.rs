@@ -436,9 +436,86 @@ fn flat_top_under(
         .max_by(f64::total_cmp)
 }
 
+/// How far a sloping roof goes out past its walls, how thick it is there, and in what steps along
+/// a line one is looked for, in metres. A line too long for that many steps takes longer ones.
+const OVERHANGS_M: f64 = 0.45;
+const EAVES_THICK_M: f64 = 0.3;
+const ROOF_STEP_M: f64 = 0.15;
+const MOST_ROOF_STEPS: f64 = 200.0;
+
+/// A sloping roof as what is looked past it takes it to be: it goes up from all its walls alike
+/// as far as it rises.
+struct Slopes<'a> {
+    corners: &'a [(f64, f64)],
+    rise_m: f64,
+    /// How much it rises for each metre from its walls.
+    slope: f64,
+}
+
+impl<'a> Slopes<'a> {
+    fn of(corners: &'a [(f64, f64)], rise_m: f64) -> Self {
+        let next = corners.iter().cycle().skip(1);
+        let longest_m = corners
+            .iter()
+            .zip(next)
+            .map(|(a, b)| ow_math::hypot(b.0 - a.0, b.1 - a.1))
+            .fold(0.1, f64::max);
+        let area_m2 = ow_math::polygon::signed_area_m2(corners).abs();
+        // Half as wide as the building is where it is a plain rectangle.
+        let half_m = (area_m2 / longest_m / 2.0).max(0.5);
+        Self {
+            corners,
+            rise_m,
+            slope: rise_m / half_m,
+        }
+    }
+
+    /// Whether a place so many metres over the top of the walls is in the roof.
+    fn holds(&self, at: (f64, f64), over_m: f64) -> bool {
+        if over_m > self.rise_m || over_m < -self.slope * OVERHANGS_M - EAVES_THICK_M {
+            return false;
+        }
+        let next = self.corners.iter().cycle().skip(1);
+        let edge_m = self
+            .corners
+            .iter()
+            .zip(next)
+            .map(|(a, b)| {
+                let (a, b) = ((a.0 - at.0, a.1 - at.1), (b.0 - at.0, b.1 - at.1));
+                let way = (b.0 - a.0, b.1 - a.1);
+                let length_2 = (way.0 * way.0 + way.1 * way.1).max(1e-9);
+                let t = (-(a.0 * way.0 + a.1 * way.1) / length_2).clamp(0.0, 1.0);
+                ow_math::hypot(a.0 + way.0 * t, a.1 + way.1 * t)
+            })
+            .fold(f64::MAX, f64::min);
+        if inside_footprint(self.corners, at) {
+            (0.0..=(edge_m * self.slope).min(self.rise_m)).contains(&over_m)
+        } else {
+            let top_m = -edge_m * self.slope;
+            edge_m < OVERHANGS_M && (top_m - EAVES_THICK_M..=top_m).contains(&over_m)
+        }
+    }
+
+    /// Which share of the way that goes so far east, north and up it is met, for one that begins
+    /// so many metres over the top of the walls, if it is and the way does not begin in it.
+    fn met(&self, (east, north, up): (f64, f64, f64), from_m: f64) -> Option<f64> {
+        let length_m = (east * east + north * north + up * up).sqrt();
+        let steps = (length_m / ROOF_STEP_M).ceil().clamp(1.0, MOST_ROOF_STEPS);
+        let is_in = |step: u32| {
+            let share = f64::from(step) / steps;
+            self.holds((east * share, north * share), from_m + up * share)
+        };
+        if is_in(0) {
+            return None;
+        }
+        let step = (1..=steps as u32).find(|step| is_in(*step))?;
+        Some(f64::from(step - 1) / steps)
+    }
+}
+
 /// How far from `from` towards `to` the first wall or roof of a building
 /// is, in metres, when the line meets one. Decks are open underneath and
-/// do not count, and a roof counts as level with the top of its walls.
+/// do not count.
 fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<f64> {
     let flat = Flat::around(from);
     let (east, north) = flat.of(GeoPoint {
@@ -455,19 +532,24 @@ fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<
     for building in buildings.iter().filter(|it| it.roof != Roof::Deck) {
         let base_m = f64::from(building.base_m);
         let top_m = base_m + f64::from(building.height_m);
-        if from.height_m.min(to.height_m) > top_m {
+        let rise_m = match building.roof {
+            Roof::Flat | Roof::Deck => 0.0,
+            Roof::Gabled | Roof::Hipped | Roof::Pyramid => f64::from(building.roof_height_m),
+        };
+        if from.height_m.min(to.height_m) > top_m + rise_m {
             continue;
         }
+        let over_m = if rise_m > 0.0 { OVERHANGS_M } else { 0.0 };
         // Nothing of it is on the line when it all lies to one side. Most
         // buildings do, so nothing is kept of them, and the look ends at the
         // first corners that show the building is not aside.
         let mut aside = [true; 4];
         for at in &building.footprint {
             let (e, n) = flat.of(*at);
-            aside[0] &= e < east.min(0.0);
-            aside[1] &= e > east.max(0.0);
-            aside[2] &= n < north.min(0.0);
-            aside[3] &= n > north.max(0.0);
+            aside[0] &= e < east.min(0.0) - over_m;
+            aside[1] &= e > east.max(0.0) + over_m;
+            aside[2] &= n < north.min(0.0) - over_m;
+            aside[3] &= n > north.max(0.0) + over_m;
             if aside == [false; 4] {
                 break;
             }
@@ -494,6 +576,12 @@ fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<
         if up != 0.0 {
             let share = (top_m - from.height_m) / up;
             if inside_footprint(&corners, (east * share, north * share)) {
+                meet(share);
+            }
+        }
+        if rise_m > 0.0 {
+            let slopes = Slopes::of(&corners, rise_m);
+            if let Some(share) = slopes.met((east, north, up), from.height_m - top_m) {
                 meet(share);
             }
         }
@@ -4020,6 +4108,16 @@ mod tests {
             along(&house, at(5.0, -9.0, 22.0), at(5.0, -1.0, 22.0)),
             None
         );
+        // A roof that slopes stands over the walls, highest in the middle, and out past them.
+        (house.roof, house.roof_height_m) = (Roof::Gabled, 2.5);
+        let roof = along(&house, at(5.0, -2.0, 27.0), at(5.0, 5.0, 27.0));
+        assert!(roof.is_some_and(|m| (3.7..4.1).contains(&m)), "{roof:?}");
+        let over = along(&house, at(5.0, -2.0, 28.6), at(5.0, 20.0, 28.6));
+        assert_eq!(over, None);
+        let eaves = along(&house, at(5.0, -0.3, 23.0), at(5.0, -0.3, 28.0));
+        assert!(eaves.is_some_and(|m| (2.3..2.9).contains(&m)), "{eaves:?}");
+        let past_them = along(&house, at(5.0, -0.6, 23.0), at(5.0, -0.6, 28.0));
+        assert_eq!(past_them, None);
         // Under a pier's deck there is no wall.
         house.roof = Roof::Deck;
         assert_eq!(along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0)), None);
