@@ -4,11 +4,10 @@
 //! counter, a table, a sofa and a bookcase, each with its back to a wall with room for it, the
 //! same for everybody who holds the same tile. They are solid.
 
-use crate::finish::{add_picture, add_rug};
-use crate::home::Placed;
+use crate::home::holes_on;
 use crate::mesh::{BuiltMesh, Hole, Site, linear};
-use ow_math::hypot;
 use ow_math::polygon::holds_point;
+use ow_math::{SeededRng, hypot};
 use ow_props::Prop;
 
 /// A place in metres east and north of a building's first corner.
@@ -35,6 +34,8 @@ struct Piece {
     parts: &'static [Part],
     /// How it looks, with its main colour as sRGB.
     model: (Prop, [u8; 3]),
+    /// How else it looks in some homes. These are as large.
+    others: &'static [(Prop, [u8; 3])],
 }
 
 const fn part(across_m: (f64, f64), out_m: (f64, f64), up_m: (f64, f64), color: [u8; 3]) -> Part {
@@ -164,6 +165,16 @@ impl Story {
         };
         numbers.iter().filter_map(|number| PIECES.get(*number))
     }
+
+    /// What stands there besides, the first of them chosen by the home's own number.
+    fn more(self, seed: u64) -> impl Iterator<Item = &'static Piece> {
+        let more: &'static [Piece] = match self {
+            Self::All | Self::Ground => &MORE_BELOW,
+            Self::Upper => &MORE_ABOVE,
+        };
+        let from = SeededRng::new(seed).index(more.len());
+        more.iter().cycle().skip(from).take(more.len())
+    }
 }
 
 /// What a home has, the first the farthest from its door.
@@ -173,44 +184,216 @@ const PIECES: [Piece; 7] = [
         off_wall_m: 0.02,
         parts: &BED,
         model: (Prop::Bed, BLANKET),
+        others: &[
+            (Prop::SoftBed, [150, 142, 132]),
+            (Prop::BrassBed, [156, 82, 74]),
+            (Prop::Bed, [122, 142, 112]),
+            (Prop::SoftBed, [82, 98, 122]),
+            (Prop::BrassBed, [96, 118, 156]),
+        ],
     },
     Piece {
         size_m: (1.6, 0.6),
         off_wall_m: 0.02,
         parts: &WARDROBE,
         model: (Prop::Wardrobe, WALNUT),
+        others: &[(Prop::Wardrobe, PINE), (Prop::Wardrobe, CUPBOARD)],
     },
     Piece {
         size_m: (2.4, 0.6),
         off_wall_m: 0.02,
         parts: &KITCHEN,
         model: (Prop::Kitchen, CUPBOARD),
+        others: &[
+            (Prop::Kitchen, [112, 134, 122]),
+            (Prop::Kitchen, PINE),
+            (Prop::Kitchen, [88, 104, 124]),
+        ],
     },
     Piece {
         size_m: (1.4, 0.8),
         off_wall_m: 1.0,
         parts: &TABLE,
         model: (Prop::DiningTable, PINE),
+        others: &[
+            (Prop::RoundTable, WALNUT),
+            (Prop::DiningTable, WALNUT),
+            (Prop::RoundTable, [214, 206, 192]),
+        ],
     },
     Piece {
         size_m: (1.9, 0.85),
         off_wall_m: 0.05,
         parts: &COUCH,
         model: (Prop::Couch, SOFA),
+        others: &[
+            (Prop::LeatherSofa, [118, 70, 44]),
+            (Prop::SlimSofa, [84, 110, 130]),
+            (Prop::Couch, [146, 92, 74]),
+            (Prop::SlimSofa, [176, 146, 84]),
+            (Prop::LeatherSofa, [58, 50, 48]),
+        ],
     },
     Piece {
         size_m: (1.0, 0.3),
         off_wall_m: 0.02,
         parts: &BOOKCASE,
         model: (Prop::Bookcase, WALNUT),
+        others: &[
+            (Prop::OpenShelves, PINE),
+            (Prop::Bookcase, [206, 198, 184]),
+            (Prop::OpenShelves, DARK_WALNUT),
+        ],
     },
     Piece {
         size_m: (2.3, 1.9),
         off_wall_m: 0.0,
         parts: &BATHROOM,
         model: (Prop::Bathroom, PLASTER),
+        others: &[],
     },
 ];
+
+/// A piece that is one box to whoever walks into it.
+const fn boxed(
+    prop: Prop,
+    size_m: (f64, f64),
+    parts: &'static [Part],
+    others: &'static [(Prop, [u8; 3])],
+) -> Piece {
+    let color = match parts {
+        [first, ..] => first.color,
+        [] => WALNUT,
+    };
+    Piece {
+        size_m,
+        off_wall_m: 0.03,
+        parts,
+        model: (prop, color),
+        others,
+    }
+}
+
+const TELEVISION: [Part; 2] = [
+    part((0.0, 1.5), (0.0, 0.42), (0.0, 0.47), WALNUT),
+    part((0.15, 1.35), (0.15, 0.3), (0.47, 1.16), BLACK),
+];
+const HEARTH: [Part; 1] = [part((0.0, 1.5), (0.0, 0.4), (0.0, 1.22), CUPBOARD)];
+const FRIDGE: [Part; 1] = [part((0.0, 0.75), (0.0, 0.72), (0.0, 1.78), CUPBOARD)];
+const WASHER: [Part; 1] = [part((0.0, 0.6), (0.0, 0.6), (0.0, 0.85), CUPBOARD)];
+const EASY_CHAIR: [Part; 2] = [
+    part((0.0, 0.76), (0.0, 0.3), (0.0, 1.15), SOFA),
+    part((0.0, 0.76), (0.3, 0.75), (0.0, 0.45), SOFA),
+];
+const DRAWERS: [Part; 1] = [part((0.0, 1.05), (0.0, 0.48), (0.0, 0.94), WALNUT)];
+const DESK: [Part; 2] = [
+    part((0.0, 1.2), (0.0, 0.5), (0.0, 0.76), WALNUT),
+    part((0.35, 0.85), (0.5, 0.84), (0.0, 0.45), PINE),
+];
+const LAMP: [Part; 2] = [
+    part((0.08, 0.32), (0.08, 0.32), (0.0, 1.2), [196, 164, 112]),
+    part((0.0, 0.4), (0.0, 0.4), (1.2, 1.55), [196, 164, 112]),
+];
+const TUB: [Part; 1] = [part((0.2, 0.5), (0.2, 0.5), (0.0, 0.9), [152, 96, 70])];
+const LAUNDRY: [Part; 1] = [part((0.0, 0.42), (0.0, 0.5), (0.0, 0.5), PINE)];
+
+/// What there is besides where there is still room for it: below, and upstairs.
+const MORE_BELOW: [Piece; 7] = [
+    boxed(
+        Prop::TelevisionStand,
+        (1.5, 0.42),
+        &TELEVISION,
+        &[
+            (Prop::TelevisionStand, PINE),
+            (Prop::TelevisionStand, BLACK),
+        ],
+    ),
+    boxed(
+        Prop::Refrigerator,
+        (0.75, 0.72),
+        &FRIDGE,
+        &[
+            (Prop::Refrigerator, STEEL),
+            (Prop::Refrigerator, [142, 178, 172]),
+        ],
+    ),
+    boxed(
+        Prop::WingChair,
+        (0.76, 0.75),
+        &EASY_CHAIR,
+        &[
+            (Prop::WingChair, [150, 72, 58]),
+            (Prop::WingChair, [186, 158, 104]),
+        ],
+    ),
+    boxed(
+        Prop::Fireplace,
+        (1.5, 0.4),
+        &HEARTH,
+        &[
+            (Prop::Fireplace, [150, 84, 66]),
+            (Prop::Fireplace, [156, 150, 140]),
+        ],
+    ),
+    boxed(
+        Prop::FloorLamp,
+        (0.4, 0.4),
+        &LAMP,
+        &[
+            (Prop::FloorLamp, [186, 92, 72]),
+            (Prop::FloorLamp, [222, 214, 196]),
+        ],
+    ),
+    boxed(
+        Prop::Fern,
+        (0.7, 0.7),
+        &TUB,
+        &[
+            (Prop::PottedPlant, [68, 118, 62]),
+            (Prop::Fern, [206, 200, 188]),
+        ],
+    ),
+    boxed(Prop::WashingMachine, (0.6, 0.61), &WASHER, &[]),
+];
+const MORE_ABOVE: [Piece; 6] = [
+    boxed(
+        Prop::ChestOfDrawers,
+        (1.05, 0.49),
+        &DRAWERS,
+        &[
+            (Prop::ChestOfDrawers, CUPBOARD),
+            (Prop::ChestOfDrawers, PINE),
+        ],
+    ),
+    boxed(
+        Prop::WritingDesk,
+        (1.2, 0.84),
+        &DESK,
+        &[(Prop::WritingDesk, PINE), (Prop::WritingDesk, CUPBOARD)],
+    ),
+    boxed(
+        Prop::WingChair,
+        (0.76, 0.75),
+        &EASY_CHAIR,
+        &[(Prop::WingChair, [96, 114, 146])],
+    ),
+    boxed(
+        Prop::FloorLamp,
+        (0.4, 0.4),
+        &LAMP,
+        &[(Prop::FloorLamp, [222, 214, 196])],
+    ),
+    boxed(Prop::LaundryBasket, (0.42, 0.5), &LAUNDRY, &[]),
+    boxed(
+        Prop::Fern,
+        (0.7, 0.7),
+        &TUB,
+        &[(Prop::Fern, [206, 200, 188])],
+    ),
+];
+/// The room between the least circles round one of those and round anything else, in metres:
+/// enough to walk through.
+const APART_MORE_M: f64 = 0.6;
 /// How far from the middle of the door the nearest point of anything is, in
 /// metres, so that nobody walks into it as they come in.
 const CLEAR_OF_DOOR_M: f64 = 1.8;
@@ -221,9 +404,25 @@ const APART_M: f64 = 0.7;
 const CLEAR_OF_WALL_M: f64 = 0.01;
 /// The least length of wall with a place for something, in metres.
 const LEAST_WALL_M: f64 = 1.8;
+/// How far out from a sofa the middle of a rug is, as a share of half its depth.
+const RUG_OUT: f64 = 0.8;
+/// How many things hang in one storey, how far apart, how much room is round each, how far they
+/// keep from the middle of a door, and how high up they begin, in metres.
+const PICTURES: usize = 4;
+const PICTURE_EVERY_M: f64 = 1.9;
+const PICTURE_ROOM_M: f64 = 0.08;
+const PICTURE_FROM_DOOR_M: f64 = 0.8;
+const PICTURE_FOOT_M: f64 = 1.18;
+/// How high over the floor nothing that hangs reaches, in metres.
+const PICTURE_TOP_M: f64 = 1.95;
+/// Where the number of a home begins, and what mixes its corners into it.
+const SEED: u64 = 0x40_3E5;
+const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 /// How many places along a wall are tried.
 const PLACES: usize = 5;
 
+/// A piece and where it stands.
+type Stood = (&'static Piece, Standing);
 /// Where a piece stands: its corners, counter-clockwise from above.
 pub(crate) type Standing = [Plan; 4];
 
@@ -256,6 +455,17 @@ pub(crate) fn touch(a: &Standing, b: &Standing) -> bool {
     !is_beyond(a, b) && !is_beyond(b, a)
 }
 
+/// A number that is a home's own, from the way its walls run.
+fn seed_of(corners: &[Plan]) -> u64 {
+    corners.iter().fold(SEED, |seed, (east, north)| {
+        let millimetres = |along_m: &f64| (along_m * 1_000.0).round() as i64 as u64;
+        let mixed = (seed ^ millimetres(east)).wrapping_mul(MIX);
+        (mixed ^ millimetres(north))
+            .wrapping_mul(MIX)
+            .rotate_left(23)
+    })
+}
+
 /// Where the pieces stand in a room whose walls' insides are `thick_m` in
 /// from `corners`, which run counter-clockwise, with the middle of its door at
 /// `door` and nothing on what is `taken`.
@@ -263,7 +473,7 @@ fn places(
     (corners, door, taken): (&[Plan], Plan, &[Standing]),
     story: Story,
     thick_m: f64,
-) -> Vec<(&'static Piece, Standing)> {
+) -> Vec<Stood> {
     let mut walls: Vec<(Plan, Plan, f64)> = corners
         .iter()
         .zip(corners.iter().cycle().skip(1))
@@ -278,8 +488,10 @@ fn places(
         (from.0 + along.0 * half, from.1 + along.1 * half)
     };
     walls.sort_by(|a, b| apart(middle(b), door).total_cmp(&apart(middle(a), door)));
-    let mut stand: Vec<(&'static Piece, Standing)> = Vec::new();
-    for piece in story.pieces() {
+    let mut stand: Vec<Stood> = Vec::new();
+    let own = story.pieces().map(|piece| (piece, APART_M / 2.0));
+    let more = story.more(seed_of(corners));
+    for (piece, apart_m) in own.chain(more.map(|piece| (piece, APART_MORE_M))) {
         let (wide, deep) = piece.size_m;
         let back = thick_m + piece.off_wall_m;
         let found = walls.iter().find_map(|(from, along, length_m)| {
@@ -318,7 +530,7 @@ fn places(
                     && !taken.iter().any(|taken| touch(taken, &corners_of))
                     && stand.iter().all(|(_, other)| {
                         let (there, far) = round(other);
-                        apart(middle, there) > reach + far + APART_M / 2.0
+                        apart(middle, there) > reach + far + apart_m
                     });
                 (fits && clear).then_some(corners_of)
             })
@@ -360,13 +572,24 @@ pub(crate) fn furnish(
     seen: Option<Seen<'_>>,
 ) {
     let stand = places(room, story, thick_m);
-    let all: Vec<Standing> = stand.iter().map(|(_, corners)| *corners).collect();
+    let mut rng = SeededRng::new(seed_of(room.0) ^ story as u64);
+    if let Some(seen) = seen.filter(|seen| seen.is_finished) {
+        let looks = Looks {
+            site,
+            floor_m,
+            thick_m,
+        };
+        looks.lay_rug(mesh, room, &stand, &mut rng);
+        looks.hang_pictures(mesh, room, (&stand, seen.holes), &mut rng);
+    }
     for (piece, [back_at, end, _, front]) in stand {
         let (wide, deep) = piece.size_m;
         let along = ((end.0 - back_at.0) / wide, (end.1 - back_at.1) / wide);
         let into = ((front.0 - back_at.0) / deep, (front.1 - back_at.1) / deep);
-        if let Some(seen) = seen {
-            let (model, color) = piece.model;
+        if seen.is_some() {
+            let looks = piece.others.len() + 1;
+            let other = piece.others.get(rng.index(looks));
+            let (model, color) = other.copied().unwrap_or(piece.model);
             // From the middle of its foot to the right of whoever stands before it is the way
             // along the wall, and the way back is the way to the wall.
             let place = |[right, up, back]: [f32; 3]| {
@@ -379,26 +602,6 @@ pub(crate) fn furnish(
                 )
             };
             mesh.model(&model.solid(linear(color, 1.0)), &place);
-            let placed = |out_m: f64| Placed {
-                foot: (back_at.0 + into.0 * out_m, back_at.1 + into.1 * out_m),
-                along,
-                into,
-            };
-            if seen.is_finished && model == Prop::Couch {
-                let (corners, _, taken) = room;
-                add_rug(mesh, site, &placed(0.0), (wide, deep, floor_m), |(x, y)| {
-                    let at = (
-                        back_at.0 + along.0 * x + into.0 * y,
-                        back_at.1 + along.1 * x + into.1 * y,
-                    );
-                    let is_in = |other: &Standing| holds_point(other, at);
-                    holds_point(corners, at) && !taken.iter().chain(&all).any(is_in)
-                });
-            }
-            if seen.is_finished && matches!(model, Prop::Couch | Prop::Bed) {
-                let on_wall = placed(-piece.off_wall_m);
-                add_picture(mesh, site, &on_wall, (wide, floor_m), seen.holes);
-            }
             continue;
         }
         for part in piece.parts {
@@ -438,13 +641,155 @@ pub(crate) fn furnish(
     }
 }
 
+/// A room as it is seen.
+struct Looks<'a> {
+    site: &'a Site,
+    floor_m: f64,
+    thick_m: f64,
+}
+
+impl Looks<'_> {
+    /// Adds a model with the middle of its foot at a place on the floor, its front one way.
+    fn put(&self, mesh: &mut BuiltMesh, (prop, color): (Prop, [u8; 3]), at: Plan, front: Plan) {
+        mesh.model(&prop.solid(linear(color, 1.0)), &|[right, up, back]| {
+            let (right, back) = (f64::from(right), f64::from(back));
+            self.site.world(
+                at.0 + front.1 * right - front.0 * back,
+                at.1 - front.0 * right - front.1 * back,
+                self.floor_m + f64::from(up),
+            )
+        });
+    }
+
+    /// Lays a rug before the sofa where nothing stands on its edge.
+    fn lay_rug(
+        &self,
+        mesh: &mut BuiltMesh,
+        (corners, _, taken): (&[Plan], Plan, &[Standing]),
+        stand: &[Stood],
+        rng: &mut SeededRng,
+    ) {
+        const RUGS: [(Prop, [u8; 3]); 5] = [
+            (Prop::Rug, [142, 58, 50]),
+            (Prop::RoundRug, [88, 116, 128]),
+            (Prop::Rug, [62, 82, 110]),
+            (Prop::RoundRug, [184, 142, 92]),
+            (Prop::Rug, [122, 126, 92]),
+        ];
+        let rug = RUGS[rng.index(RUGS.len())];
+        let is_sofa = |piece: &Piece| piece.model.0 == Prop::Couch;
+        let Some((_, sofa)) = stand.iter().find(|(piece, _)| is_sofa(piece)) else {
+            return;
+        };
+        let (middle, _) = round(sofa);
+        let deep_m = apart(sofa[0], sofa[3]);
+        let front = (
+            (sofa[3].0 - sofa[0].0) / deep_m,
+            (sofa[3].1 - sofa[0].1) / deep_m,
+        );
+        let size = rug.0.size_m();
+        let half = (f64::from(size.x) * 0.5, f64::from(size.z) * 0.5);
+        let out_m = deep_m * 0.5 + half.1 * RUG_OUT;
+        let at = (middle.0 + front.0 * out_m, middle.1 + front.1 * out_m);
+        let ring: Standing =
+            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(right, ahead): Plan| {
+                let (right, ahead) = (right * half.0, ahead * half.1);
+                (
+                    at.0 + front.1 * right + front.0 * ahead,
+                    at.1 - front.0 * right + front.1 * ahead,
+                )
+            });
+        let others = stand.iter().filter(|(piece, _)| !is_sofa(piece));
+        let mut on_floor = others.map(|(_, ring)| ring).chain(taken);
+        if ring.iter().all(|corner| holds_point(corners, *corner))
+            && !on_floor.any(|other| touch(other, &ring))
+        {
+            self.put(mesh, rug, at, front);
+        }
+    }
+
+    /// Hangs pictures and a mirror on the walls, clear of windows, of what is high, of stairs
+    /// and of the door.
+    fn hang_pictures(
+        &self,
+        mesh: &mut BuiltMesh,
+        (corners, door, taken): (&[Plan], Plan, &[Standing]),
+        (stand, holes): (&[Stood], &[(Plan, Plan, Hole)]),
+        rng: &mut SeededRng,
+    ) {
+        const HUNG: [(Prop, [u8; 3]); 7] = [
+            (Prop::PierPicture, [214, 122, 84]),
+            (Prop::Portrait, [92, 108, 84]),
+            (Prop::ShapesPicture, [196, 78, 60]),
+            (Prop::RoundMirror, WALNUT),
+            (Prop::PierPicture, [96, 134, 168]),
+            (Prop::ShapesPicture, [62, 108, 122]),
+            (Prop::WallShelf, PINE),
+        ];
+        let high = stand
+            .iter()
+            .filter(|(piece, _)| piece.parts.iter().any(|part| part.up_m.1 > PICTURE_FOOT_M))
+            .map(|(_, ring)| ring);
+        let in_the_way: Vec<&Standing> = high.chain(taken).collect();
+        let first = rng.index(HUNG.len());
+        let mut hung = 0;
+        for (from, to) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+            let length_m = apart(*from, *to);
+            let along = ((to.0 - from.0) / length_m, (to.1 - from.1) / length_m);
+            let inward = (-along.1, along.0);
+            let there = holes_on(holes, *from, along);
+            let count = (length_m / PICTURE_EVERY_M).floor() as u32;
+            for number in 0..count {
+                if hung == PICTURES {
+                    return;
+                }
+                let picture = HUNG[(first + hung) % HUNG.len()];
+                let size = picture.0.size_m();
+                let half_m = f64::from(size.x) * 0.5 + PICTURE_ROOM_M;
+                let along_m = length_m * (f64::from(number) + 0.5) / f64::from(count);
+                let place = |aside_m: f64, out_m: f64| {
+                    let (along_m, out_m) = (along_m + aside_m, out_m + self.thick_m);
+                    (
+                        from.0 + along.0 * along_m + inward.0 * out_m,
+                        from.1 + along.1 * along_m + inward.1 * out_m,
+                    )
+                };
+                let ring = [
+                    place(-half_m, 0.0),
+                    place(half_m, 0.0),
+                    place(half_m, PICTURE_ROOM_M),
+                    place(-half_m, PICTURE_ROOM_M),
+                ];
+                let middle = place(0.0, 0.0);
+                let is_before_hole = there.iter().any(|(start, end, low, high)| {
+                    let up_m = (self.floor_m + PICTURE_FOOT_M, self.floor_m + PICTURE_TOP_M);
+                    start - along_m < half_m
+                        && along_m - end < half_m
+                        && *low < up_m.1
+                        && *high > up_m.0
+                });
+                if is_before_hole
+                    || length_m < 2.0 * (half_m + self.thick_m)
+                    || apart(middle, door) < half_m + PICTURE_FROM_DOOR_M
+                    || in_the_way.iter().any(|other| touch(other, &ring))
+                {
+                    continue;
+                }
+                let at = place(0.0, f64::from(size.z) * 0.5 + CLEAR_OF_WALL_M);
+                self.put(mesh, picture, at, inward);
+                hung += 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn every_part_is_within_its_piece_and_has_a_size() {
-        for piece in &PIECES {
+        for piece in PIECES.iter().chain(&MORE_BELOW).chain(&MORE_ABOVE) {
             for part in piece.parts {
                 for ((from, to), most) in [
                     (part.across_m, piece.size_m.0),
@@ -459,12 +804,22 @@ mod tests {
 
     #[test]
     fn a_piece_looks_as_large_as_it_is_to_walk_into() {
-        for piece in &PIECES {
+        for piece in PIECES.iter().chain(&MORE_BELOW).chain(&MORE_ABOVE) {
+            for (other, _) in piece.others {
+                let (size, own) = (other.size_m(), piece.model.0.size_m());
+                let most = if piece.parts.len() == 1 { 0.6 } else { 0.2 };
+                let off = (size - own).abs();
+                assert!(off.x.max(off.y).max(off.z) < most, "{other:?}");
+            }
             let size = piece.model.0.size_m();
             let high_m = piece.parts.iter().map(|part| part.up_m.1);
             let high_m = high_m.fold(0.0, f64::max);
+            // What stands on top of the later ones stops nobody.
+            let on_top_m = if piece.off_wall_m == 0.03 { 0.45 } else { 0.1 };
+            let high = f64::from(size.y);
+            assert!((high - high_m).abs() < on_top_m, "{high} for {high_m} m");
             let (wide, deep) = piece.size_m;
-            for (is, says) in [(size.x, wide), (size.y, high_m), (size.z, deep)] {
+            for (is, says) in [(size.x, wide), (size.z, deep)] {
                 assert!(
                     (f64::from(is) - says).abs() < 0.1,
                     "{:?}: {is} for {says}",
@@ -503,7 +858,7 @@ mod tests {
             })),
         );
         assert!(
-            boxes.0 < 700 && seen.0 > 5_000,
+            boxes.0 < 900 && seen.0 > 5_000,
             "{} and {}",
             boxes.0,
             seen.0
@@ -525,7 +880,7 @@ mod tests {
         let room = [(0.0, 0.0), (12.0, 0.0), (12.0, 9.0), (0.0, 9.0)];
         let door = (4.0, 0.0);
         let stand = places((&room, door, &[]), Story::All, 0.12);
-        assert_eq!(stand.len(), PIECES.len());
+        assert!(stand.len() >= PIECES.len() + 2, "{}", stand.len());
         for (_, corners) in &stand {
             assert!(corners.iter().all(|corner| holds_point(&room, *corner)));
             assert!(

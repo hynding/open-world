@@ -269,12 +269,23 @@ fn join(mesh: &mut BuiltMesh, low: &[Option<u32>; SIDES], high: &[Option<u32>; S
     }
 }
 
-/// The parasol over a table with a number, seen from over and from under it.
-pub(crate) fn add_parasol(mesh: &mut BuiltMesh, site: &Site, number: u32, turn: f64) {
-    // All tables of a shop have the same.
+/// The colour of the parasol over the table with a number, as sRGB: all tables of a shop have
+/// the same.
+pub(crate) fn cloth_of(number: u32) -> [u8; 3] {
     let shop = u64::from((number - FIRST_TABLE.min(number)) / 4);
     let cloth = SeededRng::new(shop).index(CLOTHS.len());
-    let color = CLOTHS.get(cloth).copied().unwrap_or([226, 220, 204]);
+    CLOTHS.get(cloth).copied().unwrap_or([226, 220, 204])
+}
+
+/// The colour of the flowers in the box with a number, as sRGB.
+pub(crate) fn flowers_of(number: u32) -> [u8; 3] {
+    let kind = SeededRng::new(u64::from(number)).index(FLOWERS.len());
+    FLOWERS.get(kind).copied().unwrap_or(LEAVES)
+}
+
+/// The parasol over a table with a number, seen from over and from under it.
+pub(crate) fn add_parasol(mesh: &mut BuiltMesh, site: &Site, number: u32, turn: f64) {
+    let color = cloth_of(number);
     let (low_m, high_m, wide_m) = CANOPY_M;
     let (over, under) = (linear(color, 1.0), linear(color, 0.7));
     let edge_m = 0.13;

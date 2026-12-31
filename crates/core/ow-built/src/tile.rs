@@ -670,6 +670,11 @@ coded!(FittingKind {
     BusStop = 7, Fountain = 8, BicycleStand = 9, TramStop = 10,
     Helipad = 11, Pump = 12, FlagPole = 13, Bollard = 14, VendingMachine = 15, InformationBoard = 16,
     PicnicTable = 17, CafeTable = 18, Planter = 19,
+    NewsBoxes = 20,
+    UtilityBox = 21,
+    TwinBin = 22,
+    StreetClock = 23,
+    BookHouse = 24,
 });
 coded!(BarrierKind { Wall = 0, RetainingWall = 1, Fence = 2, Hedge = 3, GuardRail = 4 });
 coded!(PoleKind { Timber = 0, Tower = 1 });

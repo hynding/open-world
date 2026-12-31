@@ -1,6 +1,7 @@
 //! A large mesh of a tile in pieces that a renderer packs more tightly.
 
 use ow_built::BuiltMesh;
+use ow_math::{DVec3, Vec3};
 use ow_port_render::{MeshData, MeshPacking};
 
 /// The most vertices a piece has: as many as short indices reach.
@@ -11,28 +12,59 @@ const MOST_HALVINGS: u32 = 6;
 /// The mesh as it is when it has few enough vertices for short indices, or else in halves by
 /// where its triangles are, until every piece has. All keep the centre of the whole.
 pub(crate) fn in_pieces(mesh: BuiltMesh) -> Vec<BuiltMesh> {
-    let mut halving = Halving::new(mesh);
+    in_pieces_about(mesh, Vec::new())
+}
+
+/// The same, with what stands about some places in pieces of their own, as
+/// [`Halving::about`] makes them.
+pub(crate) fn in_pieces_about(mesh: BuiltMesh, places: Vec<(DVec3, f64)>) -> Vec<BuiltMesh> {
+    let mut halving = Halving::about(mesh, places);
     while !halving.step() {}
     halving.into_pieces()
 }
 
 /// A mesh on its way to pieces, for work that has to stop between two frames.
 pub(crate) struct Halving {
+    /// Places whose surroundings are still to be cut out of `whole`, the last first: each is a
+    /// point in Earth-centred metres and how far about it, in metres.
+    places: Vec<(DVec3, f64)>,
+    whole: Option<BuiltMesh>,
     /// What may still be too large, the last first, and how many times each may be halved.
     waiting: Vec<(BuiltMesh, u32)>,
     pieces: Vec<BuiltMesh>,
 }
 
 impl Halving {
-    pub(crate) fn new(mesh: BuiltMesh) -> Self {
+    /// The same, with what stands about some places in pieces of their own: each is a point in
+    /// Earth-centred metres and how far about it, in metres. A renderer places the corners of a
+    /// piece by shares of the box around it, so in the mesh of a whole tile they move by some
+    /// millimetres. That shows on small things a step away, such as a picture on a wall.
+    pub(crate) fn about(mesh: BuiltMesh, mut places: Vec<(DVec3, f64)>) -> Self {
+        places.reverse();
         Self {
-            waiting: vec![(mesh, MOST_HALVINGS)],
+            places,
+            whole: Some(mesh),
+            waiting: Vec::new(),
             pieces: Vec::new(),
         }
     }
 
-    /// Halves one mesh at the most. Returns whether all are small enough.
+    /// Cuts out one place or halves one mesh at the most. Returns whether all is done.
     pub(crate) fn step(&mut self) -> bool {
+        if let Some(whole) = self.whole.take() {
+            let Some((place, reach_m)) = self.places.pop() else {
+                self.waiting.insert(0, (whole, MOST_HALVINGS));
+                return self.step();
+            };
+            let (within, beyond) = cut_out(&whole, (place - whole.center).as_vec3(), reach_m);
+            if within.indices.is_empty() {
+                self.whole = Some(whole);
+            } else {
+                self.waiting.insert(0, (within, MOST_HALVINGS));
+                self.whole = Some(beyond);
+            }
+            return false;
+        }
         while let Some((mesh, times)) = self.waiting.pop() {
             if mesh.positions.len() <= MOST_VERTICES || times == 0 {
                 self.pieces.push(mesh);
@@ -50,6 +82,24 @@ impl Halving {
     pub(crate) fn into_pieces(self) -> Vec<BuiltMesh> {
         self.pieces
     }
+}
+
+/// The triangles of a mesh that are wholly within so many metres of a place in it, and the rest.
+fn cut_out(mesh: &BuiltMesh, place: Vec3, reach_m: f64) -> (BuiltMesh, BuiltMesh) {
+    let near: Vec<bool> = mesh
+        .positions
+        .iter()
+        .map(|at| f64::from(place.distance(Vec3::from_array(*at))) <= reach_m)
+        .collect();
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    let is_within = |triangle: &[u32; 3]| {
+        let mut corners = triangle.iter();
+        corners.all(|corner| near.get(*corner as usize) == Some(&true))
+    };
+    (
+        part_of(mesh, triangles.iter().filter(|one| is_within(one))),
+        part_of(mesh, triangles.iter().filter(|one| !is_within(one))),
+    )
 }
 
 /// The two halves of a mesh by where its triangles are along its longest side.
@@ -194,7 +244,7 @@ mod tests {
     #[test]
     fn a_very_large_mesh_is_halved_a_step_at_a_time() {
         let whole = squares(60_000);
-        let mut halving = Halving::new(whole.clone());
+        let mut halving = Halving::about(whole.clone(), Vec::new());
         let mut steps = 1;
         while !halving.step() {
             steps += 1;
@@ -208,6 +258,20 @@ mod tests {
         let small = squares(3);
         assert!(in_pieces(small.clone()) == [small]);
         assert_eq!(in_pieces(nothing()).len(), 1);
+    }
+
+    #[test]
+    fn what_is_about_a_place_has_a_piece_of_its_own() {
+        let whole = squares(1_000);
+        let place = whole.center + DVec3::new(0.0, 500.0, 0.0);
+        let pieces = in_pieces_about(whole.clone(), vec![(place, 10.0)]);
+        assert_eq!(pieces.len(), 2);
+        // Ten squares on either side, of which the last reaches out.
+        let near = pieces[0].indices.len() / 6;
+        assert!((19..=21).contains(&near), "{near}");
+        assert_eq!(corners(&pieces), corners(std::slice::from_ref(&whole)));
+        let far = whole.center + DVec3::new(500.0, 0.0, 0.0);
+        assert!(in_pieces_about(whole.clone(), vec![(far, 10.0)]) == [whole]);
     }
 
     #[test]
