@@ -70,14 +70,7 @@ fn play_back(
     ports.physics = physics;
     ports.geodata = Box::new(Coast::new()?.geodata());
     let mut server = Server::new(ports, recording.tick_rate_hz);
-    server.add_module(Box::new(PlayServer::replaying(
-        recording,
-        "",
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )?));
+    server.add_module(Box::new(PlayServer::replaying(recording, "", |_| ())?));
     for _ in 0..recording.ticks.len() {
         server.tick();
     }

@@ -1,6 +1,7 @@
 # 0550: Buildings come down
 
-Date: 2026-12-30. Status: accepted.
+Date: 2026-12-30. Status: accepted. ADR 0930 changes what it says of large
+buildings.
 
 ## Context
 

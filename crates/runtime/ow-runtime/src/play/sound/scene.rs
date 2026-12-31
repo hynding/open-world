@@ -125,6 +125,11 @@ impl Default for Around {
     }
 }
 
+/// How far from a wall what hangs on it is at the most, and how far inside it is heard, in
+/// metres.
+const HANGS_WITHIN_M: f64 = 1.0;
+const INSIDE_M: f64 = 1.5;
+
 /// Where along the way from `a` to `b` a wall from `c` to `d` crosses it, 0
 /// to 1, if it does.
 fn crosses(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> Option<f64> {
@@ -160,6 +165,27 @@ impl Around {
         })
     }
 
+    /// Where something that hangs on the outside of a wall is heard, for a building's own alarm: just
+    /// inside for whoever is in the building, as it sounds in its rooms too, and otherwise where
+    /// it is.
+    pub fn sounds_in(&self, place: DVec3) -> DVec3 {
+        let (to, ear) = (self.local(place), self.ear);
+        let is_theirs = self.shut == Shut::House
+            && self.blocks.iter().any(|block| {
+                block.height_m.0 <= ear.2
+                    && ear.2 < block.height_m.1
+                    && block.is_around((ear.0, ear.1))
+                    && block.wall_from_m((to.0, to.1)) < HANGS_WITHIN_M
+            });
+        if !is_theirs {
+            return place;
+        }
+        let way = (ear.0 - to.0, ear.1 - to.1);
+        let share = (INSIDE_M / way.0.hypot(way.1).max(1e-6)).min(1.0);
+        let (east, north) = (to.0 + way.0 * share, to.1 + way.1 * share);
+        self.frame.to_world(DVec3::new(east, to.2, -north))
+    }
+
     /// How far from the player the nearest wall towards a compass direction
     /// in radians is, in metres, if one is within `within_m`.
     pub fn wall_towards_m(&self, heading_rad: f64, within_m: f64) -> Option<f64> {
@@ -176,6 +202,38 @@ impl Around {
 }
 
 impl Block {
+    /// Whether a place, in metres east and north of the frame, is within its walls.
+    fn is_around(&self, place: (f64, f64)) -> bool {
+        let crossed = self
+            .walls()
+            .filter(|((_, from), (_, until))| (*from > place.1) != (*until > place.1));
+        crossed
+            .filter(|(from, until)| {
+                let along = (place.1 - from.1) / (until.1 - from.1);
+                place.0 < from.0 + (until.0 - from.0) * along
+            })
+            .count()
+            % 2
+            == 1
+    }
+
+    /// How far from its nearest wall a place is, in metres.
+    fn wall_from_m(&self, place: (f64, f64)) -> f64 {
+        let from_wall = |(from, until): ((f64, f64), (f64, f64))| {
+            let wall = (until.0 - from.0, until.1 - from.1);
+            let to = (place.0 - from.0, place.1 - from.1);
+            let along = (to.0 * wall.0 + to.1 * wall.1) / (wall.0.powi(2) + wall.1.powi(2));
+            // A wall without a length has no way along it.
+            let along = if along.is_finite() {
+                along.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (to.0 - wall.0 * along).hypot(to.1 - wall.1 * along)
+        };
+        self.walls().map(from_wall).fold(f64::INFINITY, f64::min)
+    }
+
     /// Its walls, each from one corner to the next.
     fn walls(&self) -> impl Iterator<Item = ((f64, f64), (f64, f64))> {
         let next = self.corners.iter().cycle().skip(1);
@@ -303,6 +361,22 @@ mod tests {
         assert!(!around.is_behind_wall(at(&around, 20.0, 20.0, 11.0)));
         // Nor of what flies over it.
         assert!(!around.is_behind_wall(at(&around, 0.0, 40.0, 60.0)));
+    }
+
+    #[test]
+    fn an_alarm_on_a_house_is_heard_within_it() {
+        let mut around = beside_a_house();
+        let alarm = at(&around, 0.0, 19.9, 12.7);
+        assert_eq!(around.sounds_in(alarm), alarm);
+        around.ear = (1.0, 26.0, 11.7);
+        around.shut = Shut::House;
+        assert!(around.is_behind_wall(alarm));
+        let heard = around.sounds_in(alarm);
+        assert!(!around.is_behind_wall(heard));
+        assert!(heard.distance(alarm) < 1.6);
+        // That of the house over the street stays out there.
+        let other = at(&around, 0.0, 5.0, 12.7);
+        assert_eq!(around.sounds_in(other), other);
     }
 
     #[test]

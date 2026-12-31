@@ -21,6 +21,11 @@ use std::sync::Arc;
 const KEPT_LEVEL: u8 = 18;
 const FIRST_PIECE: u32 = 1 << 24;
 const MOST_PIECES: u32 = 1 << 12;
+/// Places that players put up have numbers past those of all other landmarks in a tile, so
+/// many for each place.
+const FIRST_PUT_UP: u32 = 1 << 12;
+const THINGS_IN_PLACE: u32 = 1 << 8;
+const _: () = assert!(ow_mods::MOST_PLACES <= THINGS_IN_PLACE as usize);
 
 /// Where in the damage of the world the broken pieces of a landmark are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +48,16 @@ impl Kept {
             });
         }
         kept
+    }
+
+    /// Where those of a thing of a place that a player put up are, by the number of the place
+    /// and its own there.
+    pub(crate) fn of_put_up(foot: Geodetic, place: u32, thing: u32) -> Self {
+        let slot = FIRST_PUT_UP + place * THINGS_IN_PLACE + thing;
+        Self {
+            tile: TileId::containing(KEPT_LEVEL, foot.latitude_rad, foot.longitude_rad),
+            first: FIRST_PIECE + slot * MOST_PIECES,
+        }
     }
 
     /// The record of a piece, by its place in [`LandmarkModel::pieces`].

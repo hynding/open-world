@@ -303,6 +303,10 @@ core crate, and any exception to the engineering standards.
 | [0346](0346-rain-runs-along-the-kerbs.md) | Rain water runs down the gutters into the drains, drawn near the eye alone |
 | [0347](0347-parking-meters-take-money.md) | Parking meters take money, and cars get tickets |
 | [0348](0348-rain-is-seen-far-off.md) | Rain is seen far off, before it comes and after it has gone |
+| [0349](0349-crews-stand-before-their-stations.md) | Fire engines and ambulances stand before their stations and drive out from there |
+| [0350](0350-a-parking-officer-walks-to-the-car.md) | A parking officer walks to a car with the ticket when somebody is near enough to see |
+| [0351](0351-a-replay-gets-its-places-from-where-sessions-do.md) | A replay gets the places of its world from the same function as sessions |
+| [0352](0352-leaves-are-cut-back-at-walls.md) | Leaves that would grow through the walls of a building are left out |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -469,6 +473,16 @@ core crate, and any exception to the engineering standards.
 | [0912](0912-a-flat-on-the-ground-floor.md) | Blocks of flats have one flat to walk into |
 | [0920](0920-what-is-new-is-heard-too.md) | What came after the sixteen sounds is heard too: winches, hitches, paddles, calls for help, pets |
 | [0921](0921-films-have-sound.md) | Films have sound, heard from their camera and wound onto a tape frame by frame |
+| [0930](0930-large-buildings-come-down-a-wing-at-a-time.md) | Large buildings stand on wings, which come down one by one when too much of their walls is gone, and at last all of it |
+| [0931](0931-damage-to-buildings-is-drawn-in-the-background.md) | A tile with damaged buildings is made again in the background, and what falls sinks into its heap |
+| [0940](0940-a-status-tells-the-rain-along-the-way-the-weather-comes.md) | A player's status tells the rain up to 35 km off along the way weather comes, so that fronts are seen coming |
+| [0941](0941-wind-lifts-dust-from-dry-ground.md) | Strong dry wind lifts dust, which shortens the view, and sand streams along the beach |
+| [0942](0942-the-render-port-draws-hot-air.md) | The render port draws hot air near the horizon, with the sky shown in distant ground |
+| [0950](0950-places-are-mods-of-ready-made-things.md) | A place is a mod of ready-made things and people |
+| [0951](0951-places-are-put-up-while-the-world-runs.md) | Places are put up, changed and taken down while the world runs |
+| [0952](0952-places-are-built-at-a-camera-in-the-world.md) | Places are built in the world itself, at a camera |
+| [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
+| [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
 | [0990](0990-the-view-comes-round-behind-a-vehicle.md) | The view comes round behind a vehicle, and over the shoulder in a small room |
 | [0991](0991-ordinary-mishaps-do-not-end-an-outing.md) | Ordinary mishaps do not end an outing: walls, bills, beach take-offs, warnings |
 | [0992](0992-no-garage-over-a-front-door.md) | No garage over a front door |

@@ -20,6 +20,9 @@ rule_struct! {
         /// set out from, in metres. From one that is farther they come into view on that
         /// side.
         from_station_m: 900.0,
+        /// 1 has a fire engine and an ambulance stand before each fire station that has room
+        /// for them; 0 leaves them out.
+        stands: 1.0,
         /// How far from every player it is put on the road at least, in
         /// metres.
         out_of_sight_m: 130.0,

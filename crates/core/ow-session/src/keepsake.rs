@@ -5,7 +5,7 @@
 //! by their names instead, like the runs of a challenge.
 
 use crate::{Appearance, Guise, StandIn};
-use ow_weather::{FarRain, LandWind, LowCloud, Weather, WeatherKind};
+use ow_weather::{Horizon, LandWind, LowCloud, Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 fn name_of(kind: StandIn) -> String {
@@ -110,8 +110,36 @@ pub fn read_weather(r: &mut ByteReader<'_>) -> Result<Weather, WireError> {
             top_m: next()?,
         },
         land: LandWind::NONE,
-        far_rain: FarRain::NONE,
+        horizon: Horizon::NONE,
     })
+}
+
+/// Writes the rain round a place. Where there is none it takes one byte.
+pub fn write_horizon(w: &mut ByteWriter, horizon: &Horizon) {
+    let bytes = horizon.bytes();
+    w.bool(bytes.is_some());
+    if let Some(bytes) = bytes {
+        w.f32(horizon.from_rad as f32);
+        for byte in bytes {
+            w.u8(byte);
+        }
+    }
+}
+
+/// Reads what [`write_horizon`] wrote.
+pub fn read_horizon(r: &mut ByteReader<'_>) -> Result<Horizon, WireError> {
+    if !r.bool()? {
+        return Ok(Horizon::NONE);
+    }
+    let from_rad = r.f32()?;
+    if !from_rad.is_finite() {
+        return Err(WireError::WrongMagic);
+    }
+    let mut bytes = [0; Horizon::BYTES];
+    for byte in &mut bytes {
+        *byte = r.u8()?;
+    }
+    Ok(Horizon::from_bytes(f64::from(from_rad), &bytes))
 }
 
 #[cfg(test)]
@@ -152,6 +180,22 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn the_rain_all_round_survives_the_trip_and_none_takes_a_byte() {
+        let made = Horizon::along(5.0, |toward_m| (toward_m.max(0.0) / 5_000.0, 0.5));
+        for (horizon, takes) in [(made, 5 + Horizon::BYTES), (Horizon::NONE, 1)] {
+            let mut w = ByteWriter::new();
+            write_horizon(&mut w, &horizon);
+            let bytes = w.into_bytes();
+            assert_eq!(bytes.len(), takes);
+            let back = read_horizon(&mut ByteReader::new(&bytes)).unwrap();
+            assert_eq!(back.is_dry(), horizon.is_dry());
+            let there = |horizon: &Horizon| horizon.rain_mm_h(0.0, 20_000.0);
+            assert!((there(&back) - there(&horizon)).abs() < 0.2);
+            assert!(read_horizon(&mut ByteReader::new(&bytes[..takes - 1])).is_err());
+        }
     }
 
     #[test]

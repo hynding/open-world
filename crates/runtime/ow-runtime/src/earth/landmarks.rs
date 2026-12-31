@@ -21,7 +21,7 @@ use ow_port_render::{
 };
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, NetId, ReplicatedEntity, StandIn};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// How far away a landmark is drawn from, in metres.
@@ -216,6 +216,32 @@ pub struct LandmarkLayer {
     /// The mods they were last taken from, by [`ModsHere::count`], and how
     /// many feet were known then.
     mods_read: (u64, usize),
+    /// Where the things of places that players put up begin, after those of
+    /// mods, and which each is: the number of the place, and what
+    /// [`ModsHere::up_count`] was when it was told of.
+    up_from: usize,
+    up: Vec<(u32, u64)>,
+    up_read: u64,
+}
+
+/// A thing of a place that a player put up, taken out of the lists for them
+/// to be made anew.
+struct Lifted {
+    placed: PlacedLandmark,
+    drawn: Option<Drawn>,
+    lost: BTreeSet<u32>,
+    waits: bool,
+}
+
+/// Takes what a mod or a place put up out of the scene.
+fn take_away(drawn: Drawn, ports: &mut ClientPorts) {
+    if let Err(error) = drawn.take_away(ports.render.as_mut()) {
+        ports.telemetry.log(
+            Severity::Warning,
+            "earth_viewer",
+            &format!("a model of a mod was not taken away: {error}"),
+        );
+    }
 }
 
 /// What a landmark is shown by.
@@ -244,6 +270,9 @@ impl LandmarkLayer {
             dressed: Vec::new(),
             ruined: BTreeSet::new(),
             mods_read: (0, 0),
+            up_from: landmarks.len(),
+            up: Vec::new(),
+            up_read: 0,
             landmarks,
             meshes: Vec::new(),
             paint: None,
@@ -254,19 +283,24 @@ impl LandmarkLayer {
     /// Puts up what the mods of the server's world have, each once its foot
     /// is known, and takes away what those of another world had.
     pub(crate) fn take_mods(&mut self, ports: &mut ClientPorts, here: &ModsHere) {
+        self.take_those_of_mods(ports, here);
+        if self.up_read != here.up_count {
+            self.up_read = here.up_count;
+            self.take_those_put_up(ports, here);
+        }
+    }
+
+    fn take_those_of_mods(&mut self, ports: &mut ClientPorts, here: &ModsHere) {
         if self.mods_read == (here.count, here.feet.len()) {
             return;
         }
         if self.mods_read.0 != here.count {
+            // Those of places come after them, and are put up again.
+            self.up.clear();
+            self.up_read = 0;
             let from = self.mods_from;
             for drawn in self.drawn.drain(from..).flatten() {
-                if let Err(error) = drawn.take_away(ports.render.as_mut()) {
-                    ports.telemetry.log(
-                        Severity::Warning,
-                        "earth_viewer",
-                        &format!("a model of a mod was not taken away: {error}"),
-                    );
-                }
+                take_away(drawn, ports);
             }
             self.landmarks.truncate(from);
             self.landmarks.extend(
@@ -281,6 +315,7 @@ impl LandmarkLayer {
             self.read = None;
             self.waits = vec![true; self.landmarks.len() - from];
             self.dressed = vec![false; self.waits.len()];
+            self.up_from = self.landmarks.len();
         }
         for (number, height_m) in &here.feet {
             let number = *number as usize;
@@ -293,6 +328,98 @@ impl LandmarkLayer {
             }
         }
         self.mods_read = (here.count, here.feet.len());
+    }
+
+    /// Puts up what the places of players have, and takes away what is not in
+    /// them any more. What is as it was stays, so that nobody sees a place
+    /// blink while somebody builds in it.
+    fn take_those_put_up(&mut self, ports: &mut ClientPorts, here: &ModsHere) {
+        let from = self.up_from;
+        let mut before: BTreeMap<u32, (u64, Vec<Lifted>)> = BTreeMap::new();
+        let waits = self.waits.split_off(from - self.mods_from);
+        let lifted = (self.landmarks.drain(from..))
+            .zip(self.drawn.drain(from..))
+            .zip(self.lost.drain(from..).zip(waits));
+        for ((number, since), ((placed, drawn), (lost, waits))) in self.up.drain(..).zip(lifted) {
+            let place = before.entry(number).or_insert((since, Vec::new()));
+            place.1.push(Lifted {
+                placed,
+                drawn,
+                lost,
+                waits,
+            });
+        }
+        self.kept.truncate(from);
+        for (number, up) in &here.up {
+            let (since, mut was) = before.remove(number).unwrap_or_default();
+            let shown = &up.put.shown;
+            let is_same = since == up.since;
+            let things: Vec<PlacedLandmark> = if is_same {
+                Vec::new()
+            } else {
+                let added = added_by(&shown.title, &shown.things);
+                added.into_iter().map(|it| it.placed).collect()
+            };
+            let now: Vec<Lifted> = if is_same {
+                std::mem::take(&mut was)
+            } else {
+                let level = |it: &PlacedLandmark| (it.foot.latitude_rad, it.foot.longitude_rad);
+                things
+                    .into_iter()
+                    .map(|mut placed| {
+                        let same = was.iter().position(|it| {
+                            level(&it.placed) == level(&placed)
+                                && it.placed.facing_rad == placed.facing_rad
+                                && it.placed.model == placed.model
+                        });
+                        if let Some(at) = same {
+                            let mut it = was.swap_remove(at);
+                            // How far over the ground it is may be another.
+                            it.waits = true;
+                            return it;
+                        }
+                        let alike = self.meshes.iter().find(|it| it.model == placed.model);
+                        if let Some(alike) = alike {
+                            placed.model = Arc::clone(&alike.model);
+                        }
+                        Lifted {
+                            placed,
+                            drawn: None,
+                            lost: BTreeSet::new(),
+                            waits: true,
+                        }
+                    })
+                    .collect()
+            };
+            for gone in was.into_iter().filter_map(|it| it.drawn) {
+                take_away(gone, ports);
+            }
+            for (thing, mut it) in (0..).zip(now) {
+                if let Some(height_m) = up.feet.get(&thing) {
+                    if it.placed.foot.height_m != *height_m
+                        && let Some(drawn) = it.drawn.take()
+                    {
+                        take_away(drawn, ports);
+                    }
+                    it.placed.foot.height_m = *height_m;
+                    it.waits = false;
+                }
+                self.kept
+                    .push(Kept::of_put_up(it.placed.foot, *number, thing));
+                self.landmarks.push(it.placed);
+                self.drawn.push(it.drawn);
+                self.lost.push(it.lost);
+                self.waits.push(it.waits);
+                self.up.push((*number, up.since));
+            }
+        }
+        for (_, was) in before.into_values() {
+            for gone in was.into_iter().filter_map(|it| it.drawn) {
+                take_away(gone, ports);
+            }
+        }
+        self.dressed.resize(self.waits.len(), false);
+        self.read = None;
     }
 
     /// Whether where a landmark stands is not known yet.
@@ -308,7 +435,8 @@ impl LandmarkLayer {
     pub(crate) fn of_mods(
         &self,
     ) -> impl Iterator<Item = Option<(&PlacedLandmark, &BTreeSet<u32>)>> {
-        let there = self.landmarks.iter().zip(&self.lost).skip(self.mods_from);
+        let there = self.landmarks.iter().zip(&self.lost);
+        let there = there.take(self.up_from).skip(self.mods_from);
         there
             .zip(&self.waits)
             .map(|(it, waits)| (!waits).then_some(it))
@@ -451,7 +579,8 @@ impl LandmarkLayer {
                 }
             }
         }
-        let of_mods = self.landmarks.iter().zip(&self.lost).skip(self.mods_from);
+        let of_mods = self.landmarks.iter().zip(&self.lost);
+        let of_mods = of_mods.take(self.up_from).skip(self.mods_from);
         self.ruined = (0..)
             .zip(of_mods)
             .filter(|(_, (landmark, lost))| lost.len() * 2 > landmark.model.pieces().len())

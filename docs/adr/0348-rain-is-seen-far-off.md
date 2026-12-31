@@ -1,6 +1,6 @@
 # 0348. Rain is seen far off
 
-Date: 2026-12-30. Status: accepted.
+Date: 2026-12-30. Status: replaced by 0940.
 
 ## Context
 
