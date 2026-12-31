@@ -77,7 +77,12 @@ impl TakenKind {
     pub fn can_be_taken(self) -> bool {
         !matches!(
             self,
-            Self::Fitting(FittingKind::TramStop | FittingKind::Helipad)
+            Self::Fitting(
+                FittingKind::TramStop
+                    | FittingKind::TrainStop
+                    | FittingKind::CrossingGate
+                    | FittingKind::Helipad
+            )
         )
     }
 
