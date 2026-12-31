@@ -483,3 +483,8 @@ core crate, and any exception to the engineering standards.
 | [0952](0952-places-are-built-at-a-camera-in-the-world.md) | Places are built in the world itself, at a camera |
 | [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
 | [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
+| [1020](1020-others-are-drawn-on-a-steady-clock.md) | Others are drawn on a steady clock, as late as messages usually are |
+| [1021](1021-the-server-sends-what-the-line-carries.md) | The server sends each player what their line carries |
+| [1022](1022-speech-waits-as-long-as-it-must.md) | Speech is held as long as its frames are late, and said twice to those who lose some |
+| [1023](1023-controls-are-let-go-when-a-line-drops.md) | Controls are let go when a player's line drops |
+| [1024](1024-whom-a-player-does-not-hear-goes-with-them.md) | Whom a player does not hear goes with them to the next server |

@@ -1493,7 +1493,8 @@ impl EarthViewer {
             let (heard, made_up) = (play.voice.frames_heard(), play.voice.frames_made_up());
             let now = [frames, uneven, heard, made_up];
             let before = std::mem::replace(&mut play.line_told, (0.0, now)).1;
-            let since = |place: usize| now[place].saturating_sub(before[place]);
+            // On another server it is counted anew.
+            let since = |place: usize| now[place].checked_sub(before[place]).unwrap_or(now[place]);
             news.push(format!(
                 "session: the line: others shown {:.2} s late, uneven in {} of {} frames, \
                  {} frames of speech played, {} of them made up",
