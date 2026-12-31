@@ -246,6 +246,7 @@ impl PlayServer {
                 Craft::Cycle(_) | Craft::DockCycle(_) => ("a bicycle", BIKE_SIZE_M),
                 Craft::Scooter(_) => ("a scooter", SCOOTER_SIZE_M),
                 Craft::Skateboard(_) => ("a skateboard", SCOOTER_SIZE_M),
+                Craft::Skates(_) => ("a skater", SCOOTER_SIZE_M),
                 Craft::Horse { .. } => ("a horse", HORSE_SIZE_M),
                 Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
                 Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),

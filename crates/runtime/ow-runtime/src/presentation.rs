@@ -1,7 +1,7 @@
 //! Turning snapshots into a drawn scene.
 
 use crate::beasts::{self, BeastPart, Motion};
-use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M};
+use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
 use crate::body::{Body, Fineness, Looks, Mount, People};
 use crate::breaker_mesh::breaker_mesh;
 use crate::carried::{placed_on, torch_light};
@@ -923,6 +923,8 @@ fn mount_of(entity: &ReplicatedEntity, kind: StandIn, mounts: &[Mounted]) -> Opt
                 Mount::Horse
             } else if size.x >= MOTORCYCLE_FROM_M {
                 Mount::Motorcycle
+            } else if size.x < SKATEBOARD_BELOW_M && size.z < SKATES_BELOW_M {
+                Mount::Skates
             } else if size.x < SKATEBOARD_BELOW_M {
                 Mount::Skateboard
             } else if size.x < SCOOTER_BELOW_M {

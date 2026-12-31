@@ -185,6 +185,8 @@ pub(crate) enum Wheels {
     Bicycle,
     Scooter,
     Skateboard,
+    /// A roller skate on each foot.
+    Skates,
     /// Four hooves.
     Hooves,
     Floats,
@@ -680,6 +682,7 @@ impl Shadow {
                     Wheels::Bicycle => rules.bicycle.moving(input.sprint && input.forward > 0.0),
                     Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
                     Wheels::Skateboard => rules.skateboard.moving(bike.speed_m_s),
+                    Wheels::Skates => rules.skates.moving(bike.speed_m_s),
                 };
                 let (east, south) = if *wheels == Wheels::Hooves {
                     let controls = reins(input);
@@ -833,6 +836,7 @@ impl CraftLead {
             (Wheels::Bicycle, rules.bicycle.moving(false)),
             (Wheels::Scooter, rules.scooter.moving(0.0)),
             (Wheels::Skateboard, rules.skateboard.moving(0.0)),
+            (Wheels::Skates, rules.skates.moving(0.0)),
         ];
         let far = |own: &BikeRules| {
             (f64::from(size.z) - own.length_m).abs()

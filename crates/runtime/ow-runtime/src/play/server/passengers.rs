@@ -102,6 +102,7 @@ impl PlayServer {
                 | Craft::DockCycle(_)
                 | Craft::Scooter(_)
                 | Craft::Skateboard(_)
+                | Craft::Skates(_)
                 | Craft::Horse { .. }
                 | Craft::Dinghy(_)
                 | Craft::Paddleboard(_)

@@ -369,8 +369,8 @@ impl PlayServer {
         if item.effect == Effect::Whistle {
             return Some(self.whistle(peer, context));
         }
-        if item.effect == Effect::Skateboard {
-            return Some(self.ride_skateboard(peer, context));
+        if matches!(item.effect, Effect::Skateboard | Effect::Skates) {
+            return Some(self.ride_from_bag(peer, item.effect, context));
         }
         if item.effect == Effect::Spikes {
             return self.put_down(peer, line, context);
