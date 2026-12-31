@@ -39,6 +39,8 @@ const BEHIND_WALL: (f32, f32) = (11.0, 900.0);
 /// The same for being indoors with the sound outside or the other way
 /// round, in a vehicle with its windows up, and under water.
 const THROUGH_HOUSE: (f32, f32) = (22.0, 700.0);
+/// The same for the floor between two storeys.
+const THROUGH_FLOOR: (f32, f32) = (16.0, 600.0);
 const THROUGH_WINDOWS: (f32, f32) = (14.0, 1_600.0);
 const THROUGH_WATER: (f32, f32) = (26.0, 450.0);
 /// Nothing is between the ear and what is nearer than this, in metres.
@@ -452,6 +454,7 @@ impl Mixer {
                 Shut::Out if around.is_behind_wall(place) => Some(BEHIND_WALL),
                 Shut::Out => around.rock_takes(place),
                 Shut::House if around.is_behind_wall(place) => Some(THROUGH_HOUSE),
+                Shut::House if around.is_on_another_storey(place) => Some(THROUGH_FLOOR),
                 Shut::House => None,
                 Shut::Vehicle => Some(THROUGH_WINDOWS),
                 Shut::Water => Some(THROUGH_WATER),

@@ -8,9 +8,11 @@ use super::strike::resource;
 use super::{Coast, Session, expect};
 use crate::play::GroupWatch;
 use crate::play::server::TrafficWatch;
+use ow_destruction::Material;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
 use ow_sky::WorldTime;
+use ow_sound::NoiseKind;
 use ow_weather::WeatherKind;
 
 /// The longest until a car stands before the school, and until boxes are carried, in seconds.
@@ -18,6 +20,8 @@ const STOPS_WITHIN_S: u32 = 120;
 const CARRIES_WITHIN_S: u32 = 120;
 /// How many boxes are to be carried.
 const BOXES: u32 = 3;
+/// What is heard when one is put down.
+const BOX_ON_THE_GROUND: NoiseKind = NoiseKind::Struck(Material::Wood, Material::Concrete);
 /// How long nothing happens for on the days it is not for, in seconds.
 const QUIET_S: f64 = 30.0;
 /// In UTC, when it is eight and ten in the morning at the coast by the sun.
@@ -91,6 +95,13 @@ fn before_the_school(
             break;
         }
     }
+    if stood > 0 {
+        session.run("somebody let out", 0.2)?;
+        let doors = super::sound::said(&session, NoiseKind::Door);
+        expect(doors > 0, || {
+            "no door is heard of a car before the school".to_owned()
+        })?;
+    }
     Ok((stood, cars, waited, session.frames))
 }
 
@@ -124,6 +135,8 @@ pub fn check_changes(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Chang
         moving.boxes >= BOXES && moving.movers >= 2 && moving.trucks > 0,
         || format!("nobody moves house: {moving:?}"),
     )?;
+    let put_down = super::sound::said(&session, BOX_ON_THE_GROUND);
+    expect(put_down > 0, || "no box is heard put down".to_owned())?;
     let mut frames = school_frames + quiet_frames + session.frames;
     drop(session);
 

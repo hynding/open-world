@@ -21,7 +21,8 @@ mod worn;
 pub(crate) use brought::LONGEST_S as LONGEST_MOD_SOUND_S;
 pub(crate) use filmed::{FILM_SOUND_HZ, FilmSound};
 pub use scene::{
-    Around, Block, Creek, Filmed, FixedSound, FromMods, Ride, Shut, SoundScene, Underfoot,
+    Around, Block, Creek, Filmed, FixedSound, FromMods, Ride, Shut, SmallCall, SoundScene,
+    Underfoot,
 };
 
 use crate::ClientPorts;
@@ -36,12 +37,18 @@ use ow_sound::{EarRules, NoiseKind, Recipe};
 const OWN_WITHIN_M: f64 = 2.5;
 
 /// What goes on longer than its sound is long: it is said anew before that ends.
-const GO_ON: [NoiseKind; 4] = [
+const GO_ON: [NoiseKind; 5] = [
     NoiseKind::Winch,
     NoiseKind::Pump,
     NoiseKind::Pours,
     NoiseKind::Charges,
+    NoiseKind::LiftRuns,
 ];
+
+/// How much louder it is to put down a building than something small, in decibels, and how fast
+/// the sound of it is played.
+const LARGE_DB: f32 = 8.0;
+const LARGE_PITCH: f32 = 0.55;
 
 /// How a player wants to hear the world.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -235,13 +242,19 @@ impl WorldSound {
         self.mixer.exactly_once(own::interface(Recipe::Shutter));
     }
 
-    /// The player puts something down where they build, or takes something away there.
-    pub fn builds(&mut self, puts_down: bool) {
-        self.mixer.exactly_once(own::interface(if puts_down {
-            Recipe::PutDown
-        } else {
-            Recipe::Rustle
-        }));
+    /// The player puts something down where they build, or takes something away there: a
+    /// building, or something smaller.
+    pub fn builds(&mut self, puts_down: bool, is_large: bool) {
+        let sounding = match (puts_down, is_large) {
+            (true, false) => own::interface(Recipe::PutDown),
+            (false, false) => own::interface(Recipe::Rustle),
+            (true, true) => own::interface(Recipe::PutDown)
+                .louder(LARGE_DB)
+                .pitched(LARGE_PITCH),
+            // It comes loose with a jolt.
+            (false, true) => own::interface(Recipe::PutDown).pitched(LARGE_PITCH),
+        };
+        self.mixer.exactly_once(sounding);
     }
 
     /// Lines to show: the station just tuned to, and for a player who asked
@@ -265,7 +278,7 @@ impl WorldSound {
                 continue;
             }
             let voice = match noise.kind {
-                NoiseKind::Says | NoiseKind::Asks | NoiseKind::Help => {
+                NoiseKind::Says | NoiseKind::Asks | NoiseKind::Help | NoiseKind::Shout => {
                     talk::voice_at(scene, noise.at)
                 }
                 _ => 1.0,

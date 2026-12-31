@@ -125,6 +125,7 @@ use ow_agents::{LifeRules, TheftRules};
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
+use ow_destruction::Material;
 use ow_economy::{
     Customer, EconomyRules, FareRules, HallRules, HireRules, RoundRules, Shop, ShopKind, TillRules,
     TradeError, TradeRules, WorkRules,
@@ -139,6 +140,7 @@ use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
+use ow_sound::NoiseKind;
 use parties::Party;
 use riders::{AtStop, Rider};
 pub(super) use shelves::NEXT_PAGE;
@@ -709,6 +711,8 @@ pub(super) struct Town {
     rider_watch: RiderWatch,
     /// Where people wait for buses.
     bus_stops: Vec<Geodetic>,
+    /// Where movers put boxes down in this step, in Earth-centred metres.
+    boxes_down: Vec<DVec3>,
     /// The size people are drawn with: width, height and depth in metres.
     person_size: Vec3,
     /// How people come to harm and what follows.
@@ -967,6 +971,7 @@ impl Town {
             company_watch: CompanyWatch::default(),
             rider_watch: RiderWatch::default(),
             bus_stops: Vec::new(),
+            boxes_down: Vec::new(),
             person_size: Vec3::ONE,
             conflict,
             law,
@@ -2370,6 +2375,10 @@ impl PlayServer {
             .town
             .step_music(dt, &turn, &talking, &self.ground, context.world);
         self.pass_on(&talks);
+        for at in std::mem::take(&mut self.town.boxes_down) {
+            let kind = NoiseKind::Struck(Material::Wood, Material::Concrete);
+            self.noise.make(kind, at, moving::BOX_DOWN_J);
+        }
         self.note_music(context);
         self.note_onlookers(context);
         let stops = std::mem::take(&mut self.town.bus_stops);

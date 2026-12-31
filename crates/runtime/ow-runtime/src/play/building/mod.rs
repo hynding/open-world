@@ -17,7 +17,7 @@ pub(crate) use own::{Own, added_of, boxes_of, meets, put_of, wall_box, without};
 use crate::PlaceUp;
 use crate::play::digit;
 use aim::{Blocks, REACH_M, goes, meet, out_of};
-use ow_built::{Added, GeoPoint, MapThing, Shell};
+use ow_built::{Added, GeoPoint, MapThing, Shell, TakenKind};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_mods::{
@@ -307,8 +307,20 @@ pub(crate) struct Builder {
     now_s: f64,
     asks_from_s: f64,
     /// Whether something was put down since that was last asked, or taken up or away, if
-    /// either.
-    touched: Option<bool>,
+    /// either, and whether it is a building.
+    touched: Option<(bool, bool)>,
+}
+
+/// Whether something is a building of the map, or says that one is taken away.
+fn is_a_building(put: &Put) -> bool {
+    matches!(
+        put.content,
+        Content::Without(TakenKind::Building)
+            | Content::Map {
+                thing: MapThing::Building(..),
+                ..
+            }
+    )
 }
 
 fn count(many: usize, one: &str, more: &str) -> String {
@@ -852,9 +864,9 @@ impl Builder {
         put.is_some_and(|put| matches!(put.content, Content::Person { .. }))
     }
 
-    /// Whether something was put down since this was last asked, or taken up or away; `None`
-    /// for neither.
-    pub(crate) fn take_touched(&mut self) -> Option<bool> {
+    /// Whether something was put down since this was last asked, or taken up or away, and
+    /// whether it is a building; `None` for neither.
+    pub(crate) fn take_touched(&mut self) -> Option<(bool, bool)> {
         self.touched.take()
     }
 
@@ -870,6 +882,7 @@ impl Builder {
                     work.aimed_own = Some(own);
                     return Err(words);
                 };
+                self.touched = Some((false, is_a_building(&put)));
                 let mut held = Held::new(put, None);
                 (held.is_somewhere, held.takes) = (true, Some(own.without));
                 work.held = Some(held);
@@ -882,7 +895,7 @@ impl Builder {
             work.held = Some(Held::new(put.clone(), work.aimed));
             work.aimed = None;
             work.is_moved = true;
-            self.touched = Some(false);
+            self.touched = Some((false, is_a_building(put)));
             return Ok(());
         };
         if !held.is_somewhere {
@@ -894,6 +907,7 @@ impl Builder {
             work.facing_deg = Some(put.facing_deg);
         }
         self.put_down = Some(put.clone());
+        let is_large = is_a_building(&put);
         let done = match held.from {
             Some(number) => work.layout.replace(number, put),
             // What was the map's is gone there and put down here in one step.
@@ -910,7 +924,7 @@ impl Builder {
         if is_new && !matches!(held.put.content, Content::Person { .. }) {
             work.held = Some(held);
         }
-        self.touched = Some(true);
+        self.touched = Some((true, is_large));
         self.changed(store);
         Ok(())
     }
@@ -1060,15 +1074,19 @@ impl Builder {
             None => (work.aimed.take(), own),
         };
         if let Some(takes) = takes {
+            let is_large = is_a_building(&takes);
             if let Err(error) = work.layout.add(takes) {
                 return vec![Deed::Tell(error.words().to_owned())];
             }
+            self.touched = Some((false, is_large));
             self.changed(store);
             return Vec::new();
         }
         if let Some(number) = number {
+            let put = work.layout.puts().get(number);
+            let is_large = put.is_some_and(is_a_building);
             work.layout.take_away(number);
-            self.touched = Some(false);
+            self.touched = Some((false, is_large));
             self.changed(store);
         }
         Vec::new()
@@ -1093,7 +1111,7 @@ impl Builder {
             };
             return vec![Deed::Tell(words.to_owned())];
         }
-        self.touched = Some(false);
+        self.touched = Some((false, false));
         self.changed(store);
         Vec::new()
     }

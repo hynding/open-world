@@ -10,12 +10,14 @@
 
 use super::flats::{block, go, ride, stands_on};
 use super::lift::at_the_tower;
+use super::sound::said;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::{Session, expect};
 use crate::play::{LawWatch, Seek};
 use ow_built::FlatsStorey;
 use ow_port_physics::PhysicsPort;
+use ow_sound::NoiseKind;
 
 /// How long an officer may take to come to the player and to find them, in seconds.
 const COMES_WITHIN_S: f64 = 90.0;
@@ -226,6 +228,8 @@ pub fn check_followed_in(
     )?;
     report.lost_s = gets_away(&mut session)?;
     report.frames += session.frames;
+    let heard = said(&session, NoiseKind::Shout);
+    expect(heard >= 1, || "no officer shouted".to_owned())?;
     Ok(report)
 }
 

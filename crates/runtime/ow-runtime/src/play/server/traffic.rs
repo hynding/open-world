@@ -840,6 +840,8 @@ pub(super) struct Traffic {
     /// How schools are come to, and whether it is the hour for that.
     schools: SchoolRules,
     school_run: bool,
+    /// The hour of the day when it was last looked whether the bells of schools ring.
+    school_hour: Option<f64>,
     /// How many times cars were put out since roads last arrived.
     fills_since_roads: u32,
     waiting: Vec<(DVec3, bool)>,
@@ -1315,6 +1317,7 @@ impl Traffic {
             sells_ice_cream: false,
             schools,
             school_run: false,
+            school_hour: None,
             fills_since_roads: 0,
             waiting: Vec::new(),
             buying: Vec::new(),
@@ -3164,6 +3167,9 @@ impl PlayServer {
         let (waiting, buying) = (self.who_waits(), self.who_buys());
         self.traffic.see_who_waits(are_out, waiting, buying);
         self.traffic.set_school_run(self.is_school_run(seconds));
+        for bell in self.traffic.school_bells(hour) {
+            self.noise.make(NoiseKind::SchoolBell, bell, 0.0);
+        }
         let shapes = self.traffic_shapes();
         let (waits, watchers) = (self.who_waits_for_buses(), self.watchers());
         let physics = &mut *context.ports.physics;

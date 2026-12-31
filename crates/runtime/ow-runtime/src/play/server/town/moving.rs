@@ -27,6 +27,8 @@ use ow_props::Prop;
 use ow_session::{Appearance, Dents, PrimitiveShape, StandIn};
 use ow_vehicles::{BOX_TRUCK_PAINTS, CarKind};
 
+/// How hard a full box comes down on the ground, in joules.
+pub(super) const BOX_DOWN_J: f64 = 6.0;
 /// People move while at least this share of those who would be out are not kept in by the
 /// weather, from 0 to 1.
 const MOVES_WEATHER: f64 = 0.5;
@@ -140,11 +142,17 @@ impl Person {
         }
     }
 
-    /// Goes to and fro with boxes for `dt` seconds.
-    pub(super) fn moves_things(&mut self, dt: f64, ground: &GroundTiles, world: &mut World) {
+    /// Goes to and fro with boxes for `dt` seconds. Returns whether they put one down.
+    pub(super) fn moves_things(
+        &mut self,
+        dt: f64,
+        ground: &GroundTiles,
+        world: &mut World,
+    ) -> bool {
         let Some(Music::Moves(mut moves)) = self.music else {
-            return;
+            return false;
         };
+        let mut is_down = false;
         if moves.waits_s > 0.0 {
             moves.waits_s -= dt;
             if moves.waits_s <= 0.0 && moves.to_door == moves.is_in {
@@ -157,13 +165,15 @@ impl Person {
                 moves.gate
             };
             if self.go_toward(to, dt, ground, world) {
-                moves.boxes += u32::from(moves.to_door == moves.is_in);
+                is_down = moves.to_door == moves.is_in;
+                moves.boxes += u32::from(is_down);
                 self.puts_down(world);
                 moves.to_door = !moves.to_door;
                 moves.waits_s = TAKES_S;
             }
         }
         self.music = Some(Music::Moves(moves));
+        is_down
     }
 }
 

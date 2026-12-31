@@ -76,6 +76,8 @@ const LOOK_STEP_M: f64 = 2.5;
 const DOORS: [f64; 2] = [-0.2, 0.2];
 /// Where the driver sits, in the same way.
 const CAB_AHEAD: f64 = 0.42;
+/// How long before a tram or a train sets off its doors begin to shut, in seconds.
+const DOORS_SHUT_BEFORE_S: f64 = 3.0;
 /// How far the floor of a tram is above the rails, in metres. Platforms are
 /// as high.
 const FLOOR_M: f64 = 1.0;
@@ -121,6 +123,12 @@ pub struct TramWatch {
     pub largest_step_m: f64,
     /// Where the nose of the first of them is.
     pub first: Option<Geodetic>,
+}
+
+/// How long a tram or a train that stands for so long at a stop has stood there when its doors
+/// begin to shut, in seconds.
+pub(super) fn doors_shut_at_s(stands_s: f64) -> f64 {
+    (stands_s - DOORS_SHUT_BEFORE_S).max(stands_s * 0.5)
 }
 
 /// Half a car of a tram, as it is shown.
@@ -170,6 +178,8 @@ pub(super) struct Trams {
     pub(super) controls: BTreeMap<u64, (PeerId, Controls)>,
     /// Where bells and horns have sounded since this was last asked.
     horns: Vec<DVec3>,
+    /// What else has been heard of them since, and where.
+    heard: Vec<(NoiseKind, DVec3)>,
     pub(super) watch: TramWatch,
 }
 
@@ -236,6 +246,12 @@ fn tracks_of(tile: &BuiltTile) -> (Vec<TrackLine>, Vec<DVec3>) {
 }
 
 impl Tram {
+    /// The doors of its halves, as they are heard.
+    fn doors_heard(&self) -> impl Iterator<Item = (NoiseKind, DVec3)> + '_ {
+        let halves = self.halves.iter();
+        halves.map(|half| (NoiseKind::TrainDoors, half.place.to_ecef()))
+    }
+
     /// Where someone stands who gets off by one of its doors.
     fn doors(&self) -> impl Iterator<Item = Geodetic> + '_ {
         self.halves.iter().flat_map(|half| {
@@ -354,6 +370,7 @@ impl Trams {
             waits: Vec::new(),
             controls: BTreeMap::new(),
             horns: Vec::new(),
+            heard: Vec::new(),
             watch: TramWatch::default(),
         }
     }
@@ -740,16 +757,24 @@ impl Trams {
                     .min(limit_m_s)
                     .max(slowest)
                     .max(0.0);
-            } else if let Some(stood_s) = tram.stood_s.as_mut() {
-                *stood_s += dt;
+            } else if let Some(stood_before_s) = tram.stood_s {
+                let stood_s = stood_before_s + dt;
+                tram.stood_s = Some(stood_s);
                 let stands_s = if tram.turns {
                     rules.turns_round_s
                 } else {
                     rules.stands_s
                 };
-                if *stood_s < stands_s || !may_go {
+                let shuts_at_s = doors_shut_at_s(stands_s);
+                if (stood_before_s..stood_s).contains(&shuts_at_s) {
+                    self.heard.extend(tram.doors_heard());
+                }
+                if stood_s < stands_s || !may_go {
                     continue;
                 }
+                let front = tram.halves.first();
+                self.heard
+                    .extend(front.map(|half| (NoiseKind::TramBell, half.place.to_ecef())));
                 tram.stood_s = None;
                 tram.from_stop_m = 0.0;
                 if std::mem::take(&mut tram.turns) {
@@ -767,6 +792,7 @@ impl Trams {
                     tram.stood_s = Some(0.0);
                     tram.turns = is_terminus;
                     self.watch.stops += 1;
+                    self.heard.extend(tram.doors_heard());
                     continue;
                 }
             }
@@ -1020,6 +1046,9 @@ impl PlayServer {
         self.trams.drive(dt, &watchers, &people, world, physics);
         for at in std::mem::take(&mut self.trams.horns) {
             self.noise.make(NoiseKind::BusHorn, at, 0.0);
+        }
+        for (kind, at) in std::mem::take(&mut self.trams.heard) {
+            self.noise.make(kind, at, 0.0);
         }
         // One that another server's ground has begun under is that server's.
         if !self.ceded.is_empty() {

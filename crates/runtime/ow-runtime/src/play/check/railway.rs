@@ -3,10 +3,12 @@
 //! at the next. The player then drives it on, over points to the other track,
 //! stops it and gets out.
 
+use super::sound::said;
 use super::{Coast, Moment, RAILWAY_STOPS_EAST_M, Session, TRACKS_NORTH_M, expect};
 use crate::play::RailwayWatch;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{DrivingTrain, OnBus, OnFoot};
+use ow_sound::NoiseKind;
 
 /// How far beside the middle of the track whoever waits for a train stands,
 /// in metres.
@@ -243,6 +245,8 @@ pub fn check_railway(physics: Box<dyn PhysicsPort>) -> Result<RailwayReport, Str
         watch.met_cars == 0 && watch.met_trains == 0 && watch.largest_step_m < STEP_MOST_M,
         || format!("a train went into something, or jumped: {watch:?}"),
     )?;
+    let heard = said(&session, NoiseKind::TrainDoors);
+    expect(heard >= 1, || "no doors of a train were heard".to_owned())?;
     Ok(RailwayReport {
         rode_m: off.distance_m(&on),
         drove_m: stands.distance_m(&took),

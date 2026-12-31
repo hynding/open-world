@@ -4,6 +4,7 @@
 //! numbers, and where it is from the clock, so that players side by side see the same.
 
 use crate::ClientPorts;
+use crate::play::sound::SmallCall;
 use ow_built::Tree;
 use ow_ecology::{Plant, PlantForm, PlantKind, Season};
 use ow_geo::{Geodetic, LocalFrame};
@@ -11,11 +12,12 @@ use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
+use ow_sound::Recipe;
 use ow_wildlife::{
     FROG_SHY_M, Frog, LIZARD_SHY_M, Outdoors, Small, Startle, flight, frog, frog_is_back,
     lizard_is_back, lizard_push, lizard_ran_m,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far from the eye they are drawn, in metres, and the most at one time.
 pub(crate) const SEEN_WITHIN_M: f64 = 32.0;
@@ -67,6 +69,12 @@ const OVER_PLANT_M: f64 = 0.03;
 const LIZARD_OUT_M: f64 = 0.25;
 /// Over how far the slope of the ground under a lizard is taken, in metres.
 const SLOPE_OVER_M: f64 = 0.3;
+/// How far the throat of a frog is blown up as it is heard to call, 0 to 1, how often a bat is
+/// heard, in seconds, and how much higher or lower each of them sounds than others, as a share.
+const CALLS_FROM: f64 = 0.5;
+const CHIRPS_EVERY_S: f64 = 3.4;
+const VOICES_APART: f64 = 0.14;
+const CALL_SALT: u64 = 0x6361_6c6c;
 /// How large the squares are that tell one tree or lamp from another, in metres.
 const PLACE_M: f64 = 3.0;
 /// Mixed into a number, so that each use of it draws other lots.
@@ -342,6 +350,12 @@ pub(crate) struct SmallLife {
     material: Option<MaterialHandle>,
     drawn: Option<(MeshHandle, InstanceHandle)>,
     count: usize,
+    /// The frogs whose throats were blown up in the frame before, by their seeds.
+    blown: BTreeSet<u64>,
+    /// When it was drawn last, in seconds of the world's clock.
+    before_s: Option<f64>,
+    /// What was heard of them since that was last asked.
+    calls: Vec<SmallCall>,
 }
 
 /// The axes of something that flies or stands: ahead, up and to its right.
@@ -743,7 +757,29 @@ fn push_limb(
     push_body(mesh, &axes, (0.0, from.distance(to), 0.3), thick_m, color);
 }
 
+/// The call of the animal with the lot `seed`.
+fn call_of(recipe: Recipe, seed: u64, at: DVec3) -> SmallCall {
+    let mut rng = SeededRng::new(seed).fork(CALL_SALT);
+    SmallCall {
+        recipe,
+        at,
+        pitch: rng.range(1.0 - VOICES_APART, 1.0 + VOICES_APART) as f32,
+    }
+}
+
+/// Whether a bat is heard to hunt between two moments of the world's clock, in seconds.
+fn chirps(home: &Home, before_s: f64, seconds: f64) -> bool {
+    let from_s = SeededRng::new(home.seed).fork(CALL_SALT).next_f64() * CHIRPS_EVERY_S;
+    let turn = |at_s: f64| ((at_s + from_s) / CHIRPS_EVERY_S).floor();
+    turn(seconds) > turn(before_s)
+}
+
 impl SmallLife {
+    /// What was heard of them since this was last asked.
+    pub(crate) fn take_calls(&mut self) -> Vec<SmallCall> {
+        std::mem::take(&mut self.calls)
+    }
+
     /// How many are drawn.
     pub(crate) fn count(&self) -> usize {
         self.count
@@ -800,6 +836,10 @@ impl SmallLife {
     ) {
         let render = ports.render.as_mut();
         self.clear(render);
+        let before_s = self.before_s.replace(seconds);
+        // Not when the clock is set to another time.
+        let since = before_s.filter(|before_s| (0.0..1.0).contains(&(seconds - before_s)));
+        let blown = std::mem::take(&mut self.blown);
         let Some(first) = self.homes.first() else {
             return;
         };
@@ -822,6 +862,7 @@ impl SmallLife {
                 continue;
             }
             if home.kind == Small::Frog {
+                let sat = !self.startled.contains_key(&home.seed);
                 if let Some(now) = frog_now(&mut self.startled, home, seconds, day, people) {
                     let (east, north) = now.at_m;
                     let (up_east, up_north) = home.rises;
@@ -830,9 +871,21 @@ impl SmallLife {
                         + Vec3::new(east as f32, up as f32, -north as f32);
                     let axes = Axes::facing(at, now.heading_rad).lying_on(home.rises);
                     push_frog(&mut mesh, &axes, &now, home.seed);
+                    let calls = now.throat > CALLS_FROM && self.blown.insert(home.seed);
+                    let recipe = if sat && self.startled.contains_key(&home.seed) {
+                        Some(Recipe::Drip)
+                    } else {
+                        (calls && !blown.contains(&home.seed)).then_some(Recipe::Ribbit)
+                    };
+                    self.calls
+                        .extend(recipe.map(|recipe| call_of(recipe, home.seed, home.at)));
                     count += 1;
                 }
                 continue;
+            }
+            if home.kind == Small::Bat && since.is_some_and(|since| chirps(home, since, seconds)) {
+                let at = middle.to_world(at.as_dvec3());
+                self.calls.push(call_of(Recipe::BatChirps, home.seed, at));
             }
             if home.kind != Small::Lizard {
                 push_winged(&mut mesh, home.kind, home.seed, &axes, way.wings_rad as f32);

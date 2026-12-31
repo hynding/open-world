@@ -4,12 +4,14 @@
 //! and rides down again. While the power is off the lift stands still. On an engine
 //! where nothing of a building is solid the check ends at the top.
 
+use super::sound::said;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::{Coast, Moment, Session, TOWER_HALF_M, TOWER_HIGH_M, expect};
 use crate::play::{Blackout, LiftWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
+use ow_sound::NoiseKind;
 
 /// How far north of the start the middle of the tower is, in metres.
 const TOWER_NORTH_M: f64 = 40.0;
@@ -133,6 +135,10 @@ pub fn check_stuck_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<f6
             },
         || format!("not one stuck ride up: {watch:?}"),
     )?;
+    let heard = [NoiseKind::Clank, NoiseKind::LiftAlarm].map(|kind| said(&session, kind));
+    expect(heard[0] == 1 && heard[1] >= 1, || {
+        format!("a lift that got stuck was heard {heard:?} times")
+    })?;
     Ok(stood_s)
 }
 
@@ -215,6 +221,15 @@ pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftRepo
             },
         || format!("one ride each way: {watch:?}"),
     )?;
+    let heard = [
+        NoiseKind::LiftBell,
+        NoiseKind::LiftDoors,
+        NoiseKind::LiftRuns,
+    ]
+    .map(|kind| said(&session, kind));
+    expect(heard[0] == 2 && heard[1] == 4 && heard[2] > 8, || {
+        format!("a lift that went up and down was heard {heard:?} times")
+    })?;
     Ok(LiftReport {
         rose_m,
         stood: true,
