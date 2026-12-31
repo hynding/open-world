@@ -647,6 +647,7 @@ mod tests {
             feet: [(0, 4.0), (1, 4.0)].into(),
             files: FilesHere::default(),
             mods,
+            ..ModsHere::default()
         };
         here.files.turn_to(&here.mods);
         for (number, bytes) in (0..).zip(files) {

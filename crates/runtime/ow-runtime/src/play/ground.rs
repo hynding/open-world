@@ -203,24 +203,71 @@ fn solid_with(tile: &BuiltTile, open: &[Opened]) -> Option<Solid> {
     (!mesh.is_empty()).then_some((mesh.center, mesh.positions, mesh.indices))
 }
 
+/// The most triangles of a tile that are made ready to run into at once where a door has opened: a
+/// page takes some milliseconds for them, and for a whole street a tenth of a second.
+const PIECE_TRIANGLES: usize = 700;
+
+/// The part of some triangles that begins with number `from` of their corners, at most
+/// [`PIECE_TRIANGLES`], with its own corners. Those of one building follow each other, so that few
+/// are cut from what they touch, and a part has few corners it does not use.
+fn piece_of(vertices: &[[f32; 3]], indices: &[u32], from: usize) -> Option<Shape> {
+    let until = indices.len().min(from + PIECE_TRIANGLES * 3);
+    let part = indices.get(from..until)?;
+    let (first, last) = (*part.iter().min()?, *part.iter().max()?);
+    Some(Shape::TriangleMesh {
+        vertices: vertices.get(first as usize..=last as usize)?.to_vec(),
+        indices: part.iter().map(|index| index - first).collect(),
+    })
+}
+
+/// Works out what there is to run into in a tile with some of its doors open, in steps.
+fn rework(tile: BuiltTile, open: Open, make_ready: ShapeMaker) -> Step<Reworked> {
+    match solid_with(&tile, &open) {
+        Some(solid) => make_pieces(open, solid, 0, Vec::new(), make_ready),
+        None => Step::Done((open, None)),
+    }
+}
+
+/// Makes the pieces of a tile ready from number `from` of its triangles' corners on, a step each.
+fn make_pieces(
+    open: Open,
+    (center, vertices, indices): Solid,
+    from: usize,
+    mut ready: Vec<Shape>,
+    make_ready: ShapeMaker,
+) -> Step<Reworked> {
+    Step::more(move || match piece_of(&vertices, &indices, from) {
+        Some(piece) => {
+            ready.push(make_ready(piece));
+            let next = from + PIECE_TRIANGLES * 3;
+            make_pieces(open, (center, vertices, indices), next, ready, make_ready)
+        }
+        None => Step::Done((open, Some((center, ready)))),
+    })
+}
+
 /// Gives the physics adapter something that stands where it is, about
 /// `center` in Earth-centred metres.
-fn stand(center: ow_math::DVec3, shape: Shape, physics: &mut dyn PhysicsPort) -> Option<BodyId> {
+fn stand(
+    center: ow_math::DVec3,
+    shapes: impl IntoIterator<Item = Shape>,
+    physics: &mut dyn PhysicsPort,
+) -> Option<BodyId> {
     let body = physics
         .create_body(BodyDesc::new(
             BodyKind::Static,
             Transform::from_translation(center),
         ))
         .ok()?;
-    let mut collider = ColliderDesc::new(shape);
-    collider.friction = WORLD_FRICTION;
-    match physics.add_collider(body, collider) {
-        Ok(_) => Some(body),
-        Err(_) => {
+    for shape in shapes {
+        let mut collider = ColliderDesc::new(shape);
+        collider.friction = WORLD_FRICTION;
+        if physics.add_collider(body, collider).is_err() {
             let _ = physics.remove_body(body);
-            None
+            return None;
         }
     }
+    Some(body)
 }
 
 /// A tile read, with what there is to collide with in it worked out: the
@@ -571,7 +618,7 @@ impl<T: Collidable> Layer<T> {
             return;
         };
         let physics = &mut *ports.physics;
-        let body = solid.and_then(|(center, shape)| stand(center, shape, physics));
+        let body = solid.and_then(|(center, shape)| stand(center, [shape], physics));
         held.0 = Slot::Ready { tile, worked, body };
     }
 
@@ -660,6 +707,8 @@ pub struct GroundTiles {
     /// The blocks that something else stands in place of.
     cleared: Arc<[crate::Cleared]>,
     doors: OpenDoors,
+    /// The records of the large buildings that have wings down.
+    torn: BTreeMap<(TileId, u32), u64>,
     /// The docks and moored boats of each tile that has some, and where the sea was that they
     /// float on, in metres above the ellipsoid.
     docks: BTreeMap<TileId, (Option<BodyId>, f64, Vec<u32>)>,
@@ -684,8 +733,8 @@ pub(super) struct Opened {
 
 /// The buildings of a tile that let something through.
 pub(super) type Open = Vec<Opened>;
-/// What there is to run into in a tile as it is now, with those open.
-type Reworked = (Open, Option<(ow_math::DVec3, Shape)>);
+/// What there is to run into in a tile as it is now, with those open: in pieces about a middle.
+type Reworked = (Open, Option<(ow_math::DVec3, Vec<Shape>)>);
 
 /// The front doors that stand open, so that people can walk in.
 #[derive(Default)]
@@ -728,6 +777,7 @@ impl GroundTiles {
             built: Layer::new(built_layer, state),
             cleared: Arc::new([]),
             doors: OpenDoors::default(),
+            torn: BTreeMap::new(),
             docks: BTreeMap::new(),
             boats_gone: BTreeMap::new(),
             sea_m: 0.0,
@@ -785,7 +835,7 @@ impl GroundTiles {
                 vertices: mesh.positions,
                 indices: mesh.indices,
             };
-            let body = stand(mesh.center, shape, physics);
+            let body = stand(mesh.center, [shape], physics);
             let now = (body, self.sea_m, gone.to_vec());
             if let Some((Some(old), _, _)) = self.docks.insert(*id, now) {
                 let _ = physics.remove_body(old);
@@ -804,9 +854,40 @@ impl GroundTiles {
     }
 
     /// Has the broken windows of these buildings, and of no others, let things
-    /// through.
-    pub(super) fn let_through(&mut self, broken: BTreeMap<TileId, Open>) {
+    /// through. `torn` has the large ones that have wings down, with their records.
+    pub(super) fn let_through(
+        &mut self,
+        broken: BTreeMap<TileId, Open>,
+        torn: BTreeMap<(TileId, u32), u64>,
+    ) {
+        self.torn = torn;
         self.doors.broken = broken;
+    }
+
+    /// The large buildings that have wings down, with their records.
+    pub(super) fn torn(&self) -> &BTreeMap<(TileId, u32), u64> {
+        &self.torn
+    }
+
+    /// Whether what stood so many metres round a place in a building has come down, in part or
+    /// with all of it.
+    pub(super) fn is_down_at(
+        &self,
+        (tile, building): (TileId, u32),
+        at: GeoPoint,
+        by_m: f64,
+    ) -> bool {
+        if self.has_fallen(tile, building) {
+            return true;
+        }
+        let Some(record) = self.torn.get(&(tile, building)) else {
+            return false;
+        };
+        let Some((Slot::Ready { tile: held, .. }, _)) = self.built.tiles.get(&tile) else {
+            return false;
+        };
+        let building = held.buildings.get(building as usize);
+        building.is_some_and(|building| ow_built::is_down_at(building, *record, at, by_m))
     }
 
     /// Whether a building lies in a heap.
@@ -854,7 +935,7 @@ impl GroundTiles {
         let mut made: Vec<(TileId, Reworked)> = Vec::new();
         for (job, output) in std::mem::take(finished) {
             match self.doors.making.remove(&job) {
-                Some(id) => made.extend(output.downcast::<Reworked>().ok().map(|it| (id, *it))),
+                Some(id) => made.extend(steps::outcome(output).map(|it| (id, it))),
                 None => finished.push((job, output)),
             }
         }
@@ -879,20 +960,13 @@ impl GroundTiles {
                 {
                     continue;
                 }
-                let (tile, open, make_ready) = (tile.clone(), wanted, make_ready.clone());
-                let work = move || -> Reworked {
-                    let solid = solid_with(&tile, &open).map(|(center, vertices, indices)| {
-                        let shape = Shape::TriangleMesh { vertices, indices };
-                        (center, make_ready(shape))
-                    });
-                    (open, solid)
-                };
+                let (tile, make_ready) = (tile.clone(), make_ready.clone());
+                let work = move || rework(tile, wanted, make_ready);
                 if beside {
-                    let job = Box::new(move || Box::new(work()) as TaskOutput);
-                    let job = ports.task.spawn(MAKING_PRIORITY, job);
+                    let job = steps::spawn(ports.task, MAKING_PRIORITY, Box::new(work));
                     doors.making.insert(job, *id);
                 } else {
-                    made.push((*id, work()));
+                    made.push((*id, work().finish()));
                 }
             }
         } else {
@@ -906,7 +980,7 @@ impl GroundTiles {
             };
             let old = std::mem::replace(
                 body,
-                solid.and_then(|(center, shape)| stand(center, shape, ports.physics)),
+                solid.and_then(|(center, shapes)| stand(center, shapes, ports.physics)),
             );
             if let Some(old) = old {
                 let _ = ports.physics.remove_body(old);
@@ -1256,6 +1330,28 @@ mod tests {
                 at_once.height_m(place.latitude_rad, place.longitude_rad)
             );
         }
+    }
+
+    #[test]
+    fn a_street_is_cut_into_pieces_with_every_triangle_in_one() {
+        let many = PIECE_TRIANGLES as u32 * 2 + 5;
+        let vertices: Vec<[f32; 3]> = (0..many + 2).map(|n| [n as f32, 0.0, 1.0]).collect();
+        let indices: Vec<u32> = (0..many).flat_map(|n| [n, n + 1, n + 2]).collect();
+        let pieces: Vec<Shape> = (0..)
+            .map_while(|n| piece_of(&vertices, &indices, n * PIECE_TRIANGLES * 3))
+            .collect();
+        assert_eq!(pieces.len(), 3);
+        let mut found = Vec::new();
+        for piece in pieces {
+            let Shape::TriangleMesh { vertices, indices } = piece else {
+                panic!("no mesh");
+            };
+            assert!(vertices.len() <= PIECE_TRIANGLES + 2);
+            found.extend(indices.iter().map(|index| vertices[*index as usize]));
+        }
+        let all: Vec<[f32; 3]> = indices.iter().map(|n| vertices[*n as usize]).collect();
+        assert_eq!(found, all);
+        assert!(piece_of(&[], &[], 0).is_none());
     }
 
     #[test]

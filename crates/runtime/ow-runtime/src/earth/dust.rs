@@ -68,9 +68,23 @@ const CLOUD_FROM_J: (f32, f32) = (2.0e3, 9.0e5);
 /// the most, in metres.
 const CLOUD_M_J: f32 = 0.055;
 const CLOUD_M: (f32, f32) = (1.0, 15.0);
+/// What comes down harder than makes such a cloud is a large building: its cloud reaches so far
+/// for each cube root of a joule, up to so many metres, and wells up while it falls, for so many
+/// seconds for each metre more.
+const LARGE_CLOUD_M_J: f32 = 0.035;
+const LARGE_CLOUD_MOST_M: f32 = 34.0;
+const WELLS_UP_S_M: f32 = 0.15;
+/// How far from its middle the puffs of a cloud are at first at most, as a share of how far it
+/// reaches, and at least when it is that of a large building, which hides what is within it.
+const CLOUD_OUT_SHARE: f32 = 0.7;
+const LARGE_CLOUD_OUT_SHARE: f32 = 0.4;
+/// Every other puff of such a cloud rolls out along the ground: how large those are in the end
+/// and how far they go, as shares of how far the cloud reaches.
+const ROLLS_SIZE_SHARE: (f32, f32) = (0.16, 0.3);
+const ROLLS_OUT_SHARE: f32 = 0.85;
 /// How many puffs one is made of: so many for each metre it reaches, and the most.
 const CLOUD_PUFFS_M: f32 = 5.0;
-const MOST_CLOUD_PUFFS: usize = 48;
+const MOST_CLOUD_PUFFS: usize = 64;
 /// How large its puffs are in the end, as a share of how far it reaches, how long they are
 /// seen, in seconds, with more for each metre, and how much they hide.
 const CLOUD_PUFF_SHARE: (f32, f32) = (0.3, 0.6);
@@ -205,22 +219,48 @@ impl DustLayer {
             if noise.energy_j < from_j {
                 continue;
             }
-            let reach_m = (CLOUD_M_J * noise.energy_j.cbrt()).clamp(CLOUD_M.0, CLOUD_M.1);
+            let energy = noise.energy_j.cbrt();
+            let reach_m = (CLOUD_M_J * energy)
+                .clamp(CLOUD_M.0, CLOUD_M.1)
+                .max((LARGE_CLOUD_M_J * energy).min(LARGE_CLOUD_MOST_M));
+            let wells_up_s = (reach_m - CLOUD_M.1).max(0.0) * WELLS_UP_S_M;
             let count = ((reach_m * CLOUD_PUFFS_M) as usize).min(MOST_CLOUD_PUFFS);
+            let out_share = if wells_up_s > 0.0 {
+                LARGE_CLOUD_OUT_SHARE
+            } else {
+                0.0
+            };
             let frame = LocalFrame::at_ecef(noise.at);
-            for _ in 0..count {
+            for number in 0..count {
+                let rolls = wells_up_s > 0.0 && number % 2 == 0;
                 self.thrown += 1;
                 let mut rng = SeededRng::new(self.thrown ^ noise.at.x.to_bits());
                 let mut within =
                     |least: f32, most: f32| rng.range(f64::from(least), f64::from(most)) as f32;
                 let (sin, cos) = within(0.0, std::f32::consts::TAU).sin_cos();
-                let (out, up) = (within(0.0, 0.7) * reach_m, within(0.0, 0.35) * reach_m);
+                let out = within(out_share, CLOUD_OUT_SHARE) * reach_m;
+                let up = if rolls {
+                    0.0
+                } else {
+                    within(0.0, 0.35) * reach_m
+                };
                 let lasts_s = CLOUD_LASTS_S.0 + CLOUD_LASTS_S.1 * reach_m;
-                let size_m = within(CLOUD_PUFF_SHARE.0, CLOUD_PUFF_SHARE.1) * reach_m;
-                let way = Vec3::new(cos, within(0.0, 0.3), sin) * (reach_m * 0.5);
+                let (least, most) = if rolls {
+                    ROLLS_SIZE_SHARE
+                } else {
+                    CLOUD_PUFF_SHARE
+                };
+                let size_m = within(least, most) * reach_m;
+                let way = if rolls {
+                    Vec3::new(cos, 0.0, sin) * (reach_m * within(0.2, ROLLS_OUT_SHARE))
+                } else {
+                    Vec3::new(cos, within(0.0, 0.3), sin) * (reach_m * 0.5)
+                };
+                // Nothing is seen of one before its time.
+                let age_s = -within(0.0, 1.0) * wells_up_s;
                 self.clouds.push(Puff {
                     at: frame.to_world(Vec3::new(cos * out, up, sin * out).as_dvec3()),
-                    age_s: 0.0,
+                    age_s,
                     color: PLASTER,
                     thick: CLOUD_THICK,
                     lasts_s: lasts_s * within(0.6, 1.0),
@@ -277,6 +317,7 @@ impl DustLayer {
             .puffs
             .iter()
             .chain(&self.clouds)
+            .filter(|dust| dust.age_s >= 0.0)
             .map(|dust| {
                 let share = dust.age_s / dust.lasts_s;
                 let mut rng = SeededRng::new(dust.seed);
@@ -298,7 +339,10 @@ impl DustLayer {
                 }
                 piece
             })
-            .collect();
+            .collect::<Vec<_>>();
+        if pieces.is_empty() {
+            return;
+        }
         let material = match self.material {
             Some(material) => material,
             None => {

@@ -23,7 +23,7 @@ const MOST_RULES: usize = 256;
 /// The most mods one mod needs.
 const MOST_NEEDS: usize = 16;
 /// The longest title or name of an author, in characters.
-const LONGEST_TITLE: usize = 48;
+pub const LONGEST_TITLE: usize = 48;
 /// The longest line about a mod, in characters.
 const LONGEST_ABOUT: usize = 200;
 

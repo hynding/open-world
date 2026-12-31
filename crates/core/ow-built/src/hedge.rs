@@ -579,6 +579,34 @@ mod tests {
     }
 
     #[test]
+    fn nothing_that_climbs_a_wall_goes_through_it() {
+        let tile = sample();
+        let building = &tile.buildings[0];
+        for seed in 0..20 {
+            let site = Site::at(building.footprint[0], f64::from(building.base_m));
+            let mut mesh = BuiltMesh::new(&tile);
+            let wall = (site.world(0.0, 0.0, 0.0) - mesh.center).as_vec3();
+            let mut bed = Bed {
+                mesh: &mut mesh,
+                site,
+                from: (0.0, 0.0),
+                along: (1.0, 0.0),
+                out: (0.0, 1.0),
+                ground_m: 0.0,
+                climb: 0.0,
+            };
+            let away = bed.way((0.0, 1.0, 0.0));
+            let mut rng = SeededRng::new(seed);
+            bed.climber((2.0, 1.0, 4.0), (8.0, 5.0), 180.0, &mut rng);
+            assert!(!mesh.is_empty());
+            for at in &mesh.positions {
+                let out_m = (Vec3::from_array(*at) - wall).as_dvec3().dot(away);
+                assert!(out_m > 0.02, "{out_m} m from the wall");
+            }
+        }
+    }
+
+    #[test]
     fn a_shop_and_a_tile_far_off_have_none() {
         assert!(hedges_mesh(&sample(), 200.0).is_empty());
         let mut far = sample();

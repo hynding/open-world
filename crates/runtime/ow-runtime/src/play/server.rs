@@ -80,6 +80,7 @@ mod mods;
 mod noise;
 mod pet;
 mod phone;
+mod places;
 mod power;
 mod quake;
 mod ragdoll;
@@ -128,6 +129,7 @@ mod occasions;
 mod orchard;
 mod sandcastle;
 mod sport;
+mod stations;
 mod telescopes;
 mod trail;
 mod volley;
@@ -172,6 +174,7 @@ pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
+pub use places::PlaceWatch;
 pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
 /// whoever comes down from a rescue helicopter.
@@ -552,8 +555,8 @@ struct Player {
     weather: Weather,
     /// What the land there does to the wind now, and what it is on the way to.
     land_wind: (ow_weather::LandWind, ow_weather::LandWind),
-    /// The rain some way off.
-    far_rain: ow_weather::FarRain,
+    /// The rain on its way there, as it was when it was last looked for.
+    horizon: Option<ow_weather::Horizon>,
     body: Option<BodyId>,
     /// How far up from their feet that body reaches, in metres.
     body_m: f64,
@@ -1384,10 +1387,14 @@ pub struct PlayServer {
     haul: haul::Haul,
     hitches: hitch::Hitches,
     yards: yards::Yards,
+    station_yards: stations::StationYards,
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
     mods: mods::Mods,
+    places: places::Places,
+    /// How many times people of mods and places have said something.
+    places_talked: u32,
     trains: trains::Trains,
     courts: volley::Courts,
     sports: sport::Sports,
@@ -1820,6 +1827,7 @@ impl PlayServer {
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
         let landmarks =
             landmarks::Landmarks::new(&config.landmarks, mods::Mods::added(&config.mods));
+        let places = places::Places::new(&config.mods);
         let mods = mods::Mods::new(&config.mods, mod_problems, config.weather_seed);
         let trains = trains::Trains::new(train_rules, &config.landmarks);
         let sports = sport::Sports::new(
@@ -1945,9 +1953,12 @@ impl PlayServer {
             felling: felling_rules,
             hitches: hitch::Hitches::new(hitch_rules),
             yards: yards::Yards::default(),
+            station_yards: stations::StationYards::default(),
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
+            places,
+            places_talked: 0,
             mods,
             trains,
             courts,
@@ -2443,7 +2454,7 @@ impl PlayServer {
                 character,
                 place,
                 land_wind: Default::default(),
-                far_rain: Default::default(),
+                horizon: None,
                 weather: Weather::fair(),
                 body: None,
                 body_m: 0.0,
@@ -3411,6 +3422,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.use_mod_place(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.talk_to_placed_person(peer, seconds) {
+            return;
+        }
         // At the window of an ice cream truck there are always others in line.
         if !in_a_car && !panel_open && self.use_ice_cream(peer, context) {
             return;
@@ -3839,6 +3853,7 @@ impl PlayServer {
                 .or_else(|| self.occasion_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.mod_prompt(player))
+                .or_else(|| self.placed_person_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
                 .or_else(|| self.town_prompt(peer, player, (hour, seconds)))
@@ -4601,6 +4616,7 @@ impl ServerModule for PlayServer {
         self.step_swell(dt, context.clock.simulated_seconds());
         self.step_script(context);
         self.step_mods(context);
+        self.step_places(context);
         self.step_power(context);
 
         // The ground around every player, and around where the car waits.
@@ -4791,6 +4807,7 @@ impl ServerModule for PlayServer {
             self.step_scooters(dt, context);
             self.step_horses(context);
             self.step_yards(context);
+            self.step_stations(context);
             self.step_charging(dt, context);
             self.step_skateboards(context);
             self.ram_piles(dt, context);

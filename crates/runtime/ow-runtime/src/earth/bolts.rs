@@ -9,10 +9,10 @@ use ow_math::{DVec3, SeededRng, Transform};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
-use ow_weather::{Strike, Weather, strikes};
+use ow_weather::{Strike, Weather, strikes_where};
 
 /// How far off strokes are seen, in metres.
-const SEEN_WITHIN_M: f64 = 16_000.0;
+const SEEN_WITHIN_M: f64 = 32_000.0;
 /// How long one lasts, in seconds.
 const LASTS_S: f64 = 0.7;
 /// How high the clouds are that they come out of, in metres above the sea.
@@ -219,13 +219,14 @@ impl Bolts {
         let lasts_s = if is_calm { CALM_S } else { LASTS_S };
         let since_s = self.last_s.replace(now_s).unwrap_or(now_s);
         let strikes = weather
-            .filter(|weather| weather.lightning_per_min > 0.0)
+            .filter(|weather| weather.most_lightning_per_min() > 0.0)
             .map_or_else(Vec::new, |weather| {
                 let place = Geodetic::from_ecef(eye);
-                strikes(
+                strikes_where(
                     (place.latitude_rad, place.longitude_rad),
                     SEEN_WITHIN_M,
-                    weather.lightning_per_min,
+                    weather.most_lightning_per_min(),
+                    |east_m, north_m| weather.lightning_at(east_m, north_m),
                     (now_s - lasts_s, now_s),
                 )
             });

@@ -4,7 +4,9 @@
 //! counter, a table, a sofa and a bookcase, each with its back to a wall with room for it, the
 //! same for everybody who holds the same tile. They are solid.
 
-use crate::mesh::{BuiltMesh, Site, linear};
+use crate::finish::{add_picture, add_rug};
+use crate::home::Placed;
+use crate::mesh::{BuiltMesh, Hole, Site, linear};
 use ow_math::hypot;
 use ow_math::polygon::holds_point;
 use ow_props::Prop;
@@ -336,22 +338,34 @@ pub(crate) fn standing(
     stand.map(|(piece, corners)| (piece.model.0, piece.size_m, corners))
 }
 
+/// What a room is drawn with for whoever sees it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Seen<'a> {
+    /// The holes in the insides of the walls, each with a place on its wall and one metre along
+    /// that.
+    pub(crate) holes: &'a [(Plan, Plan, Hole)],
+    /// Whether there are rugs and pictures.
+    pub(crate) is_finished: bool,
+}
+
 /// Adds the furniture of a room of a home to its building's mesh. The room has these corners, the
 /// place people come in by, and floor that is taken. Its floor is `floor_m` above the building's
-/// base. It is drawn with models for whoever `sees` it, and is boxes to what is stopped by it.
+/// base. It is drawn with models where it is `seen`, and is boxes to what is stopped by it.
 pub(crate) fn furnish(
     mesh: &mut BuiltMesh,
     site: &Site,
     room: (&[Plan], Plan, &[Standing]),
     story: Story,
     (floor_m, thick_m): (f64, f64),
-    sees: bool,
+    seen: Option<Seen<'_>>,
 ) {
-    for (piece, [back_at, end, _, front]) in places(room, story, thick_m) {
+    let stand = places(room, story, thick_m);
+    let all: Vec<Standing> = stand.iter().map(|(_, corners)| *corners).collect();
+    for (piece, [back_at, end, _, front]) in stand {
         let (wide, deep) = piece.size_m;
         let along = ((end.0 - back_at.0) / wide, (end.1 - back_at.1) / wide);
         let into = ((front.0 - back_at.0) / deep, (front.1 - back_at.1) / deep);
-        if sees {
+        if let Some(seen) = seen {
             let (model, color) = piece.model;
             // From the middle of its foot to the right of whoever stands before it is the way
             // along the wall, and the way back is the way to the wall.
@@ -365,6 +379,26 @@ pub(crate) fn furnish(
                 )
             };
             mesh.model(&model.solid(linear(color, 1.0)), &place);
+            let placed = |out_m: f64| Placed {
+                foot: (back_at.0 + into.0 * out_m, back_at.1 + into.1 * out_m),
+                along,
+                into,
+            };
+            if seen.is_finished && model == Prop::Couch {
+                let (corners, _, taken) = room;
+                add_rug(mesh, site, &placed(0.0), (wide, deep, floor_m), |(x, y)| {
+                    let at = (
+                        back_at.0 + along.0 * x + into.0 * y,
+                        back_at.1 + along.1 * x + into.1 * y,
+                    );
+                    let is_in = |other: &Standing| holds_point(other, at);
+                    holds_point(corners, at) && !taken.iter().chain(&all).any(is_in)
+                });
+            }
+            if seen.is_finished && matches!(model, Prop::Couch | Prop::Bed) {
+                let on_wall = placed(-piece.off_wall_m);
+                add_picture(mesh, site, &on_wall, (wide, floor_m), seen.holes);
+            }
             continue;
         }
         for part in piece.parts {
@@ -444,7 +478,7 @@ mod tests {
     fn a_room_is_seen_with_models_and_walked_into_as_boxes() {
         let site = Site::at(crate::tile::GeoPoint::new(-118.4986, 34.0086), 12.0);
         let room = [(0.0, 0.0), (12.0, 0.0), (12.0, 9.0), (0.0, 9.0)];
-        let furnished = |sees| {
+        let furnished = |sees: Option<Seen<'_>>| {
             let mut mesh = BuiltMesh::new(&crate::lights::tests::street());
             let room: (&[Plan], Plan, &[Standing]) = (&room, (4.0, 0.0), &[]);
             furnish(&mut mesh, &site, room, Story::All, (0.2, 0.12), sees);
@@ -461,7 +495,13 @@ mod tests {
             }
             (mesh.triangle_count(), low, high)
         };
-        let (boxes, seen) = (furnished(false), furnished(true));
+        let (boxes, seen) = (
+            furnished(None),
+            furnished(Some(Seen {
+                holes: &[],
+                is_finished: false,
+            })),
+        );
         assert!(
             boxes.0 < 700 && seen.0 > 5_000,
             "{} and {}",

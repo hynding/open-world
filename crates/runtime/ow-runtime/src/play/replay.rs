@@ -26,7 +26,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a recording.
 pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
 /// The version of the recording format this build writes and reads.
-pub const REPLAY_FORMAT_VERSION: u32 = 8;
+pub const REPLAY_FORMAT_VERSION: u32 = 9;
 /// The oldest version of the format this build still reads: one without
 /// marks or a maker.
 const OLDEST_FORMAT_VERSION: u32 = 2;
@@ -40,6 +40,8 @@ const MODS_SINCE_VERSION: u32 = 6;
 const FILES_SINCE_VERSION: u32 = 7;
 /// The first version that says how the laws of the world were changed.
 const LAWS_SINCE_VERSION: u32 = 8;
+/// The first version that has the places that were put up while the world ran.
+const PLACES_SINCE_VERSION: u32 = 9;
 /// How often a digest of the world is taken, in ticks.
 pub const DIGEST_EVERY_TICKS: u64 = 60;
 /// A replay has kept to the course when a player was astray at no more than
@@ -110,6 +112,10 @@ pub type Begin = (u64, PeerId, Option<String>);
 /// wanted in place of what had been asked for before.
 pub type Change = (u64, Wanted);
 
+/// A place that was put up or taken down: how many ticks had been run, the number it goes by,
+/// and it as a mod, or `None` when it was taken down.
+pub type PlaceChange = (u64, u32, Option<String>);
+
 /// What a recording was made with. Two sessions made with the same come to
 /// the same world bit for bit; where any part differs they need not.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -170,6 +176,8 @@ pub struct Recording {
     pub begins: Vec<Begin>,
     /// How the laws of the world were changed, in the order of their ticks.
     pub changes: Vec<Change>,
+    /// The places that players put up, and took down again, and on which tick.
+    pub places: Vec<PlaceChange>,
 }
 
 impl Recording {
@@ -202,13 +210,14 @@ impl Recording {
             marks: Vec::new(),
             begins: Vec::new(),
             changes: Vec::new(),
+            places: Vec::new(),
         }
     }
 
     /// How the recorded session started. The sea is the calm one and the
-    /// climate the built-in one, as in every session so far. The big
-    /// wheels and the landmarks belong to the world and not to the
-    /// recording: whoever plays it back adds those the world has.
+    /// climate the built-in one, as in every session so far. Places, such as
+    /// bus lines, hospitals and big wheels, belong to the world and not to
+    /// the recording: whoever plays it back adds those the world has.
     pub fn config(&self) -> Result<PlayConfig, String> {
         let scenario = Scenario::parse(&self.scenario)
             .map_err(|error| format!("the recording's scenario does not read: {error}"))?;
@@ -344,6 +353,15 @@ impl Recording {
             w.varint(*tick);
             wanted.write(&mut w);
         }
+        w.varint(self.places.len() as u64);
+        for (tick, number, text) in &self.places {
+            w.varint(*tick);
+            w.varint(u64::from(*number));
+            w.bool(text.is_some());
+            if let Some(text) = text {
+                w.string(text);
+            }
+        }
         w.into_bytes()
     }
 
@@ -445,10 +463,27 @@ impl Recording {
                 mod_files.push(files);
             }
         }
+        let mut places = Vec::new();
         let mut changes = Vec::new();
         if version >= u64::from(LAWS_SINCE_VERSION) {
             for _ in 0..r.count(3)? {
                 changes.push((r.varint()?, Wanted::read(&mut r)?));
+            }
+        }
+        if version >= u64::from(PLACES_SINCE_VERSION) {
+            for _ in 0..r.count(3)? {
+                let tick = r.varint()?;
+                let number = r.varint()?.min(u64::from(u32::MAX)) as u32;
+                let stands = r.bool()?;
+                places.push((
+                    tick,
+                    number,
+                    if stands {
+                        Some(r.string()?.to_owned())
+                    } else {
+                        None
+                    },
+                ));
             }
         }
         Ok(Self {
@@ -472,6 +507,7 @@ impl Recording {
             marks,
             begins,
             changes,
+            places,
         })
     }
 }
@@ -569,6 +605,7 @@ mod tests {
             arcade: Some(true),
             rules: "world.gravity_m_s2 1.62\n".to_owned(),
         };
+        recording.places = vec![(4, 1, Some("mod a".to_owned())), (91, 1, None)];
         recording.changes = vec![(3, wanted), (90, Wanted::default())];
         recording.marks = vec![Mark::default(), crate::play::course::sample_mark()];
         recording
@@ -599,17 +636,18 @@ mod tests {
         old.mods = Vec::new();
         old.mod_files = Vec::new();
         old.changes = Vec::new();
+        old.places = Vec::new();
         let mut bytes = old.encode();
-        // One from just before the laws of a world could be changed lacks their count, and one
+        // One from just before places could be put up lacks their count, one from before the laws of a world could be changed lacks their count, and one
         // from before that the count of the files of mods too.
-        for (version, less) in [(7, 1), (6, 2)] {
+        for (version, less) in [(8, 1), (7, 2), (6, 3)] {
             let mut last = bytes[..bytes.len() - less].to_vec();
             last[4] = version;
             assert_eq!(Recording::decode(&last).unwrap(), old);
         }
         // Two empty strings and a count of none are what version 3 added,
-        // and one more count of none is what each version from 4 to 8 did.
-        bytes.truncate(bytes.len() - 8);
+        // and one more count of none is what each version from 4 to 9 did.
+        bytes.truncate(bytes.len() - 9);
         bytes[4] = 2;
         assert_eq!(Recording::decode(&bytes).unwrap(), old);
     }

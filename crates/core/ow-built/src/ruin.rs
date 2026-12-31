@@ -3,7 +3,8 @@
 //! A building whose record says that it is [`FALLEN`] is a heap of its own walls and roof, with
 //! the stumps of walls standing in it. One that still stands but has lost sections of wall beside
 //! one another has lost what they bore as well: the wall over them, the roof and the floors
-//! behind, in a [`Bay`] that is open to the street with its rubble in it.
+//! behind, in a [`Bay`] that is open to the street with its rubble in it. Large buildings come
+//! down a wing at a time, see [`wings`](crate::wings).
 //!
 //! All of it follows from the building and its record, so everybody sees the same, and what is
 //! drawn is what people climb over.
@@ -15,6 +16,7 @@ use crate::mesh::{
 };
 use crate::paint::Plan;
 use crate::tile::{Building, BuiltTile, GeoPoint, Roof};
+use crate::wings::{clear_wings, sections_down};
 use ow_geo::Geodetic;
 use ow_math::polygon::{holds_point, signed_area_m2};
 use ow_math::{DVec3, SeededRng, Vec3, hypot};
@@ -33,7 +35,7 @@ const TOO_THIN_M: f64 = 3.0;
 /// A bay that ends this near to a corner takes the corner with it, in metres, and how far past
 /// the walls it reaches there and before them, for eaves and balconies.
 const TO_CORNER_M: f64 = 1.2;
-const PAST_WALL_M: f64 = 0.9;
+pub(crate) const PAST_WALL_M: f64 = 0.9;
 /// A hole nearer than this to the wall of a bay is one of that wall, in metres.
 const BY_WALL_M: f64 = 0.5;
 /// Buildings up to this high lose their roof over a bay; the frame of a higher one holds up
@@ -46,12 +48,16 @@ const OVER_ROOF_M: f64 = 12.0;
 const STRIP_M: f64 = 0.7;
 /// How high a storey is, how thick its floor, and how far that sticks out of a torn edge, in
 /// metres.
-const STOREY_M: f64 = 3.0;
-const SLAB_M: f64 = 0.24;
+pub(crate) const STOREY_M: f64 = 3.0;
+pub(crate) const SLAB_M: f64 = 0.24;
 const SLAB_OUT_M: (f64, f64) = (0.1, 1.1);
 /// How high a heap is, as a share of the building, and the least and the most, in metres.
 const HEAP_SHARE: f64 = 0.28;
 const HEAP_M: (f64, f64) = (0.7, 3.4);
+/// How much higher the heap of a building is for each metre over what makes the most of those,
+/// and the most, in metres.
+const HIGH_HEAP_SHARE: f64 = 0.1;
+const HIGHEST_HEAP_M: f64 = 14.0;
 /// How steeply it rises from its edge.
 const HEAP_SLOPE: f64 = 0.55;
 /// How uneven it is, as a share of its height.
@@ -59,15 +65,23 @@ const UNEVEN: f64 = 0.45;
 /// How far rubble lies beyond the walls, in metres.
 const SPILLS_M: f64 = 1.1;
 const BAY_SPILLS_M: f64 = 2.0;
+/// The same for each metre of a building over so high, and the most.
+const HIGH_SPILLS: f64 = 0.05;
+const SPILLS_MORE_OVER_M: f64 = 12.0;
+const MOST_SPILLS_M: f64 = 3.0;
 /// How far apart the corners of a heap are at least, in metres, and how many there are at most
 /// each way.
 const HEAP_STEP_M: f64 = 1.1;
-const HEAP_STEPS: f64 = 26.0;
+const HEAP_STEPS: f64 = 38.0;
 /// How deep under the ground its edge is, in metres.
 const HEAP_EDGE_M: f64 = 0.4;
 /// One beam, board or slab lies on so many square metres of a heap, and how many at most.
 const PIECE_EACH_M2: f64 = 3.5;
 const MOST_PIECES: f64 = 70.0;
+/// Over how large a heap there are more, in square metres, one for so many, and the most.
+const WIDE_HEAP_M2: f64 = 245.0;
+const WIDE_PIECE_EACH_M2: f64 = 9.0;
+const MOST_WIDE_PIECES: f64 = 90.0;
 /// How long and how high the stumps of walls are, in metres, how thick, and how many of the
 /// corners have one.
 const STUMP_LONG_M: (f64, f64) = (0.8, 2.6);
@@ -119,7 +133,7 @@ impl Bay {
 }
 
 /// The corners of a building counter-clockwise, in metres.
-fn ring_of(building: &Building, site: &Site) -> Vec<Plan> {
+pub(crate) fn ring_of(building: &Building, site: &Site) -> Vec<Plan> {
     let mut corners = local_corners(building, site);
     if signed_area_m2(&corners) < 0.0 {
         corners.reverse();
@@ -245,12 +259,20 @@ impl Corner {
 
 /// A flat side of a space: a place is within it when it is not further along `out` than `at`.
 #[derive(Clone, Copy)]
-struct Side {
+pub(crate) struct Side {
     out: Vec3,
     at: f32,
 }
 
 impl Side {
+    /// The side through a place whose way out is `out`, one metre long.
+    pub(crate) fn new(out: DVec3, through: DVec3) -> Self {
+        Self {
+            out: out.as_vec3(),
+            at: out.dot(through) as f32,
+        }
+    }
+
     /// How far outside a place is, in metres.
     fn over(&self, place: Vec3) -> f32 {
         self.out.dot(place) - self.at
@@ -279,7 +301,7 @@ fn split(face: &[Corner], side: &Side) -> (Vec<Corner>, Vec<Corner>) {
 
 /// Takes what is within all of `sides` out of the triangles of `mesh` from the index
 /// `from_index` on.
-fn cut_out(mesh: &mut BuiltMesh, from_index: usize, sides: &[Side]) {
+pub(crate) fn cut_out(mesh: &mut BuiltMesh, from_index: usize, sides: &[Side]) {
     mesh.bare_from_here();
     let old = mesh.indices.split_off(from_index.min(mesh.indices.len()));
     for triangle in old.as_chunks::<3>().0 {
@@ -312,6 +334,32 @@ fn cut_out(mesh: &mut BuiltMesh, from_index: usize, sides: &[Side]) {
     }
 }
 
+/// Leaves only what is within all of `sides` of a mesh, with no corner that nothing uses.
+pub(crate) fn keep_within(mesh: &mut BuiltMesh, sides: &[Side]) {
+    mesh.bare_from_here();
+    let old = std::mem::take(&mut mesh.indices);
+    let positions = std::mem::take(&mut mesh.positions);
+    let normals = std::mem::take(&mut mesh.normals);
+    let colors = std::mem::take(&mut mesh.colors);
+    let uvs = std::mem::take(&mut mesh.uvs);
+    for triangle in old.as_chunks::<3>().0 {
+        let corner = |index: &u32| {
+            let index = *index as usize;
+            Some(Corner {
+                at: Vec3::from_array(*positions.get(index)?),
+                normal: Vec3::from_array(*normals.get(index)?),
+                color: *colors.get(index)?,
+                uv: *uvs.get(index)?,
+            })
+        };
+        let mut left: Vec<Corner> = triangle.iter().filter_map(corner).collect();
+        for side in sides {
+            left = split(&left, side).0;
+        }
+        add_face(mesh, &left);
+    }
+}
+
 /// Adds a flat face with corners of its own.
 fn add_face(mesh: &mut BuiltMesh, face: &[Corner]) {
     if face.len() < 3 {
@@ -337,10 +385,7 @@ fn sides_of(bay: &Bay, site: &Site, center: DVec3) -> Vec<Side> {
     let way = |(east, north): Plan| (site.world(east, north, 0.0) - origin).normalize_or(DVec3::X);
     let up = (site.world(0.0, 0.0, 1.0) - origin).normalize_or(DVec3::Y);
     let (along, inward) = (way(bay.along), way(bay.inward));
-    let side = |out: DVec3, through: DVec3| Side {
-        out: out.as_vec3(),
-        at: out.dot(through - center) as f32,
-    };
+    let side = |out: DVec3, through: DVec3| Side::new(out, through - center);
     let low = bay.world(site, bay.start_m, -PAST_WALL_M, -OVER_ROOF_M);
     let top_m = bay.open_m.unwrap_or(OPEN_ABOVE_UP_TO_M + OVER_ROOF_M);
     let high = bay.world(site, bay.end_m, bay.deep_m, top_m);
@@ -355,10 +400,10 @@ fn sides_of(bay: &Bay, site: &Site, center: DVec3) -> Vec<Side> {
 }
 
 /// The triangles of a mesh from an index on, as metres east, north and up from a site.
-struct Over(Vec<[(f64, f64, f64); 3]>);
+pub(crate) struct Over(Vec<[(f64, f64, f64); 3]>);
 
 impl Over {
-    fn of(mesh: &BuiltMesh, from_index: usize, site: &Site) -> Self {
+    pub(crate) fn of(mesh: &BuiltMesh, from_index: usize, site: &Site) -> Self {
         let origin = site.world(0.0, 0.0, 0.0);
         let [east, north, up] = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
             .map(|(x, y, z)| site.world(x, y, z) - origin);
@@ -377,7 +422,7 @@ impl Over {
     }
 
     /// How high the highest of them is over a place, in metres. None when nothing is.
-    fn top_m(&self, (east, north): Plan) -> Option<f64> {
+    pub(crate) fn top_m(&self, (east, north): Plan) -> Option<f64> {
         let over = |[a, b, c]: &[(f64, f64, f64); 3]| {
             let area = (b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1);
             if area.abs() < 1e-6 {
@@ -390,6 +435,25 @@ impl Over {
         };
         self.0.iter().filter_map(over).max_by(f64::total_cmp)
     }
+}
+
+/// How high the heap of a building so high is, in metres.
+pub(crate) fn heap_top_m(height_m: f64) -> f64 {
+    let low_m = (height_m * HEAP_SHARE).clamp(HEAP_M.0, HEAP_M.1);
+    let over_m = (height_m - HEAP_M.1 / HEAP_SHARE).max(0.0);
+    (low_m + over_m * HIGH_HEAP_SHARE).min(HIGHEST_HEAP_M)
+}
+
+/// How far the heap of a building so high lies beyond its walls, in metres.
+pub(crate) fn spills_m(height_m: f64) -> f64 {
+    let more_m = (height_m - SPILLS_MORE_OVER_M).max(0.0) * HIGH_SPILLS;
+    (SPILLS_M + more_m).min(MOST_SPILLS_M)
+}
+
+/// How high a heap is so many metres in from its edge, in metres, when it is `top_m` high at
+/// the most. `None` beyond the edge.
+pub(crate) fn rises_m(in_m: f64, top_m: f64) -> Option<f64> {
+    (in_m > 0.0).then(|| (in_m * HEAP_SLOPE).min(top_m))
 }
 
 /// A colour with dust on it.
@@ -408,7 +472,7 @@ fn dusty(color: [f32; 4], brightness: f64) -> [f32; 4] {
 
 /// What the rubble of a building looks like: the colours of its walls, its rooms and its roof,
 /// and of what held it up.
-fn colors_of(building: &Building) -> [[f32; 4]; 4] {
+pub(crate) fn colors_of(building: &Building) -> [[f32; 4]; 4] {
     let tone = building.footprint.first().map_or(1.0, |at| tone_of(*at));
     let is_timber = matches!(building.roof, Roof::Gabled | Roof::Hipped);
     [
@@ -421,11 +485,11 @@ fn colors_of(building: &Building) -> [[f32; 4]; 4] {
 
 /// A place in a heap: metres along two ways that are square to one another, the second to the
 /// left of the first, and up.
-type InHeap<'a> = &'a dyn Fn(f64, f64, f64) -> DVec3;
+pub(crate) type InHeap<'a> = &'a dyn Fn(f64, f64, f64) -> DVec3;
 
 /// Adds a heap over the stretch between `least` and `most`, whose height at a place is what
 /// `high_m` says, in metres, where it has any.
-fn add_heap(
+pub(crate) fn add_heap(
     mesh: &mut BuiltMesh,
     at: InHeap<'_>,
     (least, most): (Plan, Plan),
@@ -522,7 +586,7 @@ fn add_piece(
 }
 
 /// Strews beams, boards and slabs over a heap `area_m2` large.
-fn add_strewn(
+pub(crate) fn add_strewn(
     mesh: &mut BuiltMesh,
     at: InHeap<'_>,
     (least, most): (Plan, Plan),
@@ -530,7 +594,9 @@ fn add_strewn(
     (colors, area_m2): (&[[f32; 4]; 4], f64),
     rng: &mut SeededRng,
 ) {
-    let count = (area_m2 / PIECE_EACH_M2).min(MOST_PIECES) as usize;
+    let few = (area_m2 / PIECE_EACH_M2).min(MOST_PIECES);
+    let more = ((area_m2 - WIDE_HEAP_M2).max(0.0) / WIDE_PIECE_EACH_M2).min(MOST_WIDE_PIECES);
+    let count = (few + more) as usize;
     let [wall, room, roof, frame] = *colors;
     for _ in 0..count {
         let place = (rng.range(least.0, most.0), rng.range(least.1, most.1));
@@ -557,7 +623,7 @@ fn add_strewn(
 }
 
 /// How far a place is from an outline, in metres.
-fn from_outline_m(corners: &[Plan], at: Plan) -> f64 {
+pub(crate) fn from_outline_m(corners: &[Plan], at: Plan) -> f64 {
     let walls = corners.iter().zip(corners.iter().cycle().skip(1));
     walls
         .map(|(a, b)| {
@@ -572,7 +638,7 @@ fn from_outline_m(corners: &[Plan], at: Plan) -> f64 {
 
 /// How high the ground is at a place by a building, in metres over its base, from what is
 /// known at its corners.
-fn ground_at_m(building: &Building, stored: &[Plan], at: Plan) -> f64 {
+pub(crate) fn ground_at_m(building: &Building, stored: &[Plan], at: Plan) -> f64 {
     let (mut sum, mut weights) = (0.0, 0.0);
     for (corner, ground_m) in stored.iter().zip(&building.ground_m) {
         let far = hypot(corner.0 - at.0, corner.1 - at.1).max(0.1);
@@ -584,15 +650,16 @@ fn ground_at_m(building: &Building, stored: &[Plan], at: Plan) -> f64 {
 }
 
 /// Which of the lost sections of a building's walls, one bit each, have brought down what was
-/// over them: those of a wide gap. The rubble of a single hole still blocks it.
+/// over them: those of a wide gap, and of the wings that are down. The rubble of a single hole still blocks it.
 pub fn sections_in_bays(building: &Building, lost_walls: u64) -> u64 {
     let Some(first) = building.footprint.first().copied() else {
         return 0;
     };
     let site = Site::at(first, f64::from(building.base_m));
-    let bays = bays_of(building, &site, lost_walls);
+    let down = sections_down(building, lost_walls);
+    let bays = bays_of(building, &site, lost_walls & !down);
     if bays.is_empty() {
-        return 0;
+        return down;
     }
     let is_in_one = |section: &u32| {
         let Some(hole) = breach_of(building, *section) else {
@@ -609,7 +676,7 @@ pub fn sections_in_bays(building: &Building, lost_walls: u64) -> u64 {
     (0..WALL_SECTIONS)
         .filter(|section| lost_walls & 1 << section != 0)
         .filter(is_in_one)
-        .fold(0, |all, section| all | 1 << section)
+        .fold(down, |all, section| all | 1 << section)
 }
 
 /// Where whoever is at a place by a building or in it is clear of its walls by so many metres:
@@ -657,7 +724,7 @@ pub fn footprint_m2(building: &Building) -> f64 {
 }
 
 /// What the rubble of a building is strewn by: the same for everybody.
-fn rng_of(building: &Building) -> SeededRng {
+pub(crate) fn rng_of(building: &Building) -> SeededRng {
     let first = building.footprint.first().copied();
     SeededRng::new((f64::from(first.map_or(0.5, variation)) * 4e9) as u64)
 }
@@ -677,15 +744,15 @@ pub(crate) fn add_fallen(mesh: &mut BuiltMesh, building: &Building, sees: bool) 
     let (stored, corners) = (local_corners(building, &site), ring_of(building, &site));
     let colors = colors_of(building);
     let mut rng = rng_of(building);
-    let top_m = (height_m * HEAP_SHARE).clamp(HEAP_M.0, HEAP_M.1);
+    let (top_m, spills_m) = (heap_top_m(height_m), spills_m(height_m));
     let high_m = |at: Plan| {
         let far_m = from_outline_m(&corners, at);
         let in_m = if holds_point(&corners, at) {
-            far_m + SPILLS_M
+            far_m + spills_m
         } else {
-            SPILLS_M - far_m
+            spills_m - far_m
         };
-        (in_m > 0.0).then(|| (in_m * HEAP_SLOPE).min(top_m))
+        rises_m(in_m, top_m)
     };
     let at = |east: f64, north: f64, up: f64| {
         let ground_m = ground_at_m(building, &stored, (east, north));
@@ -696,7 +763,7 @@ pub(crate) fn add_fallen(mesh: &mut BuiltMesh, building: &Building, sees: bool) 
         around.0 = (around.0.0.min(corner.0), around.0.1.min(corner.1));
         around.1 = (around.1.0.max(corner.0), around.1.1.max(corner.1));
     }
-    let out_m = SPILLS_M + HEAP_STEP_M;
+    let out_m = spills_m + HEAP_STEP_M;
     around.0 = (around.0.0 - out_m, around.0.1 - out_m);
     around.1 = (around.1.0 + out_m, around.1.1 + out_m);
     add_heap(mesh, &at, around, &high_m, &colors, &mut rng);
@@ -721,7 +788,7 @@ pub(crate) fn add_fallen(mesh: &mut BuiltMesh, building: &Building, sees: bool) 
         add_piece(mesh, &at, middle, half, turned, dusty(colors[0], 1.0));
     }
     if sees {
-        let area_m2 = signed_area_m2(&corners);
+        let area_m2 = signed_area_m2(&corners).abs();
         add_strewn(mesh, &at, around, &high_m, (&colors, area_m2), &mut rng);
     }
     mesh.bare_from_here();
@@ -741,7 +808,11 @@ pub(crate) fn add_bays(
         return;
     };
     let site = Site::at(first, f64::from(building.base_m));
-    let bays = bays_of(building, &site, lost_walls);
+    let bays = bays_of(
+        building,
+        &site,
+        lost_walls & !sections_down(building, lost_walls),
+    );
     if bays.is_empty() {
         return;
     }
@@ -899,7 +970,8 @@ pub fn clear_ruins(
             drop_over(mesh, from_index, building, &site);
             continue;
         }
-        for bay in bays_of(building, &site, lost) {
+        clear_wings(mesh, from_index, building, lost);
+        for bay in bays_of(building, &site, lost & !sections_down(building, lost)) {
             let sides = sides_of(&bay, &site, mesh.center);
             cut_out(mesh, from_index, &sides);
         }
@@ -934,7 +1006,7 @@ fn drop_over(mesh: &mut BuiltMesh, from_index: usize, building: &Building, site:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mesh::{buildings_look_as, buildings_solid, wall_section_near};
     use crate::tile::Purpose;
@@ -944,7 +1016,7 @@ mod tests {
     const NORTH: f64 = 1.0 / 110_900.0;
 
     /// A tile with a block so wide, deep and high, in metres.
-    fn block(wide_m: f64, deep_m: f64, height_m: f32, roof: Roof) -> BuiltTile {
+    pub(crate) fn block(wide_m: f64, deep_m: f64, height_m: f32, roof: Roof) -> BuiltTile {
         let first: (f64, f64) = (-118.49, 34.02);
         let id = TileId::containing(15, first.1.to_radians(), first.0.to_radians());
         let mut tile = BuiltTile::empty(id);
@@ -970,12 +1042,12 @@ mod tests {
         tile
     }
 
-    fn site(tile: &BuiltTile) -> Site {
+    pub(crate) fn site(tile: &BuiltTile) -> Site {
         Site::at(tile.buildings[0].footprint[0], 20.0)
     }
 
     /// How high a mesh of the first building is over a place, in metres.
-    fn top_m(tile: &BuiltTile, mesh: &BuiltMesh, at: Plan) -> f64 {
+    pub(crate) fn top_m(tile: &BuiltTile, mesh: &BuiltMesh, at: Plan) -> f64 {
         Over::of(mesh, 0, &site(tile)).top_m(at).unwrap_or(0.0)
     }
 

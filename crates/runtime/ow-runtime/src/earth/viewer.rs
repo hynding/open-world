@@ -8,11 +8,14 @@ use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::bay::{self, BayLife};
 use crate::earth::beacons::BeaconLayer;
+use crate::earth::blown::BlownLayer;
 use crate::earth::bolts::Bolts;
+use crate::earth::builder_layer::BuilderLayer;
 use crate::earth::burials::BurialLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::crawlers::{self, Crawlers};
+use crate::earth::curtains::Curtains;
 use crate::earth::deep;
 use crate::earth::docks::DockLayer;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal};
@@ -20,7 +23,6 @@ use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
-use crate::earth::far_rain::Curtains;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
@@ -61,6 +63,7 @@ use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
 use crate::earth::skins::SkinLayer;
 use crate::earth::skirting::SkirtingLayer;
+use crate::earth::sky::shimmer;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
@@ -84,6 +87,7 @@ use crate::earth::{
     plan,
 };
 use crate::garbage_truck_mesh::reached_m;
+use crate::play::building::Site;
 use crate::play::lamps::shown_by;
 use crate::play::round_of_tile;
 use crate::play::runs::RunsAsk;
@@ -114,7 +118,7 @@ use ow_session::{
 };
 use ow_sky::WorldTime;
 use ow_sound::NoiseKind;
-use ow_terrain::TerrainTile;
+use ow_terrain::{Ground, TerrainTile};
 use ow_traffic::Lamp;
 use ow_viewer::MapStyle;
 use ow_weather::Weather;
@@ -360,6 +364,7 @@ pub struct EarthViewer {
     studio: Studio,
     /// The player's challenges, and the one they are making.
     maker: MakerLayer,
+    builder: BuilderLayer,
     /// Who the player is together with.
     friends: FriendLayer,
     /// Receiving the player, if they have just come.
@@ -419,6 +424,10 @@ pub struct EarthViewer {
     wakes: WakeLayer,
     spouts: SpoutLayer,
     dust: DustLayer,
+    blown: BlownLayer,
+    /// Which effects of the weather are in sight: hot air, what the wind drives, and rain or
+    /// fog far off.
+    effects_shown: [bool; 3],
     marks: MarkLayer,
     puddles: PuddleLayer,
     runoff: RunoffLayer,
@@ -429,8 +438,8 @@ pub struct EarthViewer {
     kites: KiteLayer,
     sparks: SparkLayer,
     rainbow: Rainbow,
-    far_rain: Curtains,
     low_deck: LowDeck,
+    curtains: Curtains,
     wisps: Wisps,
     bolts: Bolts,
     airliners: AirlinerLayer,
@@ -808,6 +817,14 @@ fn pace_after(pace: usize, elapsed_s: f64) -> usize {
     }
 }
 
+/// Grass greener than this, and soil with more water in it, each 0 to 1, hold their dust.
+const DUST_UNDER_GREEN: f64 = 0.55;
+const DUST_UNDER_WATER: f64 = 0.4;
+/// Sand is dry from so high over the sea, in metres, and a beach lies up to so high over it and
+/// so near the coast.
+const DRY_SAND_FROM_M: f64 = 1.2;
+const BEACH_UP_TO_M: f64 = 5.5;
+const BEACH_WITHIN_M: f64 = 350.0;
 /// The share of the sky under low cloud from which it begins to hide the clouds over it, and
 /// at which it hides them all.
 const HIDES_CLOUDS: (f64, f64) = (0.6, 0.95);
@@ -836,6 +853,7 @@ impl EarthViewer {
             runs: RunLayer::default(),
             studio: Studio::default(),
             maker: MakerLayer::default(),
+            builder: BuilderLayer::default(),
             friends: FriendLayer::default(),
             menu: None,
             hints: Hints::default(),
@@ -877,6 +895,8 @@ impl EarthViewer {
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
+            blown: BlownLayer::default(),
+            effects_shown: [false; 3],
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
             runoff: RunoffLayer::default(),
@@ -885,8 +905,8 @@ impl EarthViewer {
             bay: BayLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
-            far_rain: Curtains::default(),
             low_deck: LowDeck::default(),
+            curtains: Curtains::default(),
             wisps: Wisps::default(),
             bolts: Bolts::default(),
             airliners: AirlinerLayer::default(),
@@ -1315,7 +1335,9 @@ impl EarthViewer {
             let guidance = match (play.controls.saying(), play.controls.naming()) {
                 (Some(_), _) => String::new(),
                 (None, Some(name)) => format!("Name: {name}_"),
-                (None, None) => guidance,
+                (None, None) => {
+                    (play.controls.telling()).map_or(guidance, |line| format!("They say: {line}_"))
+                }
             };
             let guidance = guidance.as_str();
             widgets.extend(play.hud.widgets(status, play.controls.typing(), guidance));
@@ -2057,7 +2079,11 @@ impl EarthViewer {
             Some(_) => {
                 context.take_pictures();
             }
-            None => {}
+            None => {
+                if let Some(pose) = self.builder.pose() {
+                    self.camera.set_pose(pose);
+                }
+            }
         }
         if play.hud.map_is_due() {
             let cars = play.cars_on_map(context.snapshot, followed.id);
@@ -2620,6 +2646,108 @@ impl EarthViewer {
         telemetry.gauge("sky.low_cloud", f64::from(self.low_deck.is_drawn()));
     }
 
+    /// How high an eye is over the ground, in metres, where that is known.
+    fn over_ground_m(&self, eye: DVec3) -> Option<f64> {
+        let place = Geodetic::from_ecef(eye);
+        let ground_m = self
+            .terrain
+            .as_ref()?
+            .ground_height_m(place.latitude_rad, place.longitude_rad)?;
+        Some(place.height_m - ground_m)
+    }
+
+    /// Has the air waver where the sun has heated the ground.
+    fn waver(&mut self, context: &mut ClientContext<'_>) {
+        let eye = self.camera.eye();
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let coast_m = self.low_deck.coast_m(eye);
+        let shimmer = self
+            .sky
+            .weather()
+            .filter(|_| self.under_sea_m.is_none())
+            .zip(self.over_ground_m(eye))
+            .and_then(|(weather, over_m)| {
+                let up = eye.normalize_or(DVec3::Y);
+                shimmer(weather, (over_m, coast_m), self.sun_rad, up, seconds)
+            });
+        self.sky.set_shimmer(shimmer);
+        let wavers = shimmer.map_or(0.0, |shimmer| f64::from(shimmer.wavers));
+        let words = "sky: the air wavers over hot ground";
+        self.begins_to_show(context, 0, wavers > 0.0, words);
+        context.ports.telemetry.gauge("sky.shimmer", wavers);
+    }
+
+    /// Shows the sand and the dust that the wind drives over the ground, `lit` as light as it
+    /// is as a share of by day.
+    fn blow(&mut self, context: &mut ClientContext<'_>, eye: DVec3, lit: f32) {
+        let hidden = self.under_sea_m.is_some()
+            || self.in_tunnel(eye)
+            || self
+                .play
+                .as_ref()
+                .is_some_and(|play| play.surroundings.is_indoors());
+        let weather = self.sky.weather().filter(|_| !hidden);
+        let coast_m = self.low_deck.coast_m(eye);
+        let over_m = self.over_ground_m(eye).unwrap_or(f64::MAX);
+        let (sea_m, terrain, built) = (self.sea_level_m, &self.terrain, &self.built);
+        // Green grass and wet soil hold the dust.
+        let growth = self.flora.growth().unwrap_or_default();
+        let is_bare = growth.grass < DUST_UNDER_GREEN && growth.topsoil < DUST_UNDER_WATER;
+        let ground = |at: Geodetic| {
+            let height_m = terrain
+                .as_ref()?
+                .ground_height_m(at.latitude_rad, at.longitude_rad)?;
+            let above_m = height_m - sea_m;
+            if above_m < DRY_SAND_FROM_M {
+                return None;
+            }
+            let at = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m).to_ecef();
+            if let Some(built) = built.as_ref().filter(|built| built.is_paved(at)) {
+                return Some((height_m + built.laid_at_m(at), Ground::Paved));
+            }
+            if coast_m < BEACH_WITHIN_M && above_m < BEACH_UP_TO_M {
+                Some((height_m, Ground::Sand))
+            } else {
+                is_bare.then_some((height_m, Ground::Earth))
+            }
+        };
+        let elapsed_s = context.elapsed_seconds;
+        self.blown.update(
+            context.ports,
+            (eye, over_m),
+            elapsed_s,
+            weather,
+            lit,
+            &ground,
+        );
+        let count = self.blown.count() as f64;
+        let words = "sky: the wind drives sand or dust along the ground";
+        self.begins_to_show(context, 1, count > 0.0, words);
+        let words = "sky: rain or fog far off is in sight";
+        self.begins_to_show(context, 2, self.curtains.count() > 0, words);
+        context.ports.telemetry.gauge("sky.blown", count);
+    }
+
+    /// Notes in the log that one of the effects of the weather has come into sight.
+    fn begins_to_show(
+        &mut self,
+        context: &mut ClientContext<'_>,
+        which: usize,
+        shows: bool,
+        words: &str,
+    ) {
+        let Some(shown) = self.effects_shown.get_mut(which) else {
+            return;
+        };
+        if shows && !*shown {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "earth_viewer", words);
+        }
+        *shown = shows;
+    }
+
     /// Shows the airliners that pass over.
     fn show_airliners(&mut self, context: &mut ClientContext<'_>, light: &ow_sky::SkyLight) {
         let eye = self.camera.eye();
@@ -2844,6 +2972,11 @@ impl EarthViewer {
                         }
                         break;
                     }
+                    Pressed::Places => {
+                        self.menu = None;
+                        self.builder.open();
+                        break;
+                    }
                     Pressed::Studio => {
                         self.menu = None;
                         self.studio.open();
@@ -3052,7 +3185,19 @@ impl EarthViewer {
         };
         let looks_deg = play.controls.rig().heading_rad.to_degrees();
         if let Some(name) = play.controls.take_name() {
-            self.maker.named(&name, context);
+            if self.builder.awaits_words() {
+                self.builder.typed(&name, context);
+            } else {
+                self.maker.named(&name, context);
+            }
+        } else if self.builder.awaits_words() && self.spells.is_none() && !play.controls.is_typing()
+        {
+            // They thought better of it.
+            self.builder.typed("", context);
+        }
+        if self.maker.is_up() {
+            // It asks for files too.
+            self.builder.forget_files();
         }
         let can_begin_again = self.maker.can_begin_again();
         // The key for one is the key for the other: a list that is open has it, and whoever
@@ -3076,10 +3221,46 @@ impl EarthViewer {
         self.spells = spelling.or(self.spells.take());
     }
 
+    /// Takes the keys that are for the player's places, and tells them what came of it. `busy`
+    /// is whether the keys are for something else.
+    fn step_places(&mut self, context: &mut ClientContext<'_>, busy: bool) {
+        let Some(play) = &self.play else {
+            return;
+        };
+        let own = context.status.and_then(|status| status.follow);
+        let own = own.and_then(|own| {
+            let mut entities = context.snapshot.entities.iter();
+            entities.find(|entity| entity.id == own)
+        });
+        let Some(subject) = own.map(|own| own.transform.translation) else {
+            self.builder.land();
+            return;
+        };
+        let looks_rad = play.controls.rig().heading_rad;
+        let lens_rad = self.camera.view(context.viewport).fov_y_rad;
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let site = Site {
+            ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
+            wall_m: &|from, to| built?.wall_between(from, to),
+            top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+        };
+        let (told, spelling) =
+            (self.builder).step(context, busy, (subject, looks_rad), lens_rad, &site);
+        if let Some(words) = told {
+            self.tell(words);
+        }
+        if self.builder.is_flying() && self.map_on {
+            self.set_map(false);
+        }
+        // The key that chose it is not its first letter.
+        self.spells = spelling.or(self.spells.take());
+    }
+
     /// Whether the keys are for one of the player's lists or for a run they watch.
     fn has_layer_keys(&self) -> bool {
         self.runs.has_keys()
             || self.maker.has_keys()
+            || self.builder.has_keys()
             || self.friends.has_keys()
             || self.studio.has_keys()
     }
@@ -3442,19 +3623,33 @@ impl ClientModule for EarthViewer {
         let typing = self.play.as_ref().map_or(self.roam.is_busy(), |play| {
             play.controls.is_typing() || play.photo.is_some()
         });
+        let spelling = typing;
+        // Nor while they are for the camera that a place is built at.
+        let typing = typing || self.builder.is_flying();
         // Neither do the settings open over a run that is watched.
         let is_busy = typing
             || self.runs.is_up()
             || self.maker.is_up()
+            || self.builder.is_up()
             || self.friends.is_up()
             || self.studio.is_up();
         let typing = self.step_menu(context, is_busy) || typing;
         if self.play.is_some() {
-            let others = self.runs.is_up() || self.maker.is_up() || self.friends.is_up();
+            let others = self.runs.is_up()
+                || self.maker.is_up()
+                || self.builder.is_up()
+                || self.friends.is_up();
             self.step_studio(context, typing || others);
         }
         // What they follow is the present.
         if self.play.is_some() && !(self.studio.is_up() || context.is_another_moment()) {
+            let busy = spelling
+                || self.menu.is_some()
+                || self.runs.is_up()
+                || self.maker.is_up()
+                || self.friends.is_up();
+            self.step_places(context, busy);
+            let typing = typing || self.builder.has_keys();
             self.step_challenges(context, typing || self.friends.is_up());
             self.step_friends(
                 context,
@@ -3629,6 +3824,7 @@ impl ClientModule for EarthViewer {
                 .photo
                 .as_ref()
                 .map(Photo::is_looking)
+                .or(self.builder.is_looking())
                 .or(self.runs.is_looking())
                 .or(self.studio.is_looking())
                 .unwrap_or(play.controls.is_looking()),
@@ -3791,6 +3987,27 @@ impl ClientModule for EarthViewer {
                 widgets,
                 ..UiFrame::default()
             }
+        } else if self.builder.is_flying()
+            && !self.builder.is_up()
+            && !self.map_on
+            && self.menu.is_none()
+            && !(self.play.as_ref()).is_some_and(|play| play.controls.is_typing())
+        {
+            let mut widgets: Vec<PlacedWidget> =
+                self.credits(context.viewport).into_iter().collect();
+            widgets.extend(self.builder.widgets(
+                context.device,
+                &context.settings.keys,
+                context.viewport,
+                &|line| self.interpreter.turn(line),
+            ));
+            widgets.extend_from_slice(context.on_screen);
+            self.interpreter.reword(widgets.iter_mut());
+            self.break_words(&mut widgets, context.viewport);
+            UiFrame {
+                widgets,
+                ..UiFrame::default()
+            }
         } else if self.studio.is_bare() {
             let mut widgets: Vec<PlacedWidget> =
                 self.credits(context.viewport).into_iter().collect();
@@ -3811,6 +4028,7 @@ impl ClientModule for EarthViewer {
                     .runs
                     .list(context)
                     .or_else(|| self.maker.list(context))
+                    .or_else(|| self.builder.list(context))
                     .or_else(|| self.studio.list(context))
                     .or_else(|| self.friends.list(context)),
             };
@@ -3923,6 +4141,7 @@ impl ClientModule for EarthViewer {
             });
         self.sky.set_shade(shade);
         self.strike(context);
+        self.waver(context);
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
@@ -3946,20 +4165,30 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, elapsed, over.as_ref(), &light);
         self.low_deck
             .update(context.ports, eye, elapsed, weather, &light);
+        let world_s = self.sky.time().unix_seconds;
+        self.curtains
+            .update(context.ports, eye, world_s, weather, &light);
         let cloud = weather.map(|weather| weather.cloud_cover);
         self.wisps
             .update(context.ports, eye, self.sky.time(), cloud, &light);
         let falling = weather.filter(|_| !self.in_tunnel(eye));
         self.rain.update(context.ports, eye, elapsed, falling);
         self.rainbow.update(context.ports, eye, &light, weather);
-        self.far_rain.update(context.ports, eye, &light, weather);
         context
             .ports
             .telemetry
             .gauge("sky.rainbow", f64::from(self.rainbow.shows()));
+        let curtains = self.curtains.count() as f64;
+        context.ports.telemetry.gauge("sky.curtains", curtains);
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.runs.draw(context, eye, elapsed);
-        let terrain = self.terrain.as_ref();
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let site = Site {
+            ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
+            wall_m: &|from, to| built?.wall_between(from, to),
+            top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+        };
+        self.builder.draw(context, eye, elapsed, &site);
         self.maker
             .draw(context, eye, elapsed, &|latitude_rad, longitude_rad| {
                 terrain?.ground_height_m(latitude_rad, longitude_rad)
@@ -4243,6 +4472,7 @@ impl ClientModule for EarthViewer {
                     .map_or(&[], |status| status.signals.as_slice()),
             },
         );
+        self.blow(context, eye, lit(by_light_rad));
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels
@@ -4302,7 +4532,10 @@ impl ClientModule for EarthViewer {
                 .draw(context.ports, eye, is_hidden || play.photo.is_some());
         }
         if let Some(built) = self.built.as_mut() {
+            built.let_fall(context.ports.render.as_mut(), elapsed);
             built.detail_near(context.ports, &mut self.inbox, eye);
+            let falling = built.falling() as f64;
+            context.ports.telemetry.gauge("built.falling", falling);
             built.stock_near(context.ports, &mut self.inbox, eye);
             built.models_near(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);

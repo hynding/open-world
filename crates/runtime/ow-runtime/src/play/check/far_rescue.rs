@@ -13,7 +13,9 @@ use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
 use super::{Coast, Moment, RINGS, Session, coast_height_m, expect};
-use crate::play::{FarRescueWatch, GetStuck, HurtWatch, PlayConfig, Refuge, RescueStations};
+use crate::play::{
+    FarRescueWatch, GetStuck, HurtWatch, PlayConfig, Refuge, RescueStations, TrafficWatch,
+};
 use ow_math::{hypot, wrap_angle};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
@@ -504,6 +506,11 @@ pub fn check_stations(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
             heading_rad: 0.0,
         }];
     })?;
+    session.run("the crews standing before their station", 2.0)?;
+    let roads: TrafficWatch = resource(&session);
+    expect(roads.standing == 2, || {
+        format!("{} stand before the station", roads.standing)
+    })?;
     call(&mut session)?;
     let mut waited_s = 0.0;
     while !session
@@ -524,6 +531,10 @@ pub fn check_stations(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
     let off_m = (at.x - STATION_AT_M.0).hypot(-at.z - STATION_AT_M.1);
     expect(off_m < FROM_STATION_WITHIN_M, || {
         format!("the ambulance set out {off_m:.0} m from its station")
+    })?;
+    let roads: TrafficWatch = resource(&session);
+    expect(roads.drove_out == 1 && roads.standing == 1, || {
+        format!("the ambulance did not drive out from where it stood: {roads:?}")
     })?;
     wait_for_help(&mut session)?;
     Ok(session.frames)

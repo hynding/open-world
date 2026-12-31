@@ -44,6 +44,7 @@ mod breakdown;
 mod bridge;
 mod brigade;
 mod bucket;
+mod built;
 mod bus;
 mod buskers;
 mod cab;
@@ -231,6 +232,7 @@ pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
 pub use bucket::{BucketReport, check_bucket};
+pub use built::{BuiltReport, check_built, check_built_together};
 pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
@@ -241,7 +243,7 @@ pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use charging::{ChargingReport, check_charging};
 pub use chosen::{ChosenReport, PassedOnReport, check_chosen, check_passed_on};
 pub use climb::{ClimbReport, check_climb};
-pub use collapse::{CollapseReport, check_collapse};
+pub use collapse::{CollapseReport, LargeCollapseReport, check_collapse, check_large_collapse};
 pub use collection::{CollectionReport, check_collection};
 pub use collide::{CollideReport, check_collide};
 pub use company::{CompanyReport, check_company};
@@ -426,6 +428,9 @@ const HANGAR_EAST_M: f64 = 30.0;
 const HOUSE_HALF_WIDTH_M: f64 = 6.0;
 /// Half the depth of the house from south to north, in metres.
 const HOUSE_HALF_DEPTH_M: f64 = 5.0;
+/// The same of the large building, and how high that is.
+const LARGE_HALF_M: (f64, f64) = (24.0, 14.0);
+const LARGE_HIGH_M: f32 = 26.0;
 /// The height of the house's walls, in metres.
 const HOUSE_HEIGHT_M: f32 = 6.0;
 /// The height of the block that stands in the sea, in metres from the
@@ -626,6 +631,8 @@ pub(super) struct Coast {
     /// A timber cabin, the size of the house with a pitched roof, across
     /// the way north with its middle this many metres north of the start.
     cabin_north_m: Option<f64>,
+    /// A large building of several storeys in the same place, in the same way.
+    large_north_m: Option<f64>,
     /// A building like the house straight ahead of the aeroplane, with its
     /// middle this many metres north of the start.
     hangar_north_m: Option<f64>,
@@ -776,6 +783,7 @@ impl Coast {
             saplings: None,
             grove_north_m: None,
             cabin_north_m: None,
+            large_north_m: None,
             hangar_north_m: None,
             mole_north_m: None,
             crossroads: false,
@@ -1375,6 +1383,26 @@ impl Coast {
         cabin
     }
 
+    /// The large building, which stands in place of the cabin.
+    fn large(&self, north_m: f64) -> Building {
+        let (half_wide_m, half_deep_m) = LARGE_HALF_M;
+        let corner = |east_m: f64, off_m: f64| {
+            let at = self.place(SAPLINGS_EAST_M + east_m, north_m + off_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        Building {
+            footprint: vec![
+                corner(-half_wide_m, -half_deep_m),
+                corner(half_wide_m, -half_deep_m),
+                corner(half_wide_m, half_deep_m),
+                corner(-half_wide_m, half_deep_m),
+            ],
+            base_m: coast_height_m(north_m - half_deep_m) as f32,
+            height_m: LARGE_HIGH_M,
+            ..self.block(SAPLINGS_EAST_M, north_m)
+        }
+    }
+
     /// A row of young trees from west to east, close enough together
     /// that a car going north must strike one.
     fn saplings(&self, north_m: f64, height_m: f32, gap_m: f64) -> Vec<Tree> {
@@ -1536,6 +1564,12 @@ impl Coast {
             let at = self.place(SAPLINGS_EAST_M, north_m);
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                 things.buildings.push(self.cabin(north_m));
+            }
+        }
+        if let Some(north_m) = self.large_north_m {
+            let at = self.place(SAPLINGS_EAST_M, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.buildings.push(self.large(north_m));
             }
         }
         if let Some((north_m, height_m, gap_m)) = self.saplings {
@@ -1806,6 +1840,8 @@ struct Shared {
     noises: Vec<Noise>,
     /// What the server has said of its mods.
     mods: crate::ModsHere,
+    /// What the server has said about places.
+    place_news: Vec<String>,
     /// The sounds their scripts have had played.
     mod_sounds: Vec<crate::ModSound>,
 }
@@ -1839,6 +1875,7 @@ impl ClientModule for Scripted {
         let news = context.challenge_news.iter().cloned();
         shared.challenge_news.extend(news);
         shared.mod_sounds.extend(context.mod_sounds);
+        shared.place_news.extend(context.place_news.iter().cloned());
         if shared.mods != context.session.mods {
             shared.mods = context.session.mods.clone();
         }

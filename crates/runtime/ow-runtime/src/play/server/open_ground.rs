@@ -107,6 +107,14 @@ impl Clear {
         let local = frame.to_local(at.to_ecef());
         self.0.is_free((local.x, -local.z), clear_m)
     }
+
+    /// Whether no tree is within `clear_m` metres of a place.
+    pub(super) fn is_free_of_trees(&self, frame: &LocalFrame, at: Geodetic, clear_m: f64) -> bool {
+        let local = frame.to_local(at.to_ecef());
+        let here = (local.x, -local.z);
+        let mut trees = self.0.trees.iter();
+        trees.all(|tree| from_side_m(here, *tree, *tree) > clear_m)
+    }
 }
 
 impl PlayServer {
