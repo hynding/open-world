@@ -322,6 +322,12 @@ pub enum Recipe {
     TrainWheels,
     /// The bell of a level crossing.
     CrossingBell,
+    /// People who march call out together, once.
+    Chant,
+    /// The engine of a light aeroplane that misses and quits.
+    Sputter,
+    /// Hundreds of bees about where they hang.
+    Bees,
 
     /// A choice made.
     Tick,
@@ -356,7 +362,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 153] = [
+        const PLAIN: [Recipe; 156] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -506,6 +512,9 @@ impl Recipe {
             TrainHorn,
             TrainWheels,
             CrossingBell,
+            Chant,
+            Sputter,
+            Bees,
             Tick,
             Open,
             Coins,
@@ -589,6 +598,7 @@ impl Recipe {
                 | Arcade
                 | TrainWheels
                 | CrossingBell
+                | Bees
         )
     }
 
@@ -757,6 +767,9 @@ impl Recipe {
             TrainHorn => 136.0,
             TrainWheels => 92.0,
             CrossingBell => 94.0,
+            Chant => 98.0,
+            Sputter => 104.0,
+            Bees => 58.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1053,6 +1066,9 @@ impl Recipe {
             Compressor => like((2.0, 10.0), (110.0, 600.0), (0.0, 0.3)),
             Clockwork => like((1.9, 2.1), (800.0, 3_500.0), (0.0, 0.6)),
             Arcade => like((4.0, 15.0), (500.0, 2_500.0), (0.0, 0.3)),
+            Chant => like((1.5, 2.6), (350.0, 1_800.0), (0.0, 0.3)),
+            Sputter => like((1.0, 1.8), (180.0, 1_300.0), (0.0, 0.5)),
+            Bees => like((3.0, 8.0), (220.0, 1_200.0), (0.0, 0.3)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
             Coins => like((0.2, 1.2), (2_500.0, 9_000.0), (0.0, 0.4)),
@@ -1125,6 +1141,9 @@ impl Recipe {
             CrossingBell => "a level crossing's bell",
             Mudflow => "mud running",
             Help => "someone calls for help",
+            Chant => "people chanting",
+            Sputter => "an engine sputtering",
+            Bees => "bees humming",
             PoliceRadio => "a police radio",
             DoorBell => "a doorbell",
             Buzz => "a phone buzzing",
@@ -1259,6 +1278,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 147 + 28);
+        assert_eq!(Recipe::all().count(), 150 + 28);
     }
 }

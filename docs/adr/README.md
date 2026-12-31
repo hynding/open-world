@@ -535,5 +535,7 @@ core crate, and any exception to the engineering standards.
 | [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |
 | [1130](1130-games-of-skill-know-only-themselves.md) | The games of a pier know only themselves, and are games of skill |
 | [1131](1131-stands-are-part-of-a-landmark-and-only-what-moves-is-sent.md) | Stands are part of a landmark, and only what moves in them is sent |
+| [1140](1140-what-nobody-planned.md) | A lost walker, a march, bees, an aeroplane in trouble and an air show |
+| [1141](1141-the-ground-opens-while-the-world-runs.md) | The ground opens while the world runs |
 | [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
 | [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |

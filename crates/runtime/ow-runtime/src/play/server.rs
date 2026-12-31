@@ -99,6 +99,7 @@ mod struck;
 mod stuck;
 mod surf;
 mod surge;
+mod surprises;
 mod swell;
 mod thicket;
 pub(crate) mod town;
@@ -223,6 +224,7 @@ pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
+pub use surprises::{Surprise, SurpriseWatch};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
@@ -1434,6 +1436,7 @@ pub struct PlayServer {
     golf: golf::Courses,
     laps: laps::Laps,
     occasions: occasions::Occasions,
+    surprises: surprises::Surprises,
     /// The boats on the berths of harbours.
     berths: berths::Berths,
     power: power::Power,
@@ -1654,6 +1657,8 @@ impl PlayServer {
         let mut holiday_rules = ow_agents::HolidayRules::default();
         let mut beach_rules = ow_agents::BeachRules::default();
         let mut find_rules = ow_agents::FindRules::default();
+        let mut march_rules = ow_agents::MarchRules::default();
+        let mut surprise_rules = surprises::Rules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
@@ -1771,6 +1776,12 @@ impl PlayServer {
             .and_then(|()| holiday_rules.apply(&rules))
             .and_then(|()| beach_rules.apply(&rules))
             .and_then(|()| find_rules.apply(&rules))
+            .and_then(|()| march_rules.apply(&rules))
+            .and_then(|()| surprise_rules.hiker.apply(&rules))
+            .and_then(|()| surprise_rules.bees.apply(&rules))
+            .and_then(|()| surprise_rules.landing.apply(&rules))
+            .and_then(|()| surprise_rules.sinkhole.apply(&rules))
+            .and_then(|()| surprise_rules.air_show.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
@@ -1878,9 +1889,10 @@ impl PlayServer {
         );
         let laps = laps::Laps::new(lap_rules, config.weather_seed);
         let occasions = occasions::Occasions::new(
-            (holiday_rules, beach_rules, find_rules),
+            (holiday_rules, beach_rules, find_rules, march_rules),
             config.weather_seed,
         );
+        let surprises = surprises::Surprises::new(surprise_rules, config.weather_seed);
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
@@ -2011,6 +2023,7 @@ impl PlayServer {
             golf: golf::Courses::new(golf_rules),
             laps,
             occasions,
+            surprises,
             berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
             bells: bells::Bells::new(bell_rules),
@@ -2146,6 +2159,12 @@ impl PlayServer {
             self.occasions.holiday.rule_set(),
             self.occasions.beach.rule_set(),
             self.occasions.finds.rule_set(),
+            self.occasions.march.rule_set(),
+            self.surprises.rules.hiker.rule_set(),
+            self.surprises.rules.bees.rule_set(),
+            self.surprises.rules.landing.rule_set(),
+            self.surprises.rules.sinkhole.rule_set(),
+            self.surprises.rules.air_show.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
@@ -3575,6 +3594,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.use_occasion(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_surprise(peer, context) {
+            return;
+        }
         // What lies at their feet comes before who stands about.
         if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
             return;
@@ -4017,6 +4039,7 @@ impl PlayServer {
             self.ride_prompt(peer)
                 .or_else(|| self.breakdown_prompt(peer, player))
                 .or_else(|| self.occasion_prompt(peer, player))
+                .or_else(|| self.surprise_prompt(player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.mod_prompt(player))
                 .or_else(|| self.placed_person_prompt(player))
@@ -4684,6 +4707,7 @@ impl PlayServer {
                 looks_through: player.looks.is_some(),
                 close_up: self.close_up(player),
                 has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
+                has_air_show: self.has_air_show(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
                 police: self.police_status(*peer, player),
@@ -5031,6 +5055,7 @@ impl ServerModule for PlayServer {
             self.step_golf(&inputs, dt, context);
             self.step_laps(dt, context);
             self.step_occasions(dt, context);
+            self.step_surprises(dt, context);
             self.step_berths(context);
             self.step_quake(context);
             self.step_slides(dt, context);

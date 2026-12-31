@@ -3109,6 +3109,17 @@ impl PlayServer {
                     heading_rad: None,
                 }),
         );
+        // A hole takes up the lane it is in for all its length.
+        in_the_way.extend(self.fallen_in().map(|(place, across_m)| InTheWay {
+            half_m: Some((across_m * 0.4, across_m * 0.55)),
+            place,
+            track: Track::None,
+            parked: true,
+            driven: false,
+            moving: false,
+            speed_m_s: 0.0,
+            heading_rad: None,
+        }));
         // Whoever is crossing the road, where they are and where they are
         // about to be.
         in_the_way.extend(

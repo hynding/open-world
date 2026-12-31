@@ -22,6 +22,7 @@ pub use basin::{
     fountains_of,
 };
 pub use bore::{Bore, BoreSection, InBore};
+pub use cut::{Cut, cut_out};
 pub use error::{geometric_error_m, skirt_height_m};
 pub use ground::Ground;
 pub use mesh::{TerrainMesh, WaterMesh, build_flood_mesh, build_mesh, build_water_mesh};

@@ -13,6 +13,8 @@
 //! cormorants, pelicans and herons rest on posts by the water. As with [`Small`] animals nothing
 //! of them is sent.
 //!
+//! A [`Swarm`] is honey bees that rest on a tree and come after whoever does not leave them be.
+//!
 //! [`BayKind`] says what swims in the bay near a diver, and [`crab`] and [`octopus`] how those
 //! go about on the floor of the sea and at its edge.
 //!
@@ -20,6 +22,7 @@
 //! sits, stays, waits where it cannot follow and cowers when the ground shakes.
 
 mod bay;
+mod bees;
 mod bottom;
 mod fishing;
 mod frog;
@@ -38,6 +41,7 @@ mod species;
 mod squirrel;
 
 pub use bay::{Afloat, BayKind, opens_m};
+pub use bees::{BEES_SHOWN, BeeDeed, BeeMood, BeeRules, Swarm, bee};
 pub use bottom::{
     CRAB_SHY_M, Crab, OCTOPUS_SHY_M, Octopus, Scare, crab, crab_is_calm, ink, octopus,
     octopus_is_calm, octopus_may_flee,

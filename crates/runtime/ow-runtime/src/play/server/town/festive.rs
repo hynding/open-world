@@ -47,6 +47,9 @@ pub(in crate::play::server) struct Route {
     pub(in crate::play::server) is_clear: bool,
 }
 
+/// How far apart places on a path are looked at, in metres.
+const PATH_STEP_M: f64 = 9.0;
+
 impl Town {
     /// The houses whose doors are within so many metres of a place.
     pub(in crate::play::server) fn fronts_near(&self, at: DVec3, within_m: f64) -> Vec<Front> {
@@ -207,6 +210,36 @@ impl Town {
             .map(|slot| Geodetic::from_ecef(slot.home))
             .filter(|place| !buskers::is_on_road(&self.stretches, *place))
             .collect()
+    }
+
+    /// Places on the paths between so many metres from one, also where nobody lives near.
+    pub(in crate::play::server) fn on_paths_near(
+        &self,
+        near: Geodetic,
+        (from_m, to_m): (f64, f64),
+    ) -> Vec<Geodetic> {
+        let at = near.to_ecef();
+        let mut places = Vec::new();
+        for stretch in self.stretches.values().flatten() {
+            let local = stretch.frame.to_local(at);
+            if stretch.kind != RoadKind::Path || !stretch.may_be_near((local.x, -local.z), to_m) {
+                continue;
+            }
+            for (ends, heights) in stretch.line.windows(2).zip(stretch.heights.windows(2)) {
+                let ([a, b], [low, high]) = (ends, heights) else {
+                    continue;
+                };
+                let steps = ((b.0 - a.0).hypot(b.1 - a.1) / PATH_STEP_M).ceil().max(1.0);
+                places.extend((0..steps as u32).map(|step| {
+                    let share = f64::from(step) / steps;
+                    let part = |from: f64, to: f64| from + (to - from) * share;
+                    let (east, north) = (part(a.0, b.0), part(a.1, b.1));
+                    offset(&stretch.frame, east, north, part(*low, *high))
+                }));
+            }
+        }
+        places.retain(|place| (from_m..to_m).contains(&place.to_ecef().distance(at)));
+        places
     }
 }
 

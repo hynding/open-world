@@ -8,6 +8,8 @@ use super::mesh::{ANKLE_M, SHIN_M, THIGH_M};
 use crate::car_mesh::push_face;
 use crate::occasion_mesh::push_turned;
 use crate::primitives::{push_box, shade};
+use crate::surprise_mesh::push_sign;
+use ow_agents::Cause;
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 use ow_session::StandIn;
@@ -23,6 +25,8 @@ const BLACK: [f32; 4] = [0.018, 0.015, 0.024, 1.0];
 const PURPLE: [f32; 4] = [0.13, 0.02, 0.19, 1.0];
 const ORANGE: [f32; 4] = [0.75, 0.22, 0.01, 1.0];
 const LEAF: [f32; 4] = [0.05, 0.16, 0.04, 1.0];
+const NET: [f32; 4] = [0.03, 0.03, 0.035, 1.0];
+const STRAW: [f32; 4] = [0.62, 0.55, 0.36, 1.0];
 const ROSE: [f32; 4] = [0.75, 0.32, 0.38, 1.0];
 
 /// Something worn or carried on such a day.
@@ -38,22 +42,38 @@ pub(crate) enum Costume {
     Sheet,
     /// A pointed hat and a cloak.
     Witch,
+    /// A sign on a stick, for something people want.
+    Placard(Cause),
+    /// The hat, the veil and the smock of somebody who keeps bees.
+    Veil,
 }
 
 impl Costume {
     /// Those there are.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 5] =
-        [Self::Drum, Self::Flag, Self::Gown, Self::Sheet, Self::Witch];
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Drum,
+        Self::Flag,
+        Self::Gown,
+        Self::Sheet,
+        Self::Witch,
+        Self::Placard(Cause::CleanBay),
+        Self::Placard(Cause::MoreTrees),
+        Self::Placard(Cause::SlowStreets),
+        Self::Placard(Cause::OpenLibrary),
+        Self::Veil,
+    ];
 
-    /// What a figure of a kind has, if anything.
-    pub(crate) fn of(kind: StandIn) -> Option<Self> {
+    /// What a figure of a kind has whose shirt is of a colour, if anything.
+    pub(crate) fn of(kind: StandIn, shirt: [f32; 4]) -> Option<Self> {
         match kind {
             StandIn::Drumming => Some(Self::Drum),
             StandIn::BearingFlag => Some(Self::Flag),
             StandIn::Gowned => Some(Self::Gown),
             StandIn::Ghost => Some(Self::Sheet),
             StandIn::Witch => Some(Self::Witch),
+            StandIn::Placard => Some(Self::Placard(Cause::of_color(shirt))),
+            StandIn::Beekeeper => Some(Self::Veil),
             _ => None,
         }
     }
@@ -140,6 +160,40 @@ impl Costume {
                 push_turned(mesh, hat, &[(0.02, 0.125), (0.07, 0.118)], 14, ORANGE);
                 let point = [(0.07, 0.116), (0.25, 0.06), (0.4, 0.004)];
                 push_turned(mesh, hat, &point, 14, BLACK);
+            }
+            Self::Placard(cause) => {
+                let foot = Vec3::new(0.0, 0.0, -0.24);
+                let long_m = 1.2;
+                push_box(
+                    mesh,
+                    foot + Vec3::Y * (long_m * 0.5),
+                    Vec3::new(0.03, long_m, 0.03),
+                    WOOD,
+                );
+                let middle = foot + Vec3::Y * (long_m + 0.18);
+                push_sign(mesh, cause, (middle, Vec3::new(0.78, 0.56, 0.02)));
+            }
+            Self::Veil => {
+                let smock = [
+                    (-0.42, 0.25),
+                    (-0.1, 0.2),
+                    (0.12, 0.185),
+                    (0.5, 0.2),
+                    (0.56, 0.09),
+                ];
+                push_turned(mesh, Vec3::ZERO, &smock, 14, WHITE);
+                // The net before the face hangs from the brim to the shoulders.
+                let net = [(0.55, 0.17), (0.66, 0.165), (0.83, 0.175)];
+                push_turned(mesh, Vec3::ZERO, &net, 14, NET);
+                let hat = Vec3::Y * 0.83;
+                push_turned(mesh, hat, &[(0.0, 0.27), (0.02, 0.265)], 16, STRAW);
+                push_turned(
+                    mesh,
+                    hat,
+                    &[(0.02, 0.13), (0.1, 0.115), (0.13, 0.06)],
+                    14,
+                    STRAW,
+                );
             }
         }
         mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);

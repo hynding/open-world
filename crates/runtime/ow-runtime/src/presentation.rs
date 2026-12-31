@@ -181,6 +181,7 @@ fn is_polished(kind: StandIn) -> bool {
             | StandIn::FireEngineHurrying
             | StandIn::FireEngineThere
             | StandIn::Plane
+            | StandIn::TroubledPlane
             | StandIn::Seaplane
             | StandIn::Helicopter
             | StandIn::HelicopterRunning
@@ -707,6 +708,8 @@ impl Presenter {
                     | StandIn::Windsurfing
                     | StandIn::Drumming
                     | StandIn::BearingFlag
+                    | StandIn::Placard
+                    | StandIn::Beekeeper
                     | StandIn::Gowned
                     | StandIn::Ghost
                     | StandIn::Witch

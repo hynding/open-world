@@ -11,6 +11,7 @@ mod rails;
 mod roadside;
 mod ruin;
 mod steps;
+mod surprises;
 mod weather;
 
 use crate::Recipe;
@@ -176,6 +177,9 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         TrainHorn => rails::train_horn(),
         TrainWheels => rails::train_wheels(),
         CrossingBell => rails::crossing_bell(),
+        Chant => surprises::chant(),
+        Sputter => surprises::sputter(),
+        Bees => surprises::bees(),
 
         Tick => fair::tick(),
         Open => fair::open(),

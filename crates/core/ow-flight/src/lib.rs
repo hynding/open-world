@@ -14,6 +14,8 @@
 //!   the lift of forward speed, and a glide without its engine.
 //! - [`Shot`]: something thrown or fired, with drag, wind and bounces.
 //! - [`SlungLoad`]: a bucket on a line under a helicopter.
+//! - [`Descent`]: an aeroplane whose engine has quit, on its way down.
+//! - [`ShowPose`]: the aeroplanes of an air show, whose places follow from the time.
 //!
 //! Everything is in a local frame in metres: X east, Y up, Z south, so a
 //! heading of zero faces north along -Z. Wind is the velocity of the air in
@@ -21,8 +23,10 @@
 //! when a flight ends.
 
 mod air;
+mod air_show;
 mod canopy;
 mod fall;
+mod forced_landing;
 mod jetpack;
 mod rotor;
 mod shot;
@@ -30,8 +34,12 @@ mod slung;
 mod wing;
 
 pub use air::heading_of;
+pub use air_show::{
+    AirShowRules, SHOW_PLANES, ShowFigure, ShowPose, show_figure, show_pose, show_round_s,
+};
 pub use canopy::{Canopy, CanopyControls, CanopyRules};
 pub use fall::{Freefall, FreefallControls, FreefallRules};
+pub use forced_landing::{Descent, ForcedLandingRules};
 pub use jetpack::{Jetpack, JetpackControls, JetpackRules};
 pub use rotor::{Helicopter, HelicopterControls, HelicopterReport, HelicopterRules};
 pub use shot::{Shot, ShotRules, hits_person};
