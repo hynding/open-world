@@ -416,6 +416,17 @@ fn a_server_is_asked_for_what_is_built_and_no_more_than_once_a_second() {
     }
     assert_eq!(player.puts().len(), 4);
     assert_eq!(player.wait(3.0), 1);
+    // By another name it is still the same place, and stands there once.
+    player.builder.typed_for = Some(TypedFor::Title);
+    player.with(|it, _, store| it.typed("Camp", store));
+    player.wait(4.0);
+    let titles: Vec<_> = player.up.values().map(|up| &up.put.shown.title).collect();
+    assert_eq!(titles, ["Camp"]);
+    player.builder.typed_for = Some(TypedFor::Title);
+    player.with(|it, _, store| it.typed("My place", store));
+    player.wait(4.0);
+    assert_eq!(player.up.len(), 1);
+    player.builder.page = None;
     player.tool(Key::Escape);
     player.tool(Key::Escape);
     player.choose("Keep it and stop building");

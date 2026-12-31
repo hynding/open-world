@@ -3836,6 +3836,7 @@ impl ClientModule for EarthViewer {
             ));
             widgets.extend_from_slice(context.on_screen);
             self.interpreter.reword(widgets.iter_mut());
+            self.break_words(&mut widgets, context.viewport);
             UiFrame {
                 widgets,
                 ..UiFrame::default()

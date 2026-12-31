@@ -46,6 +46,8 @@ const CLICK_PX: f32 = 7.0;
 const WORDS_PX: f32 = 16.0;
 const WORDS_UP_PX: f32 = 56.0;
 const WORDS_IN_PX: f32 = 16.0;
+/// How much of the width they have beside the buttons of a touch screen.
+const TOUCH_WORDS_SHARE: f32 = 0.55;
 /// What is held is seen through so much, and what is aimed at is marked by a box of this
 /// colour, a little larger than it is, in metres.
 const HELD_ALPHA: f32 = 0.55;
@@ -742,26 +744,20 @@ impl BuilderLayer {
         for line in &mut lines {
             turn(line);
         }
-        let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
-        let room_px = if device == Device::Touch {
-            // The buttons are at the right.
-            wide_px * 0.55
-        } else {
-            wide_px - 2.0 * WORDS_IN_PX
-        };
-        let lines: Vec<String> = lines
-            .iter()
-            .flat_map(|line| broken(line, room_px))
-            .collect();
-        let text = lines.join("\n");
         let (anchor, offset_px) = if device == Device::Touch {
+            // The buttons are at the right.
+            let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
+            let room_px = wide_px * TOUCH_WORDS_SHARE;
+            lines = lines
+                .iter()
+                .flat_map(|line| broken(line, room_px))
+                .collect();
             (Anchor::TopLeft, [WORDS_IN_PX, WORDS_IN_PX])
         } else {
-            let widest_px = (lines.iter())
-                .map(|line| text_width_px(line, WORDS_PX))
-                .fold(0.0, f32::max);
-            (Anchor::BottomCenter, [-widest_px * 0.5, -WORDS_UP_PX])
+            // They are broken to the window, over the credits, with what else is there.
+            (Anchor::BottomCenter, [0.0, -WORDS_UP_PX])
         };
+        let text = lines.join("\n");
         let mut widgets = vec![PlacedWidget {
             anchor,
             offset_px,

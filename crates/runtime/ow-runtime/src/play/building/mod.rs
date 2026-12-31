@@ -176,6 +176,8 @@ struct Work {
     layout: Layout,
     /// The identifier it is kept under, once it is.
     kept_as: Option<String>,
+    /// Those it had before it was given another name.
+    earlier: Vec<String>,
     held: Option<Held>,
     lines_up: bool,
     /// Which way the last thing looked, in degrees.
@@ -212,6 +214,8 @@ pub(crate) struct Builder {
     awaits_files: bool,
     /// What was last asked for, by the identifier of the place.
     asked: BTreeMap<String, Asked>,
+    /// When the taking down of a place was last asked for, in seconds, by its number.
+    asked_down_s: BTreeMap<u32, f64>,
     /// How long the player has played, in seconds, and when something may be asked for again.
     now_s: f64,
     asks_from_s: f64,
@@ -299,6 +303,7 @@ impl Work {
         Self {
             layout,
             kept_as,
+            earlier: Vec::new(),
             held: None,
             lines_up: true,
             facing_deg: None,
@@ -427,7 +432,9 @@ impl Builder {
             return Err("You have as many places as can be kept: throw one away first".to_owned());
         }
         if let Some(work) = &mut self.work {
-            work.kept_as = Some(id);
+            work.earlier.retain(|earlier| *earlier != id);
+            let before = work.kept_as.replace(id.clone());
+            work.earlier.extend(before.filter(|before| *before != id));
         }
         Ok(())
     }
@@ -476,6 +483,9 @@ impl Builder {
         if let Some(ask) = &ask {
             let (own_s, shared_s) = SENT_AFTER_S;
             self.asks_from_s = self.now_s + if around.is_own { own_s } else { shared_s };
+            if let PlaceAsk::TakeDown(number) = ask {
+                self.asked_down_s.insert(*number, self.now_s);
+            }
             if let PlaceAsk::Put(text) = ask {
                 let id = text.lines().next().unwrap_or_default();
                 let id = id.trim_start_matches("mod ").to_owned();
@@ -512,12 +522,27 @@ impl Builder {
         })
     }
 
+    /// Whether the taking down of a place still has to be asked for.
+    fn is_down_due(&self, number: u32) -> bool {
+        let asked_s = self.asked_down_s.get(&number);
+        asked_s.is_none_or(|asked_s| self.now_s >= asked_s + ASKED_AGAIN_S)
+    }
+
     /// The next thing to ask the server for.
     fn wanted(&self, around: &Around<'_>) -> Option<PlaceAsk> {
         // What is being built is seen without what is in the player's hands.
         let work = self.work.as_ref();
         let kept_as = work.and_then(|work| work.kept_as.as_deref());
         if let Some(work) = work.filter(|_| kept_as.is_some()) {
+            let named_before = around.up.values().find(|up| {
+                up.put.own
+                    && up.put.by == around.name
+                    && work.earlier.contains(&up.put.shown.id)
+                    && self.is_down_due(up.put.number)
+            });
+            if let Some(before) = named_before {
+                return Some(PlaceAsk::TakeDown(before.put.number));
+            }
             let place = place_from(&work.seen().to_text()).ok()?;
             if self.is_due(&place, around) {
                 return Some(PlaceAsk::Put(place.text));
@@ -530,7 +555,10 @@ impl Builder {
         let mine = || self.mine().iter().filter(|kept| kept.up);
         let gone = around.up.values().find(|up| {
             let id = &up.put.shown.id;
-            up.put.own && Some(id.as_str()) != kept_as && mine().all(|kept| kept.place.id != *id)
+            up.put.own
+                && Some(id.as_str()) != kept_as
+                && mine().all(|kept| kept.place.id != *id)
+                && self.is_down_due(up.put.number)
         });
         if let Some(gone) = gone {
             return Some(PlaceAsk::TakeDown(gone.put.number));
