@@ -176,6 +176,19 @@ impl Welcome {
             && self.watch.shown(&context.settings.first_steps).is_some()
     }
 
+    /// Whether the step that is asked for says how what the player is at goes, so that they
+    /// need no hint for it.
+    pub(super) fn shows_how(&self, context: &ClientContext<'_>, activity: PlayerActivity) -> bool {
+        match activity {
+            PlayerActivity::OnFoot => true,
+            PlayerActivity::Driving | PlayerActivity::Riding => matches!(
+                context.settings.first_steps.now(),
+                Some(FirstStep::Drive | FirstStep::GetOut)
+            ),
+            _ => false,
+        }
+    }
+
     /// Takes in what the player does. Returns whether these were their last steps.
     pub(super) fn step(
         &mut self,

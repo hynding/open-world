@@ -347,7 +347,7 @@ Bye = وداعا
 See you = إلى اللقاء
 Welcome to {}! What can I get you? = أهلا بك في {}! ماذا أحضر لك؟
 What do you need? = ماذا تحتاج؟
-One {}. Thank you, enjoy! = {} واحد. شكرا، بالهناء!
+{}. Thank you, enjoy! = {}. شكرا، بالهناء!
 There you go = تفضل
 Sorry, {} = آسف، {}
 Someone = شخص ما
@@ -896,7 +896,7 @@ A rattlesnake is warning you = أفعى ذات أجراس تحذرك
 Step back = تراجع
 
 ## Trouble and the law
-Someone has called the police = اتصل أحدهم بالشرطة
+Once more, and the police will come = مرة أخرى وستأتي الشرطة
 A police car is on its way = سيارة شرطة في الطريق
 An officer is on the way = شرطي في الطريق
 Police! Pull over and stop. = الشرطة! توقف على جانب الطريق.

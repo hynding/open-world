@@ -19,6 +19,8 @@ use crate::play::lead::{
     plane_controls, reins, run_dry, stand_on_jets, sub_controls, wingsuit_controls,
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
+use std::collections::HashSet;
+
 use ow_character::{Blocked, Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
 use ow_entity::Entity;
 use ow_flight::{
@@ -46,6 +48,9 @@ use ow_vehicles::{
 };
 use ow_weather::Weather;
 
+/// A player is offered to shut a jetpack off no higher above what is under them than this, in
+/// metres.
+const SHUTS_OFF_M: f32 = 3.0;
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
 const CRAFT_REACH_M: f64 = 5.0;
 /// How far above the deck whoever leaves the helm of a boat comes down onto it, in metres:
@@ -73,6 +78,13 @@ const HELICOPTER_ROOM_M: f64 = 7.0;
 /// metres: half of its wings, which are solid, and the width of a pavement, so that whoever
 /// walks along a street has their way.
 const PLANE_ROOM_M: f64 = 9.5;
+/// How far ahead of a parked aeroplane it has to be dry, for it to get off the ground, how far
+/// apart that is looked at, and how wide a strip has to be free, all in metres.
+const TAKES_OFF_IN_M: f64 = 300.0;
+const LOOKED_AHEAD_EVERY_M: f64 = 15.0;
+const STRIP_HALF_M: f64 = 6.0;
+/// How many ways round a better one is looked for.
+const TAKE_OFF_WAYS: u32 = 24;
 /// How often room for it is looked for until the ground is there, in ticks.
 const ROOM_LOOKED_FOR_EVERY_TICKS: u64 = 15;
 /// Where the motorcycle is parked: metres ahead and to the right of the start.
@@ -192,6 +204,8 @@ const SUB_CLEAR_OF_BOAT_M: f64 = 8.0;
 /// way and rides on, as a share of its own mass. Anything heavier stops
 /// it as a wall does.
 const SHOVED_MASS_SHARE: f64 = 0.5;
+/// The heaviest loose thing that an aircraft goes on over, in kilograms: a ball, not a crate.
+const LIGHT_KG: f32 = 5.0;
 /// The slowest a shoved thing is sent off, in metres per second: a rider
 /// setting off against it still moves it.
 const SHOVE_LEAST_M_S: f64 = 1.5;
@@ -247,6 +261,22 @@ struct Met {
 fn against_walls(around: &Around<'_>, feet: DVec3, motion: DVec3) -> Option<Met> {
     slide(feet, motion, WALL_SKIN_M, |from, motion| {
         around.sweep_solid(from, motion)
+    })
+}
+
+/// The same for an aircraft, which goes on over the light things in `loose` that lie about:
+/// what came off it above all.
+fn against_walls_but(
+    around: &Around<'_>,
+    feet: DVec3,
+    motion: DVec3,
+    loose: &HashSet<BodyId>,
+) -> Option<Met> {
+    slide(feet, motion, WALL_SKIN_M, |from, motion| {
+        around
+            .sweep_body(from, motion)
+            .filter(|(_, body)| !loose.contains(body))
+            .map(|(blocked, _)| blocked)
     })
 }
 
@@ -938,6 +968,9 @@ const LANDING_SHARE: f64 = 0.075;
 /// The share of its speed that an aeroplane loses at once when it comes down on what it
 /// cannot roll on.
 const DIGS_IN: f64 = 0.6;
+/// An aeroplane that comes down this many times as fast as its wheels bear breaks up. Below
+/// that it strains or loses parts and rolls on.
+const BREAKS_UP_TIMES: f64 = 1.6;
 /// An aeroplane that goes faster than this tears a wing off on what the wing meets, in metres
 /// per second. Slower it only touches.
 const TIP_FROM_M_S: f64 = 7.0;
@@ -1357,7 +1390,11 @@ impl PlayServer {
                 return Some("Press F for the parachute".to_owned());
             }
             Some(Air::Freefall(_) | Air::Wingsuit(_)) => return Some(String::new()),
-            Some(Air::Jetpack(_)) => return Some("Press F to shut the jetpack off".to_owned()),
+            Some(Air::Jetpack(_)) if player.above_m <= SHUTS_OFF_M => {
+                return Some("Press F to shut the jetpack off".to_owned());
+            }
+            // Up there it would be the end of them.
+            Some(Air::Jetpack(_)) => return Some(String::new()),
             Some(Air::Swinging { .. }) => return Some("Press G to let go".to_owned()),
             Some(Air::Parachute(_)) => return Some(String::new()),
             None => {}
@@ -1475,6 +1512,7 @@ impl PlayServer {
                 {
                     let height_m = ground.height_m + self.gear.plane.gear_height_m;
                     let place = Geodetic { height_m, ..ground };
+                    let heading = self.way_to_take_off(ground, heading);
                     self.add_craft(
                         context,
                         Craft::parked_plane(height_m, heading),
@@ -2289,6 +2327,44 @@ impl PlayServer {
         }
     }
 
+    /// The way an aeroplane parked at a place faces, in radians: as `heading_rad` says, or
+    /// where that runs into the sea, along the flattest dry strip with nothing in its way.
+    fn way_to_take_off(&self, at: Geodetic, heading_rad: f64) -> f64 {
+        let frame = frame_under(at);
+        let strip = |heading_rad: f64| {
+            let steps = (TAKES_OFF_IN_M / LOOKED_AHEAD_EVERY_M) as u32;
+            (1..=steps).map(move |step| {
+                let ahead = heading_vector(heading_rad) * (f64::from(step) * LOOKED_AHEAD_EVERY_M);
+                Geodetic::from_ecef(frame.to_world(ahead))
+            })
+        };
+        let height_m = |at: Geodetic| self.ground.height_m(at.latitude_rad, at.longitude_rad);
+        let dry_m = self.config.ocean.level_m() + 0.5;
+        // What has not arrived is no reason to turn.
+        let is_dry = strip(heading_rad).all(|at| height_m(at).is_none_or(|m| m > dry_m));
+        if is_dry {
+            return heading_rad;
+        }
+        (1..TAKE_OFF_WAYS)
+            .map(|way| {
+                heading_rad + f64::from(way) / f64::from(TAKE_OFF_WAYS) * std::f64::consts::TAU
+            })
+            .filter_map(|way_rad| {
+                // How much it goes up and down on the way.
+                let mut before_m = at.height_m;
+                let mut uneven_m = 0.0;
+                for at in strip(way_rad) {
+                    let here_m = height_m(at).filter(|here_m| *here_m > dry_m)?;
+                    uneven_m += (here_m - before_m).abs();
+                    before_m = here_m;
+                }
+                let is_free = strip(way_rad).all(|at| self.is_open(at, STRIP_HALF_M));
+                is_free.then_some((way_rad, uneven_m))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(heading_rad, |(way_rad, _)| ow_math::wrap_angle(way_rad))
+    }
+
     /// Moves the aeroplane, the boat and the motorcycle.
     pub(super) fn step_crafts(
         &mut self,
@@ -2308,6 +2384,14 @@ impl PlayServer {
         // each is given, in kilogram metres per second in the world.
         let mut shoved: Vec<(BodyId, DVec3)> = Vec::new();
         let (surf, surf_map) = (self.surf.rules, self.surf_map());
+        // What an aircraft does not run into.
+        let light: HashSet<BodyId> = self
+            .props
+            .iter()
+            .filter(|prop| prop.mass_kg <= LIGHT_KG)
+            .map(|prop| prop.body)
+            .chain(self.damage.loose())
+            .collect();
         // Where the boats with decks are now.
         let mut decks: Vec<(BodyId, Transform)> = Vec::new();
         for (index, unit) in self.crafts.iter_mut().enumerate() {
@@ -2458,7 +2542,9 @@ impl PlayServer {
                     // whole aeroplane.
                     let from = DVec3::new(0.0, height, 0.0);
                     let feet = from - DVec3::new(0.0, plane.gear_height_m, 0.0);
-                    if let Some(met) = against_walls(&around, feet, flyer.position - from) {
+                    if let Some(met) =
+                        against_walls_but(&around, feet, flyer.position - from, &light)
+                    {
                         flyer.position = from + met.moved;
                         let speed = flyer.velocity.length();
                         blows.push((in_own_axes(flyer.heading_rad, flyer.velocity), crash(speed)));
@@ -2476,7 +2562,7 @@ impl PlayServer {
                         }
                         let hard = report
                             .touchdown_m_s
-                            .is_some_and(|sink| sink > plane.safe_touchdown_m_s);
+                            .is_some_and(|sink| sink > plane.safe_touchdown_m_s * BREAKS_UP_TIMES);
                         let ditched = water.is_some() && !*floats;
                         // The bed of the sea is not what floats come down on.
                         let slope = if water.is_some() { 1.0 } else { slope };
@@ -2485,11 +2571,24 @@ impl PlayServer {
                         if hard || ditched || bad_ground {
                             *wrecked = true;
                             let speed = flyer.velocity.length();
+                            told.push(if ditched {
+                                format!("an aeroplane ran into the water at {speed:.0} m/s")
+                            } else if hard {
+                                let sink = report.touchdown_m_s.unwrap_or(0.0);
+                                format!(
+                                    "an aeroplane came down at {sink:.0} m/s, going {speed:.0} m/s"
+                                )
+                            } else {
+                                format!("an aeroplane tipped over at {speed:.0} m/s")
+                            });
                             // It digs in with its nose.
                             blows.push((-Vec3::Z, crash(speed * DIGS_IN)));
                             flyer.velocity = DVec3::ZERO;
                             if let Some(peer) = unit.rider {
-                                thrown.push((peer, index, if ditched { 0.0 } else { speed }));
+                                // They feel what it loses at once, not the sliding after.
+                                let sink = report.touchdown_m_s.unwrap_or(0.0);
+                                let felt_m_s = sink.hypot(speed * DIGS_IN);
+                                thrown.push((peer, index, if ditched { 0.0 } else { felt_m_s }));
                             }
                         }
                     }
@@ -2589,7 +2688,7 @@ impl PlayServer {
                     let speed = machine.flyer.velocity.length();
                     let heading_rad = machine.flyer.heading_rad;
                     let mut broken = None;
-                    if let Some(met) = against_walls(&around, feet, motion) {
+                    if let Some(met) = against_walls_but(&around, feet, motion, &light) {
                         let towards = in_own_axes(heading_rad, machine.flyer.velocity);
                         blows.push((towards, crash(speed)));
                         machine.flyer.position = from + met.moved;
@@ -3282,7 +3381,7 @@ impl PlayServer {
             let hard_m_s = struck_m_s - braced_m_s.max(self.character_rules.safe_landing_speed_m_s);
             if hard_m_s > 0.0 {
                 player.character.health = (player.character.health
-                    - hard_m_s * self.character_rules.fall_damage_per_m_s)
+                    - hard_m_s * self.character_rules.wall_damage_per_m_s)
                     .max(0.0);
                 context.ports.telemetry.log(
                     Severity::Info,

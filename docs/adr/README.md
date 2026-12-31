@@ -486,4 +486,7 @@ core crate, and any exception to the engineering standards.
 | [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
 | [0980](0980-drivers-fill-up-and-charge.md) | Drivers fill up at gas stations and charge at the kerb |
 | [0981](0981-empty-tanks-flat-tyres-and-tows.md) | Empty tanks, flat tyres and tows |
+| [0990](0990-the-view-comes-round-behind-a-vehicle.md) | The view comes round behind a vehicle, and over the shoulder in a small room |
+| [0991](0991-ordinary-mishaps-do-not-end-an-outing.md) | Ordinary mishaps do not end an outing: walls, bills, beach take-offs, warnings |
+| [0992](0992-no-garage-over-a-front-door.md) | No garage over a front door |
 | [1000](1000-touch-buttons-keep-clear-of-the-words.md) | Buttons under the thumbs and words on the screen make room for each other |

@@ -8,6 +8,7 @@
 //! is part of the Earth viewer.
 
 pub(crate) mod building;
+mod chase;
 pub mod check;
 mod client;
 mod course;

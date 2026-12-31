@@ -55,9 +55,11 @@ rule_struct! {
         /// How long a player lies there before they are brought to a
         /// hospital whether an ambulance got through or not, in seconds.
         player_waits_s: 75.0,
-        /// What a hospital charges, in dollars. It never takes more than
-        /// somebody has.
+        /// What a hospital charges, in dollars.
         hospital_dollars: 400.0,
+        /// The most it takes of what somebody has, 0 to 1: a player who is hurt
+        /// in their first minutes can still buy something afterwards.
+        hospital_share: 0.5,
         /// The share of their health a player has whom somebody else had on
         /// their feet again, or who comes round by themselves, 0 to 1.
         revived_health: 0.35,

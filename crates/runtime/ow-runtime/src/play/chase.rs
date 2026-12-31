@@ -1,0 +1,162 @@
+//! The camera of whoever is in or on a vehicle: it goes round behind it when they get in and
+//! keeps behind it as it turns, and it leaves whoever looks about to themselves.
+
+use ow_character::{CameraKind, CameraRig};
+use ow_math::wrap_angle;
+use ow_session::PlayerActivity;
+
+/// How long after the player last turned the view it goes back behind the vehicle, in seconds.
+const LEFT_ALONE_S: f64 = 2.0;
+/// Slower than this, in metres per second, a vehicle stands, and its driver may look at it from
+/// wherever they like.
+const STANDS_M_S: f64 = 1.5;
+/// How much of what it is off by the view makes good, per second.
+const TURNS_PER_S: f64 = 2.6;
+/// The fastest it turns, in radians per second.
+const MOST_RAD_S: f64 = 3.2;
+/// Once this near behind a vehicle the view has come round, in radians.
+const THERE_RAD: f64 = 0.05;
+/// How far down the view looks behind a vehicle, in radians.
+const PITCH_RAD: f64 = -0.22;
+
+/// Whether the player steers what they are in, or looks out of something that others steer.
+fn is_followed(activity: PlayerActivity) -> bool {
+    matches!(
+        activity,
+        PlayerActivity::Driving
+            | PlayerActivity::Riding
+            | PlayerActivity::Flying
+            | PlayerActivity::Helicopter
+            | PlayerActivity::Boating
+            | PlayerActivity::JetSkiing
+            | PlayerActivity::Sailing
+            | PlayerActivity::Windsurfing
+            | PlayerActivity::Paddling
+            | PlayerActivity::Kayaking
+            | PlayerActivity::Submerged
+            | PlayerActivity::Passenger
+            | PlayerActivity::OnBus
+    )
+}
+
+/// Keeps the view behind a vehicle.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Chase {
+    /// The heading of the vehicle when last told, in radians. `None` on foot.
+    was_rad: Option<f64>,
+    /// How long ago the player last turned the view, in seconds.
+    alone_s: f64,
+    /// Whether they have just got in, and the view is yet to come round.
+    comes_round: bool,
+}
+
+impl Chase {
+    /// Says that the player turned the view themselves.
+    pub(super) fn looked(&mut self) {
+        self.alone_s = 0.0;
+        self.comes_round = false;
+    }
+
+    /// Turns the view with a vehicle that faces `heading_rad` and goes `speed_m_s`, `elapsed_s`
+    /// after the last time.
+    pub(super) fn follow(
+        &mut self,
+        rig: &mut CameraRig,
+        activity: PlayerActivity,
+        (heading_rad, speed_m_s): (f64, f64),
+        elapsed_s: f64,
+    ) {
+        if !is_followed(activity) {
+            *self = Self::default();
+            return;
+        }
+        if !heading_rad.is_finite() {
+            return;
+        }
+        let elapsed_s = elapsed_s.max(0.0);
+        self.alone_s += elapsed_s;
+        let was_rad = self.was_rad.replace(heading_rad);
+        self.comes_round |= was_rad.is_none();
+        let off_rad = wrap_angle(heading_rad - rig.heading_rad);
+        if rig.kind == CameraKind::FirstPerson {
+            // Their head turns with the seat, and they look ahead once they sit down.
+            let turned_rad = was_rad.map_or(off_rad, |was_rad| wrap_angle(heading_rad - was_rad));
+            rig.look(turned_rad, 0.0);
+            self.comes_round = false;
+            return;
+        }
+        let is_left_alone = self.alone_s >= LEFT_ALONE_S && speed_m_s.abs() >= STANDS_M_S;
+        if !self.comes_round && !is_left_alone {
+            return;
+        }
+        let share = 1.0 - (-TURNS_PER_S * elapsed_s).exp();
+        let most_rad = MOST_RAD_S * elapsed_s;
+        rig.look(
+            (off_rad * share).clamp(-most_rad, most_rad),
+            (PITCH_RAD - rig.pitch_rad) * share,
+        );
+        self.comes_round &= off_rad.abs() > THERE_RAD;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME_S: f64 = 1.0 / 60.0;
+
+    /// How far the view is off from a vehicle's heading after so many seconds behind it.
+    fn off_after(
+        chase: &mut Chase,
+        rig: &mut CameraRig,
+        (heading_rad, speed_m_s): (f64, f64),
+        seconds: f64,
+    ) -> f64 {
+        for _ in 0..(seconds / FRAME_S) as u32 {
+            let vehicle = (heading_rad, speed_m_s);
+            chase.follow(rig, PlayerActivity::Driving, vehicle, FRAME_S);
+        }
+        wrap_angle(heading_rad - rig.heading_rad).abs()
+    }
+
+    #[test]
+    fn the_view_comes_round_behind_a_car_that_somebody_gets_into() {
+        let (mut chase, mut rig) = (Chase::default(), CameraRig::new(3.0));
+        assert!(
+            off_after(&mut chase, &mut rig, (0.0, 0.0), 0.2) > 1.5,
+            "not at once"
+        );
+        assert!(off_after(&mut chase, &mut rig, (0.0, 0.0), 3.0) < 0.06);
+        // It stands, and may be looked at from any side.
+        rig.look(1.0, 0.0);
+        assert!(off_after(&mut chase, &mut rig, (0.0, 0.0), 5.0) > 0.9);
+    }
+
+    #[test]
+    fn it_keeps_behind_a_car_that_turns_but_not_while_the_player_looks_about() {
+        let (mut chase, mut rig) = (Chase::default(), CameraRig::new(0.0));
+        off_after(&mut chase, &mut rig, (0.0, 9.0), 3.0);
+        assert!(off_after(&mut chase, &mut rig, (1.5, 9.0), 2.0) < 0.05);
+        rig.look(-1.0, 0.0);
+        chase.looked();
+        assert!(off_after(&mut chase, &mut rig, (1.5, 9.0), 1.5) > 0.9);
+        assert!(off_after(&mut chase, &mut rig, (1.5, 9.0), 3.0) < 0.05);
+    }
+
+    #[test]
+    fn whoever_looks_from_the_seat_turns_with_it_and_keeps_looking_aside() {
+        let (mut chase, mut rig) = (Chase::default(), CameraRig::new(2.0));
+        rig.toggle(true);
+        assert!(off_after(&mut chase, &mut rig, (0.5, 0.0), FRAME_S * 1.5) < 1e-9);
+        rig.look(0.7, 0.0);
+        chase.looked();
+        assert!((off_after(&mut chase, &mut rig, (1.5, 9.0), 4.0) - 0.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn on_foot_the_view_is_the_players_own() {
+        let (mut chase, mut rig) = (Chase::default(), CameraRig::new(2.0));
+        chase.follow(&mut rig, PlayerActivity::OnFoot, (0.0, 5.0), 1.0);
+        assert_eq!(rig.heading_rad, 2.0);
+    }
+}
