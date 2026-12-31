@@ -27,6 +27,7 @@ mod mission;
 mod modded;
 mod moderators;
 mod opinion;
+mod places;
 mod play;
 mod replication;
 mod save;
@@ -73,9 +74,13 @@ pub use look::CarLook;
 pub use mission::{KeptMember, KeptMission, KeptMissions, KeptPlace, KeptPose};
 pub use modded::{
     FILE_PART_BYTES, FileShown, MOD_ASK_FORMAT_VERSION, MOD_ASK_MAGIC, MODDED_FORMAT_VERSION,
-    MODDED_MAGIC, MOST_WORLD_FILES, ModAsk, ModShown, Modded, ModdedError,
+    MODDED_MAGIC, MOST_WORLD_FILES, ModAsk, ModShown, Modded, ModdedError, PutUp,
 };
 pub use moderators::{ModeratorError, ModeratorList};
+pub use places::{
+    MOST_PUT_BYTES, MOST_PUT_UP, PLACE_ASK_MAGIC, PlaceAsk, PlaceList, PlaceListError,
+    StandingPlace, place_from,
+};
 pub use play::{
     HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PHONE_CAMERA_LINE,
     PLAY_FORMAT_VERSION, Planned, PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Police,

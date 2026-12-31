@@ -3,6 +3,7 @@
 
 use crate::ModError;
 use crate::files::{FileKind, FileNote, MOST_FILES, note};
+use crate::kit::kit_model;
 use crate::words::{ends, id, number, shown};
 use ow_assembly::{Piece, PieceShape};
 use ow_destruction::Material;
@@ -16,13 +17,19 @@ pub const MOST_MODELS: usize = 32;
 /// The most pieces in one model.
 pub const MOST_PIECES: usize = 512;
 /// The most places in one mod.
-pub const MOST_PLACES: usize = 64;
+pub const MOST_PLACES: usize = 200;
 /// The most pieces that stand in the world for all mods together, counting a
 /// model again wherever it stands.
 pub const MOST_STANDING: usize = 8_192;
 
 /// The most files and pictures that one model is dressed in.
 pub const MOST_SKINS: usize = 16;
+/// The most people that one mod puts in the world.
+pub const MOST_PEOPLE: usize = 24;
+/// The most lines that one of them has to say.
+pub const MOST_LINES: usize = 4;
+/// The longest line one of them says, in characters.
+pub const LONGEST_LINE: usize = 100;
 /// The most sounds that the places of one mod make by themselves.
 pub const MOST_PLACE_SOUNDS: usize = 16;
 
@@ -36,7 +43,9 @@ const REACH_M: (f64, f64) = (-100.0, 100.0);
 const SIZE_M: (f64, f64) = (0.01, 100.0);
 /// How high over the ground something may be put, in metres; a little under
 /// it for a footing.
-const RAISED_M: (f64, f64) = (-5.0, 400.0);
+pub const RAISED_M: (f64, f64) = (-5.0, 400.0);
+/// How many times its size a model may be put up in.
+pub const SIZED: (f64, f64) = (0.25, 4.0);
 /// How near the use control may be offered, in metres.
 const OFFERED_WITHIN_M: (f64, f64) = (1.0, 12.0);
 /// The longest thing the use control may be said to do, in characters.
@@ -116,8 +125,15 @@ pub struct Offer {
 pub struct Place {
     /// What the script calls it.
     pub name: String,
-    /// The name of the model that stands there.
+    /// The name of the model that stands there, among those of [`Things`]. One that is
+    /// put up in another size or colour has a model of its own there.
     pub model: String,
+    /// What the line calls the model.
+    pub word: String,
+    /// How many times its size it is put up in.
+    pub sized: f64,
+    /// The colour, as linear red, green and blue, that it has in place of its main one.
+    pub color: Option<[f32; 3]>,
     /// Where: degrees north and degrees east.
     pub at_deg: (f64, f64),
     /// The compass direction its front looks, in degrees.
@@ -126,6 +142,71 @@ pub struct Place {
     pub raised_m: f64,
     /// What the use control does there, if anything.
     pub offer: Option<Offer>,
+}
+
+/// What somebody whom a mod puts in the world does there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Does {
+    /// They stand.
+    #[default]
+    Stands,
+    /// They sit.
+    Sits,
+    /// They dance.
+    Dances,
+    /// They play the guitar.
+    Plays,
+}
+
+impl Does {
+    /// All of it, in the order it is offered.
+    pub const ALL: [Self; 4] = [Self::Stands, Self::Sits, Self::Dances, Self::Plays];
+
+    /// The word for it in a mod.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Stands => "stands",
+            Self::Sits => "sits",
+            Self::Dances => "dances",
+            Self::Plays => "plays",
+        }
+    }
+
+    fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|does| does.word() == word)
+    }
+}
+
+/// Somebody whom a mod puts in the world.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Person {
+    /// What they are called.
+    pub name: String,
+    /// Where: degrees north and degrees east.
+    pub at_deg: (f64, f64),
+    /// The compass direction they look, in degrees.
+    pub facing_deg: f64,
+    /// How far over the ground their feet are, in metres.
+    pub raised_m: f64,
+    /// What they do.
+    pub does: Does,
+    /// The number their looks follow from.
+    pub looks: u32,
+    /// What they say to whoever talks to them, one line after another.
+    pub says: Vec<String>,
+}
+
+impl Person {
+    /// Their name as players read it.
+    pub fn shown_name(&self) -> String {
+        let mut letters = self.name.chars();
+        let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+        first
+            .into_iter()
+            .chain(letters)
+            .map(|letter| if letter == '-' { ' ' } else { letter })
+            .collect()
+    }
 }
 
 /// A sound that a place makes by itself.
@@ -150,6 +231,8 @@ pub struct Things {
     pub models: BTreeMap<String, Model>,
     /// Where they stand, in the order they were written.
     pub places: Vec<Place>,
+    /// The people it puts in the world.
+    pub people: Vec<Person>,
     /// The files it brings, in the order they were written.
     pub files: Vec<FileNote>,
     /// What is heard at its places.
@@ -167,8 +250,8 @@ impl Things {
         models.map(|model| model.pieces.len()).sum()
     }
 
-    /// Reads models and places from text: the `file`, `model`, `place`, `use`
-    /// and `sound` lines of a mod.
+    /// Reads models and places from text: the `file`, `model`, `place`, `use`, `sound`,
+    /// `person` and `says` lines of a mod.
     pub fn parse(text: &str) -> Result<Self, ModError> {
         if text.len() > MOST_THINGS_BYTES {
             return Err(ModError::whole(format!(
@@ -198,9 +281,24 @@ impl Things {
 pub(crate) struct ThingsReader {
     things: Things,
     open: Option<(String, Model)>,
+    /// Whether it reads the kit, which has more models than a mod may.
+    is_kit: bool,
 }
 
 impl ThingsReader {
+    /// One that reads the kit.
+    pub(crate) fn of_the_kit() -> Self {
+        Self {
+            is_kit: true,
+            ..Self::default()
+        }
+    }
+
+    /// The models it has read.
+    pub(crate) fn into_models(self) -> BTreeMap<String, Model> {
+        self.things.models
+    }
+
     /// Takes a line. Gives false for one that is not about models or places.
     pub(crate) fn takes(&mut self, line: &str) -> Result<bool, String> {
         let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -295,7 +393,7 @@ impl ThingsReader {
                 if self.things.models.contains_key(&name) {
                     return Err(format!("there are two models called {name:?}"));
                 }
-                if self.things.models.len() >= MOST_MODELS {
+                if self.things.models.len() >= MOST_MODELS && !self.is_kit {
                     return Err(format!("a mod has at most {MOST_MODELS} models"));
                 }
                 self.open = Some((name, Model::default()));
@@ -325,9 +423,38 @@ impl ThingsReader {
                     None => return Err(format!("no place before this is called {name:?}")),
                 }
             }
+            "person" => {
+                if self.things.people.len() >= MOST_PEOPLE {
+                    return Err(format!(
+                        "a mod puts at most {MOST_PEOPLE} people in the world"
+                    ));
+                }
+                let person = person(rest)?;
+                if self.person(&person.name).is_some() {
+                    return Err(format!("there are two people called {:?}", person.name));
+                }
+                self.things.people.push(person);
+            }
+            "says" => {
+                let (name, words) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or("a says line is: says NAME WORDS")?;
+                let words = shown(words, "what somebody says", LONGEST_LINE)?;
+                let person = self
+                    .person(name)
+                    .ok_or_else(|| format!("nobody before this is called {name:?}"))?;
+                if person.says.len() >= MOST_LINES {
+                    return Err(format!("somebody has at most {MOST_LINES} lines to say"));
+                }
+                person.says.push(words);
+            }
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    fn person(&mut self, name: &str) -> Option<&mut Person> {
+        self.things.people.iter_mut().find(|it| it.name == name)
     }
 
     /// Fails unless a file of this name and kind was named before.
@@ -378,19 +505,26 @@ impl ThingsReader {
     }
 
     /// What was read, once it all fits together.
-    pub(crate) fn finish(self) -> Result<Things, ModError> {
+    pub(crate) fn finish(mut self) -> Result<Things, ModError> {
         if let Some((name, _)) = self.open {
             return Err(ModError::whole(format!(
                 "the model {name:?} does not end with \"end model\""
             )));
         }
-        let models = &self.things.models;
-        if let Some(place) = (self.things.places.iter()).find(|it| !models.contains_key(&it.model))
-        {
-            return Err(ModError::whole(format!(
-                "the place {:?} is to have {:?}, and no model is called that",
-                place.name, place.model
-            )));
+        let models = &mut self.things.models;
+        for place in &mut self.things.places {
+            let model = models.get(&place.word).or_else(|| kit_model(&place.word));
+            let Some(model) = model else {
+                return Err(ModError::whole(format!(
+                    "the place {:?} is to have {:?}, and no model is called that",
+                    place.name, place.word
+                )));
+            };
+            place.model = known_as(&place.word, place.sized, place.color);
+            if !models.contains_key(&place.model) {
+                let model = model.as_put_up(place.sized as f32, place.color);
+                models.insert(place.model.clone(), model);
+            }
         }
         let standing = self.things.standing();
         if standing > MOST_STANDING {
@@ -399,6 +533,66 @@ impl ThingsReader {
             )));
         }
         Ok(self.things)
+    }
+}
+
+/// What a model that is put up so many times its size and in this colour is called among
+/// those of [`Things`]: its own name for one that is as it was made, and else one that no
+/// line can give.
+fn known_as(word: &str, sized: f64, color: Option<[f32; 3]>) -> String {
+    match color {
+        None if sized == 1.0 => word.to_owned(),
+        None => format!("{word}*{sized}"),
+        Some([red, green, blue]) => format!("{word}*{sized}/{red},{green},{blue}"),
+    }
+}
+
+impl Model {
+    /// The same model so many times its size, and with this colour, as linear red, green and
+    /// blue, wherever it has its main one: that of its first piece.
+    pub fn as_put_up(&self, sized: f32, color: Option<[f32; 3]>) -> Self {
+        let mut model = self.clone();
+        let main = model.pieces.first().map(|piece| piece.color);
+        for piece in &mut model.pieces {
+            piece.center *= sized;
+            piece.size *= sized;
+            if let Some([red, green, blue]) = color.filter(|_| Some(piece.color) == main) {
+                piece.color = [red, green, blue, 1.0];
+                if piece.light.is_some() {
+                    *piece = piece.lit();
+                }
+            }
+        }
+        for skin in &mut model.skins {
+            skin.at *= sized;
+            match &mut skin.shows {
+                Shows::Mesh { scale } => *scale *= sized,
+                Shows::Picture { size_m, .. } => {
+                    *size_m = size_m.map(|side| side * sized);
+                }
+            }
+        }
+        model
+    }
+
+    /// How far its pieces reach from its foot along each of its own axes, in metres: the
+    /// lowest corner and the highest.
+    pub fn bounds_m(&self) -> (Vec3, Vec3) {
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = Vec3::splat(f32::NEG_INFINITY);
+        for piece in &self.pieces {
+            let half = piece.size * 0.5;
+            // How far a turned box reaches along each axis.
+            let [x, y, z] = [Vec3::X * half.x, Vec3::Y * half.y, Vec3::Z * half.z]
+                .map(|side| piece.rotation.rotate(side).to_array().map(f32::abs));
+            let reach = Vec3::new(x[0] + y[0] + z[0], x[1] + y[1] + z[1], x[2] + y[2] + z[2]);
+            low = low.min(piece.center - reach);
+            high = high.max(piece.center + reach);
+        }
+        if self.pieces.is_empty() {
+            return (Vec3::ZERO, Vec3::ZERO);
+        }
+        (low, high)
     }
 }
 
@@ -550,30 +744,87 @@ fn picture(words: &str) -> Result<Skin, String> {
     })
 }
 
-/// Reads `NAME MODEL LATITUDE LONGITUDE FACING [raised METRES]`.
+/// Where something is and the way it faces, as `LATITUDE LONGITUDE FACING` says.
+fn stands(words: &mut Words<'_>) -> Result<((f64, f64), f64), String> {
+    let at_deg = (
+        number(words.next(), "the latitude in degrees", (-85.0, 85.0))?,
+        number(words.next(), "the longitude in degrees", (-180.0, 180.0))?,
+    );
+    let facing = "the way it faces, in degrees,";
+    Ok((at_deg, number(words.next(), facing, (-360.0, 360.0))?))
+}
+
+fn raised(words: &mut Words<'_>) -> Result<f64, String> {
+    number(words.next(), "how far it is raised, in metres,", RAISED_M)
+}
+
+/// Reads `NAME MODEL LATITUDE LONGITUDE FACING [raised METRES] [sized TIMES]
+/// [coloured RED GREEN BLUE]`.
 fn place(words: &str) -> Result<Place, String> {
     let mut words = words.split_whitespace();
-    let place = Place {
-        name: id(words.next(), "the place's name")?,
-        model: id(words.next(), "the model's name")?,
-        at_deg: (
-            number(words.next(), "the latitude in degrees", (-85.0, 85.0))?,
-            number(words.next(), "the longitude in degrees", (-180.0, 180.0))?,
-        ),
-        facing_deg: number(
-            words.next(),
-            "the way it faces, in degrees,",
-            (-360.0, 360.0),
-        )?,
-        raised_m: match words.next() {
-            None => 0.0,
-            Some("raised") => number(words.next(), "how far it is raised, in metres,", RAISED_M)?,
-            Some(other) => return Err(format!("a place ends with raised METRES, not {other:?}")),
-        },
+    let name = id(words.next(), "the place's name")?;
+    let word = id(words.next(), "the model's name")?;
+    let (at_deg, facing_deg) = stands(&mut words)?;
+    let mut place = Place {
+        name,
+        model: word.clone(),
+        word,
+        sized: 1.0,
+        color: None,
+        at_deg,
+        facing_deg,
+        raised_m: 0.0,
         offer: None,
     };
-    ends(words)?;
+    while let Some(word) = words.next() {
+        match word {
+            "raised" => place.raised_m = raised(&mut words)?,
+            "sized" => place.sized = number(words.next(), "how many times its size", SIZED)?,
+            "coloured" => {
+                place.color = Some(three(&mut words, "a share of its colour", (0.0, 1.0))?);
+            }
+            other => {
+                return Err(format!(
+                    "a place ends with raised METRES, sized TIMES or coloured RED GREEN BLUE, \
+                     not {other:?}"
+                ));
+            }
+        }
+    }
     Ok(place)
+}
+
+/// Reads `NAME LATITUDE LONGITUDE FACING [raised METRES] [looks NUMBER]
+/// [stands|sits|dances|plays]`.
+fn person(words: &str) -> Result<Person, String> {
+    let mut words = words.split_whitespace();
+    let name = id(words.next(), "somebody's name")?;
+    let (at_deg, facing_deg) = stands(&mut words)?;
+    let mut person = Person {
+        name,
+        at_deg,
+        facing_deg,
+        raised_m: 0.0,
+        does: Does::default(),
+        looks: 0,
+        says: Vec::new(),
+    };
+    while let Some(word) = words.next() {
+        match word {
+            "raised" => person.raised_m = raised(&mut words)?,
+            "looks" => {
+                let number = words.next().and_then(|word| word.parse().ok());
+                person.looks = number.ok_or("looks takes a whole number")?;
+            }
+            other => {
+                person.does = Does::from_word(other).ok_or_else(|| {
+                    let all = Does::ALL.map(Does::word).join(", ");
+                    format!("a person ends with raised METRES, looks NUMBER, {all}, not {other:?}")
+                })?;
+            }
+        }
+    }
+    Ok(person)
 }
 
 #[cfg(test)]
@@ -651,6 +902,70 @@ sound one tune.ogg 12 every 30
             let error = Things::parse(&format!("{text}{line}\n")).unwrap_err();
             assert!(error.reason.contains(word), "{line:?}: {error}");
         }
+    }
+
+    #[test]
+    fn a_place_may_have_another_size_and_colour() {
+        let text = format!(
+            "{RAMP}place third ramp 34 -118 0 sized 2 coloured 0 0 1 raised 1\n\
+             place fourth ramp 34 -118 5 coloured 0 0 1 sized 2\n"
+        );
+        let things = Things::parse(&text).unwrap();
+        let [first, .., third, fourth] = &things.places[..] else {
+            panic!("{:?}", things.places);
+        };
+        assert_eq!(
+            (first.word.as_str(), first.model.as_str()),
+            ("ramp", "ramp")
+        );
+        assert_eq!((third.word.as_str(), third.raised_m), ("ramp", 1.0));
+        assert_eq!(third.model, fourth.model);
+        assert_eq!(things.models.len(), 2);
+        let (own, other) = (&things.models["ramp"], &things.models[&third.model]);
+        assert_eq!(other.pieces[0].size, own.pieces[0].size * 2.0);
+        assert_eq!(other.pieces[0].color, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(other.pieces[1].color, own.pieces[1].color);
+        assert_eq!(Things::parse(&text).unwrap(), things);
+    }
+
+    #[test]
+    fn people_stand_about_and_have_something_to_say() {
+        let text = "person old-joe 34 -118 90 sits raised 0.4 looks 7\n\
+                    says old-joe Good morning, you.\nsays old-joe Mind the step.\n\
+                    person rosa 34 -118 0\n";
+        let things = Things::parse(text).unwrap();
+        let joe = &things.people[0];
+        assert_eq!(joe.shown_name(), "Old joe");
+        assert_eq!((joe.does, joe.looks, joe.raised_m), (Does::Sits, 7, 0.4));
+        assert_eq!(joe.says, ["Good morning, you.", "Mind the step."]);
+        assert_eq!(things.people[1].does, Does::Stands);
+        for (line, word) in [
+            ("person rosa 34 -118 0", "two people"),
+            ("person ann 34 -118 0 flies", "stands, sits"),
+            ("person ann 34 -118 0 looks red", "whole number"),
+            ("says bob Hello.", "nobody"),
+            ("says rosa", "says NAME"),
+        ] {
+            let error = Things::parse(&format!("{text}{line}\n")).unwrap_err();
+            assert!(error.reason.contains(word), "{line:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn how_far_a_model_reaches_takes_in_how_its_pieces_are_turned() {
+        let things = Things::parse(
+            "model a\npiece box 0 1 0 2 1 4 0 0 0 turn 90\nend model\nplace b a 0 0 0",
+        )
+        .unwrap();
+        let (low, high) = things.models["a"].bounds_m();
+        assert!(
+            (low - Vec3::new(-2.0, 0.5, -1.0)).length() < 1e-5,
+            "{low:?}"
+        );
+        assert!(
+            (high - Vec3::new(2.0, 1.5, 1.0)).length() < 1e-5,
+            "{high:?}"
+        );
     }
 
     #[test]

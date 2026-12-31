@@ -195,6 +195,7 @@ impl Server {
         world.insert_resource(NetIdAllocator::default());
         world.insert_resource(PlayerInputs::default());
         world.insert_resource(crate::ChallengeAsks::default());
+        world.insert_resource(crate::PlaceAsks::default());
         world.insert_resource(crate::mod_files::ModAsks::default());
         world.insert_resource(crate::LawAsks::default());
         world.insert_resource(crate::guises::GuiseAsks::default());
@@ -281,6 +282,7 @@ impl Server {
         // is gone as surely as one who left.
         let members = world.resource::<crate::Members>().cloned();
         world.insert_resource(crate::ChallengeAsks::of(&events, members.as_ref()));
+        world.insert_resource(crate::PlaceAsks::of(&events, members.as_ref()));
         world.insert_resource(crate::mod_files::ModAsks::of(&events, members.as_ref()));
         world.insert_resource(crate::LawAsks::of(&events, members.as_ref()));
         world.insert_resource(crate::guises::GuiseAsks::of(&events, members.as_ref()));

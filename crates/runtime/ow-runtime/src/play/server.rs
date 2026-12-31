@@ -79,6 +79,7 @@ mod mods;
 mod noise;
 mod pet;
 mod phone;
+mod places;
 mod power;
 mod quake;
 mod ragdoll;
@@ -171,6 +172,7 @@ pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
+pub use places::PlaceWatch;
 pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
 /// whoever comes down from a rescue helicopter.
@@ -1373,6 +1375,9 @@ pub struct PlayServer {
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
     mods: mods::Mods,
+    places: places::Places,
+    /// How many times people of mods and places have said something.
+    places_talked: u32,
     trains: trains::Trains,
     courts: volley::Courts,
     sports: sport::Sports,
@@ -1795,6 +1800,7 @@ impl PlayServer {
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
         let landmarks =
             landmarks::Landmarks::new(&config.landmarks, mods::Mods::added(&config.mods));
+        let places = places::Places::new(&config.mods);
         let mods = mods::Mods::new(&config.mods, mod_problems, config.weather_seed);
         let trains = trains::Trains::new(train_rules, &config.landmarks);
         let sports = sport::Sports::new(
@@ -1921,6 +1927,8 @@ impl PlayServer {
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
+            places,
+            places_talked: 0,
             mods,
             trains,
             courts,
@@ -3375,6 +3383,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.use_mod_place(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.talk_to_placed_person(peer, seconds) {
+            return;
+        }
         // At the window of an ice cream truck there are always others in line.
         if !in_a_car && !panel_open && self.use_ice_cream(peer, context) {
             return;
@@ -3796,6 +3807,7 @@ impl PlayServer {
                 .or_else(|| self.occasion_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.mod_prompt(player))
+                .or_else(|| self.placed_person_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
                 .or_else(|| self.town_prompt(peer, player, hour))
@@ -4555,6 +4567,7 @@ impl ServerModule for PlayServer {
         self.step_swell(dt, context.clock.simulated_seconds());
         self.step_script(context);
         self.step_mods(context);
+        self.step_places(context);
         self.step_power(context);
 
         // The ground around every player, and around where the car waits.

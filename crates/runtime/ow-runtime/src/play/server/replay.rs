@@ -11,7 +11,8 @@
 use super::PlayServer;
 use crate::play::course::{MARK_EVERY_TICKS, Mark};
 use crate::play::replay::{
-    Begin, Change, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
+    Begin, Change, DIGEST_EVERY_TICKS, Digest, Maker, PlaceChange, Recording, ReplayOutcome,
+    TickInputs,
 };
 use crate::{PlayerInputs, ServerContext};
 use ow_port_net::PeerId;
@@ -26,6 +27,7 @@ pub(super) struct Playback {
     marks: Vec<Mark>,
     begins: Vec<Begin>,
     changes: Vec<Change>,
+    places: Vec<PlaceChange>,
     recorded_with: Maker,
     /// How many ticks have been played.
     at: usize,
@@ -40,6 +42,14 @@ impl Playback {
             .iter()
             .filter(|(tick, ..)| *tick == self.at as u64);
         now.map(|(_, peer, text)| (*peer, text.clone())).collect()
+    }
+
+    /// The places that were put up on the tick that is being played, by their numbers and as
+    /// mods, or that were taken down.
+    pub(super) fn places_now(&self) -> Vec<(u32, Option<String>)> {
+        let now = (self.places.iter()).filter(|(tick, ..)| *tick == self.at as u64);
+        now.map(|(_, number, text)| (*number, text.clone()))
+            .collect()
     }
 
     /// The other laws of the world that were asked for on the tick that is being played.
@@ -79,6 +89,7 @@ impl PlayServer {
             marks: recording.marks.clone(),
             begins: recording.begins.clone(),
             changes: recording.changes.clone(),
+            places: recording.places.clone(),
             recorded_with: recording.maker.clone(),
             at: 0,
         });
@@ -193,7 +204,9 @@ impl PlayServer {
                 }
                 recording.maker.physics = context.ports.physics.capabilities().adapter_name;
                 context.world.insert_resource(recording);
+                self.note_places_anew();
             }
+            self.note_put_up(context);
             let ticks = context
                 .world
                 .resource::<Recording>()

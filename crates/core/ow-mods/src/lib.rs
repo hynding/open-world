@@ -6,8 +6,9 @@
 //!
 //! - rules, which change how the world behaves;
 //! - items, in the format of the framework's own;
-//! - models made of simple solids or read from files, the places they stand at,
-//!   and what is heard there;
+//! - models made of simple solids, read from files or taken from the [`kit`], the places
+//!   they stand at, and what is heard there;
+//! - people who stand about, and what they say;
 //! - a script, which is called as things happen and may do no more than the
 //!   file says it does.
 //!
@@ -35,12 +36,17 @@
 //! end script
 //! ```
 //!
+//! A mod that holds nothing but models, places and people is a place that somebody can lay
+//! out while playing: that is what a [`Layout`] is for.
+//!
 //! Mods come from strangers. Everything in one is held to limits as it is
 //! read, and a mod that breaks any is refused whole, with the line it is on.
 
 mod digest;
 mod files;
 mod items;
+mod kit;
+mod layout;
 mod parse;
 mod permission;
 mod rules;
@@ -54,6 +60,8 @@ pub use files::{
     MOST_WORLD_FILE_BYTES,
 };
 pub use items::MOST_ITEMS;
+pub use kit::{KitGroup, KitModel, kit, kit_model};
+pub use layout::{Content, Layout, LayoutError, Put, rounded_deg};
 pub use parse::{
     INTERFACE_VERSION, LONGEST_SCRIPT, MOST_BYTES, Mod, ModError, Need, Version, fit_to_show,
 };
@@ -61,6 +69,7 @@ pub use permission::Permission;
 pub use rules::{MOST_TIMES, allowed_rules};
 pub use set::{MOST_MODS, arrange, conflicts};
 pub use things::{
-    HEARD_M, MOST_MODELS, MOST_PIECES, MOST_PLACE_SOUNDS, MOST_PLACES, MOST_SKINS, MOST_STANDING,
-    MOST_THINGS_BYTES, Model, Offer, Place, PlaceSound, Shows, Skin, Things,
+    Does, HEARD_M, LONGEST_LINE, MOST_LINES, MOST_MODELS, MOST_PEOPLE, MOST_PIECES,
+    MOST_PLACE_SOUNDS, MOST_PLACES, MOST_SKINS, MOST_STANDING, MOST_THINGS_BYTES, Model, Offer,
+    Person, Place, PlaceSound, RAISED_M, SIZED, Shows, Skin, Things,
 };

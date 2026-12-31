@@ -52,6 +52,9 @@ rule_struct! {
         invited_only: 0.0,
         /// How long a mark for one's group stands, in seconds.
         mark_seconds: 180.0,
+        /// How many places that they built each player may have up at a time; with 0 only
+        /// moderators put any up.
+        places_each: 4.0,
     }
 }
 
