@@ -248,6 +248,11 @@ pub use wildlife::WildlifeWatch;
 pub use window_cleaners::WindowCleanerWatch;
 pub use wishes::WishWatch;
 
+/// Whether two places are on one storey: nobody reaches through a deck to what stands under it.
+fn is_on_a_level(here: DVec3, there: DVec3) -> bool {
+    (here - there).dot(here.normalize_or(DVec3::Y)).abs() <= REACH_UP_M
+}
+
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
 /// The layer holding buildings and roads.
@@ -256,6 +261,9 @@ const BUILT_LAYER: &str = "built";
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
 /// How near a player must be to a car to get in, in metres.
 const CAR_REACH_M: f64 = 3.5;
+/// How far above or below a player what they get into on land may stand, in metres: less than
+/// there is between a deck and what is parked under it, and more than a steep street makes.
+const REACH_UP_M: f64 = 2.4;
 /// How deep under water the middle of a car is when nobody can drive it, in metres.
 const SUNK_M: f64 = 0.7;
 /// The fastest a car may be moving for its driver to get out, in metres per second.
@@ -5240,6 +5248,18 @@ mod tests {
         let again = PlayServer::new(config);
         assert!(again.rule_problem.is_none(), "{:?}", again.rule_problem);
         assert_eq!(again.rules_in_force(), rules);
+    }
+
+    #[test]
+    fn nobody_reaches_through_a_deck_to_what_stands_under_it() {
+        let at = |east_deg: f64, height_m: f64| {
+            Geodetic::from_degrees(34.009_2, -118.497_2 + east_deg, height_m).to_ecef()
+        };
+        // Beside each other, up a steep street, and on a pier over a motorcycle on the sand.
+        assert!(is_on_a_level(at(0.0, 7.2), at(0.000_03, 7.2)));
+        assert!(is_on_a_level(at(0.0, 7.2), at(0.000_05, 5.9)));
+        assert!(!is_on_a_level(at(0.0, 7.2), at(0.000_03, 3.7)));
+        assert!(!is_on_a_level(at(0.0, 3.7), at(0.0, 7.2)));
     }
 
     #[test]

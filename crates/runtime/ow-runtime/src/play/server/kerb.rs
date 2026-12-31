@@ -202,6 +202,7 @@ impl Kerb {
     pub(super) fn in_reach(&self, here: DVec3) -> Option<(PlaceKey, f64)> {
         self.out
             .iter()
+            .filter(|(_, car)| super::is_on_a_level(here, car.at))
             .map(|(key, car)| {
                 let longer_m = (f64::from(car.size.z) * 0.5 - LONG_M).max(0.0);
                 (*key, car.at.distance(here) - longer_m)

@@ -12,7 +12,7 @@ use super::parts::{Shed, Wear, in_words, show_parts};
 use super::scooters::OnHire;
 use super::surf::thick_m;
 use super::weather::wind_of;
-use super::{Around, PlayServer, Player};
+use super::{Around, PlayServer, Player, is_on_a_level};
 use crate::play::lead::{
     PADDLED_SHARE, Wheels, bike_controls, boat_controls, canopy_controls, dinghy_controls,
     freefall_controls, freefall_pitch_rad, helicopter_controls, jetpack_controls, pace_of,
@@ -766,6 +766,20 @@ impl Craft {
         matches!(self, Self::Skateboard(_) | Self::Skates(_))
     }
 
+    /// Whether it is for the water alone.
+    fn is_of_water(&self) -> bool {
+        matches!(
+            self,
+            Self::Boat(_)
+                | Self::Dinghy(_)
+                | Self::JetSki(_)
+                | Self::Paddleboard(_)
+                | Self::Windsurfer(_)
+                | Self::Kayak(_)
+                | Self::Sub(_)
+        )
+    }
+
     /// What it is called to leave it: whoever sits astride gets off.
     fn left_by(&self) -> &'static str {
         match self {
@@ -1442,7 +1456,10 @@ impl PlayServer {
             .iter()
             .enumerate()
             .filter(|(_, unit)| unit.rider.is_none() && !unit.craft.is_from_a_bag())
-            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .map(|(index, unit)| (index, unit, unit.place.to_ecef()))
+            // One climbs down to a boat from a dock, and to nothing else.
+            .filter(|(_, unit, at)| unit.craft.is_of_water() || is_on_a_level(here, *at))
+            .map(|(index, _, at)| (index, at.distance(here)))
             .filter(|(index, distance)| {
                 let reach = match self.crafts[*index].craft {
                     Craft::Plane { .. } | Craft::Helicopter { .. } => PLANE_REACH_M,
