@@ -1071,7 +1071,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
 
     let draw = f64::from(variation(first));
     let walls = Walls::of(building, &corners, reversed, !places.is_empty());
-    let windows = |index: usize| walls.windows(index, near.is_some() && is_among);
+    let windows = |index: usize| walls.finish(index, near.is_some() && is_among);
     let gone: Vec<Pane> = if broken.is_empty() {
         Vec::new()
     } else {
