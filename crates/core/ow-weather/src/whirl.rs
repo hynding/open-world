@@ -108,7 +108,7 @@ mod tests {
     fn seen(wavers: f64) -> usize {
         let squares = (0..40).flat_map(|east| (0..40).map(move |north| (east, north)));
         squares
-            .filter(|square| whirl_in(*square, 1_000.0, wavers, (1.0, 0.0)).is_some())
+            .filter(|square| whirl_in(*square, 1_050.0, wavers, (1.0, 0.0)).is_some())
             .count()
     }
 

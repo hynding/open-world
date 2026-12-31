@@ -31,9 +31,9 @@ const HANGS: f32 = 0.16;
 /// How large a puff is against the radius where it is, and how much of what is behind the
 /// thickest it hides.
 const PUFF_SHARE: f32 = 0.85;
-const HIDES: f32 = 0.34;
+const HIDES: f32 = 0.55;
 /// How much thicker the skirt of dust about its foot is, and up to which share of its height.
-const SKIRT: f32 = 1.5;
+const SKIRT: f32 = 1.7;
 const SKIRT_UP_TO: f32 = 0.12;
 /// How much of one there is over a street, against bare earth.
 const STREET_SHARE: f32 = 0.35;
