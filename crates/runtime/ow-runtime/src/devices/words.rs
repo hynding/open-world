@@ -33,6 +33,22 @@ fn key_pressed(word: &str) -> Option<Key> {
     }
 }
 
+/// The letters a prompt says to press, as in "Press E to get out, Q to be there at once".
+pub(super) fn letters_in(prompt: &str) -> impl Iterator<Item = (&str, Key)> {
+    let words = || prompt.split(' ');
+    let before = std::iter::once("").chain(words());
+    let after = words().skip(1).chain(std::iter::once(""));
+    before
+        .zip(words())
+        .zip(after)
+        .filter(|((before, _), after)| matches!(*before, "Press" | "press") || *after == "to")
+        .filter_map(|((_, word), _)| {
+            let letter = word.trim_end_matches([',', '.', ';', ':']);
+            Some((letter, key_named(letter)?))
+        })
+        .filter(|(letter, _)| letter.len() == 1)
+}
+
 /// A prompt with the keys in it called what `name` calls them, and "Press"
 /// said as `verb` if one is given. A key without a name is left as it is.
 pub(super) fn reword(
@@ -113,6 +129,15 @@ mod tests {
             }
             .to_owned(),
         )
+    }
+
+    #[test]
+    fn the_letters_to_press_are_found_in_a_prompt() {
+        let letters = |prompt: &'static str| letters_in(prompt).map(|it| it.0).collect::<Vec<_>>();
+        let cab = "To the pier: 1.2 km. Press E to get out, Q to be there at once";
+        assert_eq!(letters(cab), ["E", "Q"]);
+        assert_eq!(letters("Dip the bucket in water. Press F to wind it in"), ["F"]);
+        assert!(letters("G Street is closed. Press Space, or 3 to wait").is_empty());
     }
 
     fn say(prompt: &str) -> String {

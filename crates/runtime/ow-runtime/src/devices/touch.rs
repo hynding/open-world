@@ -1,6 +1,7 @@
 //! A touch screen: a stick under the left thumb, buttons under the right,
 //! and everywhere else to look around with.
 
+use super::words::letters_in;
 use super::{Moment, Steering, Way};
 use crate::DoorStands;
 use crate::play::{panel_line_at_px, text_width_px};
@@ -51,7 +52,8 @@ const THUMB: [(f32, f32, f32); 8] = [
     (306.0, 50.0, 26.0),
     (294.0, 122.0, 26.0),
 ];
-/// Where a number a prompt offers goes: the last of them.
+/// Where a number or a letter goes that a prompt asks for and that has no button: the last of
+/// them.
 const OFFERED: usize = 7;
 /// The buttons along the top right: how far down, how far apart and their
 /// radius, in logical pixels.
@@ -316,6 +318,15 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         && let Some(number) = crate::play::digit(key)
     {
         place(OFFERED, &number.to_string(), key);
+        return buttons;
+    }
+    // A letter that is asked for and that nothing on the screen stands for gets a button too.
+    let has_button = |key: Key| {
+        matches!(key, Key::W | Key::A | Key::S | Key::D)
+            || labels.iter().chain(thumb).any(|(_, known)| *known == key)
+    };
+    if let Some((letter, key)) = letters_in(moment.prompt).find(|(_, key)| !has_button(*key)) {
+        place(OFFERED, letter, key);
     }
     buttons
 }

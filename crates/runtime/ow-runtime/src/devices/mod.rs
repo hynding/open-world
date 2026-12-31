@@ -1343,6 +1343,31 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_that_is_asked_for_has_a_button_on_a_screen() {
+        let labels = |activity, prompt| -> Vec<String> {
+            let (status, aside) = (status(activity, prompt, &[]), Aside::default());
+            let moment = Moment::of(Some(&status), Viewport::default(), &aside);
+            let mut devices = Devices::new(true);
+            let texts = devices.widgets(&moment).into_iter();
+            texts
+                .filter_map(|placed| match placed.widget {
+                    ow_port_ui::Widget::Text { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        let has = |labels: &[String], wanted: &str| labels.iter().any(|label| label == wanted);
+        let in_cab = "To the pier: 1.2 km. Press E to get out, Q to be there at once";
+        let cab = labels(PlayerActivity::OnBus, in_cab);
+        assert!(has(&cab, "Out") && has(&cab, "Q") && !has(&cab, "E"), "{cab:?}");
+        let bucket = "Press F to let the water bucket down, E to jump out";
+        let helicopter = labels(PlayerActivity::Helicopter, bucket);
+        assert!(has(&helicopter, "F"), "{helicopter:?}");
+        let playing = labels(PlayerActivity::AtGame, "Press Q to throw");
+        assert!(has(&playing, "Play") && !has(&playing, "Q"), "{playing:?}");
+    }
+
+    #[test]
     fn a_player_taking_pictures_has_the_controls_of_a_camera() {
         let driving = status(PlayerActivity::Driving, "Press 3 to fill it up", &[]);
         let pictures = Aside {
