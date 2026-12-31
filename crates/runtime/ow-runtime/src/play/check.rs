@@ -236,7 +236,7 @@ pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
 pub use bucket::{BucketReport, check_bucket};
-pub use built::{BuiltReport, check_built, check_built_together};
+pub use built::{BuiltReport, check_built, check_built_together, check_map_changed};
 pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};

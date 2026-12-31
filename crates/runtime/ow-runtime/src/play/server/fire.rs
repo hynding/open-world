@@ -202,7 +202,7 @@ impl PlayServer {
                 }
                 for (other_index, other) in held.trees.iter().enumerate() {
                     let other_index = other_index as u32;
-                    if (other_tile, other_index) == (tile, *index) {
+                    if (other_tile, other_index) == (tile, *index) || other.is_gone() {
                         continue;
                     }
                     let (east, north) =

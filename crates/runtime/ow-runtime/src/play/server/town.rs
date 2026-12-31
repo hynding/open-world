@@ -102,6 +102,7 @@ use super::traffic::{Stop, stops_of};
 use super::trail::Trail;
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
+use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
 use buskers::Music;
 pub(super) use company::on_foot;
@@ -1339,6 +1340,24 @@ impl Town {
         }
     }
 
+    /// Has a tile that has been read again be settled anew. A shop that is where it was stays
+    /// open.
+    pub(super) fn renew(&mut self, tile: &BuiltTile, worked: &BuiltWork, world: &mut World) {
+        for unit in self.shops.iter_mut().filter(|unit| unit.tile == tile.id) {
+            let mut places = tile.places.iter().filter(|place| place.seed == unit.seed);
+            let door = places.find_map(|place| Self::keeper_place(tile, place));
+            if door.is_none_or(|(door, ..)| door != unit.door) {
+                for entity in unit.entities.drain(..) {
+                    world.despawn(entity);
+                }
+            }
+        }
+        self.halls.renew(tile.id, &worked.halls, world);
+        self.doors.remove(&tile.id);
+        self.mail.remove(&tile.id);
+        self.settled.remove(&tile.id);
+    }
+
     /// Puts out the shops of tiles that have arrived and notes their
     /// roads, and takes away the shops and people of tiles that have gone.
     /// Returns whether anything changed.
@@ -1429,7 +1448,10 @@ impl Town {
                         self.shops.len() - 1
                     }
                 };
-                Self::open_shop(&mut self.shops[index], tile, place, world, size);
+                let unit = &mut self.shops[index];
+                if unit.entities.is_empty() {
+                    Self::open_shop(unit, tile, place, world, size);
+                }
             }
             self.roads_arrive(tile);
         }

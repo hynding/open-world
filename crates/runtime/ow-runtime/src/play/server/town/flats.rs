@@ -7,6 +7,7 @@
 //! when it arrives stands in the cabin of the storey they chose. A building is one of these while
 //! its street door stands open, which it does as long as somebody is near.
 
+use super::fixtures::NO_RECORD;
 use super::property::{House, LOOKS_AT_M, counts_as_m};
 use super::residents::is_within;
 use super::shelves::{NEXT_PAGE, PER_PAGE, page_after, page_of};
@@ -14,7 +15,9 @@ use super::{Panel, apart};
 use crate::play::server::breach::BuildingKey;
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{DoorPart, FlatsInside, HomeInside, flats_inside, home_inside, with_hall};
+use ow_built::{
+    BuiltTile, DoorPart, FlatsInside, HomeInside, flats_inside, home_inside, with_hall,
+};
 use ow_character::{Character, Mode};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
@@ -307,6 +310,15 @@ pub(in crate::play::server) struct Blocks {
 }
 
 impl Blocks {
+    /// Has the halls of the buildings that were put into a tile be looked at anew: another may
+    /// have the number of one that was taken out.
+    pub(in crate::play::server) fn forget_added(&mut self, tile: &BuiltTile) {
+        let first = (tile.id, tile.changed.had.0);
+        for (_, block) in self.known.range_mut(first..=(tile.id, u32::MAX)) {
+            block.record = NO_RECORD;
+        }
+    }
+
     /// Whether somebody has opened the street door of a building and it does not stand open yet.
     pub(super) fn is_asked(&self, key: BuildingKey) -> bool {
         self.asked.contains(&key)

@@ -26,7 +26,7 @@ use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
-use crate::earth::flora::Land;
+use crate::earth::flora::{KnownFineness, Land};
 use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::glow::GlowLayer;
@@ -399,6 +399,9 @@ pub struct EarthViewer {
     /// The count of damage records from the server that the built layer
     /// was last drawn to.
     damage_shown: Option<u64>,
+    /// How many times mods and places had become known when the map was last changed as they
+    /// have it.
+    map_changes: Option<(u64, u64)>,
     inbox: TileInbox,
     labels_on: bool,
     map_on: bool,
@@ -579,12 +582,14 @@ impl Land for DrawnLand<'_> {
         self.terrain.ground_height_m(latitude_rad, longitude_rad)
     }
 
-    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> (u8, u8) {
+    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> KnownFineness {
         let ground = self.terrain.level_at(latitude_rad, longitude_rad);
         let built = self
             .built
             .and_then(|built| built.level_at(latitude_rad, longitude_rad));
-        (ground.unwrap_or(0), built.unwrap_or(0))
+        let here = GeoRect::around(Geodetic::new(latitude_rad, longitude_rad, 0.0), 0.0);
+        let renewals = self.built.map_or(0, |built| built.renewals_in(&here));
+        (ground.unwrap_or(0), built.unwrap_or(0), renewals)
     }
 
     fn paved_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[PavedArea])) {
@@ -902,6 +907,7 @@ impl EarthViewer {
             terrain: None,
             built: None,
             damage_shown: None,
+            map_changes: None,
             inbox: TileInbox::new(),
             labels_on: config.labels,
             map_on: false,
@@ -3324,6 +3330,8 @@ impl EarthViewer {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         let (told, spelling) =
             (self.builder).step(context, busy, (subject, looks_rad), lens_rad, &site);
@@ -3688,6 +3696,7 @@ impl ClientModule for EarthViewer {
             ));
             self.built = Some(built);
             self.damage_shown = None;
+            self.map_changes = None;
         }
         self.flora.set_tier(self.tier);
         self.lawn.set_tier(self.tier);
@@ -3983,6 +3992,11 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("terrain.megabytes", stats.bytes as f64 / 1_048_576.0);
         }
         if let Some(built) = &mut self.built {
+            let mods = &context.session.mods;
+            if self.map_changes != Some((mods.count, mods.up_count)) {
+                self.map_changes = Some((mods.count, mods.up_count));
+                built.change(mods.map_changes());
+            }
             if self.damage_shown != Some(context.damage.1) {
                 self.damage_shown = Some(context.damage.1);
                 let redrawn = built.show_damage(context.ports.render.as_mut(), context.damage.0);
@@ -4293,6 +4307,8 @@ impl ClientModule for EarthViewer {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         self.builder.draw(context, eye, elapsed, &site);
         self.maker

@@ -63,12 +63,16 @@ const ROUGHNESS: f32 = 1.0;
 /// The metres in a radian of latitude, near enough to measure reach by.
 const METRES_PER_RAD: f64 = 6_371_009.0;
 
+/// The levels of the tiles of ground and of buildings that are known at a place, and how often
+/// what is built there has been made anew.
+pub(crate) type KnownFineness = (u8, u8, u32);
+
 /// What the plants grow on: the layers they are read from.
 pub(crate) trait Land {
     /// The height of the ground in metres above the ellipsoid.
     fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64>;
-    /// The levels of the tiles of ground and of buildings known at a place.
-    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> (u8, u8);
+    /// How fine what is known at a place is.
+    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> KnownFineness;
     /// Gives `take` the buildings and roads of every tile that touches an
     /// area.
     fn built_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[Building], &[Road]));
@@ -101,7 +105,7 @@ struct Drawn {
     /// Which season's looks it has.
     look: u64,
     /// How fine the ground was it was surveyed on.
-    fineness: (u8, u8),
+    fineness: KnownFineness,
     /// What casts shadows and what does not. Nothing at all where nothing
     /// grows.
     held: Vec<(MeshHandle, InstanceHandle)>,
@@ -152,7 +156,7 @@ fn away_m(area: &GeoRect, from: Geodetic) -> f64 {
 }
 
 /// How finely ground is told apart where plants are read from it.
-fn fineness_under(land: &dyn Land, area: &GeoRect) -> (u8, u8) {
+fn fineness_under(land: &dyn Land, area: &GeoRect) -> KnownFineness {
     let center = area.center();
     land.fineness(center.latitude_rad, center.longitude_rad)
 }
@@ -515,7 +519,7 @@ fn make(
     (id, detail): (TileId, Detail),
     (season, look): (&Season, u64),
     (density, felled): (f64, Option<&BTreeSet<u32>>),
-    fineness: (u8, u8),
+    fineness: KnownFineness,
 ) -> Drawn {
     let mut plants = survey.plants(id, detail, density);
     if let Some(felled) = felled {
@@ -637,8 +641,8 @@ mod tests {
             Some(200.0 + 0.1 * north_m + 0.5 * (east_m.rem_euclid(300.0) - 150.0).abs())
         }
 
-        fn fineness(&self, _: f64, _: f64) -> (u8, u8) {
-            (14, 16)
+        fn fineness(&self, _: f64, _: f64) -> KnownFineness {
+            (14, 16, 0)
         }
 
         fn built_in(&self, _: &GeoRect, _: &mut dyn FnMut(&[Building], &[Road])) {}

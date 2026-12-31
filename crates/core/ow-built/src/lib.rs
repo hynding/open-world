@@ -17,6 +17,7 @@ mod billboard;
 mod bridge;
 mod burials;
 mod car_park;
+mod changes;
 mod cladding;
 mod collection;
 mod corners;
@@ -89,6 +90,10 @@ pub use billboard::lit_billboards;
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
+pub use changes::{
+    Added, BadChanges, Changed, Changes, Inside, Listed, MOST_CORNERS, MOST_INSIDE, MapThing,
+    OUTLINE_REACHES_M, Shell, Taken, TakenKind,
+};
 pub use cladding::{CladdingPicture, cladding_picture};
 pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before};
 pub use display::{Goods, Sells, add_displays};

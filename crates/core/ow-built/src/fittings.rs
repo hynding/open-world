@@ -5,7 +5,7 @@
 //! a street of its kind would have it, the same for everybody who holds the
 //! same tile.
 
-use crate::lights::{Clear, street_lights};
+use crate::lights::{Clear, lights_of_the_map};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::nearby::Nearby;
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
@@ -468,7 +468,7 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         )
     };
     let clear = Clear::new(tile, &local);
-    let mut taken: Vec<(f64, f64)> = street_lights(tile)
+    let mut taken: Vec<(f64, f64)> = lights_of_the_map(tile)
         .iter()
         .map(|light| local(light.point))
         .collect();
@@ -1157,6 +1157,7 @@ mod tests {
     use super::*;
     use crate::Tree;
     use crate::TreeSpecies;
+    use crate::lights::street_lights;
     use crate::lights::tests::street;
     use crate::tile::Standing;
     use ow_math::Vec3;

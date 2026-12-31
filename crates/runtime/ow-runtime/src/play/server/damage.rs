@@ -19,6 +19,7 @@ use super::bench::{Bench, BenchWay, by_bench};
 use super::ladders::Stem;
 use super::noise::LANDS_IN_S;
 use super::parts::Shed;
+use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
     BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, POST_RADIUS_M, Panel,
@@ -40,6 +41,8 @@ use ow_session::{Appearance, Dents, NetId, PrimitiveShape};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// How far the foot of something may be from where it was for it to stand as it did, in metres.
+const SAME_FOOT_M: f64 = 0.05;
 /// How often the trees around the players are looked over, in ticks.
 const LOOK_EVERY_TICKS: u64 = 10;
 /// Trees this near a player or a car are given trunks, in metres.
@@ -729,6 +732,34 @@ impl Damage {
     /// to run into.
     pub(super) fn forget_trunk(&mut self, key: (TileId, u32), physics: &mut dyn PhysicsPort) {
         let _ = self.drop_trunk((key.0, Self::tree_key(key.1)), physics);
+    }
+
+    /// Lets go of what somebody could run into in a tile and that does not stand any more where
+    /// it did.
+    pub(super) fn keep_standing(
+        &mut self,
+        tile: &BuiltTile,
+        worked: &BuiltWork,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let trees = (0_u32..).zip(&tile.trees).filter(|(_, it)| !it.is_gone());
+        let trees = trees.map(|(index, tree)| (Self::tree_key(index), (tree.point, tree.base_m)));
+        let posts = worked.posts.iter().map(|(key, foot, ..)| (*key, *foot));
+        let stands: BTreeMap<ObjectKey, (GeoPoint, f32)> = trees.chain(posts).collect();
+        let gone: Vec<StandingKey> = (self.trunks.iter())
+            .filter(|((of, _), _)| *of == tile.id)
+            .filter(|((_, key), trunk)| {
+                let foot = stands.get(key).map(|(point, base_m)| {
+                    let (north, east) = (point.latitude_deg, point.longitude_deg);
+                    Geodetic::from_degrees(north, east, f64::from(*base_m)).to_ecef()
+                });
+                foot.is_none_or(|foot| foot.distance(trunk.foot_ecef) > SAME_FOOT_M)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in gone {
+            self.drop_trunk(key, physics);
+        }
     }
 
     fn drop_trunk(&mut self, key: StandingKey, physics: &mut dyn PhysicsPort) -> Option<Trunk> {

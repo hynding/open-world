@@ -13,7 +13,7 @@ use super::craft::Craft;
 use super::town::is_clear_footway;
 use super::traffic::tile_seed;
 use crate::ServerContext;
-use ow_built::FittingKind;
+use ow_built::{FittingKind, TakenKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
 use ow_math::{DVec3, SeededRng};
@@ -43,6 +43,8 @@ const WAYS: u32 = 8;
 const LEVEL_WITHIN_M: f64 = 0.3;
 /// How long what is paid for at once lasts, in seconds.
 const MINUTE_S: f64 = 60.0;
+/// How far from where the map has a stand it may be drawn, in metres: on the pavement beside.
+const DRAWN_WITHIN_M: f64 = 8.0;
 /// Mixed into a tile's number for its scooters.
 const SCOOTER_SALT: u64 = 0x7363_6f6f_7465;
 
@@ -70,6 +72,14 @@ pub(super) struct Scooters {
     hires: BTreeMap<PeerId, Hire>,
     ticks: u64,
     watch: ScooterWatch,
+}
+
+impl Scooters {
+    /// Has the stands of a tile be looked for again.
+    pub(super) fn forget(&mut self, tile: TileId) {
+        self.settled.remove(&tile);
+        self.stands.retain(|(of, _), _| *of != tile);
+    }
 }
 
 /// How the scooters and bicycles on hire do, kept as a resource of the server's world for
@@ -354,7 +364,10 @@ impl PlayServer {
                 continue;
             }
             for (index, thing) in tile.standing.iter().enumerate() {
-                if thing.kind != FittingKind::BicycleStand {
+                let kind = TakenKind::Fitting(FittingKind::BicycleStand);
+                if thing.kind != FittingKind::BicycleStand
+                    || (tile.changed).has_taken_near(kind, thing.point, DRAWN_WITHIN_M)
+                {
                     continue;
                 }
                 let Some(kind) = self.waits_at((tile.id, index)) else {

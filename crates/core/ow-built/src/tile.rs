@@ -1,5 +1,6 @@
 //! The built tile and its file format.
 
+use crate::changes::Changed;
 use crate::fittings::FittingKind;
 use crate::species::TreeSpecies;
 use crate::style::Style;
@@ -602,6 +603,8 @@ pub struct BuiltTile {
     pub areas: Vec<PavedArea>,
     /// Where streets with different names cross.
     pub crossroads: Vec<Crossroads>,
+    /// What has been changed of it since it was read. Files do not hold it.
+    pub changed: Changed,
 }
 
 macro_rules! coded {
@@ -650,6 +653,44 @@ coded!(PavedKind {
     Berth = 26, Track = 27, Cemetery = 28, SoldiersCemetery = 29,
     Median = 30,
 });
+
+/// Gives the kinds of something a word each, for people to read and write.
+macro_rules! worded {
+    ($kind:ty { $($variant:ident = $word:literal),+ $(,)? }) => {
+        impl $kind {
+            /// The word for it.
+            pub fn word(self) -> &'static str {
+                match self { $(Self::$variant => $word),+ }
+            }
+
+            /// The one that a word stands for.
+            pub fn from_word(word: &str) -> Option<Self> {
+                match word {
+                    $($word => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+worded!(Purpose {
+    Other = "anything",
+    Workshop = "work",
+    Church = "church",
+    Glasshouse = "plants",
+    School = "school",
+    Office = "offices",
+    Flats = "flats",
+    House = "home",
+});
+worded!(Roof {
+    Flat = "flat",
+    Gabled = "gabled",
+    Hipped = "hipped",
+    Pyramid = "pyramid",
+    Deck = "deck",
+});
 coded!(Purpose {
     Other = 0,
     Workshop = 1,
@@ -676,6 +717,14 @@ coded!(FittingKind {
     StreetClock = 23,
     BookHouse = 24,
 });
+
+impl FittingKind {
+    /// Every kind there is.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (0..=u8::MAX).map_while(|code| Self::from_code(code).ok())
+    }
+}
+
 coded!(BarrierKind { Wall = 0, RetainingWall = 1, Fence = 2, Hedge = 3, GuardRail = 4 });
 coded!(PoleKind { Timber = 0, Tower = 1 });
 // The first three are all that versions before 17 have.
@@ -818,6 +867,7 @@ impl BuiltTile {
             wires: Vec::new(),
             areas: Vec::new(),
             crossroads: Vec::new(),
+            changed: Changed::default(),
         }
     }
 
@@ -1367,6 +1417,7 @@ impl BuiltTile {
             }
         }
         Ok(Self {
+            changed: Changed::default(),
             crossroads,
             id,
             buildings,
@@ -1490,6 +1541,7 @@ pub(crate) mod tests {
                     })
                     .to_vec(),
             }],
+            changed: Changed::default(),
             crossroads: vec![Crossroads {
                 point: at(0.0, 0.0),
                 height_m: 12.4,
