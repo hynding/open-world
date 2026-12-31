@@ -8,7 +8,9 @@
 //! acknowledged. Instead every entity a client holds is sent again in
 //! full at least once in each refresh period, and a client forgets
 //! whatever it has not heard of for the keep period, so a lost message
-//! is made good within a second and a lost farewell within a few.
+//! is made good within a second and a lost farewell within a few. While
+//! nothing comes at all, nothing is forgotten: the line is gone then, not
+//! what is at the other end of it.
 //!
 //! The client keeps a [`ClientView`]: the last few places of each
 //! entity, from which it draws the world a little in the past, moving
@@ -44,6 +46,9 @@ const HELD_BACK_MOST_S: f64 = 0.6;
 /// more need to wait so long. Slow enough that nobody sees things walk faster.
 const FALLS_BACK: f64 = 0.25;
 const CATCHES_UP: f64 = 0.08;
+/// How long without any update a client takes its line to have been down, in
+/// seconds. That time does not count towards what it forgets.
+const LINE_DOWN_S: f64 = 1.0;
 /// An error in the moment drawn over which it is put right at once, in seconds.
 const JUMPS_OVER_S: f64 = 1.0;
 /// The time over which the server's pace is measured, and how often, in seconds.
@@ -576,6 +581,8 @@ struct Held {
     samples: VecDeque<Sample>,
     /// The tick of the last update that spoke of it.
     heard: u64,
+    /// How many ticks went by since then in which nothing came at all.
+    silent_ticks: u64,
 }
 
 impl Held {
@@ -766,6 +773,12 @@ impl ClientView {
         }
         self.keep_ticks = update.keep_ticks.max(1);
         if update.tick > self.newest_tick {
+            let gap_ticks = update.tick - self.newest_tick;
+            if gap_ticks as f64 > LINE_DOWN_S * self.tick_hz {
+                for held in self.held.values_mut() {
+                    held.silent_ticks += gap_ticks;
+                }
+            }
             if self.newest_tick > 0 {
                 let gap = (update.tick - self.newest_tick) as f64;
                 // A lost update doubles one gap; the usual gap moves slowly.
@@ -794,6 +807,7 @@ impl ClientView {
                         guise: *guise,
                         samples: VecDeque::new(),
                         heard: update.tick,
+                        silent_ticks: 0,
                     })
                 }
                 // Not known and not described: its refresh will come.
@@ -815,7 +829,7 @@ impl ClientView {
                 }
                 continue;
             }
-            held.heard = update.tick;
+            (held.heard, held.silent_ticks) = (update.tick, 0);
             if let Some((scale, appearance, guise)) = &entry.look {
                 (held.scale, held.guise) = (*scale, *guise);
                 if held.appearance != *appearance {
@@ -844,7 +858,7 @@ impl ClientView {
         }
         let (newest, keep) = (self.newest_tick, self.keep_ticks);
         self.held
-            .retain(|_, held| newest.saturating_sub(held.heard) <= keep);
+            .retain(|_, held| newest.saturating_sub(held.heard + held.silent_ticks) <= keep);
     }
 
     /// Moves the view's own time on by `seconds`.
@@ -1333,6 +1347,35 @@ mod tests {
             });
         }
         assert!(client.is_empty());
+    }
+
+    #[test]
+    fn nobody_is_forgotten_because_the_line_was_down() {
+        let mut view = ClientView::new();
+        let told = |tick: u64, entries: Vec<Entry>| Update {
+            tick,
+            tick_hz: 60.0,
+            keep_ticks: 300,
+            entries,
+            ..Update::default()
+        };
+        let one = Entry {
+            id: NetId(1),
+            offset_m: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            look: Some((Vec3::ONE, thing(1, 0.0).appearance, None)),
+        };
+        view.apply(&told(3, vec![one]));
+        // Ten seconds of nothing, and the first that comes does not speak of it.
+        view.apply(&told(603, Vec::new()));
+        assert_eq!(view.len(), 1);
+        // Heard of no more while the others come, it is forgotten as ever.
+        for tick in (606..=900).step_by(3) {
+            view.apply(&told(tick, Vec::new()));
+        }
+        assert_eq!(view.len(), 1);
+        view.apply(&told(906, Vec::new()));
+        assert!(view.is_empty());
     }
 
     #[test]
