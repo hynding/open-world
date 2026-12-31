@@ -13,7 +13,7 @@ const LEAST_M2: f64 = 1e-5;
 /// How far what is left of the ground is drawn over its edges, in metres. Where a piece ends in
 /// the middle of the edge of another, rounding would leave a crack as thin as a hair, through
 /// which the sky is seen.
-const OVERLAP_M: f64 = 0.002;
+const OVERLAP_M: f64 = 0.0005;
 /// How far a sharp corner is moved for that at the most, as a multiple of it.
 const SHARPEST: f64 = 4.0;
 
