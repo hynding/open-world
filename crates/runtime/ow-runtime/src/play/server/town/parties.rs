@@ -12,6 +12,7 @@ use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use ow_agents::{Composure, Group, GroupKind, GroupRules, company_line, guide_line};
+use ow_built::RoadKind;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::hypot;
@@ -39,6 +40,8 @@ const PICTURE_APART_M: f64 = 0.72;
 const ROUND_GUIDE: [(f64, f64); 2] = [(1.25, 2.5), (0.75, 2.1)];
 /// How much further off a second row stands, in metres.
 const SECOND_ROW_M: f64 = 0.85;
+/// Nearer than this to the middle of a path somebody is on neither side of it, in metres.
+const ON_THE_MIDDLE_M: f64 = 0.2;
 /// How far above or below whoever leads the ground may be where the others stand, in metres.
 const LEVEL_WITHIN_M: f64 = 0.6;
 /// How long a group that found no room to stop walks before it looks again, in seconds.
@@ -619,15 +622,23 @@ impl Town {
                 && person.is_walking()
                 && person.home.is_none()
                 && rules.halts(person.id, kind, party.walked_s, party.halts);
-            is_due.then_some((person.place, person.heading_rad, kind))
+            // Visitors do not stand across a path that others go along, but beside it.
+            let stretch = self.stretches.get(&person.tile)?.get(person.stretch);
+            let is_on_path = stretch.is_some_and(|it| it.kind == RoadKind::Path && !it.is_on_foot);
+            let faces_rad = if kind == GroupKind::Tour && is_on_path {
+                person.off_its_way_rad()
+            } else {
+                person.heading_rad + std::f64::consts::PI
+            };
+            is_due.then_some((person.place, faces_rad, kind))
         });
-        let Some((at, heading_rad, kind)) = halt else {
+        let Some((at, faces_rad, kind)) = halt else {
             return;
         };
         let for_s = rules.stands_s(kind);
         let fits = (0..ROUND_GUIDE.len()).find_map(|way| {
             let halt = Halt {
-                faces_rad: heading_rad + std::f64::consts::PI,
+                faces_rad,
                 way,
                 for_s,
                 left_s: for_s,
@@ -792,6 +803,33 @@ impl Town {
         }
         self.group_watch.told += said.len() as u32;
         said
+    }
+}
+
+impl Person {
+    /// The way straight off the middle of the path they walk, on their side of it, as a compass
+    /// direction in radians.
+    fn off_its_way_rad(&self) -> f64 {
+        let local = self.frame.to_local(self.place.to_ecef());
+        let (east, north) = (local.x, -local.z);
+        let from_middle = self
+            .line
+            .windows(2)
+            .filter_map(|side| {
+                let ((x, y), (to_x, to_y)) = (*side.first()?, *side.last()?);
+                let (along_x, along_y) = (to_x - x, to_y - y);
+                let square = (along_x * along_x + along_y * along_y).max(f64::MIN_POSITIVE);
+                let share = ((east - x) * along_x + (north - y) * along_y) / square;
+                let share = share.clamp(0.0, 1.0);
+                Some((east - x - along_x * share, north - y - along_y * share))
+            })
+            .min_by(|a, b| hypot(a.0, a.1).total_cmp(&hypot(b.0, b.1)));
+        match from_middle {
+            Some((east_m, north_m)) if hypot(east_m, north_m) > ON_THE_MIDDLE_M => {
+                east_m.atan2(north_m)
+            }
+            _ => self.heading_rad + std::f64::consts::FRAC_PI_2,
+        }
     }
 }
 
