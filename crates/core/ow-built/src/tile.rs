@@ -1,5 +1,6 @@
 //! The built tile and its file format.
 
+use crate::changes::Changed;
 use crate::fittings::FittingKind;
 use crate::species::TreeSpecies;
 use crate::style::Style;
@@ -8,7 +9,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 18;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 19;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -21,7 +22,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 18;
 /// tracks or cemeteries, versions before 14 no flagpoles, and versions before 15 no bollards,
 /// vending machines, information boards or picnic tables, and do not say how footpaths lean, and versions
 /// before 16 do not say in which style buildings are, and versions before 17 only the general
-/// shape of trees, and versions before 18 no public building that can be walked into.
+/// shape of trees, and versions before 18 no public building that can be walked into, and versions before 19
+/// do not say which railways trains run on, nor where they stop and cross streets.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -185,6 +187,18 @@ pub struct RoadPoint {
     pub height_m: f32,
 }
 
+/// Which trains run along a railway. Trams are apart from them: their tracks are one way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Trains {
+    /// None by themselves: a siding, a yard, or a track of the trams.
+    #[default]
+    None,
+    /// Trains with goods.
+    Freight,
+    /// Trains with people, and those with goods.
+    Passengers,
+}
+
 /// One stretch of road.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Road {
@@ -203,6 +217,8 @@ pub struct Road {
     /// for each metre across. Empty for one that is level from side to side, as all are but
     /// those on a slope.
     pub leans: Vec<f32>,
+    /// Which trains run along it, on a railway.
+    pub trains: Trains,
 }
 
 /// The steps in which a lean is kept, and the most there is either way, as metres up for each
@@ -210,6 +226,9 @@ pub struct Road {
 const LEAN_STEP: f32 = 0.01;
 /// The bit that says of a road that how it leans at each of its points follows.
 const LEANS: u8 = 2;
+/// The bits that say of a railway that trains run along it, and that some of them take people.
+const TRAINS: u8 = 4;
+const PASSENGERS: u8 = 8;
 /// The steepest a road leans, as metres up for each metre across.
 pub const LEANS_MOST: f32 = 1.0;
 
@@ -602,6 +621,8 @@ pub struct BuiltTile {
     pub areas: Vec<PavedArea>,
     /// Where streets with different names cross.
     pub crossroads: Vec<Crossroads>,
+    /// What has been changed of it since it was read. Files do not hold it.
+    pub changed: Changed,
 }
 
 macro_rules! coded {
@@ -650,6 +671,44 @@ coded!(PavedKind {
     Berth = 26, Track = 27, Cemetery = 28, SoldiersCemetery = 29,
     Median = 30,
 });
+
+/// Gives the kinds of something a word each, for people to read and write.
+macro_rules! worded {
+    ($kind:ty { $($variant:ident = $word:literal),+ $(,)? }) => {
+        impl $kind {
+            /// The word for it.
+            pub fn word(self) -> &'static str {
+                match self { $(Self::$variant => $word),+ }
+            }
+
+            /// The one that a word stands for.
+            pub fn from_word(word: &str) -> Option<Self> {
+                match word {
+                    $($word => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+worded!(Purpose {
+    Other = "anything",
+    Workshop = "work",
+    Church = "church",
+    Glasshouse = "plants",
+    School = "school",
+    Office = "offices",
+    Flats = "flats",
+    House = "home",
+});
+worded!(Roof {
+    Flat = "flat",
+    Gabled = "gabled",
+    Hipped = "hipped",
+    Pyramid = "pyramid",
+    Deck = "deck",
+});
 coded!(Purpose {
     Other = 0,
     Workshop = 1,
@@ -675,7 +734,17 @@ coded!(FittingKind {
     TwinBin = 22,
     StreetClock = 23,
     BookHouse = 24,
+    TrainStop = 25,
+    CrossingGate = 26,
 });
+
+impl FittingKind {
+    /// Every kind there is.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (0..=u8::MAX).map_while(|code| Self::from_code(code).ok())
+    }
+}
+
 coded!(BarrierKind { Wall = 0, RetainingWall = 1, Fence = 2, Hedge = 3, GuardRail = 4 });
 coded!(PoleKind { Timber = 0, Tower = 1 });
 // The first three are all that versions before 17 have.
@@ -818,6 +887,7 @@ impl BuiltTile {
             wires: Vec::new(),
             areas: Vec::new(),
             crossroads: Vec::new(),
+            changed: Changed::default(),
         }
     }
 
@@ -1013,13 +1083,23 @@ impl BuiltTile {
         // need it.
         let further = self.roads.iter().enumerate();
         let further: Vec<(usize, &Road)> = further
-            .filter(|(_, road)| road.one_way || !road.bridges.is_empty() || !road.leans.is_empty())
+            .filter(|(_, road)| {
+                road.one_way
+                    || !road.bridges.is_empty()
+                    || !road.leans.is_empty()
+                    || road.trains != Trains::None
+            })
             .collect();
         w.varint(further.len() as u64);
         for (index, road) in further {
             w.varint(index as u64);
             let leans = !road.leans.is_empty();
-            w.u8(u8::from(road.one_way) | if leans { LEANS } else { 0 });
+            let trains = match road.trains {
+                Trains::None => 0,
+                Trains::Freight => TRAINS,
+                Trains::Passengers => TRAINS | PASSENGERS,
+            };
+            w.u8(u8::from(road.one_way) | if leans { LEANS } else { 0 } | trains);
             w.varint(road.bridges.len() as u64);
             for (first, last) in &road.bridges {
                 w.varint(u64::from(*first));
@@ -1251,6 +1331,11 @@ impl BuiltTile {
                 let road = roads.get_mut(index).ok_or(BuiltTileError::BadRoad)?;
                 let says = r.u8()?;
                 road.one_way = says & 1 != 0;
+                road.trains = match (says & TRAINS != 0, says & PASSENGERS != 0) {
+                    (false, _) => Trains::None,
+                    (true, false) => Trains::Freight,
+                    (true, true) => Trains::Passengers,
+                };
                 for _ in 0..r.count(2)? {
                     let first = u16::try_from(r.varint()?).map_err(|_| BuiltTileError::BadRoad)?;
                     let last = u16::try_from(r.varint()?).map_err(|_| BuiltTileError::BadRoad)?;
@@ -1367,6 +1452,7 @@ impl BuiltTile {
             }
         }
         Ok(Self {
+            changed: Changed::default(),
             crossroads,
             id,
             buildings,
@@ -1490,6 +1576,7 @@ pub(crate) mod tests {
                     })
                     .to_vec(),
             }],
+            changed: Changed::default(),
             crossroads: vec![Crossroads {
                 point: at(0.0, 0.0),
                 height_m: 12.4,
@@ -1590,17 +1677,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 18 says 18.
-        assert_eq!(bytes[4], 18);
+        // poles and wires, and says 1 where version 19 says 19.
+        assert_eq!(bytes[4], 19);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 19;
+        bytes[4] = 20;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(19)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(20)))
         ));
     }
 
@@ -1642,10 +1729,13 @@ pub(crate) mod tests {
         let mut tile = sample();
         tile.roads.push(tile.roads[0].clone());
         tile.roads[1].one_way = true;
+        tile.roads[1].trains = Trains::Passengers;
         tile.roads[1].bridges = vec![(0, 1), (1, 2)];
         let back = BuiltTile::decode(&tile.encode()).unwrap();
         assert!(!back.roads[0].one_way && back.roads[0].bridges.is_empty());
         assert!(back.roads[1].one_way);
+        assert_eq!(back.roads[0].trains, Trains::None);
+        assert_eq!(back.roads[1].trains, Trains::Passengers);
         assert_eq!(back.roads[1].bridges, [(0, 1), (1, 2)]);
         assert!(back.roads[1].is_bridge(1) && !back.roads[1].is_bridge(2));
         // How it leans is kept to a hundredth, and only for one that does.
@@ -1697,10 +1787,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 19;
+        wrong_version[4] = 20;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(19)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(20)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

@@ -18,6 +18,8 @@ pub enum BayKind {
     KelpBass,
     /// A leopard shark, which goes to and fro over the sand in the shallows and harms nobody.
     LeopardShark,
+    /// A bat ray, which flies low over the sand on two wide wings and harms nobody.
+    BatRay,
     /// A moon jelly, which drifts and pulses.
     MoonJelly,
 }
@@ -53,8 +55,17 @@ const BASS_STAYS_S: (f64, f64) = (9.0, 22.0);
 /// The share of its stay that a fish takes to swim to its next place.
 const SWIMS_SHARE: f64 = 0.35;
 /// How fast a leopard shark goes, in metres per second, and how far round, in metres.
-const SHARK_M_S: f64 = 0.7;
-const SHARK_ROUND_M: (f64, f64) = (6.0, 13.0);
+const SHARK: Rounds = Rounds {
+    m_s: 0.7,
+    round_m: (6.0, 13.0),
+    beats_hz: 0.85,
+};
+/// The same for a bat ray, whose wings beat slowly.
+const RAY: Rounds = Rounds {
+    m_s: 1.0,
+    round_m: (8.0, 16.0),
+    beats_hz: 0.42,
+};
 /// How far a jelly drifts, across and up, in metres, how long that takes, in seconds, and
 /// how many times a second its bell beats.
 const DRIFTS_M: (f64, f64) = (2.4, 0.7);
@@ -63,11 +74,12 @@ const PULSES_HZ: f64 = 0.38;
 
 impl BayKind {
     /// Every kind.
-    pub const ALL: [BayKind; 5] = [
+    pub const ALL: [BayKind; 6] = [
         BayKind::Silverside,
         BayKind::Garibaldi,
         BayKind::KelpBass,
         BayKind::LeopardShark,
+        BayKind::BatRay,
         BayKind::MoonJelly,
     ];
 
@@ -78,6 +90,7 @@ impl BayKind {
             BayKind::Garibaldi => (0.24, 0.34),
             BayKind::KelpBass => (0.32, 0.5),
             BayKind::LeopardShark => (1.1, 1.6),
+            BayKind::BatRay => (1.0, 1.5),
             BayKind::MoonJelly => (0.16, 0.34),
         }
     }
@@ -88,6 +101,7 @@ impl BayKind {
             BayKind::Silverside => (3.5, 30.0),
             BayKind::Garibaldi | BayKind::KelpBass => (5.0, 20.0),
             BayKind::LeopardShark => (1.8, 9.0),
+            BayKind::BatRay => (2.5, 18.0),
             BayKind::MoonJelly => (4.0, 60.0),
         }
     }
@@ -105,6 +119,7 @@ impl BayKind {
         let warm = 0.5 + 0.5 * ((day_of_year - 227.0) / 365.25 * TAU).cos();
         match self {
             BayKind::LeopardShark => 0.25 + 0.75 * warm,
+            BayKind::BatRay => 0.4 + 0.6 * warm,
             BayKind::MoonJelly => 0.1 + 0.9 * warm,
             _ => 1.0,
         }
@@ -118,6 +133,7 @@ impl BayKind {
             BayKind::Silverside => from_to(SCHOOL_FISH),
             BayKind::Garibaldi | BayKind::KelpBass => from_to((1, 2)),
             BayKind::LeopardShark => from_to((1, 3)),
+            BayKind::BatRay => from_to((1, 2)),
             BayKind::MoonJelly => from_to((2, 6)),
         }
     }
@@ -131,6 +147,7 @@ impl BayKind {
             BayKind::Garibaldi => 0.7 + share * 1.2,
             BayKind::KelpBass => 1.0 + share * (deep_m * 0.6 - 1.0).max(0.0),
             BayKind::LeopardShark => 0.3 + share * 0.3,
+            BayKind::BatRay => 0.6 + share * 0.8,
             BayKind::MoonJelly => 1.2 + share * (deep_m - 2.4).max(0.0),
         }
     }
@@ -142,7 +159,8 @@ impl BayKind {
             BayKind::Silverside => in_school(seed, which, seconds),
             BayKind::Garibaldi => at_reef(seed, which, seconds, (REEF_M, 0.5), REEF_STAYS_S),
             BayKind::KelpBass => at_reef(seed, which, seconds, (BASS_M, 0.8), BASS_STAYS_S),
-            BayKind::LeopardShark => over_sand(seed, which, seconds),
+            BayKind::LeopardShark => over_sand(seed, which, seconds, SHARK),
+            BayKind::BatRay => over_sand(seed, which, seconds, RAY),
             BayKind::MoonJelly => adrift(seed, which, seconds),
         }
     }
@@ -243,13 +261,21 @@ fn at_reef(
     }
 }
 
-fn over_sand(seed: u64, which: usize, seconds: f64) -> Afloat {
+/// How something goes its rounds over the sand: how fast, in metres per second, how far round, in
+/// metres, and how many beats a second.
+struct Rounds {
+    m_s: f64,
+    round_m: (f64, f64),
+    beats_hz: f64,
+}
+
+fn over_sand(seed: u64, which: usize, seconds: f64, how: Rounds) -> Afloat {
     let mut own = SeededRng::new(seed).fork(4).fork(which as u64);
-    let round_m = own.range(SHARK_ROUND_M.0, SHARK_ROUND_M.1);
+    let round_m = own.range(how.round_m.0, how.round_m.1);
     let from = own.range(0.0, TAU);
     let way = if own.next_f64() < 0.5 { -1.0 } else { 1.0 };
-    let turn = from + way * seconds * SHARK_M_S / round_m;
-    let beat = seconds * 0.85 + own.next_f64();
+    let turn = from + way * seconds * how.m_s / round_m;
+    let beat = seconds * how.beats_hz + own.next_f64();
     Afloat {
         at_m: (
             turn.sin() * round_m,

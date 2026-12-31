@@ -398,12 +398,23 @@ impl Others {
                     | StandIn::Seaplane
                     | StandIn::Jetpacker
                     | StandIn::HelicopterRunning
+                    | StandIn::Locomotive
+                    | StandIn::FreightLocomotive
             );
             // Whoever rides along has no part in what it does, and hears it as others do.
             let is_along = scene.status.activity == PlayerActivity::Passenger;
             // In a film they are one of those who are heard.
             let is_own = entity.id == scene.own && scene.film.is_none();
             if is_own && !is_along || away_m > if is_loud { FAR_M } else { NEAR_M } {
+                continue;
+            }
+            if *kind == StandIn::CrossingSignal {
+                if crate::primitives::crossing_light(*color).is_some() {
+                    mixer.hold(
+                        ("bell", entity.id.0),
+                        Sounding::at(Recipe::CrossingBell, at),
+                    );
+                }
                 continue;
             }
             let mut mover = self.follow((false, entity.id.0), at, scene.elapsed_s);
@@ -624,6 +635,19 @@ impl Others {
         }
     }
 }
+
+/// The wheels of a car of a train that goes so fast, in metres per second.
+fn on_rails(speed_m_s: f32) -> Option<Sounding> {
+    let recipe = Recipe::TrainWheels;
+    (speed_m_s > ROLLS_FROM_M_S).then(|| {
+        Sounding::here(recipe)
+            .louder(with_speed(recipe, speed_m_s, 30.0))
+            .pitched((speed_m_s / recipe.made_at()).powf(0.6).clamp(0.4, 1.5))
+    })
+}
+
+/// The slowest a car of a train is heard to roll, in metres per second.
+const ROLLS_FROM_M_S: f32 = 0.4;
 
 /// The water that runs in a house, and the alarm of a building that rings.
 fn fitting(entity: &ReplicatedEntity, around: &Around, ear: DVec3, mixer: &mut Mixer) {
@@ -889,6 +913,22 @@ fn vehicle(
             }
             if kind == StandIn::AmbulanceHurrying {
                 hold("siren", Sounding::here(Recipe::Siren));
+            }
+        }
+        // The engine turns over where it stands and works hard to pick up speed.
+        StandIn::Locomotive | StandIn::FreightLocomotive => {
+            let turns = 0.42 + 0.3 * (speed / 20.0).min(1.0);
+            hold(
+                "engine",
+                Sounding::here(Recipe::Diesel).louder(9.0).pitched(turns),
+            );
+            if let Some(wheels) = on_rails(speed) {
+                hold("tyres", wheels);
+            }
+        }
+        kind if kind.is_of_train() => {
+            if let Some(wheels) = on_rails(speed) {
+                hold("tyres", wheels);
             }
         }
         // The hum of its motors, and its wheels on the rails.

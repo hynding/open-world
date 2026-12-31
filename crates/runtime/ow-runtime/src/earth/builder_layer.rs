@@ -5,16 +5,21 @@ use super::CameraPose;
 use crate::PlacedLandmark;
 use crate::mods::{guise_of, pose_of};
 use crate::pieces::pieces_mesh;
-use crate::play::building::{Around, Builder, Deed, FILE_ENDING, Site, Typing, shape_of};
+use crate::play::building::{
+    Around, Builder, Deed, FILE_ENDING, Own, Site, Typing, boxes_of, foot_of, shape_of,
+};
 use crate::play::text_width_px;
 use crate::{ClientContext, Device, KeyMap, Presenter, Spelling, Steering};
+use ow_assembly::Solid;
+use ow_built::{MapThing, TakenKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Vec3, wrap_angle};
 use ow_mods::{Content, Put};
 use ow_port_net::Delivery;
 use ow_port_platform::{InputEvent, Key, PointerButton, Viewport};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
+    RenderPort,
 };
 use ow_port_storage::StoragePort;
 use ow_port_telemetry::Severity;
@@ -53,6 +58,8 @@ const TOUCH_WORDS_SHARE: f32 = 0.55;
 const HELD_ALPHA: f32 = 0.55;
 const MARK_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 0.22];
 const MARK_WIDER_M: f32 = 0.06;
+/// The mark round the trunk of a tree is so much wider, as trunks spread at the foot, in metres.
+const TRUNK_MARK_WIDER_M: f32 = 0.35;
 /// How long what came of a control stays on the screen, in seconds.
 const SAID_S: f64 = 3.5;
 /// How large somebody is who is drawn before they are up, in metres.
@@ -287,6 +294,18 @@ fn around<'a>(context: &'a ClientContext<'_>, here: Option<Geodetic>) -> Around<
         name: welcome.map_or("", |welcome| welcome.name.as_str()),
         here,
     }
+}
+
+/// Whether it is a tree of the map, there or taken.
+fn is_tree(put: &Put) -> bool {
+    matches!(
+        put.content,
+        Content::Without(TakenKind::Tree)
+            | Content::Map {
+                thing: MapThing::Tree { .. },
+                ..
+            }
+    )
 }
 
 impl BuilderLayer {
@@ -549,7 +568,7 @@ impl BuilderLayer {
         if self.has_failed {
             return;
         }
-        let drawn = self.builder.drawn(&around(context, self.here));
+        let drawn = self.builder.drawn(&around(context, self.here), site.stands);
         if let Err(error) = self.show(drawn, context, eye, elapsed_s, site) {
             self.has_failed = true;
             context.ports.telemetry.log(
@@ -570,11 +589,9 @@ impl BuilderLayer {
     ) -> Result<(), RenderError> {
         let render = context.ports.render.as_mut();
         let place = |put: &Put| {
-            let foot = Geodetic::from_degrees(put.at_deg.0, put.at_deg.1, 0.0);
-            let height_m = (site.ground_m)(foot.latitude_rad, foot.longitude_rad)? + put.raised_m;
             Some(PlacedLandmark {
                 name: String::new(),
-                foot: Geodetic { height_m, ..foot },
+                foot: foot_of(put, site.ground_m)?,
                 facing_rad: put.facing_deg.to_radians(),
                 model: std::sync::Arc::default(),
                 cleared: Vec::new(),
@@ -586,7 +603,10 @@ impl BuilderLayer {
 
         let paints = match self.paints {
             Some(paints) => paints,
-            None if things.is_empty() && self.builder.aimed().is_none() => {
+            None if things.is_empty()
+                && self.builder.aimed().is_none()
+                && self.builder.aimed_own().is_none() =>
+            {
                 self.show_people(&people, context, eye, elapsed_s, &place);
                 return Ok(());
             }
@@ -610,8 +630,13 @@ impl BuilderLayer {
         };
         // What looks the same stays, wherever it is.
         let mut before = std::mem::take(&mut self.ghosts);
-        let alike =
-            |a: &Put, b: &Put| a.content == b.content && a.sized == b.sized && a.color == b.color;
+        let alike = |a: &Put, b: &Put| {
+            let is_same = match (&a.content, &b.content) {
+                (Content::Map { thing: a, .. }, Content::Map { thing: b, .. }) => a == b,
+                (a, b) => a == b,
+            };
+            is_same && a.sized == b.sized && a.color == b.color
+        };
         for (put, is_held) in things {
             let Some(placed) = place(&put) else {
                 continue;
@@ -626,11 +651,16 @@ impl BuilderLayer {
                 self.ghosts.push(ghost);
                 continue;
             }
-            let Some(model) = (self.builder.layout()).and_then(|layout| shape_of(layout, &put))
-            else {
-                continue;
+            let mesh = if let Content::Map { thing, .. } = &put.content {
+                mesh_of_map(thing)
+            } else {
+                let layout = self.builder.layout();
+                let Some(model) = layout.and_then(|layout| shape_of(layout, &put)) else {
+                    continue;
+                };
+                pieces_mesh(&model.pieces())
             };
-            let mesh = render.create_mesh(pieces_mesh(&model.pieces()))?;
+            let mesh = render.create_mesh(mesh)?;
             let paint = if is_held { paints[0] } else { paints[1] };
             let instance = render.spawn_instance(InstanceDesc::new(mesh, paint, transform))?;
             self.ghosts.push(Ghost {
@@ -656,22 +686,71 @@ impl BuilderLayer {
         paint: MaterialHandle,
         place: &dyn Fn(&Put) -> Option<PlacedLandmark>,
     ) -> Result<(), RenderError> {
-        let aimed = self.builder.aimed().filter(|_| self.flight.is_some());
+        let is_flying = self.flight.is_some();
+        let own = self.builder.aimed_own().filter(|_| is_flying);
+        let put = self.builder.aimed().filter(|_| is_flying);
+        // The way it is met does not matter to what is marked.
+        let aimed = own.map(|own| &own.without).or(put);
         if self.mark.as_ref().map(|mark| &mark.0) == aimed {
             return Ok(());
         }
-        let aimed = aimed.cloned();
+        let marked = match (own, put) {
+            (Some(own), _) => Some(self.mark_own(own)),
+            (None, Some(put)) => place(put).map(|placed| self.mark_put(put, placed)),
+            (None, None) => None,
+        };
+        let marked = marked.zip(aimed.cloned());
         if let Some((_, mesh, instance)) = self.mark.take() {
             render.despawn_instance(instance)?;
             render.destroy_mesh(mesh)?;
         }
-        let Some((put, placed)) = aimed.and_then(|put| {
-            let placed = place(&put)?;
-            Some((put, placed))
-        }) else {
+        let Some(((placed, mut boxes), put)) = marked else {
             return Ok(());
         };
-        let model = (self.builder.layout()).and_then(|layout| shape_of(layout, &put));
+        // A box round the crown of a tree would hide the tree and all behind it.
+        let wider_m = if is_tree(&put) {
+            boxes.truncate(1);
+            TRUNK_MARK_WIDER_M
+        } else {
+            MARK_WIDER_M
+        };
+        let [red, green, blue, _] = MARK_COLOR;
+        let pieces = boxes.iter().map(|solid| ow_assembly::Piece {
+            rotation: solid.rotation,
+            ..ow_assembly::Piece::block(
+                solid.middle,
+                solid.half * 2.0 + Vec3::splat(wider_m),
+                [red, green, blue, 1.0],
+            )
+        });
+        let pieces: Vec<_> = pieces.collect();
+        let mesh = render.create_mesh(pieces_mesh(&pieces))?;
+        let transform = placed.place(Vec3::ZERO, Quat::IDENTITY);
+        let mut desc = InstanceDesc::new(mesh, paint, transform);
+        desc.casts_shadows = false;
+        let instance = render.spawn_instance(desc)?;
+        self.mark = Some((put, mesh, instance));
+        Ok(())
+    }
+
+    /// Where the boxes are that mark something of the map's own.
+    fn mark_own(&self, own: &Own) -> (PlacedLandmark, Vec<Solid>) {
+        let placed = PlacedLandmark {
+            name: String::new(),
+            foot: own.foot,
+            facing_rad: own.facing_deg.to_radians(),
+            model: std::sync::Arc::default(),
+            cleared: Vec::new(),
+        };
+        (placed, own.boxes.clone())
+    }
+
+    /// The same of something of the place.
+    fn mark_put(&self, put: &Put, placed: PlacedLandmark) -> (PlacedLandmark, Vec<Solid>) {
+        if let Content::Map { thing, .. } = &put.content {
+            return (placed, boxes_of(thing));
+        }
+        let model = (self.builder.layout()).and_then(|layout| shape_of(layout, put));
         let (low, high) = match model {
             Some(model) => bounds_m(&model.pieces()),
             None => (
@@ -679,17 +758,12 @@ impl BuilderLayer {
                 Vec3::new(0.35, PERSON_M.y, 0.35),
             ),
         };
-        let [red, green, blue, _] = MARK_COLOR;
-        let piece = ow_assembly::Piece::block(
-            (low + high) * 0.5,
-            high - low + Vec3::splat(MARK_WIDER_M),
-            [red, green, blue, 1.0],
-        );
-        let mesh = render.create_mesh(pieces_mesh(&[piece]))?;
-        let transform = placed.place(Vec3::ZERO, Quat::IDENTITY);
-        let instance = render.spawn_instance(InstanceDesc::new(mesh, paint, transform))?;
-        self.mark = Some((put, mesh, instance));
-        Ok(())
+        let solid = Solid {
+            middle: (low + high) * 0.5,
+            rotation: Quat::IDENTITY,
+            half: (high - low) * 0.5,
+        };
+        (placed, vec![solid])
     }
 
     fn show_people(
@@ -736,6 +810,16 @@ impl BuilderLayer {
         }
     }
 
+    /// What it is that is held or aimed at.
+    fn about(&self) -> About {
+        match self.builder.is_of_map() {
+            (_, true) => About::Fixed,
+            (true, _) => About::OfMap,
+            _ if self.builder.is_somebody() => About::Somebody,
+            _ => About::Thing,
+        }
+    }
+
     /// The words over the scene while the player builds: what is held or aimed at, and what
     /// the controls do.
     pub(super) fn widgets(
@@ -756,8 +840,12 @@ impl BuilderLayer {
             lines.push(what);
         }
         if !self.is_quiet && self.said.1 <= 0.0 {
-            let does = (self.builder.is_holding(), self.builder.aimed().is_some());
-            lines.extend(help(device, keys, does, self.builder.is_somebody()));
+            let has_aim = self
+                .builder
+                .aimed()
+                .or(self.builder.aimed_own().map(|own| &own.without));
+            let does = (self.builder.is_holding(), has_aim.is_some());
+            lines.extend(help(device, keys, does, self.about()));
         }
         for line in &mut lines {
             turn(line);
@@ -801,13 +889,24 @@ impl BuilderLayer {
     }
 }
 
-/// What the controls do while something is held or aimed at, or neither, and whether that is
-/// somebody.
+/// What it is that is held or aimed at, as far as the controls do different things with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum About {
+    /// Something that can be of any size and colour.
+    Thing,
+    Somebody,
+    /// Something like what the map has.
+    OfMap,
+    /// Something the map has that can only be taken away.
+    Fixed,
+}
+
+/// What the controls do while something is held or aimed at, or neither, and what that is.
 fn help(
     device: Device,
     keys: &KeyMap,
     (holds, has_aim): (bool, bool),
-    somebody: bool,
+    about: About,
 ) -> Vec<String> {
     match device {
         Device::Keyboard => {
@@ -826,7 +925,7 @@ fn help(
                         on(Key::I),
                         on(Key::B)
                     ),
-                    if somebody {
+                    if about != About::Thing {
                         format!("{} takes a step back", on(Key::Z))
                     } else {
                         format!(
@@ -839,18 +938,23 @@ fn help(
                 ]
             } else if has_aim {
                 vec![
-                    if somebody {
-                        format!(
+                    match about {
+                        About::Somebody => format!(
                             "Click takes them, {} makes another, {} is for their name and words",
                             on(Key::V),
                             on(Key::G)
-                        )
-                    } else {
-                        format!(
+                        ),
+                        About::Thing => format!(
                             "Click takes it, {} makes another, {} gives it a colour",
                             on(Key::V),
                             on(Key::G)
-                        )
+                        ),
+                        About::OfMap => format!(
+                            "Click takes it, {} makes another, {} takes it away",
+                            on(Key::V),
+                            on(Key::Backspace)
+                        ),
+                        About::Fixed => format!("{} takes it away", on(Key::Backspace)),
                     },
                     format!("{} for things to put down", on(Key::F)),
                 ]
@@ -879,12 +983,20 @@ fn help(
                 vec![
                     "A puts it down, B puts it back, the right stick takes it away".to_owned(),
                     "The triggers turn it, D-pad up and down raise and lower it".to_owned(),
-                    "D-pad left and right make it smaller and larger, RB gives it a colour"
-                        .to_owned(),
+                    if about == About::OfMap {
+                        "Select takes a step back".to_owned()
+                    } else {
+                        "D-pad left and right make it smaller and larger, RB gives it a colour"
+                            .to_owned()
+                    },
                 ]
             } else if has_aim {
                 vec![
-                    "A takes it, the right stick makes another, RB changes it".to_owned(),
+                    match about {
+                        About::Fixed => "The right stick takes it away".to_owned(),
+                        About::OfMap => "A takes it, the right stick makes another".to_owned(),
+                        _ => "A takes it, the right stick makes another, RB changes it".to_owned(),
+                    },
                     "Y for things to put down".to_owned(),
                 ]
             } else {
@@ -898,9 +1010,24 @@ fn help(
             if holds {
                 vec!["Tap where it is to go".to_owned()]
             } else {
-                vec!["Tap something of the place to take it".to_owned()]
+                vec!["Tap something to take it".to_owned()]
             }
         }
+    }
+}
+
+/// Something like what the map has as it is drawn in somebody's hands.
+fn mesh_of_map(thing: &MapThing) -> MeshData {
+    let made = thing.mesh();
+    MeshData {
+        positions: made.positions,
+        normals: made.normals,
+        // Of leaves the alpha says how they move, and here nothing does.
+        colors: (made.colors.into_iter())
+            .map(|[red, green, blue, _]| [red, green, blue, 1.0])
+            .collect(),
+        indices: made.indices,
+        ..MeshData::default()
     }
 }
 
@@ -952,8 +1079,8 @@ pub(crate) fn builder_words() -> Vec<String> {
     let mut lines = Vec::new();
     for device in [Device::Keyboard, Device::Gamepad, Device::Touch] {
         for (holds, has_aim) in [(true, false), (false, true), (false, false)] {
-            for somebody in [false, true] {
-                lines.extend(help(device, &keys, (holds, has_aim), somebody));
+            for about in [About::Thing, About::Somebody, About::OfMap, About::Fixed] {
+                lines.extend(help(device, &keys, (holds, has_aim), about));
             }
         }
     }

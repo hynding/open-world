@@ -770,8 +770,28 @@ fn building_a_place_is_in_every_book() {
         "That file holds no place that reads: line 3: x",
         "Hello! Nice to see you here.",
         "They say: Hello",
+        "Camp: 3 things, 1 person, 2 taken from the map",
+        "Camp: 1 thing, 2 taken from the map",
+        "Taken from the map",
+        "2 Taken from the map: 5",
+        "1 Put back: Street light, 24 m away",
+        "3 Put back everything",
+        "Only those who use this place are without it",
+        "Take it in your hands first",
+        "What the map has keeps its size and its colours",
+        "A hedge can be taken away, but not moved",
+        "There is nothing to take there",
+        "The place changes more of the map than this server lets players change",
+        "Street light, 0.50 m up",
     ];
+    let of_the_map = ow_built::TakenKind::every().map(ow_built::TakenKind::name);
+    let trees = ow_built::TreeSpecies::ALL.iter().map(|tree| tree.name());
+    let fences = ow_built::BarrierKind::ALL.iter().map(|fence| fence.name());
+    let of_the_map: Vec<String> = (of_the_map.chain(trees).chain(fences))
+        .map(crate::play::building::capital)
+        .collect();
     let of_the_core = [
+        ow_mods::LayoutError::ManyChanges,
         ow_mods::LayoutError::ManyThings,
         ow_mods::LayoutError::ManyPeople,
         ow_mods::LayoutError::ManyPieces,
@@ -788,6 +808,7 @@ fn building_a_place_is_in_every_book() {
         .chain(of_the_core.map(ow_mods::LayoutError::words))
         .chain(kit)
         .map(str::to_owned)
+        .chain(of_the_map)
         .chain(builder_words())
         .collect();
     let mut missing = Vec::new();

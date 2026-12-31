@@ -50,7 +50,14 @@ const TOLD_FOR_S: f64 = 5.0;
 /// What a wrench takes off its bolts. The pumps of a gas station are the fire brigade's.
 fn is_bolted(top: Top) -> Option<FittingKind> {
     match top {
-        Top::Fitting(FittingKind::Pump | FittingKind::TramStop | FittingKind::Helipad, _) => None,
+        Top::Fitting(
+            FittingKind::Pump
+            | FittingKind::TramStop
+            | FittingKind::TrainStop
+            | FittingKind::CrossingGate
+            | FittingKind::Helipad,
+            _,
+        ) => None,
         Top::Fitting(kind, _) => Some(kind),
         _ => None,
     }

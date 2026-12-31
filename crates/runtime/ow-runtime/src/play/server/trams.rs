@@ -6,17 +6,20 @@
 //! wait for cars, but they brake for whoever is on the track.
 
 use super::PlayServer;
+use super::railway::{Controls, DRIVEN_FASTER, ROLLS_M_S2, limit_words};
 use super::struck::Oncoming;
-use super::traffic::{car_body, car_transform, tile_seed};
+use super::traffic::{Cab, car_body, car_transform, tile_seed};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{BuiltTile, FittingKind, RoadKind};
+use ow_built::{BuiltTile, FittingKind, RoadKind, Trains};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
+use ow_sound::NoiseKind;
 use ow_traffic::{Consist, Leg, PieceId, Rails, TrackLine, TramRules};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -71,6 +74,8 @@ const LOOK_STEP_M: f64 = 2.5;
 /// Where the doors of each half are, as a share of its length ahead of its
 /// middle.
 const DOORS: [f64; 2] = [-0.2, 0.2];
+/// Where the driver sits, in the same way.
+const CAB_AHEAD: f64 = 0.42;
 /// How far the floor of a tram is above the rails, in metres. Platforms are
 /// as high.
 const FLOOR_M: f64 = 1.0;
@@ -137,6 +142,12 @@ struct Tram {
     turns: bool,
     /// How far it has gone from the stop it was at last, in metres.
     from_stop_m: f64,
+    /// Who drives it and what they do.
+    driver: Option<(PeerId, Controls)>,
+    /// The fastest it may go now, in metres per second.
+    allowed_m_s: f64,
+    /// Whether it stands at the end of the line and there is room to go back.
+    may_turn: bool,
 }
 
 /// The trams and their tracks.
@@ -155,6 +166,10 @@ pub(super) struct Trams {
     laid: BTreeMap<TileId, (Vec<TrackLine>, Vec<DVec3>)>,
     /// Where people may wait for trams, on each side of the track.
     waits: Vec<Geodetic>,
+    /// What the players who drive do, by the numbers of the trams.
+    pub(super) controls: BTreeMap<u64, (PeerId, Controls)>,
+    /// Where bells and horns have sounded since this was last asked.
+    horns: Vec<DVec3>,
     pub(super) watch: TramWatch,
 }
 
@@ -174,7 +189,7 @@ fn middles_m() -> impl Iterator<Item = f64> {
 }
 
 /// How far a place is from the straight line between two others, in metres.
-fn off_line(at: DVec3, a: DVec3, b: DVec3) -> f64 {
+pub(super) fn off_line(at: DVec3, a: DVec3, b: DVec3) -> f64 {
     let way = b - a;
     let share = (at - a).dot(way) / way.dot(way).max(1e-9);
     at.distance(a + way * share.clamp(0.0, 1.0))
@@ -194,7 +209,7 @@ fn tracks_of(tile: &BuiltTile) -> (Vec<TrackLine>, Vec<DVec3>) {
     let lines = tile
         .roads
         .iter()
-        .filter(|road| road.kind == RoadKind::Rail)
+        .filter(|road| road.kind == RoadKind::Rail && road.trains == Trains::None)
         .map(|road| TrackLine {
             points: road
                 .points
@@ -202,6 +217,7 @@ fn tracks_of(tile: &BuiltTile) -> (Vec<TrackLine>, Vec<DVec3>) {
                 .map(|p| at(p.point.longitude_deg, p.point.latitude_deg, p.height_m))
                 .collect(),
             one_way: road.one_way,
+            main: false,
         })
         .collect();
     let stops = tile
@@ -284,6 +300,19 @@ impl Tram {
         (from_end_m, needed)
     }
 
+    /// Where it is driven from.
+    fn cab(&self) -> Option<Cab> {
+        let front = self.halves.first()?;
+        let floor = on_the_floor(front.place);
+        let ahead_m = CAB_AHEAD * f64::from(HALF_CAR_M.z);
+        let aside_m = f64::from(HALF_CAR_M.x) * 0.5 + OFF_ASIDE_M;
+        Some(Cab {
+            place: moved(floor, front.heading_rad, ahead_m, 0.0),
+            doors: [-1.0, 1.0].map(|side| moved(floor, front.heading_rad, ahead_m, side * aside_m)),
+            is_free: self.speed_m_s < STANDS_BELOW_M_S && self.driver.is_none(),
+        })
+    }
+
     fn is_at_stop(&self) -> bool {
         self.stood_s.is_some()
     }
@@ -297,7 +326,7 @@ fn on_the_floor(place: Geodetic) -> Geodetic {
 
 /// A place so many metres ahead of and to the right of another, as someone
 /// there who faces a compass direction has it.
-fn moved(place: Geodetic, heading_rad: f64, ahead_m: f64, right_m: f64) -> Geodetic {
+pub(super) fn moved(place: Geodetic, heading_rad: f64, ahead_m: f64, right_m: f64) -> Geodetic {
     let (sin, cos) = heading_rad.sin_cos();
     let (east, north) = (sin * ahead_m + cos * right_m, cos * ahead_m - sin * right_m);
     let at = geodetic(LocalFrame::at(place).to_world(DVec3::new(east, 0.0, -north)));
@@ -306,7 +335,7 @@ fn moved(place: Geodetic, heading_rad: f64, ahead_m: f64, right_m: f64) -> Geode
 
 /// The speed from which something can stop within a gap, in metres per
 /// second.
-fn stops_within_m_s(gap_m: f64, braking_m_s2: f64) -> f64 {
+pub(super) fn stops_within_m_s(gap_m: f64, braking_m_s2: f64) -> f64 {
     (2.0 * braking_m_s2.max(0.1) * gap_m.max(0.0)).sqrt()
 }
 
@@ -323,6 +352,8 @@ impl Trams {
             met: BTreeSet::new(),
             laid: BTreeMap::new(),
             waits: Vec::new(),
+            controls: BTreeMap::new(),
+            horns: Vec::new(),
             watch: TramWatch::default(),
         }
     }
@@ -512,6 +543,9 @@ impl Trams {
                 stood_s: None,
                 turns: false,
                 from_stop_m: STOPS_APART_M,
+                driver: None,
+                allowed_m_s: 0.0,
+                may_turn: false,
             });
         }
     }
@@ -561,7 +595,8 @@ impl Trams {
                 .stop_ahead_m(rails, -half_m, LOOKS_M)
                 .map(|at_m| (at_m + half_m).min(track_m))
                 .filter(|_| tram.from_stop_m >= STOPS_APART_M);
-            if let Some(gap_m) = stop_m {
+            let is_driven = tram.driver.is_some();
+            if let Some(gap_m) = stop_m.filter(|_| !is_driven) {
                 hold(gap_m, rules.braking_m_s2);
             }
             if end_m.is_some() {
@@ -607,7 +642,13 @@ impl Trams {
             // Whoever is on the track within the way it would take to stop.
             let brakes_m =
                 tram.speed_m_s * tram.speed_m_s * 0.5 / rules.braking_m_s2.max(0.1) + 12.0;
-            for (at_m, (at, way)) in tram.along(rails, brakes_m) {
+            // Someone who drives looks out for themselves.
+            let along = if is_driven {
+                Vec::new()
+            } else {
+                tram.along(rails, brakes_m)
+            };
+            for (at_m, (at, way)) in along {
                 let up = at.normalize_or(DVec3::Y);
                 let someone = at_m >= 0.0
                     && people.iter().any(|person| {
@@ -678,7 +719,28 @@ impl Trams {
                 leaving.push(index);
                 continue;
             }
-            if let Some(stood_s) = tram.stood_s.as_mut() {
+            tram.may_turn = is_terminus
+                && may_go_back
+                && tram.speed_m_s < STANDS_BELOW_M_S
+                && end_m.is_some_and(|end_m| end_m < TERMINUS_WITHIN_M);
+            tram.allowed_m_s = limit_m_s;
+            if let Some((_, controls)) = tram.driver {
+                tram.stood_s = None;
+                if tram.speed_m_s < STANDS_BELOW_M_S && !nobody_comes_back {
+                    limit_m_s = 0.0;
+                }
+                let wanted = controls.throttle;
+                let change_m_s2 = if wanted >= 0.0 {
+                    wanted * rules.acceleration_m_s2.max(0.0) * DRIVEN_FASTER - ROLLS_M_S2
+                } else {
+                    wanted * rules.hardest_braking_m_s2.max(0.1)
+                };
+                let slowest = tram.speed_m_s - rules.hardest_braking_m_s2.max(0.1) * dt;
+                tram.speed_m_s = (tram.speed_m_s + change_m_s2 * dt)
+                    .min(limit_m_s)
+                    .max(slowest)
+                    .max(0.0);
+            } else if let Some(stood_s) = tram.stood_s.as_mut() {
                 *stood_s += dt;
                 let stands_s = if tram.turns {
                     rules.turns_round_s
@@ -696,16 +758,17 @@ impl Trams {
                     self.watch.turned_back += 1;
                 }
                 continue;
-            }
-            let faster_m_s = tram.speed_m_s + rules.acceleration_m_s2.max(0.0) * dt;
-            let slower_m_s = tram.speed_m_s - rules.hardest_braking_m_s2.max(0.1) * dt;
-            tram.speed_m_s = faster_m_s.min(limit_m_s).max(slower_m_s).max(0.0);
-            if tram.speed_m_s < STANDS_BELOW_M_S && at_stop {
-                tram.speed_m_s = 0.0;
-                tram.stood_s = Some(0.0);
-                tram.turns = is_terminus;
-                self.watch.stops += 1;
-                continue;
+            } else {
+                let faster_m_s = tram.speed_m_s + rules.acceleration_m_s2.max(0.0) * dt;
+                let slower_m_s = tram.speed_m_s - rules.hardest_braking_m_s2.max(0.1) * dt;
+                tram.speed_m_s = faster_m_s.min(limit_m_s).max(slower_m_s).max(0.0);
+                if tram.speed_m_s < STANDS_BELOW_M_S && at_stop {
+                    tram.speed_m_s = 0.0;
+                    tram.stood_s = Some(0.0);
+                    tram.turns = is_terminus;
+                    self.watch.stops += 1;
+                    continue;
+                }
             }
             let moved_m = tram.speed_m_s * dt;
             tram.from_stop_m += moved_m;
@@ -752,7 +815,7 @@ impl Trams {
             tram.halves.iter().map(move |half| {
                 let transform = car_transform(half.place, half.heading_rad, 0.0);
                 Oncoming {
-                    by: None,
+                    by: tram.driver.map(|(peer, _)| peer),
                     name: "a tram",
                     in_traffic: true,
                     middle: transform.translation,
@@ -776,10 +839,12 @@ impl Trams {
                 place: on_the_floor(half.place),
                 speed_m_s: tram.speed_m_s,
                 doors: tram.doors().collect(),
-                is_open: tram.is_at_stop(),
+                is_open: tram.is_at_stop()
+                    || tram.driver.is_some() && tram.speed_m_s < STANDS_BELOW_M_S,
                 runs: true,
                 fare: self.rules.fare,
                 called_by: None,
+                cab: tram.cab(),
             })
         })
     }
@@ -804,6 +869,55 @@ impl Trams {
                 .map(|(_, name)| name.clone())
         };
         nearest(1.0).or_else(|| nearest(-1.0))
+    }
+
+    /// Has the players who drive be in the cabs of their trams.
+    fn sit_in_cabs(&mut self) {
+        for tram in &mut self.trams {
+            let driver = self.controls.get(&tram.id).copied();
+            if tram.driver.is_none() && driver.is_some() {
+                tram.stood_s = None;
+                tram.turns = false;
+            } else if tram.driver.is_some() && driver.is_none() {
+                tram.from_stop_m = STOPS_APART_M;
+            }
+            tram.driver = driver;
+        }
+    }
+
+    /// Has a driver go back from the end of the line. Returns whether they
+    /// drive a tram.
+    pub(super) fn change_ends(&mut self, peer: PeerId) -> bool {
+        let is_theirs = |tram: &&mut Tram| tram.driver.is_some_and(|(driver, _)| driver == peer);
+        let Some(tram) = self.trams.iter_mut().find(is_theirs) else {
+            return false;
+        };
+        if std::mem::take(&mut tram.may_turn) {
+            tram.consist.turn_back(&self.rails);
+            tram.halves.reverse();
+            tram.speed_m_s = 0.0;
+            self.watch.turned_back += 1;
+        }
+        true
+    }
+
+    /// Sounds the horn of a driver's tram.
+    pub(super) fn hoot(&mut self, peer: PeerId) {
+        let mut trams = self.trams.iter();
+        let theirs = trams.find(|tram| tram.driver.is_some_and(|(driver, _)| driver == peer));
+        let front = theirs.and_then(|tram| tram.halves.first());
+        self.horns.extend(front.map(|half| half.place.to_ecef()));
+    }
+
+    /// What the driver of a tram reads.
+    pub(super) fn cab_words(&self, id: u64) -> Option<String> {
+        let tram = self.trams.iter().find(|tram| tram.id == id)?;
+        let limit = limit_words(tram.allowed_m_s);
+        Some(if tram.may_turn {
+            format!("{limit}. Press Q to drive from the other end")
+        } else {
+            limit
+        })
     }
 
     fn note(&mut self) {
@@ -837,17 +951,36 @@ fn rest(
     behind_m: f64,
     number: usize,
 ) -> Option<(Geodetic, f64, Transform)> {
-    let reach_m = f64::from(HALF_CAR_M.z) * RESTS_SHARE * 0.5;
+    let faces_back = !number.is_multiple_of(2);
+    rest_on(
+        consist,
+        rails,
+        behind_m,
+        f64::from(HALF_CAR_M.z),
+        faces_back,
+    )
+}
+
+/// Where a car `long_m` metres long whose middle is so far behind the nose
+/// rests on the track, the compass direction it goes in and how it is turned.
+pub(super) fn rest_on(
+    consist: &Consist<TileId>,
+    rails: &Rails<TileId>,
+    behind_m: f64,
+    long_m: f64,
+    faces_back: bool,
+) -> Option<(Geodetic, f64, Transform)> {
+    let reach_m = long_m * RESTS_SHARE * 0.5;
     let (front, _) = consist.at(rails, behind_m - reach_m)?;
     let (back, _) = consist.at(rails, behind_m + reach_m)?;
     let place = geodetic((front + back) * 0.5);
     let way = LocalFrame::at(place).direction_to_local(front - back);
     let flat_m = way.x.hypot(way.z);
     let (heading_rad, pitch_rad) = (way.x.atan2(-way.z), way.y.atan2(flat_m));
-    let transform = if number.is_multiple_of(2) {
-        car_transform(place, heading_rad, pitch_rad)
-    } else {
+    let transform = if faces_back {
         car_transform(place, heading_rad + std::f64::consts::PI, -pitch_rad)
+    } else {
+        car_transform(place, heading_rad, pitch_rad)
     };
     Some((place, heading_rad, transform))
 }
@@ -873,29 +1006,12 @@ impl PlayServer {
             let since_s = dt * DUE_EVERY_TICKS as f64;
             self.trams.bring_in(since_s, &watchers, world, physics);
         }
-        let mut people: Vec<DVec3> = self
-            .players
-            .values()
-            .filter(|player| player.world_known && !player.is_carried())
-            .map(|player| player.place.to_ecef())
-            .collect();
-        people.extend(
-            self.cars
-                .iter()
-                .filter(|unit| !unit.gone)
-                .map(|unit| unit.place.to_ecef()),
-        );
-        people.extend(self.crafts.iter().map(|unit| unit.place.to_ecef()));
-        // And for cars that stand on the track, by their middles and ends.
-        people.extend(
-            self.traffic
-                .places()
-                .flat_map(|(_, place, heading_rad, half_m)| {
-                    [-half_m, 0.0, half_m]
-                        .map(|ahead_m| moved(place, heading_rad, ahead_m, 0.0).to_ecef())
-                }),
-        );
+        let people = self.on_the_tracks();
+        self.trams.sit_in_cabs();
         self.trams.drive(dt, &watchers, &people, world, physics);
+        for at in std::mem::take(&mut self.trams.horns) {
+            self.noise.make(NoiseKind::BusHorn, at, 0.0);
+        }
         // One that another server's ground has begun under is that server's.
         if !self.ceded.is_empty() {
             let ceded = &self.ceded;

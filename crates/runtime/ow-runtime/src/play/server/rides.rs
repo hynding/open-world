@@ -10,7 +10,7 @@
 use super::PlayServer;
 use crate::pieces::pieces_mesh;
 use crate::{PlacedWheel, PlayerInputs, ServerContext};
-use ow_assembly::{BigWheel, WheelRules, WheelState};
+use ow_assembly::{BigWheel, WheelParties, WheelRules, WheelState, riders_share};
 use ow_character::{Character, Mode};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Vec3};
@@ -21,6 +21,8 @@ use ow_port_telemetry::Severity;
 /// How near a player must come for a wheel's legs to be made solid, in
 /// metres.
 const SOLID_WITHIN_M: f64 = 600.0;
+/// From how far off a player is told who is on a wheel, in metres.
+const PEOPLE_WITHIN_M: f64 = 300.0;
 /// How far to the side of the wheel someone getting off is put, in
 /// metres along the axle.
 const OFF_ASIDE_M: f32 = 4.2;
@@ -96,6 +98,22 @@ impl Rides {
         self.wheels
             .iter()
             .map(|running| running.wheel.state())
+            .collect()
+    }
+
+    /// How each wheel stands, for a player at a place: they are told who is on those near
+    /// enough to make out people.
+    pub(super) fn states_for(&self, place: Geodetic) -> Vec<WheelState> {
+        let here = place.to_ecef();
+        self.wheels
+            .iter()
+            .map(|running| {
+                let mut state = running.wheel.state();
+                if running.placed.foot.to_ecef().distance(here) > PEOPLE_WITHIN_M {
+                    state.parties = WheelParties::default();
+                }
+                state
+            })
             .collect()
     }
 
@@ -195,29 +213,30 @@ impl PlayServer {
         if self.rides.waiting.iter().any(|(who, ..)| *who == peer) {
             return true;
         }
-        let taken: Vec<usize> = self
-            .players
-            .values()
-            .filter_map(|player| player.seat)
-            .filter(|seat| seat.wheel == index)
-            .map(|seat| seat.car)
-            .chain(
-                self.rides
-                    .waiting
-                    .iter()
-                    .filter(|(_, wheel, _)| *wheel == index)
-                    .map(|(_, _, car)| *car),
-            )
-            .collect();
+        let taken = self.cars_of_players(index);
         let rules = self.rides.rules;
         if let Some(running) = self.rides.wheels.get_mut(index)
             && running.wheel.state().powered
-            && let Some(car) = running.wheel.next_car(&rules, |car| taken.contains(&car))
+            && let Some(car) = running.wheel.next_car(&rules, |car| {
+                taken.contains(&car) || running.wheel.is_townspeoples(car)
+            })
         {
             running.wheel.call(car);
             self.rides.waiting.push((peer, index, car));
         }
         true
+    }
+
+    /// The cars of a wheel that players sit in or wait for.
+    fn cars_of_players(&self, index: usize) -> Vec<usize> {
+        let seated = self.players.values().filter_map(|player| player.seat);
+        let seated = seated.map(|seat| (seat.wheel, seat.car));
+        let waiting = self.rides.waiting.iter();
+        seated
+            .chain(waiting.map(|(_, wheel, car)| (*wheel, *car)))
+            .filter(|(wheel, _)| *wheel == index)
+            .map(|(_, car)| car)
+            .collect()
     }
 
     /// One tick of the wheels: turns them, lets people on and off and
@@ -233,8 +252,25 @@ impl PlayServer {
         }
         let rules = self.rides.rules;
         let powered = self.power.is_on();
-        for running in &mut self.rides.wheels {
-            running.wheel.step(dt, &rules, powered);
+        let share = riders_share(self.hour(context.clock.simulated_seconds()));
+        for index in 0..self.rides.wheels.len() {
+            let kept = self.cars_of_players(index);
+            let is_busy = self
+                .rides
+                .waiting
+                .iter()
+                .any(|(_, wheel, _)| *wheel == index)
+                || (self.players.values().filter_map(|player| player.seat))
+                    .any(|seat| seat.wheel == index && seat.leaving);
+            let Some(running) = self.rides.wheels.get_mut(index) else {
+                continue;
+            };
+            let stopped = running.wheel.step(dt, &rules, powered);
+            running
+                .wheel
+                .serve_townspeople(dt, &rules, share, stopped, is_busy, |car| {
+                    kept.contains(&car)
+                });
             if !running.legs_tried {
                 let foot = running.placed.foot.to_ecef();
                 if self

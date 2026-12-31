@@ -32,6 +32,9 @@ const PARAPET_CLEAR_M: f64 = 0.4;
 /// How much room the parapet of a footbridge leaves beside a road, in
 /// metres: a path on a road's own bridge has none between the two.
 const FOOT_PARAPET_CLEAR_M: f64 = 4.0;
+/// How much room the parapet of a railway leaves beside another track, in
+/// metres: none stands between tracks that lie side by side.
+const RAIL_PARAPET_CLEAR_M: f64 = 3.0;
 /// How far apart along the road a parapet is asked about, in metres.
 const STEP_M: f64 = 2.0;
 /// How far apart columns stand, in metres.
@@ -188,10 +191,10 @@ fn add_bridges(mesh: &mut BuiltMesh, tile: &BuiltTile, lift_m: f64) {
                 continue;
             }
 
-            let clear_m = if on_foot {
-                FOOT_PARAPET_CLEAR_M
-            } else {
-                PARAPET_CLEAR_M
+            let clear_m = match road.kind {
+                RoadKind::Path => FOOT_PARAPET_CLEAR_M,
+                RoadKind::Rail => RAIL_PARAPET_CLEAR_M,
+                _ => PARAPET_CLEAR_M,
             };
             for (right_m, left_m) in [
                 (half_m - PARAPET_THICK_M, half_m),
@@ -432,6 +435,23 @@ mod tests {
         // Before the bridge begins there is ground.
         let before = GeoPoint::new(at.longitude_deg - 55e-5, at.latitude_deg);
         assert_eq!(deck_height_m(&tile, before, 31.0), None);
+    }
+
+    #[test]
+    fn no_parapet_stands_between_two_tracks() {
+        let (mut tile, _) = crossing();
+        tile.roads.truncate(1);
+        tile.roads[0].kind = RoadKind::Rail;
+        tile.roads[0].width_m = 3.0;
+        let one = bridges_mesh(&tile).indices.len();
+        let mut beside = tile.roads[0].clone();
+        for point in &mut beside.points {
+            // About 4.4 m to the north.
+            point.point.latitude_deg += 4e-5;
+        }
+        tile.roads.push(beside);
+        let two = bridges_mesh(&tile).indices.len();
+        assert!(two < one * 2, "{two} for two tracks and {one} for one");
     }
 
     #[test]

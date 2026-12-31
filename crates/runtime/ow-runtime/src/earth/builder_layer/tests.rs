@@ -17,6 +17,8 @@ fn frame(flight: &mut Flight, input: &[InputEvent]) -> Vec<Key> {
         ground_m: &|_, _| Some(20.0),
         wall_m: &|_, _| None,
         top_m: &|_| None,
+        own: &|_, _, _| None,
+        stands: &|_| false,
     };
     let tools = flight.frame(input, Steering::default(), 0.1, subject, &site);
     let key = |tool| match tool {

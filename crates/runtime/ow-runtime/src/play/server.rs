@@ -73,6 +73,7 @@ pub(crate) mod laws;
 mod lifts;
 mod lines;
 mod looks;
+mod map_changes;
 mod medics;
 mod mending;
 mod meters;
@@ -111,6 +112,7 @@ mod open_ground;
 mod pads;
 mod parts;
 mod passengers;
+mod railway;
 mod scooters;
 mod skateboard;
 mod skunks;
@@ -205,6 +207,7 @@ pub use pet::{PetSeen, PetWatch, PetsWatch};
 pub use phone::CabStop;
 pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
+pub use railway::RailwayWatch;
 pub use refresh::RefreshWatch;
 pub use rescue::{GetIntoTrouble, RescueWatch};
 pub use rides::WheelWatch;
@@ -468,6 +471,8 @@ pub struct PlayConfig {
     pub bus_lines: Vec<ow_traffic::BusLine>,
     /// What the stops of the trams are called, and where they are.
     pub tram_stations: Vec<(String, Geodetic)>,
+    /// What the stations of the trains are called, and where they are.
+    pub train_stations: Vec<(String, Geodetic)>,
     /// Where fire engines, ambulances, rescue helicopters and rescue boats set out from.
     pub stations: RescueStations,
     /// The stables of the world, where horses wait to be ridden.
@@ -531,6 +536,7 @@ impl PlayConfig {
             lifeguard_posts: Vec::new(),
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),
+            train_stations: Vec::new(),
             stations: RescueStations::default(),
             stables: Vec::new(),
             yards: Vec::new(),
@@ -1325,6 +1331,7 @@ pub struct PlayServer {
     town: Town,
     traffic: traffic::Traffic,
     trams: trams::Trams,
+    railway: railway::Railway,
     pads: pads::Pads,
     ladders: ladders::Ladders,
     lift_rules: ow_assembly::LiftRules,
@@ -1637,6 +1644,7 @@ impl PlayServer {
         let mut collection_rules = ow_traffic::CollectionRules::default();
         let mut ice_cream_rules = ow_traffic::IceCreamRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
+        let mut railway_rules = ow_traffic::RailwayRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
         let mut ecology_rules = ow_ecology::EcologyRules::default();
@@ -1752,6 +1760,7 @@ impl PlayServer {
             .and_then(|()| collection_rules.apply(&rules))
             .and_then(|()| ice_cream_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
+            .and_then(|()| railway_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
             .and_then(|()| ecology_rules.apply(&rules))
@@ -1859,6 +1868,7 @@ impl PlayServer {
             ground: {
                 let mut ground = GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state);
                 ground.leave_out(&config.cleared());
+                ground.change(map_changes::changes_of(config.mods.iter()));
                 ground
             },
             config,
@@ -1932,6 +1942,7 @@ impl PlayServer {
             rescues: rescue::Rescues::new(rescue_rules),
             far: far_rescue::FarRescues::new(far_rescue_rules),
             trams: trams::Trams::new(tram_rules),
+            railway: railway::Railway::new(railway_rules),
             pads: pads::Pads::default(),
             ladders: ladders::Ladders::default(),
             lift_rules,
@@ -2059,6 +2070,7 @@ impl PlayServer {
             self.year.rules().rule_set(),
             self.traffic.rules.rule_set(),
             self.trams.rules.rule_set(),
+            self.railway.rules.rule_set(),
             self.wildlife.rules.rule_set(),
             self.damage.rules.rule_set(),
             self.damage.fire_rules.rule_set(),
@@ -2225,6 +2237,8 @@ impl PlayServer {
             PlayerActivity::OnLift
         } else if player.fetched.is_some() {
             PlayerActivity::Rescued
+        } else if player.bus.is_some_and(|seat| seat.drives.is_some()) {
+            PlayerActivity::DrivingTrain
         } else if player.bus.is_some() {
             PlayerActivity::OnBus
         } else if player.surf.is_some() {
@@ -3945,7 +3959,12 @@ impl PlayServer {
         let tick = context.clock.tick().0;
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
-        let traffic: Vec<BodyId> = self.traffic.bodies().chain(self.trams.bodies()).collect();
+        let traffic: Vec<BodyId> = self
+            .traffic
+            .bodies()
+            .chain(self.trams.bodies())
+            .chain(self.railway.bodies())
+            .collect();
         let others_bodies: Vec<BodyId> = self.players.values().filter_map(|p| p.body).collect();
         let nudging = self.nudging();
         let stems: Vec<ladders::Stem> = self.damage.stems().collect();
@@ -4549,7 +4568,7 @@ impl PlayServer {
                     self.quakes.shaking_m_s().max(blast_m_s) as f32
                 },
                 weather: player.weather,
-                wheels: self.rides.states(),
+                wheels: self.rides.states_for(player.place),
                 wave_height_m: self.wave_height_m() as f32,
                 sea_level_m: self.tide_level_m() as f32,
                 grunion: self.grunion() as f32,
@@ -4723,6 +4742,7 @@ impl ServerModule for PlayServer {
             )
         });
 
+        self.settle_renewed(context);
         self.settle_records(context);
 
         // Gravity points at the middle of the Earth from where play is, and
@@ -4825,6 +4845,7 @@ impl ServerModule for PlayServer {
                     && !self.play_ball(peer)
                     && !self.swing_club(peer)
                     && !self.skip_ride(peer)
+                    && !self.change_ends(peer)
                     && !self.change_panel(peer)
                     && !self.turn_winches(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
@@ -4927,6 +4948,7 @@ impl ServerModule for PlayServer {
         });
         context.timed("play.traffic", |context| {
             self.step_trams(dt, context);
+            self.step_railway(dt, context);
             self.step_works(context);
             self.step_brigade(dt, context);
             self.step_water_mains(context);

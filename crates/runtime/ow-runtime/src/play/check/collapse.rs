@@ -52,6 +52,9 @@ const MORE_BLASTS_M: [(f64, f64); 5] = [
 const WING_WITHIN_S: f64 = 8.0;
 const ALL_WITHIN_S: f64 = 40.0;
 
+/// How far north of the start the cabin behind the large building is, in metres.
+const BEHIND_NORTH_M: f64 = LARGE_NORTH_M + 24.0;
+
 /// What the check of buildings that come down measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CollapseReport {
@@ -409,10 +412,43 @@ pub fn check_large_collapse(
     })
 }
 
+/// Brings a wing of a large building down on `physics` with a cabin behind it, once where what
+/// falls strikes nothing and once where it does. Returns how many sections of the cabin's walls
+/// it broke, or says what went wrong.
+pub fn check_struck_neighbour(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let mut found = Vec::new();
+    for share in [0.0, 1.0] {
+        let rules = [("structure.strikes_share", share)];
+        let mut session = start_by(physics(), &rules, None, |coast| {
+            coast.large_north_m = Some(LARGE_NORTH_M);
+            coast.cabin_north_m = Some(BEHIND_NORTH_M);
+        })?;
+        let (east_m, north_m) = FIRST_BLAST_M;
+        let before = (SAPLINGS_EAST_M + east_m, LARGE_NORTH_M + north_m);
+        set_off_at(&mut session, before, LARGE_BLAST_J)?;
+        session.run("the wing coming down", WING_WITHIN_S)?;
+        found.push(resource::<CollapseWatch>(&session));
+    }
+    let [apart, near] = found.as_slice() else {
+        return Err("two sessions were to be played".to_owned());
+    };
+    expect(
+        apart.wings >= 1 && apart.struck == 0 && near.wings >= 1 && near.struck >= 1,
+        || format!("without a strike {apart:?}, with one {near:?}"),
+    )?;
+    Ok(near.struck)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn a_wing_that_falls_strikes_the_building_beside_it() {
+        let struck = check_struck_neighbour(|| Box::new(NullPhysics::new())).unwrap();
+        assert!((1..=10).contains(&struck), "{struck}");
+    }
 
     #[test]
     fn a_cabin_falls_when_a_wall_is_blown_in_and_is_built_again() {

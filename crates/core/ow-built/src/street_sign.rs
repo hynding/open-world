@@ -75,7 +75,7 @@ fn short_of(name: &str) -> String {
 }
 
 /// The unit way of a direction clockwise from north, as metres east and north.
-fn way(heading_rad: f64) -> (f64, f64) {
+pub(crate) fn way(heading_rad: f64) -> (f64, f64) {
     (heading_rad.sin(), heading_rad.cos())
 }
 
@@ -117,7 +117,7 @@ pub fn street_signs(tile: &BuiltTile) -> Vec<StreetSign> {
 }
 
 /// Adds the six sides of a box round a place, in metres along a way, to its right and up.
-fn add_box(
+pub(crate) fn add_box(
     mesh: &mut BuiltMesh,
     at: &dyn Fn(f64, f64, f64) -> DVec3,
     (long, wide): (f64, f64),

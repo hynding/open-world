@@ -470,6 +470,68 @@ impl SkateboardRules {
     }
 }
 
+rule_struct! {
+    /// Roller skates with whoever has them on, who strides along. The defaults are common
+    /// skates with two pairs of wheels each.
+    pub struct SkateRules under "skates" {
+        /// Mass with who wears them, in kilograms.
+        mass_kg: 80.0,
+        /// Overall length in metres.
+        length_m: 0.3,
+        /// Width of both, side by side, in metres.
+        width_m: 0.27,
+        /// Height of the soles in metres.
+        height_m: 0.08,
+        /// How far apart the wheels act, in metres: how tightly it turns when slow.
+        wheelbase_m: 0.6,
+        /// The power of the strides, in watts.
+        push_w: 330.0,
+        /// The hardest a stride pushes, in newtons.
+        push_n: 110.0,
+        /// The speed from which striding helps no more, in metres per second.
+        pushes_until_m_s: 6.5,
+        /// The hardest braking, with the stops at the toes on the ground, in metres per
+        /// second squared.
+        braking_m_s2: 3.0,
+        /// Drag area of the skater, in square metres.
+        drag_area_m2: 0.5,
+        /// Rolling resistance as a share of the weight.
+        rolling_drag: 0.012,
+        /// The furthest it turns to a side, in radians.
+        max_steer_rad: 0.6,
+        /// The furthest the skater leans, in radians.
+        max_lean_rad: 0.4,
+        /// How much soft ground holds it back, against what it does to a car: its wheels are
+        /// small and hard.
+        sinks: 2.0,
+    }
+}
+
+impl SkateRules {
+    /// The skates as something `Bike` can move, at a speed in metres per second.
+    pub fn moving(&self, speed_m_s: f64) -> BikeRules {
+        BikeRules {
+            mass_kg: self.mass_kg,
+            length_m: self.length_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
+            wheelbase_m: self.wheelbase_m,
+            power_w: if speed_m_s < self.pushes_until_m_s {
+                self.push_w
+            } else {
+                0.0
+            },
+            drive_n: self.push_n,
+            braking_m_s2: self.braking_m_s2,
+            drag_area_m2: self.drag_area_m2,
+            rolling_drag: self.rolling_drag,
+            max_steer_rad: self.max_steer_rad,
+            max_lean_rad: self.max_lean_rad,
+            sinks: self.sinks,
+        }
+    }
+}
+
 /// What the rider asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BikeControls {
@@ -687,6 +749,25 @@ mod tests {
         let downhill = after(-0.08, 20.0);
         assert!(downhill > level + 3.0, "{downhill} m/s");
         assert!(after(0.08, 20.0) < level - 1.0);
+    }
+
+    #[test]
+    fn skates_go_faster_than_a_skateboard_and_slower_than_a_bicycle() {
+        let after = |moving: &dyn Fn(f64) -> BikeRules| {
+            let mut bike = Bike::new(0.0);
+            for _ in 0..(20.0 / DT) as u32 {
+                let moving = moving(bike.speed_m_s);
+                bike.step(DT, &moving, &GO, 0.0, &NatureRules::default());
+            }
+            bike.speed_m_s
+        };
+        let board = after(&|speed| SkateboardRules::default().moving(speed));
+        let skates = after(&|speed| SkateRules::default().moving(speed));
+        let bicycle = after(&|_| BicycleRules::default().moving(true));
+        assert!(
+            board + 0.5 < skates && skates < bicycle,
+            "{board} {skates} {bicycle}"
+        );
     }
 
     #[test]

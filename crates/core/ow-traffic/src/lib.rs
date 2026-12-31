@@ -36,10 +36,12 @@ pub use curve::{Curve, Pose};
 pub use driver::{Ahead, Driver, DriverStep, Manner};
 pub use emergency::EmergencyRules;
 pub use far_rescue::FarRescueRules;
-pub use flow::{RoadClass, TrafficRules, TramRules, share_on_road, weather_speed_factor};
+pub use flow::{
+    RailwayRules, RoadClass, TrafficRules, TramRules, share_on_road, weather_speed_factor,
+};
 pub use ice_cream::IceCreamRules;
 pub use junction::{Arm, Control, Lamp, controls};
 pub use line::{height_on, length_of, place_on};
-pub use rails::{Consist, Leg, PieceId, Rails, TrackLine};
+pub use rails::{Consist, Leg, PieceId, PointsAhead, Rails, Route, TrackLine};
 pub use refuel::{RefuelRules, cruising_w};
 pub use works::WorksRules;

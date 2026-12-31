@@ -26,7 +26,7 @@ use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
-use crate::earth::flora::Land;
+use crate::earth::flora::{KnownFineness, Land};
 use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::glow::GlowLayer;
@@ -399,6 +399,9 @@ pub struct EarthViewer {
     /// The count of damage records from the server that the built layer
     /// was last drawn to.
     damage_shown: Option<u64>,
+    /// How many times mods and places had become known when the map was last changed as they
+    /// have it.
+    map_changes: Option<(u64, u64)>,
     inbox: TileInbox,
     labels_on: bool,
     map_on: bool,
@@ -579,12 +582,14 @@ impl Land for DrawnLand<'_> {
         self.terrain.ground_height_m(latitude_rad, longitude_rad)
     }
 
-    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> (u8, u8) {
+    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> KnownFineness {
         let ground = self.terrain.level_at(latitude_rad, longitude_rad);
         let built = self
             .built
             .and_then(|built| built.level_at(latitude_rad, longitude_rad));
-        (ground.unwrap_or(0), built.unwrap_or(0))
+        let here = GeoRect::around(Geodetic::new(latitude_rad, longitude_rad, 0.0), 0.0);
+        let renewals = self.built.map_or(0, |built| built.renewals_in(&here));
+        (ground.unwrap_or(0), built.unwrap_or(0), renewals)
     }
 
     fn paved_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[PavedArea])) {
@@ -809,6 +814,8 @@ impl Play {
                     | StandIn::PoliceCarHurrying
                     | StandIn::PoliceCarThere
                     | StandIn::Tram
+                    | StandIn::Locomotive
+                    | StandIn::FreightLocomotive
                     | StandIn::Bike,
                 color,
                 ..
@@ -902,6 +909,7 @@ impl EarthViewer {
             terrain: None,
             built: None,
             damage_shown: None,
+            map_changes: None,
             inbox: TileInbox::new(),
             labels_on: config.labels,
             map_on: false,
@@ -1231,7 +1239,12 @@ impl EarthViewer {
                 notice.push_str(&session.board.join("\n"));
             }
             self.interpreter.turn(&mut notice);
-            widgets.extend(Hud::talk_widgets(&lines, play.controls.saying(), &notice));
+            widgets.extend(Hud::talk_widgets(
+                &lines,
+                play.controls.saying(),
+                play.controls.other_letters(),
+                &notice,
+            ));
             let mut voice: Vec<PlacedWidget> = Hud::voice_widget(
                 play.voice.is_talking(),
                 play.voice.problem(),
@@ -3325,6 +3338,8 @@ impl EarthViewer {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         let (told, spelling) =
             (self.builder).step(context, busy, (subject, looks_rad), lens_rad, &site);
@@ -3689,6 +3704,7 @@ impl ClientModule for EarthViewer {
             ));
             self.built = Some(built);
             self.damage_shown = None;
+            self.map_changes = None;
         }
         self.flora.set_tier(self.tier);
         self.lawn.set_tier(self.tier);
@@ -3984,6 +4000,11 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("terrain.megabytes", stats.bytes as f64 / 1_048_576.0);
         }
         if let Some(built) = &mut self.built {
+            let mods = &context.session.mods;
+            if self.map_changes != Some((mods.count, mods.up_count)) {
+                self.map_changes = Some((mods.count, mods.up_count));
+                built.change(mods.map_changes());
+            }
             if self.damage_shown != Some(context.damage.1) {
                 self.damage_shown = Some(context.damage.1);
                 let redrawn = built.show_damage(context.ports.render.as_mut(), context.damage.0);
@@ -4047,6 +4068,8 @@ impl ClientModule for EarthViewer {
             play.hud.fit(context.settings.text_scale(context.viewport));
             play.hud.set_easy_colors(context.settings.easy_colors);
             play.hud.set_past(self.studio.is_showing());
+            play.controls
+                .know_arabic(context.settings.language == crate::settings::Language::Arabic);
             play.hud.set_crowded(Hud::is_crowded(
                 !context.on_screen.is_empty(),
                 context.viewport,
@@ -4294,6 +4317,8 @@ impl ClientModule for EarthViewer {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         self.builder.draw(context, eye, elapsed, &site);
         self.maker
@@ -4617,7 +4642,9 @@ impl ClientModule for EarthViewer {
             let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
             riders_share(local_hours.rem_euclid(24.0))
         });
-        context.also_show(self.landmarks.riders(&next, share));
+        let mut riders = self.landmarks.riders(&next, share);
+        riders.extend(self.wheels.people(eye, &wheels));
+        context.also_show(riders);
         let air = Air {
             wind_m_s: self.wind_m_s(),
             waves_m: context.status.map_or(0.0, |status| status.wave_height_m),

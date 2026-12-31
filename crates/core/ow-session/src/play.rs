@@ -1,7 +1,7 @@
 //! What a player sends to the server and what the server tells that player.
 
 use crate::{AttemptStatus, NetId, read_horizon, write_horizon};
-use ow_assembly::WheelState;
+use ow_assembly::{PartyChange, WheelParties, WheelState};
 use ow_ecology::Growth;
 use ow_math::{Quat, Vec3};
 use ow_terrain::Ground;
@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 105;
+pub const PLAY_FORMAT_VERSION: u32 = 106;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -27,6 +27,8 @@ pub const PHONE_CAMERA_LINE: &str = "9 Camera, pictures and films";
 pub const MAX_PANEL_LINES: usize = 12;
 /// The most big wheels a status tells of.
 pub const MAX_WHEELS: usize = 8;
+/// In how many steps a second it is told how long ago a car of a wheel stopped for townspeople.
+const CHANGE_STEPS_A_S: f32 = 20.0;
 
 /// The most turn signals a status tells of.
 pub const MAX_SIGNALS: usize = 16;
@@ -439,11 +441,13 @@ pub enum PlayerActivity {
     Rescued,
     /// Asleep in a bed.
     Sleeping,
+    /// In the cab of a train or a tram, driving it.
+    DrivingTrain,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -477,6 +481,7 @@ impl PlayerActivity {
         Self::Kayaking,
         Self::Rescued,
         Self::Sleeping,
+        Self::DrivingTrain,
     ];
 
     /// The activity's code on the wire.
@@ -528,6 +533,7 @@ impl PlayerActivity {
             Self::Kayaking => "in a kayak",
             Self::Rescued => "being rescued",
             Self::Sleeping => "asleep",
+            Self::DrivingTrain => "driving a train",
         }
     }
 
@@ -547,6 +553,7 @@ impl PlayerActivity {
                 | Self::Riding
                 | Self::Submerged
                 | Self::OnBus
+                | Self::DrivingTrain
                 | Self::OnLift
                 | Self::OnTrain
                 | Self::OnCarousel
@@ -850,7 +857,16 @@ impl PlayerStatus {
         for wheel in &self.wheels[..wheels] {
             w.f32(wheel.angle_rad as f32);
             w.f32(wheel.rate_rad_s as f32);
-            w.u8(u8::from(wheel.powered));
+            let change = wheel.parties.change;
+            w.u8(u8::from(wheel.powered) | u8::from(change.is_some()) << 1);
+            w.varint(wheel.parties.packed);
+            if let Some(change) = change {
+                w.u8(change.car);
+                w.u8(change.off);
+                w.u8((change.since_s * CHANGE_STEPS_A_S)
+                    .round()
+                    .clamp(0.0, 255.0) as u8);
+            }
         }
         w.short_f32(self.wave_height_m);
         w.f32(self.sea_level_m);
@@ -1055,10 +1071,23 @@ impl PlayerStatus {
         }
         let finite = |v: f32| if v.is_finite() { f64::from(v) } else { 0.0 };
         for _ in 0..wheels {
+            let (angle_rad, rate_rad_s) = (finite(r.f32()?), finite(r.f32()?));
+            let flags = r.u8()?;
+            let packed = r.varint()?;
+            let change = if flags & 2 != 0 {
+                Some(PartyChange {
+                    car: r.u8()?,
+                    off: r.u8()?,
+                    since_s: f32::from(r.u8()?) / CHANGE_STEPS_A_S,
+                })
+            } else {
+                None
+            };
             status.wheels.push(WheelState {
-                angle_rad: finite(r.f32()?),
-                rate_rad_s: finite(r.f32()?),
-                powered: r.u8()? != 0,
+                angle_rad,
+                rate_rad_s,
+                powered: flags & 1 != 0,
+                parties: WheelParties { packed, change },
             });
         }
         let height_m = r.short_f32()?;
@@ -1286,6 +1315,14 @@ mod tests {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,
                 powered: true,
+                parties: WheelParties {
+                    packed: 0x7123_4567_0123_4567,
+                    change: Some(PartyChange {
+                        car: 3,
+                        off: 2,
+                        since_s: 1.5,
+                    }),
+                },
             }],
             shaking_m_s: 0.25,
             weather: Weather {

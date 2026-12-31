@@ -1,6 +1,7 @@
 //! Buses: cars in traffic that are long, keep to roads with bus stops, and
 //! stand at each stop for a while.
 
+use super::super::railway::{Controls, Hands, distance_words};
 use super::super::{PlayServer, Player};
 use super::{CarShape, Lane, Ride, Slot, Traffic, TrafficCar, Way};
 use crate::{PlayerInputs, ServerContext};
@@ -63,6 +64,19 @@ pub(in crate::play::server) struct Carrier {
     pub(in crate::play::server) fare: f64,
     /// Who has called it, if it is a cab: they pay, and whoever gets in with them does not.
     pub(in crate::play::server) called_by: Option<PeerId>,
+    /// Where it is driven from, if a player may.
+    pub(in crate::play::server) cab: Option<Cab>,
+}
+
+/// The cab of a train or a tram.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) struct Cab {
+    /// Where whoever drives is.
+    pub(in crate::play::server) place: Geodetic,
+    /// Where someone stands who is at its door on either side.
+    pub(in crate::play::server) doors: [Geodetic; 2],
+    /// Whether a player may get in and drive now.
+    pub(in crate::play::server) is_free: bool,
 }
 
 impl Carrier {
@@ -80,6 +94,16 @@ impl Carrier {
             .iter()
             .map(|door| (*door, door.to_ecef().distance(at)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// How far a place is from the nearest door of its cab, in metres, if a
+    /// player may get in there.
+    fn cab_away_m(&self, at: DVec3) -> Option<f64> {
+        let cab = self.cab.filter(|cab| cab.is_free)?;
+        cab.doors
+            .iter()
+            .map(|door| door.to_ecef().distance(at))
+            .min_by(f64::total_cmp)
     }
 }
 
@@ -101,6 +125,8 @@ pub(in crate::play::server) struct BusSeat {
     pub(in crate::play::server) leaving: bool,
     /// What each one who rides with them pays, in cents.
     pub(in crate::play::server) fare_cents: i64,
+    /// What they hold down, if they sit in the cab and drive.
+    pub(in crate::play::server) drives: Option<Hands>,
 }
 
 /// How full the roads have to be for every bus to be out, as a share of the
@@ -386,14 +412,16 @@ impl PlayServer {
                 runs: car.wreck_s.is_none(),
                 fare,
                 called_by: None,
+                cab: None,
             })
             .chain(self.cab_carriers())
             .chain(self.trams.carriers())
+            .chain(self.railway.carriers())
     }
 
-    /// The bus or tram standing at a stop that a player on foot is at a door
-    /// of.
-    fn bus_in_reach(&self, player: &Player) -> Option<Carrier> {
+    /// The bus, tram or train that a player on foot is at a door of, and
+    /// whether that is the one of its cab.
+    fn bus_in_reach(&self, player: &Player) -> Option<(Carrier, bool)> {
         let on_foot = player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
@@ -405,11 +433,13 @@ impl PlayServer {
             return None;
         }
         let here = player.place.to_ecef();
-        self.carriers().find(|carrier| {
-            carrier.is_open
-                && carrier
-                    .nearest_door(here)
-                    .is_some_and(|(_, away_m)| away_m <= DOOR_REACH_M)
+        self.carriers().find_map(|carrier| {
+            let door_m = carrier
+                .nearest_door(here)
+                .filter(|_| carrier.is_open)
+                .map_or(f64::MAX, |(_, away_m)| away_m);
+            let cab_m = carrier.cab_away_m(here).unwrap_or(f64::MAX);
+            (door_m.min(cab_m) <= DOOR_REACH_M).then_some((carrier, cab_m < door_m))
         })
     }
 
@@ -422,6 +452,11 @@ impl PlayServer {
         if let Some(prompt) = self.cab_prompt(player) {
             return Some(prompt);
         }
+        if let Some(seat) = player.bus
+            && seat.drives.is_some()
+        {
+            return self.driver_prompt(&seat);
+        }
         if let Some(seat) = player.bus {
             let goes = self.goes_of(seat.bus);
             let stop = goes.next.as_deref().unwrap_or("the next stop");
@@ -429,17 +464,24 @@ impl PlayServer {
                 format!("You get off at {stop}")
             } else if let Some((number, end)) = goes.line {
                 format!("{number} to {end}. Press E to get off at {stop}")
+            } else if self.railway.is_running(seat.bus) && goes.next.is_none() {
+                "Press E to get off where the train stops".to_owned()
             } else {
                 format!("Press E to get off at {stop}")
             });
         }
-        let carrier = self.bus_in_reach(player)?;
+        let (carrier, is_cab) = self.bus_in_reach(player)?;
+        if is_cab {
+            return Some(format!("Press E to drive the {}", carrier.name));
+        }
         let goes = self.goes_of(carrier.id);
         let (name, fare) = (carrier.name, carrier.fare_cents(peer));
         Some(if carrier.called_by.is_some() && fare == 0 {
             "Press E to get in the cab".to_owned()
         } else if carrier.called_by.is_some() {
             format!("Press E to get in the cab: {}", money_text(fare))
+        } else if fare == 0 {
+            format!("Press E to get on the {name}")
         } else if player.inventory.money_cents < fare {
             format!("The {name} is {} and you are short", money_text(fare))
         } else {
@@ -448,12 +490,42 @@ impl PlayServer {
                 (Some((number, end)), _) => {
                     format!("Press E to get on the {name} {number} to {end}: {fare}")
                 }
-                (None, Some(stop)) if name == "tram" => {
-                    format!("Press E to get on the tram to {stop}: {fare}")
+                (None, Some(stop)) if matches!(name, "tram" | "train") => {
+                    format!("Press E to get on the {name} to {stop}: {fare}")
                 }
                 _ => format!("Press E to get on the {name}: {fare}"),
             }
         })
+    }
+
+    /// What whoever drives a train or a tram reads.
+    fn driver_prompt(&self, seat: &BusSeat) -> Option<String> {
+        if seat.leaving {
+            return Some("Stop to get out".to_owned());
+        }
+        let words = self
+            .railway
+            .cab_words(seat.bus)
+            .or_else(|| self.trams.cab_words(seat.bus))?;
+        let station = self
+            .railway
+            .next_station(seat.bus, &self.config.train_stations);
+        Some(match station {
+            Some((name, away_m)) => format!("{name} in {}. {words}", distance_words(away_m)),
+            None => match self
+                .trams
+                .next_station(seat.bus, &self.config.tram_stations)
+            {
+                Some(name) => format!("Next stop {name}. {words}"),
+                None => words,
+            },
+        })
+    }
+
+    /// Has a player who drives a train or a tram go to its other end.
+    /// Returns whether they drive one.
+    pub(in crate::play::server) fn change_ends(&mut self, peer: PeerId) -> bool {
+        self.railway.change_ends(peer) || self.trams.change_ends(peer)
     }
 
     /// The use key on a bus or a tram or at the door of one. Returns whether
@@ -476,10 +548,10 @@ impl PlayServer {
             self.stop_cab(cab);
             return true;
         }
-        let Some(carrier) = carrier else {
+        let Some((carrier, is_cab)) = carrier else {
             return false;
         };
-        let fare_cents = carrier.fare_cents(peer);
+        let fare_cents = if is_cab { 0 } else { carrier.fare_cents(peer) };
         if player.inventory.pay(fare_cents).is_ok() {
             player.bus = Some(BusSeat {
                 bus: carrier.id,
@@ -490,12 +562,17 @@ impl PlayServer {
                 } else {
                     fare_cents
                 },
+                drives: is_cab.then(Hands::default),
             });
             player.surf = None;
             match carrier.name {
                 "tram" => self.trams.watch.got_on += 1,
+                "train" | "freight train" => self.railway.watch.got_on += 1,
                 "cab" => self.traffic.watch.got_in_cab += 1,
                 _ => self.traffic.watch.got_on_bus += 1,
+            }
+            if is_cab {
+                self.railway.watch.took_controls += 1;
             }
             let line = format!("a player got on a {}", carrier.name);
             context.ports.telemetry.log(Severity::Info, "play", &line);
@@ -509,6 +586,8 @@ impl PlayServer {
         inputs: &PlayerInputs,
         context: &mut ServerContext<'_>,
     ) {
+        self.railway.controls.clear();
+        self.trams.controls.clear();
         if self.players.values().all(|player| player.bus.is_none()) {
             return;
         }
@@ -518,6 +597,25 @@ impl PlayServer {
             let Some(seat) = player.bus else {
                 continue;
             };
+            if let Some(held) = seat.drives
+                && let Some(input) = inputs.of(*peer)
+            {
+                let hands = Hands::of(input);
+                let controls = (*peer, Controls::of(input));
+                self.railway.controls.insert(seat.bus, controls);
+                self.trams.controls.insert(seat.bus, controls);
+                if hands.steers != 0 && hands.steers != held.steers {
+                    self.railway.set_points(*peer, hands.steers);
+                }
+                if hands.hoots && !held.hoots {
+                    self.railway.hoot(*peer);
+                    self.trams.hoot(*peer);
+                }
+                player.bus = Some(BusSeat {
+                    drives: Some(hands),
+                    ..seat
+                });
+            }
             let facing = inputs
                 .of(*peer)
                 .map_or(player.character.facing_rad, |input| {
@@ -529,11 +627,15 @@ impl PlayServer {
                 let ours = area.is_none_or(|area| {
                     area.contains(carrier.place.latitude_rad, carrier.place.longitude_rad)
                 });
-                let gets_off = seat.leaving && carrier.is_open;
+                let stands = seat.drives.is_some() && carrier.speed_m_s < STANDS_BELOW_M_S;
+                let gets_off = seat.leaving && (carrier.is_open || stands);
                 ours && !gets_off && carrier.runs && player.character.is_alive()
             });
             if let Some(carrier) = goes_on {
-                player.place = carrier.place;
+                player.place = match carrier.cab {
+                    Some(cab) if seat.drives.is_some() => cab.place,
+                    _ => carrier.place,
+                };
                 player.climb_m_s = 0.0;
                 player.above_m = 0.0;
                 player.speed_m_s = carrier.speed_m_s as f32;
@@ -548,6 +650,14 @@ impl PlayServer {
                 // The side they face, as near as may be.
                 let here = LocalFrame::at(carrier.place);
                 let ahead = here.to_world(DVec3::new(facing.sin() * 2.0, 0.0, -facing.cos() * 2.0));
+                if seat.drives.is_some()
+                    && let Some(cab) = carrier.cab
+                {
+                    let doors = cab.doors.iter().copied();
+                    return doors
+                        .map(|door| (door, door.to_ecef().distance(ahead)))
+                        .min_by(|a, b| a.1.total_cmp(&b.1));
+                }
                 carrier.nearest_door(ahead)
             });
             if let Some((door, _)) = door {
@@ -562,6 +672,7 @@ impl PlayServer {
             let name = carrier.map_or("bus", |carrier| carrier.name);
             match name {
                 "tram" => self.trams.watch.got_off += 1,
+                "train" | "freight train" => self.railway.watch.got_off += 1,
                 "cab" => self.traffic.watch.got_out_of_cab += 1,
                 _ => self.traffic.watch.got_off_bus += 1,
             }

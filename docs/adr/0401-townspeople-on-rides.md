@@ -24,4 +24,4 @@ Only players ever sat on the pier's rides, so a busy pier had empty trains going
 - They cost no messages, and every client sees the same people.
 - They cannot be pushed, talked to or hurt, and somebody in the line does not step aside.
 - When a ride is broken or without power nobody lines up for it.
-- The big wheel is not one of these rides and has no townspeople yet.
+- The big wheel is not one of these rides: who sits in it is the server's (1110).

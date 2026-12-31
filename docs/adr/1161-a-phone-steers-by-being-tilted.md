@@ -22,7 +22,7 @@ nothing of how its picture is turned.
   it has a curve like a stick. The steering follows with a time constant of 0.06 s, which takes
   the trembling out.
 - **It is off until the player turns it on**, for roads and water or for the air as well. On
-  foot, in a helicopter and under water it does nothing: there a stick has more to say.
+  foot, in a helicopter, under water and in the cab of a train it does nothing: there a stick has more to say, or the rails do.
 - A thumb on the stick has the last word, and so has any other device that is taken up.
 - The settings offer it only where the device may feel it. When it is refused it is turned off,
   and the player is told.

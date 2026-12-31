@@ -33,6 +33,7 @@ mod riders;
 mod signal;
 mod track;
 mod wheel;
+mod wheel_parties;
 
 pub use assembly::{Assembly, AssemblyError, Connection, Part, Piece, PieceShape, Placed};
 pub use bells::BellRules;
@@ -48,3 +49,4 @@ pub use riders::{Townsperson, TownspersonAt, riders_share};
 pub use signal::{Masts, SignalRules};
 pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train};
 pub use wheel::{BigWheel, WheelRules, WheelShape, WheelState};
+pub use wheel_parties::{PartyChange, WheelParties};

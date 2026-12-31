@@ -135,6 +135,8 @@ impl How {
             PlayerActivity::Freefall | PlayerActivity::Wingsuit | PlayerActivity::Parachute => {
                 Self::Body
             }
+            // The rails steer it. A lean would only change the points by accident.
+            PlayerActivity::DrivingTrain => return None,
             _ => match Way::of(activity) {
                 Way::Wheels => Self::Wheel,
                 Way::Plane => Self::Plane,
@@ -243,6 +245,7 @@ mod tests {
             (all(), PlayerActivity::Flying, true),
             (all(), PlayerActivity::OnFoot, false),
             (all(), PlayerActivity::Passenger, false),
+            (all(), PlayerActivity::DrivingTrain, false),
             (all(), PlayerActivity::Helicopter, false),
         ] {
             let (_, right, _) = steer(&mut Tilt::default(), &touch, activity, leant);

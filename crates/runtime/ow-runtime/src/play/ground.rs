@@ -13,8 +13,8 @@ use crate::again::Again;
 use crate::earth::street_things;
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins, Lift,
-    MailStop, ParkingRoom, ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh,
+    BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins,
+    Lift, MailStop, ParkingRoom, ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh,
     deck_height_m, docks_solid, door_steps, flat_doors, forecourts, front_paths_of_houses, halls,
     has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
     street_lights,
@@ -61,6 +61,10 @@ const WORLD_FRICTION: f32 = 0.9;
 /// How many tiles of a layer come into the world in one tick, so that a tick
 /// in which many arrive is not a long one.
 const MOST_IN_TICK: usize = 1;
+/// The least time from one working over of a tile to the next, in seconds: where many walls come
+/// down one after another, as in an earthquake, those of a moment are seen to together. It is
+/// twice as long each time for as long as that goes on, and at most the second of these.
+const DOORS_APART_S: (f64, f64) = (0.4, 1.6);
 
 /// The triangles of a tile, from a centre in Earth-centred metres.
 type Solid = (ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>);
@@ -364,6 +368,11 @@ struct Layer<T: Collidable> {
     making: BTreeMap<TaskId, TileId>,
     /// Tiles that have been made and are not in the world yet.
     made: VecDeque<(TileId, Result<Made<T>, String>)>,
+    /// The tiles that are in the world and are being read again. One whose bytes did not come
+    /// waits its time to be asked for once more.
+    renewing: BTreeMap<TileId, Option<Again>>,
+    /// The tiles that have come into the world in this tick.
+    placed: Vec<TileId>,
     logged: u32,
 }
 
@@ -381,6 +390,8 @@ impl<T: Collidable> Layer<T> {
             arrived: VecDeque::new(),
             making: BTreeMap::new(),
             made: VecDeque::new(),
+            renewing: BTreeMap::new(),
+            placed: Vec::new(),
             logged: 0,
         }
     }
@@ -517,6 +528,24 @@ impl<T: Collidable> Layer<T> {
         for id in due {
             self.request(id, AGAIN_PRIORITY, geodata);
         }
+        let mut due = Vec::new();
+        for (id, waits) in &mut self.renewing {
+            if waits.as_mut().is_some_and(|again| again.is_due(step_s)) {
+                *waits = None;
+                due.push(*id);
+            }
+        }
+        for id in due {
+            self.request(id, AGAIN_PRIORITY, geodata);
+        }
+    }
+
+    /// Has a tile that is in the world read once more. It stays as it is until that is done.
+    fn renew(&mut self, id: TileId, geodata: &mut dyn GeodataPort) {
+        if let std::collections::btree_map::Entry::Vacant(waits) = self.renewing.entry(id) {
+            waits.insert(None);
+            self.request(id, AGAIN_PRIORITY, geodata);
+        }
     }
 
     /// Takes the answers that are this layer's.
@@ -598,6 +627,13 @@ impl<T: Collidable> Layer<T> {
             &format!("tile {}/{}/{} not usable: {why}", id.level, id.x, id.y),
         );
         if let Some(held) = self.tiles.get_mut(&id) {
+            if matches!(held.0, Slot::Ready { .. }) {
+                // What there is of it stays.
+                let mut again = Again::default();
+                again.failed();
+                self.renewing.insert(id, Some(again));
+                return;
+            }
             let mut again = match held.0 {
                 Slot::Missing(again) => again,
                 _ => Again::default(),
@@ -607,7 +643,8 @@ impl<T: Collidable> Layer<T> {
         }
     }
 
-    /// Puts a tile that has been made into the world, if it is still wanted.
+    /// Puts a tile that has been made into the world, if it is still wanted, in place of what
+    /// was there of it.
     fn place(&mut self, id: TileId, made: Result<Made<T>, String>, ports: &mut GroundPorts<'_>) {
         let Made {
             tile,
@@ -623,7 +660,15 @@ impl<T: Collidable> Layer<T> {
         };
         let physics = &mut *ports.physics;
         let body = solid.and_then(|(center, shape)| stand(center, [shape], physics));
-        held.0 = Slot::Ready { tile, worked, body };
+        let before = std::mem::replace(&mut held.0, Slot::Ready { tile, worked, body });
+        if let Slot::Ready {
+            body: Some(body), ..
+        } = before
+        {
+            let _ = physics.remove_body(body);
+        }
+        self.renewing.remove(&id);
+        self.placed.push(id);
     }
 
     fn forget_old(
@@ -639,31 +684,29 @@ impl<T: Collidable> Layer<T> {
             .map(|(id, _)| *id)
             .collect();
         for id in old {
-            match self.tiles.remove(&id) {
-                Some((
-                    Slot::Ready {
-                        body: Some(body), ..
-                    },
-                    _,
-                )) => {
-                    let _ = physics.remove_body(body);
+            let held = self.tiles.remove(&id).map(|(slot, _)| slot);
+            let is_on_its_way =
+                self.renewing.remove(&id).is_some() || !matches!(held, Some(Slot::Ready { .. }));
+            if let Some(Slot::Ready {
+                body: Some(body), ..
+            }) = held
+            {
+                let _ = physics.remove_body(body);
+            }
+            if is_on_its_way {
+                let requests: Vec<TileRequestId> = self
+                    .pending
+                    .iter()
+                    .filter(|(_, pending)| **pending == id)
+                    .map(|(request, _)| *request)
+                    .collect();
+                for request in requests {
+                    self.pending.remove(&request);
+                    geodata.cancel(request);
                 }
-                Some((Slot::Requested | Slot::Missing(_), _)) => {
-                    let requests: Vec<TileRequestId> = self
-                        .pending
-                        .iter()
-                        .filter(|(_, pending)| **pending == id)
-                        .map(|(request, _)| *request)
-                        .collect();
-                    for request in requests {
-                        self.pending.remove(&request);
-                        geodata.cancel(request);
-                    }
-                    self.arrived.retain(|(arrived, _)| *arrived != id);
-                    self.making.retain(|_, making| *making != id);
-                    self.made.retain(|(made, _)| *made != id);
-                }
-                _ => {}
+                self.arrived.retain(|(arrived, _)| *arrived != id);
+                self.making.retain(|_, making| *making != id);
+                self.made.retain(|(made, _)| *made != id);
             }
         }
     }
@@ -710,6 +753,12 @@ pub struct GroundTiles {
     built: Layer<BuiltTile>,
     /// The blocks that something else stands in place of.
     cleared: Arc<[crate::Cleared]>,
+    /// What players have changed of the map.
+    changes: Arc<Changes>,
+    /// Whether that has changed since the tiles were looked through for it.
+    has_new_changes: bool,
+    /// The tiles that have been read again since that was asked.
+    renewed: Vec<TileId>,
     doors: OpenDoors,
     /// The records of the large buildings that have wings down.
     torn: BTreeMap<(TileId, u32), u64>,
@@ -750,6 +799,10 @@ struct OpenDoors {
     stand: BTreeMap<TileId, Open>,
     /// The jobs that are working tiles over.
     making: BTreeMap<TaskId, TileId>,
+    /// The time, and for the tiles that were worked over lately when that was and how long they
+    /// are left alone after it, in seconds.
+    clock_s: f64,
+    done_s: BTreeMap<TileId, (f64, f64)>,
 }
 
 impl OpenDoors {
@@ -780,6 +833,9 @@ impl GroundTiles {
             terrain: Layer::new(terrain_layer, state),
             built: Layer::new(built_layer, state),
             cleared: Arc::new([]),
+            changes: Arc::default(),
+            has_new_changes: false,
+            renewed: Vec::new(),
             doors: OpenDoors::default(),
             torn: BTreeMap::new(),
             docks: BTreeMap::new(),
@@ -792,6 +848,53 @@ impl GroundTiles {
     /// Leaves these blocks out of the tiles still to come.
     pub fn leave_out(&mut self, cleared: &[crate::Cleared]) {
         self.cleared = cleared.into();
+    }
+
+    /// Has the map be changed like this from now on. The tiles that are here and are otherwise
+    /// are read again.
+    pub fn change(&mut self, changes: Changes) {
+        if changes != *self.changes {
+            self.changes = Arc::new(changes);
+            self.has_new_changes = true;
+        }
+    }
+
+    /// The tiles that have been read again, and may hold other things than before, since this
+    /// was last asked.
+    pub(super) fn take_renewed(&mut self) -> Vec<TileId> {
+        std::mem::take(&mut self.renewed)
+    }
+
+    #[cfg(test)]
+    /// Whether the town has all that players have changed of it.
+    pub(super) fn has_every_change(&self) -> bool {
+        !self.has_new_changes && self.built.renewing.is_empty()
+    }
+
+    /// Has the tiles read again that are not as the changes have them: all are looked at when
+    /// those are new, and else those that have just come, which may have been made before.
+    fn renew_changed(&mut self, before: &[TileId], geodata: &mut dyn GeodataPort) {
+        let placed = std::mem::take(&mut self.built.placed);
+        for id in &placed {
+            if before.contains(id) {
+                // Its doors are shut again, and what was being made of it is of the tile before.
+                self.doors.stand.remove(id);
+                self.doors.making.retain(|_, making| making != id);
+                self.renewed.push(*id);
+            }
+        }
+        let is_looked_at = |id: &TileId| self.has_new_changes || placed.contains(id);
+        let tiles = self.built.tiles.iter().filter(|(id, _)| is_looked_at(id));
+        let otherwise = tiles.filter_map(|(id, (slot, _))| match slot {
+            Slot::Ready { tile, .. } => tile.would_change(&self.changes).then_some(*id),
+            _ => None,
+        });
+        let otherwise: Vec<TileId> = otherwise.collect();
+        // One that is being read again already is looked at once it has come.
+        for id in otherwise {
+            self.built.renew(id, geodata);
+        }
+        self.has_new_changes = false;
     }
 
     /// Says where the tide has the sea, in metres above the ellipsoid, for the docks to float
@@ -949,6 +1052,8 @@ impl GroundTiles {
                 .get(id)
                 .is_some_and(|held| matches!(held.0, Slot::Ready { .. }))
         });
+        let clock_s = doors.clock_s;
+        (doors.done_s).retain(|_, (at_s, apart_s)| clock_s - *at_s < *apart_s * 2.0);
         if ports.physics.capabilities().triangle_meshes {
             let make_ready = ports.physics.shape_maker();
             let beside = how == MakeTiles::AsTheyCome && !ports.task.capabilities().runs_inline;
@@ -958,7 +1063,11 @@ impl GroundTiles {
                 };
                 let none = Open::new();
                 let wanted = doors.asked(id);
-                if wanted == *doors.stand.get(id).unwrap_or(&none)
+                let done_s = doors.done_s.get(id).copied();
+                let is_too_soon = how == MakeTiles::AsTheyCome
+                    && done_s.is_some_and(|(at_s, apart_s)| doors.clock_s - at_s < apart_s);
+                if is_too_soon
+                    || wanted == *doors.stand.get(id).unwrap_or(&none)
                     || doors.making.values().any(|making| making == id)
                     || made.iter().any(|(ready, _)| ready == id)
                 {
@@ -990,6 +1099,10 @@ impl GroundTiles {
                 let _ = ports.physics.remove_body(old);
             }
             doors.stand.insert(id, open);
+            let (least_s, most_s) = DOORS_APART_S;
+            let before = doors.done_s.get(&id);
+            let apart_s = before.map_or(least_s, |(_, apart_s)| (apart_s * 2.0).min(most_s));
+            doors.done_s.insert(id, (doors.clock_s, apart_s));
         }
     }
 
@@ -1021,13 +1134,20 @@ impl GroundTiles {
         let mut finished = ports.task.poll();
         self.terrain
             .make_arrived(how, &mut finished, &mut ports, Arc::new(|_| ()));
-        let cleared = Arc::clone(&self.cleared);
+        self.terrain.placed.clear();
+        let (cleared, changes) = (Arc::clone(&self.cleared), Arc::clone(&self.changes));
+        let renewing: Vec<TileId> = self.built.renewing.keys().copied().collect();
         self.built.make_arrived(
             how,
             &mut finished,
             &mut ports,
-            Arc::new(move |tile| crate::landmarks::make_room(tile, &cleared)),
+            Arc::new(move |tile: &mut BuiltTile| {
+                crate::landmarks::make_room(tile, &cleared);
+                tile.change(&changes);
+            }),
         );
+        self.renew_changed(&renewing, ports.geodata);
+        self.doors.clock_s += step_s;
         self.step_doors(how, &mut finished, &mut ports);
         self.terrain
             .forget_old(self.tick, ports.geodata, ports.physics);
@@ -1468,5 +1588,47 @@ mod tests {
             assert!(ground.is_ready_at(place.latitude_rad, place.longitude_rad));
         }
         assert!(has_town(&ground));
+    }
+
+    #[test]
+    fn the_town_is_as_players_have_changed_it_and_as_it_was_once_they_have_not() {
+        use ow_built::{Added, MapThing, Shell, Taken, TakenKind};
+        let coast = Coast::with_town().unwrap();
+        let mut geodata = coast.geodata();
+        let place = coast.place(0.0, 0.0);
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        pass(&mut ground, &mut geodata, place, 5.0);
+        let before: Vec<BuiltTile> = ground.built_tiles().cloned().collect();
+        let tile = before.iter().find(|tile| !tile.buildings.is_empty());
+        let tile = tile.unwrap();
+        let (shell, middle) = Shell::of(&tile.buildings, &tile.places, 0).unwrap();
+        let changes = Changes {
+            taken: vec![Taken {
+                kind: TakenKind::Building,
+                at: tile.buildings[0].known_at().unwrap(),
+            }],
+            added: vec![Added {
+                thing: MapThing::Building(Arc::new(shell)),
+                at: middle,
+                base_m: 30.0,
+                facing_rad: 1.0,
+            }],
+        };
+        ground.change(changes.clone());
+        assert!(!ground.has_every_change());
+        pass(&mut ground, &mut geodata, place, 1.0);
+        assert!(ground.has_every_change());
+        assert_eq!(ground.take_renewed(), [tile.id]);
+        let after = ground.built_tiles().find(|it| it.id == tile.id).unwrap();
+        assert_eq!(after.buildings.len(), tile.buildings.len() + 1);
+        assert!(after.buildings[0].footprint.is_empty());
+        assert_eq!(after.buildings.last().unwrap().base_m, 30.0);
+        // Once more the same is nothing new.
+        ground.change(changes);
+        pass(&mut ground, &mut geodata, place, 1.0);
+        assert!(ground.take_renewed().is_empty());
+        ground.change(Changes::default());
+        pass(&mut ground, &mut geodata, place, 1.0);
+        assert!(ground.built_tiles().eq(&before));
     }
 }
