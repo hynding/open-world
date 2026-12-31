@@ -7,7 +7,7 @@ use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
 use crate::earth::small::Host;
-use crate::earth::split_mesh::{data_of, in_pieces, rough_m};
+use crate::earth::split_mesh::{data_of, in_pieces, in_pieces_about, rough_m};
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
@@ -19,16 +19,16 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, DOOR_HEIGHT_M, Door,
-    Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, HouseDoor, KerbBins, Label,
+    Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, HouseDoor, KerbBins, Label,
     PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
-    SLAB_M, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, WayKind, add_buildings_part,
-    add_displays, add_entrances, add_fitting_models, add_fittings, add_house_numbers, add_porches,
-    add_shop_names, add_stock, add_street_signs, barriers_mesh_as, begin_sites, clear_of,
-    clear_ruins, cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings,
-    frontages, gardens_look_alike, hall_looks, hedges_mesh, house_doors, is_a_boat, is_a_pile,
-    is_fallen, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
-    shop_awnings, street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh,
-    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
+    SLAB_M, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind,
+    add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
+    add_house_numbers, add_porches, add_shop_names, add_stock, add_street_signs, barriers_mesh_as,
+    begin_sites, clear_of, clear_ruins, cornice_shade_mesh, dock_piles, door_of, door_steps,
+    escalators, fittings, frontages, gardens_look_alike, hall_looks, hedges_mesh, house_doors,
+    is_a_boat, is_a_pile, is_fallen, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles,
+    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, street_signs,
+    street_tables, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -126,6 +126,9 @@ const NOT_NEAR_M: f64 = 260.0;
 /// in metres from behind its door, and how many times farther they are kept.
 const GOODS_M: [(Part, f64); 2] = [(Part::Displays, 90.0), (Part::Stock, 32.0)];
 const GOODS_KEPT: f64 = 1.3;
+/// How near they are models of what is sold, for each of [`GOODS_M`]; farther off they are plain
+/// boxes. A shop full of models weighs a few megabytes.
+const WARES_M: [f64; 2] = [16.0, 11.0];
 /// How near the eye what stands along a street is always drawn with all there is to it, in
 /// metres; within how far it is when a tile is drawn again for that; and beyond how far it has
 /// to be drawn plainly again.
@@ -220,6 +223,8 @@ impl DrawnPart {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ShownGoods {
     shops: Vec<u32>,
+    /// Those near enough for models of what they sell.
+    near: Vec<u32>,
     breached: Breached,
 }
 
@@ -799,6 +804,34 @@ fn left_standing(buildings: &[Building], breached: &Breached) -> Option<Vec<Buil
     })
 }
 
+/// How far beyond its walls what belongs to an open house reaches, in metres.
+const ABOUT_A_HOME_M: f64 = 1.0;
+
+/// Where the houses of a tile are whose front doors stand open, in Earth-centred metres, and how
+/// far about there each reaches, in metres.
+fn open_homes(tile: &BuiltTile, breached: &Breached) -> Vec<(DVec3, f64)> {
+    let is_open = |(_, lost): &&(u32, u64)| door_steps(*lost).is_some();
+    let open = breached.walls.iter().filter(is_open);
+    open.filter_map(|(index, _)| {
+        let house = tile.buildings.get(*index as usize)?;
+        let middle_m = f64::from(house.base_m) + f64::from(house.height_m) / 2.0;
+        let corners = house.footprint.iter();
+        let corners: Vec<DVec3> = corners
+            .map(|corner| {
+                Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, middle_m)
+                    .to_ecef()
+            })
+            .collect();
+        let sum = corners.iter().fold(DVec3::ZERO, |sum, at| sum + *at);
+        let middle = sum / corners.len().max(1) as f64;
+        let wide_m = corners.iter().map(|at| at.distance(middle));
+        let wide_m = wide_m.fold(0.0, f64::max);
+        let high_m = f64::from(house.height_m) / 2.0;
+        Some((middle, hypot(wide_m, high_m) + ABOUT_A_HOME_M))
+    })
+    .collect()
+}
+
 /// The rooms of a tile's houses whose front doors stand open and of its halls, once for each of
 /// their lamps.
 fn home_rooms(tile: &BuiltTile, breached: &Breached) -> Vec<Room> {
@@ -1264,7 +1297,8 @@ impl BuiltContent {
             self.redraw_part(render, Part::Shade, shade, drawn, shown)?;
         }
         let mesh = buildings_of(&tile, &breached, drawn.near);
-        self.redraw_part(render, Part::Buildings, mesh, drawn, shown)?;
+        let pieces = in_pieces_about(mesh, &open_homes(&tile, &breached));
+        self.redraw_pieces(render, Part::Buildings, pieces, drawn, shown)?;
         if breached.has_ruins() || drawn.breached.has_ruins() {
             let boards = boards_of(&tile, &breached);
             self.redraw_part(render, Part::Boards, boards, drawn, shown)?;
@@ -1410,20 +1444,30 @@ struct MadeModels {
 impl DrawnBuilt {
     /// The shops of the tile whose goods are to be drawn for an eye, in Earth-centred metres,
     /// where those of `now` are.
-    fn shops_for(&self, eye: DVec3, within_m: f64, now: &ShownGoods) -> ShownGoods {
-        let mut shops: Vec<u32> = self
-            .rooms
-            .iter()
-            .filter(|room| self.stands(room.building))
-            .filter(|room| {
-                let is_drawn = now.shops.binary_search(&room.building).is_ok();
-                let kept = if is_drawn { GOODS_KEPT } else { 1.0 };
-                room.lamp.distance(eye) < within_m * kept
-            })
-            .map(|room| room.building)
-            .collect();
-        shops.sort_unstable();
-        shops.dedup();
+    fn shops_for(
+        &self,
+        eye: DVec3,
+        (within_m, near_m): (f64, f64),
+        now: &ShownGoods,
+    ) -> ShownGoods {
+        let within = |within_m: f64, now: &[u32]| {
+            let mut shops: Vec<u32> = self
+                .rooms
+                .iter()
+                .filter(|room| self.stands(room.building))
+                .filter(|room| {
+                    let is_drawn = now.binary_search(&room.building).is_ok();
+                    let kept = if is_drawn { GOODS_KEPT } else { 1.0 };
+                    room.lamp.distance(eye) < within_m * kept
+                })
+                .map(|room| room.building)
+                .collect();
+            shops.sort_unstable();
+            shops.dedup();
+            shops
+        };
+        let shops = within(within_m, &now.shops);
+        let near = within(near_m, &now.near);
         let is_shop = |index: &u32| shops.binary_search(index).is_ok();
         let breached = self
             .breached
@@ -1436,6 +1480,7 @@ impl DrawnBuilt {
                 panes: Vec::new(),
             },
             shops,
+            near,
         }
     }
 
@@ -1451,9 +1496,13 @@ impl DrawnBuilt {
         Box::new(move || {
             let tile = tile_of(id, &buildings, &places, &[], &[], &[]);
             let lost = |index| shown.breached.lost(index);
+            let sells = |place: &Place| {
+                let is_near = shown.near.binary_search(&place.building).is_ok();
+                (wares_of(place.kind), is_near)
+            };
             let mut mesh = BuiltMesh::new(&tile);
             if part == Part::Stock {
-                add_stock(&mut mesh, &tile, &lost, &goods_of);
+                add_stock(&mut mesh, &tile, &lost, &sells);
                 // What stands in the rooms of the halls.
                 for place in tile.places.iter().filter(|place| place.hall().is_some()) {
                     if let Some(inside) = hall_looks(&tile, place.building, &lost) {
@@ -1461,7 +1510,7 @@ impl DrawnBuilt {
                     }
                 }
             } else {
-                add_displays(&mut mesh, &tile, &lost, &goods_of);
+                add_displays(&mut mesh, &tile, &lost, &sells);
                 add_shop_names(&mut mesh, &tile, &lost, &name_of);
             }
             Step::Done(mesh)
@@ -1483,15 +1532,16 @@ pub(crate) fn street_things(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting
     things
 }
 
-/// What the windows of a shop show, by the number tiles store for its kind.
-fn goods_of(kind: u8) -> Goods {
+/// What a shop sells, by the number tiles store for its kind.
+fn wares_of(kind: u8) -> Wares {
     match ShopKind::from_index(kind) {
-        Some(ShopKind::Food | ShopKind::Cafe) => Goods::Food,
-        Some(ShopKind::Grocery) => Goods::Fruit,
-        Some(ShopKind::Clothing) => Goods::Clothes,
-        Some(ShopKind::Sport) => Goods::Boards,
-        Some(ShopKind::Hardware | ShopKind::Fuel | ShopKind::General | ShopKind::YardSale)
-        | None => Goods::Shelves,
+        Some(ShopKind::Food) => Wares::Kitchen,
+        Some(ShopKind::Cafe) => Wares::Bakery,
+        Some(ShopKind::Grocery | ShopKind::Fuel) => Wares::Groceries,
+        Some(ShopKind::Clothing) => Wares::Clothes,
+        Some(ShopKind::Sport) => Wares::Sport,
+        Some(ShopKind::Hardware) => Wares::Tools,
+        Some(ShopKind::General | ShopKind::YardSale) | None => Wares::General,
     }
 }
 
@@ -1525,7 +1575,8 @@ impl MadeLook {
         if part >= BUILDING_PARTS + NEAR_BY.len() || (part >= BUILDING_PARTS && !self.near) {
             return Step::more(move || {
                 let nothing = BuiltMesh::new(&tile);
-                self.pieces = in_pieces(std::mem::replace(&mut self.buildings, nothing));
+                let buildings = std::mem::replace(&mut self.buildings, nothing);
+                self.pieces = in_pieces_about(buildings, &open_homes(&tile, &self.breached));
                 Step::Done(self)
             });
         }
@@ -2466,20 +2517,22 @@ impl BuiltLayer {
             .held()
             .filter(|(id, _, _)| id.level >= NEAR_FROM_LEVEL)
             .find_map(|(id, drawn, shown)| {
-                let mut kinds = GOODS_M.iter().zip(&drawn.goods).enumerate();
-                kinds.find_map(|(which, ((part, within_m), now))| {
-                    let is_near = shown && away_m(id, place) < within_m * GOODS_KEPT;
-                    if !is_near && now.shops.is_empty() {
-                        return None;
-                    }
-                    let goods = if is_near {
-                        drawn.shops_for(eye, *within_m, now)
-                    } else {
-                        ShownGoods::default()
-                    };
-                    let make = (goods != *now).then(|| drawn.goods_for(id, *part, &goods))?;
-                    Some((id, which, goods, make))
-                })
+                let looks = GOODS_M.iter().zip(WARES_M).zip(&drawn.goods);
+                looks
+                    .enumerate()
+                    .find_map(|(which, (((part, within_m), near_m), now))| {
+                        let is_near = shown && away_m(id, place) < within_m * GOODS_KEPT;
+                        if !is_near && now.shops.is_empty() {
+                            return None;
+                        }
+                        let goods = if is_near {
+                            drawn.shops_for(eye, (*within_m, near_m), now)
+                        } else {
+                            ShownGoods::default()
+                        };
+                        let make = (goods != *now).then(|| drawn.goods_for(id, *part, &goods))?;
+                        Some((id, which, goods, make))
+                    })
             })?;
         let job = steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, make);
         Some((id, which, goods, job))
@@ -3524,20 +3577,32 @@ mod tests {
         let mut drawn = built.drawn;
         let none = ShownGoods::default();
         let off = |away_m: f64| room.lamp + DVec3::X * away_m;
-        let near = drawn.shops_for(off(10.0), 32.0, &none);
-        assert_eq!(near.shops, [2]);
-        assert_eq!(drawn.shops_for(off(40.0), 32.0, &none), none);
-        assert_eq!(drawn.shops_for(off(40.0), 32.0, &near), near);
-        assert_eq!(drawn.shops_for(off(50.0), 32.0, &near), none);
+        let near = drawn.shops_for(off(10.0), (32.0, 12.0), &none);
+        assert_eq!(
+            (near.shops.as_slice(), near.near.as_slice()),
+            ([2].as_slice(), [2].as_slice())
+        );
+        assert!(
+            drawn
+                .shops_for(off(20.0), (32.0, 12.0), &near)
+                .near
+                .is_empty()
+        );
+        assert_eq!(drawn.shops_for(off(40.0), (32.0, 12.0), &none), none);
+        assert_eq!(
+            drawn.shops_for(off(40.0), (32.0, 12.0), &near).shops,
+            near.shops
+        );
+        assert_eq!(drawn.shops_for(off(50.0), (32.0, 12.0), &near), none);
         for (part, _) in GOODS_M {
             assert!(!drawn.goods_for(id, part, &near)().finish().is_empty());
             assert!(drawn.goods_for(id, part, &none)().finish().is_empty());
         }
         // Only what breaks in the shop itself has them made anew.
         drawn.breached = walls(&[(0, 1)]);
-        assert_eq!(drawn.shops_for(off(10.0), 32.0, &near), near);
+        assert_eq!(drawn.shops_for(off(10.0), (32.0, 12.0), &near), near);
         drawn.breached = walls(&[(0, 1), (2, 1)]);
-        assert_ne!(drawn.shops_for(off(10.0), 32.0, &near), near);
+        assert_ne!(drawn.shops_for(off(10.0), (32.0, 12.0), &near), near);
     }
 
     #[test]
@@ -3586,9 +3651,10 @@ mod tests {
             point
         };
         tile.trees.clear();
+        // Of a kind that all look the same.
         tile.standing = [0.0, 70.0, 100.0, 200.0]
             .map(|north_m| ow_built::Standing {
-                kind: FittingKind::Bench,
+                kind: FittingKind::BusShelter,
                 point: north_of(north_m),
                 base_m: 12.0,
             })

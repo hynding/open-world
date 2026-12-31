@@ -46,7 +46,7 @@ const FROM_CORNER_M: f64 = 0.35;
 /// How far in from a window nothing high stands, in metres.
 const FROM_WINDOW_M: f64 = 0.3;
 /// The most things in one room.
-const MOST_PIECES: usize = 64;
+const MOST_PIECES: usize = 84;
 /// Where the desk by the door is: how far to the right and in, in metres, and how far behind
 /// its middle whoever works there stands, and before it whoever asks.
 const DESK_AT_M: Plan = (2.4, 3.4);
@@ -336,10 +336,10 @@ impl Piece {
     /// How high it stops people, in metres, or `None` for what hangs on a wall.
     fn solid_up_m(&self) -> Option<f64> {
         match self.prop {
-            Prop::Painting | Prop::Blackboard => None,
+            prop if hangs(prop) || prop.is_flat() => None,
             Prop::HospitalBed => Some(0.6),
             Prop::TableForTwo => Some(0.76),
-            Prop::Pew | Prop::WaitingBench | Prop::Armchair => Some(0.5),
+            Prop::Pew | Prop::WaitingBench | Prop::Armchair | Prop::WingChair => Some(0.5),
             prop => Some(f64::from(prop.size_m().y)),
         }
     }
@@ -361,7 +361,7 @@ impl Piece {
                 ((-0.66, 0.0), (1.0, 0.0), 0.45),
                 ((0.66, 0.0), (-1.0, 0.0), 0.45),
             ],
-            Prop::Armchair => &[((0.0, 0.05), AHEAD, 0.44)],
+            Prop::Armchair | Prop::WingChair => &[((0.0, 0.05), AHEAD, 0.44)],
             Prop::Couch => &[((-0.42, 0.05), AHEAD, 0.44), ((0.42, 0.05), AHEAD, 0.44)],
             Prop::BarberChair => &[((0.0, 0.0), AHEAD, 0.55)],
             _ => &[],
@@ -369,11 +369,31 @@ impl Piece {
     }
 }
 
+/// Whether it hangs on a wall, where nobody walks into it.
+fn hangs(prop: Prop) -> bool {
+    matches!(
+        prop,
+        Prop::Painting
+            | Prop::Blackboard
+            | Prop::NoticeBoard
+            | Prop::WorldMap
+            | Prop::PierPicture
+            | Prop::Portrait
+            | Prop::ShapesPicture
+            | Prop::RoundMirror
+            | Prop::MenuBoard
+    )
+}
+
 const WOOD: [[u8; 3]; 3] = [[134, 92, 58], [166, 124, 82], [98, 68, 48]];
 const PALE_WOOD: [[u8; 3]; 3] = [[196, 164, 122], [208, 198, 180], [172, 138, 98]];
 const CLOTH: [[u8; 3]; 4] = [[52, 84, 112], [124, 58, 52], [74, 98, 78], [96, 92, 100]];
 const CLEAN: [[u8; 3]; 2] = [[226, 232, 234], [198, 218, 222]];
 const PLANT: [u8; 3] = [68, 118, 62];
+const METAL: [[u8; 3]; 3] = [[118, 124, 130], [84, 92, 104], [168, 170, 168]];
+const RED: [[u8; 3]; 1] = [[178, 34, 30]];
+const PAPER: [[u8; 3]; 3] = [[196, 78, 60], [62, 108, 122], [214, 162, 74]];
+const BRONZE: [[u8; 3]; 3] = [[132, 98, 58], [92, 108, 102], [58, 60, 66]];
 
 /// One room as things are put into it.
 struct Room<'a> {
@@ -443,6 +463,7 @@ impl Room<'_> {
             && !self
                 .pieces
                 .iter()
+                .filter(|other| other.prop.is_flat() == piece.prop.is_flat())
                 .any(|other| touch(&other.ring(0.0), &near))
     }
 
@@ -478,7 +499,7 @@ impl Room<'_> {
         most: usize,
     ) {
         let size = prop.size_m();
-        let is_high = size.y > 1.0 || matches!(prop, Prop::Painting | Prop::Blackboard);
+        let is_high = size.y > 1.0 || hangs(prop);
         let back_m = WALL_THICKNESS_M + AT_WALL_M + f64::from(size.z) * 0.5;
         let walls: Vec<(Plan, Plan, f64)> = sides(self.outline)
             .map(|(_, from, along, length_m)| (from, along, length_m))
@@ -540,6 +561,13 @@ impl Room<'_> {
         }
     }
 
+    /// Puts one of something against a wall, at least so far in from the door, for each of these.
+    fn one_each(&mut self, things: &[(Prop, &[[u8; 3]])], from_m: f64) {
+        for (prop, colors) in things {
+            self.line_walls(*prop, colors, (0.5, from_m), 1);
+        }
+    }
+
     fn desk(&mut self) {
         let color = self.pick(&WOOD);
         let (right_m, in_m) = DESK_AT_M;
@@ -562,9 +590,24 @@ impl Room<'_> {
                     self.desk();
                     self.line_walls(Prop::WaitingBench, &CLOTH, (2.4, 0.5), 2);
                 }
+                if !has_door {
+                    // Upstairs they meet round a table.
+                    let color = self.pick(&WOOD);
+                    let _ = self.put(Prop::MeetingTable, color, (right_m * 0.5, 2.4), true)
+                        || self.put(Prop::MeetingTable, color, (left_m * 0.5, 2.4), true);
+                }
                 let desks = (Prop::Workplace, &PALE_WOOD[..], false);
                 self.rows(desks, (1.7, 2.3), (from_m, far_m), 0.6);
                 self.line_walls(Prop::PottedPlant, &[PLANT], (3.0, 0.5), 4);
+                self.line_walls(Prop::FilingCabinet, &METAL, (0.5, 3.0), 4);
+                let more: [(Prop, &[[u8; 3]]); 5] = [
+                    (Prop::Photocopier, &CLEAN),
+                    (Prop::WaterCooler, &CLOTH),
+                    (Prop::Whiteboard, &METAL),
+                    (Prop::NoticeBoard, &WOOD),
+                    (Prop::OpenShelves, &METAL),
+                ];
+                self.one_each(&more, 2.4);
             }
             Hall::Bank => {
                 let color = self.pick(&WOOD);
@@ -576,6 +619,9 @@ impl Room<'_> {
                 self.rows(desks, (2.0, 2.4), (in_m + 2.6, far_m), 0.6);
                 self.line_walls(Prop::WaitingBench, &CLOTH, (2.2, 0.5), 3);
                 self.line_walls(Prop::PottedPlant, &[PLANT], (2.6, 0.3), 4);
+                self.line_walls(Prop::CashMachine, &CLOTH, (0.7, 0.3), 2);
+                self.line_walls(Prop::FilingCabinet, &METAL, (0.5, in_m), 3);
+                self.line_walls(Prop::PierPicture, &PAPER, (3.0, 0.5), 3);
             }
             Hall::Clinic => {
                 if has_door {
@@ -587,12 +633,28 @@ impl Room<'_> {
                     self.line_walls(Prop::HospitalBed, &CLEAN, (2.0, 0.0), 12);
                 }
                 self.line_walls(Prop::PottedPlant, &[PLANT], (2.4, 0.3), 2);
+                self.line_walls(Prop::DripStand, &CLOTH, (1.0, deep_m * 0.4), 3);
+                self.line_walls(Prop::MedicalTrolley, &CLEAN, (0.8, 2.0), 2);
+                let more: [(Prop, &[[u8; 3]]); 6] = [
+                    (Prop::Wheelchair, &CLOTH),
+                    (Prop::HospitalScales, &METAL),
+                    (Prop::Skeleton, &METAL),
+                    (Prop::WaterCooler, &CLOTH),
+                    (Prop::NoticeBoard, &PAPER),
+                    (Prop::FireExtinguisher, &RED),
+                ];
+                self.one_each(&more, 1.0);
             }
             Hall::Church => {
                 let color = self.pick(&WOOD);
                 self.put(Prop::Altar, color, (0.0, deep_m - ALTAR_M), false);
                 let pews = (Prop::Pew, &[color][..], true);
                 self.rows(pews, (1.95, 1.05), (3.0, deep_m - ALTAR_M - 2.2), 0.8);
+                let before_m = deep_m - ALTAR_M - 0.7;
+                self.put(Prop::Lectern, color, (1.9, before_m), false);
+                self.put(Prop::Font, [186, 180, 168], (-2.1, before_m), false);
+                self.line_walls(Prop::CandleRack, &RED, (1.2, 1.0), 2);
+                self.line_walls(Prop::NoticeBoard, &WOOD, (1.6, 0.2), 1);
             }
             Hall::Library => {
                 if has_door {
@@ -615,6 +677,15 @@ impl Room<'_> {
                     }
                     in_m += 2.2;
                 }
+                self.line_walls(Prop::WingChair, &CLOTH, (1.0, 1.0), 3);
+                let more: [(Prop, &[[u8; 3]]); 5] = [
+                    (Prop::Bust, &BRONZE),
+                    (Prop::WorldMap, &[[66, 104, 132]]),
+                    (Prop::FloorLamp, &PAPER),
+                    (Prop::NoticeBoard, &WOOD),
+                    (Prop::FireExtinguisher, &RED),
+                ];
+                self.one_each(&more, 0.6);
             }
             Hall::Gallery => {
                 if has_door {
@@ -624,6 +695,16 @@ impl Room<'_> {
                 let benches = (Prop::WaitingBench, &[[52, 50, 48]][..], true);
                 self.rows(benches, (4.0, 3.6), (from_m, far_m - 1.0), 1.0);
                 self.line_walls(Prop::PottedPlant, &[PLANT], (4.0, 0.3), 3);
+                let color = self.pick(&BRONZE);
+                for (right_m, in_m) in [(2.4, 0.45), (-2.4, 0.45), (3.2, 0.7), (-3.2, 0.7)] {
+                    let made = if in_m < 0.5 {
+                        Prop::Sculpture
+                    } else {
+                        Prop::DisplayCase
+                    };
+                    self.put(made, color, (right_m, deep_m * in_m + 0.9), false);
+                }
+                self.line_walls(Prop::Bust, &BRONZE, (1.8, 1.0), 4);
             }
             Hall::Gym => {
                 if has_door {
@@ -631,8 +712,25 @@ impl Room<'_> {
                 }
                 self.line_walls(Prop::WeightRack, &[[70, 74, 80]], (2.2, deep_m * 0.4), 5);
                 self.line_walls(Prop::Mirror, &[[84, 86, 90]], (1.3, deep_m * 0.4), 8);
+                let end_m = far_m - 1.0;
+                let half_m = from_m + (end_m - from_m) * 0.5;
                 let runs = (Prop::Treadmill, &[[58, 62, 70]][..], false);
-                self.rows(runs, (1.2, 2.6), (from_m, far_m - 1.0), 0.8);
+                self.rows(runs, (1.2, 2.6), (from_m, half_m), 0.8);
+                // Behind them they ride, row and lift.
+                let rides = (Prop::ExerciseBike, &CLOTH[..], false);
+                self.rows(rides, (1.0, 6.0), (half_m + 1.2, end_m), 0.8);
+                let lifts = (Prop::WeightBench, &CLOTH[..], false);
+                self.rows(lifts, (2.4, 6.0), (half_m + 3.2, end_m), 0.8);
+                self.rows(runs, (1.2, 2.6), (half_m + 0.3, end_m), 0.8);
+                self.line_walls(Prop::Lockers, &METAL, (1.25, 0.5), 3);
+                let more: [(Prop, &[[u8; 3]]); 5] = [
+                    (Prop::PunchingBag, &RED),
+                    (Prop::GymBalls, &CLOTH),
+                    (Prop::TowelRack, &CLOTH),
+                    (Prop::WaterCooler, &CLOTH),
+                    (Prop::RowingMachine, &METAL),
+                ];
+                self.one_each(&more, 0.5);
             }
             Hall::Hotel => {
                 self.desk();
@@ -655,6 +753,19 @@ impl Room<'_> {
                 }
                 self.line_walls(Prop::Painting, &CLOTH, (3.2, 1.0), 6);
                 self.line_walls(Prop::PottedPlant, &[PLANT], (2.6, 0.3), 5);
+                let sofas: Vec<Piece> = self.pieces.clone();
+                for sofa in sofas.iter().filter(|piece| piece.prop == Prop::Couch) {
+                    let rug = Piece {
+                        prop: Prop::Rug,
+                        color: cloth,
+                        at: sofa.beside(0.0, 0.85),
+                        ..*sofa
+                    };
+                    self.add(rug, 0.0);
+                }
+                self.line_walls(Prop::LuggageTrolley, &CLOTH, (1.2, 0.5), 2);
+                self.line_walls(Prop::FloorLamp, &PAPER, (2.0, 1.0), 4);
+                self.line_walls(Prop::WingChair, &CLOTH, (1.6, 1.0), 2);
             }
             Hall::School => {
                 let wall_m = deep_m - WALL_THICKNESS_M - AT_WALL_M - 0.06;
@@ -672,6 +783,15 @@ impl Room<'_> {
                 let first_m = if has_door { 2.9 } else { 1.0 };
                 self.rows(desks, (1.15, 1.35), (first_m, deep_m - 3.2), 0.45);
                 self.line_walls(Prop::Bookcase, &WOOD, (1.3, 0.4), 4);
+                self.line_walls(Prop::Lockers, &CLOTH, (1.25, 0.4), 3);
+                let more: [(Prop, &[[u8; 3]]); 5] = [
+                    (Prop::WorldMap, &[[66, 104, 132]]),
+                    (Prop::NoticeBoard, &WOOD),
+                    (Prop::Skeleton, &METAL),
+                    (Prop::Piano, &WOOD),
+                    (Prop::FireExtinguisher, &RED),
+                ];
+                self.one_each(&more, 0.5);
             }
             Hall::Salon => {
                 self.desk();
@@ -695,6 +815,10 @@ impl Room<'_> {
                 }
                 self.line_walls(Prop::WaitingBench, &CLOTH, (2.0, 0.3), 2);
                 self.line_walls(Prop::PottedPlant, &[PLANT], (2.4, 0.3), 2);
+                self.line_walls(Prop::HairDryer, &CLOTH, (0.9, 0.6), 2);
+                self.line_walls(Prop::WashBasin, &CLOTH, (0.9, 2.0), 2);
+                self.line_walls(Prop::ShapesPicture, &PAPER, (2.0, 0.3), 3);
+                self.line_walls(Prop::TowelRack, &CLOTH, (1.0, 0.6), 1);
             }
         }
     }

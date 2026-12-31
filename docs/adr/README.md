@@ -464,3 +464,6 @@ core crate, and any exception to the engineering standards.
 | [0890](0890-pets-of-several-kinds.md) | Pets of several kinds, and several at once |
 | [0891](0891-saves-hold-all-pets.md) | Saves hold all pets |
 | [0892](0892-animals-that-sit.md) | Animals that sit |
+| [0970](0970-three-hundred-models.md) | 224 more models made in code, and room on the wire for more |
+| [0971](0971-shops-sell-things-one-can-tell-apart.md) | Goods in shops are models close by and boxes farther off |
+| [0972](0972-more-in-homes-halls-and-streets.md) | More kinds of furniture, things in halls and things along streets |

@@ -658,12 +658,16 @@ pub(crate) fn add_home(
         add_solid_pieces(mesh, site, &home, &pieces_in(&home, within, &windows));
     }
     let lamps = home.lamps();
+    let windows = home.windows(walls, corners, doorway);
     for (index, level) in home.levels.iter().enumerate() {
         let (story, from, taken) = home.room(index);
         let heights = (level.floor_m, WALL_THICKNESS_M);
         let room = (home.outline.as_slice(), from, taken.as_slice());
         if doorway.hall.is_none() {
-            furnish(mesh, site, room, story, heights, around.sees);
+            let before = windows.iter().filter(|(at, ..)| *at == index);
+            let before: Vec<(Plan, Plan)> = before.map(|(_, from, to)| (*from, *to)).collect();
+            let seen = around.sees.then_some(before.as_slice());
+            furnish(mesh, site, room, story, heights, seen);
         }
         for lamp in &lamps {
             add_lamp(mesh, site, *lamp, level.ceiling_m);

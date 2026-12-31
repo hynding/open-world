@@ -1,6 +1,7 @@
 //! A large mesh of a tile in pieces that a renderer packs more tightly.
 
 use ow_built::BuiltMesh;
+use ow_math::{DVec3, Vec3};
 use ow_port_render::{MeshData, MeshPacking};
 
 /// The most vertices a piece has: as many as short indices reach.
@@ -13,6 +14,37 @@ const MOST_HALVINGS: u32 = 6;
 pub(crate) fn in_pieces(mesh: BuiltMesh) -> Vec<BuiltMesh> {
     let mut pieces = Vec::new();
     halve(mesh, MOST_HALVINGS, &mut pieces);
+    pieces
+}
+
+/// The same, with what stands about some places in pieces of their own: each is a point in
+/// Earth-centred metres and how far about it, in metres. A renderer places the corners of a
+/// piece by shares of the box around it, so in the mesh of a whole tile they move by some
+/// millimetres. That shows on small things a step away, such as a picture on a wall.
+pub(crate) fn in_pieces_about(mesh: BuiltMesh, places: &[(DVec3, f64)]) -> Vec<BuiltMesh> {
+    let mut rest = mesh;
+    let mut pieces = Vec::new();
+    for (place, reach_m) in places {
+        let place = (*place - rest.center).as_vec3();
+        let near: Vec<bool> = rest
+            .positions
+            .iter()
+            .map(|at| f64::from(place.distance(Vec3::from_array(*at))) <= *reach_m)
+            .collect();
+        let triangles = rest.indices.as_chunks::<3>().0;
+        let is_within = |triangle: &[u32; 3]| {
+            let mut corners = triangle.iter();
+            corners.all(|corner| near.get(*corner as usize) == Some(&true))
+        };
+        let within = part_of(&rest, triangles.iter().filter(|one| is_within(one)));
+        if within.indices.is_empty() {
+            continue;
+        }
+        let beyond = part_of(&rest, triangles.iter().filter(|one| !is_within(one)));
+        pieces.extend(in_pieces(within));
+        rest = beyond;
+    }
+    pieces.extend(in_pieces(rest));
     pieces
 }
 
@@ -167,6 +199,20 @@ mod tests {
         let small = squares(3);
         assert!(in_pieces(small.clone()) == [small]);
         assert_eq!(in_pieces(nothing()).len(), 1);
+    }
+
+    #[test]
+    fn what_is_about_a_place_has_a_piece_of_its_own() {
+        let whole = squares(1_000);
+        let place = whole.center + DVec3::new(0.0, 500.0, 0.0);
+        let pieces = in_pieces_about(whole.clone(), &[(place, 10.0)]);
+        assert_eq!(pieces.len(), 2);
+        // Ten squares on either side, of which the last reaches out.
+        let near = pieces[0].indices.len() / 6;
+        assert!((19..=21).contains(&near), "{near}");
+        assert_eq!(corners(&pieces), corners(std::slice::from_ref(&whole)));
+        let far = whole.center + DVec3::new(500.0, 0.0, 0.0);
+        assert!(in_pieces_about(whole.clone(), &[(far, 10.0)]) == [whole]);
     }
 
     #[test]
