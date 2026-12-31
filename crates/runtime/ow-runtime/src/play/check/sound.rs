@@ -93,6 +93,12 @@ pub fn check_sound(physics: Box<dyn PhysicsPort>) -> Result<SoundReport, String>
     Ok(report)
 }
 
+/// How many noises of a kind the server has said there were.
+pub(super) fn said(session: &Session, kind: ow_sound::NoiseKind) -> u32 {
+    let watch: NoiseWatch = super::strike::resource(session);
+    watch.made.get(&kind).copied().unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

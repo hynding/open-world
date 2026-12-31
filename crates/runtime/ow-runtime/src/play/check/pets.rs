@@ -8,6 +8,7 @@
 //!
 //! Then, in a town, a cat that lives there is won with a treat.
 
+use super::sound::said;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
@@ -16,6 +17,7 @@ use crate::play::{PetSeen, PetsWatch, PlayConfig, WildlifeWatch};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
+use ow_sound::NoiseKind;
 use ow_wildlife::{PetKind, PetMood, PetRules, Species};
 
 /// Where the player walks to with their pets, in metres east and north of the start.
@@ -258,6 +260,13 @@ fn five(physics: &dyn Fn() -> Box<dyn PhysicsPort>) -> Result<PetsReport, String
         renamed.name != shy.name && named.iter().any(|line| line.contains(renamed.name)),
         || format!("it should have another name than {}: {named:?}", shy.name),
     )?;
+    let (crunches, purrs) = (
+        said(&session, NoiseKind::Crunch),
+        said(&session, NoiseKind::Purr),
+    );
+    expect(crunches == 1 && purrs == 0, || {
+        format!("one treat was eaten and no cat stroked: {crunches} and {purrs}")
+    })?;
     // It is given away only when that is said twice.
     choose(&mut session, 6)?;
     expect(all(&session).len() == 5, || {

@@ -8,6 +8,7 @@
 //! where no road leads. Last, an ambulance sets out from its station.
 
 use super::medics::{call, count, wait_for_help};
+use super::sound::said;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
@@ -16,6 +17,7 @@ use crate::play::{FarRescueWatch, GetStuck, HurtWatch, PlayConfig, Refuge, Rescu
 use ow_math::{hypot, wrap_angle};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
+use ow_sound::NoiseKind;
 
 /// The longest a crew may take to bring somebody to safety, in seconds.
 const CREW_WITHIN_S: f64 = 200.0;
@@ -159,6 +161,18 @@ fn wait_for_crew(session: &mut Session, kind: u32) -> Result<(f64, String, Momen
             expect(
                 watch.last_kind == kind && watch.sent == 1 && watch.by_player == 0,
                 || format!("another crew came: {watch:?}, told {told:?}"),
+            )?;
+            let (winds, whistles) = (
+                said(session, NoiseKind::Winch),
+                said(session, NoiseKind::Whistle),
+            );
+            expect(
+                (winds > 2) == (kind == 1) && (whistles > 0) == (kind == 3),
+                || {
+                    format!(
+                        "crew {kind} was heard by {winds} turns of a winch, {whistles} whistles"
+                    )
+                },
             )?;
             return Ok((waited_s, told, at));
         }

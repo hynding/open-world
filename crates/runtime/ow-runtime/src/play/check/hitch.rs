@@ -5,6 +5,7 @@
 //! ball all the way. Unhitched from the seat, it stays behind. Then the same with a tow truck
 //! that lifts a car by its front and lets it down again.
 
+use super::sound::said;
 use super::strike::resource;
 use super::town::choose;
 use super::{Coast, Session, expect};
@@ -13,6 +14,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{Transform, Vec3};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, CarFit, CarLook, PlayerActivity, SaveGame, SavedCar, StandIn};
+use ow_sound::NoiseKind;
 use ow_vehicles::{CarKind, CarRules, DRAWBAR_M, TOW_TRUCK_PAINTS, TRAILER_PAINTS};
 use ow_weather::WeatherKind;
 
@@ -264,6 +266,10 @@ pub fn check_hitch(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HitchRe
     session.run("letting it down", 3.0)?;
     report.down_rad = slope_rad(&session, car.0).ok_or("the car is gone")?;
     report.frames += session.frames;
+    let clanks = said(&session, NoiseKind::Clank);
+    expect(clanks == 2, || {
+        format!("a hook that is hung and let go clanks twice, not {clanks} times")
+    })?;
     expect(
         report.lifted_rad > LIFTED_RAD && report.down_rad.abs() < LIFTED_RAD * 0.5,
         || format!("the car was not lifted and let down: {report:?}"),

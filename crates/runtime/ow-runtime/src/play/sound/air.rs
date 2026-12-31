@@ -2,7 +2,7 @@
 
 use super::mixer::{Mixer, Sounding};
 use super::own::with_speed;
-use super::scene::{Shut, SoundScene};
+use super::scene::{Shut, SoundScene, Underfoot};
 use crate::airliners::AirSort;
 use crate::fireworks::Display;
 use ow_geo::{Geodetic, LocalFrame};
@@ -13,6 +13,10 @@ use ow_sound::Recipe;
 use ow_weather::strikes;
 use std::f64::consts::TAU;
 
+/// Water runs along the kerbs in more rain than this, in millimetres an hour, and how much
+/// quieter it is than a creek at one's feet in the rain below, in decibels.
+const KERBS_RUN_FROM_MM_H: f64 = 1.5;
+const KERBS_DB: f32 = -12.0;
 /// The rain, in millimetres an hour, that the sound of rain was made for.
 const RAIN_MM_H: f64 = 4.0;
 /// The wind the sounds of it were made for, in metres per second.
@@ -127,6 +131,9 @@ impl Air {
             airliners(scene, mixer);
         }
         near_things(scene, mixer);
+        for crab in scene.crabs_off {
+            mixer.once(Sounding::at(Recipe::Scuttle, *crab));
+        }
         for flock in scene.flocks_up {
             mixer.once(Sounding::at(Recipe::WingClaps, *flock));
         }
@@ -228,6 +235,12 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         if matches!(shut, Shut::Vehicle | Shut::House) {
             let roof_db = if shut == Shut::Vehicle { 0.0 } else { -14.0 };
             around("roof", Recipe::RainOnRoof, more_db + roof_db);
+        }
+        // Along the kerb of every street it runs to the drains.
+        let in_street = shut == Shut::Out && scene.around.underfoot == Underfoot::Paving;
+        if in_street && weather.rain_mm_h > KERBS_RUN_FROM_MM_H {
+            let fuller_db = 0.5 * times_db(weather.rain_mm_h / RAIN_MM_H);
+            around("kerbs", Recipe::Brook, KERBS_DB + fuller_db);
         }
     }
     let wind_m_s = weather.wind_east_m_s.hypot(weather.wind_north_m_s);

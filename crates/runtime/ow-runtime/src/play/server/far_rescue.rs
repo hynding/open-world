@@ -18,6 +18,7 @@ mod spots;
 use self::crew::{Crew, HELD_UP_M, Kind, bearing_rad, raised};
 use self::spots::{Shore, aside, direction_words};
 use super::hurt::{Refuge, nearest};
+use super::noise::winches_sound;
 use super::rescue::SWIMS_FROM_M;
 use super::town::apart;
 use super::{PlayServer, Player};
@@ -30,6 +31,7 @@ use ow_math::{DVec3, SeededRng, Transform};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
+use ow_sound::NoiseKind;
 use ow_traffic::FarRescueRules;
 
 /// How often the dice are thrown and it is looked who needs help, in ticks.
@@ -63,6 +65,8 @@ const TO_HOSPITAL_S: f64 = 5.0;
 /// How long a lifeguard whom nobody called waits beside a player, in seconds, and how
 /// long none comes again unasked.
 const WAITS_BESIDE_S: f64 = 25.0;
+/// Whoever is stuck on a cliff calls for help once in so many ticks.
+const CALLS_EVERY_TICKS: u64 = 260;
 const LEAVES_ALONE_S: f64 = 240.0;
 /// The share of their health below which a lifeguard comes unasked.
 const WEAK_SHARE: f64 = 0.4;
@@ -730,6 +734,10 @@ impl PlayServer {
             );
         }
         let is_still = left_m < STILL_WITHIN_M && crew.speed_m_s() < STILL_M_S;
+        let winds = matches!(call.stage, Stage::LineDown | Stage::LineUp | Stage::PutDown);
+        if winds && crew.line.is_some() && winches_sound(context.clock) {
+            self.noise.make(NoiseKind::Winch, crew.place.to_ecef(), 0.0);
+        }
         match (call.stage, crew.kind) {
             (Stage::Coming, _) if call.for_s > COMES_WITHIN_S => {
                 call.crew = Some(crew);
@@ -985,6 +993,9 @@ impl PlayServer {
             let from = raised(aside(at, sin * far_m, cos * far_m), CRUISES_M * 1.5);
             (Kind::Helicopter, from, station)
         };
+        if kind == Kind::Guard {
+            self.noise.make(NoiseKind::Whistle, from.to_ecef(), 0.0);
+        }
         let crew = self.crew_appears(kind, from, bearing_rad(from, at), context);
         call.goes_on_to(Stage::Coming);
         self.far.watch.sent += 1;
@@ -1101,9 +1112,11 @@ impl PlayServer {
     }
 
     /// Shows whoever is stuck: holding on, waving from the water, on a line, or aboard.
-    fn show_stranded(&self, call: &mut Call, context: &mut ServerContext<'_>) {
+    fn show_stranded(&mut self, call: &mut Call, context: &mut ServerContext<'_>) {
         let has_them = call.has_them();
         let (crew, stage) = (call.crew.as_ref(), call.stage);
+        // Nobody shouts at a helicopter that hangs over them.
+        let crew_is_far = crew.is_none_or(|_| stage == Stage::Coming);
         let Who::Stranded(someone) = &mut call.who else {
             return;
         };
@@ -1127,6 +1140,13 @@ impl PlayServer {
             } else {
                 StandIn::Climbing
             });
+        }
+        if kind == Some(StandIn::Climbing) && someone.held.is_none() && crew_is_far {
+            let turn = context.clock.tick().0 + someone.id % CALLS_EVERY_TICKS;
+            if turn.is_multiple_of(CALLS_EVERY_TICKS) {
+                self.noise
+                    .make(NoiseKind::Help, someone.place.to_ecef(), 0.0);
+            }
         }
         if let (Appearance::Figure { kind: posed, .. }, Some(kind)) = (&mut look, kind) {
             *posed = kind;

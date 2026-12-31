@@ -65,3 +65,23 @@ pub(super) fn rolling() -> Tape {
     }
     out
 }
+
+pub(super) fn scuttle() -> Tape {
+    // Eight hard legs that tap over wet sand, faster than they can be counted.
+    let seconds = 0.6;
+    let tap = Tape::ring(0.02, &[(3_400.0, 0.002, 0.7), (5_100.0, 0.0015, 0.5)]).with(
+        &Tape::noise(0.02, 1_441)
+            .band(3_000.0, 0.6)
+            .struck(0.0005, 0.003),
+        1.0,
+    );
+    let mut out = Tape::blank(seconds);
+    for (at_s, size) in scattered(seconds - 0.05, 75.0, 1_442) {
+        out = out.with_at(
+            &tap,
+            at_s,
+            (0.4 + 0.6 * size) * (1.0 - 0.6 * at_s / seconds),
+        );
+    }
+    out
+}

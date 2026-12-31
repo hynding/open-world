@@ -3,6 +3,7 @@
 use super::PlayServer;
 use crate::dates::clock_text;
 use ow_sky::WorldTime;
+use ow_sound::NoiseKind;
 use ow_weather::{Danger, Warning};
 
 /// How often what is to come is looked at anew, in seconds of play, and how far the world's
@@ -118,6 +119,8 @@ impl PlayServer {
                 player.phone.alerts.looked =
                     Some((seconds - LOOKS_EVERY_S + SHOWN_FOR_S + 1.0, now));
                 player.said = Some((words, seconds + SHOWN_FOR_S));
+                let at = player.place.to_ecef();
+                self.noise.make(NoiseKind::Buzz, at, 0.0);
             }
         }
     }

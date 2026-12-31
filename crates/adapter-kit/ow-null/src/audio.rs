@@ -2,8 +2,8 @@
 
 use ow_math::{Transform, Vec3};
 use ow_port_audio::{
-    AudioBus, AudioCapabilities, AudioError, AudioPort, PlayDesc, Played, SoundHandle, Space,
-    VoiceHandle,
+    AudioBus, AudioCapabilities, AudioError, AudioPort, AudioTape, PlayDesc, Played, SoundHandle,
+    Space, VoiceHandle,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -139,7 +139,22 @@ impl AudioPort for NullAudio {
         Played::default()
     }
 
+    fn open_tape(&mut self, _rate_hz: u32) -> Option<Box<dyn AudioTape>> {
+        Some(Box::new(Self {
+            next_id: self.next_id,
+            sounds: self.sounds.clone(),
+            ..Self::default()
+        }))
+    }
+
     fn active_voices(&self) -> usize {
         self.voices.len()
+    }
+}
+
+impl AudioTape for NullAudio {
+    /// Silence, as long as it should be.
+    fn wind(&mut self, moments: u32) -> Vec<f32> {
+        vec![0.0; moments as usize * 2]
     }
 }

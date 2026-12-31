@@ -156,6 +156,31 @@ pub fn check_audio(port: &mut dyn AudioPort) -> Report {
         ensure_eq(port.take_played().samples.len(), 0, "samples kept unasked")
     });
 
+    report.check(
+        "a tape has the sounds and is as long as it is wound",
+        || {
+            let sound = must(port.load_sound(&silent_wav()), "load_sound")?;
+            let looped = PlayDesc {
+                looped: true,
+                ..PlayDesc::default()
+            };
+            if let Some(mut tape) = port.open_tape(24_000) {
+                let voice = must(tape.play(sound, looped), "playing a sound of the port")?;
+                for moments in [1, 1_000, 0, 24_000] {
+                    let wound = tape.wind(moments);
+                    ensure_eq(wound.len(), moments as usize * 2, "samples wound")?;
+                    ensure(wound.iter().all(|one| one.is_finite()), || {
+                        "a sample wound is not a number".to_owned()
+                    })?;
+                }
+                ensure_eq(port.active_voices(), 0, "voices heard while a tape plays")?;
+                must(tape.stop(voice, 0.0), "stopping a voice on the tape")?;
+                must(tape.unload_sound(sound), "releasing a sound on the tape")?;
+            }
+            must(port.unload_sound(sound), "releasing the same sound here")
+        },
+    );
+
     if port.capabilities().audible {
         report.check("a sound longer than was allowed is refused", || {
             let wav = silent_wav();
