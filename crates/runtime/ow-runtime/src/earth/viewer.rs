@@ -4590,7 +4590,9 @@ impl ClientModule for EarthViewer {
             let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
             riders_share(local_hours.rem_euclid(24.0))
         });
-        context.also_show(self.landmarks.riders(&next, share));
+        let mut riders = self.landmarks.riders(&next, share);
+        riders.extend(self.wheels.people(eye, &wheels));
+        context.also_show(riders);
         let air = Air {
             wind_m_s: self.wind_m_s(),
             waves_m: context.status.map_or(0.0, |status| status.wave_height_m),
