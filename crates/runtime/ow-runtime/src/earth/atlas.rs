@@ -2,6 +2,7 @@
 //! what is built in full.
 
 use crate::ClientPorts;
+use crate::earth::city_lights::CityLights;
 use crate::earth::labels::{Named, fit_names, project};
 use crate::earth::tiles::TileInbox;
 use ow_geo::{Geodetic, LocalFrame};
@@ -106,6 +107,7 @@ struct Loaded {
     names: Vec<Name>,
     parts: BTreeMap<(i32, i32), Part>,
     material: Option<MaterialHandle>,
+    lights: CityLights,
 }
 
 /// Shows the names and borders of the world, once they have come.
@@ -283,6 +285,7 @@ impl Loaded {
             })
             .collect();
         Self {
+            lights: CityLights::new(&atlas.places),
             atlas,
             names,
             parts,
@@ -458,6 +461,20 @@ impl AtlasLayer {
         }
     }
 
+    /// Lights the cities where it is night, for an eye `above_m` metres over the ground. `sun`
+    /// is the direction to the sun, or nothing where no lights are to be seen.
+    pub(super) fn light_cities(
+        &mut self,
+        render: &mut dyn RenderPort,
+        sun: Option<DVec3>,
+        above_m: f64,
+        ground_m: &dyn Fn(f64, f64) -> Option<f64>,
+    ) {
+        if let Some(loaded) = &mut self.loaded {
+            loaded.lights.update(render, sun, above_m, ground_m);
+        }
+    }
+
     /// The names of the world to show in a view, the most important first, with where
     /// somebody can step in. None is over what is `covered`, as left, top, right and bottom
     /// edges in logical pixels.
@@ -579,6 +596,7 @@ mod tests {
             latitude_deg: north,
             longitude_deg: east,
             zoom,
+            people: 0,
         }
     }
 

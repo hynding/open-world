@@ -7,6 +7,7 @@
 
 mod about;
 mod appearance;
+mod arrivals;
 mod attempt;
 mod bans;
 mod challenge;
@@ -21,6 +22,7 @@ mod home;
 mod keepsake;
 mod lasting;
 mod laws;
+mod line;
 mod lobby;
 mod look;
 mod mission;
@@ -39,6 +41,7 @@ mod voice;
 
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, StandIn};
+pub use arrivals::Arrivals;
 pub use attempt::{AttemptStatus, Finish};
 pub use bans::{Ban, BanError, BanList};
 pub use challenge::{
@@ -59,7 +62,7 @@ pub use guise::{
 };
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,
-    HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
+    HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea, Unheard,
 };
 pub use home::KeptHome;
 pub use keepsake::{
@@ -69,6 +72,7 @@ pub use lasting::{
     KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PETS, MAX_KEPT_PLAYERS,
 };
 pub use laws::{LAWS_FORMAT_VERSION, LAWS_MAGIC, MOST_ASKED_BYTES, Wanted, WorldLaws};
+pub use line::{LINE_REPORT_MAGIC, LinePace, LineReport, REPORTS_EVERY_S};
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,
     REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, StartPlace, WELCOME_MAGIC,
@@ -99,5 +103,6 @@ pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
 };
 pub use voice::{
-    MAX_BLOCKED_ACROSS, MAX_SPEECH_BYTES, SPEECH_ACROSS_MAGIC, SPEECH_MAGIC, Speech, SpeechAcross,
+    MAX_BLOCKED_ACROSS, MAX_SPEECH_BYTES, SPEECH_ACROSS_MAGIC, SPEECH_AGAIN, SPEECH_MAGIC, Speech,
+    SpeechAcross,
 };

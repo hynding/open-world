@@ -110,6 +110,8 @@ pub struct StreetLight {
     /// How steeply the road climbs toward the right of the arm, in metres
     /// up for each metre along.
     pub climb: f64,
+    /// How steeply the road rises the way the light faces, in metres up for each metre along.
+    pub rises: f64,
     /// Whether cars can be charged at its post.
     pub charges: bool,
 }
@@ -336,7 +338,7 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
         // Half a space in from the road's start, then one to each space.
         let mut to_next_m = every_m * 0.5;
         let mut left = false;
-        for pair in road.points.windows(2) {
+        for (stretch, pair) in road.points.windows(2).enumerate() {
             let [from, to] = pair else { continue };
             let (a, b) = (local(from.point), local(to.point));
             let length_m = hypot(b.0 - a.0, b.1 - a.1);
@@ -356,6 +358,7 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
                     a.0 + way.0 * to_next_m + aside.0 * out_m,
                     a.1 + way.1 * to_next_m + aside.1 * out_m,
                 );
+                let left_m = if left { out_m } else { -out_m };
                 if clear.at(at) {
                     let foot = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
                     lights.push(StreetLight {
@@ -364,11 +367,14 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
                             foot.longitude_rad.to_degrees(),
                             foot.latitude_rad.to_degrees(),
                         ),
-                        base_m: from.height_m + (to.height_m - from.height_m) * share as f32,
+                        base_m: road.surface_m(stretch, share, left_m) as f32,
                         height_m: height_m as f32,
                         heading_rad: (-aside.0).atan2(-aside.1),
                         climb: f64::from(to.height_m - from.height_m) / length_m
                             * if left { -1.0 } else { 1.0 },
+                        rises: (road.surface_m(stretch, share, 0.0)
+                            - road.surface_m(stretch, share, left_m))
+                            / out_m,
                         charges: !is_on_foot && has_charger(tile, number),
                     });
                 }
@@ -535,7 +541,10 @@ fn add_pool(mesh: &mut BuiltMesh, light: &StreetLight, site: &Site) {
     let radius_m = f64::from(light.height_m) * POOL_SHARE;
     // To the right of the arm the road climbs.
     let (sin, cos) = light.heading_rad.sin_cos();
-    let climb = |east: f64, north: f64| POOL_LIFT_M + (east * cos - north * sin) * light.climb;
+    let climb = |east: f64, north: f64| {
+        let (right_m, ahead_m) = (east * cos - north * sin, east * sin + north * cos);
+        POOL_LIFT_M + right_m * light.climb + ahead_m * light.rises
+    };
     let shade = |opacity: f32| [1.0, 1.0, 1.0, opacity];
     let middle = mesh.vertex(
         site.world(east, north, climb(east, north)),
@@ -593,6 +602,26 @@ pub(crate) mod tests {
             ..Road::default()
         }];
         tile
+    }
+
+    #[test]
+    fn lamps_and_parked_cars_stand_on_a_street_that_leans() {
+        let mut tile = street();
+        let level = street_lights(&tile);
+        tile.roads[0].leans = vec![0.05; tile.roads[0].points.len()];
+        let leaning = street_lights(&tile);
+        assert_eq!(level.len(), leaning.len());
+        for (index, (before, now)) in level.iter().zip(&leaning).enumerate() {
+            // The first is on the right, which is the lower side.
+            let side = if index % 2 == 0 { -1.0 } else { 1.0 };
+            let higher_m = f64::from(now.base_m - before.base_m) * side;
+            assert!((0.2..0.5).contains(&higher_m), "{index}: {higher_m}");
+            assert!((now.rises + 0.05 * side).abs() < 1e-3, "{now:?}");
+        }
+        let parked = crate::parking_places(&tile, &crate::ParkingRoom::new(&tile), |_| true);
+        let mut sides = parked.iter().map(|place| place.base_m);
+        let first = sides.next().unwrap();
+        assert!(sides.any(|other| (other - first).abs() > 0.2));
     }
 
     #[test]

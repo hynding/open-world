@@ -308,6 +308,8 @@ core crate, and any exception to the engineering standards.
 | [0351](0351-a-replay-gets-its-places-from-where-sessions-do.md) | A replay gets the places of its world from the same function as sessions |
 | [0352](0352-leaves-are-cut-back-at-walls.md) | Leaves that would grow through the walls of a building are left out |
 | [0353](0353-dry-hills-have-straw-and-brush-lies-along-slopes.md) | Dry hills have straw close by, and brush lies along the slope it grows on |
+| [0354](0354-streets-lean-with-the-ground.md) | Streets lean with the ground, and what stands along them asks how high they are |
+| [0355](0355-the-globe-has-clouds-and-city-lights.md) | The globe has clouds and city lights |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -484,7 +486,25 @@ core crate, and any exception to the engineering standards.
 | [0952](0952-places-are-built-at-a-camera-in-the-world.md) | Places are built in the world itself, at a camera |
 | [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
 | [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
+| [0970](0970-three-hundred-models.md) | 224 more models made in code, and room on the wire for more |
+| [0971](0971-shops-sell-things-one-can-tell-apart.md) | Goods in shops are models close by and boxes farther off |
+| [0972](0972-more-in-homes-halls-and-streets.md) | More kinds of furniture, things in halls and things along streets |
 | [0980](0980-drivers-fill-up-and-charge.md) | Drivers fill up at gas stations and charge at the kerb |
 | [0981](0981-empty-tanks-flat-tyres-and-tows.md) | Empty tanks, flat tyres and tows |
+| [0990](0990-the-view-comes-round-behind-a-vehicle.md) | The view comes round behind a vehicle, and over the shoulder in a small room |
+| [0991](0991-ordinary-mishaps-do-not-end-an-outing.md) | Ordinary mishaps do not end an outing: walls, bills, beach take-offs, warnings |
+| [0992](0992-no-garage-over-a-front-door.md) | No garage over a front door |
+| [1000](1000-touch-buttons-keep-clear-of-the-words.md) | Buttons under the thumbs and words on the screen make room for each other |
+| [1020](1020-others-are-drawn-on-a-steady-clock.md) | Others are drawn on a steady clock, as late as messages usually are |
+| [1021](1021-the-server-sends-what-the-line-carries.md) | The server sends each player what their line carries |
+| [1022](1022-speech-waits-as-long-as-it-must.md) | Speech is held as long as its frames are late, and said twice to those who lose some |
+| [1023](1023-controls-are-let-go-when-a-line-drops.md) | Controls are let go when a player's line drops |
+| [1024](1024-whom-a-player-does-not-hear-goes-with-them.md) | Whom a player does not hear goes with them to the next server |
+| [1030](1030-work-is-told-where-a-mission-is.md) | Work is told where a mission is, and shown on the small map |
+| [1031](1031-people-of-a-mission-turn-to-the-player.md) | The people of a mission look at the player, walk briskly and are kept apart from failures |
+| [1032](1032-rides-say-when-they-leave.md) | Rides say when they leave, and are seen from where they look best |
+| [1040](1040-a-piece-can-be-a-model-of-the-library.md) | A piece of a model can be a model of the library |
+| [1041](1041-themes-groups-and-models-in-the-editor.md) | The editor's lists go from themes to groups to models |
+| [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |
 | [1060](1060-flats-on-every-storey.md) | Flats on every storey, off halls with stairs |
 | [1061](1061-a-lift-inside.md) | A lift between the halls of a building of flats |

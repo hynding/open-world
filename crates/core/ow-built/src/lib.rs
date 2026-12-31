@@ -72,6 +72,7 @@ mod tile;
 mod tree;
 mod trim;
 mod verge;
+mod wares;
 mod wings;
 mod works;
 mod worn;
@@ -88,7 +89,7 @@ pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
 pub use cladding::{CladdingPicture, cladding_picture};
 pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before};
-pub use display::{Goods, add_displays};
+pub use display::{Goods, Sells, add_displays};
 pub use docks::{
     BerthedBoat, BoatPiece, OpenBoat, berthed_boats, boat_under_way, dock_piles, docks_mesh,
     docks_solid, has_docks, is_a_boat, open_boat, open_boat_in_pieces,
@@ -171,6 +172,7 @@ pub use tile::{
 };
 pub use tree::trunk_tapers;
 pub use verge::{Planting, planting_at, verge_beside_m};
+pub use wares::Wares;
 pub use wings::{
     ComingDown, Wing, Wings, coming_down, has_wings_down, is_down_at, is_large, standing_parts,
     wings_down, wings_of,

@@ -118,6 +118,7 @@ mod slide;
 mod snakes;
 mod trains;
 mod trams;
+pub(crate) use stage::is_marker;
 pub(crate) use traffic::{road_marks, round_of_tile};
 mod carpentry;
 mod detector;
@@ -3727,19 +3728,19 @@ impl PlayServer {
                 }
                 true if flat => "The tyres are flat. Press E to get out".to_owned(),
                 true if hitch.is_some() => hitch.unwrap_or_default().to_owned(),
-                true => match self.way_to_go(peer, player) {
+                true => match self.way_besides(peer, player, seconds) {
                     Some(fare) => format!("{fare}. Press E to get out"),
                     None => "Press E to get out".to_owned(),
                 },
                 false if flat => "The tyres are flat".to_owned(),
-                false => self.way_to_go(peer, player).unwrap_or_default(),
+                false => self.way_besides(peer, player, seconds).unwrap_or_default(),
             };
         }
         if player.along.is_some() {
             let prompt = self.along_prompt(peer, player);
             return prompt
                 .filter(|prompt| !prompt.is_empty())
-                .or_else(|| self.round_prompt(peer, player))
+                .or_else(|| self.way_besides(peer, player, seconds))
                 .unwrap_or_default();
         }
         // With full hands E sets the load down, whatever else is near.
@@ -3816,7 +3817,7 @@ impl PlayServer {
         if let Some(prompt) = self.craft_prompt(player) {
             // Whoever rides with orders is told the way when there is nothing else to say.
             let rides = player.riding.is_some();
-            return match self.round_prompt(peer, player).filter(|_| rides) {
+            return match self.way_besides(peer, player, seconds).filter(|_| rides) {
                 Some(way) if prompt.is_empty() => way,
                 Some(way) if prompt.starts_with("Press E to ") => format!("{way}. {prompt}"),
                 _ => prompt,
@@ -3883,7 +3884,7 @@ impl PlayServer {
                 .or_else(|| self.hand_prompt(peer, player))
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
-                .or_else(|| self.round_prompt(peer, player))
+                .or_else(|| self.way_besides(peer, player, seconds))
                 .or_else(|| Self::errand_prompt(player))
                 .or_else(|| self.bus_stop_prompt(player))
                 .or_else(|| self.own_pet_prompt(player, peer, false))
@@ -4427,10 +4428,19 @@ impl PlayServer {
             })
             .unwrap_or_default();
         for (peer, player) in &self.players {
+            // Whose line is slow is told less often of both.
+            if context
+                .world
+                .resource::<crate::Lines>()
+                .is_some_and(|lines| !lines.is_due(*peer, context.clock.tick()))
+            {
+                continue;
+            }
             let breath_s =
                 self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
             let unit = player.driving.and_then(|index| self.cars.get(index));
-            let task = player.task(self.on_mission(player), seconds);
+            let work = self.work_told(*peer, player, seconds);
+            let task = player.task(self.on_mission(player), work, seconds);
             let craft = self.ridden(player);
             let along = player.along.map(|along| along.vehicle);
             let dressed_for = self.dressed_for(seconds);
@@ -4530,7 +4540,7 @@ impl PlayServer {
                     .find(|(from, _)| from == peer)
                     .map_or(0, |(_, sequence)| *sequence),
             };
-            // A status that is lost is replaced by the next tick's.
+            // A status that is lost is replaced by the next.
             let _ = context
                 .ports
                 .net

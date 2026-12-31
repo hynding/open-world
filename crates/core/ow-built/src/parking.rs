@@ -219,7 +219,7 @@ fn kerb_places(
         let mut next_m = CLEAR_OF_ENDS_M + PARKED_CAR_M.0 * 0.5;
         let last_m = length_m - next_m;
         let mut passed_m = 0.0;
-        for pair in line.windows(2) {
+        for (stretch, pair) in line.windows(2).enumerate() {
             let [(a, from_m), (b, to_m)] = pair else {
                 continue;
             };
@@ -253,7 +253,7 @@ fn kerb_places(
                             point.longitude_rad.to_degrees(),
                             point.latitude_rad.to_degrees(),
                         ),
-                        base_m: (from_m + (to_m - from_m) * along_m / this_m) as f32,
+                        base_m: road.surface_m(stretch, along_m / this_m, -out_m * side) as f32,
                         heading_rad,
                         climb: (to_m - from_m) / this_m * side,
                     };

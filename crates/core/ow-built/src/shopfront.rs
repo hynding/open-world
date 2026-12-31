@@ -133,7 +133,12 @@ impl Layout {
 /// The fronts of the shops in a building, at `places`, with the number of the
 /// place each is of. Whatever knocks a wall in takes the shop windows in it
 /// too: `lost_walls` names the sections that are, one bit each.
-fn layouts(building: &Building, places: &[&Place], lost_walls: u64) -> Vec<(usize, Layout)> {
+fn layouts(
+    building: &Building,
+    places: &[&Place],
+    lost_walls: u64,
+    lowest_m: f64,
+) -> Vec<(usize, Layout)> {
     let Some(first) = building.footprint.first().copied() else {
         return Vec::new();
     };
@@ -159,7 +164,7 @@ fn layouts(building: &Building, places: &[&Place], lost_walls: u64) -> Vec<(usiz
     let mut found = Vec::new();
     for (index, place, door) in &doors {
         let floor_m = f64::from(place.floor_m) - base;
-        if wall_height - floor_m.max(0.0) < LOWEST_M
+        if wall_height - floor_m.max(0.0) < lowest_m
             || is_knocked_in(&corners, wall_height, usize::from(place.edge), lost_walls)
         {
             continue;
@@ -233,7 +238,7 @@ pub(crate) fn broken_windows(
     if lost_walls >> SHOP_GLASS == 0 {
         return Vec::new();
     }
-    let fronts = layouts(building, places, lost_walls);
+    let fronts = layouts(building, places, lost_walls, LOWEST_M);
     let Some((_, front)) = fronts.iter().find(|(index, _)| *index == 0) else {
         return Vec::new();
     };
@@ -278,6 +283,16 @@ pub struct ShopWindow {
 pub(crate) fn each_front(
     tile: &BuiltTile,
     lost_walls: &dyn Fn(u32) -> u64,
+    take: impl FnMut(u32, &Site, &[&Place], &[(usize, Layout)]),
+) {
+    each_front_over(LOWEST_M, tile, lost_walls, take);
+}
+
+/// The same with the fronts in walls that are at least `lowest_m` metres high over the floor.
+pub(crate) fn each_front_over(
+    lowest_m: f64,
+    tile: &BuiltTile,
+    lost_walls: &dyn Fn(u32) -> u64,
     mut take: impl FnMut(u32, &Site, &[&Place], &[(usize, Layout)]),
 ) {
     let mut seen = BTreeSet::new();
@@ -302,7 +317,7 @@ pub(crate) fn each_front(
             place.building,
             &site,
             &places,
-            &layouts(building, &places, lost),
+            &layouts(building, &places, lost, lowest_m),
         );
     }
 }
@@ -415,7 +430,7 @@ pub(crate) fn add_shopfronts(
     };
     let site = Site::at(first, f64::from(building.base_m));
     let wall_height = f64::from(building.height_m);
-    for (index, layout) in layouts(building, places, lost_walls) {
+    for (index, layout) in layouts(building, places, lost_walls, LOWEST_M) {
         let (door, floor_m) = (&layout.door, layout.floor_m);
         let front = layout.front(&site);
         // Plain wall over the windows the wall would have there, to the ends

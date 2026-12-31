@@ -177,7 +177,7 @@ pub fn say(person: &Identity, topic: &Topic<'_>) -> String {
                     "There you are! Good to see you.",
                 ])
             } else {
-                pick(&["Oh, it's you. Good.", "You again. That's all right."])
+                pick(&["Oh, it's you. Good.", "Good to see you again."])
             }
         }
         Topic::Refusal => pick(&["Not after last time.", "I'd rather not.", "Leave me be."]),
@@ -241,7 +241,7 @@ pub fn say(person: &Identity, topic: &Topic<'_>) -> String {
         }
         Topic::Sold { item } => {
             if warm > 0.5 {
-                format!("One {item}. Thank you, enjoy!")
+                format!("{item}. Thank you, enjoy!")
             } else {
                 format!("{item}. There you go.")
             }

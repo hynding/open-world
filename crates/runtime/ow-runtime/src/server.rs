@@ -5,7 +5,8 @@ use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, PeerId};
 use ow_port_telemetry::Severity;
 use ow_session::{
-    MessageKind, NetIdAllocator, PeerView, PlayerInput, ViewRules, build_snapshot, message_kind,
+    LinePace, LineReport, MessageKind, NetIdAllocator, PeerView, PlayerInput, ViewRules,
+    build_snapshot, message_kind,
 };
 use ow_time::{SimClock, Tick};
 use std::collections::BTreeMap;
@@ -17,7 +18,14 @@ use std::collections::BTreeMap;
 pub struct PlayerInputs {
     latest: BTreeMap<PeerId, PlayerInput>,
     gone: Vec<PeerId>,
+    /// For how many ticks nothing has come from whoever plays over a line.
+    silent: BTreeMap<PeerId, u32>,
 }
+
+/// How long controls are held on to when no more come, in seconds. A few that are
+/// late or lost make no difference; after this the line has dropped, and nobody is
+/// to walk or drive on with no one at the controls.
+const HELD_ON_S: f64 = 0.6;
 
 impl PlayerInputs {
     /// The latest controls from one player, if any have arrived.
@@ -40,6 +48,19 @@ impl PlayerInputs {
         self.latest.insert(peer, input);
     }
 
+    /// Lets go of the controls of everyone from whom nothing has come for too long.
+    /// To be called once a tick, of which there are so many a second.
+    fn let_go_of_the_silent(&mut self, tick_hz: f64) {
+        for (peer, silent) in &mut self.silent {
+            *silent = silent.saturating_add(1);
+            if f64::from(*silent) > HELD_ON_S * tick_hz
+                && let Some(input) = self.latest.get_mut(peer)
+            {
+                *input = input.let_go();
+            }
+        }
+    }
+
     fn take(&mut self, events: &[NetEvent], members: Option<&crate::Members>) {
         self.gone.clear();
         for event in events {
@@ -57,11 +78,13 @@ impl PlayerInputs {
                         input.sequence.wrapping_sub(held.sequence) < u32::MAX / 2
                     });
                     if newer {
+                        self.silent.insert(*from, 0);
                         self.latest.insert(*from, input);
                     }
                 }
                 NetEvent::Disconnected(peer, _) => {
                     self.latest.remove(peer);
+                    self.silent.remove(peer);
                     self.gone.push(*peer);
                 }
                 _ => {}
@@ -118,6 +141,53 @@ impl Eyes {
     pub fn forget(&mut self, peer: PeerId) {
         self.places.remove(&peer);
         self.doing.remove(&peer);
+    }
+}
+
+/// How each client's line is doing, as a resource of the server's world. The
+/// server keeps it by what the clients report.
+#[derive(Debug, Clone, Default)]
+pub struct Lines {
+    paces: BTreeMap<PeerId, LinePace>,
+    /// How many ticks pass between what each client is sent and the next. A
+    /// client in this process is not listed.
+    every: BTreeMap<PeerId, u64>,
+}
+
+impl Lines {
+    /// How one client's line is doing, if it has one.
+    pub fn of(&self, peer: PeerId) -> Option<&LinePace> {
+        self.paces.get(&peer)
+    }
+
+    /// Whether what is told anew all the time is to be told to a client at a
+    /// tick. It goes with the news of the world: each makes the other useful.
+    pub fn is_due(&self, peer: PeerId, tick: Tick) -> bool {
+        self.every
+            .get(&peer)
+            .is_none_or(|every| tick.0.is_multiple_of(*every))
+    }
+
+    /// Takes in what clients said at a tick.
+    fn take(&mut self, events: &[NetEvent], tick: Tick, tick_hz: f64, rules: &ViewRules) {
+        for event in events {
+            match event {
+                NetEvent::Message { from, bytes, .. }
+                    if message_kind(bytes) == Some(MessageKind::LineReport) =>
+                {
+                    if let (Some(pace), Ok(report)) =
+                        (self.paces.get_mut(from), LineReport::decode(bytes))
+                    {
+                        pace.heard(&report, tick.0, tick_hz, rules);
+                    }
+                }
+                NetEvent::Disconnected(peer, _) => {
+                    self.paces.remove(peer);
+                    self.every.remove(peer);
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -198,6 +268,7 @@ impl Server {
         world.insert_resource(crate::PlaceAsks::default());
         world.insert_resource(crate::mod_files::ModAsks::default());
         world.insert_resource(crate::LawAsks::default());
+        world.insert_resource(Lines::default());
         world.insert_resource(crate::guises::GuiseAsks::default());
         Self {
             world,
@@ -278,6 +349,11 @@ impl Server {
             ports.telemetry.as_mut(),
             clock.tick().0 as f64 * clock.step_seconds(),
         );
+        let tick_hz = 1.0 / clock.step_seconds();
+        let view_rules = world.resource::<ViewRules>().copied().unwrap_or_default();
+        if let Some(lines) = world.resource_mut::<Lines>() {
+            lines.take(&events, tick, tick_hz, &view_rules);
+        }
         // Only members' controls count, and a member put out this tick
         // is gone as surely as one who left.
         let members = world.resource::<crate::Members>().cloned();
@@ -288,8 +364,12 @@ impl Server {
         world.insert_resource(crate::guises::GuiseAsks::of(&events, members.as_ref()));
         if let Some(inputs) = world.resource_mut::<PlayerInputs>() {
             inputs.take(&events, members.as_ref());
+            if ports.net.capabilities().remote {
+                inputs.let_go_of_the_silent(tick_hz);
+            }
             if let Some(members) = &members {
                 for (peer, _) in members.left() {
+                    inputs.silent.remove(peer);
                     if inputs.latest.remove(peer).is_some() || !inputs.gone.contains(peer) {
                         inputs.gone.push(*peer);
                     }
@@ -312,34 +392,48 @@ impl Server {
         let peers = ports.net.peers();
         views.retain(|peer, _| peers.contains(peer));
         let capabilities = ports.net.capabilities();
-        let tick_hz = 1.0 / clock.step_seconds();
         // A client in this process is told everything on every tick; one
-        // across a network, what is near it and has changed, less often.
-        let rules = if capabilities.remote {
-            world.resource::<ViewRules>().copied().unwrap_or_default()
-        } else {
-            ViewRules::local(tick_hz)
-        };
-        if !peers.is_empty() && tick.0.is_multiple_of(rules.send_every_ticks(tick_hz)) {
+        // across a network, what is near it and has changed, less often, and
+        // no more than its line carries.
+        let view_rules = world.resource::<ViewRules>().copied().unwrap_or_default();
+        let mut lines = world.resource::<Lines>().cloned().unwrap_or_default();
+        let mut due = Vec::new();
+        for peer in &peers {
+            let rules = if capabilities.remote {
+                let pace = lines.paces.entry(*peer).or_default();
+                pace.wait(tick.0, tick_hz, &view_rules);
+                let rules = pace.rules(&view_rules);
+                lines.every.insert(*peer, rules.send_every_ticks(tick_hz));
+                rules
+            } else {
+                ViewRules::local(tick_hz)
+            };
+            if tick.0.is_multiple_of(rules.send_every_ticks(tick_hz)) {
+                due.push((*peer, rules));
+            }
+        }
+        if !due.is_empty() {
             let span = ports.telemetry.begin_span("views");
             let snapshot = build_snapshot(world, tick.0);
             let mut sent_bytes = 0;
-            for peer in peers {
+            for (peer, rules) in due {
                 let eye = world.resource::<Eyes>().and_then(|eyes| eyes.of(peer));
                 let own = world
                     .resource::<Eyes>()
                     .and_then(|eyes| eyes.figure_of(peer));
                 let view = views.entry(peer).or_default();
                 view.set_own(own);
-                for update in view.updates(
+                let updates = view.updates(
                     &snapshot,
                     eye,
                     &rules,
                     tick_hz,
-                    capabilities.max_message_bytes,
-                ) {
+                    capabilities.max_message_bytes.min(capabilities.whole_bytes),
+                );
+                let (count, mut bytes_to_peer) = (updates.len(), 0);
+                for update in updates {
                     let bytes = update.encode();
-                    sent_bytes += bytes.len();
+                    bytes_to_peer += bytes.len();
                     if let Err(error) = ports.net.send(peer, Delivery::Unreliable, bytes) {
                         ports.telemetry.log(
                             Severity::Warning,
@@ -348,12 +442,17 @@ impl Server {
                         );
                     }
                 }
+                if let Some(pace) = lines.paces.get_mut(&peer) {
+                    pace.sent(tick.0, count, bytes_to_peer);
+                }
+                sent_bytes += bytes_to_peer;
             }
             ports.telemetry.end_span(span);
             ports
                 .telemetry
                 .gauge("server.update_bytes", sent_bytes as f64);
         }
+        world.insert_resource(lines);
         ports
             .telemetry
             .gauge("server.entities", world.entity_count() as f64);

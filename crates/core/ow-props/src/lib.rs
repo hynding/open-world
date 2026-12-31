@@ -9,10 +9,13 @@
 //! [`Solid`] holds the shapes the models are put together from.
 
 mod broken;
+mod glow;
+mod measure;
 mod models;
 mod prop;
 mod solid;
 
 pub use broken::{BROKEN_LOOKS, Broken};
+pub use measure::Measure;
 pub use prop::{BURGLAR_ALARM, FIRE_ALARM, Prop, is_fire_alarm};
 pub use solid::{Color, Rim, Solid, round, shade};

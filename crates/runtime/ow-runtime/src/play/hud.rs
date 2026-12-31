@@ -84,6 +84,15 @@ pub(crate) const TOP_LINES_PX: f32 = 2.0 * MARGIN_PX + 2.0 * TEXT_PX + 4.0;
 /// How far a line in the lower middle keeps from the small map, or from the side of the
 /// window, in logical pixels.
 const BESIDE_MAP_PX: f32 = 8.0;
+/// How far from the left the small map ends where it is at the left, with a little room, in
+/// logical pixels.
+pub(crate) const MAP_ENDS_PX: f32 = MARGIN_PX + MAP_SIDE_PX as f32 + BESIDE_MAP_PX;
+/// How far apart the outer ends of the bars of health and stamina are, in logical pixels.
+const BARS_WIDE_PX: f32 = 320.0;
+/// How far up something is tried next where a button is in the way, in logical pixels.
+const STEP_UP_PX: f32 = 8.0;
+/// The least room beside buttons that words are broken for, in logical pixels.
+const LEAST_BESIDE_PX: f32 = 300.0;
 /// A line is not broken for less room than this, in logical pixels.
 const LEAST_ROOM_PX: f32 = 120.0;
 /// How small a line is written at the least that is too long for the window, as a share of the
@@ -201,6 +210,8 @@ pub enum MapShape {
     Friend,
     /// A place marked for the group: a square on its corner.
     Mark,
+    /// Where the player is asked to go: a ring.
+    Goal,
 }
 
 /// Something the small map shows also where it is beyond its edge: there it stands at the
@@ -220,6 +231,15 @@ const SIGN_RIM_PX: f32 = 9.0;
 /// The colours of friends and of marked places on the small map.
 const FRIEND: [u8; 4] = [40, 190, 90, 255];
 const MARKED: [u8; 4] = [255, 214, 40, 255];
+/// The colour of where the player is asked to go: that of the marker that stands there.
+const GOAL: [u8; 4] = [255, 110, 10, 255];
+/// How far inside the rim the middle of the letter for north is, half as wide and half as high
+/// as it is, and how thick its lines are, in the map's pixels.
+const LETTER_IN_PX: f32 = 9.0;
+const LETTER_PX: (f32, f32) = (3.5, 5.0);
+const LETTER_LINE_PX: f32 = 2.4;
+/// What is behind it.
+const RIM_SHADE: [u8; 4] = [16, 18, 22, 255];
 
 /// A small round map, drawn with the player's heading at the top.
 pub struct Minimap {
@@ -459,7 +479,7 @@ impl Minimap {
         self.line((c - 5.0, c + 6.0), (c, c + 2.5), 2.4, PLAYER);
         self.line((c + 5.0, c + 6.0), (c, c + 2.5), 2.4, PLAYER);
 
-        // A rim, with a tick where north is.
+        // A rim, with a letter where north is.
         let rim = half as f32 - 2.0;
         let steps = (self.side * 4) as i32;
         for step in 0..steps {
@@ -471,12 +491,20 @@ impl Minimap {
             );
         }
         let north = (-(sin as f32), -(cos as f32));
-        self.line(
-            (c + north.0 * (rim - 9.0), c + north.1 * (rim - 9.0)),
-            (c + north.0 * rim, c + north.1 * rim),
-            3.5,
-            palette.north,
+        let (x, y) = (
+            c + north.0 * (rim - LETTER_IN_PX),
+            c + north.1 * (rim - LETTER_IN_PX),
         );
+        let (wide, high) = LETTER_PX;
+        // Dark round it, to be read over a bright road.
+        for (width, color) in [
+            (LETTER_LINE_PX + 3.0, RIM_SHADE),
+            (LETTER_LINE_PX, palette.north),
+        ] {
+            self.line((x - wide, y + high), (x - wide, y - high), width, color);
+            self.line((x - wide, y - high), (x + wide, y + high), width, color);
+            self.line((x + wide, y + high), (x + wide, y - high), width, color);
+        }
 
         for sign in signs {
             let (x, y) = pixel(sign.at.latitude_rad, sign.at.longitude_rad);
@@ -488,6 +516,10 @@ impl Minimap {
                     let (color, out) = match sign.shape {
                         MapShape::Friend => (FRIEND, (dx as f32).hypot(dy as f32).round() as i32),
                         MapShape::Mark => (MARKED, dx.abs() + dy.abs()),
+                        MapShape::Goal => {
+                            let out = (dx as f32).hypot(dy as f32).round() as i32;
+                            (if out < 2 { RIM } else { GOAL }, out)
+                        }
                     };
                     if out <= SIGN_REACH_PX {
                         let edge = out == SIGN_REACH_PX;
@@ -793,13 +825,13 @@ impl Hud {
         }
     }
 
-    /// Writes what is at the left of a window `wide_px` logical pixels wide smaller where it
-    /// would reach over the right edge. The lines of a list are as far apart as ever, so one
+    /// Writes what is at one side of a window `wide_px` logical pixels wide smaller where it
+    /// would reach over the other edge. The lines of a list are as far apart as ever, so one
     /// may not be broken in two, and each is pointed at where it was.
     pub fn fit_lines(widgets: &mut [PlacedWidget], wide_px: f32) {
         for placed in widgets {
-            let room_px = wide_px - placed.offset_px[0] - MARGIN_PX;
-            if placed.anchor == Anchor::TopLeft
+            let room_px = wide_px - placed.offset_px[0].abs() - MARGIN_PX;
+            if matches!(placed.anchor, Anchor::TopLeft | Anchor::TopRight)
                 && let Widget::Text { text, size_px, .. } = &mut placed.widget
             {
                 let share = room_px / text_width_px(text, *size_px).max(1.0);
@@ -878,6 +910,128 @@ impl Hud {
         }
     }
 
+    /// Has what is in the lower middle of a window `wide_px` by `high_px` logical pixels keep
+    /// clear of a touch screen's buttons and of the small map: beside them where there is room,
+    /// and above them otherwise. The buttons are as they are for the right hand.
+    pub fn clear_buttons(
+        widgets: &mut Vec<PlacedWidget>,
+        buttons: &[[f32; 4]],
+        (wide_px, high_px): (f32, f32),
+        scale: f32,
+    ) {
+        let (mut lower, others): (Vec<_>, Vec<_>) = std::mem::take(widgets)
+            .into_iter()
+            .partition(|placed| placed.anchor == Anchor::BottomCenter);
+        *widgets = others;
+        let map = widgets
+            .iter()
+            .find_map(|placed| match (placed.anchor, &placed.widget) {
+                (
+                    Anchor::TopLeft,
+                    Widget::Image {
+                        width_px,
+                        height_px,
+                        ..
+                    },
+                ) => Some((
+                    placed.offset_px[0] + *width_px as f32,
+                    placed.offset_px[1] + *height_px as f32,
+                )),
+                _ => None,
+            });
+        // From where to where across the window nothing is between two heights.
+        let room = |top_px: f32, bottom_px: f32| {
+            let from_px = map
+                .filter(|(_, ends_px)| top_px < *ends_px)
+                .map_or(MARGIN_PX, |(right_px, _)| right_px + BESIDE_MAP_PX);
+            let to_px = buttons
+                .iter()
+                .filter(|[_, top, _, bottom]| *top < bottom_px && *bottom > top_px)
+                .map(|[left, ..]| left - BESIDE_MAP_PX)
+                .fold(wide_px - MARGIN_PX, f32::min);
+            (from_px, to_px)
+        };
+        // As near the middle as there is room for.
+        let begins = |(from_px, to_px): (f32, f32), long_px: f32| {
+            ((wide_px - long_px) * 0.5)
+                .min(to_px - long_px)
+                .max(from_px)
+        };
+        // From the lowest up, and the two bars, which are side by side, as one.
+        lower.sort_by(|a, b| b.offset_px[1].total_cmp(&a.offset_px[1]));
+        let mut lift_px = 0.0;
+        let mut bars: Option<f32> = None;
+        for mut placed in lower {
+            if matches!(placed.widget, Widget::Progress { .. }) {
+                let long_px = BARS_WIDE_PX * scale;
+                let left_px = *bars.get_or_insert_with(|| {
+                    let mut at_px = high_px + placed.offset_px[1] - lift_px;
+                    let tall_px = size_of_bar_px(scale);
+                    // The bar itself is under the words.
+                    let fits = |at_px: f32| {
+                        let (from_px, to_px) = room(at_px - tall_px, at_px + tall_px * 0.5);
+                        to_px - from_px >= long_px
+                    };
+                    while !fits(at_px) && at_px > high_px * 0.5 {
+                        at_px -= STEP_UP_PX;
+                        lift_px += STEP_UP_PX;
+                    }
+                    begins(room(at_px - tall_px, at_px + tall_px * 0.5), long_px)
+                });
+                placed.offset_px[0] += left_px - (wide_px - long_px) * 0.5;
+                placed.offset_px[1] -= lift_px;
+                widgets.push(placed);
+                continue;
+            }
+            placed.offset_px[1] -= lift_px;
+            let Widget::Text {
+                text,
+                size_px,
+                color,
+            } = placed.widget
+            else {
+                widgets.push(placed);
+                continue;
+            };
+            let line_px = size_px * LINE_SHARE;
+            let mut left = text;
+            // The last words are the lowest, so that a line more moves only what is above.
+            while !left.is_empty() {
+                let mut at_px = high_px + placed.offset_px[1];
+                let wanted_px = text_width_px(&left, size_px).min(LEAST_BESIDE_PX);
+                let span = loop {
+                    let span = room(at_px - line_px, at_px);
+                    if span.1 - span.0 >= wanted_px || at_px <= high_px * 0.5 {
+                        break span;
+                    }
+                    at_px -= STEP_UP_PX;
+                    lift_px += STEP_UP_PX;
+                    placed.offset_px[1] -= STEP_UP_PX;
+                };
+                let room_px = (span.1 - span.0).max(LEAST_ROOM_PX);
+                let mut parts = broken_to(&left, room_px, size_px);
+                let Some(line) = parts.pop() else {
+                    break;
+                };
+                left = parts.join(" ");
+                let long_px = text_width_px(&line, size_px);
+                widgets.push(PlacedWidget {
+                    anchor: Anchor::BottomCenter,
+                    offset_px: [begins(span, long_px) - wide_px * 0.5, placed.offset_px[1]],
+                    widget: Widget::Text {
+                        text: line,
+                        size_px,
+                        color,
+                    },
+                });
+                if !left.is_empty() {
+                    placed.offset_px[1] -= line_px;
+                    lift_px += line_px;
+                }
+            }
+        }
+    }
+
     /// Moves what the player is told, at the top of a window `wide_px` logical pixels wide,
     /// left until it is clear of what is at the right, such as the time and the weather, and
     /// down until it lies over no text that begins at the left, such as a long task. What is
@@ -892,7 +1046,11 @@ impl Hud {
         let mut left: Vec<[f32; 3]> = widgets
             .iter()
             .filter_map(|placed| {
-                let (width_px, line_px) = text_of(placed, Anchor::TopLeft)?;
+                let is_bar = placed.anchor == Anchor::TopLeft
+                    && matches!(placed.widget, Widget::Progress { .. });
+                // The bar of a task has its words over it.
+                let bar = is_bar.then_some((BAR_WIDE_PX, size_of_bar_px(1.0)));
+                let (width_px, line_px) = text_of(placed, Anchor::TopLeft).or(bar)?;
                 let [x, y] = placed.offset_px;
                 Some([x + width_px, y, y + line_px])
             })
@@ -923,20 +1081,56 @@ impl Hud {
             let Some((width_px, line_px)) = text_of(placed, Anchor::TopCenter) else {
                 continue;
             };
+            // Where what is at the right begins, on the line at `y`.
+            let ends_px = |y: f32| {
+                right
+                    .iter()
+                    .filter(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px)
+                    .map(|[left_px, ..]| left_px - BESIDE_MAP_PX)
+                    .fold(f32::INFINITY, f32::min)
+            };
             let y = placed.offset_px[1];
-            let room_to_px = right
-                .iter()
-                .filter(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px)
-                .map(|[left_px, ..]| left_px - BESIDE_MAP_PX - width_px)
-                .fold(f32::INFINITY, f32::min)
-                .max(MARGIN_PX);
-            placed.offset_px[0] = placed.offset_px[0].min(room_to_px - wide_px * 0.5);
+            let mut width_px = width_px;
+            if ends_px(y) - width_px < MARGIN_PX {
+                // Too long for its own line in a narrow window: it goes where there is most room,
+                // such as beside the money, and is written smaller there.
+                let is_free = |y: f32| {
+                    !left
+                        .iter()
+                        .any(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px)
+                };
+                let best = right
+                    .iter()
+                    .map(|[_, top_px, _]| *top_px)
+                    .filter(|top_px| is_free(*top_px))
+                    .fold(y, |best, top_px| {
+                        if ends_px(top_px) > ends_px(best) {
+                            top_px
+                        } else {
+                            best
+                        }
+                    });
+                let share = ((ends_px(best) - MARGIN_PX) / width_px).clamp(LEAST_SHRUNK, 1.0);
+                placed.offset_px = [f32::INFINITY, best];
+                width_px *= share;
+                if let Widget::Text { size_px, .. } = &mut placed.widget {
+                    *size_px *= share;
+                }
+            }
+            let y = placed.offset_px[1];
+            // Going under what is at the left may bring it beside something else at the right.
+            let fits_px = |y: f32| (ends_px(y) - width_px).max(MARGIN_PX) - wide_px * 0.5;
+            let usual_px = placed.offset_px[0];
+            placed.offset_px[0] = usual_px.min(fits_px(y));
             let from_px = wide_px * 0.5 + placed.offset_px[0];
             for [right_px, top_px, bottom_px] in &left {
                 let y = &mut placed.offset_px[1];
                 if from_px < right_px + BESIDE_MAP_PX && *y < *bottom_px && *y + line_px > *top_px {
                     *y = bottom_px + BESIDE_MAP_PX;
                 }
+            }
+            if placed.offset_px[1] > y {
+                placed.offset_px[0] = usual_px.min(fits_px(placed.offset_px[1]));
             }
         }
     }
@@ -1650,6 +1844,24 @@ mod tests {
     }
 
     #[test]
+    fn north_is_a_letter_and_the_next_place_to_go_to_a_ring() {
+        let place = Geodetic::from_degrees(34.0, -118.5, 0.0);
+        let goal = [MapSign {
+            at: Geodetic::from_degrees(34.0, -118.499, 0.0), // 92 m
+            shape: MapShape::Goal,
+        }];
+        let count = |signs: &[MapSign], color: [u8; 4]| {
+            let mut map = Minimap::new(160, 200.0);
+            map.draw(place, 0.0, [].into_iter(), (&[], signs), &[], |_, _| false);
+            let all = (0..160).flat_map(|y| (0..160).map(move |x| (x, y)));
+            all.filter(|(x, y)| map.pixel(*x, *y) == color).count()
+        };
+        assert!(count(&goal, GOAL) > 20);
+        assert_eq!(count(&[], GOAL), 0);
+        assert!(count(&[], Palette::USUAL.north) > 30);
+    }
+
+    #[test]
     fn the_map_turns_with_the_heading_and_shows_roads_water_and_marks() {
         let center = Geodetic::from_degrees(34.0, -118.5, 0.0);
         // 0.001 degrees of latitude is about 111 m.
@@ -1897,6 +2109,87 @@ mod tests {
     }
 
     #[test]
+    fn a_long_place_name_at_the_right_is_written_smaller_in_a_narrow_window() {
+        let size_px = 14.0;
+        let mut widgets = [PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-MARGIN_PX, MARGIN_PX],
+            widget: Widget::Text {
+                text: "Los Angeles, California, United States of America   33.9 N".to_owned(),
+                size_px,
+                color: WHITE,
+            },
+        }];
+        Hud::fit_lines(&mut widgets, 390.0);
+        let Widget::Text { text, size_px, .. } = &widgets[0].widget else {
+            panic!("{widgets:?}");
+        };
+        assert!(text_width_px(text, *size_px) <= 390.0 - 2.0 * MARGIN_PX + 0.1);
+    }
+
+    #[test]
+    fn beside_the_buttons_of_a_touch_screen_nothing_lies_under_them() {
+        let mut hud = Hud::new();
+        hud.set_crowded(true);
+        let status = PlayerStatus {
+            activity: PlayerActivity::OnFoot,
+            prompt: "A cat. It may be yours for a pet treat, and it would come along".to_owned(),
+            injuries: [200, 0, 0, 0],
+            ..PlayerStatus::default()
+        };
+        // Phones held both ways, and a tablet.
+        for (wide_px, high_px) in [
+            (844.0, 390.0),
+            (667.0, 375.0),
+            (390.0, 844.0),
+            (820.0, 1180.0),
+        ] {
+            let corner = |left: f32, up: f32, radius: f32| {
+                let (x, y) = (wide_px - left, high_px - 45.0 - up);
+                [x - radius, y - radius, x + radius, y + radius]
+            };
+            let buttons = [
+                corner(68.0, 68.0, 40.0),
+                corner(66.0, 160.0, 32.0),
+                corner(236.0, 52.0, 28.0),
+                corner(222.0, 126.0, 28.0),
+            ];
+            let mut widgets = hud.widgets(&status, None, "");
+            let words = |widgets: &[PlacedWidget]| {
+                let mut lines: Vec<(f32, String)> = widgets
+                    .iter()
+                    .filter(|placed| placed.anchor == Anchor::BottomCenter)
+                    .filter_map(|placed| match &placed.widget {
+                        Widget::Text { text, .. } => Some((placed.offset_px[1], text.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let lines: Vec<String> = lines.into_iter().map(|(_, text)| text).collect();
+                lines.join(" ")
+            };
+            let said = words(&widgets);
+            Hud::clear_buttons(&mut widgets, &buttons, (wide_px, high_px), 1.0);
+            assert_eq!(words(&widgets), said, "no word is lost or out of order");
+            for placed in &widgets {
+                let long_px = match &placed.widget {
+                    _ if placed.anchor != Anchor::BottomCenter => continue,
+                    Widget::Text { text, size_px, .. } => text_width_px(text, *size_px),
+                    _ => BAR_WIDE_PX,
+                };
+                let left_px = wide_px * 0.5 + placed.offset_px[0];
+                let bottom_px = high_px + placed.offset_px[1];
+                assert!(left_px >= 0.0 && left_px + long_px <= wide_px, "{placed:?}");
+                for [left, top, right, bottom] in buttons {
+                    let is_beside = left_px + long_px <= left || left_px >= right;
+                    let is_above = bottom_px <= top || bottom_px - TEXT_PX >= bottom;
+                    assert!(is_beside || is_above, "{wide_px} {placed:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn on_a_phone_how_a_vehicle_goes_lies_over_nothing() {
         let mut hud = Hud::new();
         hud.set_crowded(true);
@@ -1943,11 +2236,13 @@ mod tests {
         assert!(prompt_lines("").is_empty());
         assert_eq!(prompt_lines("Press E to drive"), ["Press E to drive"]);
         assert_eq!(
-            prompt_lines("You knocked someone down. Fine: $75.00. Someone has called the police."),
+            prompt_lines(
+                "You knocked someone down. Fine: $75.00. Once more, and the police will come."
+            ),
             [
                 "You knocked someone down.",
                 "Fine: $75.00.",
-                "Someone has called the police."
+                "Once more, and the police will come."
             ]
         );
     }
@@ -2049,6 +2344,49 @@ mod tests {
         };
         assert!(left_px(560.0) >= MARGIN_PX);
         assert_eq!(left_px(1_280.0), 640.0);
+    }
+
+    #[test]
+    fn what_a_player_is_told_goes_beside_the_money_in_a_phone_held_upright() {
+        let at_right = |text: &str, y: f32| PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-MARGIN_PX, y],
+            widget: Widget::Text {
+                text: text.to_owned(),
+                size_px: 16.0,
+                color: WHITE,
+            },
+        };
+        let words = "On foot. Walk: the stick. Jump or climb: Jump";
+        for wide_px in [390.0, 500.0, 820.0] {
+            let mut widgets = vec![
+                at_right("$250.00", MARGIN_PX),
+                at_right("12:36  partly cloudy, 23 C", MARGIN_PX + 28.0),
+                Hud::told(words.to_owned()),
+            ];
+            Hud::clear_task(&mut widgets, wide_px);
+            let boxes: Vec<[f32; 4]> = widgets
+                .iter()
+                .map(|placed| {
+                    let Widget::Text { text, size_px, .. } = &placed.widget else {
+                        panic!("all are words");
+                    };
+                    let long_px = text_width_px(text, *size_px);
+                    let [x, y] = placed.offset_px;
+                    let from_px = match placed.anchor {
+                        Anchor::TopRight => wide_px + x - long_px,
+                        _ => wide_px * 0.5 + x,
+                    };
+                    [from_px, y, from_px + long_px, y + size_px * LINE_SHARE]
+                })
+                .collect();
+            let told = boxes[2];
+            assert!(told[0] >= 0.0, "{wide_px}: {told:?}");
+            for other in &boxes[..2] {
+                let is_clear = told[2] <= other[0] || told[3] <= other[1] || other[3] <= told[1];
+                assert!(is_clear, "{wide_px}: {told:?} over {other:?}");
+            }
+        }
     }
 
     #[test]
@@ -2225,6 +2563,26 @@ mod tests {
         };
         assert_eq!(radio_at_px(1280.0), 56.0);
         assert!(radio_at_px(480.0) >= 50.0 + 16.0 * LINE_SHARE);
+        // What is told goes under the task, and there makes way for the radio.
+        let mut widgets = [
+            line(Anchor::TopLeft, 14.0, 42.0, &"a long task ".repeat(8)),
+            line(
+                Anchor::TopRight,
+                -14.0,
+                64.0,
+                "Radio: off   (, and . turn the dial)",
+            ),
+            Hud::told("Driving. Go and brake with W and S, steer with A and D.".to_owned()),
+        ];
+        Hud::clear_task(&mut widgets, 1280.0);
+        let radio_from_px = 1280.0 - 14.0 - text_width_px(&"x".repeat(36), 16.0);
+        let told_px = text_width_px(&"x".repeat(55), TEXT_PX);
+        let [x, y] = widgets[2].offset_px;
+        assert!(y > 42.0 + 16.0, "{y}");
+        assert!(
+            (widgets[1].offset_px[1] - y).abs() > 16.0 || 640.0 + x + told_px < radio_from_px,
+            "{x}"
+        );
     }
 
     #[test]

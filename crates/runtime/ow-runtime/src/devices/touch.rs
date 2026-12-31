@@ -56,6 +56,10 @@ const OFFERED: usize = 7;
 /// The buttons along the top right: how far down, how far apart and their
 /// radius, in logical pixels.
 const TOP: (f32, f32, f32) = (104.0, 60.0, 25.0);
+/// How far from the right the middle of the first of them is, in logical pixels.
+const TOP_FROM_SIDE_PX: f32 = 40.0;
+/// How far up from the bottom the buttons for the right thumb reach, in logical pixels.
+const THUMB_HIGH_PX: f32 = 192.0;
 
 /// What the right thumb has to press while taking pictures.
 const PICTURING: &[(&str, Key)] = &[
@@ -179,8 +183,14 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     let (width, height) = size(moment.viewport);
     let top = |labels: &[(&str, Key)]| -> Vec<Button> {
         let (down, apart, radius_px) = TOP;
-        // A narrow screen has them in more than one row.
-        let in_row = ((width - 40.0 - radius_px) / apart).max(0.0) as usize + 1;
+        // A narrow screen has them in more than one row, beside the small map.
+        let map_px = if moment.activity.is_some() {
+            crate::play::MAP_ENDS_PX
+        } else {
+            0.0
+        };
+        let room_px = width - map_px - TOP_FROM_SIDE_PX - radius_px;
+        let in_row = (room_px / apart).max(0.0) as usize + 1;
         labels
             .iter()
             .enumerate()
@@ -188,7 +198,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
                 label: (*label).to_owned(),
                 key: *key,
                 at: (
-                    width - 40.0 - apart * (place % in_row) as f32,
+                    width - TOP_FROM_SIDE_PX - apart * (place % in_row) as f32,
                     down + apart * (place / in_row) as f32,
                 ),
                 radius_px,
@@ -259,6 +269,15 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         labels.push(("Runs", Key::U));
     }
     let mut buttons = top(&labels);
+    // Clear of the credits, as far as the buttons at the top leave room for it.
+    let top_px = buttons
+        .iter()
+        .map(|button| button.at.1 + button.radius_px)
+        .fold(0.0, f32::max);
+    let below_px = moment
+        .below_px
+        .min(height - top_px - THUMB_HIGH_PX)
+        .max(0.0);
     let mut place = |slot: usize, label: &str, key: Key| {
         if let Some((left, up, radius_px)) = THUMB.get(slot)
             && (slot < 6 || width >= ROOMY_PX || slot == OFFERED)
@@ -266,7 +285,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             buttons.push(Button {
                 label: label.to_owned(),
                 key,
-                at: (width - left, height - up),
+                at: (width - left, height - below_px - up),
                 radius_px: *radius_px,
             });
         }
@@ -342,6 +361,8 @@ pub(super) struct Touches {
     taps: Vec<Key>,
     /// Where the world was tapped since last read.
     pokes: Vec<(f32, f32)>,
+    /// How far fingers that looked around and are gone went after they were last read.
+    left: (f32, f32),
     discs: Vec<Disc>,
 }
 
@@ -402,6 +423,10 @@ impl Touches {
                         && moved <= POKE_PX
                     {
                         self.pokes.push(finger.at);
+                    } else if finger.id == id && finger.role == Role::Look {
+                        // A quick swipe may be over within one frame.
+                        self.left.0 += finger.at.0 - finger.was.0;
+                        self.left.1 += finger.at.1 - finger.was.1;
                     }
                     finger.id != id
                 });
@@ -538,8 +563,16 @@ impl Touches {
                     );
                 }
             }
-            [] => {}
+            [] => {
+                let (dx, dy) = std::mem::take(&mut self.left);
+                if way.is_none() {
+                    steering.pulled = (dx / height.max(1.0), dy / height.max(1.0));
+                } else {
+                    turn(&mut steering, dx, dy);
+                }
+            }
         }
+        self.left = (0.0, 0.0);
         for finger in &mut self.fingers {
             finger.was = finger.at;
         }

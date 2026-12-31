@@ -168,6 +168,8 @@ pub enum MessageKind {
     GuiseAsk,
     /// A [`crate::WorldLaws`]: rules asked for or told of while playing.
     Laws,
+    /// A [`crate::LineReport`]: what a client has heard of late.
+    LineReport,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -200,6 +202,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::PLACE_ASK_MAGIC => Some(MessageKind::PlaceAsk),
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
+        magic if magic == crate::LINE_REPORT_MAGIC => Some(MessageKind::LineReport),
         _ => None,
     }
 }
@@ -264,6 +267,19 @@ pub struct PlayerInput {
 }
 
 impl PlayerInput {
+    /// These controls let go of: nothing is held, and whoever or whatever they move
+    /// comes to rest by itself. What was pressed stays counted.
+    pub fn let_go(self) -> Self {
+        Self {
+            forward: 0.0,
+            right: 0.0,
+            looked_rad: 0.0,
+            sprint: false,
+            jump: false,
+            ..self
+        }
+    }
+
     /// Encodes the input to bytes.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = ByteWriter::new();

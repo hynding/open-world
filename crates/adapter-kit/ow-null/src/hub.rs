@@ -4,7 +4,9 @@
 //! The hub keeps its own time, moved on only by [`NetHub::advance`], so
 //! a check that uses it is the same on every run. A message is handed
 //! over once the hub's time has passed the moment it was sent by the
-//! link's delay. Unreliable messages may be lost, by a seeded draw.
+//! link's delay. Unreliable messages may be lost, by a seeded draw, and
+//! overtake each other where the delay varies. A reliable one that is lost
+//! can be made to come later instead, and holds up those behind it.
 
 use ow_math::SeededRng;
 use ow_port_net::{Delivery, NetCapabilities, NetError, NetEvent, NetPort, PeerId};
@@ -19,8 +21,23 @@ const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 pub struct LinkQuality {
     /// How long a message takes one way, in seconds.
     pub delay_seconds: f64,
-    /// The share of unreliable messages that are lost, 0 to 1.
+    /// The share of messages that are lost, 0 to 1. A reliable one is never
+    /// lost, but see [`Self::sends_again`].
     pub loss: f64,
+    /// Whether a reliable message can be lost as well and is sent again, which
+    /// takes time, as over a real line. Otherwise all of them come at once.
+    pub sends_again: bool,
+    /// The most that is added to the delay of a message, in seconds. How
+    /// much is drawn for each.
+    pub jitter_seconds: f64,
+    /// How much the link carries each way, in bytes a second.
+    pub bytes_per_second: f64,
+    /// How long a message may wait for the ones before it to leave a slow
+    /// link, in seconds. An unreliable one that would wait longer is lost.
+    pub queue_seconds: f64,
+    /// Whether everything goes one behind the other, as over a WebSocket:
+    /// nothing is lost, and whatever is late holds up all that follows.
+    pub in_one_stream: bool,
 }
 
 impl LinkQuality {
@@ -28,8 +45,31 @@ impl LinkQuality {
     pub const PERFECT: Self = Self {
         delay_seconds: 0.0,
         loss: 0.0,
+        sends_again: false,
+        jitter_seconds: 0.0,
+        bytes_per_second: f64::INFINITY,
+        queue_seconds: 1.0,
+        in_one_stream: false,
     };
+
+    /// These, with whatever makes no sense put right.
+    fn sound(self) -> Self {
+        let seconds = |value: f64| if value > 0.0 { value } else { 0.0 };
+        Self {
+            delay_seconds: seconds(self.delay_seconds),
+            loss: seconds(self.loss).min(1.0),
+            sends_again: self.sends_again,
+            jitter_seconds: seconds(self.jitter_seconds),
+            bytes_per_second: self.bytes_per_second.max(1.0),
+            queue_seconds: seconds(self.queue_seconds),
+            in_one_stream: self.in_one_stream,
+        }
+    }
 }
+
+/// How long it takes at the least to find out that a message was lost, in
+/// seconds: as long as the stream of most systems waits.
+const FOUND_OUT_S: f64 = 0.2;
 
 struct Waiting {
     due_seconds: f64,
@@ -41,13 +81,30 @@ struct End {
     connected: bool,
     /// Whether the wire to it has gone dead, which neither end is told.
     silent: bool,
+    /// Until when its wire carries nothing, in seconds.
+    held_until: f64,
+    /// What goes to it and what comes from it.
+    ways: [Way; 2],
+    /// What is on its way to it, soonest first.
     inbox: VecDeque<Waiting>,
+}
+
+/// One direction of a client's link.
+#[derive(Default, Clone, Copy)]
+struct Way {
+    /// When the last message sent will have left, in seconds.
+    free: f64,
+    /// When the last that others must wait behind arrives, in seconds.
+    behind: f64,
 }
 
 struct Hub {
     now_seconds: f64,
     quality: LinkQuality,
+    /// Decides which unreliable messages are lost.
     rng: SeededRng,
+    /// Decides how late messages are, and which reliable ones are sent again.
+    late: SeededRng,
     /// Every end there has been, by its identifier. The server is 0.
     ends: BTreeMap<PeerId, End>,
     next_client: u64,
@@ -56,11 +113,58 @@ struct Hub {
 }
 
 impl Hub {
-    fn deliver(&mut self, to: PeerId, event: NetEvent, delay_seconds: f64) {
-        let due_seconds = self.now_seconds + delay_seconds;
+    fn deliver(&mut self, to: PeerId, event: NetEvent, due_seconds: f64) {
         if let Some(end) = self.ends.get_mut(&to).filter(|end| !end.silent) {
-            end.inbox.push_back(Waiting { due_seconds, event });
+            let after = end
+                .inbox
+                .partition_point(|waiting| waiting.due_seconds <= due_seconds);
+            end.inbox.insert(after, Waiting { due_seconds, event });
         }
+    }
+
+    /// When a message of this size sent now over a client's link arrives, in
+    /// seconds, or `None` if it is lost.
+    fn arrives(
+        &mut self,
+        client: PeerId,
+        to_client: bool,
+        delivery: Delivery,
+        bytes: usize,
+    ) -> Option<f64> {
+        let quality = self.quality;
+        let must_come = delivery == Delivery::ReliableOrdered || quality.in_one_stream;
+        if !must_come && quality.loss > 0.0 && self.rng.chance(quality.loss) {
+            return None;
+        }
+        let now = self.now_seconds;
+        let end = self.ends.get_mut(&client)?;
+        let held = end.held_until > now;
+        let way = &mut end.ways[usize::from(to_client)];
+        let leaves = way.free.max(now);
+        if !must_come && (held || leaves - now > quality.queue_seconds) {
+            return None;
+        }
+        way.free = leaves + bytes as f64 / quality.bytes_per_second;
+        let mut arrives = way.free + quality.delay_seconds;
+        if quality.jitter_seconds > 0.0 {
+            arrives += self.late.next_f64() * quality.jitter_seconds;
+        }
+        if must_come {
+            let again_s = quality.delay_seconds * 2.0 + FOUND_OUT_S;
+            if held {
+                arrives = arrives.max(end.held_until + quality.delay_seconds + FOUND_OUT_S);
+            }
+            // Not for ever, whatever the link is like.
+            for _ in 0..8 {
+                if !quality.sends_again || !self.late.chance(quality.loss) {
+                    break;
+                }
+                arrives += again_s;
+            }
+            way.behind = way.behind.max(arrives);
+            arrives = way.behind;
+        }
+        Some(arrives)
     }
 
     fn connected(&self, peer: PeerId) -> bool {
@@ -74,16 +178,26 @@ impl Hub {
         if let Some(end) = self.ends.get_mut(&client) {
             end.connected = false;
         }
-        self.deliver(
-            NetHub::SERVER,
-            NetEvent::Disconnected(client, why_server.to_owned()),
-            0.0,
-        );
-        self.deliver(
-            client,
-            NetEvent::Disconnected(NetHub::SERVER, why_client.to_owned()),
-            0.0,
-        );
+        for (at, from, why) in [
+            (NetHub::SERVER, client, why_server),
+            (client, NetHub::SERVER, why_client),
+        ] {
+            // What was on its way comes first: it is often why.
+            let last_s = self.last_from(at, from).unwrap_or(self.now_seconds);
+            self.deliver(
+                at,
+                NetEvent::Disconnected(from, why.to_owned()),
+                last_s.max(self.now_seconds),
+            );
+        }
+    }
+
+    /// When the last message on its way from one end to another arrives.
+    fn last_from(&self, at: PeerId, peer: PeerId) -> Option<f64> {
+        let mut inbox = self.ends.get(&at)?.inbox.iter().rev();
+        inbox
+            .find(|waiting| matches!(waiting.event, NetEvent::Message { from, .. } if from == peer))
+            .map(|waiting| waiting.due_seconds)
     }
 }
 
@@ -111,8 +225,7 @@ impl NetHub {
             Self::SERVER,
             End {
                 connected: true,
-                silent: false,
-                inbox: VecDeque::new(),
+                ..End::default()
             },
         );
         Self {
@@ -120,6 +233,7 @@ impl NetHub {
                 now_seconds: 0.0,
                 quality: LinkQuality::PERFECT,
                 rng: SeededRng::new(seed),
+                late: SeededRng::new(seed ^ 0x1A7E),
                 ends,
                 next_client: 1,
                 carried: BTreeMap::new(),
@@ -145,12 +259,12 @@ impl NetHub {
             id,
             End {
                 connected: true,
-                silent: false,
-                inbox: VecDeque::new(),
+                ..End::default()
             },
         );
-        hub.deliver(Self::SERVER, NetEvent::Connected(id), 0.0);
-        hub.deliver(id, NetEvent::Connected(Self::SERVER), 0.0);
+        let now = hub.now_seconds;
+        hub.deliver(Self::SERVER, NetEvent::Connected(id), now);
+        hub.deliver(id, NetEvent::Connected(Self::SERVER), now);
         drop(hub);
         HubNet {
             hub: Arc::clone(&self.hub),
@@ -160,10 +274,7 @@ impl NetHub {
 
     /// Sets how every link behaves from now on.
     pub fn set_quality(&self, quality: LinkQuality) {
-        lock(&self.hub).quality = LinkQuality {
-            delay_seconds: quality.delay_seconds.max(0.0),
-            loss: quality.loss.clamp(0.0, 1.0),
-        };
+        lock(&self.hub).quality = quality.sound();
     }
 
     /// Moves the hub's time on by `seconds`.
@@ -182,6 +293,17 @@ impl NetHub {
     pub fn fall_silent(&self, client: PeerId) {
         if let Some(end) = lock(&self.hub).ends.get_mut(&client) {
             end.silent = true;
+        }
+    }
+
+    /// Has the wire to a client carry nothing for `seconds`, as in a tunnel, and
+    /// then go on. Neither end is told. What must arrive comes afterwards; the
+    /// rest is lost.
+    pub fn hold(&self, client: PeerId, seconds: f64) {
+        let mut hub = lock(&self.hub);
+        let until = hub.now_seconds + seconds.max(0.0);
+        if let Some(end) = hub.ends.get_mut(&client) {
+            end.held_until = until;
         }
     }
 
@@ -210,6 +332,7 @@ impl NetPort for HubNet {
         NetCapabilities {
             adapter_name: "hub".to_owned(),
             max_message_bytes: MAX_MESSAGE_BYTES,
+            whole_bytes: MAX_MESSAGE_BYTES,
             // It stands in for a real network, delays, losses and all.
             remote: true,
         }
@@ -232,10 +355,11 @@ impl NetPort for HubNet {
         if hub.ends.get(&from).is_some_and(|end| end.silent) {
             return Ok(());
         }
-        let quality = hub.quality;
-        if delivery == Delivery::Unreliable && quality.loss > 0.0 && hub.rng.chance(quality.loss) {
+        let to_client = from == NetHub::SERVER;
+        let client = if to_client { to } else { from };
+        let Some(due_seconds) = hub.arrives(client, to_client, delivery, bytes.len()) else {
             return Ok(());
-        }
+        };
         *hub.carried.entry(to).or_insert(0) += bytes.len() as u64;
         hub.deliver(
             to,
@@ -244,7 +368,7 @@ impl NetPort for HubNet {
                 delivery,
                 bytes,
             },
-            quality.delay_seconds,
+            due_seconds,
         );
         Ok(())
     }
@@ -263,7 +387,6 @@ impl NetPort for HubNet {
             return Vec::new();
         };
         let mut events = Vec::new();
-        // Everything waits its turn, so reliable messages stay in order.
         while end
             .inbox
             .front()
@@ -353,7 +476,7 @@ mod tests {
         let _ = (server.poll(), client.poll());
         hub.set_quality(LinkQuality {
             delay_seconds: 0.15,
-            loss: 0.0,
+            ..LinkQuality::PERFECT
         });
         for i in 0..5u8 {
             client
@@ -381,8 +504,9 @@ mod tests {
             let mut client = hub.join();
             let _ = (server.poll(), client.poll());
             hub.set_quality(LinkQuality {
-                delay_seconds: 0.0,
                 loss: 0.5,
+                sends_again: true,
+                ..LinkQuality::PERFECT
             });
             for i in 0..100u8 {
                 server
@@ -392,6 +516,8 @@ mod tests {
                     .send(client.id(), Delivery::ReliableOrdered, vec![200])
                     .unwrap();
             }
+            // Those that must arrive are sent again.
+            hub.advance(10.0);
             messages(client.poll())
         };
         let first = run();
@@ -451,5 +577,85 @@ mod tests {
         server.disconnect(client.id());
         assert_eq!(server.poll().len(), 1);
         assert!(client.poll().is_empty());
+    }
+
+    /// Sends numbered messages 20 ms apart over a link of this quality and gives,
+    /// for each that arrived, when it was sent and how much later it came.
+    fn sent_over(quality: LinkQuality, delivery: Delivery, bytes: usize) -> Vec<(u8, f64)> {
+        let hub = NetHub::new(3);
+        let (mut server, mut client) = (hub.server(), hub.join());
+        let _ = (server.poll(), client.poll());
+        hub.set_quality(quality);
+        let mut came = Vec::new();
+        for step in 0..400_u32 {
+            if step % 4 == 0 && step < 200 {
+                let message = vec![(step / 4) as u8; bytes];
+                server.send(client.id(), delivery, message).unwrap();
+            }
+            for (_, message) in messages(client.poll()) {
+                let sent = f64::from(message[0]) * 0.02;
+                came.push((message[0], f64::from(step) * 0.005 - sent));
+            }
+            hub.advance(0.005);
+        }
+        came
+    }
+
+    #[test]
+    fn a_link_that_varies_mixes_up_what_may_be_lost_and_nothing_else() {
+        let uneven = LinkQuality {
+            delay_seconds: 0.05,
+            jitter_seconds: 0.1,
+            loss: 0.1,
+            sends_again: true,
+            ..LinkQuality::PERFECT
+        };
+        let in_order = |came: &[(u8, f64)]| came.is_sorted_by_key(|(number, _)| *number);
+        let loose = sent_over(uneven, Delivery::Unreliable, 10);
+        assert!(!in_order(&loose) && loose.len() < 50, "{loose:?}");
+        assert!(loose.iter().all(|(_, s)| (0.049..0.16).contains(s)));
+        let firm = sent_over(uneven, Delivery::ReliableOrdered, 10);
+        assert!(in_order(&firm) && firm.len() == 50, "{firm:?}");
+        assert!(firm.iter().any(|(_, s)| *s > 0.3), "one was sent again");
+        let stream = LinkQuality {
+            in_one_stream: true,
+            ..uneven
+        };
+        let all = sent_over(stream, Delivery::Unreliable, 10);
+        assert!(in_order(&all) && all.len() == 50, "{all:?}");
+    }
+
+    #[test]
+    fn a_slow_link_has_messages_wait_and_then_loses_them() {
+        let slow = LinkQuality {
+            // Half of what is sent.
+            bytes_per_second: 25_000.0,
+            queue_seconds: 0.2,
+            ..LinkQuality::PERFECT
+        };
+        let came = sent_over(slow, Delivery::Unreliable, 1_000);
+        let longest = came.iter().map(|(_, s)| *s).fold(0.0, f64::max);
+        assert!((0.2..0.26).contains(&longest), "{longest} s");
+        assert!((25..40).contains(&came.len()), "{} came", came.len());
+    }
+
+    #[test]
+    fn a_wire_held_for_a_while_goes_on_and_brings_what_must_come() {
+        let hub = NetHub::new(1);
+        let (mut server, mut client) = (hub.server(), hub.join());
+        let _ = (server.poll(), client.poll());
+        hub.hold(client.id(), 2.0);
+        for delivery in [Delivery::Unreliable, Delivery::ReliableOrdered] {
+            server.send(client.id(), delivery, vec![1]).unwrap();
+            client.send(NetHub::SERVER, delivery, vec![1]).unwrap();
+        }
+        hub.advance(1.9);
+        assert!(server.poll().is_empty() && client.poll().is_empty());
+        hub.advance(0.5);
+        assert_eq!((server.poll().len(), client.poll().len()), (1, 1));
+        client
+            .send(NetHub::SERVER, Delivery::Unreliable, vec![2])
+            .unwrap();
+        assert_eq!(server.poll().len(), 1);
     }
 }

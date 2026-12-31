@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use super::globe_clouds::GlobeClouds;
 use crate::airliners::AirRoute;
 use crate::body::Fineness;
 use crate::dates::moment_text;
@@ -89,10 +90,13 @@ use crate::earth::{
 use crate::garbage_truck_mesh::reached_m;
 use crate::play::building::Site;
 use crate::play::lamps::shown_by;
-use crate::play::round_of_tile;
 use crate::play::runs::RunsAsk;
 use crate::play::sound::{FixedSound, FromMods, Hearing, Ride, SoundScene, Underfoot};
-use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
+use crate::play::{
+    CameraRoom, Hud, MapShape, MapSign, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode,
+    WorldSound,
+};
+use crate::play::{is_marker, round_of_tile};
 use crate::sea::swell_trains;
 use crate::telescope_mesh::LOOKS_FROM_M;
 use crate::voyages::SeaRoute;
@@ -116,7 +120,7 @@ use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
 use ow_session::{
     Appearance, Dents, NetId, PlayerActivity, PlayerStatus, ReplicatedEntity, Snapshot, StandIn,
 };
-use ow_sky::WorldTime;
+use ow_sky::{WorldTime, sun_direction};
 use ow_sound::NoiseKind;
 use ow_terrain::{Ground, TerrainTile};
 use ow_traffic::Lamp;
@@ -128,6 +132,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_3;
 
+/// How far round from the way somebody on a drop tower faces the view of them is, in radians:
+/// from outside and beside them, with the tower at one side and the coast at the other.
+const BESIDE_MAST_RAD: f64 = 1.9;
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
 const BONNET: (f32, f32) = (0.3, 0.33);
@@ -145,6 +152,8 @@ const FAR_FOCUS_M: f64 = 300.0;
 const NAMED_WITHIN_M: f64 = 120.0;
 /// Something no farther than this over or under the land, in metres, stands on it.
 const ON_LAND_WITHIN_M: f64 = 0.9;
+/// The weather is clear for whoever looks from space with less of the sky in cloud than this.
+const CLEAR_COVER: f64 = 0.1;
 /// Once detail is this many times coarser than the tier's own, because the
 /// device cannot keep up, the sun's shadows go too.
 const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
@@ -231,9 +240,8 @@ const ARRIVED_WITHIN_M: f64 = 12.0;
 const SET_DOWN_BEYOND_M: f64 = 60.0;
 /// How little they go from one frame to the next once they are there, in metres.
 const SET_DOWN_WITHIN_M: f64 = 1.0;
-/// How long a line about the search stays up once there is no way to
-/// show, in frames.
-const NOTICE_FRAMES: u32 = 300;
+/// How long something the player is told stays up, in seconds.
+const NOTICE_S: f64 = 6.0;
 /// How a list tells players to choose, and what those with only a screen are told instead.
 const BY_NUMBER: &str = "Choose by number";
 const TAP_ONE: &str = "Tap one to choose it";
@@ -397,8 +405,8 @@ pub struct EarthViewer {
     roam: Roam,
     /// The names and borders of the world.
     atlas: AtlasLayer,
-    /// What to say about the pins when nobody plays, and for how many frames.
-    pins_said: (String, u32),
+    /// What to say about the pins when nobody plays, and for how many more seconds.
+    pins_said: (String, f64),
     /// True until the first view has loaded or the player moves: the
     /// camera keeps returning to its starting height, so that a start at
     /// street level is not left hanging where coarse early terrain pushed it.
@@ -429,6 +437,7 @@ pub struct EarthViewer {
     docks: DockLayer,
     lawn: LawnLayer,
     clouds: CloudLayer,
+    globe_clouds: GlobeClouds,
     rain: RainLayer,
     wakes: WakeLayer,
     spouts: SpoutLayer,
@@ -545,6 +554,8 @@ const MOVED_M: f64 = 2.0;
 const CUT_OFF_TOLD_S: std::ops::Range<f64> = 3.0..12.0;
 /// What they are told.
 const CUT_OFF: &str = "Parts of the map cannot be loaded. Trying again...";
+/// How often the log says how the line to the server does, in seconds.
+const LINE_TOLD_EVERY_S: f64 = 10.0;
 
 /// The names of those heard speaking now.
 fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
@@ -610,6 +621,10 @@ struct Play {
     voice: VoiceChat,
     /// Who the log was last told is speaking.
     speaking_told: Vec<String>,
+    /// For how long the line to the server has been watched since it was last
+    /// told of, in seconds, and what had been counted then: frames, uneven frames,
+    /// frames of speech and those of them that were made up.
+    line_told: (f64, [u64; 4]),
     /// Where each car drawn was first seen, in Earth-centred metres.
     cars_seen: BTreeMap<NetId, DVec3>,
     /// Where the followed entity was last seen.
@@ -638,8 +653,8 @@ struct Play {
     guide_drawn: Option<(MeshHandle, InstanceHandle)>,
     guide_materials: [Option<MaterialHandle>; 2],
     /// Something to say about the search when there is no way to show,
-    /// and for how many more frames.
-    notice: (String, u32),
+    /// and for how many more seconds.
+    notice: (String, f64),
     /// How many things the host has had to tell that were taken in.
     notices_seen: u64,
     /// The money the player was last seen to have, so a change can be logged.
@@ -669,6 +684,7 @@ impl Play {
             hears_film: false,
             voice: VoiceChat::new(config.voice),
             speaking_told: Vec::new(),
+            line_told: (0.0, [0; 4]),
             cars_seen: BTreeMap::new(),
             followed: None,
             told_at: None,
@@ -683,7 +699,7 @@ impl Play {
             guide_age: 0,
             guide_drawn: None,
             guide_materials: [None; 2],
-            notice: (String::new(), 0),
+            notice: (String::new(), 0.0),
             notices_seen: 0,
             talk: (0, 0.0),
             session_told: (false, 0, None),
@@ -695,7 +711,7 @@ impl Play {
 
     /// Shows the way to a place from the next frame on.
     fn lead_to(&mut self, name: String, target: Geodetic) {
-        self.notice = (String::new(), 0);
+        self.notice = (String::new(), 0.0);
         self.guide = Some(Guide {
             name,
             target,
@@ -810,6 +826,15 @@ impl Play {
     }
 }
 
+/// The markers that stand where a player is asked to go, as signs for the small map.
+fn goals_on_map(snapshot: &Snapshot) -> impl Iterator<Item = MapSign> + '_ {
+    let markers = (snapshot.entities.iter()).filter(|entity| is_marker(&entity.appearance));
+    markers.map(|entity| MapSign {
+        at: Geodetic::from_ecef(entity.transform.translation),
+        shape: MapShape::Goal,
+    })
+}
+
 /// A frame that takes this long, in seconds, is a slow one, and the most times as many tiles as
 /// usual that are taken in with one.
 const SLOW_FRAME_S: f64 = 0.2;
@@ -881,7 +906,7 @@ impl EarthViewer {
             pins: Pins::default(),
             roam: Roam::new(config.start_time, config.style),
             atlas: AtlasLayer::new(&config.state),
-            pins_said: (String::new(), 0),
+            pins_said: (String::new(), 0.0),
             holding_start_height: true,
             settled_at: None,
             tile_memory_bytes: 0,
@@ -900,6 +925,7 @@ impl EarthViewer {
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
             clouds: CloudLayer::new(),
+            globe_clouds: GlobeClouds::default(),
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
@@ -1217,8 +1243,8 @@ impl EarthViewer {
         // What people said stays as they said it.
         let said = widgets.len();
         // An open list is read without names written across it.
-        let list_open =
-            self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
+        let list_open = self.menu.is_some()
+            || self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
         // Nor are the names of the town seen through the walls of a room.
         // Nor through the sea.
         let in_room =
@@ -1323,7 +1349,7 @@ impl EarthViewer {
         }
         if self.play.is_none() {
             // While someone plays it is among what they are told.
-            let words = if self.pins_said.1 > 0 {
+            let words = if self.pins_said.1 > 0.0 {
                 self.pins_said.0.clone()
             } else if self.map_on {
                 self.pins.measure()
@@ -1389,10 +1415,15 @@ impl EarthViewer {
 
     /// Keeps the words over a bare view within the window and clear of the credits.
     fn break_words(&self, widgets: &mut [PlacedWidget], viewport: ow_port_platform::Viewport) {
-        let credits = self.credits(viewport);
-        let credits_px = credits.map_or(0.0, |credits| credits_high_px(&credits, viewport));
+        let credits_px = self.credits_px(viewport);
         let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
         Hud::break_words(widgets, wide_px, credits_px);
+    }
+
+    /// About how far up a window the credits reach now, in logical pixels.
+    fn credits_px(&self, viewport: ow_port_platform::Viewport) -> f32 {
+        let credits = self.credits(viewport);
+        credits.map_or(0.0, |credits| credits_high_px(&credits, viewport))
     }
 
     /// Whom the map is owed to, which every picture of it shows.
@@ -1486,6 +1517,26 @@ impl EarthViewer {
                 news.push(format!("session: speaking nearby: {}", speaking.join(", ")));
             }
             play.speaking_told = speaking;
+        }
+        if session.line.late_s > 0.0 {
+            play.line_told.0 += context.real_seconds;
+        }
+        if play.line_told.0 >= LINE_TOLD_EVERY_S {
+            let (frames, uneven) = session.line.frames;
+            let (heard, made_up) = (play.voice.frames_heard(), play.voice.frames_made_up());
+            let now = [frames, uneven, heard, made_up];
+            let before = std::mem::replace(&mut play.line_told, (0.0, now)).1;
+            // On another server it is counted anew.
+            let since = |place: usize| now[place].checked_sub(before[place]).unwrap_or(now[place]);
+            news.push(format!(
+                "session: the line: others shown {:.2} s late, uneven in {} of {} frames, \
+                 {} frames of speech played, {} of them made up",
+                session.line.late_s,
+                since(1),
+                since(0),
+                since(2),
+                since(3)
+            ));
         }
         if session.welcome.is_none() {
             // Not welcomed yet, or moving to another server of the map:
@@ -1646,6 +1697,18 @@ impl EarthViewer {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
             let ahead = LocalFrame::at(place).direction_to_local(ahead);
             play.controls.face(ahead.x.atan2(-ahead.z));
+        }
+        if play.photo.is_none() && !is_choosing {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let ahead = LocalFrame::at(place).direction_to_local(ahead);
+            let mut heading_rad = ahead.x.atan2(-ahead.z);
+            // On a drop tower the mast is right behind them.
+            if status.activity == PlayerActivity::OnTrain && self.landmarks.at_drop(at) {
+                heading_rad += BESIDE_MAST_RAD;
+            }
+            let vehicle = (heading_rad, f64::from(status.speed_m_s));
+            play.controls
+                .chase(status.activity, vehicle, context.elapsed_seconds);
         }
         if context.settings.drive_help && status.activity == PlayerActivity::Driving {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
@@ -1888,7 +1951,7 @@ impl EarthViewer {
         if let Some(name) = self.friends.take_way()
             && let Some((name, target, _)) = friends.iter().find(|friend| friend.0 == name)
         {
-            play.notice = (String::new(), 0);
+            play.notice = (String::new(), 0.0);
             play.guide = Some(Guide {
                 name: name.clone(),
                 target: *target,
@@ -1914,7 +1977,7 @@ impl EarthViewer {
             let labels = self.built.iter().flat_map(BuiltLayer::labels);
             let signs = self.built.iter().flat_map(BuiltLayer::signs);
             let found = find(&query, labels, signs.chain(&pins), place);
-            play.notice = (String::new(), 0);
+            play.notice = (String::new(), 0.0);
             match found {
                 Some((name, target)) => {
                     play.guide = Some(Guide {
@@ -1933,7 +1996,7 @@ impl EarthViewer {
                     if !query.trim().is_empty() {
                         play.notice = (
                             format!("Nothing called \"{}\" is near here", query.trim()),
-                            NOTICE_FRAMES,
+                            NOTICE_S,
                         );
                     }
                 }
@@ -1942,7 +2005,7 @@ impl EarthViewer {
         play.guide_age += 1;
         if let Some(guide) = &play.guide {
             if flat_distance_m(place, guide.target) <= ARRIVED_WITHIN_M {
-                play.notice = (format!("You have arrived at {}", guide.name), NOTICE_FRAMES);
+                play.notice = (format!("You have arrived at {}", guide.name), NOTICE_S);
                 context.ports.telemetry.log(
                     Severity::Info,
                     "earth_viewer",
@@ -1978,11 +2041,11 @@ impl EarthViewer {
         }
         if context.session.notice_count != play.notices_seen {
             play.notices_seen = context.session.notice_count;
-            play.notice = (context.session.notice.clone(), NOTICE_FRAMES);
+            play.notice = (context.session.notice.clone(), NOTICE_S);
         }
-        if play.notice.1 > 0 {
-            play.notice.1 -= 1;
-            if play.notice.1 == 0 {
+        if play.notice.1 > 0.0 {
+            play.notice.1 -= context.real_seconds.max(0.0);
+            if play.notice.1 <= 0.0 {
                 play.notice.0.clear();
             }
         }
@@ -2102,11 +2165,13 @@ impl EarthViewer {
             let area = play.hud.map_mut().reach(place);
             let roads = self.built.iter().flat_map(|built| built.roads_around(area));
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
+            let mut signs = friends::map_signs(&friends);
+            signs.extend(goals_on_map(context.snapshot));
             play.hud.map_mut().draw(
                 place,
                 heading_rad,
                 roads,
-                (&cars, &friends::map_signs(&friends)),
+                (&cars, &signs),
                 way,
                 |latitude, longitude| {
                     ground_m(latitude, longitude).is_some_and(|height| height < MAP_WATER_BELOW_M)
@@ -3100,7 +3165,7 @@ impl EarthViewer {
         let looks_rad = play.controls.rig().heading_rad;
         let seen = (looks_rad, menu_open, self.map_on, play.photo.is_some());
         if self.welcome.step(context, seen) {
-            play.notice = (KNOWS_THE_WAY.to_owned(), NOTICE_FRAMES);
+            play.notice = (KNOWS_THE_WAY.to_owned(), NOTICE_S);
         }
         if let Some(guide) = &play.guide
             && self.welcome.is_past(&guide.name, context)
@@ -3310,13 +3375,13 @@ impl EarthViewer {
     /// Tells the player something for a moment.
     fn tell(&mut self, words: String) {
         if let Some(play) = &mut self.play {
-            play.notice = (words, NOTICE_FRAMES);
+            play.notice = (words, NOTICE_S);
         }
     }
 
     /// Puts pins in the map and takes them out.
     fn step_pins(&mut self, context: &mut ClientContext<'_>, busy: bool) {
-        self.pins_said.1 = self.pins_said.1.saturating_sub(1);
+        self.pins_said.1 = (self.pins_said.1 - context.real_seconds.max(0.0)).max(0.0);
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             self.terrain
                 .as_ref()?
@@ -3356,8 +3421,8 @@ impl EarthViewer {
             .telemetry
             .log(Severity::Info, "earth_viewer", &format!("map: {words}"));
         match &mut self.play {
-            Some(play) => play.notice = (words, NOTICE_FRAMES),
-            None => self.pins_said = (words, NOTICE_FRAMES),
+            Some(play) => play.notice = (words, NOTICE_S),
+            None => self.pins_said = (words, NOTICE_S),
         }
     }
 
@@ -3424,7 +3489,7 @@ impl EarthViewer {
             Some(name) => format!("{STEPPED_IN}. {MENU}: {name}"),
             None => STEPPED_IN.to_owned(),
         };
-        play.notice = (words, NOTICE_FRAMES);
+        play.notice = (words, NOTICE_S);
         play.notices_seen = context.session.notice_count;
         play.talk.0 = context.session.chat_count;
         self.play = Some(play);
@@ -3478,6 +3543,11 @@ impl EarthViewer {
             is_shown,
             &ground_m,
         );
+        // A map is drawn as if it were day everywhere.
+        let is_photo = self.play.is_some() || self.roam.style() == MapStyle::Satellite;
+        let sun = (is_photo && !self.map_on).then(|| sun_direction(self.sky.time()));
+        self.atlas
+            .light_cities(context.ports.render.as_mut(), sun, above_m, &ground_m);
     }
 
     fn pressed(input: &[InputEvent], wanted: Key) -> bool {
@@ -3673,7 +3743,7 @@ impl ClientModule for EarthViewer {
             let heading_rad = self.camera.pose().heading_rad;
             self.begin_play(context, heading_rad);
             if let Some(play) = &mut self.play {
-                play.notice = (context.session.notice.clone(), NOTICE_FRAMES);
+                play.notice = (context.session.notice.clone(), NOTICE_S);
             }
         }
         self.step_welcome(context);
@@ -3811,13 +3881,13 @@ impl ClientModule for EarthViewer {
                 && play.photo.is_none();
             play.controls.free_pointer(free);
             if self.hints.is_past(&play.notice.0, context.status) {
-                play.notice = (String::new(), 0);
+                play.notice = (String::new(), 0.0);
             }
             let is_shown_how = self.welcome.is_guiding(context)
                 && context
                     .status
-                    .is_some_and(|status| status.activity == PlayerActivity::OnFoot);
-            let quiet = play.notice.1 > 0 || play.guide.is_some() || points || is_shown_how;
+                    .is_some_and(|status| self.welcome.shows_how(context, status.activity));
+            let quiet = play.notice.1 > 0.0 || play.guide.is_some() || points || is_shown_how;
             let wide_px = context.viewport.width_px as f32 / context.viewport.scale_factor.max(0.1);
             let interpreter = &self.interpreter;
             self.hints.step(context, quiet, &|line| {
@@ -3990,6 +4060,7 @@ impl ClientModule for EarthViewer {
             }
             self.interpreter.reword(widgets.iter_mut());
             self.break_words(&mut widgets, context.viewport);
+            context.leave_room_below(self.credits_px(context.viewport));
             UiFrame {
                 widgets,
                 ..UiFrame::default()
@@ -4092,9 +4163,8 @@ impl ClientModule for EarthViewer {
                 own.extend(hud.list_widgets(&lines));
             }
             Hud::enlarge(&mut own, text_scale);
-            let credits = self.credits(context.viewport);
-            let credits_px =
-                credits.map_or(0.0, |credits| credits_high_px(&credits, context.viewport));
+            let credits_px = self.credits_px(context.viewport);
+            context.leave_room_below(credits_px);
             Hud::clear_credits(&mut own, credits_px, text_scale);
             let logical = context.viewport.scale_factor.max(0.1);
             let room_px = [context.viewport.width_px, context.viewport.height_px];
@@ -4107,7 +4177,13 @@ impl ClientModule for EarthViewer {
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
             Hud::fit_lines(&mut own, wide_px);
-            Hud::break_lines(&mut own, (wide_px, high_px));
+            if context.on_screen.is_empty() {
+                Hud::break_lines(&mut own, (wide_px, high_px));
+            } else {
+                let mirrored = context.settings.left_handed.then_some(wide_px);
+                let buttons = taken_by(context.on_screen, mirrored);
+                Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
+            }
             Hud::clear_task(&mut own, wide_px);
             // On a touch screen it goes by the hand, for the buttons are in the way.
             let turned_round = if context.on_screen.is_empty() {
@@ -4173,6 +4249,15 @@ impl ClientModule for EarthViewer {
         self.low_deck
             .update(context.ports, eye, elapsed, weather, &light);
         let world_s = self.sky.time().unix_seconds;
+        // Whoever looks at a map, or has asked for clear weather, wants to see the ground.
+        let is_clear = weather.is_some_and(|weather| weather.cloud_cover < CLEAR_COVER);
+        let is_photo = !self.map_on && self.roam.style() == MapStyle::Satellite;
+        self.globe_clouds.update(
+            context.ports,
+            Geodetic::from_ecef(eye).height_m,
+            world_s,
+            is_photo && !is_clear,
+        );
         self.curtains
             .update(context.ports, eye, world_s, weather, &light);
         let cloud = weather.map(|weather| weather.cloud_cover);
@@ -4677,6 +4762,29 @@ fn named_near<'a>(labels: impl Iterator<Item = &'a Label>, at: Geodetic) -> Opti
         .filter(|(away_m, _)| *away_m < NAMED_WITHIN_M)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, label)| label.text.clone())
+}
+
+/// Where the pictures among widgets at the top left are, which a touch screen's buttons are: the
+/// left, top, right and bottom of each in logical pixels. With the width of a window they are as
+/// if they were on its other side.
+fn taken_by(widgets: &[PlacedWidget], mirrored: Option<f32>) -> Vec<[f32; 4]> {
+    let pictures = widgets.iter().filter_map(|placed| match placed.widget {
+        Widget::Image {
+            width_px,
+            height_px,
+            ..
+        } => {
+            let [x, y] = placed.offset_px;
+            Some([x, y, x + width_px as f32, y + height_px as f32])
+        }
+        _ => None,
+    });
+    pictures
+        .map(|[left, top, right, bottom]| match mirrored {
+            Some(wide_px) => [wide_px - right, top, wide_px - left, bottom],
+            None => [left, top, right, bottom],
+        })
+        .collect()
 }
 
 /// How high the letters of the credits are in a window, in logical pixels.

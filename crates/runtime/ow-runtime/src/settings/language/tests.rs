@@ -27,8 +27,8 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
         ("1 How are you?", "1 ¿Cómo estás?"),
         ("> 2 Sound", "> 2 Sonido"),
         (
-            "You ran into a car. Fine: $75.00. Someone has called the police.",
-            "Has chocado con un auto. Multa: $75.00. Alguien ha llamado a la policía.",
+            "You ran into a car. Fine: $75.00. Once more, and the police will come.",
+            "Has chocado con un auto. Multa: $75.00. Otra vez, y vendrá la policía.",
         ),
         (
             "An officer stopped you for pushing people. Penalty: $300.00. They take you to the station.",
@@ -756,8 +756,10 @@ fn building_a_place_is_in_every_book() {
         ow_mods::LayoutError::HoldsMore,
     ];
     let kit = ow_mods::kit().iter();
-    let kit = kit.flat_map(|group| {
-        std::iter::once(group.title).chain(group.models.iter().map(|model| model.about))
+    let kit = kit.flat_map(|theme| {
+        let groups = theme.groups.iter().map(|group| group.title);
+        let models = theme.models().map(|model| model.about);
+        std::iter::once(theme.title).chain(groups).chain(models)
     });
     let lines: Vec<String> = (own.into_iter())
         .chain(of_the_core.map(ow_mods::LayoutError::words))

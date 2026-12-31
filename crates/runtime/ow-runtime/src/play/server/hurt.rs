@@ -242,7 +242,9 @@ impl PlayServer {
         let line = if let Some(hospital) = hospital {
             player.character.health = full;
             let price_cents = (rules.hospital_dollars.max(0.0) * 100.0).round() as i64;
-            let bill_cents = price_cents.min(player.inventory.money_cents.max(0));
+            let has_cents = player.inventory.money_cents.max(0) as f64;
+            let most_cents = (has_cents * rules.hospital_share.clamp(0.0, 1.0)).floor() as i64;
+            let bill_cents = price_cents.min(most_cents);
             player.inventory.money_cents -= bill_cents;
             player.said = Some((
                 if bill_cents > 0 {

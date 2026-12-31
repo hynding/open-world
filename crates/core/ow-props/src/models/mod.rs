@@ -1,19 +1,28 @@
 //! How each model is put together, by what it is for.
 
 pub(crate) mod balls;
+pub(crate) mod dress;
+pub(crate) mod fixtures;
 pub(crate) mod food;
 pub(crate) mod gear;
 pub(crate) mod home;
 pub(crate) mod house;
+pub(crate) mod living;
+pub(crate) mod pantry;
+pub(crate) mod pavement;
+pub(crate) mod play;
+pub(crate) mod public;
 pub(crate) mod rooms;
 pub(crate) mod sand;
+pub(crate) mod shelf;
 pub(crate) mod street;
 pub(crate) mod tools;
 pub(crate) mod trade;
 pub(crate) mod wear;
 pub(crate) mod workshop;
+pub(crate) mod yard;
 
-use crate::solid::Color;
+use crate::solid::{Color, Rim, Solid};
 use ow_math::Vec3;
 
 /// Black rubber, as on grips and wheels.
@@ -30,4 +39,14 @@ pub(crate) const WHITE: Color = [0.82, 0.82, 0.8, 1.0];
 /// A place in metres: to the right, up and toward the hand.
 pub(crate) fn at(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
+}
+
+/// Adds a shape turned about an upright axis through the origin.
+pub(crate) fn lathe(it: &mut Solid, rims: &[Rim], sides: u32, color: Color) {
+    it.turned((Vec3::ZERO, Vec3::Y), rims, sides, color);
+}
+
+/// Adds a shape turned about an axis that goes from a place away from the hand.
+pub(crate) fn lying(it: &mut Solid, from: Vec3, rims: &[Rim], sides: u32, color: Color) {
+    it.turned((from, -Vec3::Z), rims, sides, color);
 }

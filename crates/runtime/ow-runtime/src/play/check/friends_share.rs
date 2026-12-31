@@ -19,8 +19,9 @@ const HANDS_WITHIN_M: f64 = 1.2;
 const DOOR_NORTH_M: f64 = SHOP_NORTH_M - HOUSE_HALF_DEPTH_M;
 const STANDS_IN_M: f64 = 1.0;
 /// Where the car for the getaway stands, in metres east and north of the middle of the made-up
-/// roads, and where it is from where the two start.
-const CAR_AT_M: (f64, f64) = (-20.0, 55.0);
+/// roads, and where it is from where the two start. There is room to drive in a circle: nothing
+/// stands at the kerb.
+const CAR_AT_M: (f64, f64) = (-64.0, 55.0);
 const CAR_FROM_START_M: (f64, f64) = (3.5, 7.0);
 /// The longest the police may take, in seconds.
 const POLICE_S: f64 = 150.0;

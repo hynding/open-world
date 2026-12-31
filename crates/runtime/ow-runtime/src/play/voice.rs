@@ -17,8 +17,8 @@ use ow_port_voice::{
     VoiceDecoder, VoiceEncoder,
 };
 use ow_rules::RuleSet;
-use ow_session::{NetId, Snapshot, Speech};
-use std::collections::BTreeMap;
+use ow_session::{Arrivals, NetId, SPEECH_AGAIN, Snapshot, Speech};
+use std::collections::{BTreeMap, VecDeque};
 
 /// How long the microphone stays open once the player has stopped talking,
 /// in seconds: some take a moment to open, which would cut off the start
@@ -42,8 +42,15 @@ const ROOM_RISES: f32 = 0.005;
 /// has piled up while nothing ran, and the older part is let go.
 const UNSENT_MOST: usize = VOICE_RATE_HZ as usize;
 
-/// How many of a speaker's frames are held before the first is played.
+/// How many of a speaker's frames are held before the first is played: at least,
+/// and at most when they arrive unevenly.
 const HELD_AT_FIRST: usize = 4;
+const HELD_AT_MOST: usize = 25;
+/// How many frames are held over those that are usually late: one that is lost
+/// comes again with the second after it.
+const HELD_FOR_LOST: usize = SPEECH_AGAIN as usize;
+/// After how many frames played it is seen whether too many are held.
+const SEEN_AFTER: u32 = 50;
 /// How many frames over what is held at first are let wait before the
 /// oldest are skipped, so that a speaker is never heard long after they
 /// spoke.
@@ -120,17 +127,44 @@ struct Speaker {
     next: Option<u32>,
     /// Whether frames are being played, not gathered.
     playing: bool,
+    /// How many frames were made up.
+    made_up: u64,
     /// Seconds since the last frame came.
     silent_s: f64,
     /// Where they were last seen, in Earth-centred metres.
     at: DVec3,
+    /// How long this has been a speaker, in seconds.
+    now_s: f64,
+    /// How unevenly their frames arrive.
+    arrivals: Arrivals,
+    /// The fewest frames that were held after one was played, of so many played.
+    spare: (usize, u32),
 }
 
 impl Speaker {
     fn take(&mut self, speech: &Speech) {
+        if self.silent_s > STILL_SPEAKING_S {
+            // Between two things said no frames are counted.
+            self.arrivals.begin_again();
+        }
         self.silent_s = 0.0;
+        let sent_s = f64::from(speech.sequence) * VOICE_FRAME_SECONDS;
+        self.arrivals.came(self.now_s, sent_s);
+        self.hold(speech.sequence, &speech.packed);
+        if !speech.again.is_empty() {
+            let earlier = speech.sequence.wrapping_sub(SPEECH_AGAIN);
+            // What was said before this began to be heard is over.
+            let is_after = |first: u32| (earlier.wrapping_sub(first) as i32) >= 0;
+            if self.next.is_some_and(is_after) {
+                self.hold(earlier, &speech.again);
+            }
+        }
+    }
+
+    /// Keeps one frame until its moment comes, unless that is past.
+    fn hold(&mut self, sequence: u32, packed: &[u8]) {
         if let Some(next) = self.next {
-            let ahead = speech.sequence.wrapping_sub(next) as i32;
+            let ahead = sequence.wrapping_sub(next) as i32;
             if ahead.unsigned_abs() > NEW_BEGINNING {
                 self.held.clear();
                 self.next = None;
@@ -140,7 +174,17 @@ impl Speaker {
                 return;
             }
         }
-        self.held.insert(speech.sequence, speech.packed.clone());
+        self.held.entry(sequence).or_insert_with(|| packed.to_vec());
+    }
+
+    /// How many frames to hold before playing, so that nearly all are in time.
+    fn holds(&self, elapsed_seconds: f64) -> usize {
+        let late = (self.arrivals.spread_s() / VOICE_FRAME_SECONDS).ceil() as usize;
+        let own = (elapsed_seconds.min(AHEAD_S.1) * 1.5 / VOICE_FRAME_SECONDS).ceil() as usize;
+        HELD_AT_FIRST
+            .max(late + HELD_FOR_LOST)
+            .min(HELD_AT_MOST)
+            .max(own)
     }
 
     /// The next frame to play: its bytes, or `None` for one that is lost.
@@ -157,8 +201,7 @@ impl Speaker {
     /// Plays what is due, and says how many frames that was.
     fn play(&mut self, audio: &mut dyn AudioPort, elapsed_seconds: f64) -> u64 {
         let mut played = 0;
-        let at_first = HELD_AT_FIRST
-            .max((elapsed_seconds.min(AHEAD_S.1) * 1.5 / VOICE_FRAME_SECONDS).ceil() as usize);
+        let at_first = self.holds(elapsed_seconds);
         if !self.playing {
             // The end of what someone said is played however short it is.
             if self.held.len() < at_first && self.silent_s < STILL_SPEAKING_S {
@@ -182,6 +225,18 @@ impl Speaker {
                 self.playing = false;
                 return played;
             };
+            self.made_up += u64::from(packed.is_none());
+            self.spare = (self.spare.0.min(self.held.len()), self.spare.1 + 1);
+            if self.spare.1 >= SEEN_AFTER {
+                // Even the latest were in good time: one is left out, so that
+                // what is heard is not older than it need be.
+                if self.spare.0 > at_first
+                    && let Some((first, _)) = self.held.pop_first()
+                {
+                    self.next = Some(first.wrapping_add(1));
+                }
+                self.spare = (usize::MAX, 0);
+            }
             let samples = self
                 .decoder
                 .decode(packed.as_deref())
@@ -204,6 +259,8 @@ struct Listening {
     unread: Vec<u8>,
     /// How many frames have been played.
     played: u64,
+    /// How many of them were made up.
+    made_up: u64,
 }
 
 impl Listening {
@@ -233,6 +290,7 @@ impl Listening {
         };
         for speaker in self.speakers.values_mut() {
             speaker.silent_s += elapsed_seconds;
+            speaker.now_s += elapsed_seconds;
         }
         for frame in speech {
             if frame.format != codec.format().0 {
@@ -272,8 +330,12 @@ impl Listening {
                         held: BTreeMap::new(),
                         next: None,
                         playing: false,
+                        made_up: 0,
                         silent_s: 0.0,
                         at,
+                        now_s: 0.0,
+                        arrivals: Arrivals::default(),
+                        spare: (usize::MAX, 0),
                     };
                     speaker.take(frame);
                     self.speakers.insert(frame.speaker, speaker);
@@ -281,13 +343,14 @@ impl Listening {
                 Err(error) => problems.push(format!("a speaker cannot be heard: {error}")),
             }
         }
-        let played = &mut self.played;
+        let (played, made_up) = (&mut self.played, &mut self.made_up);
         self.speakers.retain(|who, speaker| {
             speaker.at = place(*who).unwrap_or(speaker.at);
             // An adapter that ran out of voices may have taken this one.
             let kept = audio.update_voice(speaker.stream, desc(speaker.at)).is_ok();
             if kept {
                 *played += speaker.play(audio, elapsed_seconds);
+                *made_up += std::mem::take(&mut speaker.made_up);
             }
             let done = speaker.silent_s > SILENT_S;
             if kept && done {
@@ -317,6 +380,8 @@ pub struct VoiceChat {
     unsent: Vec<f32>,
     /// How many frames have been sent.
     sent: u32,
+    /// The last frames sent, to be said again.
+    said: VecDeque<(u32, Vec<u8>)>,
     /// How much longer the player is sent, in seconds.
     talking_s: f64,
     /// How long the microphone has been open for nothing, in seconds.
@@ -365,6 +430,12 @@ impl VoiceChat {
     /// among them.
     pub fn frames_heard(&self) -> u64 {
         self.listening.played
+    }
+
+    /// How many frames of others' speech were made up, because they were lost
+    /// or came too late.
+    pub fn frames_made_up(&self) -> u64 {
+        self.listening.made_up
     }
 
     /// One frame of the client's: sends what the player says, if `talk` or
@@ -510,8 +581,18 @@ impl VoiceChat {
                     speaker: NetId(0),
                     sequence: self.sent,
                     format: codec.format().0,
+                    again: self
+                        .said
+                        .iter()
+                        .find(|(sent, _)| sent.wrapping_add(SPEECH_AGAIN) == self.sent)
+                        .map(|(_, packed)| packed.clone())
+                        .unwrap_or_default(),
                     packed,
                 };
+                self.said.push_back((self.sent, speech.packed.clone()));
+                if self.said.len() > SPEECH_AGAIN as usize {
+                    self.said.pop_front();
+                }
                 self.sent = self.sent.wrapping_add(1);
                 let _ = context
                     .ports
@@ -564,12 +645,25 @@ mod tests {
             sequence,
             format: PlainVoiceCodec.format().0,
             packed,
+            again: Vec::new(),
+        }
+    }
+
+    /// The same, with the second before it once more.
+    fn frame_twice(sequence: u32) -> Speech {
+        Speech {
+            again: frame(sequence - SPEECH_AGAIN).packed,
+            ..frame(sequence)
         }
     }
 
     /// Plays frames that come `at` each of the client's own frames of
     /// 20 ms, and gives the value each frame fed to the device had.
     fn heard(came: &[&[u32]]) -> Vec<u32> {
+        heard_of(came, frame)
+    }
+
+    fn heard_of(came: &[&[u32]], frame: fn(u32) -> Speech) -> Vec<u32> {
         let mut audio = NullAudio::new();
         let mut listening = Listening::default();
         let place = DVec3::new(6.4e6, 0.0, 0.0);
@@ -610,6 +704,34 @@ mod tests {
         let heard = heard(&then_silence(&came));
         // The fifth, number 4, was lost: the one before it, quieter.
         assert_eq!(heard, [1, 2, 3, 4, 2, 6, 7]);
+    }
+
+    #[test]
+    fn two_frames_lost_in_a_row_are_heard_when_each_is_said_twice() {
+        let came: [&[u32]; 9] = [&[2], &[3], &[4], &[5], &[], &[], &[8], &[9], &[10]];
+        let heard = heard_of(&then_silence(&came), frame_twice);
+        assert_eq!(heard, [3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    }
+
+    #[test]
+    fn a_speaker_whose_frames_come_unevenly_is_held_for_longer() {
+        // In every tenth frame of the client's, all that was said since the last.
+        let twenty: Vec<Vec<u32>> = (0..20)
+            .map(|lot| (lot * 10..lot * 10 + 10).collect())
+            .collect();
+        let mut came: Vec<&[u32]> = Vec::new();
+        for lot in &twenty {
+            came.push(lot);
+            came.extend([&[][..]; 9]);
+        }
+        // Louder than this the plain codec does not tell one from the next.
+        let heard = heard_of(&then_silence(&came), |sequence| Speech {
+            sequence,
+            ..frame(sequence % 20)
+        });
+        let expected: Vec<u32> = (0..200).map(|number| 1 + number % 20).collect();
+        let end = |all: &[u32]| all[all.len() - 100..].to_vec();
+        assert_eq!(end(&heard), end(&expected));
     }
 
     #[test]

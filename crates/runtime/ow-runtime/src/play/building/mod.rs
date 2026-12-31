@@ -17,7 +17,9 @@ use crate::play::digit;
 use aim::{Blocks, foot_of, goes, meet};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
-use ow_mods::{Content, Does, LONGEST_LINE, Layout, MOST_LINES, Mod, Put, RAISED_M, SIZED, kit};
+use ow_mods::{
+    Content, Does, KitTheme, LONGEST_LINE, Layout, MOST_LINES, Mod, Put, RAISED_M, SIZED, kit,
+};
 use ow_port_platform::Key;
 use ow_session::{PlaceAsk, place_from};
 use shelf::{Kept, Shelf, Store};
@@ -104,9 +106,12 @@ enum Page {
     Main,
     /// What is to be done with the place that is being built.
     Building,
-    /// What there is to put down, by group.
-    Groups,
-    Group(usize),
+    /// What there is to put down: the themes, the groups of one, and what is in a group.
+    Themes,
+    Theme(usize),
+    Group(usize, usize),
+    /// What came with the place, from a number on.
+    Own(usize),
     People,
     /// Somebody, by their number.
     Person(usize),
@@ -254,7 +259,7 @@ fn many(layout: &Layout) -> (usize, usize) {
 /// What a thing is called for the player.
 fn thing_words(layout: &Layout, content: &Content) -> String {
     match content {
-        Content::Thing(word) => (kit().iter().flat_map(|group| &group.models))
+        Content::Thing(word) => (kit().iter().flat_map(KitTheme::models))
             .find(|model| model.word == word && layout.is_of_kit(word))
             .map_or_else(|| word.clone(), |model| model.about.to_owned()),
         Content::Person { name, .. } => shown_name(name),
@@ -583,7 +588,8 @@ impl Builder {
             work.is_moved =
                 !(work.layout.puts().iter()).all(|put| foot_of(put, ground_m).is_some());
         }
-        let met = along.and_then(|along| meet(eye, along, &work.blocks, site));
+        let is_holding = work.held.is_some();
+        let met = along.and_then(|along| meet(eye, along, &work.blocks, site, is_holding));
         let Some(held) = &mut work.held else {
             work.aimed = met.and_then(|met| met.item);
             return;
@@ -837,7 +843,7 @@ impl Builder {
             Key::Z => return self.step_back(true, store.as_deref_mut()),
             Key::Y => return self.step_back(false, store),
             Key::F => {
-                self.page = Some(Page::Groups);
+                self.page = Some(Page::Themes);
             }
             Key::Escape | Key::U => {
                 // First what is held goes back.
@@ -923,7 +929,7 @@ impl Builder {
                     return offers;
                 };
                 if self.is_flying {
-                    offer("Things to put down".to_owned(), Act::Go(Page::Groups));
+                    offer("Things to put down".to_owned(), Act::Go(Page::Themes));
                     offer("People".to_owned(), Act::Go(Page::People));
                     offer(
                         if work.lines_up {
@@ -942,9 +948,9 @@ impl Builder {
                 offer("Name it and share it".to_owned(), Act::Go(Page::Details));
                 offer("Keep it and stop building".to_owned(), Act::Finish);
             }
-            Page::Groups => {
-                for (number, group) in kit().iter().enumerate() {
-                    offer(group.title.to_owned(), Act::Go(Page::Group(number)));
+            Page::Themes => {
+                for (number, theme) in kit().iter().enumerate() {
+                    offer(theme.title.to_owned(), Act::Go(Page::Theme(number)));
                 }
                 let has_own = self
                     .layout()
@@ -952,25 +958,30 @@ impl Builder {
                 if has_own {
                     offer(
                         "What came with this place".to_owned(),
-                        Act::Go(Page::Group(kit().len())),
+                        Act::Go(Page::Own(0)),
                     );
                 } else {
                     offer("People".to_owned(), Act::Go(Page::People));
                 }
             }
-            Page::Group(number) => match kit().get(*number) {
-                Some(group) => {
-                    for model in &group.models {
-                        offer(model.about.to_owned(), Act::Hold(model.word));
-                    }
+            Page::Theme(number) => {
+                let groups = kit().get(*number).map_or(&[][..], |theme| &theme.groups);
+                for (group, it) in groups.iter().enumerate() {
+                    offer(it.title.to_owned(), Act::Go(Page::Group(*number, group)));
                 }
-                None => {
-                    let own = self.layout().into_iter().flat_map(Layout::own_models);
-                    for word in own.take(9) {
-                        offer(word.to_owned(), Act::HoldOwn(word.to_owned()));
-                    }
+            }
+            Page::Group(theme, group) => {
+                let group = kit().get(*theme).and_then(|theme| theme.groups.get(*group));
+                for model in group.map_or(&[][..], |group| &group.models) {
+                    offer(model.about.to_owned(), Act::Hold(model.word));
                 }
-            },
+            }
+            Page::Own(from) => {
+                let own = self.layout().into_iter().flat_map(Layout::own_models);
+                let own: Vec<&str> = own.collect();
+                let line = |word: &&str| ((*word).to_owned(), Act::HoldOwn((*word).to_owned()));
+                offers = paged(&own, *from, line, Page::Own);
+            }
             Page::People => {
                 for does in Does::ALL {
                     offer(does_words(does).to_owned(), Act::HoldSomebody(does));
@@ -1094,12 +1105,20 @@ impl Builder {
                 let (things, people) = work.map_or((0, 0), |work| many(&work.layout));
                 (title, holds(things, people))
             }
-            Page::Groups => ("Things to put down".to_owned(), "Choose one".to_owned()),
-            Page::Group(number) => {
-                let group = kit().get(*number);
-                let words = group.map_or("What came with this place", |group| group.title);
+            Page::Themes => ("Things to put down".to_owned(), "Choose one".to_owned()),
+            Page::Theme(number) => {
+                let words = kit().get(*number).map_or("", |theme| theme.title);
                 (words.to_owned(), "Choose one".to_owned())
             }
+            Page::Group(theme, group) => {
+                let group = kit().get(*theme).and_then(|theme| theme.groups.get(*group));
+                let words = group.map_or("", |group| group.title);
+                (words.to_owned(), "Choose one".to_owned())
+            }
+            Page::Own(_) => (
+                "What came with this place".to_owned(),
+                "Choose one".to_owned(),
+            ),
             Page::People => ("People".to_owned(), "Choose one".to_owned()),
             Page::Person(number) => match self.content(*number) {
                 Some(Content::Person { name, says, .. }) => {
@@ -1167,8 +1186,9 @@ impl Builder {
     /// The page before another.
     fn before(&self, page: &Page) -> Option<Page> {
         match page {
-            Page::Main | Page::Building | Page::Groups | Page::Person(_) => None,
-            Page::Group(_) | Page::People => Some(Page::Groups),
+            Page::Main | Page::Building | Page::Themes | Page::Person(_) => None,
+            Page::Theme(_) | Page::Own(_) | Page::People => Some(Page::Themes),
+            Page::Group(theme, _) => Some(Page::Theme(*theme)),
             Page::Details => Some(Page::Building),
             Page::Mine(_) | Page::Here(_) => Some(Page::Main),
             Page::One(_) => Some(Page::Mine(0)),
@@ -1223,7 +1243,7 @@ impl Builder {
                 let title = self.free_title("My place");
                 self.work = Some(Work::new(Layout::new(&title, around.name), None));
                 self.is_flying = true;
-                self.page = Some(Page::Groups);
+                self.page = Some(Page::Themes);
             }
             Act::Fly => {
                 self.is_flying = true;

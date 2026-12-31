@@ -144,6 +144,14 @@ const WATER_FROM_LEVEL: u8 = 4;
 /// The colour of the water's surface: a deep blue-green that lets the
 /// ground beneath show through near the shore.
 const WATER_COLOR: [f32; 4] = [0.03, 0.17, 0.24, 0.78];
+/// The same as it is seen from high up: next to nothing over the sea as the pictures of coarse
+/// tiles have it, which is all that is drawn from space. There the ground that slopes into the
+/// water and stands out of it is not told from the sea round it.
+const WATER_FROM_HIGH: [f32; 4] = [0.01, 0.05, 0.14, 0.12];
+/// The heights of the eye in metres between which the one gives way to the other, and in how
+/// many steps.
+const WATER_FADES_M: (f64, f64) = (20_000.0, 120_000.0);
+const WATER_STEPS: f64 = 32.0;
 /// Water between the ripples is smooth enough to glint in the sun.
 const WATER_ROUGHNESS: f32 = 0.12;
 /// The coarsest level of tiles whose water moves with the swell. The
@@ -915,11 +923,27 @@ fn water_of(tile: &TerrainTile) -> Option<Placeable> {
     })
 }
 
+/// The colour of the sea's surface from an eye so many steps of [`WATER_STEPS`] high.
+fn water_color(step: u8) -> [f32; 4] {
+    let high = (f64::from(step) / WATER_STEPS) as f32;
+    std::array::from_fn(|i| WATER_COLOR[i] + (WATER_FROM_HIGH[i] - WATER_COLOR[i]) * high)
+}
+
+/// How many steps of [`WATER_STEPS`] an eye at a position in Earth-centred metres is up.
+fn water_step(position: DVec3) -> u8 {
+    let height_m = position.length() - MEAN_RADIUS_M;
+    let (from_m, to_m) = WATER_FADES_M;
+    let high = ((height_m - from_m) / (to_m - from_m)).clamp(0.0, 1.0);
+    (high * WATER_STEPS).round() as u8
+}
+
 /// How terrain tiles are built.
 pub(crate) struct TerrainContent {
     /// The material the water of every tile of a level shares, by level,
     /// made when first needed.
     water_materials: BTreeMap<u8, MaterialHandle>,
+    /// From how high the sea is seen, in steps of [`WATER_STEPS`].
+    water_step: u8,
     /// What every pool and pond is made of, and their water, made when first needed.
     basin_materials: Option<[MaterialHandle; 3]>,
     /// What the beds of creeks are made of, and their water, made when first needed.
@@ -938,6 +962,7 @@ impl Default for TerrainContent {
     fn default() -> Self {
         Self {
             water_materials: BTreeMap::new(),
+            water_step: 0,
             basin_materials: None,
             stream_materials: None,
             wet: 0.0,
@@ -1079,7 +1104,7 @@ impl TerrainContent {
                 let (east_m, north_m) = patch_m();
                 let material = render
                     .create_material(MaterialDesc {
-                        base_color: WATER_COLOR,
+                        base_color: water_color(self.water_step),
                         roughness: WATER_ROUGHNESS,
                         alpha_blend: true,
                         double_sided: true,
@@ -1472,6 +1497,19 @@ impl TerrainLayer {
         }
     }
 
+    /// Shows the sea as it looks from `step` steps up.
+    fn tint_water(&mut self, render: &mut dyn RenderPort, step: u8) {
+        self.tiles.rework_content(|content| {
+            if content.water_step == step {
+                return;
+            }
+            content.water_step = step;
+            for material in content.water_materials.values() {
+                let _ = render.set_material_look(*material, water_color(step), WATER_ROUGHNESS);
+            }
+        });
+    }
+
     /// Has the ground look as damp as `wetness` says, 0 to 1: the wetter, the darker.
     pub(crate) fn dampen(&mut self, render: &mut dyn RenderPort, wetness: f64) {
         let damp = ((wetness.clamp(0.0, 1.0) * DAMP_STEPS).round() / DAMP_STEPS) as f32;
@@ -1783,6 +1821,7 @@ impl TerrainLayer {
         view: &View,
         error_scale: f64,
     ) {
+        self.tint_water(ports.render.as_mut(), water_step(view.position));
         self.tiles.update(ports, inbox, view, error_scale);
         self.repaint_faded(ports, inbox);
     }
@@ -1791,6 +1830,21 @@ impl TerrainLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sea_is_as_painted_from_space_and_as_ever_from_the_shore() {
+        let up = |height_m: f64| water_step(DVec3::new(0.0, 0.0, MEAN_RADIUS_M + height_m));
+        assert_eq!(water_color(up(2.0)), WATER_COLOR);
+        assert_eq!(water_color(up(11_000.0)), WATER_COLOR);
+        let [.., half] = water_color(up(70_000.0));
+        assert!(half < WATER_COLOR[3] && half > WATER_FROM_HIGH[3]);
+        let far = water_color(up(700_000.0));
+        assert!(
+            far.iter()
+                .zip(WATER_FROM_HIGH)
+                .all(|(a, b)| (a - b).abs() < 1e-6)
+        );
+    }
 
     #[test]
     fn the_net_of_light_on_the_sea_floor_goes_on_over_the_edges_of_tiles() {

@@ -9,12 +9,12 @@ use crate::lights::{Clear, street_lights};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::nearby::Nearby;
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
-use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants};
+use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants, cloth_of, flowers_of};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use crate::trim::from_origin_m;
 use crate::verge::stands_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng, hypot};
+use ow_math::{DVec3, Quat, SeededRng, Vec3, hypot};
 use ow_props::{Prop, Solid};
 use std::f64::consts::PI;
 
@@ -103,6 +103,16 @@ pub enum FittingKind {
     CafeTable,
     /// A box with flowers.
     Planter,
+    /// Boxes that sell newspapers.
+    NewsBoxes,
+    /// A cabinet for whatever runs under the street.
+    UtilityBox,
+    /// Two bins side by side, one for bottles and paper.
+    TwinBin,
+    /// A clock on a pillar.
+    StreetClock,
+    /// A small house on a post with books anybody may take.
+    BookHouse,
 }
 
 impl FittingKind {
@@ -129,6 +139,11 @@ impl FittingKind {
             Self::PicnicTable => "picnic table",
             Self::CafeTable => "cafe table",
             Self::Planter => "flower box",
+            Self::NewsBoxes => "newspaper boxes",
+            Self::UtilityBox => "utility box",
+            Self::TwinBin => "recycling bins",
+            Self::StreetClock => "street clock",
+            Self::BookHouse => "little library",
         }
     }
 
@@ -163,6 +178,11 @@ impl FittingKind {
             Self::PicnicTable => 120.0,
             Self::CafeTable => 55.0,
             Self::Planter => 420.0,
+            Self::NewsBoxes => 110.0,
+            Self::UtilityBox => 180.0,
+            Self::TwinBin => 90.0,
+            Self::StreetClock => 260.0,
+            Self::BookHouse => 35.0,
             Self::TramStop | Self::Helipad => 0.0,
         }
     }
@@ -190,6 +210,11 @@ impl FittingKind {
             Self::PicnicTable => (1.8, 1.65, 0.76),
             Self::CafeTable => (1.0, 0.7, CANOPY_M.1),
             Self::Planter => (1.8, 0.7, 0.98),
+            Self::NewsBoxes => (1.24, 0.42, 1.13),
+            Self::UtilityBox => (1.04, 0.5, 1.29),
+            Self::TwinBin => (1.04, 0.5, 1.09),
+            Self::StreetClock => (0.4, 0.4, 3.63),
+            Self::BookHouse => (0.6, 0.45, 1.7),
             Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
         }
     }
@@ -253,9 +278,37 @@ impl FittingKind {
             Self::VendingMachine => Prop::VendingMachine,
             Self::InformationBoard => Prop::InformationBoard,
             Self::PicnicTable => Prop::PicnicTable,
-            Self::TramStop | Self::Helipad | Self::FlagPole | Self::CafeTable | Self::Planter => {
-                return None;
+            Self::CafeTable => Prop::ParasolTable,
+            Self::Planter => Prop::FlowerTrough,
+            Self::NewsBoxes => Prop::NewsBoxes,
+            Self::UtilityBox => Prop::UtilityBox,
+            Self::TwinBin => Prop::TwinBin,
+            Self::StreetClock => Prop::StreetClock,
+            Self::BookHouse => Prop::BookHouse,
+            Self::TramStop | Self::Helipad | Self::FlagPole => return None,
+        })
+    }
+
+    /// How the one with this number in its tile looks from near by, if it has a model: that and
+    /// its main colour, as sRGB. Some of a kind are of another make than the rest.
+    pub fn look(self, number: u32) -> Option<(Prop, [u8; 3])> {
+        const DOMES: [[u8; 3]; 3] = [GREEN, [86, 62, 44], [48, 62, 82]];
+        let usual = (self.model()?, self.model_color());
+        let mut rng = SeededRng::new(u64::from(number));
+        let is_other = rng.next_f64() < OTHER_MAKES;
+        Some(match self {
+            Self::Bench if is_other => (Prop::SteelBench, IRON),
+            Self::Bin if is_other => {
+                let color = DOMES.get(rng.index(DOMES.len()));
+                (Prop::DomeBin, color.copied().unwrap_or(GREEN))
             }
+            Self::Planter => (Prop::FlowerTrough, flowers_of(number)),
+            Self::CafeTable => (Prop::ParasolTable, cloth_of(number)),
+            Self::BookHouse => {
+                let color = DOORS.get(rng.index(DOORS.len()));
+                (Prop::BookHouse, color.copied().unwrap_or(BLUE))
+            }
+            _ => usual,
         })
     }
 
@@ -264,6 +317,7 @@ impl FittingKind {
         match self {
             // Most of a pump is white, and its sign has the colour of the brand.
             Self::Pump => SIGN_RED,
+            Self::TwinBin => GREEN,
             _ => self.color(),
         }
     }
@@ -304,6 +358,11 @@ pub struct FittingPart {
     pub mass_kg: f64,
 }
 
+/// How many of the benches and bins are of another make, as a share of them.
+const OTHER_MAKES: f64 = 0.4;
+/// The colours small houses for books are painted in, as sRGB.
+const DOORS: [[u8; 3]; 4] = [[168, 52, 44], [44, 78, 128], [40, 92, 74], [208, 162, 70]];
+
 /// The least share of all a thing is made of that comes off as a piece of its own.
 const LEAST_PART: f64 = 0.02;
 
@@ -329,6 +388,7 @@ pub struct Fitting {
 /// how likely each kind is where one may. What is left over is a gap.
 fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
     use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter, VendingMachine};
+    use FittingKind::{BookHouse, NewsBoxes, StreetClock, TwinBin, UtilityBox};
     match kind {
         RoadKind::Major => Some((
             13.0,
@@ -340,6 +400,10 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (LetterBox, 0.05),
                 (BusShelter, 0.04),
                 (VendingMachine, 0.03),
+                (NewsBoxes, 0.04),
+                (UtilityBox, 0.03),
+                (TwinBin, 0.03),
+                (StreetClock, 0.008),
             ],
         )),
         RoadKind::Minor => Some((
@@ -350,9 +414,20 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (Bench, 0.07),
                 (Hydrant, 0.08),
                 (LetterBox, 0.05),
+                (NewsBoxes, 0.03),
+                (UtilityBox, 0.03),
+                (TwinBin, 0.03),
             ],
         )),
-        RoadKind::Residential => Some((38.0, &[(Hydrant, 0.22), (LetterBox, 0.05)])),
+        RoadKind::Residential => Some((
+            38.0,
+            &[
+                (Hydrant, 0.22),
+                (LetterBox, 0.05),
+                (UtilityBox, 0.05),
+                (BookHouse, 0.05),
+            ],
+        )),
         RoadKind::Motorway
         | RoadKind::Service
         | RoadKind::Path
@@ -442,12 +517,8 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         // left, with the way the road runs there and its height.
         let place = |along_m: f64, out_m: f64| {
             let mut left_m = along_m;
-            for ((ends, points), length) in
-                line.windows(2).zip(road.points.windows(2)).zip(&lengths)
-            {
-                let ([a, b], [from, to]) = (ends, points) else {
-                    continue;
-                };
+            for (stretch, (ends, length)) in line.windows(2).zip(&lengths).enumerate() {
+                let [a, b] = ends else { continue };
                 if left_m <= *length && *length > 0.0 {
                     let share = left_m / length;
                     let way = ((b.0 - a.0) / length, (b.1 - a.1) / length);
@@ -455,7 +526,7 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
                         a.0 + way.0 * left_m - way.1 * out_m,
                         a.1 + way.1 * left_m + way.0 * out_m,
                     );
-                    let height_m = from.height_m + (to.height_m - from.height_m) * share as f32;
+                    let height_m = road.surface_m(stretch, share, out_m) as f32;
                     return Some((at, way, height_m));
                 }
                 left_m -= length;
@@ -584,7 +655,7 @@ fn mapped(
                     near.foot.0 + near.side.0 * out_m,
                     near.foot.1 + near.side.1 * out_m,
                 );
-                base_m = near.height_m + (ROAD_LIFT_M - PAVEMENT_DROP_M) as f32;
+                base_m = near.surface_m(out_m) + (ROAD_LIFT_M - PAVEMENT_DROP_M) as f32;
             }
         }
         let room_m = thing.kind.size_m().0 * 0.5;
@@ -619,13 +690,31 @@ pub(crate) struct NearRoad {
     /// The way from there to the place, east and north, one metre long.
     pub(crate) side: (f64, f64),
     /// The height of the road there, in metres.
-    pub(crate) height_m: f32,
+    height_m: f32,
+    /// How much its surface rises toward the place, as metres up for each metre.
+    rises: f32,
     /// Half its width, in metres.
     half_m: f64,
     /// Its pavement, if it has one.
     pavement: Option<(f64, f64)>,
     /// How far from its edge what stands there stands, in metres.
     stands_m: f64,
+}
+
+impl NearRoad {
+    /// How high its surface is, or that of its pavement, so many metres from its line toward
+    /// the place, in metres.
+    pub(crate) fn surface_m(&self, out_m: f64) -> f32 {
+        self.height_m + self.rises * out_m as f32
+    }
+
+    /// How high the surface is where it is nearest to the place, in metres.
+    pub(crate) fn edge_m(&self) -> f32 {
+        let beside_m = self
+            .pavement
+            .map_or(0.0, |(wide_m, begins_m)| wide_m + begins_m);
+        self.surface_m(self.away_m.min(self.half_m + beside_m))
+    }
 }
 
 /// The road of a kind that `is_meant` nearest to a place, by its edge, if one is within so
@@ -646,7 +735,7 @@ pub(crate) fn nearest(
     let roads = tile.roads.iter().enumerate();
     for (number, road) in roads.filter(|(_, road)| is_meant(road.kind)) {
         let half_m = f64::from(road.width_m) * 0.5;
-        for pair in road.points.windows(2) {
+        for (stretch, pair) in road.points.windows(2).enumerate() {
             let [from, to] = pair else { continue };
             if !nearby.may_meet([&from.point, &to.point]) {
                 continue;
@@ -672,12 +761,15 @@ pub(crate) fn nearest(
             } else {
                 (way.1 / length_m, -way.0 / length_m)
             };
+            let left = (side.1 * way.0 - side.0 * way.1) / length_m;
+            let height_m = road.surface_m(stretch, share, 0.0);
             best = Some(NearRoad {
                 number,
                 away_m,
                 foot,
                 side,
-                height_m: from.height_m + (to.height_m - from.height_m) * share as f32,
+                height_m: height_m as f32,
+                rises: (road.surface_m(stretch, share, left) - height_m) as f32,
                 half_m,
                 pavement: pavement(road.kind),
                 stands_m: stands_beside_m(road.kind, IN_FROM_KERB_SHARE).unwrap_or(0.0),
@@ -832,6 +924,34 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((0.0, 0.0, 0.2), (1.8, 0.7, 0.7), TERRACOTTA),
             ((0.0, 0.0, 0.52), (1.88, 0.78, 0.08), CONCRETE),
         ],
+        FittingKind::NewsBoxes => &[
+            ((0.0, -0.42, 0.82), (0.4, 0.4, 0.62), SIGN_RED),
+            ((0.0, 0.0, 0.82), (0.4, 0.4, 0.62), BLUE),
+            ((0.0, 0.42, 0.82), (0.4, 0.4, 0.62), HYDRANT_YELLOW),
+            ((0.0, -0.42, 0.2), (0.08, 0.08, 0.7), SIGN_RED),
+            ((0.0, 0.0, 0.2), (0.08, 0.08, 0.7), BLUE),
+            ((0.0, 0.42, 0.2), (0.08, 0.08, 0.7), HYDRANT_YELLOW),
+        ],
+        FittingKind::UtilityBox => &[
+            ((0.0, 0.0, 0.55), (0.98, 0.44, 1.4), CABINET),
+            ((0.0, 0.0, 1.26), (1.04, 0.5, 0.06), CABINET),
+        ],
+        FittingKind::TwinBin => &[
+            ((0.0, -0.26, 0.43), (0.5, 0.48, 1.16), IRON),
+            ((0.0, 0.26, 0.43), (0.5, 0.48, 1.16), IRON),
+            ((0.0, -0.26, 1.05), (0.52, 0.5, 0.08), GREEN),
+            ((0.0, 0.26, 1.05), (0.52, 0.5, 0.08), BLUE),
+        ],
+        FittingKind::StreetClock => &[
+            ((0.0, 0.0, 0.1), (0.4, 0.4, 0.5), GREEN),
+            ((0.0, 0.0, 1.5), (0.13, 0.13, 2.9), GREEN),
+            ((0.0, 0.0, 3.2), (0.76, 0.3, 0.72), SIGN_WHITE),
+        ],
+        FittingKind::BookHouse => &[
+            ((0.0, 0.0, 0.45), (0.1, 0.1, 1.2), TIMBER),
+            ((0.0, 0.0, 1.3), (0.5, 0.36, 0.5), BLUE),
+            ((0.0, 0.0, 1.6), (0.6, 0.45, 0.14), TIMBER),
+        ],
         FittingKind::BicycleStand => &[
             ((0.0, -0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
             ((0.0, 0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
@@ -839,6 +959,9 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
         ],
     }
 }
+
+/// A cabinet for whatever is under a street.
+const CABINET: [u8; 3] = [108, 122, 108];
 
 const POLE_WHITE: [u8; 3] = [214, 216, 218];
 const GILT: [u8; 3] = [196, 150, 52];
@@ -882,17 +1005,31 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
 /// Adds the models of those `fittings` that are to be `seen` from near by, by each one's number.
 /// What has no model is not added.
 pub fn add_fitting_models(mesh: &mut BuiltMesh, fittings: &[Fitting], seen: &dyn Fn(u32) -> bool) {
-    let mut made: Vec<(FittingKind, Solid)> = Vec::new();
+    let mut made: Vec<((Prop, [u8; 3]), Solid)> = Vec::new();
     for fitting in fittings.iter().filter(|fitting| seen(fitting.number)) {
-        let kind = fitting.kind;
-        if !made.iter().any(|(other, _)| *other == kind)
-            && let Some(model) = kind.model()
-        {
-            made.push((kind, model.solid(linear(kind.model_color(), 1.0))));
+        let Some(look) = fitting.kind.look(fitting.number) else {
+            continue;
+        };
+        if !made.iter().any(|(other, _)| *other == look) {
+            let mut solid = look.0.solid(linear(look.1, 1.0));
+            if fitting.kind == FittingKind::CafeTable {
+                add_chairs(&mut solid, linear(look.1, 1.0));
+            }
+            made.push((look, solid));
         }
-        if let Some((_, model)) = made.iter().find(|(other, _)| *other == kind) {
+        if let Some((_, model)) = made.iter().find(|(other, _)| *other == look) {
             add_model(mesh, fitting, model);
         }
+    }
+}
+
+/// Adds the two chairs of a table of a cafe, each with its front to it.
+fn add_chairs(table: &mut Solid, color: [f32; 4]) {
+    let chair = Prop::CafeChair.solid(color);
+    for (side, turn) in [(1.0, PI * 0.5), (-1.0, -PI * 0.5)] {
+        let turned = Quat::from_rotation_y(turn as f32);
+        let at = Vec3::X * (CHAIR_OUT_M * side) as f32;
+        table.placed(at, turned, |table| table.add(&chair));
     }
 }
 
@@ -1205,6 +1342,11 @@ mod tests {
         use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter, StopSign};
         use FittingKind::{BicycleStand, BusStop, CafeTable, Fountain, Planter};
         let kinds = [
+            FittingKind::NewsBoxes,
+            FittingKind::UtilityBox,
+            FittingKind::TwinBin,
+            FittingKind::StreetClock,
+            FittingKind::BookHouse,
             Bench,
             Bin,
             Hydrant,
@@ -1322,7 +1464,7 @@ mod tests {
         assert!(back < -0.2 && ahead > 0.2);
     }
 
-    const ALL_KINDS: [FittingKind; 18] = [
+    const ALL_KINDS: [FittingKind; 25] = [
         FittingKind::Bench,
         FittingKind::Bin,
         FittingKind::Hydrant,
@@ -1341,5 +1483,12 @@ mod tests {
         FittingKind::VendingMachine,
         FittingKind::InformationBoard,
         FittingKind::PicnicTable,
+        FittingKind::CafeTable,
+        FittingKind::Planter,
+        FittingKind::NewsBoxes,
+        FittingKind::UtilityBox,
+        FittingKind::TwinBin,
+        FittingKind::StreetClock,
+        FittingKind::BookHouse,
     ];
 }

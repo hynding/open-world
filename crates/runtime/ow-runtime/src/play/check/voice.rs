@@ -59,12 +59,14 @@ pub struct VoiceReport {
 
 /// What passes between the check and a player's voice.
 #[derive(Default)]
-struct Said {
-    talk: bool,
-    sent: u32,
-    heard: u64,
+pub(super) struct Said {
+    pub(super) talk: bool,
+    pub(super) sent: u32,
+    pub(super) heard: u64,
+    /// Those of them that were made up in place of what never came.
+    pub(super) made_up: u64,
     /// Who is heard speaking now, by name.
-    speaking: Vec<String>,
+    pub(super) speaking: Vec<String>,
     /// How far the tone has got, in samples.
     at: u64,
 }
@@ -75,7 +77,7 @@ struct Talker {
     said: Arc<Mutex<Said>>,
 }
 
-fn lock(said: &Mutex<Said>) -> MutexGuard<'_, Said> {
+pub(super) fn lock(said: &Mutex<Said>) -> MutexGuard<'_, Said> {
     said.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -95,6 +97,7 @@ impl ClientModule for Talker {
         self.chat.frame(context, said.talk);
         said.sent = self.chat.frames_sent();
         said.heard = self.chat.frames_heard();
+        said.made_up = self.chat.frames_made_up();
         said.speaking = self
             .chat
             .speaking()
@@ -105,7 +108,7 @@ impl ClientModule for Talker {
 }
 
 /// Gives the player in the last seat a voice.
-fn give_voice(table: &mut Table) -> Arc<Mutex<Said>> {
+pub(super) fn give_voice(table: &mut Table) -> Arc<Mutex<Said>> {
     let said = Arc::new(Mutex::new(Said::default()));
     if let Some(seat) = table.seats.last_mut() {
         let microphone = FedMicrophone::new();
@@ -234,6 +237,7 @@ pub fn check_voice(physics: Box<dyn PhysicsPort>) -> Result<VoiceReport, String>
                 sequence: 1_000_000 + sequence,
                 format: 1,
                 packed: vec![0x55; 480],
+                again: Vec::new(),
             };
             let _ = table.seats[seat]
                 .client
@@ -380,6 +384,7 @@ pub fn check_voice_across(
                 sequence,
                 format: 1,
                 packed: vec![0x55; 480],
+                again: Vec::new(),
             },
         };
         let _ = stranger.broadcast(Delivery::Unreliable, forged.encode(1));
@@ -392,7 +397,10 @@ pub fn check_voice_across(
         format!("{forged} frames without the servers' key were played")
     })?;
 
-    // Ada walks over, and is heard there as anyone else is.
+    // Ada mutes Ben and walks over. She is heard there as anyone else is, and
+    // still does not hear him.
+    pair.servers[0].seats[0].say("/mute ben");
+    pair.run(ANSWER_S);
     pair.cross(1, std::f32::consts::FRAC_PI_2)?;
     pair.set_heading(std::f32::consts::FRAC_PI_2, 0.0);
     pair.run(SETTLES_S);
@@ -402,6 +410,10 @@ pub fn check_voice_across(
         heard[ada] == 0 && heard[cy] * 10 >= sent * 9 && (0.9..=1.1).contains(&after),
         || format!("after crossing, of {sent} frames of Ada's she, Cy and Ben had {heard:?}"),
     )?;
+    let (sent, heard) = speaks_on(&mut pair, &voices, ben);
+    expect(heard[ada] == 0 && heard[cy] * 10 >= sent * 9, || {
+        format!("muted before Ada crossed, Ben was still heard: {heard:?} of {sent}")
+    })?;
     Ok(VoiceAcrossReport {
         heard_after_s,
         heard_share,

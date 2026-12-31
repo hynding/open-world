@@ -35,6 +35,12 @@ const WINDOW_REACH_M: f32 = 9.0;
 /// The same for the rooms of landmarks, which are larger.
 const HALL_LIGHTS: usize = 3;
 const HALLS_WITHIN_M: f64 = 60.0;
+/// The same for the lamps players and mods put down, and how strong and wide the light of one
+/// is, in lumens and in metres.
+const PLACED_LIGHTS: usize = 4;
+const PLACED_WITHIN_M: f64 = 40.0;
+const PLACED_LUMENS: f32 = 1_500.0;
+const PLACED_REACH_M: f32 = 9.0;
 /// The lamps of tunnels, which burn day and night: how many have a real light at one time,
 /// how far from the eye they may be, in metres, how strong the light of one is at night,
 /// in lumens, how many times that it is under a bright sky, so that nobody drives out of
@@ -269,6 +275,19 @@ impl StreetLamps {
                 shadows_to_m: 0.0,
                 mask: None,
             });
+        // The lamps among what players and mods put down.
+        let most = if on { PLACED_LIGHTS } else { 0 };
+        let placed = landmarks
+            .library_lamps_near(eye, PLACED_WITHIN_M, most)
+            .into_iter()
+            .map(|at| LightDesc {
+                kind: LightKind::Point {
+                    power_lumens: PLACED_LUMENS,
+                    range_m: PLACED_REACH_M,
+                },
+                color: COLOR,
+                ..room_light_at(at)
+            });
         // The rooms come first, so that one whose light the renderer has no
         // room for is that of a street lamp.
         let rooms = built.rooms_near(eye, ROOMS_WITHIN_M, ROOM_LIGHTS);
@@ -286,6 +305,7 @@ impl StreetLamps {
                 ..room_light_at(lamp)
             })
             .chain(halls)
+            .chain(placed)
             .chain(in_tunnels)
             .chain(stage_lights(if on { stages } else { &[] }, eye))
             .chain(lamps.into_iter().map(light_at))

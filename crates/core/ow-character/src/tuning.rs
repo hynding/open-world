@@ -92,6 +92,9 @@ rule_struct! {
         safe_landing_speed_m_s: 6.5,
         /// Health lost per metre per second of landing speed above the safe speed.
         fall_damage_per_m_s: 9.0,
+        /// The same for flying into a wall: whoever flies puts their arms and feet out before
+        /// them, and falls from there.
+        wall_damage_per_m_s: 3.5,
         /// The depth of water at which wading turns into swimming, in metres.
         swim_depth_m: 1.3,
         /// The depth of water shallow enough to stand up from swimming, in metres.
@@ -153,6 +156,7 @@ impl CharacterRules {
             jump_height_m: 1.2,
             safe_landing_speed_m_s: 14.0,
             fall_damage_per_m_s: 3.0,
+            wall_damage_per_m_s: 1.5,
             swim_speed_m_s: 1.6,
             swim_sprint_speed_m_s: 3.0,
             dive_speed_m_s: 2.0,

@@ -37,6 +37,9 @@ const WAITS_M_S: f64 = 0.3;
 const STEADIES_S: f64 = 0.25;
 /// How many times as wide a brake light and its glow are as a tail light.
 const BRAKE_TIMES: f32 = 1.7;
+/// How much of the glow round a brake light or a turn signal is seen by day, next to the
+/// width it has after dark.
+const DAY_GLOW: f32 = 0.3;
 /// How many vehicles throw real light on the road, and how near they have to be, in
 /// metres.
 const BEAMS: usize = 5;
@@ -303,14 +306,15 @@ impl Shining {
     /// Adds its lamps as they look from an eye, with its lights on or not.
     fn push(&self, mesh: &mut MeshData, eye: DVec3, is_on: bool) {
         let tail = if self.brakes { BRAKE_TIMES } else { 1.0 };
+        let glows = if is_on { 1.0 } else { DAY_GLOW };
         for (place, end, color, lamp_m, glow_m, shines) in [
             (self.lamps.head, -1.0, HEAD, LAMP_M.0, GLOW_M.0, is_on),
             (
                 self.lamps.tail,
                 1.0,
                 TAIL,
-                LAMP_M.1 * tail,
-                GLOW_M.1 * tail,
+                LAMP_M.1 * if is_on { tail } else { 1.0 },
+                GLOW_M.1 * tail * glows,
                 is_on || self.brakes,
             ),
         ] {
@@ -324,6 +328,7 @@ impl Shining {
                 push_lamp(mesh, (lamp - eye).as_vec3(), ahead, color, (lamp_m, glow_m));
             }
         }
+        let signal_m = (SIGNAL_M.0, SIGNAL_M.1 * glows);
         let lit = [-1.0, 1.0].into_iter().zip(self.signals);
         let ends = [(self.lamps.head, -1.0), (self.lamps.tail, 1.0)];
         for (side, (beside, end)) in lit
@@ -339,7 +344,7 @@ impl Shining {
             let place = (across, beside.1 - SIGNAL_BESIDE.1);
             let ahead = self.at.rotation.rotate(Vec3::Z * end);
             let lamp = self.at.transform_point(self.lamp(place, side, end));
-            push_lamp(mesh, (lamp - eye).as_vec3(), ahead, SIGNAL, SIGNAL_M);
+            push_lamp(mesh, (lamp - eye).as_vec3(), ahead, SIGNAL, signal_m);
         }
     }
 

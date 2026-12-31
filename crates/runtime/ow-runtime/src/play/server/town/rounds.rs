@@ -6,6 +6,7 @@
 
 use super::buskers::Music;
 use super::homes::Home;
+use super::missions::WorkTold;
 use super::work::{roughly, way};
 use super::{Town, apart, given};
 use crate::ServerContext;
@@ -459,6 +460,21 @@ impl PlayServer {
         let (order, far_m, direction) = round.nearest(player.place)?;
         let name = name_at(order.house);
         Some(format!("Order for {name}: {} {direction}", roughly(far_m)))
+    }
+
+    /// What a player who takes orders round is told there is to do.
+    pub(super) fn round_told(&self, peer: PeerId, player: &Player) -> Option<WorkTold> {
+        let (_, owner) = self.round_owner(peer, player)?;
+        let round = owner.work.round.as_ref()?;
+        let (order, ..) = round.nearest(player.place)?;
+        Some(WorkTold {
+            title: match round.orders.len() {
+                1 => "The last order to bring".to_owned(),
+                left => format!("{left} orders to bring"),
+            },
+            text: self.round_prompt(peer, player)?,
+            at: Some(door_of(order)),
+        })
     }
 
     /// Hands over the order for the door a player stands at. Returns whether there was one.

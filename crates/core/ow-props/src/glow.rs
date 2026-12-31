@@ -1,0 +1,69 @@
+//! What of the models gives light where they are lit: shades, glass and flames.
+
+use crate::{Color, Prop};
+
+/// The shade of a lamp for a table.
+pub(crate) const LAMPSHADE: Color = [0.9, 0.78, 0.55, 1.0];
+/// The bulb under the shade of a taller lamp.
+pub(crate) const GLOW: Color = [0.95, 0.8, 0.52, 1.0];
+/// The glass of a lantern.
+pub(crate) const LANTERN_GLASS: Color = [1.0, 0.72, 0.3, 1.0];
+/// The flame of a candle on a dish, and of one among many in a church.
+pub(crate) const CANDLE_FLAME: Color = [1.0, 0.66, 0.18, 1.0];
+/// See [`CANDLE_FLAME`].
+pub(crate) const FLAME: Color = [1.0, 0.72, 0.24, 1.0];
+/// The tongues of a fire.
+pub(crate) const FIRE: [Color; 3] = [
+    [1.0, 0.42, 0.05, 1.0],
+    [1.0, 0.55, 0.1, 1.0],
+    [1.0, 0.75, 0.25, 1.0],
+];
+
+impl Prop {
+    /// Whether there is a lamp or a flame on it.
+    pub fn has_lamp(self) -> bool {
+        matches!(
+            self,
+            Self::TableLamp
+                | Self::BedsideTable
+                | Self::FloorLamp
+                | Self::ArcLamp
+                | Self::Lantern
+                | Self::Candles
+                | Self::CandleRack
+                | Self::Fireplace
+        )
+    }
+
+    /// Whether what of it has the colour `face` gives light while it is lit, where `main` is
+    /// the colour it was made in.
+    pub fn shines(self, face: Color, main: Color) -> bool {
+        match self {
+            Self::TableLamp | Self::BedsideTable => face == LAMPSHADE,
+            // Their shades have the main colour, and nothing else of them has.
+            Self::FloorLamp | Self::ArcLamp => face == main || face == GLOW,
+            Self::Lantern => face == LANTERN_GLASS,
+            Self::Candles => face == CANDLE_FLAME,
+            Self::CandleRack => face == FLAME,
+            Self::Fireplace => FIRE.contains(&face),
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn some_of_a_lamp_shines_and_not_all_of_it() {
+        let main = [0.1, 0.2, 0.6, 1.0];
+        for prop in Prop::ALL {
+            let solid = prop.solid(main);
+            let lit = solid.colors.iter().filter(|it| prop.shines(**it, main));
+            let (lit, all) = (lit.count(), solid.colors.len());
+            assert_eq!(lit > 0, prop.has_lamp(), "{}", prop.word());
+            assert!(lit < all, "{}", prop.word());
+        }
+    }
+}

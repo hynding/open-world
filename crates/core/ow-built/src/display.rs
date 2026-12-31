@@ -8,7 +8,8 @@ use crate::mesh::{BuiltMesh, linear};
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::ruin::clear_ruins;
 use crate::shopfront::{FRAME_COLOR, FRAME_M, Front, HEIGHT_M, OUT_M, each_front, is_broken};
-use crate::tile::BuiltTile;
+use crate::tile::{BuiltTile, Place};
+use crate::wares::{Counter, Wares};
 use ow_math::SeededRng;
 
 /// What the windows of a shop show.
@@ -38,11 +39,11 @@ const STAND_M: f64 = 0.62;
 const LAMP_M: f64 = 0.8;
 const CRATE_M: f64 = 0.44;
 /// How thick a shelf is and how high the room over each is, in metres.
-const SHELF_M: f64 = 0.025;
+pub(crate) const SHELF_M: f64 = 0.025;
 const SHELF_ROOM_M: f64 = 0.42;
 
 /// Colours of cloth and packing, of bread and cake, of fruit, and of wood and stands, as sRGB.
-const CLOTH: [[u8; 3]; 9] = [
+pub(crate) const CLOTH: [[u8; 3]; 9] = [
     [196, 58, 52],
     [232, 226, 212],
     [44, 78, 122],
@@ -53,14 +54,14 @@ const CLOTH: [[u8; 3]; 9] = [
     [122, 168, 196],
     [150, 96, 62],
 ];
-const BREAD: [[u8; 3]; 5] = [
+pub(crate) const BREAD: [[u8; 3]; 5] = [
     [196, 142, 82],
     [168, 108, 56],
     [236, 214, 180],
     [112, 66, 42],
     [222, 150, 158],
 ];
-const FRUIT: [[u8; 3]; 6] = [
+pub(crate) const FRUIT: [[u8; 3]; 6] = [
     [226, 128, 36],
     [196, 44, 38],
     [122, 168, 56],
@@ -135,13 +136,17 @@ impl Block {
     }
 }
 
-/// Adds what the windows of the shops in a tile show, and the frames it stands in. `goods` says
-/// what a place of a kind sells; broken windows show nothing.
+/// What a place sells, and whether somebody is near enough to tell one thing from another.
+pub type Sells<'a> = &'a dyn Fn(&Place) -> (Wares, bool);
+
+/// Adds what the windows of the shops in a tile show, and the frames it stands in: models of
+/// what is sold to whoever is near, and boxes of the same colours to the rest. Broken windows
+/// show nothing.
 pub fn add_displays(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
     lost_walls: &dyn Fn(u32) -> u64,
-    goods: &dyn Fn(u8) -> Goods,
+    sells: Sells<'_>,
 ) {
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
@@ -161,7 +166,16 @@ pub fn add_displays(
                 let mut rng = SeededRng::new(u64::from(place.seed) * 2 + side as u64);
                 add_frame(mesh, &front, across);
                 let inside = (across.0 + FRAME_M, across.1 - FRAME_M);
-                add_goods(mesh, &front, inside, goods(place.kind), &mut rng);
+                let (wares, is_near) = sells(place);
+                if is_near {
+                    let counter = Counter {
+                        wall: &front,
+                        across: inside,
+                    };
+                    counter.add_window(mesh, wares, &mut rng);
+                } else {
+                    add_goods(mesh, &front, inside, wares.from_afar(), &mut rng);
+                }
             }
         }
     });
@@ -342,32 +356,33 @@ pub(crate) fn add_goods(
 mod tests {
     use super::*;
     use crate::tile::tests::sample;
+    use crate::wares::MOST_TRIANGLES;
     use ow_math::Vec3;
 
-    fn shown(goods: Goods, lost: u64) -> BuiltMesh {
+    fn shown((wares, is_near): (Wares, bool), lost: u64) -> BuiltMesh {
         let mut tile = sample();
         tile.id.level = PAINT_FROM_LEVEL;
         let mut mesh = BuiltMesh::new(&tile);
-        add_displays(&mut mesh, &tile, &|_| lost, &|_| goods);
+        add_displays(&mut mesh, &tile, &|_| lost, &|_| (wares, is_near));
         assert_eq!(mesh.uvs.len(), mesh.positions.len());
         mesh
     }
 
     #[test]
     fn every_kind_of_goods_stands_in_its_frame() {
-        for goods in [
-            Goods::Clothes,
-            Goods::Shelves,
-            Goods::Food,
-            Goods::Fruit,
-            Goods::Boards,
-        ] {
+        let looks = Wares::ALL.map(|wares| [(wares, false), (wares, true)]);
+        for goods in looks.into_iter().flatten() {
             let mesh = shown(goods, 0);
             // Two frames of four boards with five faces, and something in them; and no more
             // than a street of shops has room for.
             let count = mesh.triangle_count();
+            let most = if goods.1 {
+                2 * MOST_TRIANGLES.0 + 400
+            } else {
+                1800
+            };
             assert!(
-                (2 * 4 * 5 * 2 + 60..1800).contains(&count),
+                (2 * 4 * 5 * 2 + 60..most).contains(&count),
                 "{goods:?} {count}"
             );
             let again = shown(goods, 0);
@@ -375,7 +390,8 @@ mod tests {
             let at = |i: u32| Vec3::from_array(mesh.positions[i as usize]).as_dvec3();
             for face in mesh.indices.as_chunks::<3>().0 {
                 let [a, b, c] = face.map(at);
-                assert!((b - a).cross(c - a).length() > 0.0, "{goods:?}");
+                let is_flat = (b - a).cross(c - a).length() > 0.0;
+                assert!(goods.1 || is_flat, "{goods:?}");
             }
         }
     }
@@ -383,14 +399,17 @@ mod tests {
     #[test]
     fn a_broken_window_shows_nothing_and_neither_does_a_tile_far_off() {
         use crate::mesh::SHOP_GLASS;
-        let whole = shown(Goods::Shelves, 0).triangle_count();
-        let one = shown(Goods::Shelves, 1 << SHOP_GLASS).triangle_count();
+        let whole = shown((Wares::General, false), 0).triangle_count();
+        let one = shown((Wares::General, false), 1 << SHOP_GLASS).triangle_count();
         assert!(one > 0 && one < whole, "{one} of {whole}");
-        assert_eq!(shown(Goods::Shelves, 3 << SHOP_GLASS).triangle_count(), 0);
+        assert_eq!(
+            shown((Wares::General, false), 3 << SHOP_GLASS).triangle_count(),
+            0
+        );
         let mut far = sample();
         far.id.level = PAINT_FROM_LEVEL - 1;
         let mut mesh = BuiltMesh::new(&far);
-        add_displays(&mut mesh, &far, &|_| 0, &|_| Goods::Food);
+        add_displays(&mut mesh, &far, &|_| 0, &|_| (Wares::Bakery, true));
         assert_eq!(mesh.triangle_count(), 0);
     }
 }

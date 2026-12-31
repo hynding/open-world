@@ -198,6 +198,9 @@ pub fn check_missions(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Miss
         refused.panel.is_empty() && refused.scenario_text.is_empty() && !stands(&session).is_on,
         || format!("she does not take no for an answer: {refused:?}"),
     )?;
+    expect(!refused.prompt.contains("Excuse me"), || {
+        "she is still calling out to whoever has answered her".to_owned()
+    })?;
     uses(&mut session, "Press E to talk to Ada Fennimore")?;
     let begun = says(&mut session, "I will")?;
     has(&begun, "Find the blue bag.")?;
@@ -261,11 +264,13 @@ pub fn check_missions(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Miss
     let again = choice_for(&jobs, "The blue bag: done, do it again")?;
     let sought = choose(&mut session, again)?;
     expect(
-        sought
-            .panel
-            .iter()
-            .any(|line| line.contains("A marker shows")),
-        || format!("it cannot be done again: {:?}", sought.panel),
+        sought.panel.is_empty() && sought.prompt.contains("A marker shows"),
+        || {
+            format!(
+                "it cannot be done again: {:?} {:?}",
+                sought.panel, sought.prompt
+            )
+        },
     )?;
     let frames = session.frames;
 
@@ -306,5 +311,30 @@ mod tests {
     fn a_mission_is_offered_goes_wrong_is_kept_and_ends_as_the_player_decides() {
         let report = check_missions(|| Box::new(NullPhysics::new())).unwrap();
         assert_ne!(report.endings[0], report.endings[1], "{report:?}");
+    }
+
+    #[test]
+    fn whoever_is_sent_walks_briskly_and_it_goes_wrong_once_at_a_time() {
+        let tail = "scenario tail\ntitle Where to?\ncast ada {A} 180 | Ada Fennimore\n\
+            step talk ada | Talk to Ada.\nsay Follow me.\n\
+            answer I will.\ndo send ada {B}\nanswer No.\nthen leave\n\
+            stage goes\nstep arrive ada {B} 3 | Go after Ada.\nway lost far ada 25\n\
+            way late wait 600\nstage there\nstep talk ada | Talk to Ada.\nsay Here.\n\
+            answer Fine.\nthen done\nfail lost | You have lost her.\nfail late | Too late.\nend done | There.\n";
+        let mission = on_the_coast(tail, &[ADA_M, (-9.0, 80.0)]).unwrap();
+        let mut session = begin(Box::new(NullPhysics::new()), &mission, None).unwrap();
+        walk_to(&mut session, "walking", ADA_M, TALKS_WITHIN_M, WALKS_S).unwrap();
+        uses(&mut session, "Press E to talk to Ada Fennimore").unwrap();
+        let begun = says(&mut session, "I will").unwrap();
+        assert!(begun.scenario_text.ends_with("10:00 left"), "{begun:?}");
+        let mut lost_s = 0.0;
+        while stands(&session).failures.is_empty() {
+            assert!(lost_s < 13.0, "she walks too slowly");
+            session.run("standing about", 0.5).unwrap();
+            lost_s += 0.5;
+        }
+        assert!(lost_s > 7.0, "she ran: {lost_s}");
+        session.run("it going on", 3.0).unwrap();
+        assert_eq!(stands(&session).failures, ["You have lost her."]);
     }
 }
