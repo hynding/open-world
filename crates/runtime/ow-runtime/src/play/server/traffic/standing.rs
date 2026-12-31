@@ -1,0 +1,273 @@
+//! Fire engines and ambulances that stand before their station until somebody needs them, and
+//! drive out onto the road from there.
+
+use super::emergency::{LEAST_FROM_STATION_M, LaneKey, along_m_of};
+use super::junctions::Turn;
+use super::{
+    CarShape, PutOut, Service, Shapes, Traffic, TrafficCar, car_body, car_transform, look_of,
+    moved_aside, put_out, spawn_replicated, stood_on,
+};
+use ow_entity::{Entity, World};
+use ow_geo::{Geodetic, TileId};
+use ow_math::DVec3;
+use ow_port_physics::{BodyId, PhysicsPort};
+use ow_traffic::RoadClass;
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::FRAC_PI_2;
+
+/// How far from the middle of a road the station beside it is at least and at most, in metres.
+const STATION_ASIDE_M: std::ops::Range<f64> = 3.0..60.0;
+/// How far along the road from the point the map has for a station its cars stand, in metres,
+/// and in what steps.
+const ALONG_M: (i32, f64) = (9, 4.0);
+/// How far from the kerb the front of one stands, in metres: past the pavement at the nearest,
+/// and then in steps for as many times.
+const FRONT_FROM_KERB_M: f64 = 2.6;
+const BACK_M: (i32, f64) = (8, 1.5);
+/// How far along the road it is when it has turned onto it, in metres.
+const TURNS_OUT_IN_M: f64 = 11.0;
+/// The lanes that are looked at for one station, nearest first.
+const LANES: usize = 4;
+
+/// One that stands before its station.
+pub(super) struct Standing {
+    /// The number of its station.
+    station: usize,
+    service: Service,
+    spot: Spot,
+    entity: Entity,
+    body: Option<BodyId>,
+}
+
+/// Where one can stand before its station.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::play::server) struct Spot {
+    pub(in crate::play::server) place: Geodetic,
+    /// The compass direction it faces, which is that of the road, in radians.
+    pub(in crate::play::server) heading_rad: f64,
+    /// Half its width and half its length, in metres.
+    pub(in crate::play::server) half_m: (f64, f64),
+    /// Where on the road its front comes out.
+    pub(in crate::play::server) kerb: Geodetic,
+    /// The lane it turns onto, and how far along that it stands, in metres.
+    lane: (LaneKey, f64),
+}
+
+fn shape_of(service: Service, shapes: &Shapes) -> CarShape {
+    CarShape {
+        size: service.size_m(shapes.car.size),
+        ground_drop: shapes.car.ground_drop,
+    }
+}
+
+impl Traffic {
+    /// Where one of a service could stand before a station at a place, Earth-centred, the
+    /// best first: beside the nearest road, with its front to it.
+    pub(in crate::play::server) fn spots_before(
+        &self,
+        station: DVec3,
+        service: Service,
+        shapes: &Shapes,
+    ) -> Vec<Spot> {
+        let size = shape_of(service, shapes).size;
+        let half_m = (f64::from(size.x) * 0.5, f64::from(size.z) * 0.5);
+        let mut lanes: Vec<(f64, LaneKey, f64)> = Vec::new();
+        for (tile, list) in &self.lanes {
+            for (number, lane) in list.iter().enumerate() {
+                if let Some((gone_m, right_m)) = lane.beside(station)
+                    && STATION_ASIDE_M.contains(&right_m)
+                    && lane.class != RoadClass::Motorway
+                {
+                    lanes.push((right_m, (*tile, number), gone_m));
+                }
+            }
+        }
+        lanes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut spots = Vec::new();
+        for (_, key, by_m) in lanes.into_iter().take(LANES) {
+            let Some(lane) = self.lanes.get(&key.0).and_then(|list| list.get(key.1)) else {
+                continue;
+            };
+            let mut beside: Vec<i32> = (-ALONG_M.0..=ALONG_M.0).collect();
+            beside.sort_by_key(|step| step.abs());
+            for step in beside {
+                let gone_m = by_m + f64::from(step) * ALONG_M.1;
+                let ends_m = lane.length_m - lane.end_back_m - TURNS_OUT_IN_M;
+                if !(lane.start_back_m..ends_m).contains(&gone_m) {
+                    continue;
+                }
+                let along_m = along_m_of(lane, gone_m);
+                let Some((at, heading_rad)) = lane.place(along_m, lane.height_m(along_m)) else {
+                    continue;
+                };
+                let kerb = moved_aside(at, heading_rad, lane.half_wide_m);
+                spots.extend((0..BACK_M.0).map(|back| Spot {
+                    place: moved_aside(
+                        kerb,
+                        heading_rad,
+                        FRONT_FROM_KERB_M + f64::from(back) * BACK_M.1 + half_m.1,
+                    ),
+                    heading_rad: heading_rad - FRAC_PI_2,
+                    half_m,
+                    kerb,
+                    lane: (key, gone_m),
+                }));
+            }
+        }
+        spots
+    }
+
+    /// Has one stand before the station of a number, at a spot on the ground.
+    pub(in crate::play::server) fn stand(
+        &mut self,
+        (station, service, spot): (usize, Service, Spot),
+        shapes: &Shapes,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let shape = shape_of(service, shapes);
+        let transform = car_transform(
+            stood_on(spot.place, shape.ground_drop),
+            spot.heading_rad,
+            0.0,
+        );
+        let body = if physics.capabilities().collisions {
+            car_body(physics, transform, shape.size, shape.ground_drop)
+        } else {
+            None
+        };
+        let (entity, _) = spawn_replicated(world, transform, look_of(service.ride(), 0, shape));
+        self.standing.push(Standing {
+            station,
+            service,
+            spot,
+            entity,
+            body,
+        });
+    }
+
+    /// Whether one of a service stands before the station of a number.
+    pub(in crate::play::server) fn stands_at(&self, station: usize, service: Service) -> bool {
+        self.standing
+            .iter()
+            .any(|one| one.station == station && one.service == service)
+    }
+
+    /// Where those are that stand before their stations.
+    pub(in crate::play::server) fn standing_places(&self) -> impl Iterator<Item = Geodetic> {
+        self.standing.iter().map(|one| one.spot.place)
+    }
+
+    /// Takes away those before the stations that `is_over` says so of.
+    pub(in crate::play::server) fn clear_stations(
+        &mut self,
+        is_over: impl Fn(usize) -> bool,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        self.standing.retain(|one| {
+            let stays = !is_over(one.station);
+            if !stays {
+                world.despawn(one.entity);
+                if let Some(body) = one.body {
+                    let _ = physics.remove_body(body);
+                }
+            }
+            stays
+        });
+    }
+
+    /// Takes away those whose road is not there any more.
+    pub(super) fn clear_stations_without_roads(
+        &mut self,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let here: BTreeSet<TileId> = self.lanes.keys().copied().collect();
+        let lost: BTreeSet<usize> = self
+            .standing
+            .iter()
+            .filter(|one| !here.contains(&one.spot.lane.0.0))
+            .map(|one| one.station)
+            .collect();
+        if !lost.is_empty() {
+            self.clear_stations(|station| lost.contains(&station), world, physics);
+        }
+    }
+
+    /// The entities of those that stand within `within_m` metres of any of `viewers`, given in
+    /// Earth-centred metres.
+    pub(super) fn standing_near<'a>(
+        &'a self,
+        viewers: &'a [DVec3],
+        within_m: f64,
+    ) -> impl Iterator<Item = Entity> + 'a {
+        self.standing
+            .iter()
+            .filter(move |one| {
+                let at = one.spot.place.to_ecef();
+                viewers.iter().any(|eye| eye.distance(at) <= within_m)
+            })
+            .map(|one| one.entity)
+    }
+
+    /// Has the one that stands before the station at a place drive out, if it is of the service
+    /// and its road leads where it is wanted by a way of `ways` that is short enough. Gives the
+    /// car, which has no errand yet.
+    pub(super) fn drives_out(
+        &mut self,
+        (id, service, station): (u64, Service, DVec3),
+        (goal, ways): (LaneKey, &BTreeMap<LaneKey, f64>),
+        shapes: &Shapes,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) -> Option<TrafficCar> {
+        let farthest_m = self.emergency.from_station_m;
+        let index = self.standing.iter().position(|one| {
+            let (key, gone_m) = one.spot.lane;
+            let is_its = self
+                .stations
+                .get(one.station)
+                .is_some_and(|(_, at)| *at == station);
+            is_its
+                && one.service == service
+                && key != goal
+                && ways.get(&key).is_some_and(|way_m| {
+                    (LEAST_FROM_STATION_M..=farthest_m).contains(&(way_m - gone_m))
+                })
+        })?;
+        let (key, gone_m) = self.standing.get(index)?.spot.lane;
+        let lane = self.lanes.get(&key.0)?.get(key.1)?;
+        let along_m = along_m_of(lane, gone_m + TURNS_OUT_IN_M);
+        let (at, heading_rad) = lane.place(along_m, lane.height_m(along_m))?;
+        let one = self.standing.remove(index);
+        let ride = service.ride();
+        let mut car = put_out(
+            PutOut {
+                id,
+                home: (key.0, key.1, usize::MAX),
+                ride,
+                shape: shape_of(service, shapes),
+                person_m: shapes.person,
+            },
+            lane,
+            (along_m, at, heading_rad),
+            &self.rules,
+            Some((one.entity, one.body)),
+            world,
+            physics,
+        );
+        let keeps_m = ride.keeps_m(lane);
+        car.turn = Some(Turn::between(
+            None,
+            (one.spot.place, one.spot.heading_rad),
+            (moved_aside(at, heading_rad, keeps_m), heading_rad),
+            keeps_m,
+        ));
+        car.place = one.spot.place;
+        car.heading_rad = one.spot.heading_rad;
+        car.driver.speed_m_s = 0.0;
+        self.watch.drove_out += 1;
+        Some(car)
+    }
+}

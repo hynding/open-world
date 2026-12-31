@@ -23,6 +23,7 @@ mod passing;
 mod patrol;
 mod riders;
 mod signals;
+mod standing;
 mod sweeping;
 mod works;
 
@@ -71,6 +72,7 @@ use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
 pub(super) use riders::shape_of;
 use riders::{Ride, Rider, Shapes};
+pub(super) use standing::Spot;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use works::Works;
@@ -141,6 +143,10 @@ const TOLD_FOR_S: f64 = 5.0;
 pub struct TrafficWatch {
     /// How many cars are out.
     pub cars: usize,
+    /// How many fire engines and ambulances stand before their stations.
+    pub standing: usize,
+    /// How many times one has driven out from there.
+    pub drove_out: u32,
     /// How many times a player's car has run into one of them.
     pub struck: u32,
     /// How many are stopped after being run into, wrecks not counted.
@@ -734,6 +740,8 @@ pub(super) struct Traffic {
     /// Where ambulances and fire engines have their stations: what each is called, and its
     /// place, Earth-centred.
     stations: Vec<(String, DVec3)>,
+    /// Those that stand before one.
+    standing: Vec<standing::Standing>,
     /// When garbage trucks come, and the tiles they come to now.
     collection: CollectionRules,
     collecting: BTreeSet<TileId>,
@@ -1183,6 +1191,7 @@ impl Traffic {
                 let rider = car.rider.iter().flat_map(Rider::entities);
                 std::iter::once(car.entity).chain(rider)
             })
+            .chain(self.standing_near(viewers, VANISH_BEYOND_M))
     }
 
     pub(super) fn new(
@@ -1207,6 +1216,7 @@ impl Traffic {
             buying: Vec::new(),
             emergency,
             stations: Vec::new(),
+            standing: Vec::new(),
             lanes: BTreeMap::new(),
             cars: Vec::new(),
             lights: BTreeMap::new(),
@@ -1484,6 +1494,7 @@ impl Traffic {
             self.corners.remove(tile);
             self.lights_go(*tile, world, physics);
         }
+        self.clear_stations_without_roads(world, physics);
         for (tile, worked) in ground.built_worked() {
             if !self.settled.contains(&tile.id) {
                 self.roads_arrive(tile, worked);
@@ -2714,6 +2725,7 @@ impl Traffic {
         }
         self.step_kerb_cars(dt, &others, ground, world, physics);
         self.watch.let_go += let_go;
+        self.watch.standing = self.standing.len();
         self.watch.at_line = at_line;
         self.watch.at_the_side = self.at_the_side();
         self.show_sirens(world);

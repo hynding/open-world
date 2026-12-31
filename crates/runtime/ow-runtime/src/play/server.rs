@@ -128,6 +128,7 @@ mod occasions;
 mod orchard;
 mod sandcastle;
 mod sport;
+mod stations;
 mod telescopes;
 mod trail;
 mod volley;
@@ -1380,6 +1381,7 @@ pub struct PlayServer {
     haul: haul::Haul,
     hitches: hitch::Hitches,
     yards: yards::Yards,
+    station_yards: stations::StationYards,
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
@@ -1941,6 +1943,7 @@ impl PlayServer {
             felling: felling_rules,
             hitches: hitch::Hitches::new(hitch_rules),
             yards: yards::Yards::default(),
+            station_yards: stations::StationYards::default(),
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
@@ -4787,6 +4790,7 @@ impl ServerModule for PlayServer {
             self.step_scooters(dt, context);
             self.step_horses(context);
             self.step_yards(context);
+            self.step_stations(context);
             self.step_charging(dt, context);
             self.step_skateboards(context);
             self.ram_piles(dt, context);
