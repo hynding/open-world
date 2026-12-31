@@ -52,6 +52,7 @@ mod carousel;
 mod carpentry;
 mod cave;
 mod challenge;
+mod changes;
 mod charging;
 #[cfg(test)]
 mod chess;
@@ -92,6 +93,7 @@ mod friends_share;
 mod garage;
 mod gas;
 mod golf;
+mod groups;
 #[cfg(test)]
 mod habits;
 mod halls;
@@ -244,6 +246,7 @@ pub use carousel::{CarouselReport, check_carousel};
 pub use carpentry::{CarpentryReport, check_carpentry};
 pub use cave::{CaveReport, check_caves};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
+pub use changes::{ChangeReport, check_changes};
 pub use charging::{ChargingReport, check_charging};
 pub use chosen::{ChosenReport, PassedOnReport, check_chosen, check_passed_on};
 pub use climb::{ClimbReport, check_climb};
@@ -285,6 +288,7 @@ pub use friends_share::{FriendsShareReport, check_friends_share};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
+pub use groups::{GroupReport, check_groups};
 pub use halls::{HallReport, check_halls};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
@@ -676,6 +680,8 @@ pub(super) struct Coast {
     bus_road: bool,
     /// Whether houses stand along a street north of the start.
     homes: bool,
+    /// Whether they are the buildings of a school instead.
+    school: bool,
     /// How far north of the start the middle of a tall building of offices is, in metres.
     offices_north_m: Option<f64>,
     /// Whether the ground where the first car stands is paved, and north of it.
@@ -809,6 +815,7 @@ impl Coast {
             grounds: Vec::new(),
             bus_road: false,
             homes: false,
+            school: false,
             offices_north_m: None,
             driveway: false,
             bench_at_m: None,
@@ -1708,7 +1715,15 @@ impl Coast {
         {
             things.roads.push(self.street());
             let homes = collection::HOMES_EAST_M
-                .map(|east_m| self.block(east_m, collection::HOMES_NORTH_M));
+                .map(|east_m| self.block(east_m, collection::HOMES_NORTH_M))
+                .map(|home| Building {
+                    purpose: if self.school {
+                        ow_built::Purpose::School
+                    } else {
+                        home.purpose
+                    },
+                    ..home
+                });
             things.buildings.extend(homes);
         }
         if let Some(north_m) = self.offices_north_m

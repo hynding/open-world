@@ -36,7 +36,7 @@ const MOVING_M_S: f64 = 1.0;
 /// tools.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CrossingWatch {
-    /// How many people have crossed.
+    /// How many people have crossed, those who are out with whoever leads them among them.
     pub crossed: u32,
     /// How many of those crossed where there are lights.
     pub at_lights: u32,

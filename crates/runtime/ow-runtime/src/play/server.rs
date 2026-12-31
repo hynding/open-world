@@ -223,9 +223,9 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch,
-    FlatsWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, OpenFlats,
-    RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch,
-    TheftWatch, TillWatch, VisitWatch, VisitedHome,
+    FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch,
+    OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch,
+    StrikeWatch, TheftWatch, TillWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -1628,6 +1628,8 @@ impl PlayServer {
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
         let mut daily_rules = ow_agents::DailyRules::default();
+        let mut group_rules = ow_agents::GroupRules::default();
+        let mut life_rules = ow_agents::LifeRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
         let mut holiday_rules = ow_agents::HolidayRules::default();
         let mut beach_rules = ow_agents::BeachRules::default();
@@ -1636,6 +1638,7 @@ impl PlayServer {
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
         let mut ice_cream_rules = ow_traffic::IceCreamRules::default();
+        let mut school_rules = ow_traffic::SchoolRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
@@ -1743,6 +1746,8 @@ impl PlayServer {
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
             .and_then(|()| daily_rules.apply(&rules))
+            .and_then(|()| group_rules.apply(&rules))
+            .and_then(|()| life_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| holiday_rules.apply(&rules))
             .and_then(|()| beach_rules.apply(&rules))
@@ -1751,6 +1756,7 @@ impl PlayServer {
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
             .and_then(|()| ice_cream_rules.apply(&rules))
+            .and_then(|()| school_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
@@ -1877,7 +1883,14 @@ impl PlayServer {
                 economy,
                 (work_rules, hire_rules, fare_rules, regard_rules),
                 (round_rules, till_rules, trade_rules),
-                (street_rules, run_rules, daily_rules, theft_rules),
+                (
+                    street_rules,
+                    run_rules,
+                    daily_rules,
+                    group_rules,
+                    life_rules,
+                    theft_rules,
+                ),
                 (
                     conflict_rules,
                     law_rules,
@@ -1895,6 +1908,7 @@ impl PlayServer {
                     emergency_rules,
                     collection_rules,
                     ice_cream_rules,
+                    school_rules,
                     refuel_rules,
                     bus_lines,
                 );

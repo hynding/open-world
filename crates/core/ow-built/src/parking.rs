@@ -163,7 +163,7 @@ pub fn parking_places(
     wanted: impl Fn(u32) -> bool,
 ) -> Vec<ParkingPlace> {
     let mut places = Vec::new();
-    let asked = |_: (usize, bool), number: u32, _: f64| wanted(number);
+    let asked = |_: (usize, bool), number: u32, _: f64, _: (f64, f64)| wanted(number);
     kerb_places(tile, room, asked, |place, _| places.push(place));
     let bays = room.bays.iter().filter(|bay| wanted(bay.number));
     places.extend(bays.copied());
@@ -181,12 +181,29 @@ pub fn parking_places_beside(
     (from_m, to_m): (f64, f64),
 ) -> Vec<(ParkingPlace, f64)> {
     let mut places = Vec::new();
-    let is_there = |(of, runs_on): (usize, bool), _: u32, along_m: f64| {
+    let is_there = |(of, runs_on): (usize, bool), _: u32, along_m: f64, _: (f64, f64)| {
         (of, runs_on) == (road, forward) && (from_m..=to_m).contains(&along_m)
     };
     kerb_places(tile, room, is_there, |place, along_m| {
         places.push((place, along_m));
     });
+    places
+}
+
+/// The places to park at the kerbs of a tile's residential streets whose middles are at most
+/// `within_m` metres from a point. Only those are worked out.
+pub fn parking_places_near(
+    tile: &BuiltTile,
+    room: &ParkingRoom,
+    point: GeoPoint,
+    within_m: f64,
+) -> Vec<ParkingPlace> {
+    let mut places = Vec::new();
+    let near = local(&room.frame, point);
+    let is_near = |_: (usize, bool), _: u32, _: f64, at: (f64, f64)| {
+        shorter_2d(at.0 - near.0, at.1 - near.1, within_m)
+    };
+    kerb_places(tile, room, is_near, |place, _| places.push(place));
     places
 }
 
@@ -198,12 +215,13 @@ pub fn parked_out_m(width_m: f64) -> f64 {
 
 /// Works out the places at the kerbs of a tile's streets that are `wanted`, which is asked
 /// with the road and whether the place is on the right of the way its line runs, the place's
-/// number, and how far along the line it is, in metres. Each that has room is given to
+/// number, how far along the line it is, and where it is east and north of the middle of the
+/// room's frame, in metres. Each that has room is given to
 /// `found` with how far along it is.
 fn kerb_places(
     tile: &BuiltTile,
     room: &ParkingRoom,
-    wanted: impl Fn((usize, bool), u32, f64) -> bool,
+    wanted: impl Fn((usize, bool), u32, f64, (f64, f64)) -> bool,
     mut found: impl FnMut(ParkingPlace, f64),
 ) {
     if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
@@ -248,7 +266,7 @@ fn kerb_places(
                     let this = number;
                     number += 1;
                     let heading_rad = faces.0.atan2(faces.1);
-                    if !wanted((road_number, side > 0.0), this, next_m)
+                    if !wanted((road_number, side > 0.0), this, next_m, at)
                         || !room.fits(at, heading_rad, Some(road_number))
                     {
                         continue;
@@ -288,6 +306,20 @@ mod tests {
 
     fn places_of(tile: &BuiltTile) -> Vec<ParkingPlace> {
         parking_places(tile, &ParkingRoom::new(tile), |_| true)
+    }
+
+    #[test]
+    fn places_near_a_point_are_those_of_all_that_are_near_it() {
+        let tile = street();
+        let room = ParkingRoom::new(&tile);
+        let all = places_of(&tile);
+        let point = all[all.len() / 2].point;
+        let near = parking_places_near(&tile, &room, point, 20.0);
+        let of_all = all.iter().filter(|place| {
+            let (a, b) = (local(&room.frame, place.point), local(&room.frame, point));
+            hypot(a.0 - b.0, a.1 - b.1) < 20.0
+        });
+        assert!(near.len() > 4 && near.iter().eq(of_all), "{}", near.len());
     }
 
     #[test]

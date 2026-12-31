@@ -513,3 +513,6 @@ core crate, and any exception to the engineering standards.
 | [1070](1070-a-mesh-is-made-ready-beside-the-frame.md) | A mesh is made ready for the renderer beside the frame |
 | [1071](1071-what-is-worked-out-about-streets-goes-in-steps.md) | What is worked out about streets, doors and shops goes in small steps |
 | [1080](1080-caves-storms-and-work-on-cars-are-heard.md) | Caves, storms, great falls and work on cars are heard |
+| [1150](1150-people-are-out-in-groups.md) | People are out in families, with friends, and on guided tours |
+| [1151](1151-the-school-run-is-traffic.md) | The school run is traffic, with grown-ups at the gate |
+| [1152](1152-lives-go-on-over-the-years.md) | People move house, change jobs and grow older over the years |
