@@ -204,10 +204,7 @@ impl LinePace {
         }
         if late_s > FULL_S {
             // While things wait, what arrives is what the line can carry.
-            let carries = self
-                .carried_bytes_s()
-                .or(self.full_at)
-                .unwrap_or(bytes_s);
+            let carries = self.carried_bytes_s().or(self.full_at).unwrap_or(bytes_s);
             let free = (late_s * LEFT_FREE.1).clamp(LEFT_FREE.0, LEFT_FREE.2);
             self.full_at = Some(carries);
             self.bytes_s = Some((carries * (1.0 - free)).max(least));
@@ -330,7 +327,12 @@ mod tests {
     /// and lets any amount wait. Runs for some seconds with a server that always
     /// has more to say, and gives what waits at the end, in seconds, and what
     /// was carried in the last half, in bytes a second.
-    fn over(pace: &mut LinePace, carries_s: impl Fn(f64) -> f64, lost: u64, for_s: f64) -> (f64, f64) {
+    fn over(
+        pace: &mut LinePace,
+        carries_s: impl Fn(f64) -> f64,
+        lost: u64,
+        for_s: f64,
+    ) -> (f64, f64) {
         let rules = ViewRules::default();
         let mut under_way: VecDeque<(f64, u64)> = VecDeque::new();
         let mut reports: VecDeque<(f64, LineReport)> = VecDeque::new();
@@ -411,10 +413,20 @@ mod tests {
     #[test]
     fn a_line_that_gets_better_is_used_again_and_one_that_gets_worse_is_eased() {
         let mut pace = LinePace::default();
-        let (_, _) = over(&mut pace, |s| if s < 15.0 { 12_000.0 } else { 1e6 }, 0, 45.0);
+        let (_, _) = over(
+            &mut pace,
+            |s| if s < 15.0 { 12_000.0 } else { 1e6 },
+            0,
+            45.0,
+        );
         assert!(pace.bytes_per_second(&ViewRules::default()) > 50_000.0);
         let mut pace = LinePace::default();
-        let (waits_s, _) = over(&mut pace, |s| if s < 15.0 { 1e6 } else { 12_000.0 }, 0, 45.0);
+        let (waits_s, _) = over(
+            &mut pace,
+            |s| if s < 15.0 { 1e6 } else { 12_000.0 },
+            0,
+            45.0,
+        );
         assert!(waits_s < 0.35, "{waits_s} s wait");
     }
 

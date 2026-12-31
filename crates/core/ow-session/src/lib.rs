@@ -62,7 +62,7 @@ pub use guise::{
 };
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,
-    HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
+    HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea, Unheard,
 };
 pub use home::KeptHome;
 pub use keepsake::{
@@ -103,5 +103,6 @@ pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
 };
 pub use voice::{
-    MAX_BLOCKED_ACROSS, MAX_SPEECH_BYTES, SPEECH_ACROSS_MAGIC, SPEECH_AGAIN, SPEECH_MAGIC, Speech, SpeechAcross,
+    MAX_BLOCKED_ACROSS, MAX_SPEECH_BYTES, SPEECH_ACROSS_MAGIC, SPEECH_AGAIN, SPEECH_MAGIC, Speech,
+    SpeechAcross,
 };

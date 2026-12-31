@@ -6,7 +6,7 @@
 //! over once the hub's time has passed the moment it was sent by the
 //! link's delay. Unreliable messages may be lost, by a seeded draw, and
 //! overtake each other where the delay varies. A reliable one that is lost
-//! comes later instead, and holds up those behind it.
+//! can be made to come later instead, and holds up those behind it.
 
 use ow_math::SeededRng;
 use ow_port_net::{Delivery, NetCapabilities, NetError, NetEvent, NetPort, PeerId};
@@ -21,9 +21,12 @@ const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 pub struct LinkQuality {
     /// How long a message takes one way, in seconds.
     pub delay_seconds: f64,
-    /// The share of messages that are lost, 0 to 1. A reliable one is sent
-    /// again.
+    /// The share of messages that are lost, 0 to 1. A reliable one is never
+    /// lost, but see [`Self::sends_again`].
     pub loss: f64,
+    /// Whether a reliable message can be lost as well and is sent again, which
+    /// takes time, as over a real line. Otherwise all of them come at once.
+    pub sends_again: bool,
     /// The most that is added to the delay of a message, in seconds. How
     /// much is drawn for each.
     pub jitter_seconds: f64,
@@ -42,6 +45,7 @@ impl LinkQuality {
     pub const PERFECT: Self = Self {
         delay_seconds: 0.0,
         loss: 0.0,
+        sends_again: false,
         jitter_seconds: 0.0,
         bytes_per_second: f64::INFINITY,
         queue_seconds: 1.0,
@@ -54,6 +58,7 @@ impl LinkQuality {
         Self {
             delay_seconds: seconds(self.delay_seconds),
             loss: seconds(self.loss).min(1.0),
+            sends_again: self.sends_again,
             jitter_seconds: seconds(self.jitter_seconds),
             bytes_per_second: self.bytes_per_second.max(1.0),
             queue_seconds: seconds(self.queue_seconds),
@@ -151,7 +156,7 @@ impl Hub {
             }
             // Not for ever, whatever the link is like.
             for _ in 0..8 {
-                if quality.loss <= 0.0 || !self.late.chance(quality.loss) {
+                if !quality.sends_again || !self.late.chance(quality.loss) {
                     break;
                 }
                 arrives += again_s;
@@ -191,9 +196,7 @@ impl Hub {
     fn last_from(&self, at: PeerId, peer: PeerId) -> Option<f64> {
         let mut inbox = self.ends.get(&at)?.inbox.iter().rev();
         inbox
-            .find(|waiting| {
-                matches!(waiting.event, NetEvent::Message { from, .. } if from == peer)
-            })
+            .find(|waiting| matches!(waiting.event, NetEvent::Message { from, .. } if from == peer))
             .map(|waiting| waiting.due_seconds)
     }
 }
@@ -502,6 +505,7 @@ mod tests {
             let _ = (server.poll(), client.poll());
             hub.set_quality(LinkQuality {
                 loss: 0.5,
+                sends_again: true,
                 ..LinkQuality::PERFECT
             });
             for i in 0..100u8 {
@@ -603,6 +607,7 @@ mod tests {
             delay_seconds: 0.05,
             jitter_seconds: 0.1,
             loss: 0.1,
+            sends_again: true,
             ..LinkQuality::PERFECT
         };
         let in_order = |came: &[(u8, f64)]| came.is_sorted_by_key(|(number, _)| *number);

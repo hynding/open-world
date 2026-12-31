@@ -397,7 +397,10 @@ pub fn check_voice_across(
         format!("{forged} frames without the servers' key were played")
     })?;
 
-    // Ada walks over, and is heard there as anyone else is.
+    // Ada mutes Ben and walks over. She is heard there as anyone else is, and
+    // still does not hear him.
+    pair.servers[0].seats[0].say("/mute ben");
+    pair.run(ANSWER_S);
     pair.cross(1, std::f32::consts::FRAC_PI_2)?;
     pair.set_heading(std::f32::consts::FRAC_PI_2, 0.0);
     pair.run(SETTLES_S);
@@ -407,6 +410,10 @@ pub fn check_voice_across(
         heard[ada] == 0 && heard[cy] * 10 >= sent * 9 && (0.9..=1.1).contains(&after),
         || format!("after crossing, of {sent} frames of Ada's she, Cy and Ben had {heard:?}"),
     )?;
+    let (sent, heard) = speaks_on(&mut pair, &voices, ben);
+    expect(heard[ada] == 0 && heard[cy] * 10 >= sent * 9, || {
+        format!("muted before Ada crossed, Ben was still heard: {heard:?} of {sent}")
+    })?;
     Ok(VoiceAcrossReport {
         heard_after_s,
         heard_share,

@@ -36,6 +36,8 @@ pub const MOVE_TO_MAGIC: [u8; 4] = *b"OWMV";
 const SPHERE_RADIUS_M: f64 = 6_371_000.0;
 /// The most kinds of thing a handover may list.
 const MAX_BELONGINGS: usize = 256;
+/// The most players in one list of those somebody does not hear.
+const MAX_UNHEARD: usize = 256;
 
 /// Why a handover could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,6 +336,18 @@ pub struct Handover {
     /// The private number of whoever drives, steers or flies what they ride along in and
     /// crosses with them; 0 for nobody.
     pub rides_with: u64,
+    /// Whom they have chosen not to hear.
+    pub unheard: Unheard,
+}
+
+/// Whom a player does not hear, by the private numbers of the others' devices.
+/// Only the servers of a map ever see it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unheard {
+    /// Those they have muted.
+    pub muted: Vec<u64>,
+    /// Those they have blocked: neither hears the other.
+    pub blocked: Vec<u64>,
 }
 
 /// A player's place in a group, as one server hands it to another.
@@ -381,6 +395,11 @@ impl Handover {
             w.u64(group.number as u64);
             w.string(&group.invitation);
             w.bool(group.hides);
+        }
+        for list in [&self.unheard.muted, &self.unheard.blocked] {
+            let kept = list.len().min(MAX_UNHEARD);
+            w.varint(kept as u64);
+            list.iter().take(kept).for_each(|token| w.u64(*token));
         }
         match &self.car {
             None => w.u8(0),
@@ -465,6 +484,16 @@ impl Handover {
         } else {
             None
         };
+        let mut unheard = Unheard::default();
+        for list in [&mut unheard.muted, &mut unheard.blocked] {
+            let count = r.count(8)?;
+            if count > MAX_UNHEARD {
+                return Err(HandoverError::OutOfRange);
+            }
+            for _ in 0..count {
+                list.push(r.u64()?);
+            }
+        }
         let car = match r.u8()? {
             0 => None,
             1 => {
@@ -551,6 +580,7 @@ impl Handover {
                 ride,
                 group,
                 rides_with,
+                unheard,
             },
         ))
     }
@@ -728,6 +758,10 @@ mod tests {
                 hides: true,
             }),
             rides_with: 77,
+            unheard: Unheard {
+                muted: vec![3, u64::MAX],
+                blocked: vec![4],
+            },
         }
     }
 

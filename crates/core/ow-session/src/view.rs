@@ -800,10 +800,13 @@ impl ClientView {
             };
             if update.tick < held.heard {
                 // It says nothing new of how it is, but shows the way it went.
-                let after = held
-                    .samples
-                    .partition_point(|held| held.tick < update.tick);
-                if after > 0 && held.samples.get(after).is_some_and(|s| s.tick != update.tick) {
+                let after = held.samples.partition_point(|held| held.tick < update.tick);
+                if after > 0
+                    && held
+                        .samples
+                        .get(after)
+                        .is_some_and(|s| s.tick != update.tick)
+                {
                     held.samples.insert(after, sample);
                     if held.samples.len() > SAMPLES_KEPT {
                         held.samples.pop_front();

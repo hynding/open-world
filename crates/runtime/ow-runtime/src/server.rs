@@ -5,7 +5,8 @@ use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, PeerId};
 use ow_port_telemetry::Severity;
 use ow_session::{
-    LinePace, LineReport, MessageKind, NetIdAllocator, PeerView, PlayerInput, ViewRules, build_snapshot, message_kind,
+    LinePace, LineReport, MessageKind, NetIdAllocator, PeerView, PlayerInput, ViewRules,
+    build_snapshot, message_kind,
 };
 use ow_time::{SimClock, Tick};
 use std::collections::BTreeMap;

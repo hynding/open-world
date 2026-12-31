@@ -889,6 +889,11 @@ impl PlayServer {
                     .resource::<crate::Groups>()
                     .and_then(|groups| groups.handed(*peer)),
                 rides_with: rides_with.unwrap_or(0),
+                unheard: context
+                    .world
+                    .resource::<crate::UnheardHere>()
+                    .and_then(|unheard| unheard.0.get(&member.token).cloned())
+                    .unwrap_or_default(),
             };
             tokens.insert(*peer, handover.token);
             going.push((
@@ -1307,6 +1312,7 @@ mod tests {
                 ride: Some(ride),
                 group: None,
                 rides_with: 0,
+                unheard: ow_session::Unheard::default(),
             }
             .encode(7);
             let (_, taken) = Handover::decode(&bytes).unwrap();

@@ -87,6 +87,7 @@ const LINES: [(&str, LinkQuality); 4] = [
             delay_seconds: 0.15,
             jitter_seconds: 0.02,
             loss: 0.02,
+            sends_again: true,
             ..LinkQuality::PERFECT
         },
     ),
@@ -96,6 +97,7 @@ const LINES: [(&str, LinkQuality); 4] = [
             delay_seconds: 0.04,
             jitter_seconds: 0.12,
             loss: 0.08,
+            sends_again: true,
             ..LinkQuality::PERFECT
         },
     ),
@@ -105,6 +107,7 @@ const LINES: [(&str, LinkQuality); 4] = [
             delay_seconds: 0.05,
             jitter_seconds: 0.02,
             loss: 0.02,
+            sends_again: true,
             in_one_stream: true,
             ..LinkQuality::PERFECT
         },
@@ -115,6 +118,7 @@ const LINES: [(&str, LinkQuality); 4] = [
             delay_seconds: 0.05,
             jitter_seconds: 0.02,
             loss: 0.01,
+            sends_again: true,
             bytes_per_second: 16_000.0,
             ..LinkQuality::PERFECT
         },
@@ -244,6 +248,10 @@ fn try_line(
         table.hub.hold(seat.peer, DROPS_FOR_S);
     }
     table.run(DROPS_FOR_S);
+    let told = table.seats[1].client.session().standing();
+    expect(told.contains("Nothing arrives"), || {
+        format!("{line}: while nothing came the player was told {told:?}")
+    })?;
     let still = seen(&table).ok_or("Ann is not seen while the line is down")?;
     let heard_before = heard(&voices);
     let moves_again_after_s = table.until("Ann moving again", 20.0, |table| {

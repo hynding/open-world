@@ -17,7 +17,7 @@ use ow_rules::rule_struct;
 use ow_session::{
     About, Across, Ban, BanList, Chat, GroupAsk, Handover, Hello, MessageKind, ModeratorList,
     PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Snapshot, Speech, SpeechAcross,
-    StartPlace, ViewRules, Welcome, clean_chat, clean_name, message_kind,
+    StartPlace, Unheard, ViewRules, Welcome, clean_chat, clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -230,6 +230,11 @@ pub struct Handovers {
     pub speech: Vec<OutgoingHandover>,
 }
 
+/// Whom each player here does not hear, by the private number of their device,
+/// as a resource of the server's world: it goes with them to a neighbour.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct UnheardHere(pub(crate) BTreeMap<u64, Unheard>);
+
 /// How long a member has been silent when another connection from the same device
 /// takes their place, in seconds. Whoever plays is heard from many times a second, so
 /// this is a connection that has died without the server being told.
@@ -297,6 +302,8 @@ pub(crate) struct Lobby {
     /// that they can be muted and blocked by it: who they are, and when they
     /// were last heard, in seconds.
     heard_across: BTreeMap<String, (Who, f64)>,
+    /// Whether whom somebody hears has changed since it was last told.
+    unheard_changed: bool,
 }
 
 fn send(net: &mut dyn NetPort, telemetry: &mut dyn TelemetryPort, to: PeerId, bytes: Vec<u8>) {
@@ -403,6 +410,45 @@ impl Lobby {
         !(listed(&self.muted, to, from)
             || listed(&self.blocked, to, from)
             || listed(&self.blocked, from, to))
+    }
+
+    /// Takes over whom somebody handed to this server does not hear. What was
+    /// known here from an earlier stay is older.
+    fn take_unheard(&mut self, token: u64, unheard: &Unheard) {
+        let by = Who::Device(token);
+        for (lists, tokens) in [
+            (&mut self.muted, &unheard.muted),
+            (&mut self.blocked, &unheard.blocked),
+        ] {
+            let list = lists.entry(by).or_default();
+            list.retain(|whom| !matches!(whom, Who::Device(_)));
+            list.extend(tokens.iter().copied().map(Who::Device));
+        }
+        self.unheard_changed = true;
+    }
+
+    /// Tells the rest of the server whom everyone does not hear.
+    fn tell_unheard(&mut self, world: &mut World) {
+        if !std::mem::take(&mut self.unheard_changed) {
+            return;
+        }
+        let mut here = UnheardHere::default();
+        for (lists, is_block) in [(&self.muted, false), (&self.blocked, true)] {
+            for (by, list) in lists {
+                let Who::Device(by) = by else { continue };
+                let unheard = here.0.entry(*by).or_default();
+                let into = if is_block {
+                    &mut unheard.blocked
+                } else {
+                    &mut unheard.muted
+                };
+                into.extend(list.iter().filter_map(|whom| match whom {
+                    Who::Device(token) => Some(*token),
+                    _ => None,
+                }));
+            }
+        }
+        world.insert_resource(here);
     }
 
     /// Whether either of two members has blocked the other.
@@ -746,6 +792,7 @@ impl Lobby {
     /// Mutes, unmutes, blocks or unblocks one player for another, and says
     /// so in words for them.
     fn listen_or_not(&mut self, word: &str, by: Who, whom: Who, name: &str) -> String {
+        self.unheard_changed = true;
         match word {
             "mute" => {
                 self.muted.entry(by).or_default().insert(whom);
@@ -1092,6 +1139,7 @@ impl Lobby {
                         match Handover::decode(bytes) {
                             Ok((given, mut handover)) if key != 0 && given == key => {
                                 let until_s = seconds + rules.rejoin_seconds;
+                                self.take_unheard(handover.token, &handover.unheard);
                                 groups.expect(handover.token, handover.group.take(), until_s);
                                 telemetry.log(
                                     Severity::Info,
@@ -1290,6 +1338,7 @@ impl Lobby {
             }
         }
 
+        self.tell_unheard(world);
         let mut asked = world
             .remove_resource::<AdminRequests>()
             .map(|requests| requests.0)

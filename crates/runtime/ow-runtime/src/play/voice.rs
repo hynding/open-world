@@ -174,16 +174,13 @@ impl Speaker {
                 return;
             }
         }
-        self.held
-            .entry(sequence)
-            .or_insert_with(|| packed.to_vec());
+        self.held.entry(sequence).or_insert_with(|| packed.to_vec());
     }
 
     /// How many frames to hold before playing, so that nearly all are in time.
     fn holds(&self, elapsed_seconds: f64) -> usize {
         let late = (self.arrivals.spread_s() / VOICE_FRAME_SECONDS).ceil() as usize;
-        let own =
-            (elapsed_seconds.min(AHEAD_S.1) * 1.5 / VOICE_FRAME_SECONDS).ceil() as usize;
+        let own = (elapsed_seconds.min(AHEAD_S.1) * 1.5 / VOICE_FRAME_SECONDS).ceil() as usize;
         HELD_AT_FIRST
             .max(late + HELD_FOR_LOST)
             .min(HELD_AT_MOST)
