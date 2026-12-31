@@ -3,10 +3,10 @@
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
-    Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle, LightDesc,
-    LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData,
-    MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Shallows, Shimmer, Slabs, Swell,
-    TextureData, TextureFormat, TextureHandle,
+    BlockFormat, Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle,
+    LightDesc, LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle,
+    MeshData, MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Shallows, Shimmer,
+    Slabs, Swell, TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -25,6 +25,18 @@ fn white() -> TextureData {
         format: TextureFormat::Rgba8Srgb,
         pixels: vec![255; 16],
         repeat: true,
+    }
+}
+
+/// Four by four dots of one gray, with its two smaller copies: blocks of nothing but zeros are
+/// a picture in every format.
+fn gray_in_blocks(format: BlockFormat) -> TextureData {
+    TextureData {
+        width: 4,
+        height: 4,
+        format: TextureFormat::Blocks(format),
+        pixels: vec![0; BlockFormat::chain_bytes(4, 4) as usize],
+        repeat: false,
     }
 }
 
@@ -80,6 +92,50 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
         )?;
         ensure_eq(port.stats().meshes, 0, "meshes after refused uploads")
     });
+
+    report.check("a rough mesh counts as any other", || {
+        ensure_err(
+            port.create_rough_mesh(MeshData::default(), 0.01),
+            "an empty rough mesh",
+        )?;
+        let before = port.stats();
+        let mesh = must(
+            port.create_rough_mesh(triangle(), 0.01),
+            "create_rough_mesh",
+        )?;
+        let with = port.stats();
+        ensure_eq(
+            (with.meshes, with.mesh_triangles),
+            (before.meshes + 1, before.mesh_triangles + 1),
+            "meshes and triangles with a rough one",
+        )?;
+        must(port.destroy_mesh(mesh), "destroy_mesh of a rough one")?;
+        ensure_eq(
+            port.stats().meshes,
+            before.meshes,
+            "meshes after it is gone",
+        )
+    });
+
+    report.check(
+        "pictures in blocks are taken where the adapter says so",
+        || {
+            let takes = port.capabilities().block_pictures;
+            for format in [BlockFormat::Bc1, BlockFormat::Etc2] {
+                let made = port.create_texture(gray_in_blocks(format));
+                if takes == Some(format) {
+                    let picture = must(made, "a picture in the blocks the adapter names")?;
+                    must(port.destroy_texture(picture), "destroy_texture of blocks")?;
+                    let mut short = gray_in_blocks(format);
+                    short.pixels.pop();
+                    ensure_err(port.create_texture(short), "blocks with a byte missing")?;
+                } else {
+                    ensure_err(made, "a picture in blocks nobody offered")?;
+                }
+            }
+            ensure_eq(port.stats().textures, 0, "textures afterwards")
+        },
+    );
 
     report.check(
         "resources are counted and usable as soon as they are created",

@@ -5,9 +5,12 @@
 //! of the day says what they should be doing, a small set of needs says
 //! what they want, a [`Walker`] moves them along a path, a
 //! [`Crossing`] takes them over a road, and [`say`] gives
-//! them their lines. All of it is plain maths and text, the same on every
+//! them their lines. What a player asks in their own words is
+//! [`understand`]ed as far as it goes, and people [`answer`] it. All of it is plain maths and text, the same on every
 //! machine.
 
+mod answers;
+mod asking;
 mod beat;
 mod composure;
 mod crossing;
@@ -24,6 +27,8 @@ mod street;
 mod theft;
 mod walker;
 
+pub use answers::{Answer, Happening, Impression, Outlook, answer};
+pub use asking::{Goal, Question, asks_the_way, goal_of, plain_words, understand};
 pub use beat::{Beat, BeatPlace, BeatStop};
 pub use composure::{Composure, ConflictRules, Thrown};
 pub use crossing::{Crossing, Oncoming};

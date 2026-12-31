@@ -7,17 +7,19 @@
 //! is what keeps distant places free of jitter.
 
 mod capabilities;
+mod packing;
 mod scene;
 mod surface;
 
 pub use capabilities::{RenderCapabilities, RenderStats};
+pub use packing::{ColorPacking, MeshPacking, ten_bits};
 pub use scene::{
     CameraDesc, EnvironmentDesc, Focus, InstanceDesc, LightDesc, LightKind, LightMask, Projection,
     SeaDesc, Shimmer,
 };
 pub use surface::{
-    Bluffs, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Relief, Ripple, Shallows,
-    Slabs, Swell, TextureData, TextureFormat, validate_look,
+    BlockFormat, Bluffs, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Relief,
+    Ripple, Shallows, Slabs, Swell, TextureData, TextureFormat, validate_look,
 };
 
 use ow_math::{DVec3, Transform};
@@ -104,6 +106,17 @@ pub trait RenderPort: Send {
 
     /// Uploads a mesh.
     fn create_mesh(&mut self, mesh: MeshData) -> Result<MeshHandle, RenderError>;
+    /// Uploads a mesh whose vertices may each be moved up to `within_m` along any axis, in
+    /// metres, so that it takes less memory: see [`MeshPacking`]. A renderer that has no use
+    /// for that keeps them where they are.
+    fn create_rough_mesh(
+        &mut self,
+        mesh: MeshData,
+        within_m: f32,
+    ) -> Result<MeshHandle, RenderError> {
+        let _ = within_m;
+        self.create_mesh(mesh)
+    }
     /// Releases a mesh. Instances still using it stop being drawn.
     fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), RenderError>;
 

@@ -158,6 +158,8 @@ const TOLD_EVERY_S: f64 = 2.0;
 /// everything is to shut ones, in stops.
 const EYES_SHUT_IN_S: f64 = 1.2;
 const SHUT_STOPS: f32 = 14.0;
+/// How many kinds of surface of the town the log names as the heaviest.
+const HEAVIEST_NAMED: usize = 12;
 /// How many times a second the view moves up and down in an earthquake.
 const SHAKE_HZ: f64 = 2.3;
 /// How far the view turns for each metre the ground travels in an
@@ -1091,6 +1093,29 @@ impl EarthViewer {
         self.camera.set_pose(pose);
     }
 
+    /// Says what the town in sight takes most memory for, so that a new feature that weighs too
+    /// much is found by name: each kind of surface with the level of its tiles.
+    fn log_what_weighs_most(&self, context: &mut ClientContext<'_>) {
+        let Some(built) = &self.built else {
+            return;
+        };
+        let megabytes = |bytes: u64| bytes as f64 / 1_048_576.0;
+        let heaviest: Vec<String> = built
+            .weights()
+            .iter()
+            .take(HEAVIEST_NAMED)
+            .map(|(name, bytes)| format!("{name} {:.1}", megabytes(*bytes)))
+            .collect();
+        context.ports.telemetry.log(
+            Severity::Info,
+            "earth_viewer",
+            &format!(
+                "built detail drawn, in MB by kind and tile level: {}",
+                heaviest.join(", ")
+            ),
+        );
+    }
+
     /// Notes whether the tiles can be had at all, for the player and the log.
     fn watch_the_source(&mut self, context: &mut ClientContext<'_>) {
         let is_cut_off = self
@@ -1342,6 +1367,14 @@ impl EarthViewer {
             &morning,
             &|latitude, longitude| self.terrain.as_ref()?.ground_height_m(latitude, longitude),
         )
+    }
+
+    /// Keeps the words over a bare view within the window and clear of the credits.
+    fn break_words(&self, widgets: &mut [PlacedWidget], viewport: ow_port_platform::Viewport) {
+        let credits = self.credits(viewport);
+        let credits_px = credits.map_or(0.0, |credits| credits_high_px(&credits, viewport));
+        let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
+        Hud::break_words(widgets, wide_px, credits_px);
     }
 
     /// Whom the map is owed to, which every picture of it shows.
@@ -3441,6 +3474,11 @@ impl ClientModule for EarthViewer {
             &self.config.state,
             settings,
         ));
+        // A tab has little memory. Where there is more, the pictures stay as they are.
+        let blocks = render.block_pictures.filter(|_| platform.browser);
+        if let Some(terrain) = &mut self.terrain {
+            terrain.set_blocks(blocks);
+        }
         if self.config.built {
             let mut built = BuiltLayer::new(&self.config.state, settings);
             built.leave_out(&crate::landmarks::cleared_by(
@@ -3756,6 +3794,7 @@ impl ClientModule for EarthViewer {
         if !self.announced_settled && self.is_settled() {
             self.announced_settled = true;
             self.settled_at = Some(self.frames);
+            self.log_what_weighs_most(context);
             let terrain = self.terrain_stats();
             let built = self.built_stats();
             context.ports.telemetry.log(
@@ -3816,6 +3855,7 @@ impl ClientModule for EarthViewer {
                 widgets.extend_from_slice(context.on_screen);
             }
             self.interpreter.reword(widgets.iter_mut());
+            self.break_words(&mut widgets, context.viewport);
             UiFrame {
                 widgets,
                 ..UiFrame::default()
@@ -3825,6 +3865,7 @@ impl ClientModule for EarthViewer {
                 self.credits(context.viewport).into_iter().collect();
             widgets.extend(self.studio.bare_widgets(context));
             self.interpreter.reword(widgets.iter_mut());
+            self.break_words(&mut widgets, context.viewport);
             UiFrame {
                 widgets,
                 ..UiFrame::default()

@@ -16,12 +16,11 @@
 //! [`BayKind`] says what swims in the bay near a diver, and [`crab`] and [`octopus`] how those
 //! go about on the floor of the sea and at its edge.
 //!
-//! A [`Dog`] is a pet: it follows its owner, sits, stays, waits where
-//! it cannot follow and cowers when the ground shakes.
+//! A [`Pet`] is a dog, a cat, a rabbit or a parrot that is somebody's: it follows its owner,
+//! sits, stays, waits where it cannot follow and cowers when the ground shakes.
 
 mod bay;
 mod bottom;
-mod dog;
 mod fishing;
 mod group;
 mod grunion;
@@ -29,6 +28,7 @@ mod haulout;
 mod herd;
 mod insects;
 mod percher;
+mod pet;
 mod pigeon;
 mod sanderling;
 mod skunk;
@@ -41,7 +41,6 @@ pub use bottom::{
     CRAB_SHY_M, Crab, OCTOPUS_SHY_M, Octopus, Scare, crab, crab_is_calm, ink, octopus,
     octopus_is_calm, octopus_may_flee,
 };
-pub use dog::{Dog, DogMood, DogRules, DogSees, Fetch};
 pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
 pub use group::{Animal, Group};
 pub use grunion::{GrunionNight, GrunionRules};
@@ -50,6 +49,7 @@ pub use insects::{
     Flight, LIZARD_SHY_M, Outdoors, Small, flight, lizard_is_back, lizard_push, lizard_ran_m,
 };
 pub use percher::{Percher, percher, percher_flies_s, perchers_are_out};
+pub use pet::{DogRules, Fetch, Habits, Pet, PetCoat, PetKind, PetMood, PetRules, PetSees};
 pub use pigeon::{
     FLOCK_SPREADS_M, Pigeon, PigeonWings, flock_flies_s, flock_size, pigeon, pigeon_shy_m,
     pigeons_are_out,

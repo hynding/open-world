@@ -985,6 +985,9 @@ struct Now<'a> {
     broken: &'a [u32],
     /// The tile, for whoever is near enough to see small things.
     near: Option<&'a BuiltTile>,
+    /// Whether it is seen from among the buildings: what is thinner than a hand along the
+    /// eaves, and which windows a slope buries, is for those there.
+    is_among: bool,
     /// Its front doorway, if that stands open.
     open: Option<Doorway>,
     /// Whether whole windows of its rooms are seen through, or things are stopped by them.
@@ -998,6 +1001,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
         lost_walls,
         broken,
         near,
+        is_among,
         open,
         sees,
         has_pile,
@@ -1056,7 +1060,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
 
     let draw = f64::from(variation(first));
     let walls = Walls::of(building, &corners, reversed, !places.is_empty());
-    let windows = |index: usize| walls.windows(index, near.is_some());
+    let windows = |index: usize| walls.windows(index, near.is_some() && is_among);
     let gone: Vec<Pane> = if broken.is_empty() {
         Vec::new()
     } else {
@@ -1272,8 +1276,8 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
         eaves: look.map_or(Eaves::PLAIN, |look| Eaves {
             out_m: look.eaves_m.0,
             rake_m: look.eaves_m.1,
-            boards: (near.is_some() && sees).then(|| linear(look.trim, tone)),
-            has_rafters: near.is_some() && sees && look.has_rafters,
+            boards: (near.is_some() && sees && is_among).then(|| linear(look.trim, tone)),
+            has_rafters: near.is_some() && sees && is_among && look.has_rafters,
         }),
     };
     if shaped
@@ -1391,7 +1395,14 @@ fn whole_mesh<'a>(tile: &BuiltTile, lost: Broken<'_, 'a>, with_piles: bool) -> B
     };
     let nothing = BTreeSet::new();
     let lost_walls = lost.0;
-    add_buildings(&mut mesh, tile, all, lost, (&nothing, false), &has_pile);
+    add_buildings(
+        &mut mesh,
+        tile,
+        all,
+        lost,
+        (&nothing, false, true),
+        &has_pile,
+    );
     let from_index = mesh.indices.len();
     add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
@@ -1409,7 +1420,7 @@ fn whole_mesh<'a>(tile: &BuiltTile, lost: Broken<'_, 'a>, with_piles: bool) -> B
 pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for part in 0..BUILDING_PARTS {
-        add_buildings_part(&mut mesh, tile, part, lost_walls, &|_| &[]);
+        add_buildings_part(&mut mesh, tile, part, lost_walls, &|_| &[], false);
     }
     mesh
 }
@@ -1420,20 +1431,30 @@ pub const BUILDING_PARTS: usize = 4;
 /// Adds one part of what [`buildings_mesh_as`] makes to `mesh`, for a program
 /// that has other things to do in between. `broken` gives the numbers of the broken windows of a
 /// building, as [`window_panes`](crate::window_panes) has them. Adding part 0, 1 and so on up to
-/// [`BUILDING_PARTS`] to an empty mesh gives the same mesh as that does.
+/// [`BUILDING_PARTS`] to an empty mesh gives the same mesh as that does. `is_among` is for an eye
+/// among the buildings: it has the boards and rafters under the eaves too, and leaves out the
+/// windows that a slope buries.
 pub fn add_buildings_part<'a>(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
     part: usize,
     lost_walls: &dyn Fn(u32) -> u64,
     broken: &dyn Fn(u32) -> &'a [u32],
+    is_among: bool,
 ) {
     let until = |part: usize| tile.buildings.len() * part / BUILDING_PARTS;
     let part_of = until(part)..until(part + 1);
     let has_pile = |building, pile| !pile_is_lost(building, pile, lost_walls);
     let steps = moving_steps(tile);
     let lost = (lost_walls, broken);
-    add_buildings(mesh, tile, part_of, lost, (&steps, true), &has_pile);
+    add_buildings(
+        mesh,
+        tile,
+        part_of,
+        lost,
+        (&steps, true, is_among),
+        &has_pile,
+    );
     if part + 1 == BUILDING_PARTS {
         let from_index = mesh.indices.len();
         add_pads(mesh, tile);
@@ -1491,7 +1512,7 @@ fn add_buildings<'a>(
     tile: &BuiltTile,
     which: Range<usize>,
     (lost_walls, broken): Broken<'_, 'a>,
-    (left_out, sees): (&BTreeSet<usize>, bool),
+    (left_out, sees, is_among): (&BTreeSet<usize>, bool, bool),
     has_pile: &dyn Fn(usize, usize) -> bool,
 ) {
     let mut doors = OpenDoors::of(tile, lost_walls);
@@ -1516,6 +1537,7 @@ fn add_buildings<'a>(
             lost_walls: lost,
             broken: broken(index as u32),
             near: (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile),
+            is_among,
             open: doors.add_way_in(mesh, index as u32),
             sees,
             has_pile: &has_pile,
@@ -1531,10 +1553,13 @@ fn add_buildings<'a>(
 }
 
 /// The mesh of the buildings in a tile as they look to someone among them: as
-/// [`buildings_mesh_as`] makes them, with the balconies and cornices, and the doors and garages that nobody
+/// [`buildings_mesh_as`] makes them, with what is under their eaves, the balconies and cornices, and the doors and garages that nobody
 /// can go in by, which are too flat to run into.
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
-    let mut mesh = buildings_mesh_as(tile, lost_walls);
+    let mut mesh = BuiltMesh::new(tile);
+    for part in 0..BUILDING_PARTS {
+        add_buildings_part(&mut mesh, tile, part, lost_walls, &|_| &[], true);
+    }
     add_entrances(&mut mesh, tile, lost_walls);
     mesh
 }

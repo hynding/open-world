@@ -156,6 +156,7 @@ impl PlayServer {
             };
             lines.push(format!("3 Buy the shop: {}{cannot}", money_text(price)));
         }
+        lines.push(format!("6 {}", super::asking::MORE));
         lines.push("9 Buy something".to_owned());
         lines.push("0 Leave".to_owned());
         lines
@@ -175,6 +176,10 @@ impl PlayServer {
         };
         let is_own = player.work.shops.iter().any(|kept| is_of(kept, unit));
         let has_round = player.work.round.is_some();
+        if line == 5 {
+            self.begin_asking(peer, super::asking::Whom::Keeper(shop), None);
+            return;
+        }
         let said = match line {
             0 if self.town.rounds.enabled < 0.5 => return,
             0 if has_round => {

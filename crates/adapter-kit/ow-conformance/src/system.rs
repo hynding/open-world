@@ -316,6 +316,33 @@ pub fn check_dialogue(port: &mut dyn DialoguePort) -> Report {
                 "an unavailable generator produced a line".to_owned()
             })
         });
+    } else {
+        report.check(
+            "a generator answers with one line of the length asked for",
+            || {
+                const MOST: u32 = 40;
+                let id = port.request(DialogueRequest {
+                    speaker: "librarian, at the desk".to_owned(),
+                    situation: "It is 14:00 and the weather is: clear.".to_owned(),
+                    player_line: Some("Which book would you take to an island?".to_owned()),
+                    scripted_fallback: "I could not tell you.".to_owned(),
+                    max_characters: MOST,
+                });
+                let answers = poll_until(|| port.poll(), 1);
+                let answer = answers
+                    .into_iter()
+                    .find(|response| response.id == id)
+                    .ok_or("the request was never answered")?;
+                // A generator may fail; what it does say has to fit.
+                let Ok(line) = answer.result else {
+                    return Ok(());
+                };
+                let fits = line.chars().count() <= MOST as usize && !line.contains('\n');
+                ensure(fits && !line.trim().is_empty(), || {
+                    format!("the line does not fit: {line:?}")
+                })
+            },
+        );
     }
 
     report

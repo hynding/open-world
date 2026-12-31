@@ -5,6 +5,7 @@
 //! over.
 
 use super::damage::StandingKey;
+use super::town::Panel;
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext};
 use ow_built::CHAIR_OUT_M;
@@ -148,11 +149,16 @@ impl PlayServer {
     /// Whether a player stands right at a free seat, so that they mean to sit down rather than to
     /// speak to whoever works near by.
     pub(super) fn is_at_a_seat(&self, player: &Player) -> bool {
+        self.seat_away_m(player).is_some()
+    }
+
+    /// How far off the free seat is that a player stands right at, in metres, if there is one.
+    pub(super) fn seat_away_m(&self, player: &Player) -> Option<f64> {
         const RIGHT_AT_M: f64 = 0.8;
-        self.bench_near(player).is_some_and(|(bench, end)| {
-            let seat = seat_at(&bench, end).place.to_ecef();
-            seat.distance(player.place.to_ecef()) <= RIGHT_AT_M
-        })
+        let (bench, end) = self.bench_near(player)?;
+        let seat = seat_at(&bench, end).place.to_ecef();
+        let away_m = seat.distance(player.place.to_ecef());
+        (away_m <= RIGHT_AT_M).then_some(away_m)
     }
 
     /// The bench a player may sit down on, and which end of it is free.
@@ -187,7 +193,14 @@ impl PlayServer {
     /// What the use control would do with a bench.
     pub(super) fn bench_prompt(&self, player: &Player) -> Option<String> {
         if player.sits.is_some() {
-            return Some("Move to get up".to_owned());
+            let neighbour = self.neighbour(player);
+            return Some(match neighbour.filter(|_| player.panel == Panel::Closed) {
+                Some((_, who)) => {
+                    let name = super::town::given(&who);
+                    format!("Press E to talk to {name}. Move to get up")
+                }
+                None => "Move to get up".to_owned(),
+            });
         }
         self.bench_near(player)
             .map(|_| "Press E to sit down".to_owned())
@@ -199,7 +212,13 @@ impl PlayServer {
             return false;
         };
         if player.sits.is_some() {
-            self.gets_up(peer);
+            if player.panel != Panel::Closed {
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.panel = Panel::Closed;
+                }
+            } else if !self.speak_to_neighbour(peer) {
+                self.gets_up(peer);
+            }
             return true;
         }
         let Some((bench, end)) = self.bench_near(player) else {

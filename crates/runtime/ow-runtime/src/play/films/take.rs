@@ -15,9 +15,9 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a moment that is kept.
 const TAKE_MAGIC: [u8; 4] = *b"OWMO";
 /// The version of the format this build writes, and since which the rain all round is in it.
-/// It reads every one up to its own.
-const TAKE_FORMAT_VERSION: u64 = 2;
-const HORIZON_SINCE_VERSION: u64 = 2;
+/// It reads every one up to its own; the second is of the build that keeps sounds.
+const TAKE_FORMAT_VERSION: u64 = 3;
+const HORIZON_SINCE_VERSION: u64 = 3;
 /// How finely places are written, in steps to a metre, and times, in steps to a second.
 const STEPS_PER_M: f32 = 200.0;
 const STEPS_PER_S: f64 = 100.0;

@@ -48,6 +48,8 @@ const FOG_UNDER_M: f64 = 25.0;
 /// than the mean, as a share.
 const SHAFT_M: f64 = 2_600.0;
 const SHAFTS: f64 = 0.85;
+/// How far the wind has carried rain aside by the ground, as a share of how far it fell.
+const SLANTS: f64 = 0.5;
 /// How fast shafts and banks go over the land, in metres per second.
 const GOES_M_S: f64 = 11.0;
 /// How much of it is seen through the haze between: at the distance one sees, this is the
@@ -223,7 +225,8 @@ fn part(columns: &[(f64, Column)]) -> Option<(DVec3, MeshData)> {
     let mut mesh = MeshData::default();
     for (bearing, column) in columns {
         for (row_m, (hides, rain)) in ROWS_M.into_iter().zip(column.rows) {
-            let at = point(*bearing, column.away_m, row_m) - middle;
+            let aside_m = (CLOUDS_M.1 - row_m).max(0.0) * SLANTS;
+            let at = point(bearing - aside_m / column.away_m, column.away_m, row_m) - middle;
             mesh.positions.push(at.as_vec3().to_array());
             mesh.normals.push([0.0, 1.0, 0.0]);
             let [red, green, blue]: [f32; 3] = std::array::from_fn(|channel| {

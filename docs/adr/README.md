@@ -301,6 +301,8 @@ core crate, and any exception to the engineering standards.
 | [0344](0344-the-police-close-the-road-ahead.md) | The police close the road ahead of whoever drives on for long |
 | [0345](0345-the-land-bends-the-wind.md) | Slopes, crests and buildings bend the wind near them, as part of a player's weather |
 | [0346](0346-rain-runs-along-the-kerbs.md) | Rain water runs down the gutters into the drains, drawn near the eye alone |
+| [0347](0347-parking-meters-take-money.md) | Parking meters take money, and cars get tickets |
+| [0348](0348-rain-is-seen-far-off.md) | Rain is seen far off, before it comes and after it has gone |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -453,6 +455,15 @@ core crate, and any exception to the engineering standards.
 | [0852](0852-engines-set-out-from-stations.md) | Ambulances and fire engines set out from the station nearest to the call |
 | [0860](0860-cover-behind-whatever-is-solid.md) | Whoever crouches before something solid keeps behind it, looks out from it and is hidden by it |
 | [0861](0861-round-corners-and-from-edge-to-edge.md) | Whoever hangs goes round corners and leaps to an edge beside, behind or over them |
+| [0870](0870-meshes-say-how-they-are-packed.md) | A mesh says how it is packed, and the budget counts what the graphics card holds |
+| [0871](0871-ground-pictures-in-blocks.md) | A browser tab keeps ground pictures in blocks, in an eighth of the memory |
+| [0872](0872-far-houses-leave-out-what-is-hidden.md) | Houses that are not close leave out boards, rafters and what the ground covers |
+| [0880](0880-asking-people-things.md) | Anybody can be asked the same things, at desks and on seats too, and says what is so |
+| [0881](0881-typed-words-change-only-what-is-said.md) | Words a player types to somebody change what is said and nothing else |
+| [0882](0882-other-words-from-a-dialogue-adapter.md) | A dialogue adapter may reword small talk, never facts |
+| [0890](0890-pets-of-several-kinds.md) | Pets of several kinds, and several at once |
+| [0891](0891-saves-hold-all-pets.md) | Saves hold all pets |
+| [0892](0892-animals-that-sit.md) | Animals that sit |
 | [0940](0940-a-status-tells-the-rain-along-the-way-the-weather-comes.md) | A player's status tells the rain up to 35 km off along the way weather comes, so that fronts are seen coming |
 | [0941](0941-wind-lifts-dust-from-dry-ground.md) | Strong dry wind lifts dust, which shortens the view, and sand streams along the beach |
 | [0942](0942-the-render-port-draws-hot-air.md) | The render port draws hot air near the horizon, with the sky shown in distant ground |

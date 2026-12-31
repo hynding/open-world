@@ -1079,7 +1079,7 @@ pub(crate) mod tests {
             // It looks the same way as what stops things.
             let mut looks = BuiltMesh::new(&tile);
             for part in 0..crate::BUILDING_PARTS {
-                add_buildings_part(&mut looks, &tile, part, &|_| 0, &|_| &numbers);
+                add_buildings_part(&mut looks, &tile, part, &|_| 0, &|_| &numbers, true);
             }
             let seen = met(&looks, from, to).expect("the same");
             assert!((behind - seen).abs() < 0.01);

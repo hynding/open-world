@@ -6,8 +6,8 @@ use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{
-    KeptBearing, KeptDog, KeptMark, KeptPlayer, MAX_KEPT_PLAYERS, read_bearing, read_dog,
-    read_marks, read_players, write_bearing, write_dog, write_marks, write_players,
+    KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_PLAYERS, read_bearing, read_dog,
+    read_marks, read_pets, read_players, write_bearing, write_marks, write_pets, write_players,
 };
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
@@ -19,7 +19,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 15;
+pub const SAVE_FORMAT_VERSION: u32 = 16;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -131,8 +131,9 @@ pub struct SaveGame {
     /// Everyone else who plays or has played in this world. Empty in a save from before
     /// they were kept.
     pub players: Vec<KeptPlayer>,
-    /// The dog, if it is somebody's.
-    pub dog: Option<KeptDog>,
+    /// The animals that are somebody's. Only the one dog in a save from before there were
+    /// others.
+    pub pets: Vec<KeptPet>,
     /// What is known of the things that are not as built. Empty in a save from before that
     /// was kept.
     pub marks: Vec<KeptMark>,
@@ -240,7 +241,7 @@ impl SaveGame {
         to.bool(self.is_a_servers);
         write_bearing(&mut to, &self.bearing);
         write_players(&mut to, &self.players);
-        write_dog(&mut to, self.dog.as_ref());
+        write_pets(&mut to, &self.pets);
         write_marks(&mut to, &self.marks);
         write_work(&mut to, &self.work);
         for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
@@ -392,14 +393,19 @@ impl SaveGame {
         let mut is_a_servers = false;
         let mut bearing = KeptBearing::default();
         let mut players = Vec::new();
-        let mut dog = None;
+        let mut pets = Vec::new();
         let mut marks = Vec::new();
         if version >= 13 {
             is_a_servers = from.bool()?;
             bearing = read_bearing(&mut from)?.ok_or(SaveError::BadValue("hurt that cannot be"))?;
             players =
                 read_players(&mut from)?.ok_or(SaveError::BadValue("a player who cannot be"))?;
-            dog = read_dog(&mut from)?.ok_or(SaveError::BadValue("a dog that cannot be"))?;
+            let kept = if version >= 16 {
+                read_pets(&mut from)?
+            } else {
+                read_dog(&mut from)?
+            };
+            pets = kept.ok_or(SaveError::BadValue("a pet that cannot be"))?;
             marks = read_marks(&mut from)?
                 .ok_or(SaveError::BadValue("something broken that cannot be"))?;
         }
@@ -447,7 +453,7 @@ impl SaveGame {
             is_a_servers,
             bearing,
             players,
-            dog,
+            pets,
             marks,
             work,
         })
@@ -625,7 +631,7 @@ mod tests {
             is_a_servers: false,
             bearing: KeptBearing::default(),
             players: Vec::new(),
-            dog: None,
+            pets: Vec::new(),
             marks: Vec::new(),
             work: KeptWork::default(),
             crafts: vec![KeptCraft {
@@ -700,7 +706,7 @@ mod tests {
         assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
     }
 
-    /// A save of a server where somebody has been, with their dog and a tree they felled.
+    /// A save of a server where somebody has been, with their dog, a cat and a tree they felled.
     fn of_a_server() -> SaveGame {
         let mut save = sample();
         let (tile, damage) = save.damage.tiles().next().unwrap();
@@ -722,13 +728,27 @@ mod tests {
         save.is_a_servers = true;
         save.work = crate::trade::example();
         save.bearing.heat = 1.5;
-        save.dog = Some(KeptDog {
+        let dog = KeptPet {
             owner: 99,
+            kind: 0,
+            coat: 0,
+            name: 0,
+            trust: 1.0,
             latitude_rad: 0.5937,
             longitude_rad: -2.0682,
             heading_rad: 1.0,
             stays: true,
-        });
+        };
+        let cat = KeptPet {
+            owner: 0,
+            kind: 1,
+            coat: 4,
+            name: 2,
+            trust: 0.35,
+            stays: false,
+            ..dog
+        };
+        save.pets = vec![dog, cat];
         save.players = vec![KeptPlayer {
             token: 99,
             latitude_rad: 0.5937,
@@ -767,7 +787,8 @@ mod tests {
             |save: &mut SaveGame| save.players[0].latitude_rad = 2.0,
             |save: &mut SaveGame| save.players[0].bearing.hurt[0] = 2.0,
             |save: &mut SaveGame| save.bearing.heat = f32::NAN,
-            |save: &mut SaveGame| save.dog.as_mut().unwrap().longitude_rad = 4.0,
+            |save: &mut SaveGame| save.pets[1].longitude_rad = 4.0,
+            |save: &mut SaveGame| save.pets[1].trust = 1.5,
             |save: &mut SaveGame| save.marks[0].since_s = f64::INFINITY,
             |save: &mut SaveGame| save.players[0].work.shops[0].paid_cents = -1,
             |save: &mut SaveGame| save.marks[0].stands = Some((9.0, 0.0)),
@@ -776,6 +797,17 @@ mod tests {
             spoil(&mut odd);
             assert!(SaveGame::decode(&odd.encode()).is_err(), "{odd:?}");
         }
+        // One of version 15 knows of one dog, and has no look, name or trust of it.
+        let mut before = save.clone();
+        before.pets.truncate(1);
+        let mut bytes = before.encode();
+        let mut without = before.clone();
+        without.pets.clear();
+        let without = without.encode();
+        let count_at = (8..).find(|at| bytes[*at] != without[*at]).unwrap();
+        bytes.drain(count_at + 1..count_at + 8);
+        bytes[4..8].copy_from_slice(&15_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // One of version 13 says nothing of anybody's work.
         let before = sample();
         let mut bytes = before.encode();
@@ -816,7 +848,7 @@ mod tests {
 
     /// The bytes no work takes, which came with version 14.
     const WORK_BYTES: usize = 2;
-    /// The bytes that nobody else, no dog and nothing known of what is broken take, which came
+    /// The bytes that nobody else, no pets and nothing known of what is broken take, which came
     /// with version 13, and all that has come since.
     const LASTING_BYTES: usize = 1 + 5 * 4 + 1 + 1 + 1 + WORK_BYTES;
     /// What nothing built leaves, which came with version 12: how many structures there are.
