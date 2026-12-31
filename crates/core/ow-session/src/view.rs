@@ -301,6 +301,7 @@ fn extent_m(entity: &ReplicatedEntity) -> f64 {
         | Appearance::Figure { size, .. }
         | Appearance::Carried { size, .. } => *size,
         Appearance::Hidden | Appearance::Model { .. } | Appearance::Chessmen { .. } => Vec3::ONE,
+        Appearance::Screen { size, .. } => Vec3::new(size[0], size[1], 0.0),
     };
     let scale = entity.transform.scale;
     f64::from(

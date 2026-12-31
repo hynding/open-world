@@ -780,3 +780,49 @@ fn building_a_place_is_in_every_book() {
     }
     assert!(missing.is_empty(), "{missing:#?}");
 }
+
+#[test]
+fn the_games_on_the_pier_are_told() {
+    for (line, said) in [
+        (
+            "Milk bottles. Press E to play for $5.00",
+            "Botellas de leche. Pulsa E para jugar por $5.00",
+        ),
+        (
+            "Balls left: 2. Bottles down: 4. Press Q to throw",
+            "Bolas restantes: 2. Botellas derribadas: 4. Pulsa Q para lanzar",
+        ),
+        (
+            "[####-----|----]. Press Q to let go at the line",
+            "[####-----|----]. Pulsa Q para soltar en la línea",
+        ),
+        (
+            "[####-----------]. Press Q to let go: more power reaches farther",
+            "[####-----------]. Pulsa Q para soltar: con más fuerza llega más lejos",
+        ),
+        (
+            "Points: 7. The best here: 12. Press Q to play again for $1.00. Press E to leave",
+            "Puntos: 7. El récord aquí: 12. Pulsa Q para volver a jugar por $1.00. Pulsa E para dejarlo",
+        ),
+        (
+            "Walk to choose a hole. Press Q to strike, or 1 to 9 for a hole",
+            "Camina para elegir un agujero. Pulsa Q para golpear, o de 1 a 9 para un agujero",
+        ),
+        (
+            "You won. Toy robot: yours",
+            "Has ganado. Robot de juguete: ahora es tuyo",
+        ),
+        (
+            "Giant bear: you need 300 tickets. You have 12 tickets",
+            "Oso gigante: necesitas 300 boletos. Tienes 12 boletos",
+        ),
+        ("8 Giant bear: 300 tickets", "8 Oso gigante: 300 boletos"),
+        ("0 Close", "0 Cerrar"),
+    ] {
+        assert_eq!(spanish(line), said);
+    }
+    for kind in ow_games::PierGameKind::ALL {
+        let name = kind.name();
+        assert_ne!(spanish(name), name);
+    }
+}

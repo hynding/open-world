@@ -40,7 +40,7 @@ mod view;
 mod voice;
 
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
-pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, StandIn};
+pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, SCREEN_BYTES, StandIn};
 pub use arrivals::Arrivals;
 pub use attempt::{AttemptStatus, Finish};
 pub use bans::{Ban, BanError, BanList};
@@ -90,7 +90,7 @@ pub use places::{
     StandingPlace, place_from,
 };
 pub use play::{
-    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PHONE_CAMERA_LINE,
+    CloseUp, HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PHONE_CAMERA_LINE,
     PLAY_FORMAT_VERSION, Planned, PlannedAs, PlayerActivity, PlayerInput, PlayerStatus, Police,
     Signal, Throws, message_kind,
 };

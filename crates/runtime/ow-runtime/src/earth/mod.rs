@@ -26,6 +26,7 @@ mod clear_view;
 mod climb_help;
 mod clouds;
 mod crawlers;
+mod cross;
 mod curtains;
 mod deep;
 mod docks;
@@ -80,6 +81,7 @@ mod runoff;
 mod scope;
 mod seabed;
 mod shade;
+
 mod signals;
 mod skin_files;
 mod skins;

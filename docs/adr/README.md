@@ -513,3 +513,5 @@ core crate, and any exception to the engineering standards.
 | [1070](1070-a-mesh-is-made-ready-beside-the-frame.md) | A mesh is made ready for the renderer beside the frame |
 | [1071](1071-what-is-worked-out-about-streets-goes-in-steps.md) | What is worked out about streets, doors and shops goes in small steps |
 | [1080](1080-caves-storms-and-work-on-cars-are-heard.md) | Caves, storms, great falls and work on cars are heard |
+| [1130](1130-games-of-skill-know-only-themselves.md) | The games of a pier know only themselves, and are games of skill |
+| [1131](1131-stands-are-part-of-a-landmark-and-only-what-moves-is-sent.md) | Stands are part of a landmark, and only what moves in them is sent |

@@ -270,6 +270,33 @@ pub struct Moment {
     pub powered: bool,
 }
 
+/// At which share of the way from one place in a box to another outside it the box is left.
+fn leaves(from: Vec3, to: Vec3, [low, high]: [Vec3; 2]) -> Option<f64> {
+    let axes = [
+        (from.x, to.x, low.x, high.x),
+        (from.y, to.y, low.y, high.y),
+        (from.z, to.z, low.z, high.z),
+    ];
+    if axes
+        .iter()
+        .any(|(from, _, low, high)| from < low || from > high)
+    {
+        return None;
+    }
+    axes.iter()
+        .filter_map(|&(from, to, low, high)| {
+            let side = if to > high {
+                high
+            } else if to < low {
+                low
+            } else {
+                return None;
+            };
+            Some(f64::from((side - from) / (to - from)))
+        })
+        .min_by(f64::total_cmp)
+}
+
 impl LandmarkLayer {
     /// Draws these landmarks.
     pub fn new(landmarks: Vec<PlacedLandmark>) -> Self {
@@ -534,6 +561,9 @@ impl LandmarkLayer {
                 }
                 let (from, to) = (landmark.local(start), landmark.local(end));
                 let blocks = meshes.blocks.iter();
+                // From within a room it does not go out through a doorway either.
+                let rooms = landmark.model.rooms.iter();
+                let out = rooms.filter_map(|room| leaves(from, to, [room.low, room.high]));
                 blocks
                     .filter(|(number, solid)| {
                         solid.middle.distance(from) <= solid.half.length() + long_m as f32
@@ -544,6 +574,7 @@ impl LandmarkLayer {
                         let own = |at: Vec3| back.rotate(at - solid.middle).as_dvec3();
                         enters(own(from), own(to), DVec3::ZERO, solid.half.as_dvec3())
                     })
+                    .chain(out)
                     .min_by(f64::total_cmp)
             })
             .min_by(f64::total_cmp)
@@ -595,8 +626,15 @@ impl LandmarkLayer {
                 && !self.waits(*index)
         };
         let mut lamps: Vec<(f64, DVec3)> = Vec::new();
-        // Only mods and players put such models down.
-        for index in (self.mods_from..self.landmarks.len()).filter(near) {
+        // Only mods and players put such models down, and stalls to play at are of them.
+        let has_them = |index: &usize| {
+            *index >= self.mods_from
+                || self
+                    .landmarks
+                    .get(*index)
+                    .is_some_and(|it| !it.model.games.is_empty() && it.model.rooms.is_empty())
+        };
+        for index in (0..self.landmarks.len()).filter(has_them).filter(near) {
             let (landmark, lost) = (&self.landmarks[index], &self.lost[index]);
             for (number, piece) in (0..).zip(landmark.model.pieces()) {
                 if let Some(at) = piece.lamp().filter(|_| !lost.contains(&number)) {
@@ -1184,6 +1222,7 @@ mod tests {
             flags: Vec::new(),
             made_of: Some(ow_destruction::Material::Steel),
             unseen: BTreeSet::new(),
+            games: Vec::new(),
         })
     }
 
@@ -1281,6 +1320,7 @@ mod tests {
                 flags: Vec::new(),
                 made_of: Some(ow_destruction::Material::Glass),
                 unseen: BTreeSet::new(),
+                games: Vec::new(),
             })
         };
         let place = placed(&with(lamp.lit()), 34.0);
@@ -1526,5 +1566,15 @@ mod tests {
             ..day
         };
         assert!(lamps.eye_opens(Overhead::Shade, &dull, 60.0) < 0.01);
+    }
+
+    #[test]
+    fn the_camera_stays_in_the_room_the_player_is_in() {
+        let room = [Vec3::new(-4.0, 0.0, -2.0), Vec3::new(4.0, 3.0, 2.0)];
+        let head = Vec3::new(1.0, 1.7, 0.0);
+        let out = leaves(head, Vec3::new(1.0, 2.0, -4.0), room);
+        assert!((out.unwrap() - 0.5).abs() < 1e-6);
+        assert_eq!(leaves(head, Vec3::new(3.0, 2.0, 1.0), room), None);
+        assert_eq!(leaves(Vec3::new(9.0, 1.0, 0.0), head, room), None);
     }
 }

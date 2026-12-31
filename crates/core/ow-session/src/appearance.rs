@@ -7,6 +7,9 @@ use ow_props::{Broken, Prop};
 use ow_vehicles::{Build, Held, Parts};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
+/// How many bytes the cells of a [`Appearance::Screen`] take.
+pub const SCREEN_BYTES: usize = 140;
+
 /// A shape the client can build without loading a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PrimitiveShape {
@@ -790,6 +793,15 @@ pub enum Appearance {
         /// The squares the last move was from and to, 0 to 63; the same twice before any.
         last: [u8; 2],
     },
+    /// What the screen of a game shows, on a flat that looks towards +Z and gives light of
+    /// its own. It has 20 cells across and 14 down, row by row from the upper left; the origin is its middle.
+    Screen {
+        /// How wide and how high it is, in metres.
+        size: [f32; 2],
+        /// The numbers of the colours, two cells to a byte, the first of them in its lower
+        /// half.
+        cells: [u8; SCREEN_BYTES],
+    },
     /// A model from a content package, named by its asset path.
     Model {
         /// The asset path inside the package, for example `props/bench.glb`.
@@ -919,6 +931,14 @@ impl Appearance {
                     w.u8(*byte);
                 }
             }
+            Self::Screen { size, cells } => {
+                w.u8(6);
+                w.f32(size[0]);
+                w.f32(size[1]);
+                for byte in cells {
+                    w.u8(*byte);
+                }
+            }
         }
     }
 
@@ -977,6 +997,14 @@ impl Appearance {
                     squares,
                     last: [r.u8()?, r.u8()?],
                 })
+            }
+            6 => {
+                let size = [r.f32()?, r.f32()?];
+                let mut cells = [0; SCREEN_BYTES];
+                for byte in &mut cells {
+                    *byte = r.u8()?;
+                }
+                Ok(Self::Screen { size, cells })
             }
             other => Err(WireError::UnknownTag(other)),
         }
@@ -1039,6 +1067,22 @@ mod tests {
         let bytes = w.into_bytes();
         assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(men));
         assert!(Appearance::read(&mut ByteReader::new(&bytes[..34])).is_err());
+    }
+
+    #[test]
+    fn a_screen_round_trips() {
+        let mut cells = [0; SCREEN_BYTES];
+        cells[0] = 0x71;
+        cells[139] = 0x07;
+        let screen = Appearance::Screen {
+            size: [0.56, 0.392],
+            cells,
+        };
+        let mut w = ByteWriter::new();
+        screen.write(&mut w);
+        let bytes = w.into_bytes();
+        assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(screen));
+        assert!(Appearance::read(&mut ByteReader::new(&bytes[..60])).is_err());
     }
 
     #[test]

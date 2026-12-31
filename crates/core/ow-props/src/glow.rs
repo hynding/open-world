@@ -19,6 +19,9 @@ pub(crate) const FIRE: [Color; 3] = [
     [1.0, 0.75, 0.25, 1.0],
 ];
 
+/// The bulbs along the edge of a stall or a machine at a fair.
+pub(crate) const FAIR_BULB: Color = [1.0, 0.86, 0.5, 1.0];
+
 impl Prop {
     /// Whether there is a lamp or a flame on it.
     pub fn has_lamp(self) -> bool {
@@ -32,6 +35,10 @@ impl Prop {
                 | Self::Candles
                 | Self::CandleRack
                 | Self::Fireplace
+                | Self::FairStall
+                | Self::BallLane
+                | Self::ClawCase
+                | Self::GopherGarden
         )
     }
 
@@ -45,6 +52,9 @@ impl Prop {
             Self::Lantern => face == LANTERN_GLASS,
             Self::Candles => face == CANDLE_FLAME,
             Self::CandleRack => face == FLAME,
+            Self::FairStall | Self::BallLane | Self::ClawCase | Self::GopherGarden => {
+                face == FAIR_BULB
+            }
             Self::Fireplace => FIRE.contains(&face),
             _ => false,
         }

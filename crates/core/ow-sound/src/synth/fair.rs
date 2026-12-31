@@ -252,6 +252,49 @@ pub(super) fn beep() -> Tape {
         .shaped(|t| (t / 0.01).min(1.0) * ((0.16 - t) / 0.03).min(1.0))
 }
 
+pub(super) fn prize_bell() -> Tape {
+    // A hand bell shaken: strokes close together, each ringing into the next.
+    let stroke = Tape::ring(
+        1.1,
+        &[
+            (1_480.0, 0.32, 1.0),
+            (2_960.0, 0.2, 0.55),
+            (4_440.0, 0.09, 0.3),
+            (6_200.0, 0.04, 0.15),
+        ],
+    );
+    let mut bell = Tape::blank(1.7);
+    for (number, level) in [1.0, 0.8, 0.95, 0.75, 0.9].into_iter().enumerate() {
+        bell = bell.with_at(&stroke, 0.13 * number as f32, level);
+    }
+    bell.shaped(|t| ((1.7 - t) / 0.2).clamp(0.0, 1.0))
+}
+
+pub(super) fn game_blip() -> Tape {
+    Tape::tone(
+        0.09,
+        |t| if t < 0.045 { 880.0 } else { 1_320.0 },
+        &[1.0, 0.0, 0.33, 0.0, 0.2],
+    )
+    .shaped(|t| (t / 0.004).min(1.0) * ((0.09 - t) / 0.02).clamp(0.0, 1.0))
+}
+
+pub(super) fn game_lost() -> Tape {
+    Tape::tone(
+        0.6,
+        |t| 620.0 * (1.0 - 0.18 * (t / 0.12).floor()).max(0.3),
+        &[1.0, 0.0, 0.33, 0.0, 0.2],
+    )
+    .shaped(|t| (t / 0.005).min(1.0) * ((0.6 - t) / 0.1).clamp(0.0, 1.0))
+}
+
+pub(super) fn balloon_pop() -> Tape {
+    Tape::noise(0.12, 1_077)
+        .band(1_500.0, 0.4)
+        .struck(0.0006, 0.012)
+        .with(&Tape::ring(0.12, &[(1_100.0, 0.012, 1.0)]), 0.4)
+}
+
 pub(super) fn tick() -> Tape {
     Tape::ring(0.05, &[(1_700.0, 0.006, 1.0), (2_600.0, 0.004, 0.5)])
 }

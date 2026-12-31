@@ -15,13 +15,16 @@ use super::warnings::Alerts;
 use crate::ServerContext;
 use crate::dates::clock_text;
 use ow_character::Mode;
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
+use ow_math::DVec3;
 use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{NetId, PHONE_CAMERA_LINE};
 use ow_sky::{WorldTime, moon, sun_elevation_rad};
 use std::collections::VecDeque;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 /// How many messages a phone keeps.
 const MESSAGES: usize = 6;
@@ -42,6 +45,12 @@ const ROOM_M: f64 = 1.0;
 const SET_DOWN_WITHIN_M: f64 = 60.0;
 /// How near a friend no cab is sent for, in metres.
 const BESIDE_M: f64 = 60.0;
+/// How far from a friend on a deck somebody who joins them is put, how far from the friend's
+/// middle nothing of them is in the way of looking for room there, and how high up is looked,
+/// in metres.
+const BESIDE_ON_DECK_M: f64 = 1.3;
+const CLEAR_OF_THEM_M: f64 = 0.4;
+const WAIST_M: f64 = 1.0;
 /// How far above the ground someone still counts as standing on it, in metres.
 const ON_THE_GROUND_M: f32 = 0.5;
 /// What a phone says that cannot reach a mast.
@@ -478,19 +487,73 @@ impl PlayServer {
     }
 
     /// Has a player who has just joined start beside a friend.
-    pub(super) fn start_beside(&mut self, peer: PeerId, friend: PeerId) {
-        let place = self
-            .players
-            .get(&friend)
-            .map(|friend| friend.phone.stood.unwrap_or(friend.place));
-        if let (Some(place), Some(player)) = (place, self.players.get_mut(&peer)) {
-            player.place = place;
-            player.phone.cab = Some(Cab::There {
-                to: To::Friend(friend),
-                cents: 0,
-                paid: true,
-            });
+    pub(super) fn start_beside(
+        &mut self,
+        peer: PeerId,
+        friend: PeerId,
+        context: &mut ServerContext<'_>,
+    ) {
+        let Some(friend_is) = self.players.get(&friend) else {
+            return;
+        };
+        let place = friend_is.phone.stood.unwrap_or(friend_is.place);
+        let on_deck = friend_is
+            .phone
+            .stood
+            .and_then(|stood| {
+                self.beside_on_deck(
+                    stood,
+                    friend_is.character.facing_rad,
+                    &*context.ports.physics,
+                )
+            })
+            .zip(Some(friend_is.phone.owner.clone()));
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        if let Some((beside, name)) = on_deck {
+            // The ground under a pier is no place to look for a friend who is on it.
+            player.place = beside;
+            player.deck_m = Some(beside.height_m);
+            is_with(player, &name, context);
+            return;
         }
+        player.place = place;
+        player.phone.cab = Some(Cab::There {
+            to: To::Friend(friend),
+            cents: 0,
+            paid: true,
+        });
+    }
+
+    /// Room beside somebody who stands at a place well over the ground, as on a pier, and looks
+    /// a way: behind them if there is any, or else to their sides. Its height is that of the
+    /// deck. `None` where they stand on the ground.
+    fn beside_on_deck(
+        &self,
+        stood: Geodetic,
+        facing_rad: f64,
+        physics: &dyn PhysicsPort,
+    ) -> Option<Geodetic> {
+        let terrain_m = self
+            .ground
+            .height_m(stood.latitude_rad, stood.longitude_rad)?;
+        if stood.height_m <= terrain_m + super::FOOTING_STEP_M {
+            return None;
+        }
+        let frame = LocalFrame::at(stood);
+        let waist = DVec3::Y * WAIST_M;
+        [PI, FRAC_PI_2, -FRAC_PI_2].into_iter().find_map(|turned| {
+            let way = ow_character::heading_vector(facing_rad + turned);
+            let from = frame.to_world(waist + way * CLEAR_OF_THEM_M);
+            let towards = frame.direction_to_world(way).as_vec3();
+            let is_free = physics
+                .raycast(from, towards, BESIDE_ON_DECK_M, None)
+                .is_none();
+            let at = Geodetic::from_ecef(frame.to_world(way * BESIDE_ON_DECK_M));
+            let deck_m = super::deck_under(physics, at, stood.height_m, terrain_m)?;
+            is_free.then(|| Geodetic::new(at.latitude_rad, at.longitude_rad, deck_m))
+        })
     }
 
     /// Sends a cab to each player who asked to be taken to a friend.
@@ -574,15 +637,7 @@ impl PlayServer {
         player.phone.cab = None;
         if cents == 0 {
             // They have just come in by an invitation, and paid for nothing.
-            player.said = Some((
-                format!("You are with {}.", stop.name),
-                context.clock.simulated_seconds() + TOLD_FOR_S,
-            ));
-            context.ports.telemetry.log(
-                Severity::Info,
-                "play",
-                &format!("a player starts beside {}", stop.name),
-            );
+            is_with(player, &stop.name, context);
             return;
         }
         let fare = money_text(cents);
@@ -599,6 +654,19 @@ impl PlayServer {
             &format!("a cab took a player to {} for {fare}", stop.name),
         );
     }
+}
+
+/// Tells a player who has just come in by an invitation that they are with a friend.
+fn is_with(player: &mut super::Player, name: &str, context: &mut ServerContext<'_>) {
+    player.said = Some((
+        format!("You are with {name}."),
+        context.clock.simulated_seconds() + TOLD_FOR_S,
+    ));
+    context.ports.telemetry.log(
+        Severity::Info,
+        "play",
+        &format!("a player starts beside {name}"),
+    );
 }
 
 /// Whether a player stands where a cab can pick them up, with empty hands.
