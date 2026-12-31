@@ -51,6 +51,20 @@ fn spray_uv(spray: usize, across: f64, down: f64) -> [f32; 2] {
     ]
 }
 
+/// How much taller a shrub is drawn far off, where it is broader too: it would be a flat
+/// cushion.
+const FAR_TALLER: f64 = 1.25;
+
+/// How much of the slope of the ground a shrub takes on, as a share. From near it is seen to grow
+/// upward, and from afar it stands for all the brush round it.
+fn lies_along(detail: Detail) -> f64 {
+    match detail {
+        Detail::Far => 1.0,
+        Detail::Middle => 0.75,
+        Detail::Near => 0.5,
+    }
+}
+
 /// Triangles for the plants of a cell.
 ///
 /// Positions are metres east, up and south of the frame they were made in.
@@ -216,6 +230,22 @@ impl PlantMesh {
     fn both_sides(&mut self, a: u32, b: u32, c: u32) {
         self.triangle(a, b, c);
         self.triangle(a, c, b);
+    }
+
+    /// Lays what has been added from the vertex `first` on along ground that rises so many metres
+    /// toward the east and the north for each metre, and has the plant's foot on it.
+    fn lay_along(&mut self, first: usize, foot: DVec3, [east, north]: [f64; 2]) {
+        if east == 0.0 && north == 0.0 {
+            return;
+        }
+        let (positions, normals) = (self.positions.iter_mut(), self.normals.iter_mut());
+        for ([x, y, z], normal) in positions.zip(normals).skip(first) {
+            let (along_x, along_z) = (f64::from(*x) - foot.x, f64::from(*z) - foot.z);
+            *y += (along_x * east - along_z * north) as f32;
+            let [nx, ny, nz] = normal.map(f64::from);
+            let leans = DVec3::new(nx - east * ny, ny, nz + north * ny);
+            *normal = leans.normalize_or(DVec3::Y).as_vec3().to_array();
+        }
     }
 
     /// Bunches of leaves or flowers over a rounded mass, each a small square that stands
@@ -390,6 +420,7 @@ fn add_plant(
 ) {
     let (height, radius) = (plant.height_m, plant.radius_m);
     let near = detail == Detail::Near;
+    let first = mesh.positions.len();
     if plant.felled {
         if plant.kind.form() == PlantForm::Tree {
             add_stump(mesh, plant, foot);
@@ -425,6 +456,11 @@ fn add_plant(
                 &twigs
             } else {
                 &paint
+            };
+            let height = if detail == Detail::Far {
+                height * FAR_TALLER
+            } else {
+                height
             };
             let half = height * 0.62;
             let blob = Blob {
@@ -559,6 +595,10 @@ fn add_plant(
                 mesh.blob(&plume, Detail::Far, &flowers, rng);
             }
         }
+    }
+    if matches!(plant.kind.form(), PlantForm::Shrub | PlantForm::Mat) {
+        let share = lies_along(detail);
+        mesh.lay_along(first, foot, plant.rises.map(|rise| rise * share));
     }
 }
 
@@ -714,6 +754,7 @@ mod tests {
             base_m: 0.0,
             height_m,
             radius_m: height_m * kind.spread(),
+            rises: [0.0; 2],
             own: 0.4,
             number: 0,
             felled: false,
@@ -839,6 +880,33 @@ mod tests {
     }
 
     #[test]
+    fn a_shrub_lies_along_the_slope_it_grows_on() {
+        let level = one(PlantKind::Sagebrush);
+        let sloping = Plant {
+            rises: [0.5, -0.25],
+            ..level
+        };
+        let season = Season {
+            day_of_year: 100.0,
+            growth: Growth::SPRING,
+        };
+        for detail in DETAILS {
+            let [flat, laid] =
+                [level, sloping].map(|plant| plants_mesh(&frame(), &[plant], detail, &season));
+            assert_eq!(flat.indices, laid.indices);
+            for (was, now) in flat.positions.iter().zip(&laid.positions) {
+                let share = lies_along(detail) as f32;
+                let up = was[1] + (was[0] * 0.5 + was[2] * 0.25) * share;
+                assert!((now[1] - up).abs() < 0.02, "{was:?} {now:?}");
+            }
+            for normal in &laid.normals {
+                let [x, y, z] = *normal;
+                assert!(((x * x + y * y + z * z) - 1.0).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
     fn a_whole_cell_stays_within_its_budget() {
         let cell = TileId::containing(CELL_LEVEL, 0.594_6, -2.068_7);
         for (hollow_m, slope_rad) in [(0.0, 0.4), (0.0, 0.05), (6.0, 0.4), (15.0, 0.1)] {
@@ -846,6 +914,7 @@ mod tests {
                 height_m: 350.0,
                 slope_rad,
                 north: 0.0,
+                east: 0.0,
                 hollow_m,
                 coast_m: 5_000.0,
             };

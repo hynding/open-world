@@ -221,6 +221,7 @@ impl PlayServer {
             return None;
         }
         self.fare_prompt(player)
+            .or_else(|| self.tow_prompt(player))
             .or_else(|| self.round_prompt(peer, player))
     }
 
