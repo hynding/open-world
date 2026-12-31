@@ -529,3 +529,6 @@ core crate, and any exception to the engineering standards.
 | [1117](1117-typed-arabic.md) | Whoever plays in Arabic types its letters, by where the keys are |
 | [1120](1120-officers-feel-their-way-inside.md) | Officers feel their way inside buildings |
 | [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |
+| [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
+| [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
+| [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |

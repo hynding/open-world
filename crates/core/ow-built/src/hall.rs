@@ -385,6 +385,14 @@ fn hangs(prop: Prop) -> bool {
             | Prop::ShapesPicture
             | Prop::RoundMirror
             | Prop::MenuBoard
+            | Prop::EyeChart
+            | Prop::HymnBoard
+            | Prop::KeyCabinet
+            | Prop::Defibrillator
+            | Prop::SunMirror
+            | Prop::ThreePictures
+            | Prop::Tapestry
+            | Prop::Calendar
     )
 }
 
@@ -395,6 +403,8 @@ const CLEAN: [[u8; 3]; 2] = [[226, 232, 234], [198, 218, 222]];
 const PLANT: [u8; 3] = [68, 118, 62];
 const METAL: [[u8; 3]; 3] = [[118, 124, 130], [84, 92, 104], [168, 170, 168]];
 const RED: [[u8; 3]; 1] = [[178, 34, 30]];
+const DARK: [[u8; 3]; 2] = [[52, 56, 62], [74, 80, 88]];
+const STONE: [[u8; 3]; 2] = [[186, 180, 168], [150, 144, 136]];
 const PAPER: [[u8; 3]; 3] = [[196, 78, 60], [62, 108, 122], [214, 162, 74]];
 const BRONZE: [[u8; 3]; 3] = [[132, 98, 58], [92, 108, 102], [58, 60, 66]];
 
@@ -611,6 +621,16 @@ impl Room<'_> {
                     (Prop::OpenShelves, &METAL),
                 ];
                 self.one_each(&more, 2.4);
+                let machines: [(Prop, &[[u8; 3]]); 7] = [
+                    (Prop::CoffeeStation, &PALE_WOOD),
+                    (Prop::SnackMachine, &RED),
+                    (Prop::PaperShredder, &METAL),
+                    (Prop::ServerRack, &DARK),
+                    (Prop::SnakePlant, &CLEAN),
+                    (Prop::Calendar, &RED),
+                    (Prop::ProjectorScreen, &DARK),
+                ];
+                self.one_each(&machines, 1.0);
             }
             Hall::Bank => {
                 let color = self.pick(&WOOD);
@@ -625,6 +645,13 @@ impl Room<'_> {
                 self.line_walls(Prop::CashMachine, &CLOTH, (0.7, 0.3), 2);
                 self.line_walls(Prop::FilingCabinet, &METAL, (0.5, in_m), 3);
                 self.line_walls(Prop::PierPicture, &PAPER, (3.0, 0.5), 3);
+                self.one_each(&[(Prop::Safe, &DARK), (Prop::PaperShredder, &METAL)], in_m);
+                let more: [(Prop, &[[u8; 3]]); 3] = [
+                    (Prop::GrandfatherClock, &WOOD),
+                    (Prop::RubberPlant, &CLOTH),
+                    (Prop::WaterCooler, &CLOTH),
+                ];
+                self.one_each(&more, 0.6);
             }
             Hall::Clinic => {
                 if has_door {
@@ -647,6 +674,15 @@ impl Room<'_> {
                     (Prop::FireExtinguisher, &RED),
                 ];
                 self.one_each(&more, 1.0);
+                let more: [(Prop, &[[u8; 3]]); 6] = [
+                    (Prop::EyeChart, &METAL),
+                    (Prop::Defibrillator, &RED),
+                    (Prop::ExamLamp, &CLEAN),
+                    (Prop::Crutches, &METAL),
+                    (Prop::Stretcher, &CLOTH),
+                    (Prop::LabBench, &CLEAN),
+                ];
+                self.one_each(&more, 1.0);
             }
             Hall::Church => {
                 let color = self.pick(&WOOD);
@@ -658,6 +694,12 @@ impl Room<'_> {
                 self.put(Prop::Font, [186, 180, 168], (-2.1, before_m), false);
                 self.line_walls(Prop::CandleRack, &RED, (1.2, 1.0), 2);
                 self.line_walls(Prop::NoticeBoard, &WOOD, (1.6, 0.2), 1);
+                let more: [(Prop, &[[u8; 3]]); 3] = [
+                    (Prop::ChurchOrgan, &WOOD),
+                    (Prop::HymnBoard, &WOOD),
+                    (Prop::Statue, &STONE),
+                ];
+                self.one_each(&more, 1.0);
             }
             Hall::Library => {
                 if has_door {
@@ -689,6 +731,12 @@ impl Room<'_> {
                     (Prop::FireExtinguisher, &RED),
                 ];
                 self.one_each(&more, 0.6);
+                let more: [(Prop, &[[u8; 3]]); 3] = [
+                    (Prop::BookTrolley, &CLOTH),
+                    (Prop::GrandfatherClock, &WOOD),
+                    (Prop::SnakePlant, &CLEAN),
+                ];
+                self.one_each(&more, 0.6);
             }
             Hall::Gallery => {
                 if has_door {
@@ -708,6 +756,19 @@ impl Room<'_> {
                     self.put(made, color, (right_m, deep_m * in_m + 0.9), false);
                 }
                 self.line_walls(Prop::Bust, &BRONZE, (1.8, 1.0), 4);
+                self.line_walls(Prop::UrnOnPillar, &PAPER, (2.0, 1.0), 2);
+                self.line_walls(Prop::Statue, &STONE, (2.4, 1.0), 2);
+                // Old bones, where a room is large enough to walk round them.
+                let places = [
+                    (0.0, 0.62),
+                    (2.2, 0.62),
+                    (-2.2, 0.62),
+                    (3.4, 0.5),
+                    (-3.4, 0.5),
+                ];
+                let _ = places.into_iter().any(|(right_m, in_m)| {
+                    self.put(Prop::Fossil, BRONZE[2], (right_m, deep_m * in_m), false)
+                });
             }
             Hall::Gym => {
                 if has_door {
@@ -732,6 +793,15 @@ impl Room<'_> {
                     (Prop::TowelRack, &CLOTH),
                     (Prop::WaterCooler, &CLOTH),
                     (Prop::RowingMachine, &METAL),
+                ];
+                self.one_each(&more, 0.5);
+                let more: [(Prop, &[[u8; 3]]); 6] = [
+                    (Prop::CrossTrainer, &RED),
+                    (Prop::LegPress, &CLOTH),
+                    (Prop::PullUpFrame, &DARK),
+                    (Prop::MatRack, &CLOTH),
+                    (Prop::Defibrillator, &RED),
+                    (Prop::SnackMachine, &CLOTH),
                 ];
                 self.one_each(&more, 0.5);
             }
@@ -769,6 +839,15 @@ impl Room<'_> {
                 self.line_walls(Prop::LuggageTrolley, &CLOTH, (1.2, 0.5), 2);
                 self.line_walls(Prop::FloorLamp, &PAPER, (2.0, 1.0), 4);
                 self.line_walls(Prop::WingChair, &CLOTH, (1.6, 1.0), 2);
+                let more: [(Prop, &[[u8; 3]]); 6] = [
+                    (Prop::KeyCabinet, &WOOD),
+                    (Prop::GrandfatherClock, &WOOD),
+                    (Prop::CoffeeStation, &PALE_WOOD),
+                    (Prop::RubberPlant, &CLOTH),
+                    (Prop::SunMirror, &BRONZE),
+                    (Prop::UrnOnPillar, &PAPER),
+                ];
+                self.one_each(&more, 1.0);
             }
             Hall::School => {
                 let wall_m = deep_m - WALL_THICKNESS_M - AT_WALL_M - 0.06;
@@ -793,6 +872,13 @@ impl Room<'_> {
                     (Prop::Skeleton, &METAL),
                     (Prop::Piano, &WOOD),
                     (Prop::FireExtinguisher, &RED),
+                ];
+                self.one_each(&more, 0.5);
+                let more: [(Prop, &[[u8; 3]]); 4] = [
+                    (Prop::TrophyCase, &WOOD),
+                    (Prop::BookTrolley, &CLOTH),
+                    (Prop::Calendar, &PAPER),
+                    (Prop::Defibrillator, &RED),
                 ];
                 self.one_each(&more, 0.5);
             }
@@ -822,6 +908,12 @@ impl Room<'_> {
                 self.line_walls(Prop::WashBasin, &CLOTH, (0.9, 2.0), 2);
                 self.line_walls(Prop::ShapesPicture, &PAPER, (2.0, 0.3), 3);
                 self.line_walls(Prop::TowelRack, &CLOTH, (1.0, 0.6), 1);
+                let more: [(Prop, &[[u8; 3]]); 3] = [
+                    (Prop::SunMirror, &BRONZE),
+                    (Prop::CoffeeStation, &PALE_WOOD),
+                    (Prop::SnakePlant, &CLEAN),
+                ];
+                self.one_each(&more, 0.6);
             }
         }
     }

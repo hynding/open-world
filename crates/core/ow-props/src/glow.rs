@@ -12,6 +12,8 @@ pub(crate) const LANTERN_GLASS: Color = [1.0, 0.72, 0.3, 1.0];
 pub(crate) const CANDLE_FLAME: Color = [1.0, 0.66, 0.18, 1.0];
 /// See [`CANDLE_FLAME`].
 pub(crate) const FLAME: Color = [1.0, 0.72, 0.24, 1.0];
+/// What the wax of a lava lamp swims in.
+pub(crate) const LAVA: Color = [0.95, 0.62, 0.24, 1.0];
 /// The tongues of a fire.
 pub(crate) const FIRE: [Color; 3] = [
     [1.0, 0.42, 0.05, 1.0],
@@ -32,6 +34,14 @@ impl Prop {
                 | Self::Candles
                 | Self::CandleRack
                 | Self::Fireplace
+                | Self::WallLamp
+                | Self::Sideboard
+                | Self::WoodStove
+                | Self::DeskLamp
+                | Self::LavaLamp
+                | Self::ExamLamp
+                | Self::FirePit
+                | Self::LightTower
         )
     }
 
@@ -39,13 +49,15 @@ impl Prop {
     /// the colour it was made in.
     pub fn shines(self, face: Color, main: Color) -> bool {
         match self {
-            Self::TableLamp | Self::BedsideTable => face == LAMPSHADE,
+            Self::TableLamp | Self::BedsideTable | Self::Sideboard => face == LAMPSHADE,
             // Their shades have the main colour, and nothing else of them has.
             Self::FloorLamp | Self::ArcLamp => face == main || face == GLOW,
             Self::Lantern => face == LANTERN_GLASS,
             Self::Candles => face == CANDLE_FLAME,
             Self::CandleRack => face == FLAME,
-            Self::Fireplace => FIRE.contains(&face),
+            Self::WallLamp | Self::DeskLamp | Self::ExamLamp | Self::LightTower => face == GLOW,
+            Self::LavaLamp => face == LAVA,
+            Self::Fireplace | Self::WoodStove | Self::FirePit => FIRE.contains(&face),
             _ => false,
         }
     }

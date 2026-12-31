@@ -1,25 +1,38 @@
 //! How each model is put together, by what it is for.
 
+pub(crate) mod attire;
 pub(crate) mod balls;
+pub(crate) mod bits;
+pub(crate) mod civic;
+pub(crate) mod decor;
 pub(crate) mod dress;
+pub(crate) mod dwelling;
 pub(crate) mod fixtures;
 pub(crate) mod food;
+pub(crate) mod gadgets;
 pub(crate) mod gear;
 pub(crate) mod home;
 pub(crate) mod house;
+pub(crate) mod kerb;
+pub(crate) mod larder;
+pub(crate) mod leisure;
 pub(crate) mod living;
 pub(crate) mod pantry;
+pub(crate) mod pastimes;
 pub(crate) mod pavement;
 pub(crate) mod play;
 pub(crate) mod public;
 pub(crate) mod rooms;
 pub(crate) mod sand;
+pub(crate) mod serving;
+pub(crate) mod shed;
 pub(crate) mod shelf;
 pub(crate) mod street;
 pub(crate) mod tools;
 pub(crate) mod trade;
 pub(crate) mod wear;
 pub(crate) mod workshop;
+pub(crate) mod worktop;
 pub(crate) mod yard;
 
 use crate::solid::{Color, Rim, Solid};

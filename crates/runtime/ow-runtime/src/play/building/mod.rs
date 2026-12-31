@@ -1127,7 +1127,13 @@ impl Builder {
                 };
                 if self.is_flying {
                     offer("Things to put down".to_owned(), Act::Go(Page::Themes));
-                    offer("People".to_owned(), Act::Go(Page::People));
+                    // A list has nine lines, and this one can be full.
+                    let words = if work.layout.own_models().next().is_some() {
+                        "People, and what came with this place"
+                    } else {
+                        "People"
+                    };
+                    offer(words.to_owned(), Act::Go(Page::People));
                     offer(
                         if work.lines_up {
                             "Things line up: yes".to_owned()
@@ -1156,17 +1162,6 @@ impl Builder {
                 for (number, theme) in kit().iter().enumerate() {
                     offer(theme.title.to_owned(), Act::Go(Page::Theme(number)));
                 }
-                let has_own = self
-                    .layout()
-                    .is_some_and(|layout| layout.own_models().next().is_some());
-                if has_own {
-                    offer(
-                        "What came with this place".to_owned(),
-                        Act::Go(Page::Own(0)),
-                    );
-                } else {
-                    offer("People".to_owned(), Act::Go(Page::People));
-                }
             }
             Page::Theme(number) => {
                 let groups = kit().get(*number).map_or(&[][..], |theme| &theme.groups);
@@ -1189,6 +1184,13 @@ impl Builder {
             Page::People => {
                 for does in Does::ALL {
                     offer(does_words(does).to_owned(), Act::HoldSomebody(does));
+                }
+                let mut own = self.layout().into_iter().flat_map(Layout::own_models);
+                if own.next().is_some() {
+                    offer(
+                        "What came with this place".to_owned(),
+                        Act::Go(Page::Own(0)),
+                    );
                 }
             }
             Page::Person(number) => {
@@ -1415,7 +1417,9 @@ impl Builder {
     fn before(&self, page: &Page) -> Option<Page> {
         match page {
             Page::Main | Page::Building | Page::Themes | Page::Person(_) => None,
-            Page::Theme(_) | Page::Own(_) | Page::People => Some(Page::Themes),
+            Page::Theme(_) => Some(Page::Themes),
+            Page::People => Some(Page::Building),
+            Page::Own(_) => Some(Page::People),
             Page::Group(theme, _) => Some(Page::Theme(*theme)),
             Page::Details | Page::Taken(_) => Some(Page::Building),
             Page::Mine(_) | Page::Here(_) => Some(Page::Main),
