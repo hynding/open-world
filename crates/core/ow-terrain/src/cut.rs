@@ -11,9 +11,10 @@ type At = (f64, f64);
 const LEAST_M2: f64 = 1e-5;
 
 /// How far what is left of the ground is drawn over its edges, in metres. Where a piece ends in
-/// the middle of the edge of another, rounding would leave a crack as thin as a hair, through
-/// which the sky is seen.
-const OVERLAP_M: f64 = 0.0005;
+/// the middle of the edge of another, a graphics card's rounding would leave a crack as thin as a
+/// hair, through which the sky is seen. The ground is mostly looked at along its slope, so half a
+/// millimetre is not enough.
+const OVERLAP_M: f64 = 0.01;
 /// How far a sharp corner is moved for that at the most, as a multiple of it.
 const SHARPEST: f64 = 4.0;
 
