@@ -31,10 +31,15 @@ pub struct FaresReport {
     pub frames: u32,
 }
 
-/// Drives along the street until the car is as far east as a place, and stops there.
-fn drive_to(session: &mut Session, what: &str, place: Geodetic) -> Result<(), String> {
+/// Drives along the street until the car is as far east as a place, and stops there. The car
+/// faces `heading_rad` until it moves, in radians clockwise from north.
+pub(super) fn drive_to(
+    session: &mut Session,
+    what: &str,
+    place: Geodetic,
+    mut heading_rad: f64,
+) -> Result<(), String> {
     let to_east_m = session.frame.to_local(place.to_ecef()).x;
-    let mut heading_rad: f64 = 0.0;
     for _ in 0..(WAY_S * super::RATE_HZ) as u32 {
         let Some(at) = session.step()? else {
             continue;
@@ -108,7 +113,7 @@ pub fn check_fares(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FaresRe
         session.run("waiting for somebody who wants a ride", 0.5)?;
         waited_s += 0.5;
     };
-    drive_to(&mut session, "driving to them", waits_at)?;
+    drive_to(&mut session, "driving to them", waits_at, 0.0)?;
     let mut got_in_s = 0.0;
     let goes_to = loop {
         if let Some(place) = resource::<FareWatch>(&session).goes_to {
@@ -122,7 +127,7 @@ pub fn check_fares(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FaresRe
         got_in_s += 0.5;
     };
     let had_cents = session.status().money_cents;
-    drive_to(&mut session, "driving them", goes_to)?;
+    drive_to(&mut session, "driving them", goes_to, 0.0)?;
     session.run("them paying", 1.0)?;
     let watch: FareWatch = resource(&session);
     let paid_cents = session.status().money_cents - had_cents;

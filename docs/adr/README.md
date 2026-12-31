@@ -484,3 +484,5 @@ core crate, and any exception to the engineering standards.
 | [0952](0952-places-are-built-at-a-camera-in-the-world.md) | Places are built in the world itself, at a camera |
 | [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
 | [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
+| [0980](0980-drivers-fill-up-and-charge.md) | Drivers fill up at gas stations and charge at the kerb |
+| [0981](0981-empty-tanks-flat-tyres-and-tows.md) | Empty tanks, flat tyres and tows |

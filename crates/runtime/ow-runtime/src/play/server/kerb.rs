@@ -13,7 +13,7 @@ use super::{CAR_REACH_M, Panel, PlayServer};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{ParkingPlace, ParkingRoom, parking_places};
-use ow_entity::Entity;
+use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
@@ -126,6 +126,9 @@ struct Kept {
     color: [f32; 4],
 }
 
+/// A car whose battery is this full, as a share, is unplugged by whoever drives it off.
+const CHARGED_ENOUGH: f64 = 0.8;
+
 /// A parked car that is out.
 struct Out {
     kind: CarKind,
@@ -140,6 +143,17 @@ struct Out {
     transform: Transform,
     heading_rad: f64,
     color: [f32; 4],
+    /// What is left in its tank or battery, if a driver left it here, as a share of a full
+    /// one, and the pieces of the cable it is charged by.
+    left: Option<f64>,
+    cable: Vec<Entity>,
+}
+
+/// Takes the cable away that a car is charged by.
+fn unplug(car: &mut Out, world: &mut World) {
+    for piece in car.cable.drain(..) {
+        world.despawn(piece);
+    }
 }
 
 /// A car handed over between the kerb and the traffic.
@@ -151,6 +165,8 @@ pub(super) struct Parked {
     pub(super) color: [f32; 4],
     pub(super) entity: Entity,
     pub(super) body: Option<BodyId>,
+    /// What is left in its tank or battery, if that is known, as a share of a full one.
+    pub(super) left: Option<f64>,
 }
 
 /// A car from the kerb that has become a car like the player's own.
@@ -263,7 +279,9 @@ impl Kerb {
             kept.iter().filter_map(move |kept| {
                 let key = (*tile, kept.place.number);
                 let out = self.out.get(&key)?;
-                let is_ordinary = !(kept.kind.is_large() || kept.kind.needs_room())
+                let is_charging = !out.cable.is_empty() && out.left < Some(CHARGED_ENOUGH);
+                let is_ordinary = !is_charging
+                    && !(kept.kind.is_large() || kept.kind.needs_room())
                     && car_paint(kept.id) == kept.color;
                 let half_m = (f64::from(out.size.x) * 0.5, f64::from(out.size.z) * 0.5);
                 is_ordinary.then_some((key, &kept.place, out.place, half_m))
@@ -272,10 +290,11 @@ impl Kerb {
     }
 
     /// Hands over the car in a place, which is free then.
-    pub(super) fn gives(&mut self, key: PlaceKey) -> Option<Parked> {
+    pub(super) fn gives(&mut self, key: PlaceKey, world: &mut World) -> Option<Parked> {
         let (_, kept) = self.kept.get_mut(&key.0)?;
         let index = kept.iter().position(|kept| kept.place.number == key.1)?;
-        let out = self.out.remove(&key)?;
+        let mut out = self.out.remove(&key)?;
+        unplug(&mut out, world);
         let Kept {
             id,
             kind,
@@ -290,7 +309,42 @@ impl Kerb {
             color,
             entity: out.entity,
             body: out.body,
+            left: out.left,
         })
+    }
+
+    /// The electric cars that drivers have left here, each with where it stands and what is in
+    /// its battery, as a share, and whether a cable is in it.
+    pub(super) fn to_charge(
+        &self,
+    ) -> impl Iterator<Item = (PlaceKey, Geodetic, Transform, f64, bool)> {
+        self.out.iter().filter_map(|(key, car)| {
+            let left = car.left.filter(|_| car.kind.is_electric())?;
+            Some((*key, car.place, car.transform, left, !car.cable.is_empty()))
+        })
+    }
+
+    /// Has the battery of a car hold a share, and hangs a cable on it or takes it away.
+    pub(super) fn charge_to(
+        &mut self,
+        key: PlaceKey,
+        share: f64,
+        cable: Option<Vec<Entity>>,
+        world: &mut World,
+    ) {
+        if let Some(car) = self.out.get_mut(&key) {
+            car.left = Some(share);
+            if let Some(cable) = cable {
+                unplug(car, world);
+                car.cable = cable;
+            }
+        }
+    }
+
+    /// How many cars are being charged here.
+    pub(super) fn charging(&self) -> usize {
+        let is_charging = |car: &&Out| !car.cable.is_empty() && car.left < Some(1.0);
+        self.out.values().filter(is_charging).count()
     }
 
     fn watch(&self) -> KerbWatch {
@@ -409,6 +463,8 @@ impl Kerb {
             transform,
             heading_rad,
             color: car.color,
+            left: car.left,
+            cable: Vec::new(),
         };
         self.out.insert(key, out);
         Some((on_road, heading_rad))
@@ -525,6 +581,7 @@ impl PlayServer {
                     .get(tile)
                     .is_some_and(|(_, kept)| kept.iter().any(|kept| kept.place.number == *number));
             if !stays {
+                unplug(car, world);
                 world.despawn(car.entity);
                 if let Some(body) = car.body {
                     let _ = physics.remove_body(body);
@@ -613,6 +670,8 @@ impl PlayServer {
                     transform,
                     heading_rad: kept.place.heading_rad,
                     color: kept.color,
+                    left: None,
+                    cable: Vec::new(),
                 },
             ));
         }
@@ -679,7 +738,8 @@ impl PlayServer {
     /// Turns a parked car into one like the player's own, standing where it
     /// stood. Gives its number among the cars.
     pub(super) fn wake(&mut self, key: PlaceKey, context: &mut ServerContext<'_>) -> Option<usize> {
-        let car = self.kerb.out.remove(&key)?;
+        let mut car = self.kerb.out.remove(&key)?;
+        unplug(&mut car, context.world);
         if let Some(body) = car.body {
             let _ = context.ports.physics.remove_body(body);
         }
@@ -698,7 +758,7 @@ impl PlayServer {
             // Nobody leaves every car with a full tank.
             let seed = seed_of(key) ^ TANK_SALT;
             let share = (SeededRng::new(seed).next_u64() >> 32) as f64 / f64::from(u32::MAX);
-            unit.fuel = least + (1.0 - least) * share;
+            unit.fuel = car.left.unwrap_or(least + (1.0 - least) * share);
         }
         self.goes_when_left(index);
         Some(index)

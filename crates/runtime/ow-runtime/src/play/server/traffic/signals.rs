@@ -28,6 +28,13 @@ impl Traffic {
         {
             return Some(if to_right { Way::Right } else { Way::Left });
         }
+        if car.fills.is_some()
+            && let Some(lane) = at_kerb
+            && (car.is_at_the_pumps() || car.signals_at_pumps(lane, SIGNALS_WITHIN_M).is_some())
+        {
+            let to_right = car.signals_at_pumps(lane, SIGNALS_WITHIN_M)?;
+            return Some(if to_right { Way::Right } else { Way::Left });
+        }
         let (from, to) = match car.turn {
             Some(_) => (car.from?, here),
             None => (here, car.next?),
