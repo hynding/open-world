@@ -477,3 +477,6 @@ core crate, and any exception to the engineering standards.
 | [0940](0940-a-status-tells-the-rain-along-the-way-the-weather-comes.md) | A player's status tells the rain up to 35 km off along the way weather comes, so that fronts are seen coming |
 | [0941](0941-wind-lifts-dust-from-dry-ground.md) | Strong dry wind lifts dust, which shortens the view, and sand streams along the beach |
 | [0942](0942-the-render-port-draws-hot-air.md) | The render port draws hot air near the horizon, with the sky shown in distant ground |
+| [0950](0950-places-are-mods-of-ready-made-things.md) | A place is a mod of ready-made things and people |
+| [0951](0951-places-are-put-up-while-the-world-runs.md) | Places are put up, changed and taken down while the world runs |
+| [0952](0952-places-are-built-at-a-camera-in-the-world.md) | Places are built in the world itself, at a camera |

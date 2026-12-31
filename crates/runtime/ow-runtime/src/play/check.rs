@@ -44,6 +44,7 @@ mod breakdown;
 mod bridge;
 mod brigade;
 mod bucket;
+mod built;
 mod bus;
 mod buskers;
 mod cab;
@@ -230,6 +231,7 @@ pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
 pub use bucket::{BucketReport, check_bucket};
+pub use built::{BuiltReport, check_built, check_built_together};
 pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
@@ -1836,6 +1838,8 @@ struct Shared {
     noises: Vec<Noise>,
     /// What the server has said of its mods.
     mods: crate::ModsHere,
+    /// What the server has said about places.
+    place_news: Vec<String>,
     /// The sounds their scripts have had played.
     mod_sounds: Vec<crate::ModSound>,
 }
@@ -1869,6 +1873,7 @@ impl ClientModule for Scripted {
         let news = context.challenge_news.iter().cloned();
         shared.challenge_news.extend(news);
         shared.mod_sounds.extend(context.mod_sounds);
+        shared.place_news.extend(context.place_news.iter().cloned());
         if shared.mods != context.session.mods {
             shared.mods = context.session.mods.clone();
         }

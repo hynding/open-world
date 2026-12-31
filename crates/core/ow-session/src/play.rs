@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 99;
+pub const PLAY_FORMAT_VERSION: u32 = 100;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -162,6 +162,8 @@ pub enum MessageKind {
     Modded,
     /// A [`crate::ModAsk`].
     ModAsk,
+    /// A [`crate::PlaceAsk`].
+    PlaceAsk,
     /// A [`crate::GuiseAsk`].
     GuiseAsk,
     /// A [`crate::WorldLaws`]: rules asked for or told of while playing.
@@ -195,6 +197,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::CHALLENGE_NEWS_MAGIC => Some(MessageKind::ChallengeNews),
         magic if magic == crate::MODDED_MAGIC => Some(MessageKind::Modded),
         magic if magic == crate::MOD_ASK_MAGIC => Some(MessageKind::ModAsk),
+        magic if magic == crate::PLACE_ASK_MAGIC => Some(MessageKind::PlaceAsk),
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
         _ => None,

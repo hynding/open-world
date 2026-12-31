@@ -15,6 +15,9 @@ mod bay;
 mod beacons;
 mod blown;
 mod bolts;
+mod builder_layer;
+#[cfg(test)]
+pub(crate) use builder_layer::builder_words;
 mod built;
 mod burials;
 mod camera;

@@ -92,7 +92,7 @@ pub(super) fn device_of(peer: PeerId, context: &ServerContext<'_>) -> (u64, bool
 }
 
 /// The name a player goes by.
-fn name_of(peer: PeerId, context: &ServerContext<'_>) -> String {
+pub(super) fn name_of(peer: PeerId, context: &ServerContext<'_>) -> String {
     let members = context.world.resource::<Members>();
     members
         .and_then(|members| members.of(peer))

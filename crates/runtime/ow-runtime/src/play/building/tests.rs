@@ -1,0 +1,485 @@
+use super::*;
+use ow_geo::LocalFrame;
+use ow_null::MemoryStorage;
+use ow_session::{ModShown, PlaceList, PutUp};
+
+const HOME: (f64, f64) = (34.01, -118.5);
+/// How far apart two places may be that are taken for the same, in metres.
+const NEAR_M: f64 = 0.02;
+
+fn home() -> Geodetic {
+    Geodetic::from_degrees(HOME.0, HOME.1, 0.0)
+}
+
+/// Somebody who builds places, and the world they do it in.
+struct Player {
+    builder: Builder,
+    store: MemoryStorage,
+    list: PlaceList,
+    up: BTreeMap<u32, PlaceUp>,
+    is_own: bool,
+    /// A building of the map: how far north of home its side is, and how high it is, in metres.
+    house_m: Option<(f64, f64)>,
+}
+
+impl Player {
+    fn new() -> Self {
+        Self {
+            builder: Builder::default(),
+            store: MemoryStorage::new(),
+            list: PlaceList::default(),
+            up: BTreeMap::new(),
+            is_own: true,
+            house_m: None,
+        }
+    }
+
+    fn with<T>(&mut self, work: impl FnOnce(&mut Builder, &Around<'_>, Store<'_>) -> T) -> T {
+        let around = Around {
+            is_own: self.is_own,
+            has_files: true,
+            up: &self.up,
+            name: "Ann",
+            here: Some(home()),
+        };
+        work(&mut self.builder, &around, Some(&mut self.store))
+    }
+
+    fn lines(&mut self) -> Vec<String> {
+        let lines = self.with(|builder, around, _| builder.lines(around));
+        assert!(lines.len() <= 12, "too many to choose from: {lines:?}");
+        lines
+    }
+
+    fn choose(&mut self, words: &str) -> Vec<Deed> {
+        let lines = self.lines();
+        let line = lines.iter().skip(2).find(|line| line.contains(words));
+        let line = line.unwrap_or_else(|| panic!("no {words:?} in {lines:?}"));
+        let key = crate::play::key_of(line.chars().next().unwrap()).unwrap();
+        self.with(|builder, around, store| builder.press(key, around, 0.0, store))
+    }
+
+    /// Looks from 10 m south of home and 10 m up at a place so far east, up and north of it.
+    fn look_at(&mut self, east_m: f64, up_m: f64, north_m: f64) {
+        let frame = LocalFrame::at(home());
+        let eye = frame.to_world(DVec3::new(0.0, 10.0, 10.0));
+        let along = frame.to_world(DVec3::new(east_m, up_m, -north_m)) - eye;
+        let house_m = self.house_m;
+        let wall_m = |from: Geodetic, to: Geodetic| {
+            let (north_m, high_m) = house_m?;
+            let (from, to) = (from.to_ecef(), to.to_ecef());
+            let (a, b) = (frame.to_local(from), frame.to_local(to));
+            let steps = 4000;
+            (0..=steps).find_map(|step| {
+                let share = f64::from(step) / f64::from(steps);
+                let at = a + (b - a) * share;
+                (-at.z >= north_m && at.y <= high_m).then(|| from.distance(to) * share)
+            })
+        };
+        let site = Site {
+            ground_m: &|_, _| Some(0.0),
+            wall_m: &wall_m,
+            top_m: &|_| house_m.map(|(_, high_m)| high_m),
+        };
+        self.builder
+            .look(eye, Some(along.try_normalize().unwrap()), &site);
+    }
+
+    fn tool(&mut self, key: Key) -> Vec<Deed> {
+        self.builder.tool(key, Some(&mut self.store))
+    }
+
+    /// Lets time go by, with the server doing what it is asked. Returns how often it was.
+    fn wait(&mut self, seconds: f64) -> usize {
+        let mut asks = 0;
+        for _ in 0..(seconds * 10.0) as usize {
+            let deeds = self.with(|builder, around, store| builder.follow(around, 0.1, store));
+            for deed in deeds {
+                let Deed::Ask(ask) = deed else {
+                    panic!("{deed:?}");
+                };
+                asks += 1;
+                self.answer(ask);
+            }
+        }
+        asks
+    }
+
+    fn answer(&mut self, ask: PlaceAsk) {
+        match ask {
+            PlaceAsk::Put(text) => {
+                let place = place_from(&text).unwrap();
+                self.list.put(7, "Ann", place, 8).unwrap();
+            }
+            PlaceAsk::TakeDown(number) => {
+                self.list.take_down(number, 7, true).unwrap();
+            }
+        }
+        let up = self.list.iter().map(|it| {
+            let shown = ModShown {
+                id: it.place.id.clone(),
+                title: it.place.title.clone(),
+                version: it.place.version,
+                things_text: it.place.things_text.clone(),
+                things: it.place.things.clone(),
+                files: Vec::new(),
+            };
+            let feet = (0..it.place.things.places.len() as u32).map(|number| (number, 0.0));
+            let up = PlaceUp {
+                put: PutUp {
+                    number: it.number,
+                    by: it.owner.clone(),
+                    own: it.token == 7,
+                    shown,
+                },
+                feet: feet.collect(),
+                since: 0,
+            };
+            (it.number, up)
+        });
+        self.up = up.collect();
+    }
+
+    fn begin(&mut self) {
+        self.builder.open();
+        assert!(self.choose("Build a place here").is_empty());
+        assert!(self.builder.is_flying());
+    }
+
+    /// Takes a model of the kit in hand, wherever it is in the lists.
+    fn hold(&mut self, word: &str) {
+        let mut groups = kit().iter().enumerate();
+        let (group, at) = groups
+            .find_map(|(group, it)| {
+                let at = it.models.iter().position(|model| model.word == word)?;
+                Some((group, at))
+            })
+            .unwrap();
+        self.builder.page = Some(Page::Group(group));
+        let key = crate::play::key_of(char::from_digit(at as u32 + 1, 10).unwrap()).unwrap();
+        self.with(|builder, around, store| builder.press(key, around, 0.0, store));
+        assert!(self.builder.is_holding(), "{word} is not held");
+    }
+
+    fn puts(&self) -> &[Put] {
+        self.builder.layout().unwrap().puts()
+    }
+
+    /// How far east and north of home something was put, in metres.
+    fn at_m(&self, number: usize) -> (f64, f64) {
+        let (north, east) = self.puts()[number].at_deg;
+        let at = Geodetic::from_degrees(north, east, 0.0).to_ecef();
+        let at = LocalFrame::at(home()).to_local(at);
+        (at.x, -at.z)
+    }
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < NEAR_M
+}
+
+#[test]
+fn a_place_is_built_kept_and_put_up_in_ones_own_world() {
+    let mut player = Player::new();
+    player.begin();
+    player.hold("house");
+    assert_eq!(player.builder.words().1, "My place: 0 things");
+    player.look_at(0.0, 0.0, 12.0);
+    assert_eq!(player.with(|it, around, _| it.drawn(around)).len(), 1);
+    assert_eq!(player.wait(1.0), 0, "nothing is there to put up yet");
+    player.tool(Key::Space);
+    let (east_m, north_m) = player.at_m(0);
+    assert!(near(east_m, 0.0) && near(north_m, 12.0), "{north_m}");
+    // It looks back at whoever put it there, and there is another one in hand.
+    assert_eq!(player.puts()[0].facing_deg, 180.0);
+    assert!(player.builder.is_holding());
+
+    assert_eq!(player.wait(1.0), 1);
+    assert_eq!(player.up.len(), 1);
+    player.tool(Key::C);
+    assert!(player.with(|it, around, _| it.drawn(around)).is_empty());
+
+    // What is taken in hand is not up meanwhile, and is again where it was once put back.
+    player.look_at(0.0, 1.0, 9.1);
+    player.tool(Key::Enter);
+    assert!(player.builder.is_holding());
+    player.wait(1.0);
+    assert!(player.up.values().all(|up| up.feet.is_empty()));
+    player.tool(Key::Escape);
+    player.wait(1.0);
+    assert_eq!(player.up.values().next().unwrap().feet.len(), 1);
+
+    // It is there the next time they play, without anybody asking.
+    player.builder = Builder::default();
+    player.up.clear();
+    player.list = PlaceList::default();
+    assert_eq!(player.wait(1.0), 1);
+    assert_eq!(player.up.len(), 1);
+    player.builder.open();
+    player.choose("Your places: 1");
+    player.choose("My place: 1 thing");
+    player.choose("Take it out of your world");
+    assert_eq!(player.wait(1.0), 1);
+    assert!(player.up.is_empty());
+}
+
+#[test]
+fn things_go_on_top_of_beside_and_in_line_with_others() {
+    let mut player = Player::new();
+    player.begin();
+    player.hold("house");
+    player.look_at(0.0, 0.0, 12.0);
+    player.tool(Key::Space);
+
+    // Beside its front, which is at 9 m, and not in it.
+    player.look_at(1.0, 1.0, 8.9);
+    player.tool(Key::Space);
+    assert_eq!(player.puts().len(), 2);
+    let (_, north_m) = player.at_m(1);
+    assert!((5.0..6.6).contains(&north_m), "{north_m}");
+    // In line with the first, half a metre at a time.
+    for (measure, value) in [player.at_m(1).0, north_m].into_iter().enumerate() {
+        assert!(
+            near(value * 2.0, (value * 2.0).round()),
+            "{measure}: {value}"
+        );
+    }
+
+    // On the ground of its own choice, higher, larger and turned.
+    player.builder.open();
+    player.choose("Things line up: yes");
+    player.builder.page = None;
+    player.look_at(20.3, 0.0, 3.2);
+    for key in [Key::R, Key::I, Key::I, Key::Period, Key::G] {
+        player.tool(key);
+    }
+    player.look_at(20.3, 0.0, 3.2);
+    player.tool(Key::Space);
+    let put = player.puts()[2].clone();
+    assert!(near(player.at_m(2).0, 20.3), "{:?}", player.at_m(2));
+    assert_eq!(
+        (put.facing_deg, put.raised_m, put.sized),
+        (195.0, 0.5, 1.25)
+    );
+    assert!(put.color.is_some());
+    assert!(player.builder.words().0.contains("125%, 0.50 m up"));
+
+    // And one step after the other can be taken back.
+    player.tool(Key::Z);
+    assert_eq!(player.puts().len(), 2);
+    player.tool(Key::Y);
+    assert_eq!(player.puts().len(), 3);
+    for _ in 0..3 {
+        assert!(player.tool(Key::Z).is_empty());
+    }
+    assert!(matches!(player.tool(Key::Z).as_slice(), [Deed::Tell(_)]));
+}
+
+#[test]
+fn a_flat_roof_of_the_map_is_built_on_and_its_wall_is_built_against() {
+    let mut player = Player::new();
+    player.house_m = Some((20.0, 6.0));
+    player.begin();
+    player.builder.page = Some(Page::People);
+    player.choose("stands");
+    player.look_at(0.0, 6.0, 25.0);
+    player.tool(Key::Space);
+    assert!((player.puts()[0].raised_m - 6.0).abs() < 0.1);
+    assert!((player.at_m(0).1 - 25.0).abs() < 0.1);
+
+    player.builder.page = Some(Page::People);
+    player.choose("dances");
+    player.builder.work.as_mut().unwrap().lines_up = false;
+    player.look_at(0.0, 2.0, 20.0);
+    player.tool(Key::Space);
+    assert_eq!(player.puts()[1].raised_m, 0.0);
+    let north_m = player.at_m(1).1;
+    assert!((19.5..19.8).contains(&north_m), "{north_m}");
+}
+
+#[test]
+fn people_have_names_looks_and_things_to_say() {
+    let mut player = Player::new();
+    player.begin();
+    for does in ["stands", "sits"] {
+        player.builder.page = Some(Page::People);
+        player.choose(does);
+        player.look_at(if does == "sits" { 3.0 } else { 0.0 }, 0.0, 5.0);
+        player.tool(Key::Space);
+        assert!(!player.builder.is_holding(), "there is one of each");
+    }
+    player.look_at(0.0, 1.0, 5.0);
+    assert!(player.builder.is_somebody());
+    player.tool(Key::G);
+    assert_eq!(player.lines()[0], "Rosa");
+    let looks = |player: &Player| match &player.puts()[0].content {
+        Content::Person { looks, .. } => *looks,
+        other => panic!("{other:?}"),
+    };
+    let before = looks(&player);
+    player.choose("Another look");
+    assert_ne!(looks(&player), before);
+    player.choose("Somebody who stands");
+    player.choose("Somebody who sits");
+
+    let deeds = player.choose("Something more they say");
+    assert_eq!(deeds, [Deed::Type(Typing::Line)]);
+    assert!(player.builder.awaits_words() && !player.builder.is_open());
+    player.with(|it, _, store| it.typed("  Mind the step ", store));
+    let [Deed::Type(Typing::Name)] = player.choose("Give them a name").as_slice() else {
+        panic!("no name is typed");
+    };
+    player.with(|it, _, store| it.typed("Leo", store));
+    let Content::Person {
+        name, says, does, ..
+    } = &player.puts()[0].content
+    else {
+        panic!("nobody");
+    };
+    // The other one is called that already.
+    assert_eq!((name.as_str(), *does), ("leo-2", Does::Dances));
+    assert_eq!(says.as_slice(), ["Mind the step"]);
+
+    player.builder.page = None;
+    player.look_at(0.0, 1.0, 5.0);
+    player.tool(Key::V);
+    player.look_at(-3.0, 0.0, 5.0);
+    player.tool(Key::Space);
+    assert_eq!(player.puts().len(), 3);
+    player.look_at(-3.0, 1.0, 5.0);
+    player.tool(Key::Backspace);
+    assert_eq!(player.puts().len(), 2);
+}
+
+#[test]
+fn a_place_goes_to_friends_and_back_as_a_file() {
+    let mut player = Player::new();
+    player.begin();
+    player.hold("house");
+    player.look_at(0.0, 0.0, 12.0);
+    player.tool(Key::Space);
+    player.tool(Key::Escape);
+    player.tool(Key::Escape);
+    player.choose("Name it and share it");
+    player.choose("Give it a name");
+    player.with(|it, _, store| it.typed("Beach camp", store));
+    assert_eq!(player.lines()[0], "Beach camp");
+    let deeds = player.choose("Make a file to send to friends");
+    let [Deed::Give(name, text)] = deeds.as_slice() else {
+        panic!("{deeds:?}");
+    };
+    assert_eq!(name, "beach-camp.mod");
+    assert!(text.contains("by Ann\n"), "{text}");
+    player.builder.open();
+    let deeds = player.choose("Keep it and stop building");
+    assert_eq!(
+        deeds,
+        [Deed::Tell("Beach camp is with your places".to_owned())]
+    );
+    assert!(!player.builder.is_building());
+    player.wait(1.0);
+    assert_eq!(player.up.len(), 1, "the one of the earlier name is gone");
+
+    let take = |player: &mut Player, text: &str| {
+        player.with(|it, _, store| it.take_in(&[text.to_owned()], store))
+    };
+    assert_eq!(take(&mut player, text), "You have it already");
+    let another = text.replace(" 180\n", " 90\n");
+    assert_ne!(another, *text);
+    assert_eq!(
+        take(&mut player, &another),
+        "Beach camp 2 is with your places"
+    );
+    let mut friend = Player::new();
+    assert_eq!(take(&mut friend, text), "Beach camp is with your places");
+    friend.wait(1.0);
+    assert_eq!(friend.up.len(), 1);
+    assert!(!take(&mut friend, "nonsense").is_empty());
+    friend.builder.open();
+    friend.choose("Your places: 1");
+    friend.choose("Beach camp");
+    friend.choose("Throw it away");
+    friend.choose("Yes, throw it away");
+    friend.wait(1.0);
+    assert!(friend.up.is_empty());
+}
+
+#[test]
+fn a_server_is_asked_for_what_is_built_and_no_more_than_once_a_second() {
+    let mut player = Player::new();
+    player.is_own = false;
+    player.begin();
+    player.hold("house");
+    for east in 0..4 {
+        player.look_at(f64::from(east) * 12.0 - 20.0, 0.0, 12.0);
+        player.tool(Key::Space);
+    }
+    assert_eq!(player.puts().len(), 4);
+    assert_eq!(player.wait(3.0), 1);
+    // By another name it is still the same place, and stands there once.
+    player.builder.typed_for = Some(TypedFor::Title);
+    player.with(|it, _, store| it.typed("Camp", store));
+    player.wait(4.0);
+    let titles: Vec<_> = player.up.values().map(|up| &up.put.shown.title).collect();
+    assert_eq!(titles, ["Camp"]);
+    player.builder.typed_for = Some(TypedFor::Title);
+    player.with(|it, _, store| it.typed("My place", store));
+    player.wait(4.0);
+    assert_eq!(player.up.len(), 1);
+    player.builder.page = None;
+    player.tool(Key::Escape);
+    player.tool(Key::Escape);
+    player.choose("Keep it and stop building");
+    // On a server it stays until somebody takes it down.
+    assert_eq!(player.wait(3.0), 0);
+    player.builder.open();
+    player.choose("Your places: 1");
+    player.choose("My place");
+    let deeds = player.choose("Take it down here");
+    let [Deed::Ask(PlaceAsk::TakeDown(number))] = deeds.as_slice() else {
+        panic!("{deeds:?}");
+    };
+    player.answer(PlaceAsk::TakeDown(*number));
+    assert_eq!(player.wait(3.0), 0);
+    player.builder.open();
+    player.choose("Your places: 1");
+    player.choose("My place");
+    let deeds = player.choose("Put it up here for everybody");
+    assert!(matches!(deeds.as_slice(), [Deed::Ask(PlaceAsk::Put(_))]));
+
+    // Others keep a copy of what they like.
+    for deed in deeds {
+        let Deed::Ask(ask) = deed else { continue };
+        player.answer(ask);
+    }
+    player.builder.open();
+    player.choose("Places on this server: 1");
+    player.choose("My place, by Ann");
+    player.choose("Keep a copy of it");
+    assert_eq!(player.lines()[1], "You have it already");
+}
+
+#[test]
+fn a_place_that_a_server_refuses_is_not_asked_for_for_ever() {
+    let mut player = Player::new();
+    player.is_own = false;
+    player.begin();
+    player.hold("house");
+    player.look_at(0.0, 0.0, 12.0);
+    player.tool(Key::Space);
+    let mut asks = 0;
+    for _ in 0..600 {
+        asks += player
+            .with(|it, around, store| it.follow(around, 0.1, store))
+            .len();
+    }
+    assert_eq!(asks, MOST_ASKS as usize);
+}
+
+#[test]
+fn every_page_can_be_chosen_from_with_the_digits() {
+    for group in kit() {
+        assert!(group.models.len() <= 9, "{}", group.title);
+    }
+    assert!(kit().len() <= 8);
+}

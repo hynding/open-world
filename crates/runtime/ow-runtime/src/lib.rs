@@ -57,6 +57,7 @@ mod origin;
 mod paraglider_mesh;
 mod paving;
 mod pieces;
+mod places;
 mod plane_mesh;
 pub mod play;
 mod ports;
@@ -101,7 +102,7 @@ pub use airliners::{AirRoute, AirSort};
 pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{
     Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModSound,
-    ModsHere, SessionNews,
+    ModsHere, PlaceUp, SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;
@@ -115,6 +116,7 @@ pub use lobby::{
 };
 pub use mod_files::FilesHere;
 pub use origin::OriginTracker;
+pub use places::{PlaceAsks, PutUpPlaces};
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;
 pub use primitives::{
