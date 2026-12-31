@@ -1091,13 +1091,13 @@ impl EarthViewer {
                 .is_some_and(|play| play.surroundings.is_shaded(sun_direction))
     }
 
-    /// Whether `eye`, in Earth-centred metres, is under the ceiling of a tunnel.
+    /// Whether `eye`, in Earth-centred metres, is under the ceiling of a tunnel or a cave.
     fn in_tunnel(&self, eye: DVec3) -> bool {
         let terrain = self.terrain.as_ref();
         terrain.is_some_and(|terrain| terrain.is_in_tunnel(Geodetic::from_ecef(eye)))
     }
 
-    /// Whether `eye`, in Earth-centred metres, is in a tunnel or in a room of a
+    /// Whether `eye`, in Earth-centred metres, is in a tunnel or a cave, or in a room of a
     /// landmark, of a shop or of a house with an open door.
     fn indoors(&self, eye: DVec3) -> bool {
         self.in_tunnel(eye)
@@ -1770,6 +1770,7 @@ impl EarthViewer {
             .collect();
         let things = &context.snapshot.entities;
         let wall_m = |from, to| built.and_then(|built| built.wall_between(from, to));
+        let rock_m = |from, to| terrain.and_then(|terrain| terrain.rock_before_camera(from, to));
         let landmarks = &self.landmarks;
         let first_m = |from, to| {
             let thing = clear_view::met_m(things, &signs, followed.id, from, to);
@@ -1777,6 +1778,7 @@ impl EarthViewer {
                 .into_iter()
                 .chain(thing)
                 .chain(landmarks.met_m(from, to))
+                .chain(rock_m(from, to))
                 .min_by(f64::total_cmp)
         };
         let room = CameraRoom {
@@ -2221,6 +2223,9 @@ impl EarthViewer {
             &self.config.landmarks,
             &ground_m,
         );
+        if (self.terrain.as_ref()).is_some_and(|terrain| terrain.is_in_cave(place)) {
+            around.go_into_a_cave();
+        }
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });

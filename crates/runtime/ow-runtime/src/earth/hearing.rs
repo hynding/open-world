@@ -56,6 +56,12 @@ const ROOM: Space = Space {
     dies_s: 0.5,
     dulls: 0.6,
 };
+/// How much comes back between the walls of a cave, 0 to 1, and how it dies away.
+const CAVE_ECHO: f32 = 0.6;
+const CAVE: Space = Space {
+    dies_s: 1.8,
+    dulls: 0.35,
+};
 const STREET: Space = Space {
     dies_s: 1.3,
     dulls: 0.45,
@@ -343,6 +349,14 @@ impl Surroundings {
             self.around.echo = ROOM_ECHO;
             self.around.space = ROOM;
         }
+    }
+}
+
+impl Around {
+    /// Has everything heard as it is between walls of rock.
+    pub(crate) fn go_into_a_cave(&mut self) {
+        self.echo = CAVE_ECHO;
+        self.space = CAVE;
     }
 }
 

@@ -1,11 +1,13 @@
 //! Pools, fountains and ponds: openings in the ground that hold still water.
 
 use crate::bore::add_bore;
+use crate::rock::{add_cave, add_crag};
 use crate::{TerrainTile, TerrainTileError};
 use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::polygon::{holds_point, signed_area_m2, triangulate};
 use ow_math::{DVec3, hypot};
 use ow_wire::{ByteReader, ByteWriter};
+use std::collections::HashMap;
 
 /// Corners are stored in steps of this share of a tile's side: a centimetre in the finest.
 const STEPS: f64 = 65_536.0;
@@ -227,7 +229,7 @@ pub(crate) fn fountain_beside(
 }
 
 /// How far a place is from the line between two others, in metres.
-fn from_line_m(at: At, a: At, b: At) -> f64 {
+pub(crate) fn from_line_m(at: At, a: At, b: At) -> f64 {
     let (along, from) = ((b.0 - a.0, b.1 - a.1), (at.0 - a.0, at.1 - a.1));
     let length2 = along.0 * along.0 + along.1 * along.1;
     let share = if length2 > 0.0 {
@@ -370,8 +372,8 @@ impl Basin {
     }
 }
 
-/// The floors, sides and rims of the pools and ponds of a tile and their water, and its
-/// tunnels.
+/// The floors, sides and rims of the pools and ponds of a tile and their water, its
+/// tunnels, and its caves and crags.
 ///
 /// Positions are metres from `center` in the Earth-centred frame's orientation, as in a
 /// [`crate::TerrainMesh`].
@@ -381,6 +383,9 @@ pub struct BasinMesh {
     pub center: DVec3,
     /// What is solid.
     pub solid: BasinPart,
+    /// The rock of caves, arches and crags. The opacity of a colour is how much of the light
+    /// of day comes there.
+    pub rock: BasinPart,
     /// The surface of the clear water of pools and fountains.
     pub clear: BasinPart,
     /// The surface of the water of ponds, which hides what is under it.
@@ -431,6 +436,71 @@ impl Maker<'_> {
         self.part
             .indices
             .extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
+    }
+
+    /// Adds a surface through points in rows, with one normal at each, and the colour that
+    /// `color` gives for a row. It faces the side from which the way along the rows, from one
+    /// to the next, and the way across them are against the clock, or the other if `flip`.
+    pub(crate) fn rows(
+        &mut self,
+        rows: &[Vec<(At, f64)>],
+        flip: bool,
+        color: &dyn Fn(usize) -> [f32; 4],
+    ) {
+        let wide = rows.iter().map(Vec::len).min().unwrap_or(0);
+        if wide < 2 || rows.len() < 2 {
+            return;
+        }
+        let points: Vec<(DVec3, At)> = rows
+            .iter()
+            .flat_map(|row| row.iter().take(wide))
+            .map(|corner| (self.point(*corner), corner.0))
+            .collect();
+        let at = |index: usize| points.get(index).map_or(DVec3::ZERO, |point| point.0);
+        let mut normals = vec![DVec3::ZERO; points.len()];
+        let mut triangles = Vec::new();
+        for row in 0..rows.len() - 1 {
+            for column in 0..wide - 1 {
+                let a = row * wide + column;
+                let (b, c, d) = (a + wide, a + wide + 1, a + 1);
+                for [one, two, three] in [[a, b, c], [a, c, d]] {
+                    let corners = if flip {
+                        [one, three, two]
+                    } else {
+                        [one, two, three]
+                    };
+                    let [p, q, r] = corners.map(at);
+                    let normal = (q - p).cross(r - p);
+                    // Two corners may be in one place.
+                    if normal.length() < 1e-6 {
+                        continue;
+                    }
+                    for corner in corners {
+                        if let Some(sum) = normals.get_mut(corner) {
+                            *sum += normal;
+                        }
+                    }
+                    triangles.push(corners);
+                }
+            }
+        }
+        // Where several corners are in one place, as where a row closes, they have one normal.
+        let mut shared: HashMap<[i64; 3], DVec3> = HashMap::new();
+        let key = |at: DVec3| [at.x, at.y, at.z].map(|part| (part * 1000.0).round() as i64);
+        for ((point, _), normal) in points.iter().zip(&normals) {
+            let sum = shared.entry(key(*point)).or_insert(DVec3::ZERO);
+            *sum += *normal;
+        }
+        let base = self.part.positions.len() as u32;
+        for (index, point) in points.iter().enumerate() {
+            let normal = shared.get(&key(point.0)).copied().unwrap_or(DVec3::ZERO);
+            let normal = normal.normalize_or(DVec3::Z);
+            self.push(*point, normal, color(index / wide));
+        }
+        let corners = triangles.into_iter().flatten();
+        self.part
+            .indices
+            .extend(corners.map(|corner| base + corner as u32));
     }
 
     /// Adds a level piece at a height in metres.
@@ -525,8 +595,8 @@ fn add_solid(maker: &mut Maker<'_>, basin: &Basin, inner: &[At], outer: &[At]) {
     }
 }
 
-/// Builds the pools, ponds and tunnels whose first corner lies in a tile, or `None` if
-/// there are none.
+/// Builds the pools, ponds and tunnels whose first corner lies in a tile, and its caves and
+/// crags, or `None` if there are none.
 pub fn build_basin_mesh(tile: &TerrainTile) -> Option<BasinMesh> {
     let site = Site::of(tile.id());
     let is_here = |basin: &&Basin| basin.begins_here();
@@ -545,7 +615,13 @@ pub fn build_basin_mesh(tile: &TerrainTile) -> Option<BasinMesh> {
             let section = bore.sections.first()?;
             (site.at(section.left[0], section.left[1]), section.floor_m)
         }
-        (None, None) => return None,
+        (None, None) => {
+            let caves = tile.caves().iter().filter_map(|cave| cave.sections.first());
+            let crags = tile.crags().iter().map(|crag| (crag.at, crag.base_m));
+            let mut rocks = caves.map(|cut| (cut.at, cut.floor_m)).chain(crags);
+            let ([u, v], height_m) = rocks.next()?;
+            (site.at(u, v), height_m)
+        }
     };
     let center = site.place(at, height_m).to_ecef();
     let mut mesh = BasinMesh {
@@ -584,13 +660,26 @@ pub fn build_basin_mesh(tile: &TerrainTile) -> Option<BasinMesh> {
         };
         add_bore(&mut maker, bore, &site);
     }
-    (!mesh.solid.indices.is_empty()).then_some(mesh)
+    let mut maker = Maker {
+        site: &site,
+        center,
+        part: &mut mesh.rock,
+    };
+    for cave in tile.caves() {
+        add_cave(&mut maker, cave, &site);
+    }
+    for crag in tile.crags() {
+        add_crag(&mut maker, crag, &site);
+    }
+    let is_empty = mesh.solid.indices.is_empty() && mesh.rock.indices.is_empty();
+    (!is_empty).then_some(mesh)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::build_mesh;
+    use crate::cut::reach;
 
     /// A tile of level ground 20 m high with a pool 10 m by 5 m, whose west side is so
     /// far from the west edge of the tile, in metres.
@@ -650,13 +739,44 @@ mod tests {
     #[test]
     fn the_ground_has_an_opening_as_large_as_the_pool_and_its_rim() {
         let tile = with_pool(100.0, BasinKind::Pool);
-        let bare = tile.clone().with_basins(Vec::new());
-        let up = tile.id().bounds().center().to_ecef().normalize_or(DVec3::Z);
-        let area = |tile: &TerrainTile| {
+        // Pieces of the ground lie a little over each other, so their areas do not add up: count
+        // the places without any ground instead.
+        let open_m2 = |tile: &TerrainTile| {
+            const STEP_M: f64 = 0.083;
             let mesh = build_mesh(tile, 0.0, 1.0);
-            area_m2(&mesh.positions, &mesh.indices, up)
+            let site = Site::of(tile.id());
+            let places: Vec<At> = mesh
+                .uvs
+                .iter()
+                .map(|[u, v]| site.at(f64::from(*u), 1.0 - f64::from(*v)))
+                .collect();
+            let [west, south, east, north] = reach(&tile.basins()[0].opening(&site));
+            let (west, south) = (west.max(0.0) - 1.0, south.max(0.0) - 1.0);
+            let columns = ((east + 1.0 - west) / STEP_M) as usize;
+            let rows = ((north + 1.0 - south) / STEP_M) as usize;
+            let mut is_open = vec![true; columns * rows];
+            for triangle in mesh.indices.as_chunks::<3>().0 {
+                let corners = triangle.map(|index| places[index as usize]);
+                let [left, low, right, high] = reach(&corners);
+                if left > east + 1.0 || right < west || low > north + 1.0 || high < south {
+                    continue;
+                }
+                for (number, is_open) in is_open.iter_mut().enumerate() {
+                    let at = (
+                        west + (number % columns) as f64 * STEP_M,
+                        south + (number / columns) as f64 * STEP_M,
+                    );
+                    let [a, b, c] = corners;
+                    let is_in = [(a, b), (b, c), (c, a)]
+                        .iter()
+                        .all(|(a, b)| signed_area_m2(&[*a, *b, at]) >= 0.0);
+                    // What is beyond the tile is a neighbour's.
+                    *is_open &= !is_in && at.0 >= 0.0 && at.1 >= 0.0;
+                }
+            }
+            is_open.iter().filter(|is_open| **is_open).count() as f64 * STEP_M * STEP_M
         };
-        let opening = area(&bare) - area(&tile);
+        let opening = open_m2(&tile);
         let wanted = (10.0 + 2.0 * RIM_WIDE_M) * (5.0 + 2.0 * RIM_WIDE_M);
         assert!(
             (opening - wanted).abs() < wanted * 0.02,
@@ -664,7 +784,7 @@ mod tests {
         );
         // The neighbour a pool reaches into has only that part of it cut out.
         let over_the_edge = with_pool(-4.0, BasinKind::Pond);
-        let opening = area(&bare) - area(&over_the_edge);
+        let opening = open_m2(&over_the_edge);
         assert!((opening - 30.0).abs() < 1.0, "{opening}");
         assert!(build_basin_mesh(&over_the_edge).is_none());
     }

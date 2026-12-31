@@ -66,6 +66,9 @@ const TRUE_SCALE: f64 = 1.0;
 /// else is seen, in metres up for each metre along: earth keeps no steeper slope than 32 to 41
 /// degrees.
 const BLUFFS_FROM: [f32; 2] = [0.62, 0.88];
+/// The same for the rock of caves and crags, which nothing grows on: only their floors, and
+/// what is as level, are otherwise.
+const ROCK_FROM: [f32; 2] = [0.08, 0.3];
 /// After how many metres along them what runs along the layers starts anew.
 const BLUFFS_REPEAT_M: f64 = 16_384.0;
 /// The level of the sea's surface, in metres above the ellipsoid.
@@ -245,6 +248,8 @@ pub(crate) struct DrawnTile {
     water: Option<Water>,
     /// Its pools and ponds: what is solid of them, and their water.
     basins: Vec<(MeshHandle, InstanceHandle)>,
+    /// The rock of its caves and crags.
+    rock: Option<Rock>,
     /// Its creeks: the beds, and the water of each stage.
     streams: Vec<StreamPart>,
     /// Where its fountains come up.
@@ -357,11 +362,63 @@ impl Placeable {
 /// The pools and ponds of a tile: what is solid, the clear water, and the murky.
 type Basins = [Placeable; 3];
 
+/// The rock of the caves and crags of a tile as the renderer has it, and as what the camera
+/// keeps out of.
+struct Rock {
+    mesh: MeshHandle,
+    instance: InstanceHandle,
+    material: MaterialHandle,
+    /// The place the corners are measured from, in Earth-centred metres.
+    center: DVec3,
+    corners: Vec<[f32; 3]>,
+    triangles: Vec<u32>,
+}
+
+impl Rock {
+    /// How far from `from` towards `to` the rock is met first, in metres, both being
+    /// Earth-centred.
+    fn met_m(&self, from: DVec3, to: DVec3) -> Option<f64> {
+        let (start, way) = (from - self.center, to - from);
+        let corner = |index: u32| {
+            let [x, y, z] = self.corners.get(index as usize).copied()?;
+            Some(DVec3::new(f64::from(x), f64::from(y), f64::from(z)))
+        };
+        let shares = self
+            .triangles
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter_map(|[a, b, c]| {
+                let (a, b, c) = (corner(*a)?, corner(*b)?, corner(*c)?);
+                let (one, two, off) = (b - a, c - a, start - a);
+                let across = way.cross(two);
+                let facing = one.dot(across);
+                if facing.abs() < 1e-9 {
+                    return None;
+                }
+                let u = off.dot(across) / facing;
+                let turned = off.cross(one);
+                let v = way.dot(turned) / facing;
+                let share = two.dot(turned) / facing;
+                (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&share))
+                    .then_some(share)
+            });
+        shares
+            .min_by(f64::total_cmp)
+            .map(|share| share * from.distance(to))
+    }
+}
+
+/// How much room a camera has to have above it and to its sides, in metres: a little more than
+/// the corners of what it sees are from it where that begins.
+const CAMERA_ROOM_M: f64 = 0.6;
+
 /// The pools and ponds of a tile, ready for the renderer.
-fn basins_of(tile: &TerrainTile) -> Option<Basins> {
+fn basins_of(tile: &TerrainTile) -> Option<(Basins, Placeable)> {
     let BasinMesh {
         center,
         solid,
+        rock,
         clear,
         murky,
     } = build_basin_mesh(tile)?;
@@ -381,7 +438,17 @@ fn basins_of(tile: &TerrainTile) -> Option<Basins> {
             indices: part.indices,
         },
     };
-    Some([solid, clear, murky].map(placeable))
+    // The pattern on rock is laid as that on the ground, whose picture begins in the north.
+    let north_m = tile.id().bounds().height_rad() * MEAN_RADIUS_M;
+    let mut rock = placeable(rock);
+    for uv in &mut rock.mesh.uvs {
+        let [east, north] = *uv;
+        *uv = [
+            east / share(1.0, east_m),
+            north_m as f32 - north / share(1.0, patch_m().1),
+        ];
+    }
+    Some(([solid, clear, murky].map(placeable), rock))
 }
 
 /// The parts of the creeks of a tile that there are, ready for the renderer.
@@ -430,7 +497,7 @@ pub(crate) struct MadeTile {
     tile: TerrainTile,
     ground: Placeable,
     water: Option<Placeable>,
-    basins: Option<Basins>,
+    basins: Option<(Basins, Placeable)>,
     streams: Vec<(Option<(StreamRuns, usize)>, Placeable)>,
     fountains: Vec<Fountain>,
     /// The tile's picture, or why it could not be read. `None` when it has
@@ -1030,6 +1097,56 @@ impl TerrainContent {
             .collect()
     }
 
+    /// Adds the rock of the caves and crags of a tile. A renderer that refuses it leaves the
+    /// tile without.
+    fn rock(render: &mut dyn RenderPort, id: TileId, rock: Placeable) -> Option<Rock> {
+        if rock.mesh.indices.is_empty() {
+            return None;
+        }
+        let center = rock.center;
+        let (corners, triangles) = (rock.mesh.positions.clone(), rock.mesh.indices.clone());
+        let mesh = render.create_mesh(rock.mesh).ok()?;
+        let grain = grain_of(id, center, false).map(|grain| Grain {
+            // Its places are in metres.
+            metres_per_uv: [1.0; 2],
+            bluffs: grain.bluffs.map(|bluffs| Bluffs {
+                steep: ROCK_FROM,
+                ..bluffs
+            }),
+            ..grain
+        });
+        let material = render.create_material(MaterialDesc {
+            roughness: GROUND_ROUGHNESS,
+            double_sided: true,
+            grain,
+            ..MaterialDesc::default()
+        });
+        let Ok(material) = material else {
+            let _ = render.destroy_mesh(mesh);
+            return None;
+        };
+        let instance = render.spawn_instance(InstanceDesc {
+            mesh,
+            material,
+            transform: Transform::from_translation(center),
+            casts_shadows: true,
+            visible: false,
+        });
+        let Ok(instance) = instance else {
+            let _ = render.destroy_material(material);
+            let _ = render.destroy_mesh(mesh);
+            return None;
+        };
+        Some(Rock {
+            mesh,
+            instance,
+            material,
+            center,
+            corners,
+            triangles,
+        })
+    }
+
     /// Adds the creeks of a tile. A renderer that refuses them leaves the tile without.
     fn streams(
         &mut self,
@@ -1374,9 +1491,9 @@ impl TileContent for TerrainContent {
                 size += bytes;
                 water
             });
-        let basins = basins.map_or_else(Vec::new, |basins| {
-            size += basins.iter().map(Placeable::bytes).sum::<u64>();
-            self.basins(render, basins)
+        let (basins, rock) = basins.map_or_else(Default::default, |(basins, rock)| {
+            size += basins.iter().map(Placeable::bytes).sum::<u64>() + rock.bytes();
+            (self.basins(render, basins), Self::rock(render, id, rock))
         });
         size += streams.iter().map(|(_, part)| part.bytes()).sum::<u64>();
         let streams = self.streams(render, streams);
@@ -1389,6 +1506,7 @@ impl TileContent for TerrainContent {
                 center: ground.center,
                 water,
                 basins,
+                rock,
                 streams,
                 fountains,
                 tile,
@@ -1409,6 +1527,9 @@ impl TileContent for TerrainContent {
         for (_, instance) in &drawn.basins {
             let _ = render.set_instance_visible(*instance, visible);
         }
+        if let Some(rock) = &drawn.rock {
+            let _ = render.set_instance_visible(rock.instance, visible);
+        }
         for part in &drawn.streams {
             let is_seen = visible && part.is_there(self.wet);
             let _ = render.set_instance_visible(part.instance, is_seen);
@@ -1426,6 +1547,11 @@ impl TileContent for TerrainContent {
         for (mesh, instance) in &drawn.basins {
             let _ = render.despawn_instance(*instance);
             let _ = render.destroy_mesh(*mesh);
+        }
+        if let Some(rock) = &drawn.rock {
+            let _ = render.despawn_instance(rock.instance);
+            let _ = render.destroy_material(rock.material);
+            let _ = render.destroy_mesh(rock.mesh);
         }
         for part in &drawn.streams {
             let _ = render.despawn_instance(part.instance);
@@ -1746,6 +1872,55 @@ impl TerrainLayer {
         self.finest_at(at.latitude_rad, at.longitude_rad)
             .and_then(|(tile, u, v)| tile.bore_at(u, v)?.ceiling_m)
             .is_some_and(|ceiling_m| at.height_m < ceiling_m)
+    }
+
+    /// Whether a place is in a cave.
+    pub(crate) fn is_in_cave(&self, at: Geodetic) -> bool {
+        self.finest_at(at.latitude_rad, at.longitude_rad)
+            .and_then(|(tile, u, v)| tile.cave_at(u, v)?.ceiling_m)
+            .is_some_and(|ceiling_m| at.height_m < ceiling_m)
+    }
+
+    /// How far from one place on the way to another the rock of a cave or a crag is met, in
+    /// metres, if it is.
+    pub(crate) fn rock_between(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
+        let finest = self.tiles.finest_level_held()?;
+        let (tile, ..) = self.finest_at(from.latitude_rad, from.longitude_rad)?;
+        let level = tile.id().level.min(finest);
+        let mut ids =
+            [from, to].map(|at| TileId::containing(level, at.latitude_rad, at.longitude_rad));
+        if ids[0] == ids[1] {
+            return self.rock_met_m(ids[0], from, to);
+        }
+        ids.sort_unstable();
+        ids.into_iter()
+            .filter_map(|id| self.rock_met_m(id, from, to))
+            .min_by(f64::total_cmp)
+    }
+
+    /// The same for a camera that goes from one place to the other: it has to have room above
+    /// it and to its sides as well, for under a low arch it goes along close to the rock.
+    pub(crate) fn rock_before_camera(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
+        self.rock_near(from)?;
+        let frame = LocalFrame::at(to);
+        let (start, end) = (from.to_ecef(), to.to_ecef());
+        let across = (end - start).cross(frame.up).normalize_or(frame.east) * CAMERA_ROOM_M;
+        let above = frame.up * CAMERA_ROOM_M;
+        [DVec3::ZERO, above, across, across * -1.0]
+            .into_iter()
+            .filter_map(|aside| self.rock_between(from, Geodetic::from_ecef(end + aside)))
+            .min_by(f64::total_cmp)
+    }
+
+    /// The rock of the caves and crags of the finest tile at a place, if there is any.
+    fn rock_near(&self, at: Geodetic) -> Option<&Rock> {
+        let (tile, ..) = self.finest_at(at.latitude_rad, at.longitude_rad)?;
+        self.tiles.get(tile.id())?.rock.as_ref()
+    }
+
+    fn rock_met_m(&self, id: TileId, from: Geodetic, to: Geodetic) -> Option<f64> {
+        let rock = self.tiles.get(id)?.rock.as_ref()?;
+        rock.met_m(from.to_ecef(), to.to_ecef())
     }
 
     /// The lamps in the tunnels no further from an eye than `within_m`, the nearest first

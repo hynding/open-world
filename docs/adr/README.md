@@ -495,6 +495,7 @@ core crate, and any exception to the engineering standards.
 | [0991](0991-ordinary-mishaps-do-not-end-an-outing.md) | Ordinary mishaps do not end an outing: walls, bills, beach take-offs, warnings |
 | [0992](0992-no-garage-over-a-front-door.md) | No garage over a front door |
 | [1000](1000-touch-buttons-keep-clear-of-the-words.md) | Buttons under the thumbs and words on the screen make room for each other |
+| [1010](1010-caves-and-leaning-rocks-are-part-of-the-terrain-tile.md) | Caves, arches and leaning rocks are part of the terrain tile, as tunnels are |
 | [1020](1020-others-are-drawn-on-a-steady-clock.md) | Others are drawn on a steady clock, as late as messages usually are |
 | [1021](1021-the-server-sends-what-the-line-carries.md) | The server sends each player what their line carries |
 | [1022](1022-speech-waits-as-long-as-it-must.md) | Speech is held as long as its frames are late, and said twice to those who lose some |

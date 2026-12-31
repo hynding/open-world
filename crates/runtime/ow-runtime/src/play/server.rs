@@ -1125,6 +1125,10 @@ fn is_sunk(ground: &GroundTiles, sea_m: f64, place: Geodetic) -> bool {
 /// roadway of a tunnel that the place is in.
 fn terrain_at(ground: &GroundTiles, at: Geodetic) -> Option<(f64, Vec3)> {
     let height = ground.floor_m(at.latitude_rad, at.longitude_rad, at.height_m)?;
+    if ground.cave_floor_m(at).is_some() {
+        // The floor of a cave is as level, and may lie over the ground before its mouth.
+        return Some((height, Vec3::Y));
+    }
     if ground.has_tunnel(at.latitude_rad, at.longitude_rad)
         && height < ground.undug_m(at.latitude_rad, at.longitude_rad)?
     {
