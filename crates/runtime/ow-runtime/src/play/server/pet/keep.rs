@@ -67,6 +67,14 @@ impl PetUnit {
 }
 
 impl PlayServer {
+    /// Lets those near hear that a pet of a kind is stroked, at a place in Earth-centred
+    /// metres: a cat purrs, and the others say nothing.
+    fn is_heard_to_like_it(&mut self, kind: PetKind, at: DVec3) {
+        if kind == PetKind::Cat {
+            self.noise.make(NoiseKind::Purr, at, 0.0);
+        }
+    }
+
     /// The pet in reach of a player that they mean, and how far off the way they look it is, as
     /// a cosine: the nearest, but one before them rather than one at their back. One on their
     /// shoulder is before nobody.
@@ -255,7 +263,9 @@ impl PlayServer {
                 let Some(unit) = self.pet_mut(id) else {
                     return false;
                 };
-                unit.likes_it()
+                let (likes, kind, at) = (unit.likes_it(), unit.kind, unit.place.to_ecef());
+                self.is_heard_to_like_it(kind, at);
+                likes
             }
         };
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
@@ -287,6 +297,7 @@ impl PlayServer {
             if let Some(player) = self.players.get_mut(&peer) {
                 let _ = player.inventory.remove(&treat, 1);
             }
+            self.noise.make(NoiseKind::Crunch, at.to_ecef(), 0.0);
             let kind = PetKind::Cat;
             let name = self.comes_to(
                 peer,
@@ -452,6 +463,8 @@ impl PlayServer {
         if unit.owner == Some(peer) {
             unit.pet.is_petted(by);
         }
+        let at = unit.place.to_ecef();
+        self.noise.make(NoiseKind::Crunch, at, 0.0);
         let line = format!("a player gave the {} a treat", unit.kind.word());
         context.ports.telemetry.log(Severity::Info, "play", &line);
         format!("{} eats it out of your hand.", unit.name())
@@ -589,7 +602,9 @@ impl PlayServer {
                 unit.pet.is_petted(by);
                 let line = format!("a player stroked the {}", unit.kind.word());
                 context.ports.telemetry.log(Severity::Info, "play", &line);
-                unit.likes_it()
+                let (likes, kind, at) = (unit.likes_it(), unit.kind, unit.place.to_ecef());
+                self.is_heard_to_like_it(kind, at);
+                likes
             }
             2 => {
                 let treat = self.treat_of(peer).unwrap_or_default();

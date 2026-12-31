@@ -4,6 +4,7 @@
 use super::take::{Look, Note, Scene, Take, Track};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_session::{Appearance, NetId, PlayerActivity, ReplicatedEntity};
+use ow_sound::Noise;
 use ow_weather::Weather;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -26,6 +27,8 @@ const FROM_ORIGIN_M: f64 = 6_000.0;
 const LET_GO_EVERY_S: f64 = 2.0;
 /// The shortest that is worth keeping, in seconds.
 const SHORTEST_S: f64 = 1.0;
+/// The most noises that are held at once.
+const MOST_NOISES_HELD: usize = 6_000;
 
 /// What a player sees at a moment, beside everybody and everything.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,6 +63,8 @@ pub(crate) struct Keeper {
     let_go_s: f64,
     scenes: VecDeque<Scene>,
     things: BTreeMap<u64, Followed>,
+    /// What the server said was heard, and when.
+    noises: VecDeque<(f64, Noise)>,
 }
 
 /// Whether a thing went in a straight line and evenly from `a` over `b` to `c`.
@@ -168,6 +173,21 @@ impl Keeper {
         (self.now_s - self.began_s).clamp(0.0, KEPT_S)
     }
 
+    /// Notes what the server says was heard since the frame before. It is to be called before
+    /// what there is to see in the frame is noted.
+    pub(crate) fn hear(&mut self, elapsed_s: f64, noises: &[Noise]) {
+        let at_s = self.now_s
+            + if elapsed_s.is_finite() {
+                elapsed_s.max(0.0)
+            } else {
+                0.0
+            };
+        self.noises
+            .extend(noises.iter().map(|noise| (at_s, *noise)));
+        let too_many = self.noises.len().saturating_sub(MOST_NOISES_HELD);
+        self.noises.drain(..too_many);
+    }
+
     /// Notes what there is to see, `elapsed_s` seconds after it was last called.
     pub(crate) fn note(
         &mut self,
@@ -226,6 +246,9 @@ impl Keeper {
             let before_s = now_s - KEPT_S;
             self.began_s = self.began_s.max(before_s);
             self.things.retain(|_, thing| thing.forget(before_s));
+            while (self.noises.front()).is_some_and(|(at_s, _)| *at_s <= before_s) {
+                self.noises.pop_front();
+            }
             while (self.scenes.get(1)).is_some_and(|next| next.from_s <= before_s) {
                 self.scenes.pop_front();
             }
@@ -307,6 +330,10 @@ impl Keeper {
             origin,
             tracks: tracks.collect(),
             scenes,
+            noises: (self.noises.iter())
+                .filter(|(at_s, _)| *at_s >= from_s)
+                .map(|(at_s, noise)| (at_s - from_s, *noise))
+                .collect(),
         })
     }
 }
