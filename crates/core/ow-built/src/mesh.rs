@@ -460,6 +460,12 @@ impl Site {
         (local.x, -local.z, local.y)
     }
 
+    /// Metres east and north of the site, and metres above it, of an Earth-centred position.
+    pub(crate) fn within(&self, at: DVec3) -> (f64, f64, f64) {
+        let local = self.frame.to_local(at);
+        (local.x, -local.z, local.y)
+    }
+
     /// The site some metres east and north of this one, as high.
     pub(crate) fn moved(&self, east: f64, north: f64) -> Self {
         Self {
@@ -1855,7 +1861,8 @@ pub fn trees_mesh_as(
 
 /// The mesh of the trees in a tile as they look to someone among them: as
 /// [`trees_mesh_as`], but with leaves in clumps, tiers and fronds. It has
-/// some ten times as many vertices.
+/// some ten times as many vertices. What of them would be inside of the tile's buildings is
+/// left out.
 ///
 /// Its texture coordinates are those of [`leaf_picture`](crate::leaf_picture).
 pub fn trees_look_as(
@@ -1863,7 +1870,12 @@ pub fn trees_look_as(
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
 ) -> BuiltMesh {
-    let mut mesh = trees_grown_as(tile, look, day_of_year, add_near_tree);
+    let walls = crate::prune::Solid::of(&tile.buildings);
+    let mut mesh = trees_grown_as(tile, look, day_of_year, |mesh, tree, burning, day| {
+        let from = (mesh.positions.len(), mesh.indices.len());
+        add_near_tree(mesh, tree, burning, day);
+        walls.prune(mesh, tree, from);
+    });
     mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
     mesh
 }
@@ -1872,7 +1884,7 @@ fn trees_grown_as(
     tile: &BuiltTile,
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
-    grow: fn(&mut BuiltMesh, &Tree, bool, f64),
+    grow: impl Fn(&mut BuiltMesh, &Tree, bool, f64),
 ) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, tree) in tile.trees.iter().enumerate() {

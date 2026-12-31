@@ -53,6 +53,7 @@ mod pads;
 mod paint;
 mod parking;
 mod piles;
+mod prune;
 mod roof;
 mod room;
 mod ruin;

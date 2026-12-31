@@ -920,10 +920,10 @@ fn look_of(felled: &[(u32, TreeLook)], index: u32) -> TreeLook {
 }
 
 /// The mesh of a tile's trees, with the ones that are not as they grew
-/// drawn as they are.
+/// drawn as they are, and without leaves inside of the tile's buildings.
 fn trees_of(
     id: TileId,
-    trees: &[Tree],
+    (trees, buildings): (&[Tree], &[Building]),
     felled: &[(u32, TreeLook)],
     (near, day): (bool, f64),
 ) -> BuiltMesh {
@@ -931,6 +931,7 @@ fn trees_of(
     tile.trees = trees.to_vec();
     let look = |index| look_of(felled, index);
     if near {
+        tile.buildings = buildings.to_vec();
         trees_look_as(&tile, &look, day)
     } else {
         trees_mesh_as(&tile, &look, day)
@@ -1305,7 +1306,12 @@ impl BuiltContent {
         if felled == drawn.felled {
             return Ok(());
         }
-        let mesh = trees_of(id, &drawn.trees, &felled, (drawn.near, drawn.day));
+        let mesh = trees_of(
+            id,
+            (&drawn.trees, &drawn.buildings),
+            &felled,
+            (drawn.near, drawn.day),
+        );
         self.redraw_part(render, Part::Trees, mesh, drawn, shown)?;
         drawn.felled = felled;
         Ok(())
@@ -1429,7 +1435,8 @@ impl DrawnBuilt {
         let breached = self.wanted.clone().unwrap_or_else(|| was.clone());
         let is_replanted = near != self.near;
         Box::new(move || {
-            let trees = is_replanted.then(|| trees_of(id, &trees, &felled, (near, day)));
+            let trees =
+                is_replanted.then(|| trees_of(id, (&trees, &buildings), &felled, (near, day)));
             let buildings = with_ruins(&buildings, &breached);
             let tile = tile_of(id, buildings, &places, &roads, &standing, &areas);
             let look = MadeLook {
@@ -2534,7 +2541,7 @@ impl BuiltLayer {
                 let _ = content.redraw_part(render, Part::Hedges, hedges, drawn, shown);
             }
             let near = (drawn.near, drawn.day);
-            let trees = trees_of(id, &drawn.trees, &drawn.felled, near);
+            let trees = trees_of(id, (&drawn.trees, &drawn.buildings), &drawn.felled, near);
             let _ = content.redraw_part(render, Part::Trees, trees, drawn, shown);
         });
     }
@@ -3954,10 +3961,10 @@ mod tests {
     #[test]
     fn a_stump_has_fewer_triangles_than_the_tree_it_was() {
         let tile = tile_with_trees();
-        let whole = trees_of(tile.id, &tile.trees, &[], (false, 200.0));
+        let whole = trees_of(tile.id, (&tile.trees, &[]), &[], (false, 200.0));
         let one_down = trees_of(
             tile.id,
-            &tile.trees,
+            (&tile.trees, &[]),
             &[(1, TreeLook::Stump)],
             (false, 200.0),
         );
