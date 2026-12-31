@@ -401,6 +401,12 @@ impl BuilderLayer {
                     }
                 };
                 deeds.extend(self.builder.tool(key, store.as_deref_mut()));
+                // A house put down near by would otherwise be all there is to see.
+                let back = -flight.along(context.viewport, lens_rad, None);
+                let eye = flight.pose.position.to_ecef();
+                if let Some(eye) = self.builder.way_out(eye, back, site) {
+                    flight.pose.position = Geodetic::from_ecef(eye);
+                }
             }
         }
         if self.builder.is_flying() && self.flight.is_none() {

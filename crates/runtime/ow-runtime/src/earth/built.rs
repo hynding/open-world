@@ -24,13 +24,13 @@ use ow_built::{
     KerbBins, Label, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road,
     RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind,
     Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
-    add_house_numbers, add_porches, add_shop_names, add_stock, add_street_signs, barriers_mesh_as,
-    begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh, dock_piles, door_of,
-    door_steps, escalators, fittings, frontages, gardens_look_alike, hall_looks, has_wings_down,
-    hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen, is_large, is_of_a_line,
-    kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings,
-    standing_parts, street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh,
-    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    add_house_numbers, add_porches, add_shop_names, add_stock, add_street_signs, balconies,
+    barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
+    dock_piles, door_of, door_steps, escalators, fittings, frontages, gardens_look_alike,
+    hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
+    is_large, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
+    shop_awnings, standing_parts, street_lights, street_lights_meshes, street_signs, street_tables,
+    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -314,7 +314,7 @@ pub(crate) struct DrawnBuilt {
     buildings_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
-    /// The awnings over its shops.
+    /// The awnings over its shops, and its balconies.
     awnings: Vec<Awning>,
     /// The rooms of its shops.
     rooms: Vec<Room>,
@@ -1939,7 +1939,7 @@ const DRAWING: [Act<Making>; 3 + BUILDING_PARTS] = [
 ];
 
 /// Last comes what there is about its shops and houses.
-const FINDING: [Act<Making>; 5] = [
+const FINDING: [Act<Making>; 6] = [
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
@@ -1955,6 +1955,7 @@ const FINDING: [Act<Making>; 5] = [
             .collect();
         found.escalators = escalators(tile);
     },
+    |making| making.found.awnings.extend(balconies(&making.tile)),
     |making| making.doors = house_doors(&making.tile),
     |making| {
         let (tile, doors) = (&making.tile, making.doors.as_slice());
@@ -3027,7 +3028,8 @@ impl BuiltLayer {
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| {
                 let met = drawn.awnings.iter().filter_map(|it| {
-                    let share = it.met(start, end)?;
+                    // What a look begins in is not in its way.
+                    let share = it.met(start, end).filter(|share| *share > 0.0)?;
                     (!drawn.is_by_a_ruin(Geodetic::from_ecef(it.middle))).then_some(share)
                 });
                 let rooms = drawn.rooms.iter().chain(&drawn.home_rooms);

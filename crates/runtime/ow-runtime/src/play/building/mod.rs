@@ -14,7 +14,7 @@ pub(crate) use aim::{Site, shape_of};
 
 use crate::PlaceUp;
 use crate::play::digit;
-use aim::{Blocks, foot_of, goes, meet};
+use aim::{Blocks, foot_of, goes, meet, out_of};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_mods::{Content, Does, LONGEST_LINE, Layout, MOST_LINES, Mod, Put, RAISED_M, SIZED, kit};
@@ -203,6 +203,8 @@ struct Asked {
 #[derive(Debug, Default)]
 pub(crate) struct Builder {
     work: Option<Work>,
+    /// What was put down last, until the camera has come out of it.
+    put_down: Option<Put>,
     /// Whether the player is at the camera, and not walking about.
     is_flying: bool,
     /// The player's places, once they have been looked for.
@@ -598,6 +600,13 @@ impl Builder {
         }
     }
 
+    /// Where the camera goes if what was just put down stands around it: `back` is one metre
+    /// away from where it looks. `None` if it can stay.
+    pub(crate) fn way_out(&mut self, eye: DVec3, back: DVec3, site: &Site<'_>) -> Option<DVec3> {
+        let put = self.put_down.take()?;
+        out_of(&self.work.as_ref()?.layout, &put, eye, back, site.ground_m)
+    }
+
     /// What is drawn that the server does not have in the world: what the player holds, and
     /// with false what they have put down that is not up yet.
     pub(crate) fn drawn(&self, around: &Around<'_>) -> Vec<(Put, bool)> {
@@ -716,6 +725,7 @@ impl Builder {
             return Err("Look at the ground, or at something of the place, near by".to_owned());
         }
         work.facing_deg = Some(held.put.facing_deg);
+        self.put_down = Some(held.put.clone());
         let done = match held.from {
             Some(number) => work.layout.replace(number, held.put.clone()),
             None => work.layout.add(held.put.clone()),
