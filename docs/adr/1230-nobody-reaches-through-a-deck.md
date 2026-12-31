@@ -13,7 +13,7 @@ under the boards, and took it instead of the darts. The same holds for bridges a
 - **A car, a motorcycle or an aircraft is in reach only on the player's own level**: no more
   than `REACH_UP_M` (2.4 m) above or below their feet, as well as near enough. One function,
   `is_on_a_level`, says so, and whatever is offered to somebody on foot should ask it.
-- **Craft of the water are left out of the rule.** They are boarded from a quay, and the tide
+- **Boats and aeroplanes on floats are left out of the rule.** They are boarded from a quay, and the tide
   decides how far down they lie.
 
 ## Consequences

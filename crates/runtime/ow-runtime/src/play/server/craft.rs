@@ -766,7 +766,7 @@ impl Craft {
         matches!(self, Self::Skateboard(_) | Self::Skates(_))
     }
 
-    /// Whether it is for the water alone.
+    /// Whether it is one that lies on the water: a boat, or an aeroplane on floats.
     fn is_of_water(&self) -> bool {
         matches!(
             self,
@@ -777,6 +777,7 @@ impl Craft {
                 | Self::Windsurfer(_)
                 | Self::Kayak(_)
                 | Self::Sub(_)
+                | Self::Plane { floats: true, .. }
         )
     }
 
