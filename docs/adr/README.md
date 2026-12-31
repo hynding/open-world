@@ -310,6 +310,10 @@ core crate, and any exception to the engineering standards.
 | [0353](0353-dry-hills-have-straw-and-brush-lies-along-slopes.md) | Dry hills have straw close by, and brush lies along the slope it grows on |
 | [0354](0354-streets-lean-with-the-ground.md) | Streets lean with the ground, and what stands along them asks how high they are |
 | [0355](0355-the-globe-has-clouds-and-city-lights.md) | The globe has clouds and city lights |
+| [0356](0356-tide-pools-are-rock-with-life-laid-on-them.md) | Tide pools are rock, with life laid on them |
+| [0357](0357-a-flood-is-the-sea-itself.md) | A flood is the sea itself |
+| [0358](0358-dust-devils-follow-from-place-and-clock.md) | Dust devils follow from the place and the clock |
+| [0359](0359-harbour-seals-where-sea-lions-might-be.md) | Harbour seals where sea lions might be |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -529,3 +533,13 @@ core crate, and any exception to the engineering standards.
 | [1117](1117-typed-arabic.md) | Whoever plays in Arabic types its letters, by where the keys are |
 | [1120](1120-officers-feel-their-way-inside.md) | Officers feel their way inside buildings |
 | [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |
+| [1130](1130-games-of-skill-know-only-themselves.md) | The games of a pier know only themselves, and are games of skill |
+| [1131](1131-stands-are-part-of-a-landmark-and-only-what-moves-is-sent.md) | Stands are part of a landmark, and only what moves in them is sent |
+| [1140](1140-what-nobody-planned.md) | A lost walker, a march, bees, an aeroplane in trouble and an air show |
+| [1141](1141-the-ground-opens-while-the-world-runs.md) | The ground opens while the world runs |
+| [1142](1142-nobody-is-forgotten-while-the-line-is-down.md) | A client forgets nobody because its line was down |
+| [1150](1150-people-are-out-in-groups.md) | People are out in families, with friends, and on guided tours |
+| [1151](1151-the-school-run-is-traffic.md) | The school run is traffic, with grown-ups at the gate |
+| [1152](1152-lives-go-on-over-the-years.md) | People move house, change jobs and grow older over the years |
+| [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
+| [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |

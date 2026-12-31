@@ -163,6 +163,7 @@ pub use paint::{
 };
 pub use parking::{
     PARKED_CAR_M, ParkingPlace, ParkingRoom, parked_out_m, parking_places, parking_places_beside,
+    parking_places_near,
 };
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use playground::{

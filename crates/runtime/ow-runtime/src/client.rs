@@ -1,11 +1,11 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Shown, Spelling, Steering};
+use crate::devices::{Aside, Device, Devices, InHand, Moment, Rumbler, Shown, Spelling, Steering};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
 use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
-use crate::settings::SettingsKeeper;
+use crate::settings::{SettingsKeeper, Tilting};
 use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, SaveWish, Settings, StoredGame};
 use ow_built::Changes;
 use ow_built::Escalator;
@@ -32,6 +32,8 @@ use std::sync::Arc;
 
 /// Where the number begins that a player's first look follows from.
 const LOOKS_SALT: u64 = 0xcbf2_9ce4_8422_2325;
+/// What a player is told whose device does not say how it is tilted.
+const TILT_REFUSED: &str = "This device does not say how it is tilted, so tilting is off";
 /// How many statuses are kept to be put together with the updates of their ticks.
 const STATUSES_KEPT: usize = 8;
 /// How many lines of talk a client keeps.
@@ -554,6 +556,12 @@ impl ClientContext<'_> {
         self.aside.tells.push(words);
     }
 
+    /// What is known of what the player holds.
+    pub(crate) fn in_hand(&self) -> InHand {
+        self.devices
+            .in_hand(self.ports.platform.capabilities().tilt)
+    }
+
     /// What the player calls the control that does what a key usually does, going about as
     /// they do. `None` when their device has none for it.
     pub(crate) fn name_of(&self, key: Key) -> Option<String> {
@@ -802,6 +810,8 @@ pub struct Client {
     session: SessionNews,
     /// What turns gamepads and touch screens into keys.
     devices: Devices,
+    /// Whether the platform was asked to say how the device is tilted.
+    tilt_watched: bool,
     rumbler: Rumbler,
     /// What was heard said since the last frame.
     speech: Vec<Speech>,
@@ -866,6 +876,7 @@ impl Client {
         Self {
             ports,
             devices,
+            tilt_watched: false,
             rumbler: Rumbler::default(),
             modules: Vec::new(),
             presenter: Presenter::new(),
@@ -1830,7 +1841,18 @@ impl Client {
             );
         }
         self.ports.telemetry.end_span(span);
+        let tilts = self.settings.touch.tilting != Tilting::Off;
+        if self.tilt_watched != tilts {
+            self.tilt_watched = tilts;
+            self.ports.platform.watch_tilt(tilts);
+        }
         let input = self.ports.platform.poll_input();
+        if input.contains(&InputEvent::TiltRefused) && tilts {
+            // The platform stopped by itself. Chosen again, it is asked again.
+            self.tilt_watched = false;
+            self.settings.touch.tilting = Tilting::Off;
+            self.tell(TILT_REFUSED);
+        }
         let viewport = self.ports.platform.viewport();
         let mut aside = std::mem::take(&mut self.aside);
         aside.door = self.door.stands;
@@ -1859,7 +1881,8 @@ impl Client {
             .as_ref()
             .map(|status| self.rumbler.read(status, real_seconds))
             .unwrap_or_default();
-        if self.settings.rumble && self.devices.using() == Device::Gamepad {
+        let held = self.settings.pads.of(self.devices.in_hand(false).make);
+        if held.rumble && self.devices.using() == Device::Gamepad {
             for rumble in rumbles {
                 self.ports.platform.rumble(rumble);
             }

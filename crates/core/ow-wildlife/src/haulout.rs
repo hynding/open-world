@@ -1,5 +1,6 @@
-//! Sea lions that come out of the water to sleep on the sand.
+//! Sea lions and harbour seals that come out of the water to sleep on the sand.
 
+use crate::Species;
 use ow_math::wrap_angle;
 use ow_rules::rule_struct;
 
@@ -20,6 +21,12 @@ rule_struct! {
         shuffles_m_s: 2.2,
         /// How fast they swim off, in metres per second.
         swims_m_s: 4.0,
+        /// The share of the groups that are harbour seals, not sea lions.
+        seal_share: 0.4,
+        /// How near someone comes before harbour seals make for the water, in metres.
+        seal_shy_m: 24.0,
+        /// How fast harbour seals hump along over the sand, in metres per second.
+        seal_shuffles_m_s: 1.1,
     }
 }
 
@@ -47,6 +54,25 @@ impl HauloutRules {
         self.enabled >= 0.5 && lot < self.beach_share * quiet
     }
 
+    /// Which animals a group is made of, from a lot between 0 and 1.
+    pub fn species(&self, lot: f64) -> Species {
+        if lot < self.seal_share {
+            Species::HarbourSeal
+        } else {
+            Species::SeaLion
+        }
+    }
+
+    /// How near someone comes before a group of a species makes for the water, in
+    /// metres, and how fast it goes over the sand, in metres per second.
+    pub fn manners(&self, species: Species) -> (f64, f64) {
+        if species == Species::HarbourSeal {
+            (self.seal_shy_m, self.seal_shuffles_m_s)
+        } else {
+            (self.shy_m, self.shuffles_m_s)
+        }
+    }
+
     /// How many lie together, from a lot between 0 and 1.
     pub fn how_many(&self, lot: f64) -> u32 {
         let most = self.most_together.clamp(1.0, 12.0);
@@ -70,6 +96,18 @@ pub fn turned_rad(from_rad: f64, to_rad: f64, dt: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_groups_are_harbour_seals_that_go_sooner_and_more_slowly() {
+        let rules = HauloutRules::default();
+        assert_eq!(rules.species(0.1), Species::HarbourSeal);
+        assert_eq!(rules.species(0.9), Species::SeaLion);
+        let (seals, lions) = (
+            rules.manners(Species::HarbourSeal),
+            rules.manners(Species::SeaLion),
+        );
+        assert!(seals.0 > lions.0 && seals.1 < lions.1);
+    }
 
     #[test]
     fn more_beaches_have_sea_lions_at_night_than_by_day() {

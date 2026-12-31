@@ -2,7 +2,7 @@
 
 use crate::basin::{Basin, Footing, Fountain, Site, fountain_beside, from_line_m};
 use crate::bore::{Bore, InBore};
-use crate::rock::{Cave, CaveNear, Crag};
+use crate::rock::{Cave, CaveNear, Crag, TidePool};
 use crate::stream::{Stream, StreamAt, StreamRuns};
 use ow_geo::TileId;
 use ow_math::DVec3;
@@ -264,6 +264,14 @@ impl TerrainTile {
             is_out(a).cmp(&is_out(b)).then(a_m.total_cmp(b_m))
         });
         sorted.map(|(near, _)| near)
+    }
+
+    /// The water of the tide pools in the tile.
+    pub fn tide_pools(&self) -> Vec<TidePool> {
+        let site = Site::of(self.id);
+        (self.crags.iter())
+            .filter_map(|crag| crag.water(&site))
+            .collect()
     }
 
     /// What there is of a tunnel or a cave at a point inside the tile, given as for

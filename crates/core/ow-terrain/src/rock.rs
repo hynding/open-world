@@ -64,6 +64,15 @@ const SPARE_M: f64 = ROUGH_M + 0.15;
 /// How far in the light of day reaches, in metres, and how much of it is left there.
 const LIGHT_REACHES_M: f64 = 14.0;
 const LIGHT_LEFT: f64 = 0.12;
+/// How deep the hollow in the top of a tide pool is under its rim, and how far under that its
+/// water stands, in metres.
+const POOL_DEEP_M: f64 = 0.4;
+const POOL_FULL_TO_M: f64 = 0.12;
+/// How far the water goes from the middle of a tide pool, as a share of its reach: under the
+/// rock of the rim.
+const POOL_WIDE: f64 = 0.76;
+/// How rough a tide pool is that the sea has worn smooth, as a share of what other rocks are.
+const POOL_ROUGH: f64 = 0.3;
 /// Into how many pieces a crag is cut round about.
 const ROUND: usize = 28;
 /// Into how many parts it is cut between one level of its shape and the next.
@@ -76,16 +85,19 @@ pub enum Stone {
     Sandstone,
     /// The dark rock of the shore.
     Shore,
+    /// The same, worn low by the sea, with a hollow in its top that the tide leaves full: a
+    /// [`Crag`] of it is a tide pool.
+    TidePool,
 }
 
 impl Stone {
-    const ALL: [Self; 2] = [Self::Sandstone, Self::Shore];
+    const ALL: [Self; 3] = [Self::Sandstone, Self::Shore, Self::TidePool];
 
     /// Its colour and that of the floor of a cave in it, as linear red, green and blue.
     fn colors(self) -> [[f64; 3]; 2] {
         match self {
             Self::Sandstone => [[0.36, 0.26, 0.17], [0.3, 0.22, 0.14]],
-            Self::Shore => [[0.17, 0.14, 0.11], [0.14, 0.12, 0.09]],
+            Self::Shore | Self::TidePool => [[0.17, 0.14, 0.11], [0.14, 0.12, 0.09]],
         }
     }
 
@@ -167,6 +179,15 @@ pub struct Crag {
     /// How far the foot is moved to the left of the heading, as a share of its reach
     /// across: the more, the further the other side leans over.
     pub foot_aside: f64,
+}
+
+/// The water that stands in a tide pool.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TidePool {
+    /// Its middle, at the height the water stands.
+    pub middle: Geodetic,
+    /// Its edge, against the clock, at the same height.
+    pub edge: Vec<Geodetic>,
 }
 
 /// A number from 0 to 1 for each corner of a lattice, the same every time.
@@ -516,6 +537,46 @@ impl Cave {
 }
 
 impl Crag {
+    /// How far its outline goes out, as a share of its reach, for each way round.
+    fn outline(&self) -> impl Fn(f64) -> f64 + use<> {
+        let mut draws = SeededRng::new(u64::from(self.seed) ^ 0x0C2A6);
+        let turns = [draws.range(0.0, TAU), draws.range(0.0, TAU)];
+        move |turn| {
+            let waves = (turn * 2.0 + turns[0]).sin() * 0.6 + (turn * 3.0 + turns[1]).sin() * 0.4;
+            1.0 + UNEVEN[0] * waves
+        }
+    }
+
+    /// The place so far ahead along its long side and to the left of that, in metres.
+    fn place(&self, middle: At, ahead_m: f64, left_m: f64) -> At {
+        let (sin, cos) = self.heading_rad.sin_cos();
+        (
+            middle.0 + sin * ahead_m - cos * left_m,
+            middle.1 + cos * ahead_m + sin * left_m,
+        )
+    }
+
+    /// The water in its hollow, if it is a tide pool.
+    pub(crate) fn water(&self, site: &Site) -> Option<TidePool> {
+        if self.stone != Stone::TidePool {
+            return None;
+        }
+        let middle = site.at(self.at[0], self.at[1]);
+        let height_m = self.base_m + self.high_m - POOL_FULL_TO_M;
+        let outline = self.outline();
+        let edge = (0..ROUND).map(|step| {
+            let turn = TAU * step as f64 / ROUND as f64;
+            let share = POOL_WIDE * outline(turn);
+            let ahead_m = turn.cos() * share * self.half_m[0];
+            let left_m = turn.sin() * share * self.half_m[1];
+            site.place(self.place(middle, ahead_m, left_m), height_m)
+        });
+        Some(TidePool {
+            middle: site.place(middle, height_m),
+            edge: edge.collect(),
+        })
+    }
+
     /// Where its middle is, as shares of the tile's side, and how far it reaches from there,
     /// in metres.
     pub(crate) fn reaches(&self) -> ([f64; 2], f64) {
@@ -783,13 +844,12 @@ pub(crate) fn add_cave(maker: &mut Maker<'_>, cave: &Cave, site: &Site) {
 pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
     let [rock, _] = crag.stone.colors();
     let middle = site.at(crag.at[0], crag.at[1]);
-    let (sin, cos) = crag.heading_rad.sin_cos();
     let [long_m, wide_m] = crag.half_m;
     let (edge_m, over_m) = (crag.edge_m, crag.high_m - crag.edge_m);
     let foot = crag.foot;
     // From the foot up: how far out as a share of the reach, how high, how far the middle is
     // moved aside as a share of what the foot is, and how light it is there.
-    let shape = [
+    let leaning = [
         (foot * 1.1, -INTO_M, 1.0, 0.8),
         (foot, edge_m * 0.15, 1.0, 0.7),
         (foot * 0.94, edge_m * 0.55, 1.0, 0.6),
@@ -802,6 +862,27 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
         (0.42, edge_m + over_m * 0.96, 0.0, 1.0),
         (0.0, crag.high_m, 0.0, 1.0),
     ];
+    let (rim_m, floor_m) = (crag.high_m, crag.high_m - POOL_DEEP_M);
+    let hollow = [
+        (1.15, -INTO_M, 0.0, 0.8),
+        (1.05, edge_m * 0.1, 0.0, 0.85),
+        (1.0, edge_m * 0.6, 0.0, 1.0),
+        (0.95, edge_m, 0.0, 1.0),
+        (0.87, lerp(edge_m, rim_m, 0.7), 0.0, 1.0),
+        (0.79, rim_m, 0.0, 1.0),
+        (0.72, rim_m - 0.02, 0.0, 1.0),
+        (0.62, lerp(floor_m, rim_m, 0.45), 0.0, 0.85),
+        (0.46, floor_m + 0.05, 0.0, 0.7),
+        (0.0, floor_m, 0.0, 0.7),
+    ];
+    let shape = match crag.stone {
+        Stone::TidePool => &hollow[..],
+        Stone::Sandstone | Stone::Shore => &leaning[..],
+    };
+    let roughness = match crag.stone {
+        Stone::TidePool => POOL_ROUGH,
+        Stone::Sandstone | Stone::Shore => 1.0,
+    };
     let mut levels = Vec::with_capacity(shape.len() * PARTS);
     for (low, high) in shape.iter().zip(shape.iter().skip(1)) {
         for part in 0..PARTS {
@@ -811,12 +892,7 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
         }
     }
     levels.extend(shape.last());
-    let mut draws = SeededRng::new(u64::from(crag.seed) ^ 0x0C2A6);
-    let turns = [draws.range(0.0, TAU), draws.range(0.0, TAU)];
-    let outline = |turn: f64| {
-        let waves = (turn * 2.0 + turns[0]).sin() * 0.6 + (turn * 3.0 + turns[1]).sin() * 0.4;
-        1.0 + UNEVEN[0] * waves
-    };
+    let outline = crag.outline();
     let mut rows: Rows = Vec::new();
     for (index, (share, height_m, aside, _)) in levels.iter().enumerate() {
         let row = (0..=ROUND).map(|step| {
@@ -827,10 +903,7 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
                 let share = share * outline(turn);
                 let ahead_m = ahead * share * long_m;
                 let left_m = left * share * wide_m + crag.foot_aside * aside * wide_m;
-                (
-                    middle.0 + sin * ahead_m - cos * left_m,
-                    middle.1 + cos * ahead_m + sin * left_m,
-                )
+                crag.place(middle, ahead_m, left_m)
             };
             let smooth = place(*share);
             let lump = rough(crag.seed, [smooth.0, smooth.1, *height_m]) - 0.5;
@@ -838,13 +911,14 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
             let grown = if is_end {
                 0.0
             } else {
-                lump * 0.4 + ledge_m(crag.seed, *height_m) / wide_m
+                (lump * 0.4 + ledge_m(crag.seed, *height_m) / wide_m) * roughness
             };
             // Its top is higher here and lower there, and its edge is not.
             let bulge = lumps(crag.seed ^ 3, [smooth.0, smooth.1, 0.0], BULGE_M * 0.6) - 0.5;
             let over = ((height_m - edge_m) / over_m).clamp(0.0, 1.0);
             let up_m =
                 bulge * over * UNEVEN[1] * over_m + if is_end { 0.0 } else { lump * 0.14 * over_m };
+            let up_m = up_m * roughness;
             (place(share * (1.0 + grown)), crag.base_m + height_m + up_m)
         });
         rows.push(row.collect());
@@ -1145,6 +1219,41 @@ mod tests {
         assert!(foot.iter().all(|met| met.0 < GROUND_M || met.1), "{foot:?}");
         let [u, v] = share(302.0, 100.0);
         assert!(tile.is_bare_at(u, v) && !tile.is_bare_at(u, v + 0.02));
+    }
+
+    #[test]
+    fn a_tide_pool_holds_its_water_in_a_hollow_of_the_rock() {
+        let pool = Crag {
+            stone: Stone::TidePool,
+            at: share(280.0, 100.0),
+            half_m: [2.4, 1.8],
+            high_m: 0.9,
+            edge_m: 0.6,
+            foot: 1.0,
+            foot_aside: 0.0,
+            ..crag()
+        };
+        let tile = hillside().with_rocks(Vec::new(), vec![pool, crag()]);
+        let waters = tile.tide_pools();
+        assert_eq!(waters.len(), 1, "a crag that is no pool holds none");
+        let level_m = waters[0].middle.height_m;
+        assert!((level_m - GROUND_M - 0.78).abs() < 1e-9);
+        let mesh = build_basin_mesh(&tile).unwrap();
+        let rock_m = |at: Geodetic| {
+            let bounds = tile.id().bounds();
+            let u = (at.longitude_rad - bounds.west_rad) / bounds.width_rad();
+            let v = (at.latitude_rad - bounds.south_rad) / bounds.height_rad();
+            let met = rock_met_m(&mesh.rock, mesh.center, [u, v]);
+            met.last().expect("no rock there").0
+        };
+        assert!(rock_m(waters[0].middle) < level_m - 0.2);
+        for edge in &waters[0].edge {
+            assert!(rock_m(*edge) > level_m, "the water ends under the rim");
+        }
+        let again = TerrainTile::decode(&tile.encode()).unwrap().tide_pools();
+        let away = |(one, other): (&Geodetic, &Geodetic)| one.to_ecef().distance(other.to_ecef());
+        let mut moved_m = again[0].edge.iter().zip(&waters[0].edge).map(away);
+        assert!(again.len() == 1 && moved_m.all(|metres| metres < 0.05));
     }
 
     #[test]

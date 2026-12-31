@@ -11,6 +11,7 @@ use super::road_marks;
 use super::server::{Post, mail_on_foot, posts_beside, posts_of};
 use crate::again::Again;
 use crate::earth::street_things;
+use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins,
@@ -769,7 +770,40 @@ pub struct GroundTiles {
     boats_gone: BTreeMap<TileId, Vec<u32>>,
     /// Where the tide has the sea, in metres above the ellipsoid.
     sea_m: f64,
+    openings: Openings,
     tick: u64,
+}
+
+/// The holes that have opened in the ground, each with a number of its own.
+#[derive(Default)]
+struct Openings {
+    wanted: Vec<(u64, Opening)>,
+    /// Those that the solid ground of each tile has.
+    stand: BTreeMap<TileId, Vec<u64>>,
+    /// The jobs that are working tiles over, and with which of them.
+    making: BTreeMap<TaskId, (TileId, Vec<u64>)>,
+}
+
+/// The solid ground of a tile with some holes in it, with what there is to stand on in them.
+fn solid_opened(tile: &TerrainTile, holes: &[Opening]) -> Option<Solid> {
+    let (center, mut vertices, mut indices) = tile.solid()?;
+    for hole in holes {
+        if let Some(cut) = hole.cut(center, &vertices, &indices) {
+            let added = mixed(&cut, &vertices);
+            vertices.extend(added);
+            indices = cut.indices;
+        }
+        let base = vertices.len() as u32;
+        let off = (hole.middle() - center).as_vec3();
+        let (floor, faces) = hole.solid();
+        vertices.extend(
+            floor
+                .into_iter()
+                .map(|[x, y, z]| [x + off.x, y + off.y, z + off.z]),
+        );
+        indices.extend(faces.into_iter().map(|index| base + index));
+    }
+    Some((center, vertices, indices))
 }
 
 /// What of a building lets people and things through.
@@ -841,6 +875,7 @@ impl GroundTiles {
             docks: BTreeMap::new(),
             boats_gone: BTreeMap::new(),
             sea_m: 0.0,
+            openings: Openings::default(),
             tick: 0,
         }
     }
@@ -1106,6 +1141,124 @@ impl GroundTiles {
         }
     }
 
+    /// Has the ground be open where these holes are, each with a number of its own, and shut
+    /// everywhere else.
+    pub(super) fn open_at(&mut self, holes: Vec<(u64, Opening)>) {
+        self.openings.wanted = holes;
+    }
+
+    /// Whether the ground is open where the hole of a number is.
+    pub(super) fn is_opened(&self, number: u64) -> bool {
+        self.openings
+            .stand
+            .values()
+            .flatten()
+            .any(|own| *own == number)
+    }
+
+    /// The finest tile of terrain that has a hole all to itself, once it has arrived.
+    pub(super) fn has_whole(&self, hole: &Opening) -> bool {
+        let middle = Geodetic::from_ecef(hole.middle());
+        self.terrain
+            .at(middle.latitude_rad, middle.longitude_rad)
+            .is_ok_and(|tile| hole.is_all_in(tile.id()))
+    }
+
+    /// Works the tiles over in which a hole has opened or was filled in. Each stays as it was
+    /// until that is done.
+    fn step_openings(
+        &mut self,
+        how: MakeTiles,
+        finished: &mut Vec<(TaskId, TaskOutput)>,
+        ports: &mut GroundPorts<'_>,
+    ) {
+        let (tiles, openings) = (&mut self.terrain.tiles, &mut self.openings);
+        if openings.wanted.is_empty() && openings.stand.is_empty() && openings.making.is_empty() {
+            return;
+        }
+        type Worked = Option<(DVec3, Shape)>;
+        let mut made: Vec<(TileId, Vec<u64>, Worked)> = Vec::new();
+        for (job, output) in std::mem::take(finished) {
+            match openings.making.remove(&job) {
+                Some((id, numbers)) => {
+                    let worked = steps::outcome::<Worked>(output);
+                    made.extend(worked.map(|solid| (id, numbers, solid)));
+                }
+                None => finished.push((job, output)),
+            }
+        }
+        openings.stand.retain(|id, _| {
+            tiles
+                .get(id)
+                .is_some_and(|held| matches!(held.0, Slot::Ready { .. }))
+        });
+        let has_meshes = ports.physics.capabilities().triangle_meshes;
+        let beside = how == MakeTiles::AsTheyCome && !ports.task.capabilities().runs_inline;
+        for (id, (slot, _)) in tiles.iter() {
+            let Slot::Ready { tile, .. } = slot else {
+                continue;
+            };
+            let near = openings.wanted.iter().filter(|(_, hole)| hole.is_in(*id));
+            let (numbers, holes): (Vec<u64>, Vec<Opening>) = near.cloned().unzip();
+            if numbers == *openings.stand.get(id).unwrap_or(&Vec::new())
+                || openings.making.values().any(|(making, _)| making == id)
+                || made.iter().any(|(ready, ..)| ready == id)
+            {
+                continue;
+            }
+            if !has_meshes {
+                made.push((*id, numbers, None));
+                continue;
+            }
+            let (tile, make_ready) = (tile.clone(), ports.physics.shape_maker());
+            let work = move || -> Step<Worked> {
+                Step::Done(
+                    solid_opened(&tile, &holes).map(|(center, vertices, indices)| {
+                        (
+                            center,
+                            make_ready(Shape::TriangleMesh { vertices, indices }),
+                        )
+                    }),
+                )
+            };
+            if beside {
+                let job = steps::spawn(ports.task, MAKING_PRIORITY, Box::new(work));
+                openings.making.insert(job, (*id, numbers));
+            } else {
+                made.push((*id, numbers, work().finish()));
+            }
+        }
+        for (id, numbers, solid) in made {
+            let Some((Slot::Ready { body, .. }, _)) = tiles.get_mut(&id) else {
+                continue;
+            };
+            if has_meshes {
+                let new = solid.and_then(|(center, shape)| stand(center, [shape], ports.physics));
+                if let Some(old) = std::mem::replace(body, new) {
+                    let _ = ports.physics.remove_body(old);
+                }
+            }
+            if numbers.is_empty() {
+                openings.stand.remove(&id);
+            } else {
+                openings.stand.insert(id, numbers);
+            }
+        }
+    }
+
+    /// How deep the floor of a hole that has opened is under the ground at a place, in metres.
+    fn hole_deep_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        if self.openings.stand.is_empty() {
+            return None;
+        }
+        let at = Geodetic::new(latitude_rad, longitude_rad, 0.0);
+        self.openings
+            .wanted
+            .iter()
+            .filter(|(number, _)| self.is_opened(*number))
+            .find_map(|(_, hole)| hole.deep_m(at))
+    }
+
     /// Streams the tiles around each of `places` and drops the ones no
     /// longer near anybody. Call once a tick of `step_s` seconds. Gives back the jobs that have
     /// finished and are not the ground's.
@@ -1149,6 +1302,7 @@ impl GroundTiles {
         self.renew_changed(&renewing, ports.geodata);
         self.doors.clock_s += step_s;
         self.step_doors(how, &mut finished, &mut ports);
+        self.step_openings(how, &mut finished, &mut ports);
         self.terrain
             .forget_old(self.tick, ports.geodata, ports.physics);
         self.built
@@ -1187,12 +1341,14 @@ impl GroundTiles {
 
     /// The height of the terrain at a place in metres above the ellipsoid,
     /// or `None` while the finest tile there has not arrived. In a pool or a pond it is
-    /// the height of its floor, and where the end of a tunnel is open above that of the
-    /// roadway.
+    /// the height of its floor, as in a hole that has opened, and where the end of a tunnel is
+    /// open above that of the roadway.
     pub fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
         let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
         let basin = tile.basin_at(u, v).map(|footing| footing.floor_m);
-        Some(basin.unwrap_or_else(|| tile.height_under_m(u, v, f64::INFINITY)))
+        let ground_m = basin.unwrap_or_else(|| tile.height_under_m(u, v, f64::INFINITY));
+        let deep_m = self.hole_deep_m(latitude_rad, longitude_rad);
+        Some(ground_m - deep_m.unwrap_or(0.0))
     }
 
     /// The same height, but in a tunnel that of the roadway, for whoever is `near_m`

@@ -7,6 +7,9 @@ use ow_props::{Broken, Prop};
 use ow_vehicles::{Build, Held, Parts};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
+/// How many bytes the cells of a [`Appearance::Screen`] take.
+pub const SCREEN_BYTES: usize = 140;
+
 /// A shape the client can build without loading a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PrimitiveShape {
@@ -424,6 +427,32 @@ pub enum StandIn {
     /// The arm of a level crossing. The size is its length, height and thickness; the origin is
     /// where it turns, and it reaches out towards -X.
     CrossingArm,
+    /// A harbour seal in the water or on the sand, measured as a sea lion is.
+    HarbourSeal,
+    /// A person who holds a sign on a stick up, for something they want: the colour of their
+    /// shirt says for what.
+    Placard,
+    /// A wide cloth between two poles that people carry ahead of a march. The colour says
+    /// what it is for.
+    Banner,
+    /// A person in the hat and the veil of somebody who keeps bees.
+    Beekeeper,
+    /// A cluster of bees, as large as its size; the origin is in its middle. The client has
+    /// some fly about it.
+    Bees,
+    /// The same with more of them in the air, because somebody is too close.
+    BeesRestless,
+    /// The same when all of them are after somebody.
+    BeesRoused,
+    /// A light aeroplane whose engine has quit, measured as other aeroplanes are. The client
+    /// has it smoke.
+    TroubledPlane,
+    /// A part of a road that sags and cracks. The size is how far across it is, how deep and
+    /// how far across again; the origin is on the road in the middle.
+    Sagging,
+    /// A hole where a road has fallen in, measured in the same way. The client opens the road
+    /// over it.
+    Sinkhole,
     /// A person on the seat of a swing with their legs out ahead of them and their hands on its
     /// chains, measured as they are standing.
     SwingingOut,
@@ -436,7 +465,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 146] = [
+    pub const ALL: [Self; 156] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -580,6 +609,16 @@ impl StandIn {
         Self::ContainerCar,
         Self::CrossingSignal,
         Self::CrossingArm,
+        Self::HarbourSeal,
+        Self::Placard,
+        Self::Banner,
+        Self::Beekeeper,
+        Self::Bees,
+        Self::BeesRestless,
+        Self::BeesRoused,
+        Self::TroubledPlane,
+        Self::Sagging,
+        Self::Sinkhole,
         Self::SwingingOut,
         Self::SwingingBack,
         Self::GoingDown,
@@ -631,6 +670,8 @@ impl StandIn {
                 | Self::LookingRight
                 | Self::LookingOver
                 | Self::Leaping
+                | Self::Placard
+                | Self::Beekeeper
                 | Self::OnLadder
                 | Self::OnRings
                 | Self::SwingingOut
@@ -854,6 +895,15 @@ pub enum Appearance {
         /// The squares the last move was from and to, 0 to 63; the same twice before any.
         last: [u8; 2],
     },
+    /// What the screen of a game shows, on a flat that looks towards +Z and gives light of
+    /// its own. It has 20 cells across and 14 down, row by row from the upper left; the origin is its middle.
+    Screen {
+        /// How wide and how high it is, in metres.
+        size: [f32; 2],
+        /// The numbers of the colours, two cells to a byte, the first of them in its lower
+        /// half.
+        cells: [u8; SCREEN_BYTES],
+    },
     /// A model from a content package, named by its asset path.
     Model {
         /// The asset path inside the package, for example `props/bench.glb`.
@@ -983,6 +1033,14 @@ impl Appearance {
                     w.u8(*byte);
                 }
             }
+            Self::Screen { size, cells } => {
+                w.u8(6);
+                w.f32(size[0]);
+                w.f32(size[1]);
+                for byte in cells {
+                    w.u8(*byte);
+                }
+            }
         }
     }
 
@@ -1041,6 +1099,14 @@ impl Appearance {
                     squares,
                     last: [r.u8()?, r.u8()?],
                 })
+            }
+            6 => {
+                let size = [r.f32()?, r.f32()?];
+                let mut cells = [0; SCREEN_BYTES];
+                for byte in &mut cells {
+                    *byte = r.u8()?;
+                }
+                Ok(Self::Screen { size, cells })
             }
             other => Err(WireError::UnknownTag(other)),
         }
@@ -1103,6 +1169,22 @@ mod tests {
         let bytes = w.into_bytes();
         assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(men));
         assert!(Appearance::read(&mut ByteReader::new(&bytes[..34])).is_err());
+    }
+
+    #[test]
+    fn a_screen_round_trips() {
+        let mut cells = [0; SCREEN_BYTES];
+        cells[0] = 0x71;
+        cells[139] = 0x07;
+        let screen = Appearance::Screen {
+            size: [0.56, 0.392],
+            cells,
+        };
+        let mut w = ByteWriter::new();
+        screen.write(&mut w);
+        let bytes = w.into_bytes();
+        assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(screen));
+        assert!(Appearance::read(&mut ByteReader::new(&bytes[..60])).is_err());
     }
 
     #[test]

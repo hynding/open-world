@@ -230,7 +230,11 @@ fn hulls(
                 return None;
             };
             let swims = match kind {
-                StandIn::Dolphin | StandIn::Whale | StandIn::SeaLion | StandIn::Shark => true,
+                StandIn::Dolphin
+                | StandIn::Whale
+                | StandIn::SeaLion
+                | StandIn::HarbourSeal
+                | StandIn::Shark => true,
                 // People stir up little foam, but enough to glow.
                 StandIn::Swimming | StandIn::Struggling | StandIn::Floating => glows,
                 _ => false,

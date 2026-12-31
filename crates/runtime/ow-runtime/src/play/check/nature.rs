@@ -10,7 +10,7 @@
 use super::replay::replay;
 use super::strike::resource;
 use super::{Coast, RATE_HZ, Session, expect};
-use crate::play::{AdriftWatch, Flood, HaulWatch, Recording, SurgeWatch};
+use crate::play::{AdriftWatch, Flood, HaulWatch, Recording};
 use crate::settings::OwnWorld;
 use ow_nature::Globe;
 use ow_null::NullScript;
@@ -169,8 +169,8 @@ fn check_afloat(physics: Box<dyn PhysicsPort>) -> Result<(AfloatReport, u32), St
         }
         if under > 0.98 && sank_after_s.is_none() {
             sank_after_s = Some(since_s);
-            let rose_m = resource::<SurgeWatch>(&session).rise_m;
-            let top_m = f64::from(session.status().sea_level_m) + rose_m;
+            // The surge is in the height of the sea the player is told.
+            let top_m = f64::from(session.status().sea_level_m);
             let loose = resource::<HaulWatch>(&session).loose;
             off_top_m = loose
                 .iter()

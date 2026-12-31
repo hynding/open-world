@@ -962,6 +962,19 @@ fn vehicle(
             hold("engine", Sounding::here(Recipe::Propeller).pitched(pitch));
         }
         StandIn::HelicopterRunning => hold("engine", Sounding::here(Recipe::Rotor)),
+        StandIn::Bees => hold("bees", Sounding::here(Recipe::Bees)),
+        StandIn::BeesRestless => hold(
+            "bees",
+            Sounding::here(Recipe::Bees).louder(6.0).pitched(1.08),
+        ),
+        StandIn::BeesRoused => hold(
+            "bees",
+            Sounding::here(Recipe::Bees).louder(11.0).pitched(1.2),
+        ),
+        // Its engine is still, and only the air is heard about it.
+        StandIn::TroubledPlane if speed > 6.0 => {
+            hold("air", Sounding::here(Recipe::Flutter).louder(14.0));
+        }
         StandIn::Boat if runs => {
             let pitch = 0.45 + 0.75 * (speed / 14.0).min(1.0);
             hold("engine", Sounding::here(Recipe::Outboard).pitched(pitch));

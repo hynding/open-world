@@ -11,6 +11,7 @@ pub(crate) mod living;
 pub(crate) mod outdoors;
 pub(crate) mod pantry;
 pub(crate) mod pavement;
+pub(crate) mod pier;
 pub(crate) mod play;
 pub(crate) mod public;
 pub(crate) mod rooms;

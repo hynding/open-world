@@ -1035,6 +1035,84 @@ price 160.00
 effect pet parrot
 look carton 0.32 0.44 0.32 0.55 0.5 0.3
 sold-by general
+
+item prize-tickets
+name Prize ticket
+mass 0.002
+price 0.00
+effect none
+
+item plush-dolphin
+name Plush dolphin
+mass 0.2
+price 6.00
+effect none
+look plush-dolphin 0.18 0.18 0.4 0.12 0.32 0.6
+held
+
+item plush-octopus
+name Plush octopus
+mass 0.2
+price 6.00
+effect none
+look plush-octopus 0.29 0.24 0.29 0.55 0.16 0.5
+held
+
+item toy-bear
+name Teddy bear
+mass 0.25
+price 6.00
+effect none
+look teddy-bear 0.28 0.38 0.25 0.55 0.28 0.1
+held
+
+item toy-robot
+name Toy robot
+mass 0.3
+price 8.00
+effect none
+look toy-robot 0.2 0.31 0.1 0.6 0.08 0.05
+held
+
+item small-beach-ball
+name Beach ball
+mass 0.1
+price 5.00
+effect none
+look beach-ball 0.3 0.3 0.3 0.8 0.1 0.08
+held
+
+item large-bear
+name Large bear
+mass 1.2
+price 20.00
+effect none
+look teddy-bear 0.5 0.68 0.44 0.8 0.5 0.12
+held
+
+item large-octopus
+name Large octopus
+mass 1.0
+price 20.00
+effect none
+look plush-octopus 0.62 0.5 0.62 0.1 0.45 0.55
+held
+
+item giant-bear
+name Giant bear
+mass 3.5
+price 60.00
+effect none
+look teddy-bear 0.81 1.1 0.71 0.75 0.18 0.3
+held
+
+item giant-dolphin
+name Giant dolphin
+mass 3.0
+price 60.00
+effect none
+look plush-dolphin 0.52 0.52 1.15 0.1 0.4 0.7
+held
 ";
 
 /// A set of item definitions, by identifier.
@@ -1451,7 +1529,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 70);
+        assert_eq!(catalogue.len(), 80);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1550,7 +1628,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 71);
+        assert_eq!(catalogue.len(), 81);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

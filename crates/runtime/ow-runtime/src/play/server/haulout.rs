@@ -1,20 +1,21 @@
-//! Sea lions asleep on the beach.
+//! Sea lions and harbour seals asleep on the beach.
 //!
-//! Some stretches of beach have a few sea lions on them, most of all at night. They
+//! Some stretches of beach have a few sea lions on them, most of all at night, and
+//! some harbour seals, which go sooner and more slowly. They
 //! lie just above the water until someone comes near or the tide reaches them, and
 //! then go down the sand and swim off. They are not back until everyone has gone
 //! away from there.
 
 use super::PlayServer;
 use super::beast::{beast_body, beast_transform};
-use super::wildlife::{cell_of, spot_of};
+use super::wildlife::{cell_of, figure_of, size_of, spot_of};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DVec3, SeededRng, Transform};
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, StandIn};
+use ow_session::Appearance;
 use ow_wildlife::{HauloutRules, Species, heave_rad, turned_rad};
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
@@ -71,7 +72,7 @@ pub struct HauloutWatch {
     pub swam_off: u32,
 }
 
-/// One sea lion.
+/// One sea lion or seal.
 struct Basker {
     entity: Entity,
     body: Option<BodyId>,
@@ -83,6 +84,7 @@ struct Basker {
 
 /// Those that lie together.
 struct Haulout {
+    species: Species,
     cell: (i64, i64),
     /// A frame where they lie, and the compass direction to the sea, in radians.
     frame: LocalFrame,
@@ -116,12 +118,6 @@ impl Haulouts {
             .flat_map(|haulout| &haulout.baskers)
             .map(|basker| basker.place)
     }
-}
-
-/// How large a sea lion is, in metres.
-fn size() -> Vec3 {
-    let (width, height, length) = Species::SeaLion.size_m();
-    Vec3::new(width as f32, height as f32, length as f32)
 }
 
 /// The level unit way of a compass direction in radians.
@@ -233,18 +229,21 @@ impl PlayServer {
                 continue;
             }
             let frame = LocalFrame::at(bed);
-            let baskers = self.lie_down(&frame, seaward_rad, &mut rng, context);
+            let species = rules.species(rng.next_f64());
+            let baskers = self.lie_down(species, &frame, seaward_rad, &mut rng, context);
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
                 &format!(
-                    "sea lions on the sand {away_m:.0} m from a player: {}, at {:.6}, {:.6}",
+                    "{}s on the sand {away_m:.0} m from a player: {}, at {:.6}, {:.6}",
+                    species.name(),
                     baskers.len(),
                     bed.latitude_rad.to_degrees(),
                     bed.longitude_rad.to_degrees()
                 ),
             );
             self.haulouts.now.push(Haulout {
+                species,
                 cell,
                 frame,
                 seaward_rad,
@@ -256,6 +255,7 @@ impl PlayServer {
     /// Lays some down side by side along the beach.
     fn lie_down(
         &self,
+        species: Species,
         frame: &LocalFrame,
         seaward_rad: f64,
         rng: &mut SeededRng,
@@ -275,9 +275,9 @@ impl PlayServer {
                     context.world,
                     beast_transform(place, heading_rad, 0.0),
                     Appearance::Figure {
-                        kind: StandIn::SeaLion,
-                        size: size(),
-                        color: Species::SeaLion.color(),
+                        kind: figure_of(species),
+                        size: size_of(species),
+                        color: species.color(),
                         ground_drop: 0.0,
                         dents: ow_session::Dents::NONE,
                     },
@@ -334,9 +334,10 @@ impl PlayServer {
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min)
         };
+        let (shy_m, shuffles_m_s) = rules.manners(haulout.species);
         // One that goes takes the others with it.
         let is_disturbed = haulout.baskers.iter().any(|basker| {
-            basker.place.height_m < sea_m + WET_M || nearest_m(basker.place.to_ecef()) < rules.shy_m
+            basker.place.height_m < sea_m + WET_M || nearest_m(basker.place.to_ecef()) < shy_m
         });
         let is_first = haulout.baskers.iter().all(|there| there.going_s.is_none());
         if is_disturbed && is_first && !haulout.baskers.is_empty() {
@@ -344,13 +345,16 @@ impl PlayServer {
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
-                "the sea lions on the sand make for the water",
+                &format!(
+                    "the {}s on the sand make for the water",
+                    haulout.species.name()
+                ),
             );
             for basker in &mut haulout.baskers {
                 basker.going_s = Some(0.0);
             }
         }
-        let size = size();
+        let size = size_of(haulout.species);
         let world = &mut *context.world;
         let physics = context.ports.physics.as_mut();
         let solid = physics.capabilities().shape_casts;
@@ -376,7 +380,7 @@ impl PlayServer {
                     rules.swims_m_s
                 } else {
                     pitch_rad = heave_rad(going_s);
-                    rules.shuffles_m_s
+                    shuffles_m_s
                 };
                 let at = haulout.frame.to_local(basker.place.to_ecef())
                     + way(basker.heading_rad) * (speed_m_s.max(0.1) * dt);

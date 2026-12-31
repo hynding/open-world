@@ -5,6 +5,7 @@ use crate::airliners::AirRoute;
 use crate::body::Fineness;
 use crate::dates::moment_text;
 use crate::earth::aim::{Aim, Around, Thrower};
+use crate::earth::air_show::{AirShowLayer, ShowSite};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::bay::{self, BayLife};
@@ -16,6 +17,7 @@ use crate::earth::burials::BurialLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::crawlers::{self, Crawlers};
+use crate::earth::cross::Cross;
 use crate::earth::curtains::Curtains;
 use crate::earth::deep;
 use crate::earth::docks::DockLayer;
@@ -72,13 +74,16 @@ use crate::earth::sprinklers::{Morning, running};
 use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
 use crate::earth::studio::{Ask, Studio};
+use crate::earth::surprises::SurpriseLayer;
 use crate::earth::swash::SwashLayer;
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
+use crate::earth::tide_pools::TidePoolLife;
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::welcome::{Newcomers, Outing, Welcome};
+use crate::earth::whirls::{self, WhirlLayer};
 use crate::earth::wisps::Wisps;
 use crate::earth::wrack::WrackLayer;
 use crate::earth::{
@@ -323,6 +328,8 @@ pub struct EarthViewerConfig {
     pub newcomers: Newcomers,
     /// Where fireworks are let off from on the nights that have them, such as a barge.
     pub fireworks_from: Option<Geodetic>,
+    /// Where aeroplanes show figures over the sea on the days that have an air show.
+    pub air_show_at: Option<ShowSite>,
     /// The ways airliners take over the world.
     pub air_routes: Vec<AirRoute>,
     /// The ways boats take over the sea. When playing, the server must be given the same ones.
@@ -356,6 +363,7 @@ impl EarthViewerConfig {
             beach_kept_clear: Vec::new(),
             newcomers: Newcomers::default(),
             fireworks_from: None,
+            air_show_at: None,
             air_routes: Vec::new(),
             sea_routes: Vec::new(),
         }
@@ -448,9 +456,10 @@ pub struct EarthViewer {
     spouts: SpoutLayer,
     dust: DustLayer,
     blown: BlownLayer,
+    whirls: WhirlLayer,
     /// Which effects of the weather are in sight: hot air, what the wind drives, and rain or
     /// fog far off.
-    effects_shown: [bool; 3],
+    effects_shown: [bool; 4],
     marks: MarkLayer,
     puddles: PuddleLayer,
     runoff: RunoffLayer,
@@ -466,10 +475,16 @@ pub struct EarthViewer {
     wisps: Wisps,
     bolts: Bolts,
     airliners: AirlinerLayer,
+    air_show: AirShowLayer,
+    /// Bees, smoke and holes in the ground.
+    surprises: SurpriseLayer,
     voyages: VoyageLayer,
     /// The dark edge of what is seen through a telescope, and whether the player looks
     /// through one.
     scope: (ScopeEdge, bool),
+    /// The cross of whoever takes aim at a stall, and whether the player plays a game: then
+    /// whether they take aim.
+    cross: (Cross, Option<bool>),
     /// How far the player's eyes are shut in sleep, 0 to 1.
     eyes_shut: f64,
     flags: FlagLayer,
@@ -486,6 +501,7 @@ pub struct EarthViewer {
     perchers: Perchers,
     waders: Waders,
     crawlers: Crawlers,
+    tide_pools: TidePoolLife,
     /// The sea that runs up the sand.
     swash: SwashLayer,
     /// What it leaves on the beach.
@@ -941,7 +957,8 @@ impl EarthViewer {
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
             blown: BlownLayer::default(),
-            effects_shown: [false; 3],
+            whirls: WhirlLayer::default(),
+            effects_shown: [false; 4],
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
             runoff: RunoffLayer::default(),
@@ -955,8 +972,11 @@ impl EarthViewer {
             wisps: Wisps::default(),
             bolts: Bolts::default(),
             airliners: AirlinerLayer::default(),
+            air_show: AirShowLayer::default(),
+            surprises: SurpriseLayer::default(),
             voyages: VoyageLayer::default(),
             scope: (ScopeEdge::default(), false),
+            cross: (Cross::default(), None),
             eyes_shut: 0.0,
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             kites: KiteLayer::default(),
@@ -972,6 +992,7 @@ impl EarthViewer {
             perchers: Perchers::default(),
             waders: Waders::default(),
             crawlers: Crawlers::default(),
+            tide_pools: TidePoolLife::default(),
             swash: SwashLayer::default(),
             wrack: WrackLayer::default(),
             squirrels: Squirrels::default(),
@@ -1844,7 +1865,7 @@ impl EarthViewer {
         );
         let feet = followed.transform.translation;
         play.plans.draw(context.ports, feet, status.planned);
-        let (mut eye, mut heading_rad, pitch_rad) =
+        let (mut eye, mut heading_rad, mut pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &room);
         if status.looks_through && !self.scope.1 {
@@ -1862,6 +1883,25 @@ impl EarthViewer {
             eye = Geodetic::from_ecef(LocalFrame::at(place).to_world(ahead));
             eye.height_m = place.height_m + up_m;
         }
+        if let Some(near) = status.close_up {
+            if self.cross.1.is_none() {
+                let away_m = play.controls.rig().distance_m;
+                let (heading_rad, pitch_rad) = (near.heading_rad, near.pitch_rad);
+                play.controls
+                    .aim_at(f64::from(heading_rad), f64::from(pitch_rad), away_m);
+            }
+            eye = Geodetic::from_ecef(followed.transform.translation + near.to_eye_m.as_dvec3());
+            (heading_rad, pitch_rad) = if near.aims {
+                (
+                    play.controls.rig().heading_rad,
+                    play.controls.rig().pitch_rad,
+                )
+            } else {
+                (f64::from(near.heading_rad), f64::from(near.pitch_rad))
+            };
+            context.leave_out(followed.id);
+        }
+        self.cross.1 = status.close_up.map(|near| near.aims);
         if status.shaking_m_s > 0.0 && !context.settings.steady {
             // The view moves with the ground: up and down by about what
             // ground moving this fast travels, and a little from side
@@ -2293,6 +2333,7 @@ impl EarthViewer {
             fixed: &self.config.fixed_sounds,
             fireworks_from: self.config.fireworks_from,
             airliners: self.airliners.heard(),
+            show_planes: self.air_show.heard(),
             flocks_up: self.pigeons.rose(),
             crabs_off: &crabs_off,
             sun_rad: self.by_light_rad,
@@ -2814,6 +2855,28 @@ impl EarthViewer {
             lit,
             &ground,
         );
+        let now = weather.map(|weather| whirls::Now {
+            seconds: context.play_seconds().unwrap_or(self.viewed_seconds),
+            wavers: weather.wavers(self.sun_rad),
+            wind_m_s: (weather.wind_east_m_s, weather.wind_north_m_s),
+            lit,
+        });
+        self.whirls
+            .update(context.ports, (eye, over_m), now, &ground);
+        let words = self
+            .whirls
+            .places()
+            .first()
+            .map_or_else(String::new, |place| {
+                format!(
+                    "sky: a dust devil is in sight at {:.6}, {:.6}",
+                    place.latitude_rad.to_degrees(),
+                    place.longitude_rad.to_degrees()
+                )
+            });
+        self.begins_to_show(context, 3, !words.is_empty(), &words);
+        let whirls = self.whirls.places().len() as f64;
+        context.ports.telemetry.gauge("sky.dust_devils", whirls);
         let count = self.blown.count() as f64;
         let words = "sky: the wind drives sand or dust along the ground";
         self.begins_to_show(context, 1, count > 0.0, words);
@@ -2877,6 +2940,26 @@ impl EarthViewer {
             .ports
             .telemetry
             .gauge("sky.airliners", self.airliners.count() as f64);
+        let wind = weather.map_or((0.0, 0.0), |weather| {
+            (weather.wind_east_m_s, weather.wind_north_m_s)
+        });
+        let is_on = context.status.is_some_and(|status| status.has_air_show);
+        let site = self
+            .config
+            .air_show_at
+            .filter(|_| is_on && self.under_sea_m.is_none());
+        self.air_show
+            .update(context.ports, site, eye, seconds, (trails, wind));
+        self.surprises.update(
+            context.ports,
+            context.snapshot,
+            eye,
+            (seconds, wind),
+            trails,
+        );
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("sky.air_show", self.air_show.count() as f64);
+        telemetry.gauge("wildlife.bees", self.surprises.bees() as f64);
     }
 
     /// Shows the boats that are out at sea.
@@ -3043,6 +3126,7 @@ impl EarthViewer {
             _ => {}
         }
         if let Some(menu) = &mut self.menu {
+            menu.know(context.in_hand());
             menu.feel(context.input, context.real_seconds, context.settings);
             for event in context.input {
                 let InputEvent::Key { key, pressed: true } = event else {
@@ -3536,6 +3620,7 @@ impl EarthViewer {
         self.studio.leave();
         self.set_map(false);
         self.scope.1 = false;
+        self.cross.1 = None;
         self.camera.set_near_cap(None);
         self.camera.set_lens(None);
         self.holding_start_height = false;
@@ -3970,7 +4055,12 @@ impl ClientModule for EarthViewer {
         self.step_season(context);
         self.inbox.collect(context.ports, context.elapsed_seconds);
         self.pace = pace_after(self.pace, context.elapsed_seconds);
+        let openings = self.surprises.openings(context.snapshot);
+        if let Some(built) = &mut self.built {
+            built.set_openings(&openings);
+        }
         if let Some(terrain) = &mut self.terrain {
+            terrain.set_openings(&openings);
             terrain.set_pace(self.pace);
             // Whoever is in the world sees it as it is.
             let style = self.roam.style();
@@ -4217,7 +4307,7 @@ impl ClientModule for EarthViewer {
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
             } else {
-                let mirrored = context.settings.left_handed.then_some(wide_px);
+                let mirrored = context.settings.touch.left_handed.then_some(wide_px);
                 let buttons = taken_by(context.on_screen, mirrored);
                 Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
             }
@@ -4226,7 +4316,7 @@ impl ClientModule for EarthViewer {
             let turned_round = if context.on_screen.is_empty() {
                 context.settings.language.is_from_the_right()
             } else {
-                context.settings.left_handed
+                context.settings.touch.left_handed
             };
             if turned_round {
                 Hud::mirror(&mut own, text_scale - 1.0);
@@ -4355,6 +4445,9 @@ impl ClientModule for EarthViewer {
             let near = crawlers::who_is_near(context.snapshot, eye);
             self.crawlers
                 .update(context.ports, eye, now, &near, &drawn_m);
+            let rock = |within_m| terrain.rock_pieces_near(eye, within_m);
+            self.tide_pools
+                .update(context.ports, eye, now, &near, &rock);
             let now = (sea.seconds, self.sea_level_m, f64::from(sea.swell_m));
             self.swash
                 .update(context.ports, context.snapshot, eye, now, &drawn_m);
@@ -4398,6 +4491,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.swash", self.swash.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.crawlers", self.crawlers.count() as f64);
+            telemetry.gauge("sea.on_rocks", self.tide_pools.count() as f64);
             telemetry.gauge("sea.fish", self.bay.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
@@ -4734,6 +4828,10 @@ impl ClientModule for EarthViewer {
         let mut desc = self.camera.camera_desc(ground, exposure_ev100);
         desc.focus = self.studio.focus().or_else(|| self.photo_focus(context));
         self.studio.copy_frame(context);
+        let aims = self.cross.1 == Some(true) && self.play.is_some();
+        self.cross
+            .0
+            .update(context.ports, aims.then_some(desc.transform));
         let through = self.scope.1 && self.play.is_some();
         self.scope
             .0

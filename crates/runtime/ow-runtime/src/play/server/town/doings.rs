@@ -4,6 +4,7 @@
 
 use super::buskers::Music;
 use super::homes::Home;
+use super::parties::Party;
 use super::{Person, Town, apart};
 use crate::ServerContext;
 use crate::play::GroundTiles;
@@ -87,8 +88,13 @@ pub(super) struct News {
 }
 
 impl Person {
-    /// Whether they walk along and may turn to something else.
+    /// Whether they walk along and may turn to something else. A guide keeps to the tour.
     pub(super) fn is_free(&self) -> bool {
+        self.is_walking() && !self.leads_tour()
+    }
+
+    /// Whether they walk along and do nothing else.
+    pub(super) fn is_walking(&self) -> bool {
         self.composure == Composure::Calm
             && self.hired.is_none()
             && !self.runs
@@ -141,6 +147,7 @@ impl Town {
                 near.push((house.home, house.gate, house.number));
             }
         }
+        let mut come_home: Vec<(u64, Home)> = Vec::new();
         for person in &mut self.people {
             if !person.is_free() || person.home.is_some() {
                 continue;
@@ -157,8 +164,12 @@ impl Town {
                 person.music = Some(Music::Leaves);
                 self.daily_watch.came_home += 1;
                 self.begun.push((COMES_HOME, home.gate()));
+                if person.party.is_some() {
+                    come_home.push((person.id, *home));
+                }
             }
         }
+        self.come_home_with(&come_home);
         self.looks += 1;
         let mut rng = SeededRng::new(self.looks ^ OUT_SALT);
         if near.is_empty() || rng.next_f64() >= rules.sets_out(dt, hour, outdoor_share) {
@@ -189,6 +200,9 @@ impl Town {
         person.home = Some(home);
         person.music = Some(Music::SetsOut);
         self.people.push(person);
+        if let Some(group) = self.groups.out_with(&rules, id) {
+            self.bring_company(id, Party::out_of(group, home.door()), world);
+        }
         self.daily_watch.set_out += 1;
         self.begun.push((SETS_OUT, home.gate()));
     }
@@ -226,8 +240,11 @@ impl PlayServer {
         );
         self.town.look_for_shoppers(hour, &self.ground);
         self.town.look_for_chats(&busy, &self.ground);
+        self.town
+            .look_after_parties(&busy, &self.ground, context.world);
         self.town.find_room_beside(&self.ground);
         self.meet_players(&busy, context.clock.simulated_seconds());
+        self.hear_guides(context.clock.simulated_seconds(), context);
         self.town.note_doings();
         for (what, at) in std::mem::take(&mut self.town.begun) {
             // Once for each is enough to say that they do.
@@ -426,7 +443,11 @@ impl PlayServer {
             news: person.news.map(|news| (news.what, news.is_told)),
             has_shopped: person.has_bought(),
         };
-        Some(say(&person.identity, &topic))
+        let line = say(&person.identity, &topic);
+        Some(match self.company_said_by(id) {
+            Some(company) => format!("{line} {company}"),
+            None => line,
+        })
     }
 }
 

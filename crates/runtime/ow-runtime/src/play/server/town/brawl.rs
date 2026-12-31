@@ -255,6 +255,9 @@ impl Person {
             StandIn::Strumming
         } else if self.dances() {
             StandIn::Dancing
+        } else if self.leads_tour() && self.composure == Composure::Calm {
+            // With a flag, for the others to see them by.
+            StandIn::BearingFlag
         } else if self.films() {
             StandIn::Filming
         } else if self.sits() {

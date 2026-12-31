@@ -9,6 +9,7 @@
 use crate::ClientPorts;
 use crate::again::Again;
 use crate::errands;
+use crate::opening::Opening;
 use crate::steps::{self, Rest, Step};
 use ow_geo::TileId;
 use ow_port_geodata::{GeodataError, IndexResponse, TileAddress, TileRequestId, TileResponse};
@@ -21,6 +22,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 /// The most problems of one kind written to the log, so a broken tileset
 /// cannot flood it.
 const MAX_LOGGED_PROBLEMS: u32 = 8;
+/// The coarsest level of tiles that holes in the ground are cut out of: from where coarser
+/// ones are drawn, none is seen.
+const OPENED_FROM_LEVEL: u8 = 13;
+/// How soon a tile with a new hole comes, against the urgency of others.
+const OUTDATED_PRIORITY: f32 = 1.0e6;
 /// How often an index that cannot be read is asked for before the layer is
 /// given up. The waits between come to half a minute.
 const INDEX_TRIES: u32 = 6;
@@ -180,8 +186,14 @@ pub(crate) trait TileContent {
     /// Adds what an errand brought to what was made here.
     fn join(made: &mut Self::Made, brought: &[u8]) -> Result<(), String>;
 
-    /// Makes the meshes of a whole tile ready for the renderer.
-    fn pack(id: TileId, made: Self::Made, packer: MeshPacker) -> Step<Self::Made>;
+    /// Makes the meshes of a whole tile ready for the renderer, with openings in the ground
+    /// cut out of them.
+    fn pack(
+        id: TileId,
+        made: Self::Made,
+        openings: Vec<Opening>,
+        packer: MeshPacker,
+    ) -> Step<Self::Made>;
 
     /// Whether made tiles can be placed without waiting for something all of
     /// them need.
@@ -252,12 +264,20 @@ struct Halves<M> {
 fn packed<C: TileContent>(
     id: TileId,
     made: Result<C::Made, String>,
-    packer: MeshPacker,
+    (openings, packer): (Vec<Opening>, MeshPacker),
 ) -> Step<Result<C::Made, String>> {
     match made {
-        Ok(made) => C::pack(id, made, packer).then(|made| Step::Done(Ok(made))),
+        Ok(made) => C::pack(id, made, openings, packer).then(|made| Step::Done(Ok(made))),
         Err(why) => Step::Done(Err(why)),
     }
+}
+
+/// The openings of which some is in a tile fine enough to be seen from near by.
+fn openings_in(openings: &[Opening], id: TileId) -> Vec<Opening> {
+    let near = openings
+        .iter()
+        .filter(|opening| id.level >= OPENED_FROM_LEVEL && opening.is_in(id));
+    near.cloned().collect()
 }
 
 /// Streams one layer of tiles.
@@ -296,6 +316,9 @@ pub(crate) struct TileLayer<C: TileContent> {
     /// finished.
     made: VecDeque<(TileId, Result<C::Made, String>)>,
     held: BTreeMap<TileId, Held<C::Drawn>>,
+    /// The holes in the ground, and the tiles that are not made as they are now.
+    openings: Vec<Opening>,
+    outdated: BTreeSet<TileId>,
     /// The tiles that are held and are to be read and made anew, the next one first. One is
     /// made at a time, and what there is of it is drawn until then.
     stale: VecDeque<TileId>,
@@ -343,6 +366,8 @@ impl<C: TileContent> TileLayer<C> {
             halves: HashMap::new(),
             made: VecDeque::new(),
             held: BTreeMap::new(),
+            openings: Vec::new(),
+            outdated: BTreeSet::new(),
             stale: VecDeque::new(),
             renewing: None,
             renew_again: Again::default(),
@@ -634,6 +659,41 @@ impl<C: TileContent> TileLayer<C> {
         }
     }
 
+    /// Has the ground be open where these say, and nowhere else: what is drawn of it comes
+    /// again.
+    pub(crate) fn set_openings(&mut self, openings: &[Opening]) {
+        if self.openings == openings {
+            return;
+        }
+        let is_other = |id: &TileId| openings_in(&self.openings, *id) != openings_in(openings, *id);
+        let known = (self.held.keys())
+            .chain(self.making.values())
+            .chain(self.fetching.values())
+            .chain(self.made.iter().map(|(id, _)| id));
+        self.outdated.extend(known.copied().filter(is_other));
+        self.openings = openings.to_vec();
+    }
+
+    /// Asks once more for the tiles that are drawn as the ground was before.
+    fn ask_for_outdated(&mut self, ports: &mut ClientPorts) {
+        if self.outdated.is_empty() {
+            return;
+        }
+        for id in std::mem::take(&mut self.outdated) {
+            let is_made = self.making.values().any(|making| *making == id)
+                || self.halves.contains_key(&id)
+                || self.made.iter().any(|(made, _)| *made == id);
+            if is_made {
+                // It comes as it was first.
+                self.outdated.insert(id);
+            } else if self.held.contains_key(&id) && !self.request_of.contains_key(&id) {
+                let request = ports.geodata.request(self.address(id), OUTDATED_PRIORITY);
+                self.in_flight.insert(request, id);
+                self.request_of.insert(id, (request, OUTDATED_PRIORITY));
+            }
+        }
+    }
+
     /// Takes the finished requests that are this layer's.
     fn receive(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
         let mut index = 0;
@@ -709,7 +769,7 @@ impl<C: TileContent> TileLayer<C> {
             }
             let held = self.held.get(&id).map(|held| &held.drawn);
             let make = self.content.maker(ports, id, errand_sent, held);
-            let packer = ports.render.mesh_packer();
+            let packer = (openings_in(&self.openings, id), ports.render.mesh_packer());
             let rest: Rest<Result<C::Made, String>> = Box::new(move || {
                 let made = make(&bytes);
                 if errand_sent {
@@ -742,11 +802,11 @@ impl<C: TileContent> TileLayer<C> {
         let whole = |_: &TileId, halves: &mut Halves<C::Made>| {
             halves.made.is_some() && halves.brought.is_some()
         };
-        let packer = ports.render.mesh_packer();
         for (id, halves) in self.halves.extract_if(whole) {
             let (Some(made), Some(brought)) = (halves.made, halves.brought) else {
                 continue;
             };
+            let packer = (openings_in(&self.openings, id), ports.render.mesh_packer());
             let rest: Rest<Result<C::Made, String>> = Box::new(move || {
                 let made = made.and_then(|mut made| {
                     C::join(&mut made, &brought)?;
@@ -822,6 +882,7 @@ impl<C: TileContent> TileLayer<C> {
             self.load_index(ports, inbox);
         }
         self.try_again(inbox.elapsed_s);
+        self.ask_for_outdated(ports);
         self.renew_next(ports, inbox.elapsed_s);
         self.receive(ports, inbox);
         self.make_arrived(ports);
@@ -921,7 +982,7 @@ mod tests {
         fn join(_: &mut (), _: &[u8]) -> Result<(), String> {
             Ok(())
         }
-        fn pack(_: TileId, (): (), _: MeshPacker) -> Step<()> {
+        fn pack(_: TileId, (): (), _: Vec<Opening>, _: MeshPacker) -> Step<()> {
             Step::Done(())
         }
         fn is_ready(&mut self, _: &mut ClientPorts, _: &mut TileInbox) -> bool {
@@ -1018,6 +1079,42 @@ mod tests {
         assert!(!layer.is_cut_off() && layer.is_settled());
         assert_eq!(layer.stats().finest_level_shown, 8);
         assert!(layer.failed.is_empty());
+    }
+
+    #[test]
+    fn the_tiles_of_a_new_hole_come_once_more_and_no_others() {
+        let mut ports = ClientPorts::null();
+        ports.geodata = Box::new(source());
+        let mut layer = layer();
+        layer.settings.max_requests_in_flight = 64;
+        pass(&mut layer, &mut ports, 20.0);
+        assert!(layer.is_settled());
+        let at = Geodetic::from_degrees(AT.0, AT.1, 10.0);
+        let lies = LocalFrame::at(at);
+        let hole = Opening::new(
+            ow_math::Transform::from_translation(lies.origin)
+                .with_rotation(lies.orientation().as_quat()),
+            ow_math::Vec3::new(5.0, 2.2, 5.0),
+        );
+        let near = TileId::containing(OPENED_FROM_LEVEL, at.latitude_rad, at.longitude_rad);
+        let far = TileId::containing(OPENED_FROM_LEVEL, 0.5, -2.0);
+        assert_eq!(openings_in(std::slice::from_ref(&hole), near).len(), 1);
+        assert!(openings_in(std::slice::from_ref(&hole), far).is_empty());
+        // As if tiles so fine were held.
+        for id in [near, far] {
+            let held = Held {
+                drawn: (),
+                shown: false,
+            };
+            layer.held.insert(id, held);
+        }
+        layer.set_openings(std::slice::from_ref(&hole));
+        assert_eq!(layer.outdated.iter().collect::<Vec<_>>(), [&near]);
+        layer.ask_for_outdated(&mut ports);
+        assert!(layer.outdated.is_empty() && layer.request_of.contains_key(&near));
+        // Nothing is asked for while nothing changes.
+        layer.set_openings(&[hole]);
+        assert!(layer.outdated.is_empty());
     }
 
     #[test]

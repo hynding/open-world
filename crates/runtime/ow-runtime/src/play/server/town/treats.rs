@@ -50,6 +50,12 @@ const BAG_COLORS: [[f32; 4]; 4] = [
     [0.12, 0.38, 0.22, 1.0],
 ];
 
+/// The size of a box people move house with, in metres, its colour, and the longest somebody
+/// carries one, in seconds.
+pub(super) const BOX_M: Vec3 = Vec3::new(0.5, 0.36, 0.4);
+pub(super) const BOX_COLOR: [f32; 4] = [0.45, 0.31, 0.17, 1.0];
+const BOX_LASTS_S: f64 = 600.0;
+
 /// Something in somebody's hand.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Treat {
@@ -96,6 +102,24 @@ impl Person {
     /// Whether they hold something from a shop.
     pub(super) fn has_bought(&self) -> bool {
         self.treat.is_some_and(|treat| treat.is_bought)
+    }
+
+    /// Has them carry a box for as long as it takes.
+    pub(super) fn takes_box(&mut self, world: &mut World) {
+        let look = (
+            CarriedAt::Hand,
+            PrimitiveShape::Prop(Prop::Carton),
+            BOX_M,
+            BOX_COLOR,
+        );
+        self.holds(look, BOX_LASTS_S, false, world);
+    }
+
+    /// Has them put down what they hold.
+    pub(super) fn puts_down(&mut self, world: &mut World) {
+        if let Some(treat) = self.treat.take() {
+            world.despawn(treat.entity);
+        }
     }
 
     fn holds(

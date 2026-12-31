@@ -1,6 +1,7 @@
 //! People who get out of a car they have parked and walk on, and those who walk to a parked
 //! car and get in.
 
+use super::parties::Party;
 use super::riders::AtStop;
 use super::{Town, apart};
 use crate::play::GroundTiles;
@@ -69,6 +70,9 @@ impl Town {
         person.stand_on(ground);
         person.show(world);
         self.people.push(person);
+        if let Some(group) = self.groups.out_with(&self.daily, id) {
+            self.bring_company(id, Party::out_of(group, door), world);
+        }
     }
 
     /// Has somebody who walks by one of these parked cars, each with the ways round it from
@@ -122,7 +126,8 @@ impl Town {
         at_door.collect()
     }
 
-    /// Has somebody get into a car, or walk on if it `has_gone`.
+    /// Has somebody get into a car with those who are out with them, or walk on if it
+    /// `has_gone`.
     pub(in crate::play::server) fn gets_in(
         &mut self,
         id: u64,
@@ -141,5 +146,12 @@ impl Town {
         }
         let mut person = self.people.remove(index);
         self.goes_home(&mut person, world, physics);
+        let (with, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.people)
+            .into_iter()
+            .partition(|other| other.beside() == Some(id));
+        self.people = rest;
+        for mut other in with {
+            self.goes_home(&mut other, world, physics);
+        }
     }
 }

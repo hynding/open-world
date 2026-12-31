@@ -209,6 +209,14 @@ fn ways(activity: PlayerActivity) -> Ways {
             "On the rings",
             &[("Swing", AHEAD, Use::Hold), ("Let go", USE, Use::Press)],
         ),
+        PlayerActivity::AtGame => (
+            "Playing a game",
+            &[
+                ("Throw, roll or strike", &[Key::Q], Use::Press),
+                ("Steer or choose", MOVE, Use::Hold),
+                ("Leave the game", USE, Use::Press),
+            ],
+        ),
         PlayerActivity::OnSwing => (
             "On a swing",
             &[

@@ -1,11 +1,13 @@
 //! The settings as lists to choose from, like every other list in the game.
 
 use super::look::{self, Chosen};
+use super::pads::PadProfile;
 use super::{
-    ACTIONS, BUTTONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, PACE_PERCENT, STICK_REST_PERCENT,
-    Settings, TEXT_PERCENT, Units, VIEW_DEG, VOLUME_PERCENT, after, button_name, percent,
+    ACTIONS, BUTTONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, PACE_PERCENT, STICK_FULL_PERCENT,
+    STICK_REST_PERCENT, Settings, TEXT_PERCENT, TILT_FULL_DEG, TRIGGER_REST_PERCENT, Tilting,
+    Units, VIEW_DEG, VOLUME_PERCENT, after, button_name, percent,
 };
-use crate::devices::{Learner, Learns, Rig, Rigs};
+use crate::devices::{InHand, Learner, Learns, Rig, Rigs};
 use crate::doable::Doable;
 use crate::{DoorStands, SaveSlot, SaveWish, Spelling, StoredGame};
 use ow_port_platform::{GamepadButton, InputEvent, Key};
@@ -54,8 +56,14 @@ enum Page {
     Rigs,
     /// Waiting for the key for an action, by its place in [`ACTIONS`].
     Key(usize),
-    /// How a mouse, a gamepad and a touch screen are held.
-    Held,
+    /// How a mouse looks around.
+    Mouse,
+    /// How a gamepad is held.
+    Gamepad,
+    /// How its sticks and triggers answer.
+    Sticks,
+    /// How a touch screen is held.
+    Touch,
     /// The buttons of a gamepad, from a number on.
     Buttons(usize),
     /// Waiting for the button for an action, by its place in [`BUTTONS`].
@@ -154,6 +162,8 @@ pub struct Menu {
     whereabouts: Whereabouts,
     /// A wheel or a stick that is being shown to the game.
     learner: Option<Learner>,
+    /// What is known of what the player holds.
+    in_hand: InHand,
     /// What the player was told, a line to a sentence, the last first.
     told: Vec<String>,
     /// What there is to say about the last choice.
@@ -179,6 +189,7 @@ impl Menu {
             root: Page::Main,
             whereabouts: Whereabouts::default(),
             learner: None,
+            in_hand: InHand::default(),
             told: Vec::new(),
             said: String::new(),
         }
@@ -376,6 +387,11 @@ impl Menu {
             Page::Saves if self.whereabouts.plays => Some(Page::More),
             Page::Here(_) | Page::More | Page::Main | Page::Saves | Page::Todo => Some(self.root),
             Page::Look(_) => Some(Page::More),
+            Page::Mouse | Page::Gamepad | Page::Touch | Page::Help | Page::Rigs => {
+                Some(Page::Controls)
+            }
+            Page::Sticks | Page::Buttons(_) => Some(Page::Gamepad),
+            Page::World => Some(Page::Help),
             _ => Some(Page::Main),
         }
     }
@@ -406,6 +422,9 @@ impl Menu {
     pub fn lines(&self, settings: &Settings) -> Vec<String> {
         let hearing = &settings.hearing;
         let volumes = &hearing.volumes;
+        let pad = settings.pads.of(self.in_hand.make);
+        let touch = &settings.touch;
+        let hint: String;
         let (heading, hint, choices): (&str, &str, Vec<String>) = match self.page {
             Page::Game | Page::More => (
                 "Menu",
@@ -530,10 +549,10 @@ impl Menu {
                 "Settings: controls",
                 "Choose a line again for its next value",
                 vec![
-                    format!("Looking around: {}%", settings.look_percent),
-                    format!("Up looks down: {}", on(settings.inverted)),
+                    "Mouse".to_owned(),
+                    "Touch screen".to_owned(),
                     format!("Press once to run: {}", on(settings.run_toggles)),
-                    "Mouse, gamepad and touch screen".to_owned(),
+                    "Gamepad".to_owned(),
                     format!(
                         "Press once to crouch, guard and speak: {}",
                         on(settings.holds_toggle)
@@ -575,18 +594,12 @@ impl Menu {
                 "Holds in your own world, or one you moderate",
                 settings.world.lines(),
             ),
-            Page::Held => (
-                "Settings: mouse, gamepad and touch",
+            Page::Mouse => (
+                "Settings: mouse",
                 "Choose a line again for its next value",
                 vec![
-                    "What the buttons do".to_owned(),
-                    format!("Gamepad shakes: {}", on(settings.rumble)),
-                    format!(
-                        "Sticks at rest within: {}% of the way",
-                        settings.stick_rest_percent
-                    ),
-                    format!("Right stick moves you: {}", on(settings.sticks_swapped)),
-                    format!("Touch buttons at the left: {}", on(settings.left_handed)),
+                    format!("Looking around: {}%", settings.look_percent),
+                    format!("Up looks down: {}", on(settings.inverted)),
                     format!(
                         "The mouse looks around: {}",
                         if settings.mouse_looks {
@@ -597,6 +610,59 @@ impl Menu {
                     ),
                 ],
             ),
+            Page::Gamepad => (
+                "Settings: gamepad",
+                "Choose a line again for its next value",
+                vec![
+                    "What the buttons do".to_owned(),
+                    format!("Gamepad shakes: {}", on(pad.rumble)),
+                    "Sticks and triggers".to_owned(),
+                    format!("Right stick moves you: {}", on(pad.swapped)),
+                    format!("Looking around: {}%", pad.look_percent),
+                    format!("Up looks down: {}", on(pad.inverted)),
+                    format!(
+                        "All this is for: {}",
+                        match self.in_hand.make {
+                            Some(make) if settings.pads.has_own(make) => "this gamepad alone",
+                            _ => "every gamepad",
+                        }
+                    ),
+                    "Put all this back as it was at first".to_owned(),
+                ],
+            ),
+            Page::Sticks => {
+                hint = self.sticks_now();
+                (
+                    "Settings: sticks and triggers",
+                    &hint,
+                    vec![
+                        format!("Moving stick at rest within: {}%", pad.move_rest_percent),
+                        format!("Looking stick at rest within: {}%", pad.look_rest_percent),
+                        format!("Sticks all the way over from: {}%", pad.full_percent),
+                        format!("Triggers at rest within: {}%", pad.trigger_rest_percent),
+                        format!("Walking: {}", pad.walk.words()),
+                        format!("Driving: {}", pad.steer.words()),
+                        format!("Flying: {}", pad.fly.words()),
+                        format!("Turning the view: {}", pad.look.words()),
+                    ],
+                )
+            }
+            Page::Touch => {
+                hint = self.tilt_now(settings);
+                let mut lines = vec![
+                    format!("Looking around: {}%", touch.look_percent),
+                    format!("Up looks down: {}", on(touch.inverted)),
+                    format!("Touch buttons at the left: {}", on(touch.left_handed)),
+                ];
+                if self.in_hand.can_tilt {
+                    lines.extend([
+                        format!("Tilting steers: {}", touch.tilting.words()),
+                        format!("Tilted all the way at: {} degrees", touch.tilt_full_deg),
+                        format!("Tilting: {}", touch.tilt_curve.words()),
+                    ]);
+                }
+                ("Settings: touch screen", &hint, lines)
+            }
             Page::Buttons(from) => (
                 "Settings: buttons",
                 "Choose what to put on another button",
@@ -605,10 +671,7 @@ impl Menu {
                     .skip(from)
                     .take(KEYS_A_PAGE)
                     .map(|(words, _, _, usual)| {
-                        format!(
-                            "{words}: {}",
-                            button_name(settings.buttons.button_for(*usual))
-                        )
+                        format!("{words}: {}", button_name(pad.buttons.button_for(*usual)))
                     })
                     .chain([
                         "More buttons".to_owned(),
@@ -712,6 +775,37 @@ impl Menu {
             "0 Back to the game"
         } else {
             "0 Back"
+        }
+    }
+
+    /// Takes in what is known of what the player holds.
+    pub(crate) fn know(&mut self, in_hand: InHand) {
+        self.in_hand = in_hand;
+    }
+
+    /// What the sticks do just now, so that the player sees where theirs come to rest.
+    fn sticks_now(&self) -> String {
+        let of_100 = |share: f32| (share * 100.0).round() as u32;
+        match self.in_hand.away {
+            Some((moves, looks)) => {
+                format!(
+                    "Now {}% and {}% from the middle",
+                    of_100(moves),
+                    of_100(looks)
+                )
+            }
+            None => "Choose a line again for its next value".to_owned(),
+        }
+    }
+
+    /// How the device is tilted just now.
+    fn tilt_now(&self, settings: &Settings) -> String {
+        match (settings.touch.tilting, self.in_hand.lean_deg) {
+            (Tilting::Off, _) => "Choose a line again for its next value".to_owned(),
+            (_, Some(lean_deg)) => {
+                format!("Tilted by {} degrees just now", lean_deg.abs().round())
+            }
+            (_, None) => "Touch the screen, and say yes if you are asked".to_owned(),
         }
     }
 
@@ -851,8 +945,57 @@ impl Menu {
             return;
         };
         self.said.clear();
-        if settings.buttons.bind(*usual, button) {
+        if settings
+            .pads
+            .of_mut(self.in_hand.make)
+            .buttons
+            .bind(*usual, button)
+        {
             self.said = format!("{words}: on {} now", button_name(button));
+        }
+    }
+
+    fn choose_for_pad(&mut self, number: usize, settings: &mut Settings) {
+        let pad = settings.pads.of_mut(self.in_hand.make);
+        match (self.page, number) {
+            (Page::Gamepad, 2) => pad.rumble = !pad.rumble,
+            (Page::Gamepad, 4) => pad.swapped = !pad.swapped,
+            (Page::Gamepad, 5) => pad.look_percent = after(&LOOK_PERCENT, pad.look_percent),
+            (Page::Gamepad, 6) => pad.inverted = !pad.inverted,
+            (Page::Gamepad, 8) => {
+                *pad = PadProfile::default();
+                "Everything is as it was at first".clone_into(&mut self.said);
+            }
+            (Page::Sticks, 1) => {
+                pad.move_rest_percent = after(&STICK_REST_PERCENT, pad.move_rest_percent);
+            }
+            (Page::Sticks, 2) => {
+                pad.look_rest_percent = after(&STICK_REST_PERCENT, pad.look_rest_percent);
+            }
+            (Page::Sticks, 3) => pad.full_percent = after(&STICK_FULL_PERCENT, pad.full_percent),
+            (Page::Sticks, 4) => {
+                pad.trigger_rest_percent = after(&TRIGGER_REST_PERCENT, pad.trigger_rest_percent);
+            }
+            (Page::Sticks, 5) => pad.walk = pad.walk.next(),
+            (Page::Sticks, 6) => pad.steer = pad.steer.next(),
+            (Page::Sticks, 7) => pad.fly = pad.fly.next(),
+            (Page::Sticks, 8) => pad.look = pad.look.next(),
+            _ => {}
+        }
+    }
+
+    fn choose_for_touch(&mut self, number: usize, settings: &mut Settings) {
+        let touch = &mut settings.touch;
+        match number {
+            1 => touch.look_percent = after(&LOOK_PERCENT, touch.look_percent),
+            2 => touch.inverted = !touch.inverted,
+            3 => touch.left_handed = !touch.left_handed,
+            4 if self.in_hand.can_tilt => touch.tilting = touch.tilting.next(),
+            5 if self.in_hand.can_tilt => {
+                touch.tilt_full_deg = after(&TILT_FULL_DEG, touch.tilt_full_deg);
+            }
+            6 if self.in_hand.can_tilt => touch.tilt_curve = touch.tilt_curve.next(),
+            _ => {}
         }
     }
 
@@ -908,12 +1051,10 @@ impl Menu {
             (Page::Sound, 5) => settings.hearing.captions = !settings.hearing.captions,
             (Page::Sound, 6) => settings.hearing.mono = !settings.hearing.mono,
             (Page::Sound, 7) => settings.set_night(!settings.is_night()),
-            (Page::Controls, 1) => {
-                settings.look_percent = after(&LOOK_PERCENT, settings.look_percent);
-            }
-            (Page::Controls, 2) => settings.inverted = !settings.inverted,
+            (Page::Controls, 1) => self.page = Page::Mouse,
+            (Page::Controls, 2) => self.page = Page::Touch,
             (Page::Controls, 3) => settings.run_toggles = !settings.run_toggles,
-            (Page::Controls, 4) => self.page = Page::Held,
+            (Page::Controls, 4) => self.page = Page::Gamepad,
             (Page::Controls, 5) => settings.holds_toggle = !settings.holds_toggle,
             (Page::Controls, 6) => settings.sides_turn = !settings.sides_turn,
             (Page::Controls, 8) => self.page = Page::Help,
@@ -933,15 +1074,24 @@ impl Menu {
                 // Whoever wants them again gets all of them.
                 settings.hints_seen.clear();
             }
-            (Page::Held, 1) => self.page = Page::Buttons(0),
-            (Page::Held, 2) => settings.rumble = !settings.rumble,
-            (Page::Held, 3) => {
-                settings.stick_rest_percent =
-                    after(&STICK_REST_PERCENT, settings.stick_rest_percent);
+            (Page::Mouse, 1) => {
+                settings.look_percent = after(&LOOK_PERCENT, settings.look_percent);
             }
-            (Page::Held, 4) => settings.sticks_swapped = !settings.sticks_swapped,
-            (Page::Held, 5) => settings.left_handed = !settings.left_handed,
-            (Page::Held, 6) => settings.mouse_looks = !settings.mouse_looks,
+            (Page::Mouse, 2) => settings.inverted = !settings.inverted,
+            (Page::Mouse, 3) => settings.mouse_looks = !settings.mouse_looks,
+            (Page::Gamepad, 1) => self.page = Page::Buttons(0),
+            (Page::Gamepad, 3) => self.page = Page::Sticks,
+            (Page::Gamepad, 7) => match self.in_hand.make {
+                Some(make) => {
+                    let own = settings.pads.has_own(make);
+                    settings.pads.set_own(make, !own);
+                }
+                None => {
+                    "Use the gamepad first, so that it is known".clone_into(&mut self.said);
+                }
+            },
+            (Page::Gamepad | Page::Sticks, number) => self.choose_for_pad(number, settings),
+            (Page::Touch, number) => self.choose_for_touch(number, settings),
             (Page::Controls, 7) => settings.set_hands(match settings.hands() {
                 Hands::Both => Hands::Left,
                 Hands::Left => Hands::Right,
@@ -955,7 +1105,7 @@ impl Menu {
                     let next = from + KEYS_A_PAGE;
                     self.page = Page::Buttons(if next < BUTTONS.len() { next } else { 0 });
                 } else if number == shown + 2 {
-                    settings.buttons.reset();
+                    settings.pads.of_mut(self.in_hand.make).buttons.reset();
                     "Every button is back where it was".clone_into(&mut self.said);
                 }
             }
@@ -1112,6 +1262,58 @@ mod tests {
     }
 
     #[test]
+    fn a_gamepad_gets_its_own_settings_and_shows_where_its_sticks_are() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit4]);
+        press(&mut menu, &mut settings, &[Key::Digit7]);
+        assert!(menu.lines(&settings)[1].starts_with("Use the gamepad first"));
+        menu.know(InHand {
+            make: Some(7),
+            away: Some((0.04, 0.0)),
+            ..InHand::default()
+        });
+        let line = |menu: &Menu, settings: &Settings, at: usize| menu.lines(settings)[at].clone();
+        assert!(line(&menu, &settings, 8).ends_with("every gamepad"));
+        press(&mut menu, &mut settings, &[Key::Digit7, Key::Digit3]);
+        assert_eq!(line(&menu, &settings, 1), "Now 4% and 0% from the middle");
+        press(&mut menu, &mut settings, &[Key::Digit1, Key::Digit6]);
+        assert_eq!(settings.pads.of(Some(7)).move_rest_percent, 20);
+        assert_eq!(settings.pads.every, PadProfile::default());
+        assert!(line(&menu, &settings, 7).ends_with("Driving: a little finer in the middle"));
+        press(&mut menu, &mut settings, &[Key::Digit0]);
+        assert!(line(&menu, &settings, 8).ends_with("this gamepad alone"));
+        // Put back, it still has settings of its own, until those are taken away.
+        press(&mut menu, &mut settings, &[Key::Digit8]);
+        assert_eq!(settings.pads.of(Some(7)), &PadProfile::default());
+        assert!(settings.pads.has_own(7));
+        press(&mut menu, &mut settings, &[Key::Digit7]);
+        assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn tilting_is_offered_only_where_something_feels_it() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit2]);
+        assert_eq!(menu.lines(&settings).len(), 6);
+        press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(settings, Settings::default());
+        let mut in_hand = InHand {
+            can_tilt: true,
+            ..InHand::default()
+        };
+        menu.know(in_hand);
+        press(&mut menu, &mut settings, &[Key::Digit4, Key::Digit5]);
+        assert_eq!(settings.touch.tilting, Tilting::Ground);
+        let lines = menu.lines(&settings);
+        assert!(lines[1].starts_with("Touch the screen"));
+        assert_eq!(lines[5], "4 Tilting steers: on roads and water");
+        assert_eq!(lines[6], "5 Tilted all the way at: 40 degrees");
+        in_hand.lean_deg = Some(-12.4);
+        menu.know(in_hand);
+        assert_eq!(menu.lines(&settings)[1], "Tilted by 12 degrees just now");
+    }
+
+    #[test]
     fn a_button_is_chosen_by_pressing_it_and_start_leaves_it() {
         let (mut menu, mut settings) = (Menu::new(), Settings::default());
         let keys = [Key::Digit3, Key::Digit4, Key::Digit1, Key::Digit3];
@@ -1130,11 +1332,11 @@ mod tests {
         press(&mut menu, &mut settings, &[Key::Digit3]);
         menu.feel(&[down(GamepadButton::Start)], 0.1, &mut settings);
         assert!(!menu.takes_any_button());
-        let now = settings.buttons.button_for(GamepadButton::West);
+        let now = settings.pads.every.buttons.button_for(GamepadButton::West);
         assert_eq!(now, GamepadButton::RightTrigger);
         press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit0]);
         press(&mut menu, &mut settings, &[Key::Digit7]);
-        assert!(settings.buttons.is_usual());
+        assert!(settings.pads.every.buttons.is_usual());
     }
 
     #[test]

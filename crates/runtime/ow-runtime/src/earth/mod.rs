@@ -8,6 +8,7 @@
 //! with null adapters.
 
 mod aim;
+mod air_show;
 mod airliners;
 mod atlas;
 mod bathers;
@@ -26,6 +27,7 @@ mod clear_view;
 mod climb_help;
 mod clouds;
 mod crawlers;
+mod cross;
 mod curtains;
 mod deep;
 mod docks;
@@ -73,6 +75,7 @@ mod plans;
 mod puddles;
 mod rain;
 mod rainbow;
+mod ribbons;
 mod rim;
 mod roam;
 mod run_layer;
@@ -80,6 +83,7 @@ mod runoff;
 mod scope;
 mod seabed;
 mod shade;
+
 mod signals;
 mod skin_files;
 mod skins;
@@ -93,8 +97,10 @@ mod sprinklers;
 mod squirrels;
 mod standing;
 mod studio;
+mod surprises;
 mod swash;
 mod terrain;
+mod tide_pools;
 mod tiles;
 mod tour;
 mod viewer;
@@ -103,6 +109,7 @@ mod waders;
 mod wakes;
 mod welcome;
 mod wheels;
+mod whirls;
 mod wisps;
 mod wrack;
 
@@ -111,6 +118,7 @@ mod wrack;
 /// and fall back to this one for the rest.
 pub const BASE_STATE: &str = "base";
 
+pub use air_show::ShowSite;
 pub use atlas::AtlasLayer;
 pub use built::{BUILT_LAYER, BuiltLayer};
 pub(crate) use built::{street_things, town_errand};

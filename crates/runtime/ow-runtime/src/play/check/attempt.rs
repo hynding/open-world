@@ -68,6 +68,10 @@ const PERSON_HALF_M: f64 = 1.5;
 const BEHIND_SOMEONE_M_S: f64 = 3.0;
 const BEHIND_SOMEONE_FOR_S: f64 = 1.5;
 const ROUND_SOMEONE_M: f64 = 3.0;
+/// The same on a bicycle or motorcycle, which is narrower and keeps to its path, in metres.
+const ROUND_ON_TWO_WHEELS_M: f64 = 2.0;
+/// How far ahead it looks for the side that is free, in metres.
+const LOOKS_ROUND_M: f64 = 25.0;
 const ROUND_SOMEONE_M_S: f64 = 5.0;
 const ROUND_SOMEONE_FOR_S: f64 = 8.0;
 /// How far along its line it steers for: metres.
@@ -147,6 +151,8 @@ pub(super) struct Autopilot {
     /// seconds.
     behind_someone_s: f64,
     round_someone_s: f64,
+    /// How far to the right of its line it goes round them on two wheels, in metres.
+    round_right_m: f64,
     /// Where it was last stuck, and how many times over there it has been.
     stuck_at: Option<(Geodetic, f64)>,
     /// Which side it tries next.
@@ -182,6 +188,7 @@ impl Autopilot {
             another_way_s: 0.0,
             behind_someone_s: 0.0,
             round_someone_s: 0.0,
+            round_right_m: 0.0,
             stuck_at: None,
             side: -1.0,
             landed_s: 0.0,
@@ -343,7 +350,10 @@ impl Autopilot {
             // other way.
             let rounds = self.round_someone_s > 0.0;
             self.round_someone_s -= if rounds { dt } else { 0.0 };
-            let right_m = if rounds {
+            let on_two_wheels = activity == PlayerActivity::Riding;
+            let right_m = if rounds && on_two_wheels {
+                self.round_right_m
+            } else if rounds {
                 -ROUND_SOMEONE_M
             } else if activity == PlayerActivity::Driving {
                 KEEPS_RIGHT_M
@@ -365,7 +375,20 @@ impl Autopilot {
             };
             let giving_way = from_m + speed * BRAKES_FOR_PEOPLE_AT_S;
             let someone = self.sees_ahead(at, people, (giving_way, half_m));
-            if someone && speed < BEHIND_SOMEONE_M_S && activity == PlayerActivity::Driving {
+            if someone && on_two_wheels && !rounds {
+                // There is room beside them on a path, so nobody waits behind them.
+                self.behind_someone_s = 2.0 * BEHIND_SOMEONE_FOR_S;
+                // On the left, unless others are there and none on the right.
+                let is_free = |right_m| {
+                    !self.sees_beside(at, people, (LOOKS_ROUND_M, PERSON_HALF_M), right_m)
+                };
+                let on_right = !is_free(-ROUND_ON_TWO_WHEELS_M) && is_free(ROUND_ON_TWO_WHEELS_M);
+                self.round_right_m = if on_right {
+                    ROUND_ON_TWO_WHEELS_M
+                } else {
+                    -ROUND_ON_TWO_WHEELS_M
+                };
+            } else if someone && speed < BEHIND_SOMEONE_M_S && activity == PlayerActivity::Driving {
                 self.behind_someone_s += dt;
             } else if speed > BEHIND_SOMEONE_M_S {
                 self.behind_someone_s = 0.0;
@@ -424,11 +447,17 @@ impl Autopilot {
 
     /// True when one of `others` is in the way: nearer ahead than so many
     /// metres, and no farther to either side than so many.
-    fn sees_ahead(
+    fn sees_ahead(&self, at: Geodetic, others: &[Geodetic], reach: (f64, f64)) -> bool {
+        self.sees_beside(at, others, reach, 0.0)
+    }
+
+    /// The same so many metres to the right of straight ahead.
+    fn sees_beside(
         &self,
         at: Geodetic,
         others: &[Geodetic],
         (within_m, half_m): (f64, f64),
+        right_m: f64,
     ) -> bool {
         let (sin, cos) = self.track_rad.sin_cos();
         others.iter().any(|car| {
@@ -442,7 +471,7 @@ impl Autopilot {
             let ahead = east * sin + north * cos;
             let aside = east * cos - north * sin;
             // Nearer than a car's length is the car driven.
-            (2.0..within_m).contains(&ahead) && aside.abs() < half_m
+            (2.0..within_m).contains(&ahead) && (aside - right_m).abs() < half_m
         })
     }
 
