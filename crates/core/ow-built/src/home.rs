@@ -339,7 +339,7 @@ impl Home {
 
     /// Its storeys as rooms of the building of a number whose base is `base_m` over the
     /// ellipsoid, in metres, from below.
-    fn as_rooms(&self, building: u32, site: &Site, base_m: f64) -> Vec<HomeRoom> {
+    pub(crate) fn as_rooms(&self, building: u32, site: &Site, base_m: f64) -> Vec<HomeRoom> {
         let mut found = Vec::new();
         for (index, level) in self.levels.iter().enumerate() {
             let next_m = self.levels.get(index + 1).map(|next| next.floor_m);
@@ -363,6 +363,7 @@ impl Home {
                     .map(|(east, north)| site.world(east, north, level.ceiling_m - LAMP_UNDER_M))
                     .collect(),
                 stairs,
+                walls: Vec::new(),
             });
         }
         found
@@ -1035,6 +1036,40 @@ pub struct HomeRoom {
     /// The foot of the stairs up from it and where they come out, in Earth-centred metres, if
     /// there are any.
     pub stairs: Option<(DVec3, DVec3)>,
+    /// The walls round it and within it that are none of the building's outer walls, where the
+    /// building has more than one room on a storey.
+    pub walls: Vec<InnerWall>,
+}
+
+/// A wall, a piece of one beside a doorway, a flight of stairs or the top of a lift's cabin,
+/// inside a building: a flat piece with four corners.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InnerWall {
+    /// One end of its foot, in Earth-centred metres.
+    pub foot: DVec3,
+    /// From there to the other end, in metres.
+    pub along: DVec3,
+    /// From its foot to its top, in metres: straight up for a wall.
+    pub up: DVec3,
+}
+
+impl InnerWall {
+    /// How far along the straight way from one place to another, in Earth-centred metres, it is
+    /// met, 0 to 1, if it is.
+    pub fn met(&self, from: DVec3, to: DVec3) -> Option<f64> {
+        let normal = self.along.cross(self.up);
+        let across = (to - from).dot(normal);
+        if across.abs() < f64::EPSILON {
+            return None;
+        }
+        let share = (self.foot - from).dot(normal) / across;
+        let off = from + (to - from) * share - self.foot;
+        // How far it is along each side, as shares of them.
+        let along = off.cross(self.up).dot(normal) / normal.length_squared();
+        let up = self.along.cross(off).dot(normal) / normal.length_squared();
+        let is_on = [share, along, up].iter().all(|it| (0.0..=1.0).contains(it));
+        is_on.then_some(share)
+    }
 }
 
 /// The rooms of the houses of a tile whose front doors `lost_walls` says stand open, from below.
@@ -1049,8 +1084,7 @@ pub fn home_rooms(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Vec<Home
         let walls = Walls::of(house, &corners, reversed, false);
         let base_m = f64::from(house.base_m);
         if let Some(block) = Block::of(&walls, &corners, &doorway) {
-            let rooms = block.rooms();
-            found.extend(rooms.flat_map(|room| room.as_rooms(building, &site, base_m)));
+            found.extend(block.as_rooms(building, &site, base_m));
             continue;
         }
         let Some(home) = Home::of(&walls, &corners, &doorway) else {
@@ -1066,6 +1100,7 @@ pub fn home_rooms(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Vec<Home
                 ceiling_m: base_m + ceiling_m,
                 lamps: vec![site.world(east, north, ceiling_m - LAMP_UNDER_M)],
                 stairs: None,
+                walls: Vec::new(),
             });
         }
     }

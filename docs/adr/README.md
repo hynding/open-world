@@ -486,3 +486,5 @@ core crate, and any exception to the engineering standards.
 | [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
 | [0980](0980-drivers-fill-up-and-charge.md) | Drivers fill up at gas stations and charge at the kerb |
 | [0981](0981-empty-tanks-flat-tyres-and-tows.md) | Empty tanks, flat tyres and tows |
+| [1060](1060-flats-on-every-storey.md) | Flats on every storey, off halls with stairs |
+| [1061](1061-a-lift-inside.md) | A lift between the halls of a building of flats |

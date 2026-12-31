@@ -126,6 +126,7 @@ use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualitySettings, QualityTier, Resolution};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::f64::consts::FRAC_PI_3;
 
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
@@ -173,6 +174,14 @@ const MAP_MIN_HEIGHT_M: f64 = 1_500.0;
 /// The farthest the near plane may be while the camera follows a player,
 /// in metres: nearer than the player is to the camera in any activity.
 const FOLLOW_NEAR_M: f64 = 0.5;
+/// How near it comes where the camera is beside a wall, in metres, so that the wall is not cut
+/// open at the edge of the picture, and how much of the way to the wall it is.
+const WALLED_NEAR_M: f64 = 0.12;
+const WALLED_NEAR_SHARE: f64 = 0.7;
+/// How high the head of a player is over their feet, and how far from it the camera has to be for
+/// that, in metres: from nearer, the head itself is not to be seen.
+const HEAD_UP_M: f64 = 1.6;
+const PAST_HEAD_M: f64 = 0.55;
 /// The map view looks this far from straight down, in radians, so that
 /// north stays up on screen.
 const MAP_TILT_RAD: f64 = 0.01;
@@ -1783,6 +1792,7 @@ impl EarthViewer {
             heading_rad += travel_m * SHAKE_TURN_RAD_PER_M * (phase * 1.7).sin();
         }
         play.followed = Some(place);
+        let near_m = near_beside_walls_m(place, eye, heading_rad, &wall_m);
         // A change is logged as it happens. The line says how far above the
         // ground the player is only when the finest ground there has come, and
         // what is built on it; a coarse tile can be hundreds of metres out. A
@@ -1975,8 +1985,7 @@ impl EarthViewer {
         }
 
         // High in the air the near plane would otherwise cut the player away.
-        self.camera
-            .set_near_cap((!self.map_on).then_some(FOLLOW_NEAR_M));
+        self.camera.set_near_cap((!self.map_on).then_some(near_m));
         if self.map_on {
             // It stays over the player, from as high as the wheel or two
             // fingers ask for.
@@ -4604,6 +4613,35 @@ impl ClientModule for EarthViewer {
     }
 }
 
+/// How near the near plane has to be, in metres, for a camera at `eye` that looks at a player at
+/// `place` along a heading in radians, so that no wall beside it is cut open. `wall_m` says how
+/// far from one place towards another the first wall is.
+fn near_beside_walls_m(
+    place: Geodetic,
+    eye: Geodetic,
+    heading_rad: f64,
+    wall_m: &dyn Fn(Geodetic, Geodetic) -> Option<f64>,
+) -> f64 {
+    let frame = LocalFrame::at(eye);
+    let head = Geodetic {
+        height_m: place.height_m + HEAD_UP_M,
+        ..place
+    };
+    if head.to_ecef().distance(eye.to_ecef()) < PAST_HEAD_M {
+        return FOLLOW_NEAR_M;
+    }
+    let reach_m = FOLLOW_NEAR_M / WALLED_NEAR_SHARE;
+    // To either side, and a little ahead.
+    let nearest_m = [-FRAC_PI_3, FRAC_PI_3]
+        .into_iter()
+        .filter_map(|aside_rad| {
+            let way = ow_character::heading_vector(heading_rad + aside_rad) * reach_m;
+            wall_m(eye, Geodetic::from_ecef(frame.to_world(way)))
+        })
+        .fold(reach_m, f64::min);
+    (nearest_m * WALLED_NEAR_SHARE).clamp(WALLED_NEAR_M, FOLLOW_NEAR_M)
+}
+
 /// When and where something is, in one line.
 fn told_here(built: Option<&BuiltLayer>, atlas: &AtlasLayer, at: Geodetic, world_s: f64) -> String {
     let near = built.and_then(|built| named_near(built.labels(), at));
@@ -4712,6 +4750,22 @@ fn low_m(appearance: &ow_session::Appearance) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picture_begins_nearer_beside_a_wall_but_not_inside_a_head() {
+        let place = Geodetic::from_degrees(34.0, -118.0, 10.0);
+        let from = |back_m: f64| {
+            let at = LocalFrame::at(place).to_world(DVec3::new(0.0, 1.8, back_m));
+            Geodetic::from_ecef(at)
+        };
+        let near_m = |back_m: f64, wall: Option<f64>| {
+            near_beside_walls_m(place, from(back_m), 0.0, &|_, _| wall)
+        };
+        assert!((near_m(2.0, None) - FOLLOW_NEAR_M).abs() < 1e-9);
+        assert!((near_m(2.0, Some(0.4)) - 0.28).abs() < 1e-9);
+        assert!((near_m(2.0, Some(0.0)) - WALLED_NEAR_M).abs() < 1e-9);
+        assert!((near_m(0.1, Some(0.2)) - FOLLOW_NEAR_M).abs() < 1e-9);
+    }
 
     #[test]
     fn slow_frames_take_in_more_tiles_and_quick_ones_as_many_as_ever() {

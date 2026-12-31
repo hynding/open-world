@@ -18,6 +18,7 @@ use crate::landmarks::make_room;
 use crate::paving::{Flat, is_road_at, laid_at_m};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
+use ow_built::InnerWall;
 use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, ComingDown,
     DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, HouseDoor,
@@ -704,7 +705,7 @@ fn away_m(id: TileId, from: Geodetic) -> f64 {
 }
 
 /// A room people walk into from the street.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Room {
     /// The building it takes up the ground floor of, by its place in the
     /// tile's list.
@@ -721,6 +722,8 @@ struct Room {
     before: DVec3,
     /// Whether it only says where the door of a hall is, whose rooms are told of apart.
     is_a_door: bool,
+    /// The walls round it that are none of the building's outer walls.
+    walls: Arc<[InnerWall]>,
 }
 
 impl Room {
@@ -738,7 +741,15 @@ impl Room {
             ),
             before: from_door(door, -BEFORE_WINDOWS_M.0, BEFORE_WINDOWS_M.1),
             is_a_door: false,
+            walls: Arc::new([]),
         }
+    }
+
+    /// How far along the way from a place in the room to another, in Earth-centred metres, a wall
+    /// inside the building is, 0 to 1, if one is in the way.
+    fn wall_met(&self, from: DVec3, to: DVec3) -> Option<f64> {
+        let met = self.walls.iter().filter_map(|wall| wall.met(from, to));
+        met.min_by(f64::total_cmp)
     }
 
     /// How far along the way from a place in the room to another the ceiling is, 0 to 1, if that
@@ -871,6 +882,7 @@ fn home_rooms(tile: &BuiltTile, breached: &Breached) -> Vec<Room> {
             .get(index + 1)
             .filter(|above| above.building == room.building && above.floor_m > room.floor_m);
         let ceiling_m = above.map_or(room.ceiling_m, |above| above.floor_m);
+        let walls: Arc<[InnerWall]> = room.walls.as_slice().into();
         found.extend(room.lamps.iter().map(|lamp| Room {
             building: room.building,
             floor_m: room.floor_m,
@@ -879,6 +891,7 @@ fn home_rooms(tile: &BuiltTile, breached: &Breached) -> Vec<Room> {
             lamp: *lamp,
             before: *lamp,
             is_a_door: false,
+            walls: walls.clone(),
         }));
     }
     found
@@ -2983,7 +2996,10 @@ impl BuiltLayer {
                         && room.lamp.distance(start) < ROOM_ACROSS_M
                         && drawn.room_stands(room)
                         && room.has(&drawn.buildings, &from))
-                    .then(|| room.ceiling_met(&from, &to))
+                    .then(|| {
+                        let met = [room.ceiling_met(&from, &to), room.wall_met(start, end)];
+                        met.into_iter().flatten().min_by(f64::total_cmp)
+                    })
                     .flatten()
                 });
                 let met = met.chain(ceilings);
@@ -3719,7 +3735,7 @@ mod tests {
         let Ok(built) = built else {
             panic!("the tile is sound");
         };
-        let [room] = built.drawn.rooms[..] else {
+        let [room] = &built.drawn.rooms.clone()[..] else {
             panic!("one shop has one room");
         };
         let place = Geodetic::from_ecef(room.lamp);

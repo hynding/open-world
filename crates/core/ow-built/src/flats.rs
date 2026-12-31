@@ -11,7 +11,9 @@ use crate::entrance::{Doorway, OpenDoors};
 use crate::finish::add_boards;
 use crate::garage::{DoorPart, GARAGE_UP, MOST_GARAGE_UP, Spot};
 use crate::glass::Walls;
-use crate::home::{Home, LEAST_ROOM_M, Level, Placed, SLAB_M, UNDER_ROOF_M, add_box, sides};
+use crate::home::{
+    Home, HomeRoom, InnerWall, LEAST_ROOM_M, Level, Placed, SLAB_M, UNDER_ROOF_M, add_box, sides,
+};
 use crate::lettering::letters;
 use crate::mesh::{
     BuiltMesh, CEILING, FLOOR_LIFT_M, Hole, INSIDE_WALL, Site, WALL_THICKNESS_M, is_reversed,
@@ -413,9 +415,136 @@ impl Block {
 
     /// Every room there is to walk in: the halls from below, and then the flats.
     pub(crate) fn rooms(&self) -> impl Iterator<Item = &Home> {
-        self.halls
-            .iter()
-            .chain(self.open.iter().map(|(_, home)| home))
+        let flats = self.open.iter().map(|(_, home)| home);
+        self.halls.iter().chain(flats)
+    }
+
+    /// Every room there is to walk in, the halls from below and then the flats, with the walls
+    /// between them.
+    pub(crate) fn as_rooms(&self, building: u32, site: &Site, base_m: f64) -> Vec<HomeRoom> {
+        let halls = self.halls.iter().enumerate();
+        let halls = halls
+            .map(|(storey, hall)| (hall, self.walls_round_hall(storey), self.overhead(storey)));
+        let flats = self.open.iter();
+        let flats =
+            flats.map(|(flat, home)| (home, self.walls_round_flat(*flat, home), Vec::new()));
+        let mut found = Vec::new();
+        for (home, walls, overhead) in halls.chain(flats) {
+            for mut room in home.as_rooms(building, site, base_m) {
+                let (low_m, high_m) = (room.floor_m - base_m, room.ceiling_m - room.floor_m);
+                let world = |at: Plan, over_m: f64| site.world(at.0, at.1, low_m + over_m);
+                let upright = walls.iter().map(|(from, to)| InnerWall {
+                    foot: world(*from, 0.0),
+                    along: world(*to, 0.0) - world(*from, 0.0),
+                    up: world(*from, high_m) - world(*from, 0.0),
+                });
+                let overhead = overhead.iter().map(|piece| {
+                    let [foot, beside, top] = piece.map(|(at, over_m)| world(at, over_m));
+                    InnerWall {
+                        foot,
+                        along: beside - foot,
+                        up: top - foot,
+                    }
+                });
+                room.walls = upright.chain(overhead).collect();
+                found.push(room);
+            }
+        }
+        found
+    }
+
+    /// The walls round the hall of a storey, its stairs and its lift, but where a flat stands
+    /// open: each from where to where.
+    fn walls_round_hall(&self, storey: usize) -> Vec<(Plan, Plan)> {
+        let far_m = HALL_M + FLIGHT_DEEP_M;
+        let (between_m, cabin_far_m) = (f64::midpoint(BETWEEN_M.0, BETWEEN_M.1), CABIN_DEEP_M.1);
+        let mut walls = vec![
+            ((ON_M.1, HALL_M), (WIDE_M, HALL_M)),
+            ((0.0, HALL_M), (0.0, CORE_DEEP_M)),
+            ((ON_M.1, HALL_M), (ON_M.1, CORE_DEEP_M)),
+            ((0.0, CORE_DEEP_M), (ON_M.1, CORE_DEEP_M)),
+            ((between_m, HALL_M), (between_m, far_m)),
+            ((CABIN_M.0, HALL_M), (CABIN_M.0, cabin_far_m)),
+            ((CABIN_M.1, HALL_M), (CABIN_M.1, cabin_far_m)),
+            ((CABIN_M.0, cabin_far_m), (CABIN_M.1, cabin_far_m)),
+        ];
+        let is_open = |side: usize| {
+            let number = u8::try_from(storey * 2 + side + 1);
+            number.is_ok_and(|number| self.is_open(number))
+        };
+        let has_passage = self.stacks.iter().flatten().any(|it| it.door.across);
+        let behind = FlatDoor::BEHIND;
+        // The wall along which a door is, how far that goes, and whether the flat is open.
+        let doors = if has_passage {
+            walls.push(((0.0, 0.0), (0.0, HALL_M)));
+            walls.push(((WIDE_M, HALL_M), (WIDE_M, CORE_DEEP_M)));
+            let right_m = WIDE_M + PASSAGE_M;
+            walls.push(((right_m, 0.0), (right_m, CORE_DEEP_M)));
+            vec![(behind, (WIDE_M, right_m), is_open(0))]
+        } else {
+            vec![
+                (FlatDoor::LEFT, (0.0, HALL_M), is_open(0)),
+                (FlatDoor::RIGHT, (0.0, HALL_M), is_open(1)),
+            ]
+        };
+        for (door, (from, to), is_open) in doors {
+            let mut pieces = vec![(from, to)];
+            if is_open {
+                pieces = vec![(from, door.span_m.0), (door.span_m.1, to)];
+            }
+            walls.extend(
+                pieces
+                    .into_iter()
+                    .map(|(from, to)| (door.at(from, 0.0), door.at(to, 0.0))),
+            );
+        }
+        walls
+            .into_iter()
+            .map(|(from, to)| (self.frame.at(from), self.frame.at(to)))
+            .collect()
+    }
+
+    /// What is over people's heads on a storey but its ceiling, as flat pieces: the two flights of
+    /// stairs up from it with the landing between them, and the top of the lift's cabin. Each is
+    /// the two ends of one side and what is over or behind the first of them, with how high each
+    /// is over the floor of the storey, in metres.
+    fn overhead(&self, storey: usize) -> Vec<[(Plan, f64); 3]> {
+        let far_m = HALL_M + FLIGHT_DEEP_M;
+        let piece = |x: Plan, y: Plan, up: Plan| {
+            let at = |x, y| self.frame.at((x, y));
+            [
+                (at(x.0, y.0), up.0),
+                (at(x.1, y.0), up.0),
+                (at(x.0, y.1), up.1),
+            ]
+        };
+        let mut pieces = vec![piece(CABIN_M, CABIN_DEEP_M, (CABIN_HIGH_M, CABIN_HIGH_M))];
+        if let Some((first, second, riser_m)) = self.steps(storey) {
+            let half_m = riser_m * f64::from(first);
+            let next_m = riser_m * f64::from(first + second);
+            pieces.extend([
+                piece(UP_M, (HALL_M, far_m), (0.0, half_m)),
+                piece((UP_M.0, ON_M.1), (far_m, CORE_DEEP_M), (half_m, half_m)),
+                piece(ON_M, (far_m, HALL_M), (half_m, next_m)),
+            ]);
+        }
+        pieces
+    }
+
+    /// The walls round a flat, but for its doorway.
+    fn walls_round_flat(&self, flat: u8, home: &Home) -> Vec<(Plan, Plan)> {
+        let holes: Vec<(Plan, Plan, Hole)> = self.hole_in_flat(flat).into_iter().collect();
+        let mut walls = Vec::new();
+        for (_, foot, along, length_m) in sides(&home.outline) {
+            let at = |along_m: f64| (foot.0 + along.0 * along_m, foot.1 + along.1 * along_m);
+            let mut from_m = 0.0;
+            for hole in crate::home::holes_on(&holes, foot, along) {
+                walls.push((at(from_m), at(hole.0)));
+                from_m = hole.1;
+            }
+            walls.push((at(from_m), at(length_m)));
+        }
+        walls
     }
 
     /// What a flat is called: its storey, counted from the street, and which of those on it it is.
@@ -447,12 +576,15 @@ impl Block {
     }
 
     /// The holes in the insides of the walls of the hall of a storey, each with a place on its
-    /// wall and one metre along that.
-    fn holes_in_hall(&self, storey: usize) -> Vec<(Plan, Plan, Hole)> {
+    /// wall and one metre along that: with the doors of the flats that stand open, or of `all`.
+    fn holes_in_hall(&self, storey: usize, all: bool) -> Vec<(Plan, Plan, Hole)> {
         let Level { floor_m, ceiling_m } = self.level(storey);
         let up = (floor_m, floor_m + FLAT_DOOR_HIGH_M);
-        let open = self.open.iter().filter_map(|(flat, _)| self.door_of(*flat));
-        let mut holes: Vec<(Plan, Plan, Hole)> = open
+        let doors = self
+            .numbers()
+            .filter(|flat| all || self.is_open(*flat))
+            .filter_map(|flat| self.door_of(flat));
+        let mut holes: Vec<(Plan, Plan, Hole)> = doors
             .filter(|(on, _)| *on == storey)
             .map(|(_, door)| door.hole(&self.frame, true, up))
             .collect();
@@ -487,9 +619,11 @@ impl Block {
     ) {
         for (storey, hall) in self.halls.iter().enumerate() {
             let mut holes = inner.to_vec();
-            holes.extend(self.holes_in_hall(storey));
+            holes.extend(self.holes_in_hall(storey, false));
             hall.add_bare(mesh, site, &holes, HALL_FLOOR);
             if sees && near {
+                // No board runs across a door that is shut.
+                holes.extend(self.holes_in_hall(storey, true));
                 self.add_hall_boards(mesh, site, hall, &holes);
             }
         }
@@ -1326,6 +1460,54 @@ mod tests {
             assert!(met(&shut, eye, eye + into).is_some(), "{flat:?}");
             let open = solid_as(&tile, &|_| with_hall(OPEN, &[flat.number]), &|_| &[]);
             assert!(met(&open, eye, eye + into).is_none(), "{flat:?}");
+        }
+    }
+
+    #[test]
+    fn the_walls_round_a_hall_and_a_flat_are_told_of_but_for_open_doors() {
+        let tile = block();
+        let found = inside(&tile);
+        let flat = found.flats[0];
+        let up = flat.door.normalize_or(DVec3::Y);
+        let eye = found.storeys[flat.storey].middle + up * 1.2;
+        let beyond = eye + (flat.door + up * 1.2 - eye) * 1.8;
+        let is_met = |record: u64, from: DVec3, to: DVec3| {
+            let rooms = home_rooms(&tile, &|_| record);
+            let walls = rooms.iter().flat_map(|room| &room.walls);
+            walls.into_iter().any(|wall| wall.met(from, to).is_some())
+        };
+        let (shut, open) = (with_hall(OPEN, &[]), with_hall(OPEN, &[flat.number]));
+        assert!(is_met(shut, eye, beyond) && is_met(shut, beyond, eye));
+        assert!(!is_met(open, eye, beyond) && !is_met(open, beyond, eye));
+        // The lift's cabin and the wall of the other flat.
+        assert!(is_met(open, eye, found.storeys[0].cabin + up * 1.2));
+        assert!(is_met(open, eye, eye - (beyond - eye)));
+    }
+
+    #[test]
+    fn a_flight_of_stairs_is_told_of_as_a_wall_that_leans() {
+        let tile = block();
+        let found = inside(&tile);
+        let rooms = home_rooms(&tile, &|_| with_hall(OPEN, &[]));
+        let way = &found.storeys[1].way_up;
+        let up = way[0].normalize_or(DVec3::Y);
+        let is_met = |from: DVec3, to: DVec3| {
+            let walls = rooms[1].walls.iter();
+            walls.into_iter().any(|wall| wall.met(from, to).is_some())
+        };
+        let flights: Vec<_> = way
+            .windows(2)
+            .filter(|turn| (turn[1] - turn[0]).dot(up) > 1.0)
+            .collect();
+        assert_eq!(flights.len(), 2);
+        let cabin = found.storeys[1].cabin;
+        assert!(is_met(cabin + up * 1.6, cabin + up * 2.4), "it has a top");
+        for flight in flights {
+            let middle = flight[0].lerp(flight[1], 0.5);
+            assert!(is_met(middle - up * 0.8, middle + up * 0.8));
+            // The look along it from over the shoulder is free.
+            let back = flight[0] + (flight[1] - flight[0]) * 0.2;
+            assert!(!is_met(middle + up * 1.6, back + up * 1.9));
         }
     }
 

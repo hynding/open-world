@@ -123,7 +123,7 @@ pub use hall::{
     hall_room_m, halls,
 };
 pub use hedge::hedges_mesh;
-pub use home::{HomeRoom, home_rooms};
+pub use home::{HomeRoom, InnerWall, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
 pub use household::{HomeInside, HomeSpot, HomeSpotKind, home_inside};
 pub use ladder::{Ladder, ladders};
