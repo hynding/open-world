@@ -807,7 +807,7 @@ impl Builder {
                 }
             }
             Key::Z => return self.step_back(true, store.as_deref_mut()),
-            Key::Y => return self.step_back(false, store.as_deref_mut()),
+            Key::Y => return self.step_back(false, store),
             Key::F => {
                 self.page = Some(Page::Groups);
             }
@@ -1312,7 +1312,7 @@ impl Builder {
                 self.page = Some(Page::Main);
             }
             Act::Copy(number) => {
-                let text = around.up.get(&number).map(|up| copy_of(up));
+                let text = around.up.get(&number).map(copy_of);
                 let words = self.take_in(text.as_slice(), store);
                 self.hint = words;
             }
