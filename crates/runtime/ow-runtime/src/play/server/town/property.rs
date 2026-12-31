@@ -1041,7 +1041,7 @@ impl PlayServer {
                 } else {
                     Until::Evening
                 };
-                match self.falls_asleep(peer, until) {
+                match self.falls_asleep(peer, until, self.bed_behind(house.door)) {
                     Some(cannot) => (doing, cannot),
                     None => return,
                 }

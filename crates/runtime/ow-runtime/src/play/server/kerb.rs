@@ -905,7 +905,8 @@ impl PlayServer {
         let alarm = alarm_words(is_heard);
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
         if let Some(player) = self.players.get_mut(&peer) {
-            player.said = Some((format!("This is someone's car.{alarm}{law}"), until));
+            let stops = if is_heard { " C with E stops it." } else { "" };
+            player.said = Some((format!("This is someone's car.{alarm}{stops}{law}"), until));
         }
         true
     }

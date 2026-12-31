@@ -6,6 +6,7 @@
 
 use super::super::bench::{Bench, BenchWay};
 use super::super::damage::StandingKey;
+use super::sleep::Bed;
 use super::tables::Dining;
 use super::{
     KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, guises, identity,
@@ -810,7 +811,7 @@ impl PlayServer {
             return "You do not have the money for that.".to_owned();
         }
         if let Some(until) = until
-            && let Some(cannot) = self.falls_asleep(peer, until)
+            && let Some(cannot) = self.falls_asleep(peer, until, Bed::OutOfSight)
         {
             return cannot;
         }

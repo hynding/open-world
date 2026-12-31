@@ -202,6 +202,17 @@ pub fn check_kerb(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KerbRepo
         told.contains("Its alarm goes off.") && flashing.iter().any(|it| it.to_right),
         || format!("the car's alarm did not go off: {told:?} {flashing:?}"),
     )?;
+    // Down to its wires, and it is quiet.
+    session.set(|input| (input.crouch, input.use_presses) = (true, input.use_presses + 1));
+    session.run("stopping the alarm", 0.3)?;
+    session.set(|input| input.crouch = false);
+    let status = session.status();
+    // That of the car they ran into may still sound.
+    let flashes = |signal: &ow_session::Signal| Some(signal.id) == status.follow;
+    expect(
+        !status.signals.iter().any(flashes) && status.activity == Driving,
+        || format!("the alarm did not stop: {status:?}"),
+    )?;
     let after = watch(&session);
     expect(after.taken == 1 && after.awake == 2, || {
         format!("{} taken and {} awake", after.taken, after.awake)

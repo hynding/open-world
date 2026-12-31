@@ -543,3 +543,8 @@ core crate, and any exception to the engineering standards.
 | [1152](1152-lives-go-on-over-the-years.md) | People move house, change jobs and grow older over the years |
 | [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
 | [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |
+| [1220](1220-sleepers-lie-in-their-beds.md) | Whoever sleeps at home is seen lying in bed |
+| [1221](1221-friends-go-up-on-the-line.md) | A friend can go up on the line of a helicopter |
+| [1222](1222-car-alarms-are-stopped.md) | A car alarm stops when somebody stops it |
+| [1224](1224-hot-air-over-fires.md) | The air trembles over fires |
+| [1225](1225-solar-panels-on-roofs.md) | Some houses have solar panels |

@@ -3983,6 +3983,9 @@ impl PlayServer {
         if let Some(prompt) = self.rescue_prompt(peer, player) {
             return prompt;
         }
+        if let Some(prompt) = self.friend_line_prompt(peer, player, physics) {
+            return prompt;
+        }
         if let Some(prompt) = self.far_prompt(peer, player) {
             return prompt;
         }
@@ -4053,6 +4056,8 @@ impl PlayServer {
         }) {
             if self.car_tow_near(player).is_some() {
                 "Press E to drive, or C with E to untie the rope".to_owned()
+            } else if self.can_stop_alarm(player) {
+                "Press E to drive, or C with E to stop its alarm".to_owned()
             } else {
                 "Press E to drive".to_owned()
             }
@@ -4536,11 +4541,16 @@ impl PlayServer {
             if let Some(on) = player.on_rings {
                 transform = on.hangs;
             }
-            if player.composure.is_flat() {
+            let bed = player.asleep.map_or(town::Bed::None, |asleep| asleep.bed());
+            let lies = match bed {
+                town::Bed::Seen(feet, heading_rad) => Some((feet, heading_rad)),
+                _ => (player.composure.is_flat())
+                    .then_some((player.place, player.character.facing_rad)),
+            };
+            if let Some((mut lying, heading_rad)) = lies {
                 // Flat on their back, half a body's depth off the ground.
-                let mut lying = player.place;
                 lying.height_m += LYING_LIFT_M;
-                let upright = Self::person_transform(lying, player.character.facing_rad);
+                let upright = Self::person_transform(lying, heading_rad);
                 let back = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2).as_quat();
                 transform = upright.with_rotation(upright.rotation * back);
             }
@@ -4561,7 +4571,8 @@ impl PlayServer {
             if !is_placed
                 && let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
             {
-                let wanted = if standing { look } else { Appearance::Hidden };
+                let is_seen = standing && bed != town::Bed::OutOfSight;
+                let wanted = if is_seen { look } else { Appearance::Hidden };
                 if *appearance != wanted {
                     *appearance = wanted;
                 }
