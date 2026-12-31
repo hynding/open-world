@@ -83,12 +83,26 @@ pub enum NoiseKind {
     Asks,
     /// A garage door began to open or shut.
     GarageDoor,
+    /// A hitch or a hook was made fast, or let go.
+    Clank,
+    /// A winch takes a line in. It is said anew each second that it does.
+    Winch,
+    /// Somebody rang at a front door.
+    DoorBell,
+    /// A phone told its owner something.
+    Buzz,
+    /// Somebody who cannot get away from where they are called for help.
+    Help,
+    /// A cat was stroked and likes it.
+    Purr,
+    /// An animal ate out of somebody's hand.
+    Crunch,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 21] = [
+    const PLAIN: [(Self, Recipe); 28] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -110,6 +124,13 @@ impl NoiseKind {
         (Self::Says, Recipe::Talk),
         (Self::Asks, Recipe::Ask),
         (Self::GarageDoor, Recipe::GarageMotor),
+        (Self::Clank, Recipe::Clank),
+        (Self::Winch, Recipe::Winch),
+        (Self::DoorBell, Recipe::DoorBell),
+        (Self::Buzz, Recipe::Buzz),
+        (Self::Help, Recipe::Help),
+        (Self::Purr, Recipe::Purr),
+        (Self::Crunch, Recipe::Crunch),
     ];
 
     fn numbers(self) -> [u8; 3] {

@@ -126,12 +126,19 @@ pub(crate) struct Crawlers {
     drawn: Option<Drawn>,
     ink: Option<Drawn>,
     count: usize,
+    /// Where crabs took fright of late, in Earth-centred metres.
+    fled: Vec<DVec3>,
 }
 
 impl Crawlers {
     /// How many are drawn.
     pub(crate) fn count(&self) -> usize {
         self.count
+    }
+
+    /// Where crabs took fright since this was last asked, in Earth-centred metres.
+    pub(crate) fn take_fled(&mut self) -> Vec<DVec3> {
+        std::mem::take(&mut self.fled)
     }
 
     /// Draws them round `eye` at `seconds` of the world's clock, in a sea that stands at
@@ -184,6 +191,7 @@ impl Crawlers {
             let scare = self.scares.get(&home.seed).copied();
             let scare = scare.filter(|scare| !crab_is_calm(scare, seconds));
             let now = crab(home.seed, seconds, scare.as_ref());
+            let was_calm = scare.is_none();
             let scare = frightened(
                 (now.at_m, middle),
                 (CRAB_SHY_M, false),
@@ -194,6 +202,9 @@ impl Crawlers {
             );
             keep(&mut self.scares, home.seed, scare);
             let is_shore = home.at.height_m > level_m - 0.8;
+            if was_calm && scare.is_some() && is_shore && now.sunk < 1.0 {
+                self.fled.push(home.at.to_ecef());
+            }
             if now.sunk < 1.0
                 && let Some(at) = on_the_floor(home, now.at_m, &frame, ground_m)
             {

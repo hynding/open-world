@@ -13,6 +13,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::NetId;
+use ow_sound::NoiseKind;
 use ow_vehicles::{CarControls, CarKind, CarRules, HitchRules, Hung, draws};
 
 /// How long a player is told what came of it, in seconds.
@@ -381,6 +382,8 @@ impl PlayServer {
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
         if let Some(player) = self.players.get_mut(&peer) {
             player.said = Some((words, until));
+            let at = player.place.to_ecef();
+            self.noise.make(NoiseKind::Clank, at, 0.0);
         }
     }
 
@@ -474,6 +477,7 @@ impl PlayServer {
             hitches,
             cars,
             props,
+            noise,
             ..
         } = self;
         let Hitches { rules, held, watch } = hitches;
@@ -508,6 +512,7 @@ impl PlayServer {
             };
             if rules.enabled < 0.5 || off.length() > rules.lets_go_m {
                 torn += 1;
+                noise.make(NoiseKind::Clank, ball, 0.0);
                 return false;
             }
             let mass_kg = second.made.mass_kg;

@@ -9,6 +9,7 @@
 
 mod air;
 mod brought;
+mod filmed;
 mod mixer;
 mod others;
 mod own;
@@ -18,14 +19,17 @@ mod talk;
 mod worn;
 
 pub(crate) use brought::LONGEST_S as LONGEST_MOD_SOUND_S;
-pub use scene::{Around, Block, Creek, FixedSound, FromMods, Ride, Shut, SoundScene, Underfoot};
+pub(crate) use filmed::{FILM_SOUND_HZ, FilmSound};
+pub use scene::{
+    Around, Block, Creek, Filmed, FixedSound, FromMods, Ride, Shut, SoundScene, Underfoot,
+};
 
 use crate::ClientPorts;
 use crate::earth::TileInbox;
 use mixer::{Mixer, Sounding};
 use ow_port_audio::{AudioBus, AudioPort, Space};
 use ow_session::PlayerActivity;
-use ow_sound::{EarRules, NoiseKind};
+use ow_sound::{EarRules, NoiseKind, Recipe};
 
 /// A splash this near the player is their own, which is played already, in
 /// metres.
@@ -104,6 +108,29 @@ impl WorldSound {
         }
     }
 
+    /// The sound of a film that is written, onto a tape that was just opened beside what is
+    /// heard through this: with the same sounds, and as a film is heard by anybody.
+    fn onto_tape(&self) -> Self {
+        let mut sound = Self::new(Hearing::default());
+        sound.mixer.goes_onto_tape(&self.mixer);
+        sound
+    }
+
+    /// Forgets where everything was, for a moment that does not follow on the one before.
+    /// What goes on sounding ends unless it is there as well.
+    pub(crate) fn cut(&mut self) {
+        self.own = own::Own::default();
+        self.others = others::Others::default();
+        self.air = air::Air::default();
+        self.mixer.cut();
+    }
+
+    /// Plays nothing in this frame.
+    pub(crate) fn rest(&mut self, audio: &mut dyn AudioPort, scene: &SoundScene<'_>) {
+        self.mixer.cut();
+        self.mixer.play(audio, scene, None);
+    }
+
     /// Has the sounds that will be wanted made beside the frame, where jobs are
     /// run there. It is to be called once a frame.
     pub fn make_beside(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
@@ -160,11 +187,22 @@ impl WorldSound {
             self.space = Some(scene.around.space);
             audio.set_space(scene.around.space);
         }
+        if scene.film.is_some_and(|film| film.pace <= 0.0) {
+            // A picture that stands still makes no sound.
+            self.rest(audio, scene);
+            return;
+        }
         if scene.status.activity != PlayerActivity::Waiting {
-            self.own.sound(scene, &mut self.mixer);
+            // Whoever is filmed is heard among the others.
+            if scene.film.is_none() {
+                self.own.sound(scene, &mut self.mixer);
+            }
             let passing = self.others.sound(scene, &mut self.mixer);
             talk::sound(scene, self.others.standing(), &mut self.mixer);
-            self.radios.sound(scene, &passing, &mut self.mixer);
+            // A song that is slowed down is none.
+            if scene.film.is_none_or(|film| film.pace == 1.0) {
+                self.radios.sound(scene, &passing, &mut self.mixer);
+            }
             self.air.sound(scene, &mut self.mixer);
             self.hear_noises(scene);
             self.mixer.brought.sound(scene, audio);
@@ -184,6 +222,11 @@ impl WorldSound {
         self.radios.turn = by;
     }
 
+    /// The player's phone takes a picture.
+    pub fn takes_picture(&mut self) {
+        self.mixer.exactly_once(own::interface(Recipe::Shutter));
+    }
+
     /// Lines to show: the station just tuned to, and for a player who asked
     /// for it what was heard of late.
     pub fn captions(&self) -> Vec<String> {
@@ -200,18 +243,26 @@ impl WorldSound {
     fn hear_noises(&mut self, scene: &SoundScene<'_>) {
         for noise in scene.noises {
             let away_m = noise.at.distance(scene.ear.translation);
-            if noise.kind == NoiseKind::Splash && away_m < OWN_WITHIN_M {
+            let is_own = noise.kind == NoiseKind::Splash && away_m < OWN_WITHIN_M;
+            if is_own && scene.film.is_none() {
                 continue;
             }
             let voice = match noise.kind {
-                NoiseKind::Says | NoiseKind::Asks => talk::voice_at(scene, noise.at),
+                NoiseKind::Says | NoiseKind::Asks | NoiseKind::Help => {
+                    talk::voice_at(scene, noise.at)
+                }
                 _ => 1.0,
             };
             for voicing in noise.voicings() {
                 let mut sounding = Sounding::at(voicing.recipe, noise.at);
                 sounding.level_db = voicing.level_db;
                 sounding.pitch = voicing.pitch * voice;
-                self.mixer.once(sounding);
+                if noise.kind == NoiseKind::Winch {
+                    // Each goes on where the one before ends.
+                    self.mixer.exactly_once(sounding);
+                } else {
+                    self.mixer.once(sounding);
+                }
             }
         }
     }

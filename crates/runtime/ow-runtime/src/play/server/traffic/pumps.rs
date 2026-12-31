@@ -105,9 +105,6 @@ pub struct RefuelWatch {
     pub filled: u32,
     /// The longest a car has waited on a forecourt for its way to be clear, in seconds.
     pub longest_wait_s: f64,
-    /// The nearest a car has come to something that stands on a forecourt, from its middle
-    /// line, in metres.
-    pub nearest_m: Option<f64>,
     /// How many cars that drivers left at the kerb are being charged there, and how many
     /// times one was plugged in.
     pub charging: usize,

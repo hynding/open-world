@@ -9,13 +9,16 @@ use ow_session::{
     Appearance, Guise, NetId, PlayerActivity, ReplicatedEntity, read_look, read_weather,
     write_look, write_weather,
 };
+use ow_sound::{MOST_NOISES, Noise, Noises};
 use ow_weather::Weather;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The first four bytes of a moment that is kept.
 const TAKE_MAGIC: [u8; 4] = *b"OWMO";
-/// The version of the format this build writes and reads.
-const TAKE_FORMAT_VERSION: u64 = 1;
+/// The version of the format this build writes, and the oldest it reads: in the first nothing
+/// was said of what was heard.
+const TAKE_FORMAT_VERSION: u64 = 2;
+const OLDEST_VERSION: u64 = 1;
 /// How finely places are written, in steps to a metre, and times, in steps to a second.
 const STEPS_PER_M: f32 = 200.0;
 const STEPS_PER_S: f64 = 100.0;
@@ -78,6 +81,8 @@ pub(crate) struct Take {
     pub(super) origin: DVec3,
     pub(super) scenes: Vec<Scene>,
     pub(super) tracks: Vec<Track>,
+    /// What the server said was heard, and when, in seconds, in the order of their times.
+    pub(super) noises: Vec<(f64, Noise)>,
 }
 
 /// What there is to see of a moment at one time.
@@ -157,6 +162,15 @@ impl Take {
         })
     }
 
+    /// What was heard after `from_s` and up to `to_s`, in seconds after its beginning.
+    pub(crate) fn noises(&self, from_s: f64, to_s: f64) -> impl Iterator<Item = Noise> + '_ {
+        let first = self.noises.partition_point(|(at_s, _)| *at_s <= from_s);
+        let noises = self.noises.iter().skip(first);
+        noises
+            .take_while(move |(at_s, _)| *at_s <= to_s)
+            .map(|(_, noise)| *noise)
+    }
+
     /// The moment as bytes.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut w = ByteWriter::new();
@@ -207,6 +221,18 @@ impl Take {
                 w.u32(turned_small(note.rotation));
             }
         }
+        // Those heard at one time are written together, as they are sent.
+        let together: Vec<&[(f64, Noise)]> = self
+            .noises
+            .chunk_by(|a, b| steps(a.0) == steps(b.0))
+            .flat_map(|alike| alike.chunks(MOST_NOISES))
+            .collect();
+        w.varint(together.len() as u64);
+        for noises in together {
+            w.varint(noises.first().map_or(0, |(at_s, _)| steps(*at_s)));
+            let noises = noises.iter().map(|(_, noise)| *noise).collect();
+            w.bytes(&Noises { noises }.encode());
+        }
         w.into_bytes()
     }
 
@@ -219,7 +245,7 @@ impl Take {
             }
         }
         let version = r.varint()?;
-        if version != TAKE_FORMAT_VERSION {
+        if !(OLDEST_VERSION..=TAKE_FORMAT_VERSION).contains(&version) {
             return Err(WireError::UnsupportedVersion(
                 version.min(u64::from(u32::MAX)) as u32,
             ));
@@ -280,11 +306,20 @@ impl Take {
             }
             tracks.push(Track { who, looks, notes });
         }
+        let mut noises = Vec::new();
+        if version > OLDEST_VERSION {
+            for _ in 0..r.count(2)? {
+                let at_s = seconds(r.varint()?);
+                let heard = Noises::decode(r.bytes()?)?.noises;
+                noises.extend(heard.into_iter().map(|noise| (at_s, noise)));
+            }
+        }
         let take = Self {
             seconds: long_s,
             origin,
             scenes,
             tracks,
+            noises,
         };
         if take.makes_sense() {
             Ok(take)
@@ -298,6 +333,7 @@ impl Take {
         self.origin.is_finite()
             && !self.scenes.is_empty()
             && (self.scenes.iter()).all(|scene| (scene.world_s + scene.sea_s).is_finite())
+            && (self.noises.windows(2)).all(|pair| pair[0].0 <= pair[1].0)
             && (self.scenes.windows(2)).all(|pair| pair[0].from_s <= pair[1].from_s)
             && (self.tracks.windows(2)).all(|pair| pair[0].who < pair[1].who)
             && self.tracks.iter().all(|track| {

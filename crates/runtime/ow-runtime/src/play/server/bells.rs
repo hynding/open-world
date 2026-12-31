@@ -215,14 +215,16 @@ impl PlayServer {
     }
 
     /// The same as [`Self::offend_if_seen`] for harm to a building, whose alarm tells of it when
-    /// nobody saw it.
+    /// nobody saw it, and so does whoever is at home there.
     pub(super) fn offend_at_building(
         &mut self,
         peer: PeerId,
         key: BuildingKey,
         context: &mut ServerContext<'_>,
     ) -> &'static str {
-        if self.bells.rings(BellKind::Burglar, key) {
+        let seconds = context.clock.simulated_seconds();
+        let is_heard = self.is_heard_at_home(key, peer, seconds);
+        if is_heard || self.bells.rings(BellKind::Burglar, key) {
             self.offend(peer, Offence::Damage, context)
         } else {
             self.offend_if_seen(peer, Offence::Damage, context)

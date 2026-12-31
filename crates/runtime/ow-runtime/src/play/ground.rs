@@ -15,8 +15,8 @@ use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins, Lift,
     MailStop, ParkingRoom, ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh,
-    deck_height_m, docks_solid, door_steps, forecourts, front_paths_of_houses, halls, has_docks,
-    house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
+    deck_height_m, docks_solid, door_steps, flat_doors, forecourts, front_paths_of_houses, halls,
+    has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
     street_lights,
 };
 use ow_geo::{Geodetic, TileId};
@@ -120,6 +120,8 @@ pub(super) struct BuiltWork {
     pub(super) bins: Vec<KerbBins>,
     /// The front doors of its houses.
     pub(super) doors: Vec<HouseDoor>,
+    /// The front doors of the flats on the ground floors of its larger buildings.
+    pub(super) flats: Vec<HouseDoor>,
     /// The windows of its shops.
     pub(super) windows: Vec<ShopWindow>,
     /// Around each of its buildings: a place in Earth-centred metres and how far the walls are
@@ -155,7 +157,10 @@ impl Collidable for BuiltTile {
         },
         |tile, work| work.posts.extend(posts_beside(tile)),
         |tile, work| work.parking = Some(Arc::new(ParkingRoom::new(tile))),
-        |tile, work| work.doors = house_doors(tile),
+        |tile, work| {
+            work.doors = house_doors(tile);
+            work.flats = flat_doors(tile);
+        },
         |tile, work| work.bins = kerb_bins_before(tile, &work.doors),
         |tile, work| work.mail = mail_on_foot(tile, &work.doors, &work.bins),
         |tile, work| work.paths = front_paths_of_houses(tile),

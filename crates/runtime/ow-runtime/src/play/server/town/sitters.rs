@@ -59,8 +59,10 @@ impl Person {
 
     /// Whether they sit now.
     pub(super) fn sits(&self) -> bool {
-        self.rest
-            .is_some_and(|rest| matches!(rest.stage, Stage::Sitting(_)))
+        self.sits_at_home()
+            || self
+                .rest
+                .is_some_and(|rest| matches!(rest.stage, Stage::Sitting(_)))
     }
 
     /// Draws them sitting, or on their feet again.

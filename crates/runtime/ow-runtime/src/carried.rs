@@ -14,6 +14,9 @@ use std::f32::consts::FRAC_PI_2;
 const LONG_M: f32 = 0.6;
 /// How far up the far end of something long is held, in radians.
 const HELD_UP_RAD: f32 = 0.6;
+/// How far out to the side the far end of something long is held, in radians, so that it shows
+/// beside whoever holds it from behind them too.
+const HELD_OUT_RAD: f32 = 0.45;
 /// How much of something held is behind the hand, in metres at most.
 const BEHIND_HAND_M: f32 = 0.1;
 /// How far up from its lower end something upright is held, as a share of its height.
@@ -59,13 +62,13 @@ fn on_figure(
         }
         CarriedAt::Hand => {
             let hand = hand_of(kind, h);
-            let up_rad = match kind {
-                StandIn::Striking => 0.0,
-                StandIn::Guarding => FRAC_PI_2,
-                _ if thing.z > LONG_M => HELD_UP_RAD,
-                _ => 0.0,
+            let (up_rad, out_rad) = match kind {
+                StandIn::Striking => (0.0, 0.0),
+                StandIn::Guarding => (FRAC_PI_2, 0.0),
+                _ if thing.z > LONG_M => (HELD_UP_RAD, HELD_OUT_RAD),
+                _ => (0.0, 0.0),
             };
-            let turned = Quat::from_rotation_x(up_rad);
+            let turned = Quat::from_rotation_y(-out_rad) * Quat::from_rotation_x(up_rad);
             let ahead = thing.z * 0.5 - (thing.z * 0.5).min(BEHIND_HAND_M);
             (hand + turned.rotate(Vec3::new(0.0, 0.0, -ahead)), turned)
         }
@@ -154,7 +157,10 @@ mod tests {
     #[test]
     fn a_bat_goes_with_the_arm() {
         let of = |kind| on_figure(kind, BUILD, CarriedAt::Hand, (BAT, false)).unwrap();
-        let (carried, _) = of(StandIn::Person);
+        let (carried, held) = of(StandIn::Person);
+        // Its far end shows beside the shoulder, for whoever looks from behind.
+        let far_end = carried + held.rotate(Vec3::Z * (-BAT.z * 0.5));
+        assert!(far_end.x > BUILD.x * 0.5 + 0.1, "{far_end:?}");
         let (struck, along) = of(StandIn::Striking);
         let (guarding, _) = of(StandIn::Guarding);
         // Ahead of the fist in a blow, and above the forearm in a guard.

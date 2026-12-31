@@ -16,6 +16,7 @@ use crate::play::{CompanyWatch, RoundWatch, TillWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::OnFoot;
 use ow_session::{PlayerStatus, SaveGame};
+use ow_sound::NoiseKind;
 
 /// The door of the shop, in metres north of the start, and how far inside the player stands to
 /// be served.
@@ -154,6 +155,8 @@ fn brings_orders(session: &mut Session) -> Result<(usize, i64), String> {
         session.set(|input| input.use_presses += 1);
         session.run("handing the order over", 0.3)?;
         let said = session.status().prompt;
+        let rings = super::sound::said(session, NoiseKind::DoorBell);
+        expect(rings >= 1, || "nobody rang at the door".to_owned())?;
         expect(said.contains("Here is $"), || {
             format!("whoever took the order said {said:?}")
         })?;

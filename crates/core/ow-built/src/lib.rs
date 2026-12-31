@@ -39,6 +39,7 @@ mod hall;
 mod hedge;
 mod home;
 mod house_number;
+mod household;
 mod interior;
 mod ladder;
 mod leaves;
@@ -89,7 +90,8 @@ pub use docks::{
     docks_solid, has_docks, is_a_boat, open_boat, open_boat_in_pieces,
 };
 pub use entrance::{
-    HouseDoor, Lift, add_entrances, door_steps, door_treads, home_deep_m, house_doors, lifts,
+    HouseDoor, Lift, add_entrances, door_steps, door_treads, flat_doors, home_deep_m, house_doors,
+    lifts,
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{
@@ -116,6 +118,7 @@ pub use hall::{
 pub use hedge::hedges_mesh;
 pub use home::{HomeRoom, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
+pub use household::{HomeInside, HomeSpot, HomeSpotKind, home_inside};
 pub use ladder::{Ladder, ladders};
 pub use leaves::{LeafPicture, leaf_picture};
 pub use lettering::add_shop_names;

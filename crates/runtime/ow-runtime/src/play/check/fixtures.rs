@@ -79,7 +79,7 @@ fn watch(session: &Session) -> FixtureWatch {
 }
 
 /// Walks up to a place, slower as it comes near, and stands still there.
-fn step_to(
+pub(super) fn step_to(
     session: &mut Session,
     what: &str,
     (east_m, north_m): (f64, f64),
