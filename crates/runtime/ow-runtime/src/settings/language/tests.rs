@@ -756,8 +756,10 @@ fn building_a_place_is_in_every_book() {
         ow_mods::LayoutError::HoldsMore,
     ];
     let kit = ow_mods::kit().iter();
-    let kit = kit.flat_map(|group| {
-        std::iter::once(group.title).chain(group.models.iter().map(|model| model.about))
+    let kit = kit.flat_map(|theme| {
+        let groups = theme.groups.iter().map(|group| group.title);
+        let models = theme.models().map(|model| model.about);
+        std::iter::once(theme.title).chain(groups).chain(models)
     });
     let lines: Vec<String> = (own.into_iter())
         .chain(of_the_core.map(ow_mods::LayoutError::words))

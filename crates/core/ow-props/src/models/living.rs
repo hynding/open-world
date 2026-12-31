@@ -2,6 +2,7 @@
 //! Each stands on the floor at zero, with its back to a wall and its front away from the hand.
 
 use super::{IRON, RUBBER, STEEL, WHITE, WOOD, at, lathe, lying};
+use crate::glow::{FIRE, GLOW};
 use crate::solid::{Color, Solid, round, shade};
 use ow_math::{Quat, Vec3};
 use std::f32::consts::TAU;
@@ -11,7 +12,6 @@ const LINEN: Color = [0.8, 0.77, 0.7, 1.0];
 const BRASS: Color = [0.62, 0.42, 0.12, 1.0];
 const LEAF: Color = [0.06, 0.2, 0.05, 1.0];
 const EARTH: Color = [0.06, 0.035, 0.02, 1.0];
-const GLOW: Color = [0.95, 0.8, 0.52, 1.0];
 
 /// Four legs that spread a little toward the floor.
 fn legs(it: &mut Solid, (x, z): (f32, f32), high: f32, radius: f32, color: Color) {
@@ -1008,9 +1008,9 @@ pub(crate) fn fireplace(it: &mut Solid, color: Color) {
         });
     }
     for (x, high, tone) in [
-        (-0.08, 0.2, [1.0, 0.42, 0.05, 1.0]),
-        (0.07, 0.24, [1.0, 0.55, 0.1, 1.0]),
-        (0.0, 0.3, [1.0, 0.75, 0.25, 1.0]),
+        (-0.08, 0.2, FIRE[0]),
+        (0.07, 0.24, FIRE[1]),
+        (0.0, 0.3, FIRE[2]),
     ] {
         it.turned(
             (at(x, 0.2, 0.0), Vec3::Y),

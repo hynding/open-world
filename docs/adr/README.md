@@ -498,3 +498,6 @@ core crate, and any exception to the engineering standards.
 | [1030](1030-work-is-told-where-a-mission-is.md) | Work is told where a mission is, and shown on the small map |
 | [1031](1031-people-of-a-mission-turn-to-the-player.md) | The people of a mission look at the player, walk briskly and are kept apart from failures |
 | [1032](1032-rides-say-when-they-leave.md) | Rides say when they leave, and are seen from where they look best |
+| [1040](1040-a-piece-can-be-a-model-of-the-library.md) | A piece of a model can be a model of the library |
+| [1041](1041-themes-groups-and-models-in-the-editor.md) | The editor's lists go from themes to groups to models |
+| [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |

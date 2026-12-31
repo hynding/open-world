@@ -148,16 +148,22 @@ impl Player {
 
     /// Takes a model of the kit in hand, wherever it is in the lists.
     fn hold(&mut self, word: &str) {
-        let mut groups = kit().iter().enumerate();
-        let (group, at) = groups
-            .find_map(|(group, it)| {
-                let at = it.models.iter().position(|model| model.word == word)?;
-                Some((group, at))
+        let mut themes = kit().iter().enumerate();
+        let path = themes
+            .find_map(|(theme, it)| {
+                let mut groups = it.groups.iter().enumerate();
+                groups.find_map(|(group, it)| {
+                    let at = it.models.iter().position(|model| model.word == word)?;
+                    Some([theme, group, at])
+                })
             })
             .unwrap();
-        self.builder.page = Some(Page::Group(group));
-        let key = crate::play::key_of(char::from_digit(at as u32 + 1, 10).unwrap()).unwrap();
-        self.with(|builder, around, store| builder.press(key, around, 0.0, store));
+        self.builder.page = Some(Page::Themes);
+        for number in path {
+            let digit = char::from_digit(number as u32 + 1, 10).unwrap();
+            let key = crate::play::key_of(digit).unwrap();
+            self.with(|builder, around, store| builder.press(key, around, 0.0, store));
+        }
         assert!(self.builder.is_holding(), "{word} is not held");
     }
 
@@ -478,8 +484,61 @@ fn a_place_that_a_server_refuses_is_not_asked_for_for_ever() {
 
 #[test]
 fn every_page_can_be_chosen_from_with_the_digits() {
-    for group in kit() {
-        assert!(group.models.len() <= 9, "{}", group.title);
+    let mut player = Player::new();
+    player.begin();
+    for (theme, it) in kit().iter().enumerate() {
+        player.builder.page = Some(Page::Theme(theme));
+        assert_eq!(player.lines().len(), it.groups.len() + 3, "{}", it.title);
+        for (group, it) in it.groups.iter().enumerate() {
+            player.builder.page = Some(Page::Group(theme, group));
+            assert_eq!(player.lines().len(), it.models.len() + 3, "{}", it.title);
+        }
     }
-    assert!(kit().len() <= 8);
+    // From a group back to its theme, and from there to all of them.
+    player.builder.page = Some(Page::Group(2, 1));
+    player.choose("Back");
+    assert_eq!(player.builder.page, Some(Page::Theme(2)));
+    player.choose("Back");
+    assert_eq!(player.builder.page, Some(Page::Themes));
+}
+
+#[test]
+fn small_things_stand_side_by_side_on_a_table_and_not_on_the_air_over_it() {
+    let mut player = Player::new();
+    player.begin();
+    // Its lamp and its laptop reach higher than its top does.
+    player.hold("writing-desk");
+    player.look_at(0.0, 0.0, 5.0);
+    player.tool(Key::Space);
+    for (number, (word, east_m)) in [("apple", 0.0), ("mug", 0.2)].into_iter().enumerate() {
+        player.hold(word);
+        player.look_at(east_m, 0.75, 5.25);
+        player.tool(Key::Space);
+        let put = &player.puts()[number + 1];
+        assert!((0.7..0.8).contains(&put.raised_m), "{word}: {put:?}");
+    }
+    let apart_m = player.at_m(2).0 - player.at_m(1).0;
+    assert!(near(apart_m, 0.2), "{apart_m}");
+    // What stands on it can be taken again, and so can the desk under it.
+    player.tool(Key::C);
+    let (east_m, north_m) = player.at_m(1);
+    player.look_at(east_m, 0.79, north_m);
+    assert_eq!(player.builder.words().0, "An apple, 0.75 m up");
+    player.look_at(-0.4, 0.3, 5.0);
+    assert!(player.builder.words().0.starts_with("A desk"));
+}
+
+#[test]
+fn a_place_has_no_more_detail_than_can_be_drawn() {
+    let mut player = Player::new();
+    player.begin();
+    player.builder.work.as_mut().unwrap().lines_up = false;
+    player.hold("drum-kit");
+    let mut told = Vec::new();
+    while player.puts().len() < ow_mods::MOST_PLACES && told.is_empty() {
+        player.look_at(0.0, 0.0, 5.0 + player.puts().len() as f64 * 0.01);
+        told = player.tool(Key::Space);
+    }
+    // One place full of the largest of them still stands.
+    assert_eq!(player.puts().len(), ow_mods::MOST_PLACES, "{told:?}");
 }

@@ -3,6 +3,7 @@
 //! wall and its front away from the hand.
 
 use super::{IRON, RUBBER, STEEL, WHITE, WOOD, at, lathe, lying};
+use crate::glow::FLAME;
 use crate::solid::{Color, Solid, round, shade};
 use ow_math::{Quat, Vec3};
 use std::f32::consts::TAU;
@@ -11,7 +12,6 @@ const BRASS: Color = [0.62, 0.42, 0.12, 1.0];
 const SCREEN: Color = [0.09, 0.26, 0.4, 1.0];
 const RED: Color = [0.55, 0.02, 0.02, 1.0];
 const MARBLE: Color = [0.72, 0.7, 0.66, 1.0];
-const FLAME: Color = [1.0, 0.72, 0.24, 1.0];
 const BONE: Color = [0.75, 0.7, 0.56, 1.0];
 
 /// Wheels under the four corners of something.

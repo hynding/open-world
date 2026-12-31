@@ -15,6 +15,7 @@ name = "ow-assembly"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-props",
  "ow-rules",
 ]
 
@@ -160,6 +161,7 @@ dependencies = [
  "ow-destruction",
  "ow-inventory",
  "ow-math",
+ "ow-props",
  "ow-rules",
 ]
 

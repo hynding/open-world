@@ -2,10 +2,11 @@
 
 use crate::LandmarkModel;
 use crate::mods::landmark_of;
-use ow_assembly::Solid;
+use ow_assembly::{PieceShape, Solid};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Vec3};
 use ow_mods::{Content, Does, Layout, Put};
+use ow_props::Prop;
 
 /// How far away something can be aimed at, in metres.
 const REACH_M: f64 = 160.0;
@@ -20,6 +21,10 @@ const HALVINGS: u32 = 10;
 const LEVEL_FROM: f64 = 0.7;
 /// What stands in line does so by this much, in metres.
 pub(super) const GRID_M: f64 = 0.5;
+/// Something that is smaller than `SMALL_M` metres across and along does so by this much, so
+/// that several find room on a table.
+const SMALL_GRID_M: f64 = 0.1;
+const SMALL_M: f32 = 0.5;
 /// What is met this near a flat roof is met on it, in metres.
 const ON_TOP_WITHIN_M: f64 = 0.4;
 /// The box somebody fills, in metres.
@@ -58,9 +63,21 @@ pub(crate) struct Met {
     out: DVec3,
 }
 
-/// The boxes round everything that is put down, in the world.
+/// The box round a piece of something that is put down, in the world.
+#[derive(Debug, Clone)]
+struct Block {
+    /// The thing, by its number.
+    item: usize,
+    frame: LocalFrame,
+    turn: DQuat,
+    solid: Solid,
+    /// The model of the library that is in it, if any. The box of a chair is mostly air.
+    prop: Option<Prop>,
+}
+
+/// The boxes round everything that is put down.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Blocks(Vec<(usize, LocalFrame, DQuat, Solid)>);
+pub(super) struct Blocks(Vec<Block>);
 
 /// Where the foot of something is, once the ground there is known.
 pub(super) fn foot_of(put: &Put, ground_m: GroundM<'_>) -> Option<Geodetic> {
@@ -121,7 +138,16 @@ impl Blocks {
                         let mut solid = Solid::of(piece);
                         solid.middle *= sized;
                         solid.half *= sized;
-                        (number, frame, turn, solid)
+                        Block {
+                            item: number,
+                            frame,
+                            turn,
+                            solid,
+                            prop: match piece.shape {
+                                PieceShape::Prop(prop) => Some(prop),
+                                _ => None,
+                            },
+                        }
                     }));
                 }
                 None => {
@@ -131,31 +157,46 @@ impl Blocks {
                         rotation: ow_math::Quat::IDENTITY,
                         half: (high - low) * 0.5,
                     };
-                    blocks.push((number, frame, turn, solid));
+                    blocks.push(Block {
+                        item: number,
+                        frame,
+                        turn,
+                        solid,
+                        prop: None,
+                    });
                 }
             }
         }
         Self(blocks)
     }
 
-    /// The nearest of them along a look of so many metres.
-    fn met(&self, eye: DVec3, along: DVec3, far_m: f64) -> Option<Met> {
+    /// The nearest of them along a look of so many metres. A model of the library is met where
+    /// its own faces are, or with `anywhere` as soon as its box is.
+    fn met(&self, eye: DVec3, along: DVec3, far_m: f64, anywhere: bool) -> Option<Met> {
         let mut nearest: Option<Met> = None;
-        for (number, frame, turn, solid) in &self.0 {
+        for block in &self.0 {
+            let (frame, turn, solid) = (&block.frame, block.turn, &block.solid);
             let own = turn.inverse();
             let (from, to) = (
                 own.rotate(frame.to_local(eye)),
                 own.rotate(frame.to_local(eye + along * far_m)),
             );
-            let Some((share, side)) = enters(solid, from, to) else {
+            let Some(mut entered) = enters(solid, from, to) else {
                 continue;
             };
+            if let Some(prop) = block.prop.filter(|_| !anywhere) {
+                let Some(face) = meets_model(prop, solid, from, to) else {
+                    continue;
+                };
+                entered = face;
+            }
+            let (share, side) = entered;
             let far_m = far_m * share;
             if nearest.is_none_or(|met| far_m < met.far_m) {
                 nearest = Some(Met {
                     at: eye + along * far_m,
                     far_m,
-                    item: Some(*number),
+                    item: Some(block.item),
                     is_map: false,
                     out: turn.rotate(side),
                 });
@@ -199,9 +240,64 @@ fn enters(solid: &Solid, from: DVec3, to: DVec3) -> Option<(f64, DVec3)> {
     is_met.then(|| (enters, solid.rotation.rotate(side.as_vec3()).as_dvec3()))
 }
 
+/// The share of the way from one place to another at which a model of the library is met that
+/// fills a box, and the way the face looks that is met there.
+fn meets_model(prop: Prop, solid: &Solid, from: DVec3, to: DVec3) -> Option<(f64, DVec3)> {
+    let it = prop.measure();
+    let (middle, made) = ((it.low + it.high) * 0.5, (it.high - it.low).to_array());
+    let [x, y, z] = solid.half.to_array();
+    let times = |half: f32, made: f32| f64::from(half) * 2.0 / f64::from(made.max(1e-6));
+    let times = DVec3::new(times(x, made[0]), times(y, made[1]), times(z, made[2]));
+    let back = solid.rotation.inverse();
+    // By the axes of the model, in its own size.
+    let own = |at: DVec3| {
+        let at = back.rotate((at - solid.middle.as_dvec3()).as_vec3());
+        let at = at.as_dvec3();
+        DVec3::new(at.x / times.x, at.y / times.y, at.z / times.z) + middle.as_dvec3()
+    };
+    let start = own(from);
+    let way = own(to) - start;
+    let shape = prop.shape();
+    let corner = |index: u32| {
+        let at = shape.positions.get(index as usize);
+        at.map_or(DVec3::ZERO, |at| Vec3::from_array(*at).as_dvec3())
+    };
+    let mut nearest: Option<(f64, DVec3)> = None;
+    for triangle in shape.indices.as_chunks::<3>().0 {
+        let [a, b, c] = triangle.map(corner);
+        let (ab, ac) = (b - a, c - a);
+        let across = way.cross(ac);
+        let slant = ab.dot(across);
+        if slant.abs() < 1e-15 {
+            continue;
+        }
+        let off = start - a;
+        let u = off.dot(across) / slant;
+        let over = off.cross(ab);
+        let v = way.dot(over) / slant;
+        let share = ac.dot(over) / slant;
+        let is_met = u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&share);
+        if is_met && nearest.is_none_or(|(before, _)| share < before) {
+            let out = ab.cross(ac);
+            nearest = Some((share, out * -out.dot(way).signum()));
+        }
+    }
+    let (share, out) = nearest?;
+    let out = DVec3::new(out.x / times.x, out.y / times.y, out.z / times.z);
+    let out = out.try_normalize()?;
+    Some((share, solid.rotation.rotate(out.as_vec3()).as_dvec3()))
+}
+
 /// What a look from `eye` meets, one metre of which is `along`: something that is put down, or
-/// the ground, or a building of the map.
-pub(super) fn meet(eye: DVec3, along: DVec3, blocks: &Blocks, site: &Site<'_>) -> Option<Met> {
+/// the ground, or a building of the map. Whoever holds nothing is looking for something to
+/// take, and need not aim at a thin leg of it.
+pub(super) fn meet(
+    eye: DVec3,
+    along: DVec3,
+    blocks: &Blocks,
+    site: &Site<'_>,
+    is_holding: bool,
+) -> Option<Met> {
     let ground_m = site.ground_m;
     let over_m = |far_m: f64| {
         let at = Geodetic::from_ecef(eye + along * far_m);
@@ -257,11 +353,19 @@ pub(super) fn meet(eye: DVec3, along: DVec3, blocks: &Blocks, site: &Site<'_>) -
         }
     });
     let far_m = wall.map_or(far_m, |met| met.far_m);
-    blocks.met(eye, along, far_m).or(wall).or(ground)
+    let exactly = blocks.met(eye, along, far_m, false);
+    let roughly = || {
+        let looks_for = !is_holding && exactly.is_none();
+        looks_for
+            .then(|| blocks.met(eye, along, far_m, true))
+            .flatten()
+    };
+    exactly.or_else(roughly).or(wall).or(ground)
 }
 
-/// Moves a place on to the lines that the first thing of a layout begins.
-fn in_line(at: DVec3, layout: &Layout, but: Option<usize>) -> DVec3 {
+/// Moves a place on to the lines that the first thing of a layout begins, so many metres
+/// apart.
+fn in_line(at: DVec3, layout: &Layout, but: Option<usize>, grid_m: f64) -> DVec3 {
     let first = (layout.puts().iter().enumerate())
         .find(|(number, _)| Some(*number) != but)
         .map(|(_, put)| put);
@@ -276,7 +380,7 @@ fn in_line(at: DVec3, layout: &Layout, but: Option<usize>) -> DVec3 {
     ));
     let turn = turned(first.facing_deg);
     let own = turn.inverse().rotate(frame.to_local(at));
-    let step = |value: f64| (value / GRID_M).round() * GRID_M;
+    let step = |value: f64| (value / grid_m).round() * grid_m;
     let own = DVec3::new(step(own.x), own.y, step(own.z));
     frame.to_world(turn.rotate(own))
 }
@@ -307,7 +411,10 @@ pub(super) fn goes(
         at = frame.to_world(level * -back_m);
     }
     if lines_up {
-        at = in_line(at, layout, but);
+        let (low, high) = reaches_m(layout, held);
+        let is_small = (high.x - low.x).max(high.z - low.z) < SMALL_M;
+        let grid_m = if is_small { SMALL_GRID_M } else { GRID_M };
+        at = in_line(at, layout, but, grid_m);
     }
     let place = Geodetic::from_ecef(at);
     let ground_m = ground_m(place.latitude_rad, place.longitude_rad)?;
