@@ -223,7 +223,7 @@ pub use town::{
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
-pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
+pub use traffic::{BreakdownWatch, RefuelWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
 pub use trams::TramWatch;
 pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
@@ -1640,6 +1640,7 @@ impl PlayServer {
         let mut quake_rules = ow_destruction::QuakeRules::default();
         let mut slide_rules = ow_destruction::SlideRules::default();
         let mut works_rules = ow_traffic::WorksRules::default();
+        let mut refuel_rules = ow_traffic::RefuelRules::default();
         let mut breakdown_rules = ow_traffic::BreakdownRules::default();
         let mut emergency_rules = ow_traffic::EmergencyRules::default();
         let mut haulout_rules = ow_wildlife::HauloutRules::default();
@@ -1737,6 +1738,7 @@ impl PlayServer {
             .and_then(|()| slide_rules.apply(&rules))
             .and_then(|()| works_rules.apply(&rules))
             .and_then(|()| breakdown_rules.apply(&rules))
+            .and_then(|()| refuel_rules.apply(&rules))
             .and_then(|()| emergency_rules.apply(&rules))
             .and_then(|()| brigade_rules.apply(&rules))
             .and_then(|()| lift_rules.apply(&rules))
@@ -1866,6 +1868,7 @@ impl PlayServer {
                     emergency_rules,
                     collection_rules,
                     ice_cream_rules,
+                    refuel_rules,
                     bus_lines,
                 );
                 let stations = config_at_start.stations.fire.iter();
@@ -2033,6 +2036,7 @@ impl PlayServer {
             self.slides.rules.rule_set(),
             self.works.rules.rule_set(),
             self.breakdowns.rules.rule_set(),
+            self.traffic.refuel.rule_set(),
             self.brigade.rules.rule_set(),
             self.lift_rules.rule_set(),
             self.town.hall_rules().rule_set(),
@@ -3388,7 +3392,7 @@ impl PlayServer {
         {
             return;
         }
-        if !in_a_car && !car_in_reach && !panel_open && self.help_driver(peer, seconds) {
+        if !in_a_car && !car_in_reach && !panel_open && self.help_driver(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && !panel_open && self.use_occasion(peer, context) {
@@ -4859,6 +4863,7 @@ impl ServerModule for PlayServer {
             self.step_breakdowns(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
+            self.step_kerb_charging(dt, context);
             self.step_alarms(dt);
             self.step_meters(dt, context);
             self.step_houses(context);

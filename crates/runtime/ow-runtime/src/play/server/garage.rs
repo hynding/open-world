@@ -2,20 +2,20 @@
 //! fitting better parts.
 
 use super::craft::{Craft, CraftUnit, DISMOUNT_SPEED_M_S};
-use super::parts::in_words;
+use super::parts::{in_words, show_parts};
 use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, is_within, opaque};
 use crate::ServerContext;
 use ow_built::Roof;
 use ow_economy::ShopKind;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_inventory::{CarPart, Item};
+use ow_inventory::{CarPart, Effect, Item};
 use ow_math::{DVec3, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarFit, SavedCar};
 use ow_vehicles::{
-    Build, ElectricRules, Fixings, FuelRules, GroundRules, Parts, TuneRules, has_flat_tyres,
-    with_tyres_flat,
+    Build, ElectricRules, Fixings, FuelRules, GroundRules, Held, Parts, TuneRules, car_part,
+    has_flat_tyres, with_tyres_flat,
 };
 
 /// A car that stood higher over the ground than this was on a deck, in metres.
@@ -439,6 +439,62 @@ impl PlayServer {
             "{name}: poured in. The tank is {:.0}% full.",
             unit.fuel * 100.0
         )
+    }
+
+    /// Changes a wheel of the car a player stands by, which takes a jack and a spare wheel. It
+    /// goes where one is missing, or else in place of flat tyres. Returns what to say about it.
+    pub(super) fn change_wheel_by_hand(
+        &mut self,
+        peer: PeerId,
+        item: &Item,
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        let name = &item.name;
+        let Some(index) = self.car_at_hand(peer, context) else {
+            return format!("{name}: for changing a wheel. Stand by a car with your hands free.");
+        };
+        let Some(unit) = self.cars.get(index) else {
+            return String::new();
+        };
+        let wheels = unit.fixings.parts().wheels();
+        let missing = wheels.iter().position(|wheel| *wheel == Held::Off);
+        let is_flat = has_flat_tyres(unit.stages);
+        if missing.is_none() && !is_flat {
+            return format!("{name}: all four wheels are sound.");
+        }
+        let Some(player) = self.players.get(&peer) else {
+            return String::new();
+        };
+        let carried = |effect: Effect| {
+            let stacks = player.inventory.stacks().iter();
+            let mut items = stacks.filter_map(|stack| self.town.catalogue.get(&stack.item));
+            items.find(|item| item.effect == effect).cloned()
+        };
+        let Some(wheel) = carried(Effect::Wheel) else {
+            return format!("{name}: you need a spare wheel too.");
+        };
+        if carried(Effect::Jack).is_none() {
+            return format!("{name}: you need a car jack too.");
+        }
+        if let Some(player) = self.players.get_mut(&peer)
+            && player.inventory.remove(&wheel.id, 1).is_err()
+        {
+            return format!("{name}: you have none.");
+        }
+        let mut fit = unit.fit();
+        match missing {
+            Some(place) => {
+                fit.parts = fit.parts.with(car_part::WHEELS + place, Held::Fast);
+            }
+            None => fit.stages = with_tyres_flat(fit.stages, false),
+        }
+        self.fit_car(index, fit);
+        if let Some(unit) = self.cars.get(index) {
+            show_parts(context.world, unit.entity, fit.parts);
+        }
+        let line = "a player changed a wheel of a car";
+        context.ports.telemetry.log(Severity::Info, "play", line);
+        "You jack the car up and put the spare wheel on.".to_owned()
     }
 
     /// Fits a better part to the car a player stands by. Returns what to say

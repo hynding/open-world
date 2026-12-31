@@ -82,11 +82,13 @@ pub struct HitchWatch {
     pub torn: u32,
 }
 
-/// Something that can be hung behind a car: one of the cars, or one still at the kerb.
+/// Something that can be hung behind a car: one of the cars, one still at the kerb, or one
+/// that has broken down at the roadside.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Behind {
     Car(usize),
     Kerb(PlaceKey),
+    Roadside,
 }
 
 /// What somebody could do about a hitch.
@@ -166,7 +168,11 @@ impl PlayServer {
             let made = kind.rules(&self.car_rules);
             (Behind::Kerb(key), kind, place, heading_rad, made)
         });
-        own.chain(parked)
+        let broken = self.towable().map(|car| {
+            let made = car.kind.rules(&self.car_rules);
+            (Behind::Roadside, car.kind, car.place, car.heading_rad, made)
+        });
+        own.chain(parked).chain(broken)
     }
 
     /// How a car could take something behind it: by its tail or not, and how far apart the
@@ -298,6 +304,7 @@ impl PlayServer {
     fn kind_of(&self, behind: Behind) -> Option<CarKind> {
         match behind {
             Behind::Car(index) => self.cars.get(index).map(|unit| unit.kind),
+            Behind::Roadside => self.towable().map(|car| car.kind),
             Behind::Kerb(key) => {
                 (self.kerb.standing()).find_map(|(at, kind, ..)| (at == key).then_some(kind))
             }
@@ -338,14 +345,19 @@ impl PlayServer {
                 let index = match behind {
                     Behind::Car(index) => Some(index),
                     Behind::Kerb(key) => self.wake(key, context),
+                    Behind::Roadside => self.lift_broken(peer, context),
                 };
                 let Some(index) = index.filter(|index| self.hang(ahead, *index, by_tail, context))
                 else {
                     return;
                 };
+                let is_brought = behind == Behind::Roadside;
                 let kind = self.cars.get_mut(index).map(|unit| {
-                    // It is kept from now on, as a car is that somebody has driven.
-                    unit.used_s = Some(context.clock.simulated_seconds());
+                    // It is kept from now on, as a car is that somebody has driven, unless
+                    // its driver is along.
+                    if !is_brought {
+                        unit.used_s = Some(context.clock.simulated_seconds());
+                    }
                     unit.kind
                 });
                 let law = if is_somebody_elses {
@@ -355,6 +367,9 @@ impl PlayServer {
                 };
                 match kind {
                     Some(CarKind::Trailer) => format!("The trailer is hitched.{law}"),
+                    _ if is_brought => {
+                        "The car is on the hook. Its driver rides along with you.".to_owned()
+                    }
                     _ => format!("The car is on the hook.{law}"),
                 }
             }
@@ -431,6 +446,12 @@ impl PlayServer {
         for (ahead, behind, by_tail) in pairs {
             self.hang(ahead, behind, by_tail, context);
         }
+    }
+
+    /// Whether the car with a number hangs behind this one.
+    pub(super) fn is_hitched_to(&self, ahead: &CarUnit, behind: NetId) -> bool {
+        let mut held = self.hitches.held.iter();
+        held.any(|hold| hold.ahead == ahead.net_id && hold.behind == behind)
     }
 
     /// Whether a car hangs behind another.

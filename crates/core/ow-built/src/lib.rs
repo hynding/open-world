@@ -29,6 +29,7 @@ mod escalator;
 mod facade;
 mod fittings;
 mod foot_shade;
+mod forecourt;
 mod garage;
 mod garden;
 mod glass;
@@ -99,6 +100,7 @@ pub use fittings::{
     add_fittings, fittings,
 };
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
+pub use forecourt::{Forecourt, PumpBay, forecourts};
 pub use garage::{
     DoorPart, GARAGE_RISE_M, GARAGE_UP, GaragePart, HomeParts, MOST_GARAGE_UP, OPEN_GARAGE, Spot,
     TapKind, TapPart, home_parts, with_garage,

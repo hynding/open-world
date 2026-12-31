@@ -148,6 +148,7 @@ mod quake;
 mod race;
 mod ragdoll;
 mod refresh;
+mod refuel;
 mod rejoin;
 mod replay;
 mod rescue;
@@ -156,6 +157,7 @@ mod riders;
 #[cfg(test)]
 mod rings;
 mod rip;
+mod roadside;
 mod round;
 mod sail;
 mod sandcastle;
@@ -332,12 +334,14 @@ pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use refresh::{RefreshReport, check_refresh};
+pub use refuel::{RefuelReport, check_refuel};
 pub use rejoin::{RejoinReport, check_rejoin};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rescue::{RescueReport, check_rescue};
 pub use rewind::{RewindReport, check_rewind};
 pub use riders::{RidersReport, check_riders};
 pub use rip::{RipReport, check_rip};
+pub use roadside::{RoadsideReport, TowInReport, check_roadside, check_tow_in};
 pub use round::{RoundReport, check_round};
 pub use sail::{SailReport, check_sail};
 pub use sandcastle::{SandcastleReport, check_sandcastle};
@@ -671,6 +675,8 @@ pub(super) struct Coast {
     hydrant_at_m: Option<(f64, f64)>,
     /// Where a parking meter stands, in metres east and north of the start.
     meter_at_m: Option<(f64, f64)>,
+    /// Where the pumps of a gas station stand, in metres east and north of the start.
+    pumps_at_m: Vec<(f64, f64)>,
     /// How far north of the start the middle of a tower stands, in metres, with a
     /// street before it.
     tower_north_m: Option<f64>,
@@ -791,6 +797,7 @@ impl Coast {
             drinks_at_m: None,
             hydrant_at_m: None,
             meter_at_m: None,
+            pumps_at_m: Vec::new(),
             tower_north_m: None,
             hall_north_m: None,
             shop_kind: ShopKind::Grocery,
@@ -1598,7 +1605,10 @@ impl Coast {
             (FittingKind::Hydrant, self.hydrant_at_m),
             (FittingKind::Meter, self.meter_at_m),
             (FittingKind::BicycleStand, self.bicycle_stand_at_m),
-        ] {
+        ]
+        .into_iter()
+        .chain((self.pumps_at_m.iter()).map(|at| (FittingKind::Pump, Some(*at))))
+        {
             let Some((east_m, north_m)) = at_m else {
                 continue;
             };

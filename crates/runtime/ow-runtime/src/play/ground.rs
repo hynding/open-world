@@ -13,10 +13,11 @@ use crate::again::Again;
 use crate::earth::street_things;
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, Fitting, FittingKind, GeoPoint, HallDoor, HouseDoor, KerbBins, Lift, MailStop,
-    ParkingRoom, ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh, deck_height_m,
-    docks_solid, door_steps, front_paths_of_houses, halls, has_docks, house_doors, is_fallen,
-    kerb_bins_before, lifts, reach_of, shop_windows, solid_as, street_lights,
+    BuiltTile, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins, Lift,
+    MailStop, ParkingRoom, ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh,
+    deck_height_m, docks_solid, door_steps, forecourts, front_paths_of_houses, halls, has_docks,
+    house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
+    street_lights,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -133,6 +134,8 @@ pub(super) struct BuiltWork {
     pub(super) paths: Vec<(u32, GeoPoint, GeoPoint)>,
     /// Where whoever brings the mail on foot stops, one road after another.
     pub(super) mail: Vec<MailStop>,
+    /// The forecourts of its gas stations.
+    pub(super) forecourts: Vec<Forecourt>,
 }
 
 impl Collidable for BuiltTile {
@@ -142,6 +145,7 @@ impl Collidable for BuiltTile {
             let lights = street_lights(tile);
             let things = street_things(tile, &road_marks(tile));
             work.posts = posts_of(&lights, &things);
+            work.forecourts = forecourts(tile, &things);
             work.chargers = lights.into_iter().filter(|light| light.charges).collect();
             let is_stop = |thing: &&Fitting| {
                 matches!(thing.kind, FittingKind::BusStop | FittingKind::BusShelter)

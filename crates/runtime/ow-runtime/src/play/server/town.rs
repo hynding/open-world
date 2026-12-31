@@ -1686,6 +1686,15 @@ impl Town {
         })
     }
 
+    /// Where the door of the nearest shop of a kind is, and how far off, in metres.
+    pub(super) fn nearest_of(&self, kind: ShopKind, place: Geodetic) -> Option<(Geodetic, f64)> {
+        self.shops
+            .iter()
+            .filter(|unit| unit.shop.kind == kind)
+            .map(|unit| (unit.door, apart(place, unit.door).0))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     /// The open shop whose keeper is nearest a place and within reach.
     fn keeper_near(&self, place: Geodetic, reach_m: f64) -> Option<usize> {
         self.shops
@@ -2575,6 +2584,8 @@ impl PlayServer {
                 | Effect::Mend { .. }
                 | Effect::Paint { .. }
                 | Effect::Petrol { .. }
+                | Effect::Jack
+                | Effect::Wheel
                 | Effect::Tune(_)
                 | Effect::Pet(_)
                 | Effect::Treat

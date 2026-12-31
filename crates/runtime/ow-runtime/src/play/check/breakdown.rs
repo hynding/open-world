@@ -40,6 +40,10 @@ fn start(physics: Box<dyn PhysicsPort>, enabled: f64, stands_s: f64) -> Result<S
             ("breakdown.every_s", 1.0),
             ("breakdown.stands_s", stands_s),
             ("breakdown.takes_s", 2.0),
+            // Only hoses that come off: what else there is has a check of its own.
+            ("breakdown.empty_share", 0.0),
+            ("breakdown.tyre_share", 0.0),
+            ("refuel.enabled", 0.0),
             ("conflict.enabled", 0.0),
             ("time.fixed_hour", 12.0),
             ("traffic.density", 4.0),
@@ -56,7 +60,7 @@ fn start(physics: Box<dyn PhysicsPort>, enabled: f64, stands_s: f64) -> Result<S
 }
 
 /// Runs until a car stands. Returns how long that took, in seconds.
-fn until_one_stands(session: &mut Session) -> Result<u32, String> {
+pub(super) fn until_one_stands(session: &mut Session) -> Result<u32, String> {
     for second in 0..STANDS_WITHIN_S {
         if resource::<BreakdownWatch>(session).stands_at.is_some() {
             return Ok(second);

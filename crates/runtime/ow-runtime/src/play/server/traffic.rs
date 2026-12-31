@@ -21,9 +21,11 @@ mod lines;
 mod parking;
 mod passing;
 mod patrol;
+mod pumps;
 mod riders;
 mod signals;
 mod sweeping;
+mod towing;
 mod works;
 
 use super::PlayServer;
@@ -36,7 +38,7 @@ use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
 pub(super) use block::placed;
 pub use breakdowns::BreakdownWatch;
-pub(super) use breakdowns::Breakdowns;
+pub(super) use breakdowns::{Breakdowns, TowedCar};
 use buses::{BUS_LOOKS_M, BUS_WEIGHS, BusRun};
 pub(super) use buses::{BusSeat, Carrier, OpenBus, PATH_WITHIN_M};
 pub(crate) use collection::round_of_tile;
@@ -53,22 +55,24 @@ use ow_built::BuiltTile;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
-use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3, hypot};
+use ow_math::{DQuat, DVec3, Quat, SeededRng, Transform, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use ow_traffic::{
-    Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, Manner, RoadClass,
-    TrafficRules, height_on, length_of, place_on, share_on_road, weather_speed_factor,
+    Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, Manner, RefuelRules,
+    RoadClass, TrafficRules, height_on, length_of, place_on, share_on_road, weather_speed_factor,
 };
 use ow_vehicles::{
-    BOX_TRUCK_PAINTS, Build, CarKind, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS, VAN_PAINTS,
+    BOX_TRUCK_PAINTS, Build, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS,
+    VAN_PAINTS,
 };
 use ow_weather::Weather;
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
+pub use pumps::RefuelWatch;
 pub(super) use riders::shape_of;
 use riders::{Ride, Rider, Shapes};
 use std::cell::Cell;
@@ -666,6 +670,12 @@ struct TrafficCar {
     line: Option<LineService>,
     /// The place at the kerb it goes to or comes from.
     parks: Option<Parks>,
+    /// Its visit to a gas station, on the way there and at the pump.
+    fills: Option<Box<pumps::Visit>>,
+    /// What is left in its tank or battery, as a share of a full one.
+    energy: f64,
+    /// What stands beside it: its driver, the hose they fill it with.
+    beside: Vec<Entity>,
     /// How many lanes it had driven when its driver last looked for one.
     looked_on: Option<u64>,
     /// Where it is wanted, if it is an ambulance.
@@ -707,6 +717,8 @@ struct TrafficCar {
     lean_rad: f64,
     /// How steeply the road rises ahead of it, in radians.
     slope_rad: f64,
+    /// How far it leans to the right and backwards, in radians, on a flat tyre or a jack.
+    leans_rad: (f64, f64),
     /// How far it stands turned across its lane, in radians, if it blocks the road.
     across_rad: f64,
 }
@@ -723,6 +735,10 @@ pub(super) struct Traffic {
     /// The bus lines there are, and the buses somebody waits for.
     bus_lines: Vec<BusLine>,
     called: lines::Called,
+    /// How drivers fill up, the gas stations near by and how it goes.
+    pub(super) refuel: RefuelRules,
+    pumps: pumps::Stations,
+    pump_watch: RefuelWatch,
     /// The stretches that road works close.
     closed: Vec<works::Closure>,
     /// How fast everybody goes for the grip there is in this world, as a share of usual.
@@ -1142,6 +1158,9 @@ fn put_out(
         bus: ride.has_stops().then(BusRun::default),
         line: None,
         parks: None,
+        fills: None,
+        energy: 1.0,
+        beside: Vec::new(),
         looked_on: None,
         errand: None,
         makes_way_s: 0.0,
@@ -1160,6 +1179,7 @@ fn put_out(
         aside_m: keeps_m,
         lean_rad: 0.0,
         slope_rad: 0.0,
+        leans_rad: (0.0, 0.0),
         across_rad: 0.0,
     }
 }
@@ -1181,7 +1201,8 @@ impl Traffic {
             })
             .flat_map(|car| {
                 let rider = car.rider.iter().flat_map(Rider::entities);
-                std::iter::once(car.entity).chain(rider)
+                let beside = car.beside.iter().copied();
+                std::iter::once(car.entity).chain(rider).chain(beside)
             })
     }
 
@@ -1190,6 +1211,7 @@ impl Traffic {
         emergency: EmergencyRules,
         collection: CollectionRules,
         ice_cream: IceCreamRules,
+        refuel: RefuelRules,
         bus_lines: Vec<BusLine>,
     ) -> Self {
         Self {
@@ -1197,6 +1219,9 @@ impl Traffic {
             bus_lines,
             called: lines::Called::default(),
             corners: BTreeMap::new(),
+            refuel,
+            pumps: pumps::Stations::default(),
+            pump_watch: RefuelWatch::default(),
             collection,
             collecting: BTreeSet::new(),
             sweeping: BTreeSet::new(),
@@ -1453,6 +1478,9 @@ impl Traffic {
         if let Some(rider) = car.rider.take() {
             rider.vanish(physics, world);
         }
+        for entity in car.beside.drain(..) {
+            world.despawn(entity);
+        }
         world.despawn(car.entity);
         if let Some(body) = car.body {
             let _ = physics.remove_body(body);
@@ -1490,6 +1518,7 @@ impl Traffic {
                 self.fills_since_roads = 0;
             }
         }
+        self.see_stations(ground);
         self.since_filled = FILL_EVERY_TICKS;
         self.settled = here;
         true
@@ -1539,7 +1568,8 @@ impl Traffic {
                 .is_none_or(|slot| !PlayServer::is_ceded(ceded, slot.home));
             let stays = ours
                 && (car.is_wanted()
-                    || ((car.is_sent_for() || car.is_from_the_kerb()) && away <= VANISH_BEYOND_M)
+                    || ((car.is_sent_for() || car.is_from_the_kerb() || car.is_at_the_pumps())
+                        && away <= VANISH_BEYOND_M)
                     || (away <= VANISH_BEYOND_M && (wanted || away <= PARK_BEYOND_M)));
             if !stays {
                 Self::remove(car, world, physics);
@@ -1655,6 +1685,7 @@ impl Traffic {
                         world,
                         physics,
                     );
+                    car.energy = self.refuel.begins_with(id);
                     if let Some(slot) = lane.slots.get_mut(place) {
                         slot.out = true;
                     }
@@ -1775,6 +1806,17 @@ impl Traffic {
         {
             onward.retain(|(_, numbers, _)| numbers.len() > 1);
         }
+        // Whoever is low on fuel turns to where there is some.
+        if outermost && car.ride == Ride::Car && self.refuel.is_low(car.energy) {
+            let ways = onward.iter().flat_map(|(tile, numbers, _)| {
+                let tile = *tile;
+                numbers.iter().map(move |number| (tile, *number))
+            });
+            let mut to_pumps = ways.filter(|key| !car.kind.is_electric() && self.has_pumps(*key));
+            if let Some(key) = to_pumps.next() {
+                return Some(key);
+            }
+        }
         let mut rng = SeededRng::new(car.id).fork(car.lanes_driven);
         let (tile, numbers, way) = onward.get(rng.index(onward.len()))?;
         let last = numbers.len() - 1;
@@ -1835,6 +1877,8 @@ impl Traffic {
         weather: &Weather,
         shape: CarShape,
         seconds: f64,
+        people: &[DVec3],
+        (fuel, person_m): (&FuelRules, Vec3),
     ) {
         // What is in the way, and whether it is parked: left standing
         // with nobody in it, which a driver goes round without stopping.
@@ -1940,7 +1984,7 @@ impl Traffic {
                     car.driver.speed_m_s = 0.0;
                     continue;
                 }
-                if car.parks.is_some_and(|parks| parks.is_at_the_kerb()) {
+                if car.parks.is_some_and(|parks| parks.is_at_the_kerb()) || car.is_at_the_pumps() {
                     continue;
                 }
             }
@@ -2520,7 +2564,8 @@ impl Traffic {
                 .min(self.round_m_s(car, lane))
                 .min(self.strolls_m_s(car, lane))
                 .min(self.sweeps_m_s(car, lane))
-                .min(self.past_works_m_s(car.place.to_ecef()));
+                .min(self.past_works_m_s(car.place.to_ecef()))
+                .min(car.to_a_pump_m_s(lane, &self.refuel, &self.rules));
             let usual = if car.is_flat {
                 usual.min(self.rules.flat_tyres_m_s.max(0.0))
             } else {
@@ -2713,6 +2758,15 @@ impl Traffic {
             self.watch.largest_step_m = self.watch.largest_step_m.max(moved_m);
         }
         self.step_kerb_cars(dt, &others, ground, world, physics);
+        self.step_pumps(
+            dt,
+            &others,
+            people,
+            (fuel, person_m),
+            ground,
+            world,
+            physics,
+        );
         self.watch.let_go += let_go;
         self.watch.at_line = at_line;
         self.watch.at_the_side = self.at_the_side();
@@ -2794,14 +2848,19 @@ impl Traffic {
             }
             let mut car = self.cars.remove(index);
             Self::remove(&mut car, world, physics);
-            if let Some(slot) = self
-                .lanes
-                .get_mut(&car.home.0)
-                .and_then(|list| list.get_mut(car.home.1))
-                .and_then(|lane| lane.slots.get_mut(car.home.2))
-            {
-                slot.out = false;
-            }
+            self.frees_place_of(&car);
+        }
+    }
+
+    /// Frees the place a car was put out at that has left the traffic.
+    fn frees_place_of(&mut self, car: &TrafficCar) {
+        if let Some(slot) = self
+            .lanes
+            .get_mut(&car.home.0)
+            .and_then(|list| list.get_mut(car.home.1))
+            .and_then(|lane| lane.slots.get_mut(car.home.2))
+        {
+            slot.out = false;
         }
     }
 
@@ -2817,17 +2876,20 @@ impl Traffic {
     ) -> f64 {
         let way = if lane.forward { 1.0 } else { -1.0 };
         let on_lane = lane.place(car.driver.along_m, car.place.height_m);
-        let Some((mut place, heading_rad)) = car.turn.map(|turn| turn.place()).or(on_lane) else {
+        let at_pumps = car.fills.as_ref().and_then(|visit| visit.place());
+        let off_lane = at_pumps.or_else(|| car.turn.map(|turn| turn.place()));
+        let is_off_lane = off_lane.is_some();
+        let Some((mut place, heading_rad)) = off_lane.or(on_lane) else {
             return 0.0;
         };
         // A car on its lane is as high as the road there, near enough to
         // tell a bridge from what is under it.
-        let near_m = if car.turn.is_some() {
+        let near_m = if is_off_lane {
             car.place.height_m
         } else {
             lane.height_m(car.driver.along_m)
         };
-        let turning = car.turn.is_some().then(|| LocalFrame::at(place));
+        let turning = is_off_lane.then(|| LocalFrame::at(place));
         let height_at = |along_m: f64| {
             let at = match turning {
                 Some(frame) => {
@@ -2864,11 +2926,17 @@ impl Traffic {
         car.slope_rad = pitch_rad;
         let across_rad = car.turned_across(step_m);
         car.heading_rad = heading_rad + across_rad;
-        let transform = car_transform(
+        let mut transform = car_transform(
             stood_on(place, car.ground_drop),
             car.heading_rad + car.lean_rad,
             pitch_rad * across_rad.cos(),
         );
+        if car.leans_rad != (0.0, 0.0) {
+            let (right, back) = (car.leans_rad.0 as f32, car.leans_rad.1 as f32);
+            transform.rotation = transform.rotation
+                * Quat::from_axis_angle(Vec3::Z, -right)
+                * Quat::from_axis_angle(Vec3::X, back);
+        }
         if let Some(shown) = world.get_mut::<Transform>(car.entity) {
             *shown = transform;
         }
@@ -3075,7 +3143,11 @@ impl PlayServer {
             }
         }));
         let weather = self.weather;
+        let people: Vec<DVec3> = self.town.people_at().collect();
+        let turned_in = self.traffic.pump_watch.turned_in;
         self.traffic.pace = super::laws::traffic_pace(&self.gear.nature);
+        self.traffic
+            .burn(dt, &self.garage.fuel, &self.garage.electric);
         self.traffic.drive(
             dt,
             &self.ground,
@@ -3085,7 +3157,10 @@ impl PlayServer {
             &weather,
             shapes.car,
             seconds,
+            &people,
+            (&self.garage.fuel, shapes.person),
         );
+        self.tell_of_pumps(turned_in, context);
         self.step_parking(dt, context);
         let watchers = self.watchers();
         self.traffic.step_lights(

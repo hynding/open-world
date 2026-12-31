@@ -1,20 +1,26 @@
 //! Cars that break down in traffic.
 //!
 //! Now and then one near a player pulls over to the kerb and stands there, signalling to
-//! both sides, with its hood up and steam coming out. Its driver waits beside it. A player
-//! can get it going, and else the driver does after a while. Everybody else goes round it.
+//! both sides, while its driver waits beside it. A hose has come off the engine, the tank is
+//! empty or a tyre is flat. A player with what it takes can put that right, or tow the car to
+//! where it is seen to, and else the driver goes on after a while. Everybody else goes round
+//! it.
 
+use super::towing::Tow;
 use super::{Ride, RoadClass, Traffic, TrafficCar, moved_aside};
+use crate::play::server::parts::show_parts;
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_inventory::money_text;
+use ow_inventory::{Catalogue, Effect, Inventory, Item, money_text};
 use ow_math::{DVec3, SeededRng, Transform};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, StandIn};
-use ow_traffic::BreakdownRules;
+use ow_props::Prop;
+use ow_session::{Appearance, PrimitiveShape, StandIn};
+use ow_traffic::{BreakdownRules, Fault, cruising_w};
+use ow_vehicles::{CarKind, ElectricRules, FuelRules, Held, Parts, car_part};
 
 /// How often it is looked for a car to break down, in ticks.
 const LOOK_EVERY_TICKS: u64 = 30;
@@ -39,6 +45,24 @@ const PULLS_OVER_WITHIN_S: f64 = 30.0;
 const ENGINE_AT: f64 = 0.8;
 const DRIVER_AT: f64 = 0.55;
 const DRIVER_BESIDE_M: f64 = 0.55;
+/// Where the wheel is that has a flat tyre: the last one, at the kerb's side, how far back from
+/// the middle of the car as a share of half its length. Whoever changes it or fills the tank
+/// works there, this far beside the car, in metres.
+const WHEEL_AT: f64 = -0.6;
+const FLAT_WHEEL: usize = car_part::WHEELS + 3;
+const WORKS_BESIDE_M: f64 = 0.4;
+/// How far a car leans to a flat tyre, and how far it is raised on the jack there, in radians
+/// to the right and backwards.
+const SAGS_RAD: (f64, f64) = (0.035, 0.014);
+const JACKED_RAD: (f64, f64) = (-0.05, -0.02);
+/// Where the jack and the wheel that came off lie, as how far back from the middle of the car
+/// as a share of half its length and how far beside it, in metres.
+const JACK_AT: (f64, f64) = (-0.28, 0.12);
+const WHEEL_LIES_AT: (f64, f64) = (-0.95, 0.75);
+/// What is left in a tank that is as good as empty, and what a driver who waited for help has
+/// in it then, as shares of a full one.
+const FUMES: f64 = 0.002;
+const BROUGHT: f64 = 0.15;
 /// How long word of it is shown, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
 
@@ -54,21 +78,100 @@ pub struct BreakdownWatch {
     pub helped: u32,
     /// How many went on by themselves.
     pub went_on: u32,
+    /// What is wrong with the one that has broken down, while one has.
+    pub fault: Option<Fault>,
+    /// How many players took on a hook, and how many of them they brought to where they
+    /// were seen to.
+    pub hooked: u32,
+    /// See [`BreakdownWatch::hooked`].
+    pub towed: u32,
 }
 
 /// A car that has broken down.
 struct Breakdown {
     /// Its number in the traffic.
     car: u64,
+    fault: Fault,
     /// How long ago it broke down, in seconds, and how long it has stood.
     since_s: f64,
     stood_s: f64,
     /// What is seen of it but the car: the open hood and the driver. None until it stands.
     shown: Vec<Entity>,
-    /// Where its engine is.
-    engine: Geodetic,
-    /// Who works on it, and for how much longer, in seconds.
-    helper: Option<(PeerId, f64)>,
+    /// The jack and the wheel, while somebody changes that.
+    laid_out: Vec<Entity>,
+    /// Where somebody works on it: at its engine, or beside its last wheel.
+    work_at: Geodetic,
+    /// Who works on it, for how much longer, in seconds, and what they use up on it.
+    helper: Option<Helper>,
+}
+
+/// A car at the roadside that a tow truck could take: its number in the traffic, its kind,
+/// where its middle is and the compass direction it faces, in radians.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) struct TowedCar {
+    pub(in crate::play::server) id: u64,
+    pub(in crate::play::server) kind: CarKind,
+    pub(in crate::play::server) place: Geodetic,
+    pub(in crate::play::server) heading_rad: f64,
+}
+
+/// Somebody who works on a car.
+struct Helper {
+    peer: PeerId,
+    left_s: f64,
+    uses_up: Vec<String>,
+}
+
+/// What somebody lacks to put a car right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lacks {
+    /// The driver has a spare wheel and no jack.
+    Jack,
+    /// Neither has the driver.
+    JackAndWheel,
+    Wheel,
+    Petrol,
+    /// A battery cannot be charged at the roadside.
+    Tow,
+}
+
+/// The first thing of a kind that somebody carries.
+fn carries<'a>(
+    inventory: &Inventory,
+    catalogue: &'a Catalogue,
+    is: impl Fn(Effect) -> bool,
+) -> Option<&'a Item> {
+    let mut items = (inventory.stacks().iter()).filter_map(|stack| catalogue.get(&stack.item));
+    items.find(|item| is(item.effect))
+}
+
+/// What somebody would use up on a car, as items, or what they lack.
+fn brings<'a>(
+    fault: Fault,
+    electric: bool,
+    inventory: &Inventory,
+    catalogue: &'a Catalogue,
+) -> Result<Vec<&'a Item>, Lacks> {
+    let carries = |is: fn(Effect) -> bool| carries(inventory, catalogue, is);
+    match fault {
+        Fault::Engine => Ok(Vec::new()),
+        Fault::Empty if electric => Err(Lacks::Tow),
+        Fault::Empty => carries(|effect| matches!(effect, Effect::Petrol { .. }))
+            .map(|can| vec![can])
+            .ok_or(Lacks::Petrol),
+        Fault::Tyre { has_spare } => {
+            let jack = carries(|effect| effect == Effect::Jack);
+            let wheel = carries(|effect| effect == Effect::Wheel);
+            match (jack, wheel) {
+                (Some(_), _) if has_spare => Ok(Vec::new()),
+                (Some(_), Some(wheel)) => Ok(vec![wheel]),
+                (Some(_), None) => Err(Lacks::Wheel),
+                (None, _) if has_spare => Err(Lacks::Jack),
+                (None, Some(_)) => Err(Lacks::Jack),
+                (None, None) => Err(Lacks::JackAndWheel),
+            }
+        }
+    }
 }
 
 /// The breakdowns of a session.
@@ -78,7 +181,11 @@ pub(in crate::play::server) struct Breakdowns {
     now: Option<Breakdown>,
     /// When the next is due, in seconds after the start.
     next_s: Option<f64>,
-    watch: BreakdownWatch,
+    /// When the last one was over, in seconds after the start.
+    over_s: Option<f64>,
+    /// The one that was lifted off the roadside.
+    pub(super) tow: Option<Tow>,
+    pub(in crate::play::server) watch: BreakdownWatch,
 }
 
 impl Breakdowns {
@@ -87,15 +194,36 @@ impl Breakdowns {
             rules,
             now: None,
             next_s: None,
+            over_s: None,
+            tow: None,
             watch: BreakdownWatch::default(),
         }
+    }
+
+    /// The number in the traffic of the one that stands with nobody at work on it.
+    pub(super) fn stands(&self) -> Option<u64> {
+        let broken = self.now.as_ref()?;
+        (!broken.shown.is_empty() && broken.helper.is_none()).then_some(broken.car)
+    }
+
+    /// Clears the place at the roadside whose car is on a hook. Gives what is wrong with it.
+    pub(super) fn lifted(&mut self, world: &mut World) -> Option<Fault> {
+        let mut broken = self.now.take()?;
+        clear(&mut broken, world);
+        Some(broken.fault)
+    }
+
+    /// Has the next one wait its time once one is over, `seconds` after the start.
+    pub(super) fn over(&mut self, seconds: f64, seed: u64) {
+        self.next_s = Some(seconds + self.rules.next_in_s(seed));
+        self.over_s = Some(seconds);
     }
 
     /// The one that stands and can be worked on from a place in Earth-centred metres.
     fn in_reach(&self, here: DVec3) -> Option<&Breakdown> {
         self.now.as_ref().filter(|broken| {
             !broken.shown.is_empty()
-                && broken.engine.to_ecef().distance(here) < self.rules.reach_m.max(0.0)
+                && broken.work_at.to_ecef().distance(here) < self.rules.reach_m.max(0.0)
         })
     }
 }
@@ -118,14 +246,38 @@ impl TrafficCar {
 }
 
 impl Traffic {
-    /// The car that breaks down next, if there is one that can near the players.
-    fn to_break_down(&self, players: &[DVec3]) -> Option<u64> {
+    /// Has every car use up some of what is in its tank or battery in `dt` seconds. With
+    /// nothing left a car goes on as long as it is let.
+    pub(super) fn burn(&mut self, dt: f64, fuel: &FuelRules, electric: &ElectricRules) {
+        if self.refuel.enabled < 0.5 || !fuel.is_burnt() {
+            return;
+        }
+        for car in self.cars.iter_mut().filter(|car| car.ride == Ride::Car) {
+            let watts = cruising_w(car.driver.speed_m_s, 0.0);
+            let share = if car.kind.is_electric() {
+                electric.drawn(watts, dt) * fuel.burns
+            } else {
+                fuel.burnt_l(watts, dt) / fuel.tank()
+            };
+            car.energy = (car.energy - share.max(0.0)).max(FUMES.min(car.energy));
+        }
+    }
+
+    /// The car that breaks down next, if there is one that can near the players: one that
+    /// has run out if it is to be that, and else any that has an engine.
+    fn to_break_down(&self, players: &[DVec3], is_dry: bool) -> Option<u64> {
         let mut best: Option<(f64, u64)> = None;
         for car in &self.cars {
             // An electric one has no engine to steam, and that of a van is not looked into.
             let is_ordinary = car.ride == Ride::Car
-                && !car.kind.is_electric()
+                && (if is_dry {
+                    car.energy <= FUMES
+                } else {
+                    !car.kind.is_electric()
+                })
                 && !car.kind.is_large()
+                && car.fills.is_none()
+                && car.parks.is_none()
                 && car.errand.is_none()
                 && car.wreck_s.is_none()
                 && car.turn.is_none()
@@ -182,15 +334,26 @@ impl PlayServer {
         if let Some(broken) = self.breakdowns.now.take() {
             self.breakdowns.now = self.stand_broken(broken, dt, context);
             if self.breakdowns.now.is_none() {
-                self.breakdowns.next_s = Some(seconds + rules.next_in_s(tick));
+                self.breakdowns.over(seconds, tick);
             }
         } else if rules.enabled >= 0.5
-            && seconds >= due_s
             && tick.is_multiple_of(LOOK_EVERY_TICKS)
             && !self.scenario_brings_its_own()
         {
             let players = self.watchers();
-            let chosen = self.traffic.to_break_down(&players);
+            let is_due = seconds >= due_s;
+            let last_s = self.breakdowns.over_s.unwrap_or(0.0);
+            let dry = (seconds >= last_s + rules.apart_s.max(0.0))
+                .then(|| self.traffic.to_break_down(&players, true))
+                .flatten();
+            let fault = match dry {
+                Some(_) => Fault::Empty,
+                None => rules.fault(tick),
+            };
+            let chosen = dry.or_else(|| {
+                let any = || self.traffic.to_break_down(&players, false);
+                is_due.then(any).flatten()
+            });
             if let Some(car) = self
                 .traffic
                 .cars
@@ -199,20 +362,26 @@ impl PlayServer {
                 .filter(|car| !Self::is_ceded(&self.ceded, car.place.to_ecef()))
             {
                 car.is_broken = true;
+                if fault == Fault::Empty {
+                    car.energy = 0.0;
+                }
                 self.breakdowns.watch.begun += 1;
                 self.breakdowns.now = Some(Breakdown {
                     car: car.id,
+                    fault,
                     since_s: 0.0,
                     stood_s: 0.0,
                     shown: Vec::new(),
-                    engine: car.place,
+                    laid_out: Vec::new(),
+                    work_at: car.place,
                     helper: None,
                 });
                 context.ports.telemetry.log(
                     Severity::Info,
                     "play",
                     &format!(
-                        "a car breaks down at {:.5}, {:.5}",
+                        "a car breaks down with {} at {:.5}, {:.5}",
+                        named(fault),
                         car.place.latitude_deg(),
                         car.place.longitude_deg()
                     ),
@@ -222,7 +391,9 @@ impl PlayServer {
         let standing = self.breakdowns.now.as_ref();
         self.breakdowns.watch.stands_at = standing
             .filter(|broken| !broken.shown.is_empty())
-            .map(|broken| broken.engine);
+            .map(|broken| broken.work_at);
+        self.breakdowns.watch.fault = standing.map(|broken| broken.fault);
+        self.step_tow(dt, context);
         context.world.insert_resource(self.breakdowns.watch);
     }
 
@@ -252,7 +423,15 @@ impl PlayServer {
                 return car.is_broken.then_some(broken);
             }
             let (half_wide_m, half_long_m) = car.half_m;
-            broken.engine = car.beside(half_long_m * ENGINE_AT, 0.0);
+            let at_engine = broken.fault == Fault::Engine;
+            broken.work_at = if at_engine {
+                car.beside(half_long_m * ENGINE_AT, 0.0)
+            } else {
+                car.beside(half_long_m * WHEEL_AT, half_wide_m + WORKS_BESIDE_M)
+            };
+            if matches!(broken.fault, Fault::Tyre { .. }) {
+                car.leans_rad = SAGS_RAD;
+            }
             let looks = (
                 context.world.get::<Transform>(car.entity).copied(),
                 context.world.get::<Appearance>(car.entity).cloned(),
@@ -266,6 +445,7 @@ impl PlayServer {
                     ..
                 }),
             ) = looks
+                && at_engine
             {
                 let hood = Appearance::Figure {
                     kind: StandIn::OpenHood,
@@ -288,8 +468,9 @@ impl PlayServer {
                 dents: ow_session::Dents::NONE,
             };
             let stands = car.beside(half_long_m * DRIVER_AT, half_wide_m + DRIVER_BESIDE_M);
-            // They look at the engine.
-            let faces_rad = car.heading_rad - std::f64::consts::FRAC_PI_4;
+            // They look at the engine, or back at the wheel or the lid of the tank.
+            let quarters = if at_engine { 1.0 } else { 3.0 };
+            let faces_rad = car.heading_rad - std::f64::consts::FRAC_PI_4 * quarters;
             let place = Self::person_transform(stands, faces_rad);
             broken
                 .shown
@@ -298,9 +479,10 @@ impl PlayServer {
                 Severity::Info,
                 "play",
                 &format!(
-                    "it stands at the kerb with its hood up at {:.5}, {:.5}",
-                    broken.engine.latitude_deg(),
-                    broken.engine.longitude_deg()
+                    "it stands at the kerb with {} at {:.5}, {:.5}",
+                    named(broken.fault),
+                    broken.work_at.latitude_deg(),
+                    broken.work_at.longitude_deg()
                 ),
             );
             return Some(broken);
@@ -308,16 +490,17 @@ impl PlayServer {
         broken.stood_s += dt;
         // Whoever works on it has to stay with it.
         let mut goes_for = None;
-        if let Some((peer, left_s)) = broken.helper.as_mut() {
-            *left_s -= dt;
-            let is_done = *left_s <= 0.0;
-            let peer = *peer;
+        if let Some(helper) = broken.helper.as_mut() {
+            helper.left_s -= dt;
+            let is_done = helper.left_s <= 0.0;
+            let peer = helper.peer;
             let is_there = self.players.get(&peer).is_some_and(|player| {
                 can_help(player)
-                    && player.place.to_ecef().distance(broken.engine.to_ecef()) < rules.reach_m
+                    && player.place.to_ecef().distance(broken.work_at.to_ecef()) < rules.reach_m
             });
             if !is_there {
                 broken.helper = None;
+                broken.puts_wheel_back(car, context.world);
             } else if is_done {
                 goes_for = Some(peer);
             }
@@ -325,7 +508,39 @@ impl PlayServer {
         if goes_for.is_none() && broken.stood_s < rules.stands_s {
             return Some(broken);
         }
+        let mut used = Vec::new();
+        let catalogue = &self.town.catalogue;
+        let helper = broken.helper.take();
+        let mut litres = 0.0;
+        if let Some((helper, player)) =
+            helper.and_then(|helper| Some((helper, self.players.get_mut(&goes_for?)?)))
+        {
+            for id in helper.uses_up {
+                // Somebody who has sold it since is not paid for it.
+                if player.inventory.remove(&id, 1).is_ok()
+                    && let Some(item) = catalogue.get(&id)
+                {
+                    used.push(item.price_cents);
+                    if let Effect::Petrol { litres: poured } = item.effect {
+                        litres += poured.max(0.0);
+                    }
+                } else {
+                    broken.puts_wheel_back(car, context.world);
+                    return Some(broken);
+                }
+            }
+        }
         car.is_broken = false;
+        car.leans_rad = (0.0, 0.0);
+        if broken.fault == Fault::Empty {
+            car.energy = if goes_for.is_some() {
+                (litres / self.garage.fuel.tank()).clamp(FUMES * 2.0, 1.0)
+            } else {
+                BROUGHT
+            };
+        }
+        broken.puts_wheel_back(car, context.world);
+        car.leans_rad = (0.0, 0.0);
         clear(&mut broken, context.world);
         let Some(player) = goes_for.and_then(|peer| self.players.get_mut(&peer)) else {
             self.breakdowns.watch.went_on += 1;
@@ -336,7 +551,7 @@ impl PlayServer {
             );
             return None;
         };
-        let cents = rules.thanks_cents();
+        let cents = rules.thanks_for_cents(used.iter().sum());
         player.inventory.money_cents += cents;
         let thanks = if cents > 0 {
             format!(" The driver gave you {}.", money_text(cents))
@@ -344,7 +559,11 @@ impl PlayServer {
             String::new()
         };
         player.said = Some((
-            format!("The car runs again.{thanks}"),
+            match broken.fault {
+                Fault::Engine => format!("The car runs again.{thanks}"),
+                Fault::Empty => format!("That is enough to get to a pump.{thanks}"),
+                Fault::Tyre { .. } => format!("The new wheel is on.{thanks}"),
+            },
             context.clock.simulated_seconds() + TOLD_FOR_S,
         ));
         self.breakdowns.watch.helped += 1;
@@ -366,24 +585,62 @@ impl PlayServer {
             .breakdowns
             .in_reach(player.place.to_ecef())
             .filter(|_| can_help(player))?;
-        Some(match broken.helper {
-            Some((helper, _)) if helper == peer => "You look at the engine".to_owned(),
+        let words = match &broken.helper {
+            Some(helper) if helper.peer == peer => match broken.fault {
+                Fault::Engine => "You look at the engine",
+                Fault::Empty => "You pour the petrol in",
+                Fault::Tyre { .. } => "You change the wheel",
+            },
             Some(_) => return None,
-            None => "Press E to help get the car going".to_owned(),
-        })
+            None => match self.brings_for(broken, player) {
+                Ok(_) => match broken.fault {
+                    Fault::Engine => "Press E to help get the car going",
+                    Fault::Empty => "Press E to pour your can of petrol in",
+                    Fault::Tyre { .. } => "Press E to change the wheel",
+                },
+                Err(Lacks::Jack) => "This car has a flat tyre. It takes a car jack",
+                Err(Lacks::Wheel) => "This car has a flat tyre. It takes a spare wheel",
+                Err(Lacks::JackAndWheel) => {
+                    "This car has a flat tyre. It takes a car jack and a spare wheel"
+                }
+                Err(Lacks::Petrol) => {
+                    "This car is out of petrol. It takes a can of petrol, or a tow truck"
+                }
+                Err(Lacks::Tow) => "This car's battery is flat. It takes a tow truck",
+            },
+        };
+        Some(words.to_owned())
+    }
+
+    /// What a player would use up on a car that has broken down, or what they lack.
+    fn brings_for(&self, broken: &Breakdown, player: &Player) -> Result<Vec<&Item>, Lacks> {
+        let car = self.traffic.cars.iter().find(|car| car.id == broken.car);
+        let electric = car.is_some_and(|car| car.kind.is_electric());
+        let catalogue = &self.town.catalogue;
+        brings(broken.fault, electric, &player.inventory, catalogue)
     }
 
     /// Has a player work on the car within reach that has broken down. Returns whether there
     /// was one.
-    pub(in crate::play::server) fn help_driver(&mut self, peer: PeerId, seconds: f64) -> bool {
-        let Some(player) = self.players.get_mut(&peer).filter(|p| can_help(p)) else {
+    pub(in crate::play::server) fn help_driver(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let Some(player) = self.players.get(&peer).filter(|p| can_help(p)) else {
             return false;
         };
-        let here = player.place.to_ecef();
-        if self.breakdowns.in_reach(here).is_none() {
+        let Some(broken) = self.breakdowns.in_reach(player.place.to_ecef()) else {
             return false;
-        }
-        let takes_s = self.breakdowns.rules.takes_s.max(0.0);
+        };
+        let fault = broken.fault;
+        // Whoever lacks something has been told what, and may mean something else.
+        let Ok(items) = self.brings_for(broken, player) else {
+            return false;
+        };
+        let uses_up = items.into_iter().map(|item| item.id.clone()).collect();
+        let takes_s = self.breakdowns.rules.work_s(fault);
+        let seconds = context.clock.simulated_seconds();
         let Some(broken) = self
             .breakdowns
             .now
@@ -392,12 +649,72 @@ impl PlayServer {
         else {
             return false;
         };
-        broken.helper = Some((peer, takes_s));
-        player.said = Some((
-            "A hose has come off. You put it back on.".to_owned(),
-            seconds + takes_s,
-        ));
+        broken.helper = Some(Helper {
+            peer,
+            left_s: takes_s,
+            uses_up,
+        });
+        let said = match fault {
+            Fault::Engine => "A hose has come off. You put it back on.",
+            Fault::Empty => "You pour your can of petrol into the tank.",
+            Fault::Tyre { .. } => {
+                let cars = &mut self.traffic.cars;
+                if let Some(car) = cars.iter_mut().find(|car| car.id == broken.car) {
+                    broken.takes_wheel_off(car, context.world);
+                }
+                "You jack the car up and take the wheel off."
+            }
+        };
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.said = Some((said.to_owned(), seconds + takes_s));
+        }
         true
+    }
+}
+
+impl Breakdown {
+    /// Shows the car raised on the jack, with the wheel that came off beside it.
+    fn takes_wheel_off(&mut self, car: &mut TrafficCar, world: &mut World) {
+        car.leans_rad = JACKED_RAD;
+        let whole = Parts::WHOLE.with(FLAT_WHEEL, Held::Off);
+        show_parts(world, car.entity, whole);
+        let (half_wide_m, half_long_m) = car.half_m;
+        for (prop, (back, beside_m)) in
+            [(Prop::CarJack, JACK_AT), (Prop::SpareWheel, WHEEL_LIES_AT)]
+        {
+            let mut at = car.beside(half_long_m * back, half_wide_m + beside_m);
+            let size = prop.size_m();
+            at.height_m += f64::from(size.y) * 0.5;
+            let turn = std::f64::consts::FRAC_PI_2;
+            let look = Appearance::Primitive {
+                shape: PrimitiveShape::Prop(prop),
+                size,
+                color: [0.3, 0.3, 0.32, 1.0],
+            };
+            let stands = PlayServer::person_transform(at, car.heading_rad - turn);
+            self.laid_out.push(spawn_replicated(world, stands, look).0);
+        }
+    }
+
+    /// Lets the car down again on four wheels.
+    fn puts_wheel_back(&mut self, car: &mut TrafficCar, world: &mut World) {
+        if self.laid_out.is_empty() {
+            return;
+        }
+        for entity in self.laid_out.drain(..) {
+            world.despawn(entity);
+        }
+        car.leans_rad = SAGS_RAD;
+        show_parts(world, car.entity, Parts::WHOLE);
+    }
+}
+
+/// What is wrong, for the log.
+fn named(fault: Fault) -> &'static str {
+    match fault {
+        Fault::Engine => "its engine steaming",
+        Fault::Empty => "nothing left to go on",
+        Fault::Tyre { .. } => "a flat tyre",
     }
 }
 
@@ -410,9 +727,9 @@ fn can_help(player: &Player) -> bool {
         && !player.composure.is_down()
 }
 
-/// Takes away the hood and the driver.
+/// Takes away the hood, the driver and what lies about.
 fn clear(broken: &mut Breakdown, world: &mut World) {
-    for entity in broken.shown.drain(..) {
+    for entity in broken.shown.drain(..).chain(broken.laid_out.drain(..)) {
         world.despawn(entity);
     }
 }
