@@ -9,6 +9,7 @@ use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::bay::{self, BayLife};
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::bolts::Bolts;
+use crate::earth::builder_layer::BuilderLayer;
 use crate::earth::burials::BurialLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
@@ -83,6 +84,7 @@ use crate::earth::{
     plan,
 };
 use crate::garbage_truck_mesh::reached_m;
+use crate::play::building::Site;
 use crate::play::lamps::shown_by;
 use crate::play::round_of_tile;
 use crate::play::runs::RunsAsk;
@@ -357,6 +359,7 @@ pub struct EarthViewer {
     studio: Studio,
     /// The player's challenges, and the one they are making.
     maker: MakerLayer,
+    builder: BuilderLayer,
     /// Who the player is together with.
     friends: FriendLayer,
     /// Receiving the player, if they have just come.
@@ -829,6 +832,7 @@ impl EarthViewer {
             runs: RunLayer::default(),
             studio: Studio::default(),
             maker: MakerLayer::default(),
+            builder: BuilderLayer::default(),
             friends: FriendLayer::default(),
             menu: None,
             hints: Hints::default(),
@@ -1284,7 +1288,9 @@ impl EarthViewer {
             let guidance = match (play.controls.saying(), play.controls.naming()) {
                 (Some(_), _) => String::new(),
                 (None, Some(name)) => format!("Name: {name}_"),
-                (None, None) => guidance,
+                (None, None) => {
+                    (play.controls.telling()).map_or(guidance, |line| format!("They say: {line}_"))
+                }
             };
             let guidance = guidance.as_str();
             widgets.extend(play.hud.widgets(status, play.controls.typing(), guidance));
@@ -2015,7 +2021,11 @@ impl EarthViewer {
             Some(_) => {
                 context.take_pictures();
             }
-            None => {}
+            None => {
+                if let Some(pose) = self.builder.pose() {
+                    self.camera.set_pose(pose);
+                }
+            }
         }
         if play.hud.map_is_due() {
             let cars = play.cars_on_map(context.snapshot, followed.id);
@@ -2759,6 +2769,11 @@ impl EarthViewer {
                         }
                         break;
                     }
+                    Pressed::Places => {
+                        self.menu = None;
+                        self.builder.open();
+                        break;
+                    }
                     Pressed::Studio => {
                         self.menu = None;
                         self.studio.open();
@@ -2967,7 +2982,11 @@ impl EarthViewer {
         };
         let looks_deg = play.controls.rig().heading_rad.to_degrees();
         if let Some(name) = play.controls.take_name() {
-            self.maker.named(&name, context);
+            if self.builder.awaits_words() {
+                self.builder.typed(&name, context);
+            } else {
+                self.maker.named(&name, context);
+            }
         }
         let can_begin_again = self.maker.can_begin_again();
         // The key for one is the key for the other: a list that is open has it, and whoever
@@ -2991,10 +3010,46 @@ impl EarthViewer {
         self.spells = spelling.or(self.spells.take());
     }
 
+    /// Takes the keys that are for the player's places, and tells them what came of it. `busy`
+    /// is whether the keys are for something else.
+    fn step_places(&mut self, context: &mut ClientContext<'_>, busy: bool) {
+        let Some(play) = &self.play else {
+            return;
+        };
+        let own = context.status.and_then(|status| status.follow);
+        let own = own.and_then(|own| {
+            let mut entities = context.snapshot.entities.iter();
+            entities.find(|entity| entity.id == own)
+        });
+        let Some(subject) = own.map(|own| own.transform.translation) else {
+            self.builder.land();
+            return;
+        };
+        let looks_rad = play.controls.rig().heading_rad;
+        let lens_rad = self.camera.view(context.viewport).fov_y_rad;
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let site = Site {
+            ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
+            wall_m: &|from, to| built?.wall_between(from, to),
+            top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+        };
+        let (told, spelling) =
+            (self.builder).step(context, busy, (subject, looks_rad), lens_rad, &site);
+        if let Some(words) = told {
+            self.tell(words);
+        }
+        if self.builder.is_flying() && self.map_on {
+            self.set_map(false);
+        }
+        // The key that chose it is not its first letter.
+        self.spells = spelling.or(self.spells.take());
+    }
+
     /// Whether the keys are for one of the player's lists or for a run they watch.
     fn has_layer_keys(&self) -> bool {
         self.runs.has_keys()
             || self.maker.has_keys()
+            || self.builder.has_keys()
             || self.friends.has_keys()
             || self.studio.has_keys()
     }
@@ -3352,19 +3407,33 @@ impl ClientModule for EarthViewer {
         let typing = self.play.as_ref().map_or(self.roam.is_busy(), |play| {
             play.controls.is_typing() || play.photo.is_some()
         });
+        let spelling = typing;
+        // Nor while they are for the camera that a place is built at.
+        let typing = typing || self.builder.is_flying();
         // Neither do the settings open over a run that is watched.
         let is_busy = typing
             || self.runs.is_up()
             || self.maker.is_up()
+            || self.builder.is_up()
             || self.friends.is_up()
             || self.studio.is_up();
         let typing = self.step_menu(context, is_busy) || typing;
         if self.play.is_some() {
-            let others = self.runs.is_up() || self.maker.is_up() || self.friends.is_up();
+            let others = self.runs.is_up()
+                || self.maker.is_up()
+                || self.builder.is_up()
+                || self.friends.is_up();
             self.step_studio(context, typing || others);
         }
         // What they follow is the present.
         if self.play.is_some() && !(self.studio.is_up() || context.is_another_moment()) {
+            let busy = spelling
+                || self.menu.is_some()
+                || self.runs.is_up()
+                || self.maker.is_up()
+                || self.friends.is_up();
+            self.step_places(context, busy);
+            let typing = typing || self.builder.has_keys();
             self.step_challenges(context, typing || self.friends.is_up());
             self.step_friends(
                 context,
@@ -3539,6 +3608,7 @@ impl ClientModule for EarthViewer {
                 .photo
                 .as_ref()
                 .map(Photo::is_looking)
+                .or(self.builder.is_looking())
                 .or(self.runs.is_looking())
                 .or(self.studio.is_looking())
                 .unwrap_or(play.controls.is_looking()),
@@ -3699,6 +3769,26 @@ impl ClientModule for EarthViewer {
                 widgets,
                 ..UiFrame::default()
             }
+        } else if self.builder.is_flying()
+            && !self.builder.is_up()
+            && !self.map_on
+            && self.menu.is_none()
+            && !(self.play.as_ref()).is_some_and(|play| play.controls.is_typing())
+        {
+            let mut widgets: Vec<PlacedWidget> =
+                self.credits(context.viewport).into_iter().collect();
+            widgets.extend(self.builder.widgets(
+                context.device,
+                &context.settings.keys,
+                context.viewport,
+                &|line| self.interpreter.turn(line),
+            ));
+            widgets.extend_from_slice(context.on_screen);
+            self.interpreter.reword(widgets.iter_mut());
+            UiFrame {
+                widgets,
+                ..UiFrame::default()
+            }
         } else if self.studio.is_bare() {
             let mut widgets: Vec<PlacedWidget> =
                 self.credits(context.viewport).into_iter().collect();
@@ -3718,6 +3808,7 @@ impl ClientModule for EarthViewer {
                     .runs
                     .list(context)
                     .or_else(|| self.maker.list(context))
+                    .or_else(|| self.builder.list(context))
                     .or_else(|| self.studio.list(context))
                     .or_else(|| self.friends.list(context)),
             };
@@ -3865,7 +3956,13 @@ impl ClientModule for EarthViewer {
             .gauge("sky.rainbow", f64::from(self.rainbow.shows()));
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.runs.draw(context, eye, elapsed);
-        let terrain = self.terrain.as_ref();
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let site = Site {
+            ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
+            wall_m: &|from, to| built?.wall_between(from, to),
+            top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
+        };
+        self.builder.draw(context, eye, elapsed, &site);
         self.maker
             .draw(context, eye, elapsed, &|latitude_rad, longitude_rad| {
                 terrain?.ground_height_m(latitude_rad, longitude_rad)

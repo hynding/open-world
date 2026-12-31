@@ -7,6 +7,7 @@
 //! The client half sends controls and follows its player with a camera; it
 //! is part of the Earth viewer.
 
+pub(crate) mod building;
 pub mod check;
 mod client;
 mod course;

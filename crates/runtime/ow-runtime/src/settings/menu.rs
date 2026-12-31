@@ -71,6 +71,8 @@ pub enum Pressed {
     Closed,
     /// They were closed for the player's challenges, or for their runs of the one they are in.
     Challenges,
+    /// They were closed to open the player's places.
+    Places,
     /// They were closed for the player's friends.
     Friends,
     /// They were closed for the player's pictures and films.
@@ -290,7 +292,7 @@ impl Menu {
                 page("Things to do", Page::Todo),
                 press("Friends", Key::Y),
                 page("Settings", Page::Main),
-                page("Your look, pictures, saving and leaving", Page::More),
+                page("Building, your look, pictures and saving", Page::More),
             ]),
             (Page::Game, false) => {
                 ways.extend([
@@ -320,6 +322,7 @@ impl Menu {
                 }
                 if at.plays {
                     ways.push(out("Pictures and films", Pressed::Studio));
+                    ways.push(out("Build a place", Pressed::Places));
                 }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));

@@ -318,6 +318,9 @@ impl Pad {
                 Some(_) if button == GamepadButton::DpadLeft && moment.picturing => {
                     Some(Key::Comma)
                 }
+                // Whoever builds makes what they hold smaller, and takes a step back.
+                Some(_) if button == GamepadButton::DpadLeft && moment.building => Some(Key::Comma),
+                Some(_) if button == GamepadButton::Select && moment.building => Some(Key::Z),
                 Some(way) => key_for(button, way),
                 // Only a camera: the buttons that show things still do.
                 None => {

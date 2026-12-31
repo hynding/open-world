@@ -697,3 +697,50 @@ fn lines_axes_and_the_dogs_ball_are_told() {
         assert_eq!(spanish(text), said);
     }
 }
+
+#[test]
+fn building_a_place_is_in_every_book() {
+    use crate::earth::builder_words;
+    let own = [
+        "My place 2: 3 things, 1 person",
+        "3 Camp: 1 thing, 2 people",
+        "12 things. 210 m away",
+        "1 thing. 2.4 km away",
+        "A flag on a pole, 125%, 0.50 m up",
+        "Camp is with your places",
+        "My place is up for everybody here",
+        "My place is not up any more",
+        "That file holds no place that reads: line 3: x",
+        "Hello! Nice to see you here.",
+        "They say: Hello",
+    ];
+    let of_the_core = [
+        ow_mods::LayoutError::ManyThings,
+        ow_mods::LayoutError::ManyPeople,
+        ow_mods::LayoutError::ManyPieces,
+        ow_mods::LayoutError::NoModel,
+        ow_mods::LayoutError::HoldsMore,
+    ];
+    let kit = ow_mods::kit().iter();
+    let kit = kit.flat_map(|group| {
+        std::iter::once(group.title).chain(group.models.iter().map(|model| model.about))
+    });
+    let lines: Vec<String> = (own.into_iter())
+        .chain(of_the_core.map(ow_mods::LayoutError::words))
+        .chain(kit)
+        .map(str::to_owned)
+        .chain(builder_words())
+        .collect();
+    let mut missing = Vec::new();
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in &lines {
+            let said = language.line(line);
+            // What is left of the English shows as one of its little words.
+            let left = [" the ", " it ", " and ", " to ", "s it"];
+            if said == *line || left.iter().any(|word| said.contains(word)) {
+                missing.push((line.clone(), said));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
+}

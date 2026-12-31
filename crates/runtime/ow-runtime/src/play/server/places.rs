@@ -12,32 +12,29 @@ use super::challenges::{device_of, name_of};
 use super::landmarks::ground_near;
 use super::town::guises::{sized, top_of};
 use super::{PlayServer, Player};
-use crate::mods::added_by;
+use crate::mods::{added_by, guise_of, pose_of};
 use crate::play::replay::Recording;
 use crate::{PlaceAsks, PutUpPlaces, ServerContext, spawn_replicated};
 use ow_character::Mode;
 use ow_entity::{Entity, World};
 use ow_geo::Geodetic;
 use ow_math::Vec3;
-use ow_mods::{Does, Person};
+use ow_mods::Person;
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
-use ow_session::{
-    Appearance, Dents, Guise, ModShown, Modded, PlaceAsk, PutUp, StandIn, StandingPlace, place_from,
-};
+use ow_session::{Appearance, Dents, ModShown, Modded, PlaceAsk, PutUp, StandingPlace, place_from};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How long a player across a network waits between two asks, in seconds.
 const ASK_EVERY_S: f64 = 1.0;
+/// How many of their asks wait for that at most.
+const MOST_WAITING: usize = 4;
 /// How near somebody has to be to be talked to, and how much further up or down, in metres.
 const TALK_WITHIN_M: f64 = 2.2;
 const LEVEL_WITHIN_M: f64 = 1.5;
 /// How long what they say is shown, in seconds: so much, and more for every letter.
 const SAID_S: (f64, f64) = (3.0, 0.06);
-/// Sets the numbers that looks follow from apart from those that lives do.
-const LOOKS_SALT: u64 = 0x3d0c_77a1_95be_4b13;
-
 /// Where somebody belongs: the mods the world began with, or a place by its number.
 type Of = Option<u32>;
 
@@ -88,6 +85,8 @@ pub(super) struct Places {
     people: Vec<Somebody>,
     /// When players across a network may ask again, in seconds of play.
     asks_from_s: BTreeMap<PeerId, f64>,
+    /// What they have asked and has not had its turn, in the order it came.
+    waiting: Vec<(PeerId, PlaceAsk)>,
     /// What the recording being made says that stands.
     noted: BTreeMap<u32, String>,
 }
@@ -166,9 +165,10 @@ impl PlayServer {
         } else {
             for (peer, ask) in asks {
                 if self.players.contains_key(&peer) {
-                    self.take_place_ask(peer, ask, context);
+                    self.have_wait(peer, ask, context);
                 }
             }
+            self.take_place_asks(context);
         }
         self.put_up_what_is_new(context);
         self.tell_places(context);
@@ -184,18 +184,45 @@ impl PlayServer {
         context.world.insert_resource(watch);
     }
 
-    fn take_place_ask(&mut self, peer: PeerId, ask: PlaceAsk, context: &mut ServerContext<'_>) {
+    /// Takes note of what a player asks. Whoever builds sends their place again and again,
+    /// and of those that have not had their turn the last is the one that counts.
+    fn have_wait(&mut self, peer: PeerId, ask: PlaceAsk, context: &mut ServerContext<'_>) {
+        let id_of = |ask: &PlaceAsk| match ask {
+            PlaceAsk::Put(text) => text.lines().next().map(str::to_owned),
+            PlaceAsk::TakeDown(_) => None,
+        };
+        let id = id_of(&ask);
+        let waiting = &mut self.places.waiting;
+        let same = waiting
+            .iter_mut()
+            .rfind(|(of, it)| *of == peer && id.is_some() && id_of(it) == id);
+        if let Some(same) = same {
+            same.1 = ask;
+        } else if waiting.iter().filter(|(of, _)| *of == peer).count() < MOST_WAITING {
+            waiting.push((peer, ask));
+        } else {
+            say(peer, "Not so fast: ask again in a moment", context);
+        }
+    }
+
+    /// Does what players asked whose turn it is.
+    fn take_place_asks(&mut self, context: &mut ServerContext<'_>) {
         // Whoever plays on their own server does there as they like.
         let is_own = !context.ports.net.capabilities().remote;
         let seconds = context.clock.simulated_seconds();
-        if !is_own {
+        for (peer, ask) in std::mem::take(&mut self.places.waiting) {
             let from_s = self.places.asks_from_s.entry(peer).or_insert(0.0);
-            if seconds < *from_s {
-                say(peer, "Not so fast: ask again in a moment", context);
-                return;
+            if !is_own && seconds < *from_s {
+                self.places.waiting.push((peer, ask));
+                continue;
             }
             *from_s = seconds + ASK_EVERY_S;
+            self.take_place_ask(peer, ask, context);
         }
+    }
+
+    fn take_place_ask(&mut self, peer: PeerId, ask: PlaceAsk, context: &mut ServerContext<'_>) {
+        let is_own = !context.ports.net.capabilities().remote;
         let (token, moderates) = device_of(peer, context);
         let moderates = moderates || is_own;
         if context.world.resource::<PutUpPlaces>().is_none() {
@@ -221,15 +248,18 @@ impl PlayServer {
                     }
                     let title = place.title.clone();
                     let list = context.world.resource_mut::<PutUpPlaces>();
-                    list.map_or(Err("No place can be put up here"), |list| {
-                        list.0.put(token, &name, place, most)
-                    })?;
-                    Ok(title)
+                    let Some(list) = list else {
+                        return Err("No place can be put up here".to_owned());
+                    };
+                    let stood =
+                        (list.0.iter()).any(|it| it.token == token && it.place.id == place.id);
+                    list.0.put(token, &name, place, most)?;
+                    Ok((title, stood))
                 });
                 match put {
-                    // Whoever builds in their own world sees it.
-                    Ok(_) if is_own => {}
-                    Ok(title) => {
+                    // Whoever builds sees what they change.
+                    Ok((_, stood)) if is_own || stood => {}
+                    Ok((title, _)) => {
                         let line = format!("{name} puts up the place \"{title}\"");
                         context.ports.telemetry.log(Severity::Info, "play", &line);
                         say(peer, &format!("{title} is up for everybody here"), context);
@@ -379,6 +409,9 @@ impl PlayServer {
         self.places
             .asks_from_s
             .retain(|peer, _| players.contains_key(peer));
+        self.places
+            .waiting
+            .retain(|(peer, _)| players.contains_key(peer));
         let mut news: BTreeMap<u32, Vec<(u32, f64)>> = BTreeMap::new();
         for ((number, thing), height_m) in self.landmarks.take_put_feet() {
             news.entry(number).or_default().push((thing, height_m));
@@ -424,8 +457,7 @@ impl PlayServer {
                 height_m: ground_m + who.raised_m,
                 ..foot
             };
-            let guise = Guise::invented(u64::from(who.looks) ^ LOOKS_SALT)
-                .in_some_color(u64::from(who.looks));
+            let guise = guise_of(who.looks);
             let rules = &self.character_rules;
             let size = Vec3::new(
                 (rules.radius_m * 1.7) as f32,
@@ -434,12 +466,7 @@ impl PlayServer {
             );
             let size = sized(size, &guise);
             let look = Appearance::Figure {
-                kind: match who.does {
-                    Does::Stands => StandIn::Person,
-                    Does::Sits => StandIn::Sitting,
-                    Does::Dances => StandIn::Dancing,
-                    Does::Plays => StandIn::Strumming,
-                },
+                kind: pose_of(who.does),
                 size,
                 color: top_of(&guise),
                 ground_drop: 0.0,

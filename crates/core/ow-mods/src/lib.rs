@@ -63,7 +63,8 @@ pub use items::MOST_ITEMS;
 pub use kit::{KitGroup, KitModel, kit, kit_model};
 pub use layout::{Content, Layout, LayoutError, Put, rounded_deg};
 pub use parse::{
-    INTERFACE_VERSION, LONGEST_SCRIPT, MOST_BYTES, Mod, ModError, Need, Version, fit_to_show,
+    INTERFACE_VERSION, LONGEST_SCRIPT, LONGEST_TITLE, MOST_BYTES, Mod, ModError, Need, Version,
+    fit_to_show,
 };
 pub use permission::Permission;
 pub use rules::{MOST_TIMES, allowed_rules};

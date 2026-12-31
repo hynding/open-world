@@ -461,6 +461,12 @@ impl ClientContext<'_> {
         self.aside.making = true;
     }
 
+    /// Says for this frame that the player builds a place at a camera of its own. The world
+    /// goes on.
+    pub(crate) fn show_building(&mut self) {
+        self.aside.building = true;
+    }
+
     /// Asks for the keys of the next frame as they are, and not as what they
     /// mean to this player.
     pub fn take_keys_as_they_are(&mut self) {

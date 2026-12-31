@@ -254,6 +254,11 @@ impl Layout {
         self.models.get(word).or_else(|| kit_model(word))
     }
 
+    /// Whether a name is that of a model of the kit here, and not one it came with.
+    pub fn is_of_kit(&self, word: &str) -> bool {
+        !self.models.contains_key(word) && kit_model(word).is_some()
+    }
+
     /// A name for somebody new that nobody here has: `wanted`, or that and a number.
     pub fn free_name(&self, wanted: &str) -> String {
         let wanted: String = (wanted.chars())
