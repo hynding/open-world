@@ -55,6 +55,10 @@ fn spray_uv(spray: usize, across: f64, down: f64) -> [f32; 2] {
 /// cushion.
 const FAR_TALLER: f64 = 1.25;
 
+/// Half the height of the rounded mass of a shrub, as a share of the height of the shrub. Its lowest
+/// leaves are then at the ground or a little under it, however uneven the mass is.
+const SHRUB_HALF: f64 = 0.72;
+
 /// How much of the slope of the ground the top of a shrub takes on, as a share. From near it is seen
 /// to grow upward, and from afar it stands for all the brush round it. Its lowest leaves lie along
 /// the whole of the slope, or daylight would show under them on the lower side.
@@ -473,7 +477,7 @@ fn add_plant(
             } else {
                 height
             };
-            let half = height * 0.62;
+            let half = height * SHRUB_HALF;
             let blob = Blob {
                 middle: foot + DVec3::Y * (height - half),
                 radius_m: radius * leaf,
