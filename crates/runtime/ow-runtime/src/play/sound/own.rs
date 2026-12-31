@@ -442,6 +442,7 @@ impl Own {
             | PlayerActivity::OnWheel
             | PlayerActivity::OnRings
             | PlayerActivity::Sleeping
+            | PlayerActivity::AtGame
             | PlayerActivity::OnCarousel
             | PlayerActivity::OnLift
             | PlayerActivity::Passenger

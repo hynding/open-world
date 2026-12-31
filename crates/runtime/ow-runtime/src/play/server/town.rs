@@ -294,6 +294,9 @@ pub(super) enum Panel {
     /// The game of chess the player sits at, and the squares picked for the next move:
     /// each column and row, 0 to 7.
     Chess { picks: Vec<u8>, said: String },
+    /// The counter where tickets are changed for prizes, by its place among the stands, and
+    /// what was last said there.
+    Prizes { counter: usize, said: String },
     /// The desk of a building people walk into, the question they are asked there, if any, and
     /// what was last said.
     Hall {
@@ -2248,6 +2251,14 @@ impl PlayServer {
             .filter(|(peer, player)| self.is_by_friend(**peer, player))
             .map(|(peer, _)| *peer)
             .collect();
+        let at_prizes: Vec<(PeerId, usize)> = (self.players.iter())
+            .filter_map(|(peer, player)| match player.panel {
+                Panel::Prizes { counter, .. } if self.is_at_prizes(player, counter) => {
+                    Some((*peer, counter))
+                }
+                _ => None,
+            })
+            .collect();
         for (peer, player) in &mut self.players {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
@@ -2255,6 +2266,7 @@ impl PlayServer {
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
                 Panel::Friend { .. } => by_friend.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
+                Panel::Prizes { counter, .. } => at_prizes.contains(&(*peer, *counter)),
                 Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
                 Panel::Ask { whom, .. } => self.town.is_by_whom(player, *whom),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
@@ -2459,6 +2471,9 @@ impl PlayServer {
                     self.hitch_from_seat(peer, context);
                 }
             }
+            Panel::Closed if player.at_pier.is_some() => {
+                self.pick_at_pier(peer, choice);
+            }
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Job => self.answer_job(peer, line, context),
             Panel::Friend { friend, page, .. } => {
@@ -2475,6 +2490,7 @@ impl PlayServer {
             }
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
             Panel::Chess { picks, .. } => self.choose_at_chess(peer, picks, line, context),
+            Panel::Prizes { counter, .. } => self.choose_prize(peer, counter, line, context),
             Panel::Hall { hall, asks, .. } => {
                 self.choose_at_hall(peer, (hall, asks), line, context);
             }
@@ -2792,6 +2808,7 @@ impl PlayServer {
             Panel::Ask { whom, page, said } => self.asking_lines_of(*whom, *page, said),
             Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
+            Panel::Prizes { said, .. } => self.prize_lines(player, said),
             Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::Pet { pet, said } => self.pet_lines(player, *pet, said),

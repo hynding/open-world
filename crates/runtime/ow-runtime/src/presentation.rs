@@ -105,6 +105,8 @@ enum Shape {
     BoardRig([u32; 4], bool),
     /// The pieces on a chessboard, and the squares of the last move.
     Chessmen([u8; 32], [u8; 2]),
+    /// What a screen shows, by its cells and the bits of its size.
+    Screen([u8; ow_session::SCREEN_BYTES], [u32; 2]),
     /// A part of the leg of a horse, by the bits of the colour of its coat.
     Leg(LegPart, [u32; 4]),
     /// A part of another animal, by the bits of its colour.
@@ -121,9 +123,12 @@ impl Shape {
     }
 
     /// Whether it is of a person, who hardly looks like another, or of a broken piece, in the
-    /// colour of any wall there is: many come, and all go.
+    /// colour of any wall there is, or of a screen, whose picture changes: many come, and all go.
     fn is_worn(&self) -> bool {
-        matches!(self, Self::Figure { looks: Some(_), .. } | Self::Broken(..))
+        matches!(
+            self,
+            Self::Figure { looks: Some(_), .. } | Self::Broken(..) | Self::Screen(..)
+        )
     }
 }
 
@@ -132,6 +137,9 @@ const FIGURE_MATERIAL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// The colour that stands for the material of what is painted and polished. It is as white
 /// as the other, and tells the two apart.
 const POLISHED_MATERIAL: [f32; 4] = [0.999, 1.0, 1.0, 1.0];
+/// The colour that stands for the material of what gives light of its own colour. It is as
+/// white as the others.
+const SCREEN_MATERIAL: [f32; 4] = [0.998, 1.0, 1.0, 1.0];
 /// How light a ghost is, how much of its own colours it keeps beside that, what they are
 /// then multiplied by, and how much of what is behind it it hides.
 const GHOST_COLOR: f32 = 0.85;
@@ -365,6 +373,9 @@ impl Presenter {
             }
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
             (Shape::Chessmen(squares, last), _) => crate::chess_mesh::chessmen_mesh(&squares, last),
+            (Shape::Screen(cells, size), _) => {
+                crate::screen_mesh::screen_mesh(&cells, size.map(f32::from_bits))
+            }
             (Shape::Leg(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Beast(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
@@ -500,6 +511,11 @@ impl Presenter {
             Appearance::Chessmen { squares, last } => {
                 Some((Shape::Chessmen(*squares, *last), Vec3::ONE, FIGURE_MATERIAL))
             }
+            Appearance::Screen { size, cells } => Some((
+                Shape::Screen(*cells, size.map(f32::to_bits)),
+                Vec3::ONE,
+                SCREEN_MATERIAL,
+            )),
             Appearance::Model { .. } => Some((
                 Shape::Solid(PrimitiveShape::Cuboid),
                 Vec3::ONE,
@@ -953,6 +969,9 @@ fn material_of(
     let mut desc = MaterialDesc::colored(color);
     if color == POLISHED_MATERIAL {
         desc.roughness = POLISHED_ROUGHNESS;
+    }
+    if color == SCREEN_MATERIAL {
+        desc.unlit = true;
     }
     if is_ghostly {
         let [red, green, blue, _] = color;

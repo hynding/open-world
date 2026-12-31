@@ -45,6 +45,20 @@ pub struct Throws {
     pub from_m: f32,
 }
 
+/// A view from near at hand that the camera has while the player plays at a stall or a machine.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CloseUp {
+    /// From the player's feet to the eye, along the Earth-centred axes, in metres.
+    pub to_eye_m: Vec3,
+    /// The compass direction it looks, in radians.
+    pub heading_rad: f32,
+    /// How far up it looks, in radians.
+    pub pitch_rad: f32,
+    /// Whether the player looks about from there and takes aim by it. The directions are then
+    /// only where they begin.
+    pub aims: bool,
+}
+
 /// The panel that a player with lumber in the hand is about to put up, or to take down.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Planned {
@@ -443,11 +457,13 @@ pub enum PlayerActivity {
     Sleeping,
     /// In the cab of a train or a tram, driving it.
     DrivingTrain,
+    /// Playing a game at a stall or a machine.
+    AtGame,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -482,6 +498,7 @@ impl PlayerActivity {
         Self::Rescued,
         Self::Sleeping,
         Self::DrivingTrain,
+        Self::AtGame,
     ];
 
     /// The activity's code on the wire.
@@ -534,6 +551,7 @@ impl PlayerActivity {
             Self::Rescued => "being rescued",
             Self::Sleeping => "asleep",
             Self::DrivingTrain => "driving a train",
+            Self::AtGame => "playing a game",
         }
     }
 
@@ -740,6 +758,8 @@ pub struct PlayerStatus {
     pub planned: Option<Planned>,
     /// How their attempt stands, in a timed scenario.
     pub attempt: Option<AttemptStatus>,
+    /// The view of the game they play, while they play one.
+    pub close_up: Option<CloseUp>,
 }
 
 /// A taut or slack line from a player to where its hook holds.
@@ -917,6 +937,15 @@ impl PlayerStatus {
         if let Some(attempt) = &self.attempt {
             attempt.write(&mut w);
         }
+        w.u8(self
+            .close_up
+            .map_or(0, |close_up| 1 + u8::from(close_up.aims)));
+        if let Some(close_up) = self.close_up {
+            let [x, y, z] = close_up.to_eye_m.to_array();
+            for number in [x, y, z, close_up.heading_rad, close_up.pitch_rad] {
+                w.f32(number);
+            }
+        }
         w.into_bytes()
     }
 
@@ -992,6 +1021,7 @@ impl PlayerStatus {
             throws: None,
             planned: None,
             attempt: None,
+            close_up: None,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -1156,6 +1186,15 @@ impl PlayerStatus {
         if r.u8()? != 0 {
             status.attempt = Some(AttemptStatus::read(&mut r)?);
         }
+        let near = r.u8()?;
+        if near != 0 {
+            status.close_up = Some(CloseUp {
+                to_eye_m: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
+                heading_rad: r.f32()?,
+                pitch_rad: r.f32()?,
+                aims: near == 2,
+            });
+        }
         Ok(status)
     }
 }
@@ -1310,6 +1349,12 @@ mod tests {
                     seconds: 62.5,
                     medal: Some(ow_scenario::Medal::Silver),
                 }),
+            }),
+            close_up: Some(CloseUp {
+                to_eye_m: Vec3::new(0.25, 1.5, -0.5),
+                heading_rad: 2.5,
+                pitch_rad: -0.25,
+                aims: true,
             }),
             wheels: vec![WheelState {
                 angle_rad: 1.25,

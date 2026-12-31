@@ -81,6 +81,7 @@ mod mods;
 mod noise;
 mod pet;
 mod phone;
+mod pier;
 mod places;
 mod power;
 mod quake;
@@ -178,6 +179,7 @@ pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
+pub use pier::PierWatch;
 pub use places::PlaceWatch;
 pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
@@ -287,6 +289,9 @@ const ALONG_STEP_M: f64 = 2.0;
 /// from the walls of buildings that is, in metres.
 const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
 const LOOSE_ROOM_M: f64 = 2.2;
+/// How far from the front of a stand on a pier whoever plays there and whoever waits are, in
+/// metres.
+const AT_A_STAND_M: f32 = 1.5;
 /// How many ways round a place, and at which shares of the room it needs, a pool is looked for.
 const POOL_WAYS: u32 = 16;
 const POOL_REACHES: [f64; 3] = [0.0, 0.5, 1.0];
@@ -706,6 +711,8 @@ struct Player {
     looks: Option<telescopes::Looks>,
     /// The seat at a chess table they sit on: which table, and 0 for white and 1 for black.
     at_chess: Option<(usize, usize)>,
+    /// The game of a pier they play, and what they do there.
+    at_pier: Option<pier::AtPier>,
     /// How they hang from a row of rings.
     on_rings: Option<rings::OnRings>,
     /// The bus they ride, if they ride one.
@@ -1384,6 +1391,7 @@ pub struct PlayServer {
     lines: lines::Lines,
     felling: ow_destruction::FellingRules,
     chess: chess::Tables,
+    pier: pier::Pier,
     rings: rings::Rows,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
@@ -1710,6 +1718,7 @@ impl PlayServer {
         let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut chess_rules = ow_games::ChessRules::default();
+        let mut pier_rules = ow_games::PierRules::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
@@ -1824,6 +1833,7 @@ impl PlayServer {
             .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
             .and_then(|()| chess_rules.apply(&rules))
+            .and_then(|()| pier_rules.apply(&rules))
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
@@ -1853,6 +1863,7 @@ impl PlayServer {
         let weather_model =
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
+        let pier = pier::Pier::new(pier_rules, &config.landmarks);
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
         let landmarks =
             landmarks::Landmarks::new(&config.landmarks, mods::Mods::added(&config.mods));
@@ -1942,6 +1953,7 @@ impl PlayServer {
             telescopes: telescopes::Telescopes::default(),
             guises: BTreeMap::new(),
             chess: chess::Tables::new(chess_rules),
+            pier,
             rings: rings::Rows::new(rings_rules),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
@@ -2105,6 +2117,7 @@ impl PlayServer {
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
             self.chess.rules.rule_set(),
+            self.pier.rules.rule_set(),
             self.rings.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
@@ -2230,6 +2243,8 @@ impl PlayServer {
             PlayerActivity::Down
         } else if player.asleep.is_some() {
             PlayerActivity::Sleeping
+        } else if player.at_pier.is_some() {
+            PlayerActivity::AtGame
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
         } else if player.on_rings.is_some() {
@@ -2561,6 +2576,7 @@ impl PlayServer {
                 sits: None,
                 looks: None,
                 at_chess: None,
+                at_pier: None,
                 on_rings: None,
                 bus: None,
                 shift: None,
@@ -2585,7 +2601,7 @@ impl PlayServer {
             .resource_mut::<crate::Groups>()
             .and_then(|groups| groups.take_beside(peer));
         if let Some(friend) = friend.filter(|_| !back) {
-            self.start_beside(peer, friend);
+            self.start_beside(peer, friend, context);
         }
         // Someone who left at the wheel is back at it, if nobody has
         // taken the car since.
@@ -2851,6 +2867,7 @@ impl PlayServer {
             self.is_dry(place)
                 && !self.is_by_a_pool(place, room_m)
                 && !self.is_by_a_track(place, room_m + TRACK_ROOM_M)
+                && !self.is_in_a_landmark(place, room_m)
                 && !self
                     .ground
                     .built_tiles()
@@ -2902,6 +2919,28 @@ impl PlayServer {
                 }
                 _ => false,
             })
+        })
+    }
+
+    /// Whether a place on the map is within `room_m` metres of a hall of a landmark, or of
+    /// where somebody plays at one of its stands.
+    fn is_in_a_landmark(&self, place: Geodetic, room_m: f64) -> bool {
+        self.config.landmarks.iter().any(|landmark| {
+            let at = Geodetic {
+                height_m: landmark.foot.height_m,
+                ..place
+            };
+            let at = landmark.local(at.to_ecef());
+            let (x, z, room_m) = (at.x, at.z, room_m as f32);
+            let in_hall = landmark.model.rooms.iter().any(|room| {
+                (room.low.x - room_m..room.high.x + room_m).contains(&x)
+                    && (room.low.z - room_m..room.high.z + room_m).contains(&z)
+            });
+            let stands = &landmark.model.games;
+            in_hall
+                || stands
+                    .iter()
+                    .any(|spot| (spot.at.x - x).hypot(spot.at.z - z) < room_m + AT_A_STAND_M)
         })
     }
 
@@ -3085,7 +3124,10 @@ impl PlayServer {
         };
         // Out at sea there is nowhere to put them, and from a steep hillside they would roll.
         let is_unfit = !self.is_dry(car_at) || self.is_steep(car_at);
-        if kept.is_none() && self.config.deck_m.is_none() && is_unfit {
+        let is_unfit = is_unfit && self.config.deck_m.is_none();
+        // Nor is there room for them in a hall, or where somebody plays.
+        let is_unfit = is_unfit || self.is_in_a_landmark(car_at, 0.0);
+        if kept.is_none() && is_unfit {
             self.world_spawned = true;
             return;
         }
@@ -3471,6 +3513,14 @@ impl PlayServer {
         if self
             .players
             .get(&peer)
+            .is_some_and(|player| player.at_pier.is_some())
+        {
+            self.use_pier(peer, context);
+            return;
+        }
+        if self
+            .players
+            .get(&peer)
             .is_some_and(|player| player.looks.is_some())
         {
             self.use_telescope(peer, context);
@@ -3562,6 +3612,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_chess(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_pier(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_rings(peer, context) {
@@ -3874,6 +3927,9 @@ impl PlayServer {
         {
             return prompt;
         }
+        if player.at_pier.is_some() {
+            return self.pier_prompt(player, hour).unwrap_or_default();
+        }
         // Nobody on a wave gets into the boat it carries them past.
         if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
             return prompt;
@@ -3973,6 +4029,7 @@ impl PlayServer {
                 .or_else(|| self.golf_prompt(player, peer))
                 .or_else(|| self.golf_offer(player))
                 .or_else(|| self.telescope_prompt(player))
+                .or_else(|| self.pier_prompt(player, hour))
                 .or_else(|| self.chess_prompt(player))
                 .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.detector_prompt(peer))
@@ -4625,6 +4682,7 @@ impl PlayServer {
                 holiday: dressed_for.0,
                 dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
+                close_up: self.close_up(player),
                 has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
@@ -4885,6 +4943,7 @@ impl ServerModule for PlayServer {
                 let guards = player.fighter.bout.is_guarding();
                 let free = player.lifts.is_none();
                 if free
+                    && !self.press_at_pier(peer)
                     && !self.hit_ball(peer)
                     && !self.play_ball(peer)
                     && !self.swing_club(peer)
@@ -4903,7 +4962,8 @@ impl ServerModule for PlayServer {
             if input.strike_presses != player.strike_presses {
                 player.strike_presses = input.strike_presses;
                 let heading_rad = f64::from(input.heading_rad);
-                if !self.pour(peer, context)
+                if !self.press_at_pier(peer)
+                    && !self.pour(peer, context)
                     && !self.throw_load(peer, &input, context)
                     && !self.send_off(peer, &input, context)
                     && !self.dig(peer, heading_rad, context)
@@ -4947,6 +5007,7 @@ impl ServerModule for PlayServer {
             self.step_benches(&inputs, dt, context);
             self.step_telescopes(&inputs, dt, context);
             self.step_chess(&inputs, dt, context);
+            self.step_pier(&inputs, dt, context);
             self.step_rings(&inputs, dt, context);
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);

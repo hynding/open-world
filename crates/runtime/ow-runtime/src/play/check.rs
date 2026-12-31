@@ -145,6 +145,8 @@ mod passengers;
 mod pet;
 mod pets;
 mod phone;
+#[cfg(test)]
+mod pier;
 mod pile;
 mod pool;
 mod poor_lines;

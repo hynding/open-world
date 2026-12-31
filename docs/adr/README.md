@@ -533,3 +533,5 @@ core crate, and any exception to the engineering standards.
 | [1117](1117-typed-arabic.md) | Whoever plays in Arabic types its letters, by where the keys are |
 | [1120](1120-officers-feel-their-way-inside.md) | Officers feel their way inside buildings |
 | [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |
+| [1130](1130-games-of-skill-know-only-themselves.md) | The games of a pier know only themselves, and are games of skill |
+| [1131](1131-stands-are-part-of-a-landmark-and-only-what-moves-is-sent.md) | Stands are part of a landmark, and only what moves in them is sent |
