@@ -658,6 +658,9 @@ struct Player {
     inventory: Inventory,
     /// What the player has open in front of them.
     panel: Panel,
+    /// Where the player was put when steps came before a door where they stood, at which its
+    /// list stays open although the door is farther off than it opens from.
+    put_by_steps: Option<Geodetic>,
     /// Fuel in the jetpack's tank, in kilograms.
     tank_kg: f64,
     /// Height above the ground or the sea, in metres.
@@ -2579,6 +2582,7 @@ impl PlayServer {
                 asleep: None,
                 inventory,
                 panel: Panel::Closed,
+                put_by_steps: None,
                 tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
                 above_m: 0.0,
                 climb_m_s: 0.0,
