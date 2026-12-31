@@ -1,8 +1,10 @@
 //! Streaming terrain tiles from the geodata port to the renderer.
 
 use crate::ClientPorts;
+use crate::blocks::in_blocks;
+use crate::earth::split_mesh::rough_m;
 use crate::earth::tiles::{
-    Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
+    Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
 };
 use crate::errands;
 use crate::play::sound::Creek;
@@ -13,9 +15,9 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
-    Bluffs, Foam, Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle,
-    MeshData, MeshHandle, RenderError, RenderPort, Ripple, Shallows, Swell, TextureData,
-    TextureFormat, TextureHandle,
+    BlockFormat, Bluffs, Foam, Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc,
+    MaterialHandle, MeshData, MeshHandle, RenderError, RenderPort, Ripple, Shallows, Swell,
+    TextureData, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
@@ -198,12 +200,6 @@ const STREAM_RIPPLES: [([f32; 2], f32, f32); 6] = [
 const STREAM_PHASE_RAD: f32 = 1.9;
 /// How far off a creek is heard, in metres.
 const CREEK_HEARD_M: f64 = 45.0;
-/// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
-/// in 4 and a place in the tile's one picture in 4.
-const BYTES_PER_VERTEX: u64 = 20;
-/// Bytes per vertex colour.
-const BYTES_PER_COLOR: u64 = 8;
-
 /// The water surface over a tile's sea.
 #[derive(Clone, Copy)]
 struct Water {
@@ -346,9 +342,7 @@ struct Placeable {
 impl Placeable {
     /// The memory it takes, in bytes.
     fn bytes(&self) -> u64 {
-        self.mesh.positions.len() as u64 * BYTES_PER_VERTEX
-            + self.mesh.colors.len() as u64 * BYTES_PER_COLOR
-            + self.mesh.indices.len() as u64 * index_bytes(self.mesh.positions.len())
+        self.mesh.packed_bytes(0.0)
     }
 }
 
@@ -617,6 +611,8 @@ pub(crate) struct Paint {
     growth: Growth,
     /// The kind of map.
     style: MapStyle,
+    /// The blocks they are handed to the renderer in, when they are.
+    blocks: Option<BlockFormat>,
 }
 
 impl Paint {
@@ -625,8 +621,17 @@ impl Paint {
     }
 }
 
-/// The picture of a tile as `paint` says, or why it could not be read.
+/// The picture of a tile as `paint` says, ready for the renderer, or why it could not be read.
 fn painted(codec: &dyn CodecPort, tile: &TerrainTile, paint: Paint) -> Result<TextureData, String> {
+    let picture = colored(codec, tile, paint)?;
+    Ok(match paint.blocks {
+        Some(format) => in_blocks(picture, format),
+        None => picture,
+    })
+}
+
+/// The pixels of the picture of a tile as `paint` says, or why it could not be read.
+fn colored(codec: &dyn CodecPort, tile: &TerrainTile, paint: Paint) -> Result<TextureData, String> {
     let mut picture = picture_of(codec, tile, paint.growth)?;
     if paint.style == MapStyle::Satellite {
         return Ok(picture);
@@ -748,11 +753,20 @@ fn surfaces_of(tile: &TerrainTile) -> (Placeable, Option<Placeable>) {
     (ground, water_of(drawn))
 }
 
+/// The ways pictures are handed over in blocks, by the number each is sent as.
+const BLOCKS: [Option<BlockFormat>; 3] = [None, Some(BlockFormat::Bc1), Some(BlockFormat::Etc2)];
+
+fn blocks_number(blocks: Option<BlockFormat>) -> u8 {
+    let number = BLOCKS.iter().position(|one| *one == blocks);
+    number.unwrap_or(0) as u8
+}
+
 /// What [`ground_errand`] goes by.
 fn ground_input(id: TileId, bytes: &[u8], paint: Paint) -> Vec<u8> {
     let mut writer = ByteWriter::new();
     errands::put_tile_id(&mut writer, id);
     writer.string(paint.style.name());
+    writer.u8(blocks_number(paint.blocks));
     let growth = paint.growth;
     for share in [growth.topsoil, growth.subsoil, growth.grass, growth.scrub] {
         writer.f64(share);
@@ -767,6 +781,7 @@ pub(crate) fn ground_errand(input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u
     let mut reader = ByteReader::new(input);
     let id = errands::tile_id(&mut reader)?;
     let style = MapStyle::named(reader.string().ok()?)?;
+    let blocks = *BLOCKS.get(usize::from(reader.u8().ok()?))?;
     let growth = Growth {
         topsoil: reader.f64().ok()?,
         subsoil: reader.f64().ok()?,
@@ -781,8 +796,12 @@ pub(crate) fn ground_errand(input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u
     if let Some(water) = water {
         errands::put_mesh(&mut writer, water.center, &water.mesh);
     }
-    let picture =
-        (!tile.imagery().is_empty()).then(|| painted(codec, &tile, Paint { growth, style }));
+    let paint = Paint {
+        growth,
+        style,
+        blocks,
+    };
+    let picture = (!tile.imagery().is_empty()).then(|| painted(codec, &tile, paint));
     writer.u8(match &picture {
         None => 0,
         Some(Err(_)) => 1,
@@ -794,7 +813,10 @@ pub(crate) fn ground_errand(input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u
         Some(Ok(picture)) => {
             writer.u32(picture.width);
             writer.u32(picture.height);
-            writer.bool(picture.format == TextureFormat::Rgba8Srgb);
+            writer.u8(match picture.format {
+                TextureFormat::Blocks(format) => blocks_number(Some(format)),
+                _ => 0,
+            });
             writer.bool(picture.repeat);
             writer.bytes(&picture.pixels);
         }
@@ -820,11 +842,8 @@ fn add_ground(made: &mut MadeTile, brought: &[u8]) -> Result<(), WireError> {
         _ => Some(Ok(TextureData {
             width: reader.u32()?,
             height: reader.u32()?,
-            format: if reader.bool()? {
-                TextureFormat::Rgba8Srgb
-            } else {
-                TextureFormat::Rgba8Linear
-            },
+            format: (BLOCKS.get(usize::from(reader.u8()?)).copied().flatten())
+                .map_or(TextureFormat::Rgba8Srgb, TextureFormat::Blocks),
             repeat: reader.bool()?,
             pixels: reader.own_bytes()?.to_vec(),
         })),
@@ -1260,7 +1279,8 @@ impl TileContent for TerrainContent {
             painted,
             file_bytes,
         } = made;
-        let mut size = ground.bytes() + file_bytes;
+        let rough_m = rough_m(id.level);
+        let mut size = ground.mesh.packed_bytes(rough_m) + file_bytes;
         let (low, high) = tile.height_range_m();
         let failed = |error: RenderError| error.to_string();
         let picture = match picture {
@@ -1276,10 +1296,12 @@ impl TileContent for TerrainContent {
             None => None,
         };
         let render = ports.render.as_mut();
-        let mesh_handle = render.create_mesh(ground.mesh).map_err(failed)?;
+        let mesh_handle = render
+            .create_rough_mesh(ground.mesh, rough_m)
+            .map_err(failed)?;
         let texture = match picture {
             Some(picture) => {
-                size += picture.pixels.len() as u64;
+                size += picture.held_bytes();
                 match render.create_texture(picture) {
                     Ok(handle) => Some(handle),
                     Err(error) => {
@@ -1418,6 +1440,14 @@ impl TerrainLayer {
             paint: Paint::default(),
             repainting: Vec::new(),
         }
+    }
+
+    /// Has the pictures of the ground handed to the renderer in blocks, in the tiles made from
+    /// now on.
+    pub(crate) fn set_blocks(&mut self, blocks: Option<BlockFormat>) {
+        self.paint.blocks = blocks;
+        let paint = self.paint;
+        self.tiles.rework_content(|content| content.paint = paint);
     }
 
     /// Says how the land stands, for the colour of the ground. The tiles
@@ -1971,7 +2001,11 @@ mod tests {
             (false, vec![1, 2, 3], satellite),
             (false, vec![1, 2, 3], MapStyle::Terrain),
         ] {
-            let paint = Paint { growth, style };
+            let paint = Paint {
+                growth,
+                style,
+                blocks: Some(BlockFormat::Bc1),
+            };
             let bytes = TerrainTile::new(id, 17, heights(sea), picture)
                 .unwrap()
                 .encode();

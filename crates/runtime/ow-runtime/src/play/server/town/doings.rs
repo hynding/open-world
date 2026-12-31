@@ -250,7 +250,11 @@ impl PlayServer {
         let panels = self.players.values().map(|player| &player.panel);
         panels
             .filter_map(|panel| match panel {
-                super::Panel::Talk { person, .. } => Some(*person),
+                super::Panel::Talk { person, .. }
+                | super::Panel::Ask {
+                    whom: super::Whom::Street(person),
+                    ..
+                } => Some(*person),
                 _ => None,
             })
             .collect()
@@ -360,6 +364,18 @@ impl PlayServer {
                 }
             }
         }
+    }
+
+    /// What somebody of a number has seen or was told of, as they say it.
+    pub(super) fn news_of(&self, id: u64) -> Option<String> {
+        let person = self.town.people.iter().find(|person| person.id == id)?;
+        let news = person.news?;
+        let topic = Topic::MyDay {
+            activity: ow_agents::Activity::Leisure,
+            news: Some((news.what, news.is_told)),
+            has_shopped: false,
+        };
+        Some(say(&person.identity, &topic))
     }
 
     /// What somebody of a number says of themselves when they are asked, at an hour of the day.

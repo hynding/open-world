@@ -1,4 +1,5 @@
-//! What the hills, the bluffs and the buildings round each player do to the wind there.
+//! What the hills, the bluffs and the buildings round each player do to the wind there, and
+//! the rain far off.
 
 use super::PlayServer;
 use super::open_ground::{flat, level};
@@ -8,7 +9,7 @@ use ow_built::Nearby;
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_port_net::PeerId;
-use ow_weather::LandWind;
+use ow_weather::{FarRain, LandWind};
 
 /// How often the land round a player is looked at, in ticks: often enough for whoever flies
 /// along a bluff.
@@ -26,7 +27,8 @@ impl PlayServer {
     pub(super) fn step_land_wind(&mut self, context: &ServerContext<'_>) {
         let share = 1.0 - (-context.clock.step_seconds() / TURNS_IN_S).exp();
         let tick = context.clock.tick().0;
-        let due: Vec<(PeerId, LandWind)> = self
+        let time = self.world_time(context.clock.simulated_seconds());
+        let due: Vec<(PeerId, LandWind, FarRain)> = self
             .players
             .iter()
             .enumerate()
@@ -34,18 +36,27 @@ impl PlayServer {
             .map(|(_, (peer, player))| {
                 let above_m = f64::from(player.above_m.max(0.0));
                 let wind = (player.weather.wind_east_m_s, player.weather.wind_north_m_s);
-                (*peer, self.land_wind(player.place, above_m, wind))
+                let place = player.place;
+                let model = &self.weather_model;
+                let site = model.site(place.latitude_rad, place.longitude_rad, place.height_m);
+                (
+                    *peer,
+                    self.land_wind(place, above_m, wind),
+                    model.far_rain(time, site),
+                )
             })
             .collect();
-        for (peer, land) in due {
+        for (peer, land, far_rain) in due {
             if let Some(player) = self.players.get_mut(&peer) {
                 player.land_wind.1 = land;
+                player.far_rain = far_rain;
             }
         }
         for player in self.players.values_mut() {
             let (now, then) = player.land_wind;
             player.land_wind.0 = now.toward(&then, share);
             player.weather.land = player.land_wind.0;
+            player.weather.far_rain = player.far_rain;
         }
     }
 

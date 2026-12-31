@@ -5,7 +5,7 @@
 //! by their names instead, like the runs of a challenge.
 
 use crate::{Appearance, Guise, StandIn};
-use ow_weather::{LandWind, LowCloud, Weather, WeatherKind};
+use ow_weather::{FarRain, LandWind, LowCloud, Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 fn name_of(kind: StandIn) -> String {
@@ -110,6 +110,7 @@ pub fn read_weather(r: &mut ByteReader<'_>) -> Result<Weather, WireError> {
             top_m: next()?,
         },
         land: LandWind::NONE,
+        far_rain: FarRain::NONE,
     })
 }
 

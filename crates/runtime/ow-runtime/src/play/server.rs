@@ -75,6 +75,7 @@ mod lines;
 mod looks;
 mod medics;
 mod mending;
+mod meters;
 mod mods;
 mod noise;
 mod pet;
@@ -185,6 +186,7 @@ pub use bells::{BellKind, BellWatch};
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
+pub use meters::MeterWatch;
 pub use mods::{
     CALLED as MOD_CALLED, MOD_FUNCTIONS, ModLookedOver, ModWatch, look_over as look_over_mod,
     permission_for,
@@ -196,7 +198,7 @@ use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
 use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
-pub use pet::PetWatch;
+pub use pet::{PetSeen, PetWatch, PetsWatch};
 pub use phone::CabStop;
 pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
@@ -217,10 +219,11 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch, HallWatch,
-    HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, RiderWatch, RoundWatch, RunWatch,
-    Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch,
+    AskingWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch,
+    HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, RiderWatch, RoundWatch,
+    RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch,
 };
+pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
@@ -550,6 +553,8 @@ struct Player {
     weather: Weather,
     /// What the land there does to the wind now, and what it is on the way to.
     land_wind: (ow_weather::LandWind, ow_weather::LandWind),
+    /// The rain some way off.
+    far_rain: ow_weather::FarRain,
     body: Option<BodyId>,
     /// How far up from their feet that body reaches, in metres.
     body_m: f64,
@@ -584,6 +589,8 @@ struct Player {
     builds_from_s: f64,
     /// What hurts, and the player's blows and guard.
     fighter: town::Fighter,
+    /// Which way they look, in radians clockwise from north.
+    looks_rad: f64,
     /// Whom they have hold of, by the number the town knows them by.
     holds: Option<u64>,
     /// Whether they still ask to keep hold of them.
@@ -1333,6 +1340,8 @@ pub struct PlayServer {
     castles: sandcastle::Castles,
     orchard: orchard::Orchard,
     wishes: wishes::Wishes,
+    /// The parking meters, and the cars left at them.
+    meters: meters::Meters,
     carpentry: carpentry::Carpentry,
     detectors: detector::Detectors,
     medics: medics::Medics,
@@ -1551,7 +1560,11 @@ impl PlayServer {
             .as_ref()
             .map(|save| save.damage.clone())
             .unwrap_or_default();
-        let kept_dog = config.load.as_ref().and_then(|save| save.dog);
+        let kept_pets = config
+            .load
+            .as_ref()
+            .map(|save| save.pets.clone())
+            .unwrap_or_default();
         let kept_marks = config
             .load
             .as_mut()
@@ -1591,6 +1604,7 @@ impl PlayServer {
         let mut mission_rules = ow_scenario::MissionRules::default();
         let mut theft_rules = ow_agents::TheftRules::default();
         let mut alarms = alarms::Alarms::default();
+        let mut meters = meters::Meters::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
@@ -1639,6 +1653,7 @@ impl PlayServer {
         let mut rescue_rules = ow_ocean::RescueRules::default();
         let mut far_rescue_rules = ow_traffic::FarRescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
+        let mut pet_rules = ow_wildlife::PetRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
         let mut garage = garage::Garage::default();
@@ -1702,6 +1717,7 @@ impl PlayServer {
             .and_then(|()| mission_rules.apply(&rules))
             .and_then(|()| theft_rules.apply(&rules))
             .and_then(|()| alarms.rules.apply(&rules))
+            .and_then(|()| meters.rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
@@ -1748,6 +1764,7 @@ impl PlayServer {
             .and_then(|()| rescue_rules.apply(&rules))
             .and_then(|()| far_rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
+            .and_then(|()| pet_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
             .and_then(|()| garage.fuel.apply(&rules))
@@ -1900,6 +1917,7 @@ impl PlayServer {
             horses: horses::Horses::default(),
             kerb: kerb::Kerb::default(),
             alarms,
+            meters,
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             noise: noise::Hearsay::default(),
@@ -1907,7 +1925,7 @@ impl PlayServer {
             works: traffic::Works::new(works_rules),
             breakdowns: traffic::Breakdowns::new(breakdown_rules),
             slides: slide::Slides::new(slide_rules, config_at_start.weather_seed),
-            pets: pet::Pets::new(dog_rules, kept_dog),
+            pets: pet::Pets::new((dog_rules, pet_rules), kept_pets),
             fishing: fishing::Fishing::new(fishing_rules),
             equipment: equipment::Equipment::new(shot_rules),
             garage,
@@ -2007,6 +2025,7 @@ impl PlayServer {
             self.town.fares.rule_set(),
             self.theft_rules(),
             self.alarms.rules.rule_set(),
+            self.meters.rules.rule_set(),
             self.missions.rules.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
@@ -2042,6 +2061,7 @@ impl PlayServer {
             self.rings.rules.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
+            self.pets.dog_rules.rule_set(),
             self.far.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
@@ -2421,6 +2441,7 @@ impl PlayServer {
                 character,
                 place,
                 land_wind: Default::default(),
+                far_rain: Default::default(),
                 weather: Weather::fair(),
                 body: None,
                 body_m: 0.0,
@@ -2440,6 +2461,7 @@ impl PlayServer {
                 builds: ow_carpentry::PieceKind::Floor,
                 builds_from_s: 0.0,
                 fighter,
+                looks_rad: self.config.heading_rad,
                 holds: None,
                 keeps_hold: false,
                 lifts: None,
@@ -3354,6 +3376,10 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.get_in_with_friend(peer, context) {
             return;
         }
+        // Whoever stands at the meter of their own car means the meter.
+        if !in_a_car && !panel_open && self.use_meter(peer, context) {
+            return;
+        }
         if !in_a_car && !panel_open && self.use_fixture(peer, context) {
             return;
         }
@@ -3396,7 +3422,7 @@ impl PlayServer {
         if !in_a_car && (panel_open || !car_in_reach) && self.use_town(peer, context) {
             return;
         }
-        // The dog, when no car is nearer to hand.
+        // A pet, when no car is nearer to hand.
         if !in_a_car && !car_in_reach && self.use_pet(peer, context) {
             return;
         }
@@ -3504,7 +3530,10 @@ impl PlayServer {
             let kick = frame.direction_to_world(ahead + DVec3::new(0.0, 0.35, 0.0));
             let _ =
                 physics.apply_impulse(prop.body, kick.as_vec3() * (KICK_SPEED_M_S * prop.mass_kg));
+            return;
         }
+        // Their own pets are always about, so whatever else is to hand comes before them.
+        self.use_own_pet(peer);
     }
 
     /// Where somebody stands who gets out of a car, in the Earth's frame in metres: on its left
@@ -3622,6 +3651,7 @@ impl PlayServer {
         if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
             *appearance = Appearance::Hidden;
         }
+        self.settle_ticket(peer, index, context.clock.simulated_seconds());
     }
 
     /// Whether a player swims in a rip current.
@@ -3761,6 +3791,9 @@ impl PlayServer {
         if let Some(prompt) = self.along_prompt(peer, player) {
             return prompt;
         }
+        if let Some(prompt) = self.meter_prompt(peer, player, seconds) {
+            return prompt;
+        }
         if let Some(prompt) = self.fixture_prompt(player, hour) {
             return prompt;
         }
@@ -3811,7 +3844,7 @@ impl PlayServer {
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
                 .or_else(|| self.town_prompt(peer, player, hour))
-                .or_else(|| self.pet_prompt(player.place, Some(peer)))
+                .or_else(|| self.pet_prompt(player, peer))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
                 .or_else(|| self.golf_prompt(player, peer))
@@ -3830,12 +3863,14 @@ impl PlayServer {
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
+                .or_else(|| self.own_pet_prompt(player, peer, true))
                 .or_else(|| self.hand_prompt(peer, player))
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
                 .or_else(|| self.round_prompt(peer, player))
                 .or_else(|| Self::errand_prompt(player))
                 .or_else(|| self.bus_stop_prompt(player))
+                .or_else(|| self.own_pet_prompt(player, peer, false))
                 .unwrap_or_default()
         }
     }
@@ -4051,6 +4086,7 @@ impl PlayServer {
                         player.composure = ow_agents::Composure::Calm;
                     }
                     let down = player.composure.is_down();
+                    player.looks_rad = f64::from(input.heading_rad);
                     let intent = Intent {
                         forward: if down { 0.0 } else { input.forward },
                         right: if down { 0.0 } else { input.right },
@@ -4837,6 +4873,7 @@ impl ServerModule for PlayServer {
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
             self.step_alarms(dt);
+            self.step_meters(dt, context);
             self.step_houses(context);
             self.step_fixtures(dt, context);
             self.step_bells(dt, context);
