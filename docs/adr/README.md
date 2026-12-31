@@ -543,3 +543,6 @@ core crate, and any exception to the engineering standards.
 | [1152](1152-lives-go-on-over-the-years.md) | People move house, change jobs and grow older over the years |
 | [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
 | [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |
+| [1250](1250-awnings-are-kept-by-the-dozen.md) | Awnings and balconies are kept by the dozen, with a ball round each dozen |
+| [1251](1251-the-room-in-a-street-is-looked-for-once.md) | The room in a tile's streets is looked for once |
+| [1252](1252-far-off-things-are-ruled-out-before-they-are-measured.md) | Tunnels, pools and roads far off are ruled out before they are measured |

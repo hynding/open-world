@@ -5,9 +5,10 @@
 //! the limit of such streets goes without saying.
 
 use crate::lettering::letters;
-use crate::lights::{Clear, StreetLight};
+use crate::lights::StreetLight;
 use crate::mesh::{BuiltMesh, Site, linear};
 use crate::paint::PAINT_FROM_LEVEL;
+use crate::street_room::StreetRoom;
 use crate::street_sign::{add_box, way};
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -80,6 +81,15 @@ pub struct SpeedSign {
 
 /// The signs of a tile with these street lights. A tile coarser than level 15 has none.
 pub fn speed_signs(tile: &BuiltTile, lights: &[StreetLight]) -> Vec<SpeedSign> {
+    speed_signs_in(tile, lights, &StreetRoom::default())
+}
+
+/// The [`speed_signs`] of a tile, with what is known of its streets.
+pub fn speed_signs_in(
+    tile: &BuiltTile,
+    lights: &[StreetLight],
+    room: &StreetRoom,
+) -> Vec<SpeedSign> {
     if tile.id.level < PAINT_FROM_LEVEL {
         return Vec::new();
     }
@@ -90,7 +100,7 @@ pub fn speed_signs(tile: &BuiltTile, lights: &[StreetLight]) -> Vec<SpeedSign> {
         );
         (at.x, -at.z)
     };
-    let clear = Clear::new(tile, &local);
+    let clear = room.clear(tile);
     let lights: Vec<_> = lights.iter().map(|light| local(light.point)).collect();
     let id = tile.id;
     let seed = (u64::from(id.level) << 56) ^ (u64::from(id.x) << 28) ^ u64::from(id.y);

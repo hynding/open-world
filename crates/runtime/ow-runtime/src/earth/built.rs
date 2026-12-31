@@ -25,19 +25,20 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::InnerWall;
 use ow_built::{
-    Awning, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials, Changed,
+    Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials, Changed,
     Changes, ComingDown, DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind,
     Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U, PavedArea,
     PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, SpeedSign,
-    StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings,
+    StreetLight, StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings,
     add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
     add_house_numbers, add_porches, add_shop_names, add_speed_signs, add_stock, add_street_signs,
     balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
-    cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings, gardens_look_alike,
-    hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
-    is_large, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
-    shop_awnings, speed_signs, standing_parts, street_lights, street_lights_meshes, street_signs,
-    street_tables, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings_in,
+    gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
+    is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, paved_areas,
+    paved_ways, shop_awnings, speed_signs_in, standing_parts, street_lights_in,
+    street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
+    trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -326,7 +327,7 @@ pub(crate) struct DrawnBuilt {
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
     /// The awnings over its shops, and its balconies.
-    awnings: Vec<Awning>,
+    awnings: Awnings,
     /// The rooms of its shops.
     rooms: Vec<Room>,
     /// Those of the houses whose doors stand open.
@@ -1815,15 +1816,20 @@ impl MakingGoods {
 }
 
 /// What stands along the streets of a tile, whose roads end at `marks`: what is put there and
-/// what its shops put out before their doors.
-pub(crate) fn street_things(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
-    let mut things = fittings(tile, marks);
-    let tables = street_tables(tile, &things, &|kind| {
+/// what its shops put out before their doors. `room` is what is known of the tile's streets.
+pub(crate) fn street_things(
+    tile: &BuiltTile,
+    marks: &[RoadMark],
+    room: &StreetRoom,
+) -> Vec<Fitting> {
+    let mut things = fittings_in(tile, marks, room);
+    let serves = |kind| {
         matches!(
             ShopKind::from_index(kind),
             Some(ShopKind::Food | ShopKind::Cafe)
         )
-    });
+    };
+    let tables = street_tables_in(tile, &things, &serves, room);
     things.extend(tables);
     tile.changed.change_things(&mut things);
     things
@@ -2038,6 +2044,8 @@ struct Making {
     id: TileId,
     tile: BuiltTile,
     damaged: Damaged,
+    /// What is in the way along its streets.
+    room: StreetRoom,
     lights: Vec<StreetLight>,
     marks: Vec<RoadMark>,
     things: Vec<Fitting>,
@@ -2054,7 +2062,7 @@ struct Making {
 #[derive(Default)]
 struct Found {
     signs: Vec<ShopSign>,
-    awnings: Vec<Awning>,
+    awnings: Awnings,
     rooms: Vec<Room>,
     home_rooms: Vec<Room>,
     machines: Vec<Machine>,
@@ -2081,16 +2089,16 @@ impl Making {
 /// what stands in its streets is found, which its meshes are made of.
 const LOOKING: [Act<Making>; 3] = [
     |making| {
-        making.lights = street_lights(&making.tile);
+        making.lights = street_lights_in(&making.tile, &making.room);
         making.marks = road_marks(&making.tile);
     },
     |making| {
-        making.things = street_things(&making.tile, &making.marks);
+        making.things = street_things(&making.tile, &making.marks, &making.room);
     },
     |making| {
         making.street_names = RoadSigns {
-            names: street_signs(&making.tile),
-            speeds: speed_signs(&making.tile, &making.lights),
+            names: street_signs_in(&making.tile, &making.room),
+            speeds: speed_signs_in(&making.tile, &making.lights, &making.room),
         };
     },
 ];
@@ -2142,7 +2150,6 @@ const FINDING: [Act<Making>; 7] = [
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
-        found.awnings = shop_awnings(tile);
         let places = tile.places.iter();
         found.rooms = places
             .filter_map(|place| {
@@ -2154,7 +2161,11 @@ const FINDING: [Act<Making>; 7] = [
             .collect();
         found.escalators = escalators(tile);
     },
-    |making| making.found.awnings.extend(balconies(&making.tile)),
+    |making| {
+        let mut awnings = shop_awnings(&making.tile);
+        awnings.extend(balconies(&making.tile));
+        making.found.awnings = Awnings::new(awnings);
+    },
     |making| making.doors = house_doors(&making.tile),
     |making| making.found.machines = machines_of(&making.tile, &making.damaged.breached),
     |making| {
@@ -2167,7 +2178,9 @@ const FINDING: [Act<Making>; 7] = [
         let facades = doors.filter_map(|door| Facade::of(door, buildings));
         making.found.facades = facades.collect();
     },
-    |making| making.found.bins = kerb_bins_before(&making.tile, &making.doors),
+    |making| {
+        making.found.bins = kerb_bins_in(&making.tile, &making.doors, &making.room);
+    },
 ];
 
 /// What a shop or a hall is called.
@@ -2252,6 +2265,7 @@ fn begin(
         id,
         tile,
         damaged,
+        room: StreetRoom::default(),
         lights: Vec::new(),
         marks: Vec::new(),
         things: Vec::new(),
@@ -3399,10 +3413,10 @@ impl BuiltLayer {
             .held()
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| {
-                let met = drawn.awnings.iter().filter_map(|it| {
+                let met = drawn.awnings.met(start, end).filter_map(|(share, it)| {
                     // What a look begins in is not in its way.
-                    let share = it.met(start, end).filter(|share| *share > 0.0)?;
-                    (!drawn.is_by_a_ruin(Geodetic::from_ecef(it.middle))).then_some(share)
+                    let is_met = share > 0.0 && !drawn.is_by_a_ruin(Geodetic::from_ecef(it.middle));
+                    is_met.then_some(share)
                 });
                 let rooms = drawn.rooms.iter().chain(&drawn.home_rooms);
                 let ceilings = rooms.filter_map(move |room| {

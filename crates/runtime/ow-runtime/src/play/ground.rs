@@ -15,10 +15,10 @@ use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins,
-    Lift, MailStop, ParkingRoom, ShopWindow, StreetLight, barriers_mesh, begin_sites, bridges_mesh,
-    deck_height_m, docks_solid, door_steps, flat_doors, forecourts, front_paths_of_houses, halls,
-    has_docks, house_doors, is_fallen, kerb_bins_before, lifts, reach_of, shop_windows, solid_as,
-    street_lights,
+    Lift, MailStop, ParkingRoom, ShopWindow, StreetLight, StreetRoom, barriers_mesh, begin_sites,
+    bridges_mesh, deck_height_m, docks_solid, door_steps, flat_doors, forecourts,
+    front_paths_of_houses, halls, has_docks, house_doors, is_fallen, kerb_bins_in, lifts, reach_of,
+    shop_windows, solid_as, street_lights_in,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -118,6 +118,8 @@ impl Collidable for TerrainTile {
 /// look at it as soon as it is there.
 #[derive(Default)]
 pub(super) struct BuiltWork {
+    /// What is in the way along its streets, while that is asked for.
+    room: StreetRoom,
     /// What stands on a trunk or a post, but for the trees.
     pub(super) posts: Vec<Post>,
     /// The street lights that cars can be charged at.
@@ -154,8 +156,8 @@ impl Collidable for BuiltTile {
     type Worked = BuiltWork;
     const WORKING: &'static [Work<Self>] = &[
         |tile, work| {
-            let lights = street_lights(tile);
-            let things = street_things(tile, &road_marks(tile));
+            let lights = street_lights_in(tile, &work.room);
+            let things = street_things(tile, &road_marks(tile), &work.room);
             work.posts = posts_of(&lights, &things);
             work.forecourts = forecourts(tile, &things);
             work.chargers = lights.into_iter().filter(|light| light.charges).collect();
@@ -166,12 +168,16 @@ impl Collidable for BuiltTile {
             work.bus_stops = stops.map(|thing| thing.point).collect();
         },
         |tile, work| work.posts.extend(posts_beside(tile)),
-        |tile, work| work.parking = Some(Arc::new(ParkingRoom::new(tile))),
+        |tile, work| work.parking = Some(Arc::new(ParkingRoom::within(tile, &work.room))),
         |tile, work| {
             work.doors = house_doors(tile);
             work.flats = flat_doors(tile);
         },
-        |tile, work| work.bins = kerb_bins_before(tile, &work.doors),
+        |tile, work| {
+            work.bins = kerb_bins_in(tile, &work.doors, &work.room);
+            // Nobody asks for it again.
+            work.room = StreetRoom::default();
+        },
         |tile, work| work.mail = mail_on_foot(tile, &work.doors, &work.bins),
         |tile, work| work.paths = front_paths_of_houses(tile),
         |tile, work| {

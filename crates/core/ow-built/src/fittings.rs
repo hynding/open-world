@@ -5,10 +5,11 @@
 //! a street of its kind would have it, the same for everybody who holds the
 //! same tile.
 
-use crate::lights::{Clear, lights_of_the_map};
+use crate::lights::Clear;
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::nearby::Nearby;
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
+use crate::street_room::StreetRoom;
 use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants, cloth_of, flowers_of};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use crate::trim::from_origin_m;
@@ -471,6 +472,11 @@ fn pick(kinds: &[(FittingKind, f64)], mut drawn: f64) -> Option<FittingKind> {
 /// where cars stop; those with no lights have a sign. A tile coarser than
 /// level 15 has nothing.
 pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
+    fittings_in(tile, marks, &StreetRoom::default())
+}
+
+/// The [`fittings`] of a tile, with what is known of its streets.
+pub fn fittings_in(tile: &BuiltTile, marks: &[RoadMark], room: &StreetRoom) -> Vec<Fitting> {
     if tile.id.level < PAINT_FROM_LEVEL {
         return Vec::new();
     }
@@ -488,12 +494,13 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
             foot.latitude_rad.to_degrees(),
         )
     };
-    let clear = Clear::new(tile, &local);
-    let mut taken: Vec<(f64, f64)> = lights_of_the_map(tile)
+    let clear = room.clear(tile);
+    let mut taken: Vec<(f64, f64)> = room
+        .lights(tile)
         .iter()
         .map(|light| local(light.point))
         .collect();
-    let mut found = mapped(tile, &clear, &local, &point_at);
+    let mut found = mapped(tile, clear, &local, &point_at);
     taken.extend(found.iter().map(|thing| local(thing.point)));
     let known: Vec<(FittingKind, (f64, f64))> = tile
         .standing
