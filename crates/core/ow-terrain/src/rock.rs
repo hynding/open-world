@@ -318,24 +318,32 @@ impl Cave {
                 let from = Self::between(near, far, step / steps);
                 let to = Self::between(near, far, (step + 1.0) / steps);
                 step += 1.0;
-                for strip in 0..STRIPS {
-                    let side = |strip: usize| strip as f64 / STRIPS as f64 * 2.0 - 1.0;
+                let side = |strip: usize| strip as f64 / STRIPS as f64 * 2.0 - 1.0;
+                let across = |cut: &Cut, side: f64| side * (cut.of.half_m + ROUGH_M * 0.5);
+                let is_in = |strip: usize| {
                     let (right, left) = (side(strip), side(strip + 1));
                     let corners = [(&from, right), (&to, right), (&to, left), (&from, left)];
-                    let runs_through = |(cut, side): (&Cut, f64)| {
-                        let aside_m = side * (cut.of.half_m + ROUGH_M * 0.5);
+                    let found = corners.map(|(cut, side)| {
+                        let aside_m = across(cut, side);
                         let over_m = ground_m(cut.beside(aside_m, 0.0)) - cut.of.floor_m;
                         (over_m > 0.0, over_m < cut.arch_m(aside_m) + SPARE_M)
-                    };
-                    let found = corners.map(runs_through);
+                    });
                     // Some of the piece is over the floor, and some of it under the arch.
-                    let is_in = found.iter().any(|(is_over, _)| *is_over)
-                        && found.iter().any(|(_, is_under)| *is_under);
-                    if !is_in {
+                    found.iter().any(|(is_over, _)| *is_over)
+                        && found.iter().any(|(_, is_under)| *is_under)
+                };
+                // Strips side by side are taken out as one.
+                let mut begins = None;
+                for strip in 0..=STRIPS {
+                    if strip < STRIPS && is_in(strip) {
+                        begins = begins.or(Some(strip));
                         continue;
                     }
-                    let [a, b, c, d] = corners
-                        .map(|(cut, side)| cut.beside(side * (cut.of.half_m + ROUGH_M * 0.5), 0.0));
+                    let Some(first) = begins.take() else { continue };
+                    let (right, left) = (side(first), side(strip));
+                    let corners = [(&from, right), (&to, right), (&to, left), (&from, left)];
+                    let [a, b, c, d] =
+                        corners.map(|(cut, side)| cut.beside(across(cut, side), 0.0));
                     triangles.extend([[a, b, c], [a, c, d]]);
                 }
             }
@@ -999,6 +1007,30 @@ mod tests {
         let floor_m = GROUND_M + 5.5;
         assert!((inside(floor_m + 0.1, 230.0) - floor_m).abs() < 0.01);
         assert!((inside(GROUND_M + 15.2, 230.0) - GROUND_M - 15.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_ground_beside_a_cave_is_all_there_in_few_pieces() {
+        let tile = hillside().with_rocks(vec![cave()], Vec::new());
+        let ground = build_mesh(&tile, 0.0, 1.0);
+        let whole = build_mesh(&hillside(), 0.0, 1.0);
+        // Along the edge between two triangles that the cave cuts, and beside it.
+        let [_, _, wide_m, deep_m] = site().reach();
+        let cell = [wide_m / 64.0, deep_m / 64.0];
+        let row = (222.0 / cell[1]).floor() * cell[1];
+        for step in 0..200 {
+            let east_m = 303.5 + 0.047 * f64::from(step);
+            for north_m in [row, row + 1e-5, row - 1e-5] {
+                let at = share(east_m, north_m);
+                let there = |mesh: &crate::TerrainMesh| {
+                    !met_m(&mesh.positions, &mesh.indices, mesh.center, at).is_empty()
+                };
+                assert!(there(&ground) || !there(&whole), "{east_m} m east");
+            }
+        }
+        // It is not cut into more pieces than it has to be.
+        let more = ground.indices.len() / 3 - whole.indices.len() / 3;
+        assert!(more < 700, "{more} more triangles");
     }
 
     #[test]
