@@ -4,7 +4,7 @@
 use super::mixer::{Mixer, Sounding};
 use super::own::{tyres, wash, with_speed};
 use super::radio::Passing;
-use super::scene::{Ride, SoundScene, Underfoot};
+use super::scene::{Around, Ride, SoundScene, Underfoot};
 use super::talk::voice_of;
 use super::worn::worn;
 use crate::bike_mesh::{DIRT_BIKE_FROM_M, MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
@@ -359,7 +359,7 @@ impl Others {
                 kind, size, color, ..
             } = &entity.appearance
             else {
-                fitting(entity, ear, mixer);
+                fitting(entity, scene.around, ear, mixer);
                 continue;
             };
             let at = entity.transform.translation;
@@ -591,7 +591,7 @@ impl Others {
 }
 
 /// The water that runs in a house, and the alarm of a building that rings.
-fn fitting(entity: &ReplicatedEntity, ear: DVec3, mixer: &mut Mixer) {
+fn fitting(entity: &ReplicatedEntity, around: &Around, ear: DVec3, mixer: &mut Mixer) {
     let Appearance::Primitive {
         shape: PrimitiveShape::Prop(prop),
         color,
@@ -608,6 +608,11 @@ fn fitting(entity: &ReplicatedEntity, ear: DVec3, mixer: &mut Mixer) {
     };
     let at = entity.transform.translation;
     if at.distance(ear) < within_m {
+        let at = if prop == Prop::AlarmBox {
+            around.sounds_in(at)
+        } else {
+            at
+        };
         mixer.hold(("fitting", entity.id.0), Sounding::at(recipe, at));
     }
 }

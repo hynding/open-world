@@ -26,7 +26,7 @@ use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_terrain::{Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
 use ow_world::TilesetIndex;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 /// How far the tide goes before the docks follow it, in metres.
@@ -198,24 +198,82 @@ fn solid_with(tile: &BuiltTile, open: &[Opened]) -> Option<Solid> {
     (!mesh.is_empty()).then_some((mesh.center, mesh.positions, mesh.indices))
 }
 
+/// The most triangles of a tile that are made ready to run into at once where a door has opened: a
+/// page takes some milliseconds for them, and for a whole street a tenth of a second.
+const PIECE_TRIANGLES: usize = 3_000;
+
+/// Cuts triangles into pieces of at most [`PIECE_TRIANGLES`], each with its own corners. Those of
+/// one building follow each other, so that few are cut from what they touch.
+fn cut(vertices: &[[f32; 3]], indices: &[u32]) -> Vec<Shape> {
+    let pieces = indices.chunks(PIECE_TRIANGLES * 3);
+    pieces
+        .map(|piece| {
+            let mut numbers: HashMap<u32, u32> = HashMap::new();
+            let mut corners = Vec::new();
+            let indices = piece.iter().map(|index| {
+                *numbers.entry(*index).or_insert_with(|| {
+                    corners.push(vertices.get(*index as usize).copied().unwrap_or_default());
+                    corners.len() as u32 - 1
+                })
+            });
+            let indices = indices.collect();
+            Shape::TriangleMesh {
+                vertices: corners,
+                indices,
+            }
+        })
+        .collect()
+}
+
+/// Works out what there is to run into in a tile with some of its doors open, in steps.
+fn rework(tile: BuiltTile, open: Open, make_ready: ShapeMaker) -> Step<Reworked> {
+    let Some((center, vertices, indices)) = solid_with(&tile, &open) else {
+        return Step::Done((open, None));
+    };
+    Step::more(move || {
+        let raw = cut(&vertices, &indices).into_iter();
+        make_pieces((open, center), raw, Vec::new(), make_ready)
+    })
+}
+
+/// Makes the pieces of a tile ready, a step each.
+fn make_pieces(
+    (open, center): (Open, DVec3),
+    mut raw: std::vec::IntoIter<Shape>,
+    mut ready: Vec<Shape>,
+    make_ready: ShapeMaker,
+) -> Step<Reworked> {
+    match raw.next() {
+        None => Step::Done((open, Some((center, ready)))),
+        Some(piece) => Step::more(move || {
+            ready.push(make_ready(piece));
+            make_pieces((open, center), raw, ready, make_ready)
+        }),
+    }
+}
+
 /// Gives the physics adapter something that stands where it is, about
 /// `center` in Earth-centred metres.
-fn stand(center: ow_math::DVec3, shape: Shape, physics: &mut dyn PhysicsPort) -> Option<BodyId> {
+fn stand(
+    center: ow_math::DVec3,
+    shapes: impl IntoIterator<Item = Shape>,
+    physics: &mut dyn PhysicsPort,
+) -> Option<BodyId> {
     let body = physics
         .create_body(BodyDesc::new(
             BodyKind::Static,
             Transform::from_translation(center),
         ))
         .ok()?;
-    let mut collider = ColliderDesc::new(shape);
-    collider.friction = WORLD_FRICTION;
-    match physics.add_collider(body, collider) {
-        Ok(_) => Some(body),
-        Err(_) => {
+    for shape in shapes {
+        let mut collider = ColliderDesc::new(shape);
+        collider.friction = WORLD_FRICTION;
+        if physics.add_collider(body, collider).is_err() {
             let _ = physics.remove_body(body);
-            None
+            return None;
         }
     }
+    Some(body)
 }
 
 /// A tile read, with what there is to collide with in it worked out: the
@@ -566,7 +624,7 @@ impl<T: Collidable> Layer<T> {
             return;
         };
         let physics = &mut *ports.physics;
-        let body = solid.and_then(|(center, shape)| stand(center, shape, physics));
+        let body = solid.and_then(|(center, shape)| stand(center, [shape], physics));
         held.0 = Slot::Ready { tile, worked, body };
     }
 
@@ -679,8 +737,8 @@ pub(super) struct Opened {
 
 /// The buildings of a tile that let something through.
 pub(super) type Open = Vec<Opened>;
-/// What there is to run into in a tile as it is now, with those open.
-type Reworked = (Open, Option<(ow_math::DVec3, Shape)>);
+/// What there is to run into in a tile as it is now, with those open: in pieces about a middle.
+type Reworked = (Open, Option<(ow_math::DVec3, Vec<Shape>)>);
 
 /// The front doors that stand open, so that people can walk in.
 #[derive(Default)]
@@ -780,7 +838,7 @@ impl GroundTiles {
                 vertices: mesh.positions,
                 indices: mesh.indices,
             };
-            let body = stand(mesh.center, shape, physics);
+            let body = stand(mesh.center, [shape], physics);
             let now = (body, self.sea_m, gone.to_vec());
             if let Some((Some(old), _, _)) = self.docks.insert(*id, now) {
                 let _ = physics.remove_body(old);
@@ -849,7 +907,7 @@ impl GroundTiles {
         let mut made: Vec<(TileId, Reworked)> = Vec::new();
         for (job, output) in std::mem::take(finished) {
             match self.doors.making.remove(&job) {
-                Some(id) => made.extend(output.downcast::<Reworked>().ok().map(|it| (id, *it))),
+                Some(id) => made.extend(steps::outcome(output).map(|it| (id, it))),
                 None => finished.push((job, output)),
             }
         }
@@ -874,20 +932,13 @@ impl GroundTiles {
                 {
                     continue;
                 }
-                let (tile, open, make_ready) = (tile.clone(), wanted, make_ready.clone());
-                let work = move || -> Reworked {
-                    let solid = solid_with(&tile, &open).map(|(center, vertices, indices)| {
-                        let shape = Shape::TriangleMesh { vertices, indices };
-                        (center, make_ready(shape))
-                    });
-                    (open, solid)
-                };
+                let (tile, make_ready) = (tile.clone(), make_ready.clone());
+                let work = move || rework(tile, wanted, make_ready);
                 if beside {
-                    let job = Box::new(move || Box::new(work()) as TaskOutput);
-                    let job = ports.task.spawn(MAKING_PRIORITY, job);
+                    let job = steps::spawn(ports.task, MAKING_PRIORITY, Box::new(work));
                     doors.making.insert(job, *id);
                 } else {
-                    made.push((*id, work()));
+                    made.push((*id, work().finish()));
                 }
             }
         } else {
@@ -901,7 +952,7 @@ impl GroundTiles {
             };
             let old = std::mem::replace(
                 body,
-                solid.and_then(|(center, shape)| stand(center, shape, ports.physics)),
+                solid.and_then(|(center, shapes)| stand(center, shapes, ports.physics)),
             );
             if let Some(old) = old {
                 let _ = ports.physics.remove_body(old);
@@ -1241,6 +1292,26 @@ mod tests {
                 at_once.height_m(place.latitude_rad, place.longitude_rad)
             );
         }
+    }
+
+    #[test]
+    fn a_street_is_cut_into_pieces_with_every_triangle_in_one() {
+        let many = PIECE_TRIANGLES as u32 * 2 + 5;
+        let vertices: Vec<[f32; 3]> = (0..many + 2).map(|n| [n as f32, 0.0, 1.0]).collect();
+        let indices: Vec<u32> = (0..many).flat_map(|n| [n, n + 1, n + 2]).collect();
+        let pieces = cut(&vertices, &indices);
+        assert_eq!(pieces.len(), 3);
+        let mut found = Vec::new();
+        for piece in pieces {
+            let Shape::TriangleMesh { vertices, indices } = piece else {
+                panic!("no mesh");
+            };
+            assert!(vertices.len() <= PIECE_TRIANGLES + 2);
+            found.extend(indices.iter().map(|index| vertices[*index as usize]));
+        }
+        let all: Vec<[f32; 3]> = indices.iter().map(|n| vertices[*n as usize]).collect();
+        assert_eq!(found, all);
+        assert!(cut(&[], &[]).is_empty());
     }
 
     #[test]

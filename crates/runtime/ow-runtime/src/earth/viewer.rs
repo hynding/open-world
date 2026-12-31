@@ -3695,7 +3695,7 @@ impl ClientModule for EarthViewer {
         if let Some(built) = &mut self.built {
             if self.damage_shown != Some(context.damage.1) {
                 self.damage_shown = Some(context.damage.1);
-                let redrawn = built.show_damage(context.ports.render.as_mut(), context.damage.0);
+                let redrawn = built.show_damage(context.ports, context.damage.0);
                 if redrawn > 0 {
                     context.ports.telemetry.log(
                         Severity::Info,
@@ -4298,6 +4298,7 @@ impl ClientModule for EarthViewer {
         }
         if let Some(built) = self.built.as_mut() {
             built.detail_near(context.ports, &mut self.inbox, eye);
+            built.open_doors(context.ports, &mut self.inbox);
             built.stock_near(context.ports, &mut self.inbox, eye);
             built.models_near(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);

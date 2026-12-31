@@ -469,3 +469,5 @@ core crate, and any exception to the engineering standards.
 | [0912](0912-a-flat-on-the-ground-floor.md) | Blocks of flats have one flat to walk into |
 | [0920](0920-what-is-new-is-heard-too.md) | What came after the sixteen sounds is heard too: winches, hitches, paddles, calls for help, pets |
 | [0921](0921-films-have-sound.md) | Films have sound, heard from their camera and wound onto a tape frame by frame |
+| [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
+| [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
