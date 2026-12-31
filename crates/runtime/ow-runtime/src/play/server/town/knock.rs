@@ -73,7 +73,7 @@ impl Person {
     }
 
     /// Draws them where they are: upright, or flat on their back.
-    fn draw(&self, world: &mut World) {
+    pub(super) fn draw(&self, world: &mut World) {
         if self.ragdoll.is_some() {
             // Every part of them is drawn by itself.
             return;
@@ -81,7 +81,7 @@ impl Person {
         let Some(transform) = world.get_mut::<Transform>(self.entity) else {
             return;
         };
-        if self.composure.is_flat() {
+        if self.composure.is_flat() || self.lies_in_bed() {
             let mut place = self.place;
             place.height_m += LYING_LIFT_M;
             let upright = PlayServer::person_transform(place, self.heading_rad);
@@ -454,7 +454,7 @@ impl Town {
                     ));
                 }
                 person.draw(world);
-            } else if person.composure == Composure::Returning && person.is_in_shop() {
+            } else if person.composure == Composure::Returning && person.is_indoors() {
                 // They go on from where they are, and out by the door.
                 person.composure = Composure::Calm;
                 person.draw(world);

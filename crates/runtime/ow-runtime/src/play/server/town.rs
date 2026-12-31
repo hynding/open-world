@@ -26,6 +26,7 @@ mod grip;
 pub(super) mod guises;
 mod halls;
 mod homes;
+mod households;
 mod knock;
 mod law;
 mod lookout;
@@ -38,6 +39,7 @@ mod onward;
 mod patrol;
 mod property;
 mod race;
+mod residents;
 mod riders;
 mod rounds;
 mod shelves;
@@ -69,6 +71,8 @@ pub(super) use film::Extra;
 pub use fixtures::FixtureWatch;
 pub(super) use fixtures::Fixtures;
 pub use halls::HallWatch;
+pub(super) use households::Households;
+pub use households::{VisitWatch, VisitedHome};
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
 pub use law::{LawWatch, LookFrom, Seek, SeenFrom};
@@ -1163,6 +1167,7 @@ impl Town {
                     || person.brings_any_mail()
                     || person.at_market
                     || person.beside().is_some()
+                    || person.stay().is_some()
                     || away <= INDOORS_BEYOND_M);
             if !stays {
                 person.vanish(physics, world);
@@ -1703,7 +1708,7 @@ impl Town {
     fn person_near(&self, place: Geodetic, reach_m: f64) -> Option<&Person> {
         self.people
             .iter()
-            .filter(|person| person.hired.is_none())
+            .filter(|person| person.hired.is_none() && !person.is_asleep())
             .map(|person| (person, apart(place, person.place)))
             .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
             // Whoever plays comes before those who stand round them.
@@ -2319,6 +2324,7 @@ impl PlayServer {
             || self.hand_over_order(peer, context)
             || self.use_hall(peer)
             || self.use_sitter(peer)
+            || self.use_drawer(peer, context)
         {
             return true;
         }
@@ -2330,6 +2336,9 @@ impl PlayServer {
                 .map(|player| self.stance(player, id))
                 .unwrap_or_default()
             {
+                Stance::Stranger if self.is_a_host(id) => {
+                    ("At home, with a visitor.", Topic::Greeting)
+                }
                 Stance::Stranger => (
                     "Walking down the street, stopped by a stranger.",
                     Topic::Greeting,
@@ -2642,6 +2651,7 @@ impl PlayServer {
                 self.begin_asking(peer, Whom::Street(person), None);
                 return;
             }
+            4 if self.is_a_host(person) => self.ask_for_drink(peer, person),
             4 if self.town.is_playing(person) => self.give_coin(peer, person),
             4 if self.town.hire.enabled >= 0.5 => self.ask_along(peer, person, &who, context),
             _ => return,
@@ -2656,7 +2666,12 @@ impl PlayServer {
     }
 
     /// What the use control would do with shops and people, if anything.
-    pub(super) fn town_prompt(&self, peer: PeerId, player: &Player, hour: f64) -> Option<String> {
+    pub(super) fn town_prompt(
+        &self,
+        peer: PeerId,
+        player: &Player,
+        (hour, seconds): (f64, f64),
+    ) -> Option<String> {
         if player.panel != Panel::Closed {
             return Some(String::new());
         }
@@ -2682,7 +2697,10 @@ impl PlayServer {
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
         let prompt = at_feet.or_else(|| self.order_prompt(peer, player));
         let prompt = prompt.or_else(|| self.hall_prompt(player));
-        if let Some(prompt) = prompt.or_else(|| self.sitter_prompt(player)) {
+        if let Some(prompt) = prompt
+            .or_else(|| self.sitter_prompt(player))
+            .or_else(|| self.drawer_prompt(player, seconds))
+        {
             return Some(prompt);
         }
         self.town
@@ -2734,6 +2752,8 @@ impl PlayServer {
                 ];
                 if self.town.is_playing(*person) {
                     lines.push(self.coin_line());
+                } else if self.is_a_host(*person) {
+                    lines.push("5 Could I have something to drink?".to_owned());
                 } else {
                     lines.extend(self.hire_line(player, *person));
                 }

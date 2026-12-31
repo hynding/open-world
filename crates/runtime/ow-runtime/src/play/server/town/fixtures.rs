@@ -678,7 +678,9 @@ impl PlayServer {
                         .iter()
                         .any(|home| apart(door_of_home(home), house.door).0 < 1.0)
             });
-        (!is_locked).then_some((key, which))
+        // Nobody lies down in the bed of people they do not know.
+        let is_theirs = which == Which::Bed && !self.is_owned(house.door);
+        (!is_locked && !is_theirs).then_some((key, which))
     }
 
     /// What the use control would do with what is in a house.
