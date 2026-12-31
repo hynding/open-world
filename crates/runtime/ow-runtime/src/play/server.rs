@@ -221,9 +221,9 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch,
-    HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, RiderWatch, RoundWatch,
-    RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch,
-    VisitWatch, VisitedHome,
+    FlatsWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, OpenFlats,
+    RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch,
+    TheftWatch, TillWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -1379,6 +1379,8 @@ pub struct PlayServer {
     households: town::Households,
     /// The doors, taps and beds in those that stand open.
     fixtures: town::Fixtures,
+    /// The buildings of flats whose street doors stand open.
+    blocks: town::Blocks,
     missions: town::Missions,
     haul: haul::Haul,
     hitches: hitch::Hitches,
@@ -1946,6 +1948,7 @@ impl PlayServer {
             houses: town::Houses::new(property_rules),
             households: town::Households::new(visit_rules),
             fixtures: town::Fixtures::default(),
+            blocks: town::Blocks::default(),
             missions: town::Missions::new(mission_rules, &config_at_start),
             haul: haul::Haul::new(handling_rules),
             lines: lines::Lines::new(line_rules),
@@ -3916,11 +3919,12 @@ impl PlayServer {
                 .players
                 .get(&peer)
                 .is_some_and(|player| !player.world_known);
-            let deck_wait_ticks = if is_new && self.is_in_a_home(peer) {
-                FLOOR_WAIT_TICKS
-            } else {
-                DECK_WAIT_TICKS
-            };
+            let deck_wait_ticks =
+                if is_new && (self.is_in_a_home(peer) || self.is_in_open_flats(peer)) {
+                    FLOOR_WAIT_TICKS
+                } else {
+                    DECK_WAIT_TICKS
+                };
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
@@ -4890,6 +4894,7 @@ impl ServerModule for PlayServer {
             self.step_alarms(dt);
             self.step_meters(dt, context);
             self.step_houses(context);
+            self.step_flats(dt, context);
             self.step_households(dt, context);
             self.step_fixtures(dt, context);
             self.step_bells(dt, context);

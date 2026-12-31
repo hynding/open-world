@@ -109,7 +109,7 @@ pub(super) fn step_to(
 }
 
 /// Turns the player to a compass direction without a step.
-fn face(session: &mut Session, heading_rad: f64) -> Result<(), String> {
+pub(super) fn face(session: &mut Session, heading_rad: f64) -> Result<(), String> {
     session.set(|input| input.heading_rad = heading_rad as f32);
     session.run("turning round", 0.2)?;
     Ok(())

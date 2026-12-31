@@ -29,6 +29,7 @@ mod escalator;
 mod facade;
 mod finish;
 mod fittings;
+mod flats;
 mod foot_shade;
 mod forecourt;
 mod garage;
@@ -103,6 +104,9 @@ pub use facade::{
 pub use fittings::{
     FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fitting_models,
     add_fittings, fittings,
+};
+pub use flats::{
+    Flat, FlatsInside, FlatsStorey, MOST_OPEN_FLATS, OPEN_HALL, flats_inside, open_flats, with_hall,
 };
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
 pub use forecourt::{Forecourt, PumpBay, forecourts};

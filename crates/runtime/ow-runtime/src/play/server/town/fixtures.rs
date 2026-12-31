@@ -5,15 +5,16 @@
 //! own that moves, for the walls of a house are remade only when its record changes. The door of
 //! a garage opens by itself for a car of whoever owns the house, and shuts behind them.
 
+use super::flats::HomeKey;
 use super::property::door_of_home;
 use super::{REACH_HEIGHT_M, apart};
 use crate::dates::clock_text;
 use crate::play::server::{CAR_REACH_M, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{DoorPart, HomeParts, Spot, TapKind, TapPart, home_parts};
+use ow_built::{DoorPart, HomeParts, Spot, TapKind, TapPart, home_parts, open_flats, with_hall};
 use ow_character::{AT_EASE_C, Mode};
 use ow_entity::Entity;
-use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
@@ -64,9 +65,6 @@ const UNDER_FLOOR_M: f64 = 2.0;
 /// For how many looks after a garage has become a room what stood there is lifted onto its
 /// floor: the walls and floors change a moment after the record does.
 const LIFTS_FOR_LOOKS: u32 = 12;
-
-/// What is known a building by.
-type HouseKey = (TileId, u32);
 
 /// What there is to hear, see and count of the doors and taps, kept as a resource of the
 /// server's world for checks and tools to read.
@@ -266,7 +264,7 @@ struct Fittings {
 /// Everything of the kind in the houses that stand open.
 #[derive(Default)]
 pub(in crate::play::server) struct Fixtures {
-    houses: BTreeMap<HouseKey, Fittings>,
+    houses: BTreeMap<HomeKey, Fittings>,
     ticks: u64,
 }
 
@@ -287,7 +285,7 @@ impl Fixtures {
         place: Geodetic,
         facing_rad: f64,
         has_nights: bool,
-    ) -> Option<(HouseKey, Which, f64)> {
+    ) -> Option<(HomeKey, Which, f64)> {
         let at = place.to_ecef();
         let frame = LocalFrame::at(place);
         let (ahead, _) = ways(facing_rad);
@@ -438,14 +436,26 @@ impl PlayServer {
     }
 
     fn hang_fixtures(&mut self, context: &mut ServerContext<'_>) {
-        let mut stand: BTreeMap<HouseKey, (u64, Geodetic)> = BTreeMap::new();
+        let mut stand: BTreeMap<HomeKey, (u64, Geodetic)> = BTreeMap::new();
         for (tile, building, door) in self.houses.all() {
             let record = self.ground.open_record(tile, building);
-            if let Some(record) = record.filter(|_| !self.ground.has_fallen(tile, building)) {
-                stand.insert((tile, building), (record, door));
+            let Some(record) = record.filter(|_| !self.ground.has_fallen(tile, building)) else {
+                continue;
+            };
+            let key = (tile, building);
+            let Some(flats) = open_flats(record) else {
+                stand.insert((key, 0), (record, door));
+                continue;
+            };
+            // A flat that opens or shuts leaves what is in the other as it is.
+            for house in self.houses.flats.get(&key).into_iter().flatten() {
+                if flats.contains(&house.flat) {
+                    let alone = with_hall(record, &[house.flat]);
+                    stand.insert(house.home_key(), (alone, house.door));
+                }
             }
         }
-        let gone: Vec<HouseKey> = self
+        let gone: Vec<HomeKey> = self
             .fixtures
             .houses
             .iter()
@@ -469,8 +479,8 @@ impl PlayServer {
                 continue;
             }
             let mut tiles = self.ground.built_tiles();
-            let tile = tiles.find(|tile| tile.id == key.0);
-            let Some(parts) = tile.and_then(|tile| home_parts(tile, key.1, record)) else {
+            let tile = tiles.find(|tile| tile.id == key.0.0);
+            let Some(parts) = tile.and_then(|tile| home_parts(tile, key.0.1, record, key.1)) else {
                 continue;
             };
             let HomeParts {
@@ -641,7 +651,7 @@ impl PlayServer {
     }
 
     /// What in a house a player on foot could open, run or lie down on.
-    fn fixture_near(&self, player: &Player) -> Option<(HouseKey, Which)> {
+    fn fixture_near(&self, player: &Player) -> Option<(HomeKey, Which)> {
         let is_free = player.character.mode == Mode::OnFoot
             && player.driving.is_none()
             && player.riding.is_none()

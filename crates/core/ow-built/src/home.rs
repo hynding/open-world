@@ -8,6 +8,7 @@
 use crate::entrance::{Doorway, OpenDoors};
 use crate::facade::Piece;
 use crate::finish::{add_banister, add_boards, add_step};
+use crate::flats::Block;
 use crate::garage::Garage;
 use crate::glass::{HOLLOW_M, InWall, Pane, Walls, add_hollow, add_splinters_in, overlap};
 use crate::hall::{HallIn, add_solid_pieces, pieces_in};
@@ -25,13 +26,13 @@ use ow_math::polygon::{holds_point, signed_area_m2, triangulate};
 type Plan = (f64, f64);
 
 /// The least height of a room with an upper floor over it, and of one under the roof, in metres.
-const LEAST_ROOM_M: f64 = 2.2;
+pub(crate) const LEAST_ROOM_M: f64 = 2.2;
 /// The most a room under the roof is high, in metres.
 const MOST_ROOM_M: f64 = 4.0;
 /// How thick a floor between two rooms is, in metres.
-const SLAB_M: f64 = 0.24;
+pub(crate) const SLAB_M: f64 = 0.24;
 /// How far the ceiling under the roof is below the top of the walls, in metres.
-const UNDER_ROOF_M: f64 = 0.05;
+pub(crate) const UNDER_ROOF_M: f64 = 0.05;
 /// How many floors of a house are opened at most.
 const MOST_LEVELS: usize = 4;
 /// The highest a step of the stairs is, the most and the least it is deep, and how wide the
@@ -279,6 +280,33 @@ impl Home {
         Some(home)
     }
 
+    /// One room of a storey with these corners, which run counter-clockwise, and with the middle
+    /// of its door and one metre in from it.
+    pub(crate) fn one_room(outline: Vec<Plan>, level: Level, (door, inward): (Plan, Plan)) -> Self {
+        Self {
+            outline,
+            levels: vec![level],
+            door,
+            inward,
+            stairs: None,
+            garage: None,
+        }
+    }
+
+    /// The flat of a number in a building with halls, or the home of a building without any,
+    /// which has the number 0.
+    pub(crate) fn behind(
+        block: Option<&Block>,
+        flat: u8,
+        home: impl FnOnce() -> Option<Self>,
+    ) -> Option<Self> {
+        match block {
+            Some(block) => block.flat(flat).filter(|_| block.is_open(flat)),
+            None if flat == 0 => home(),
+            None => None,
+        }
+    }
+
     /// The outline of the floor of a storey, with a gap over the stairs that come up to it. The
     /// ceiling under it has the same.
     fn floor_of(&self, level: usize) -> Vec<Plan> {
@@ -307,6 +335,97 @@ impl Home {
         let rise_m = self.levels.get(level)?.floor_m - under.floor_m;
         let stairs = self.stairs?;
         Some((stairs, stairs.opens_at_m(rise_m)))
+    }
+
+    /// Its storeys as rooms of the building of a number whose base is `base_m` over the
+    /// ellipsoid, in metres, from below.
+    fn as_rooms(&self, building: u32, site: &Site, base_m: f64) -> Vec<HomeRoom> {
+        let mut found = Vec::new();
+        for (index, level) in self.levels.iter().enumerate() {
+            let next_m = self.levels.get(index + 1).map(|next| next.floor_m);
+            let stairs = self.stairs.zip(next_m).map(|(stairs, next_m)| {
+                let place = |along_m: f64, up_m: f64| {
+                    let at = stairs.at(along_m, f64::midpoint(WALL_THICKNESS_M, stairs.wide_m));
+                    site.world(at.0, at.1, up_m)
+                };
+                (
+                    place(-LANDING_M / 2.0, level.floor_m),
+                    place(stairs.run_m + LANDING_M / 2.0, next_m),
+                )
+            });
+            found.push(HomeRoom {
+                building,
+                floor_m: base_m + level.floor_m,
+                ceiling_m: base_m + level.ceiling_m,
+                lamps: self
+                    .lamps()
+                    .into_iter()
+                    .map(|(east, north)| site.world(east, north, level.ceiling_m - LAMP_UNDER_M))
+                    .collect(),
+                stairs,
+            });
+        }
+        found
+    }
+
+    /// Adds its floors, its ceilings, the insides of its walls with `holes` in them, and its
+    /// lamps where it is a hall and nothing else is added.
+    pub(crate) fn add_bare(
+        &self,
+        mesh: &mut BuiltMesh,
+        site: &Site,
+        holes: &[(Plan, Plan, Hole)],
+        floor_color: [u8; 3],
+    ) {
+        add_rooms(mesh, site, self, holes, floor_color);
+        self.furnish(mesh, site, None);
+    }
+
+    /// Adds the furniture of a flat, and boards and pictures for whoever sees them from near by.
+    pub(crate) fn add_things(
+        &self,
+        mesh: &mut BuiltMesh,
+        site: &Site,
+        holes: &[(Plan, Plan, Hole)],
+        (sees, near): (bool, bool),
+    ) {
+        let is_finished = sees && near;
+        if is_finished {
+            add_boards_in(mesh, site, self, holes);
+        }
+        for index in 0..self.levels.len() {
+            let seen = sees.then_some(Seen { holes, is_finished });
+            self.furnish_level(mesh, site, index, seen);
+        }
+    }
+
+    fn furnish_level(
+        &self,
+        mesh: &mut BuiltMesh,
+        site: &Site,
+        index: usize,
+        seen: Option<Seen<'_>>,
+    ) {
+        let Some(level) = self.levels.get(index) else {
+            return;
+        };
+        let (story, from, taken) = self.room(index);
+        let heights = (level.floor_m, WALL_THICKNESS_M);
+        let room = (self.outline.as_slice(), from, taken.as_slice());
+        furnish(mesh, site, room, story, heights, seen);
+    }
+
+    /// Adds the lamps of its rooms, and their furniture as it is `seen` where somebody lives.
+    fn furnish(&self, mesh: &mut BuiltMesh, site: &Site, seen: Option<Option<Seen<'_>>>) {
+        let lamps = self.lamps();
+        for (index, level) in self.levels.iter().enumerate() {
+            if let Some(seen) = seen {
+                self.furnish_level(mesh, site, index, seen);
+            }
+            for lamp in &lamps {
+                add_lamp(mesh, site, *lamp, level.ceiling_m);
+            }
+        }
     }
 
     /// The middle of the front door and one metre in from it.
@@ -593,8 +712,23 @@ pub(crate) fn add_home(
         walls,
         ..
     } = *around;
-    let Some(home) = Home::of(walls, corners, doorway) else {
+    let block = Block::of(walls, corners, doorway);
+    let home = if block.is_none() {
+        Home::of(walls, corners, doorway)
+    } else {
+        None
+    };
+    let rooms: Vec<&Home> = match &block {
+        Some(block) => block.rooms().collect(),
+        None => home.iter().collect(),
+    };
+    let Some(first) = rooms.first() else {
         return;
+    };
+    let is_behind = |from: Plan, along: Plan, hole: Hole| {
+        rooms
+            .iter()
+            .any(|home| home.level_behind(from, along, hole).is_some())
     };
     let panes = panes_beside(walls, doorway);
     // The holes in the inside of the walls, each with one metre along its wall and where the
@@ -614,19 +748,19 @@ pub(crate) fn add_home(
             outer.push(doorway.hole);
             inner.push((from, along, doorway.hole));
         }
-        if let Some(garage) = home.garage.as_ref().map(|garage| garage.place)
+        if let Some(garage) = first.garage.as_ref().map(|garage| garage.place)
             && index == garage.wall
         {
             outer.push(garage.hole);
         }
         for (_, hole) in breaches.iter().filter(|(wall, _)| *wall == index) {
             outer.push(*hole);
-            let over_floor = home
+            let over_floor = first
                 .levels
                 .first()
                 .map_or(hole.2, |level| hole.2.max(level.floor_m + CLEAR_OF_FLOOR_M));
             let behind = (hole.0, hole.1, over_floor, hole.3);
-            if home.level_behind(from, along, behind).is_some() {
+            if is_behind(from, along, behind) {
                 inner.push((from, along, *hole));
             } else {
                 add_hollow(mesh, &at, *hole, HOLLOW_M);
@@ -634,7 +768,7 @@ pub(crate) fn add_home(
         }
         for pane in panes.iter().filter(|pane| pane.wall == index) {
             let is_broken = broken.contains(&pane.number);
-            let is_seen_through = home.level_behind(from, along, pane.hole).is_some();
+            let is_seen_through = is_behind(from, along, pane.hole);
             if is_seen_through && (around.sees || is_broken) {
                 outer.push(pane.hole);
                 inner.push((from, along, pane.hole));
@@ -657,6 +791,13 @@ pub(crate) fn add_home(
             );
         }
     }
+    if let Some(block) = &block {
+        block.add(mesh, site, &inner, (around.sees, around.near), FLOOR);
+        return;
+    }
+    let Some(home) = home else {
+        return;
+    };
     if let Some(garage) = &home.garage {
         inner.extend(garage.hole_in_home());
         garage.add(mesh, site);
@@ -680,22 +821,11 @@ pub(crate) fn add_home(
         let windows = home.windows(walls, corners, doorway);
         add_solid_pieces(mesh, site, &home, &pieces_in(&home, within, &windows));
     }
-    let lamps = home.lamps();
-    for (index, level) in home.levels.iter().enumerate() {
-        let (story, from, taken) = home.room(index);
-        let heights = (level.floor_m, WALL_THICKNESS_M);
-        let room = (home.outline.as_slice(), from, taken.as_slice());
-        if doorway.hall.is_none() {
-            let seen = around.sees.then_some(Seen {
-                holes: &inner,
-                is_finished,
-            });
-            furnish(mesh, site, room, story, heights, seen);
-        }
-        for lamp in &lamps {
-            add_lamp(mesh, site, *lamp, level.ceiling_m);
-        }
-    }
+    let seen = around.sees.then_some(Seen {
+        holes: &inner,
+        is_finished,
+    });
+    home.furnish(mesh, site, doorway.hall.is_none().then_some(seen));
 }
 
 /// Adds a lamp under a ceiling.
@@ -917,34 +1047,16 @@ pub fn home_rooms(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Vec<Home
         };
         let reversed = crate::mesh::is_reversed(house, &site);
         let walls = Walls::of(house, &corners, reversed, false);
+        let base_m = f64::from(house.base_m);
+        if let Some(block) = Block::of(&walls, &corners, &doorway) {
+            let rooms = block.rooms();
+            found.extend(rooms.flat_map(|room| room.as_rooms(building, &site, base_m)));
+            continue;
+        }
         let Some(home) = Home::of(&walls, &corners, &doorway) else {
             continue;
         };
-        let base_m = f64::from(house.base_m);
-        for (index, level) in home.levels.iter().enumerate() {
-            let next_m = home.levels.get(index + 1).map(|next| next.floor_m);
-            let stairs = home.stairs.zip(next_m).map(|(stairs, next_m)| {
-                let place = |along_m: f64, up_m: f64| {
-                    let at = stairs.at(along_m, f64::midpoint(WALL_THICKNESS_M, stairs.wide_m));
-                    site.world(at.0, at.1, up_m)
-                };
-                (
-                    place(-LANDING_M / 2.0, level.floor_m),
-                    place(stairs.run_m + LANDING_M / 2.0, next_m),
-                )
-            });
-            found.push(HomeRoom {
-                building,
-                floor_m: base_m + level.floor_m,
-                ceiling_m: base_m + level.ceiling_m,
-                lamps: home
-                    .lamps()
-                    .into_iter()
-                    .map(|(east, north)| site.world(east, north, level.ceiling_m - LAMP_UNDER_M))
-                    .collect(),
-                stairs,
-            });
-        }
+        found.extend(home.as_rooms(building, &site, base_m));
         if let Some(garage) = &home.garage {
             let (floor_m, ceiling_m) = garage.heights_m();
             let ((east, north), _) = garage.lamp();

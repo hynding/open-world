@@ -291,6 +291,7 @@ pub(crate) fn doorway_of(
     Some(Doorway {
         garage: None,
         is_flat: false,
+        flats: None,
         wall,
         hole: (middle_m - half_m, middle_m + half_m, foot_m, top_m),
         deep_m,

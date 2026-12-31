@@ -7,6 +7,7 @@
 //! alarm hangs and nobody sees it, nobody knows. A home stands open while somebody is near, and
 //! only so many do at once.
 
+use super::flats::HomeKey;
 use super::property::House;
 use super::residents::{About, Rooms};
 use super::{Panel, Person, REACH_HEIGHT_M, apart, given, homes};
@@ -39,6 +40,15 @@ const DRINK_HEALS: f64 = 0.2;
 const RAIN_FROM_MM_H: f64 = 0.8;
 /// How hard a shove against a door is to hear, in joules.
 const SHOVE_J: f64 = 120.0;
+/// What a flat's number is multiplied by for the number of the home, so that the homes over one
+/// another have nothing in common.
+const FLAT_SPREAD: u64 = 0x9E37_79B9_7F4A_7C15;
+/// How far over or under a flat somebody is on another floor, in metres, and for how long nobody
+/// has to have been on its floor until it is forgotten, in seconds: there may be many of them.
+const FLOOR_APART_M: f64 = 2.5;
+const FLAT_FORGOTTEN_AFTER_S: f64 = 20.0;
+/// The same while somebody there is about to call the police, in seconds.
+const FLAT_CALLS_WITHIN_S: f64 = 60.0;
 /// What there may be in a drawer besides money.
 const THINGS: [&str; 8] = [
     "torch",
@@ -92,7 +102,7 @@ struct Guest {
 
 /// A home that somebody visits, or tries to.
 struct Household {
-    key: BuildingKey,
+    key: HomeKey,
     /// The step before its front door.
     door: Geodetic,
     /// Its number, which says who lives there.
@@ -115,6 +125,8 @@ struct Household {
     guests: BTreeMap<PeerId, Guest>,
     /// Whether it has been sold and its people go.
     is_sold: bool,
+    /// For how long nobody has been near, in seconds.
+    alone_s: f64,
 }
 
 /// A home that stands open, for checks and tools.
@@ -183,17 +195,17 @@ impl Households {
         }
     }
 
-    /// The front doors that are to stand open for visitors.
-    pub(super) fn open_doors(&self) -> impl Iterator<Item = Geodetic> + '_ {
+    /// The homes whose front doors are to stand open for visitors.
+    pub(super) fn open_homes(&self) -> impl Iterator<Item = HomeKey> + '_ {
         let open = self.homes.iter().filter(|home| home.is_open);
-        open.map(|home| home.door)
+        open.map(|home| home.key)
     }
 
-    fn at(&self, key: BuildingKey) -> Option<&Household> {
+    fn at(&self, key: HomeKey) -> Option<&Household> {
         self.homes.iter().find(|home| home.key == key)
     }
 
-    fn at_mut(&mut self, key: BuildingKey) -> Option<&mut Household> {
+    fn at_mut(&mut self, key: HomeKey) -> Option<&mut Household> {
         self.homes.iter_mut().find(|home| home.key == key)
     }
 }
@@ -205,9 +217,10 @@ impl Household {
     }
 }
 
-/// The number of the home behind a front door.
-fn number_of(door: Geodetic) -> u64 {
-    homes::number_of(GeoPoint::new(door.longitude_deg(), door.latitude_deg()))
+/// The number of the home behind a front door. The doors of flats lie over one another.
+fn number_of(door: Geodetic, flat: u8) -> u64 {
+    let place = homes::number_of(GeoPoint::new(door.longitude_deg(), door.latitude_deg()));
+    place ^ u64::from(flat).wrapping_mul(FLAT_SPREAD)
 }
 
 /// What somebody says, with their name before it.
@@ -222,11 +235,11 @@ impl PlayServer {
     }
 
     /// Who is in the home behind a door now, and whether they sleep.
-    fn who_is_in(&self, door: Geodetic, seconds: f64) -> Vec<(u64, bool)> {
+    fn who_is_in(&self, (door, flat): (Geodetic, u8), seconds: f64) -> Vec<(u64, bool)> {
         let rules = &self.households.rules;
         let hours = self.local_hours(seconds);
         let (day, hour) = ((hours / 24.0).floor() as i64, hours.rem_euclid(24.0));
-        let all = rules.lives_in(number_of(door)).into_iter();
+        let all = rules.lives_in(number_of(door, flat)).into_iter();
         all.filter(|who| rules.is_in(*who, day, hour))
             // Whoever is still out in the street after running from their home is not in it.
             .filter(|who| !self.town.people.iter().any(|person| person.id == *who))
@@ -236,7 +249,7 @@ impl PlayServer {
 
     /// The lines at the door of somebody's home that are about its people.
     pub(super) fn bell_lines(&self, house: &House) -> Vec<String> {
-        let is_open = (self.households.at(house.key())).is_some_and(|home| home.is_open);
+        let is_open = (self.households.at(house.home_key())).is_some_and(|home| home.is_open);
         if !self.has_people(house) || is_open {
             return Vec::new();
         }
@@ -260,13 +273,13 @@ impl PlayServer {
             return Some(String::new());
         }
         let seconds = context.clock.simulated_seconds();
-        let key = house.key();
+        let key = house.home_key();
         if self.households.at(key).is_none() {
-            let who = self.who_is_in(house.door, seconds);
+            let who = self.who_is_in((house.door, house.flat), seconds);
             self.households.homes.push(Household {
                 key,
                 door: house.door,
-                number: number_of(house.door),
+                number: number_of(house.door, house.flat),
                 who,
                 rung: None,
                 gives: 0.0,
@@ -277,6 +290,7 @@ impl PlayServer {
                 alarm: None,
                 guests: BTreeMap::new(),
                 is_sold: false,
+                alone_s: 0.0,
             });
         }
         if line == 0 {
@@ -286,7 +300,7 @@ impl PlayServer {
         }
     }
 
-    fn ring_bell(&mut self, peer: PeerId, key: BuildingKey, seconds: f64) -> Option<String> {
+    fn ring_bell(&mut self, peer: PeerId, key: HomeKey, seconds: f64) -> Option<String> {
         let answers_in_s = self.households.rules.answers_in_s.max(0.0);
         let home = self.households.at_mut(key)?;
         if home.rung.is_none() {
@@ -298,13 +312,15 @@ impl PlayServer {
     }
 
     /// Whether one more home may stand open, and people could walk into this one.
-    fn could_open(&mut self, key: BuildingKey) -> bool {
+    fn could_open(&mut self, key: HomeKey) -> bool {
         let open = self.households.homes.iter().filter(|home| home.is_open);
-        (open.count() as f64) < self.households.rules.most_open && self.can_walk_in(key)
+        // A flat that somebody is in stands open though nobody lives there now.
+        let has_room = self.block_has_room(key);
+        (open.count() as f64) < self.households.rules.most_open && has_room && self.can_walk_in(key)
     }
 
     /// Has somebody come to a door where a player rang.
-    fn answer_bell(&mut self, key: BuildingKey, peer: PeerId, context: &mut ServerContext<'_>) {
+    fn answer_bell(&mut self, key: HomeKey, peer: PeerId, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
         let could_open = self.could_open(key);
@@ -321,7 +337,7 @@ impl PlayServer {
         };
         let Some(who) = opener.filter(|_| could_open && !is_scared) else {
             self.households.watch.unanswered += 1;
-            self.tell_at_door(peer, door, NOBODY.to_owned(), seconds);
+            self.tell_at_door(peer, key, NOBODY.to_owned(), seconds);
             return;
         };
         let caller = Caller {
@@ -339,7 +355,7 @@ impl PlayServer {
         self.noise.make(NoiseKind::Says, door.to_ecef(), 0.0);
         if !welcome.lets_in() {
             self.households.watch.turned_away += 1;
-            self.tell_at_door(peer, door, said, seconds);
+            self.tell_at_door(peer, key, said, seconds);
             return;
         }
         self.noise.make(NoiseKind::Door, door.to_ecef(), 0.0);
@@ -364,12 +380,12 @@ impl PlayServer {
     }
 
     /// Tells a player something at a door: in the list they have open there, if they do.
-    fn tell_at_door(&mut self, peer: PeerId, door: Geodetic, words: String, seconds: f64) {
+    fn tell_at_door(&mut self, peer: PeerId, key: HomeKey, words: String, seconds: f64) {
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
         match &mut player.panel {
-            Panel::House { house, said, .. } if apart(house.door, door).0 < 1.0 => *said = words,
+            Panel::House { house, said, .. } if house.home_key() == key => *said = words,
             _ => player.said = Some((words, seconds + SAID_FOR_S)),
         }
     }
@@ -381,7 +397,7 @@ impl PlayServer {
         house: &House,
         context: &mut ServerContext<'_>,
     ) -> Option<String> {
-        let key = house.key();
+        let key = house.home_key();
         let rules = self.households.rules;
         let seconds = context.clock.simulated_seconds();
         let catalogue = &self.town.catalogue;
@@ -421,8 +437,8 @@ impl PlayServer {
         self.households.watch.broken += 1;
         let broke = NoiseKind::Broke(Material::Wood);
         self.noise.make(broke, house.door.to_ecef(), SHOVE_J);
-        self.burglar_alarm(key, context);
-        let is_known = self.bells.rings(BellKind::Burglar, key)
+        self.burglar_alarm(key.0, context);
+        let is_known = self.bells.rings(BellKind::Burglar, key.0)
             || self.has_witness(place, context.ports.physics.as_ref());
         let follows = if is_known {
             if let Some(alarm) = self
@@ -449,7 +465,7 @@ impl PlayServer {
 
     /// Has the people of a home wake, and stand up to a player or run, and one of them call the
     /// police in a while.
-    fn raise_alarm(&mut self, key: BuildingKey, peer: PeerId, offence: Offence, seconds: f64) {
+    fn raise_alarm(&mut self, key: HomeKey, peer: PeerId, offence: Offence, seconds: f64) {
         let rules = self.households.rules;
         let regard = self.town.regard;
         let Some(home) = self.households.at_mut(key) else {
@@ -491,21 +507,22 @@ impl PlayServer {
     /// tell the police of it.
     pub(in crate::play::server) fn is_heard_at_home(
         &mut self,
-        key: BuildingKey,
+        building: BuildingKey,
         peer: PeerId,
         seconds: f64,
     ) -> bool {
         if self.households.rules.enabled < 0.5 {
             return false;
         }
-        let Some((door, _)) = self.door_of(key) else {
+        let Some((door, _)) = self.door_of(building) else {
             return false;
         };
+        let key = (building, 0);
         if self.is_owned(door) {
             return false;
         }
         if self.households.at(key).is_none() {
-            return !self.who_is_in(door, seconds).is_empty();
+            return !self.who_is_in((door, 0), seconds).is_empty();
         }
         let is_known = self
             .households
@@ -522,7 +539,7 @@ impl PlayServer {
     }
 
     /// Has the people of a house that a player has bought go.
-    pub(super) fn moves_out(&mut self, key: BuildingKey) {
+    pub(super) fn moves_out(&mut self, key: HomeKey) {
         let Some(home) = self.households.at_mut(key) else {
             return;
         };
@@ -544,8 +561,8 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         self.households.ticks += 1;
         let ticks = self.households.ticks;
-        self.forget_homes(context);
-        let keys: Vec<BuildingKey> = self.households.homes.iter().map(|home| home.key).collect();
+        self.forget_homes(dt, context);
+        let keys: Vec<HomeKey> = self.households.homes.iter().map(|home| home.key).collect();
         for key in keys {
             let due = self.households.at_mut(key).and_then(|home| {
                 let (peer, _) = home.rung.filter(|(_, at_s)| seconds >= *at_s)?;
@@ -564,18 +581,31 @@ impl PlayServer {
     }
 
     /// Forgets the homes nobody is near any more, and those that are a player's now.
-    fn forget_homes(&mut self, context: &mut ServerContext<'_>) {
-        let mut gone: Vec<BuildingKey> = Vec::new();
-        for home in &self.households.homes {
+    fn forget_homes(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let mut gone: Vec<HomeKey> = Vec::new();
+        for home in &mut self.households.homes {
             let mut places = self.players.values().map(|player| player.place);
-            let is_near = places.any(|at| apart(at, home.door).0 < FORGOTTEN_BEYOND_M);
+            let is_flat = home.key.1 != 0;
+            let is_by = places.any(|at| {
+                let (away_m, up_m) = apart(at, home.door);
+                away_m < FORGOTTEN_BEYOND_M && (!is_flat || up_m.abs() < FLOOR_APART_M)
+            });
+            home.alone_s = if is_by { 0.0 } else { home.alone_s + dt };
+            // Whoever is about to call the police does so.
+            let calls = home.alarm.is_some_and(|alarm| !alarm.is_known) && !home.who.is_empty();
+            let after_s = if calls {
+                FLAT_CALLS_WITHIN_S
+            } else {
+                FLAT_FORGOTTEN_AFTER_S
+            };
+            let is_near = is_by || is_flat && home.alone_s < after_s;
             let is_left = home.is_sold
                 && !self
                     .town
                     .people
                     .iter()
                     .any(|person| person.is_at_home_in(home.key));
-            let has_fallen = self.ground.has_fallen(home.key.0, home.key.1);
+            let has_fallen = self.ground.has_fallen(home.key.0.0, home.key.0.1);
             if !is_near || is_left || has_fallen {
                 gone.push(home.key);
             }
@@ -595,7 +625,7 @@ impl PlayServer {
         });
     }
 
-    fn step_home(&mut self, key: BuildingKey, dt: f64, context: &mut ServerContext<'_>) {
+    fn step_home(&mut self, key: HomeKey, dt: f64, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
         self.opens_up(key, context);
@@ -649,15 +679,16 @@ impl PlayServer {
     }
 
     /// Whether somebody is at home there whom nothing has alarmed yet.
-    fn is_quiet_at(&self, key: BuildingKey) -> bool {
+    fn is_quiet_at(&self, key: HomeKey) -> bool {
         self.households
             .at(key)
             .is_some_and(|home| home.alarm.is_none() && !home.who.is_empty())
     }
 
     /// Puts the people of a home into it once its door stands open.
-    fn opens_up(&mut self, key: BuildingKey, context: &mut ServerContext<'_>) {
-        let record = self.ground.open_record(key.0, key.1);
+    fn opens_up(&mut self, key: HomeKey, context: &mut ServerContext<'_>) {
+        let ((id, building), flat) = key;
+        let record = self.ground.open_record(id, building);
         let Some(home) = self.households.at_mut(key) else {
             return;
         };
@@ -665,8 +696,8 @@ impl PlayServer {
             return;
         };
         let mut tiles = self.ground.built_tiles();
-        let tile = tiles.find(|tile| tile.id == key.0);
-        let Some(inside) = tile.and_then(|tile| home_inside(tile, key.1, record)) else {
+        let tile = tiles.find(|tile| tile.id == id);
+        let Some(inside) = tile.and_then(|tile| home_inside(tile, building, record, flat)) else {
             return;
         };
         let rooms = Rooms {
@@ -695,7 +726,7 @@ impl PlayServer {
 
     /// Somebody at home who is up and could say something: whoever let the visitor in, if they
     /// are.
-    fn speaker(&self, key: BuildingKey, host: Option<u64>) -> Option<&Person> {
+    fn speaker(&self, key: HomeKey, host: Option<u64>) -> Option<&Person> {
         let up = |person: &&Person| {
             person.is_at_home_in(key) && !person.composure.is_down() && !person.is_asleep()
         };
@@ -715,7 +746,7 @@ impl PlayServer {
     /// Goes on with somebody's time as a guest.
     fn is_guest(
         &mut self,
-        key: BuildingKey,
+        key: HomeKey,
         peer: PeerId,
         (host, is_broken): (Option<u64>, bool),
         (hour, seconds): (f64, f64),
@@ -770,7 +801,7 @@ impl PlayServer {
     }
 
     /// Whoever was told to go and went has as long again when they come back.
-    fn guests_outside(&mut self, key: BuildingKey, players: &[(PeerId, Geodetic)], seconds: f64) {
+    fn guests_outside(&mut self, key: HomeKey, players: &[(PeerId, Geodetic)], seconds: f64) {
         let goes_within_s = self.households.rules.goes_within_s.max(0.0);
         if let Some(home) = self.households.at_mut(key) {
             for (peer, guest) in &mut home.guests {
@@ -782,7 +813,7 @@ impl PlayServer {
     }
 
     /// Has the others in a home know when somebody in it comes to harm.
-    fn is_harmed(&mut self, key: BuildingKey, players: &[(PeerId, Geodetic)], seconds: f64) {
+    fn is_harmed(&mut self, key: HomeKey, players: &[(PeerId, Geodetic)], seconds: f64) {
         if !self.is_quiet_at(key) {
             return;
         }
@@ -802,7 +833,7 @@ impl PlayServer {
     /// their feet.
     fn calls_police(
         &mut self,
-        key: BuildingKey,
+        key: HomeKey,
         players: Option<&[(PeerId, Geodetic)]>,
         context: &mut ServerContext<'_>,
     ) {
@@ -851,14 +882,10 @@ impl PlayServer {
 
     /// The bookcase or the wardrobe of somebody else's home within reach of a player: which home,
     /// the number of the place, and what it is.
-    fn drawer_near(
-        &self,
-        player: &Player,
-        seconds: f64,
-    ) -> Option<(BuildingKey, usize, HomeSpotKind)> {
+    fn drawer_near(&self, player: &Player, seconds: f64) -> Option<(HomeKey, usize, HomeSpotKind)> {
         let day = (self.local_hours(seconds) / 24.0).floor() as i64;
         let homes = self.households.homes.iter().filter(|home| !home.is_sold);
-        let mut near: Option<(f64, BuildingKey, usize, HomeSpotKind)> = None;
+        let mut near: Option<(f64, HomeKey, usize, HomeSpotKind)> = None;
         for home in homes {
             let spots = home.inside.iter().flat_map(|inside| &inside.spots);
             for (index, spot) in spots.enumerate() {
@@ -994,9 +1021,9 @@ impl PlayServer {
         } else {
             let near = self.bells_near();
             near.into_iter()
-                .map(|(door, outward_rad, is_flat)| {
-                    let count = self.who_is_in(door, seconds).len();
-                    (door, outward_rad, count, is_flat)
+                .map(|house| {
+                    let count = self.who_is_in((house.door, house.flat), seconds).len();
+                    (house.door, house.outward_rad, count, house.is_flat)
                 })
                 .collect()
         };
@@ -1006,7 +1033,7 @@ impl PlayServer {
             Some(VisitedHome {
                 door: Geodetic::from_ecef(inside.door),
                 inward_rad: inside.inward_rad,
-                is_flat: self.is_a_flat(home.key),
+                is_flat: home.key.1 != 0 || self.is_a_flat(home.key.0),
                 people: people
                     .filter(|person| person.is_at_home_in(home.key))
                     .map(|person| (person.id, person.place, person.is_asleep()))
@@ -1068,6 +1095,10 @@ mod tests {
             BY_WARDROBE,
             "Press E at the door of these flats",
             "The front door of a flat on the ground floor.",
+            "Press E at the door of flat 302",
+            "The front door of flat 302.",
+            "The street door of these flats.",
+            "1 Go in",
             "2 Ring the bell",
             "3 Break the door open",
             "5 Could I have something to drink?",
