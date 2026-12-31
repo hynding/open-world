@@ -4428,4 +4428,89 @@ mod tests {
         assert!(content.large_ruins.is_empty());
         assert_eq!(content.breached(above, &[house]), Breached::default());
     }
+
+    #[test]
+    fn what_a_look_meets_is_taken_away_and_put_elsewhere_while_it_is_drawn() {
+        use ow_built::{Added, Taken, TakenKind};
+        use ow_port_geodata::TileAddress;
+        use ow_world::{QualityTier, TilesetIndex};
+        let (north, east) = (34.0_f64, -118.5_f64);
+        let id = TileId::containing(15, north.to_radians(), east.to_radians());
+        let middle = id.bounds().center();
+        let mut tile = tile_with_trees();
+        tile.id = id;
+        for (step, tree) in tile.trees.iter_mut().enumerate() {
+            tree.point = GeoPoint::new(
+                middle.longitude_deg() + step as f64 * 1e-4,
+                middle.latitude_deg(),
+            );
+        }
+        let mut index = TilesetIndex::new(BUILT_LAYER, "base", 65, "test");
+        index.add_range(id.level, id.x, id.y, id.x, id.y);
+        let mut geodata = ow_null::NullGeodata::new();
+        geodata.insert_index(BUILT_LAYER, "base", index.to_text().into_bytes());
+        let address = TileAddress {
+            layer: BUILT_LAYER.to_owned(),
+            state: "base".to_owned(),
+            level: id.level,
+            x: id.x,
+            y: id.y,
+        };
+        geodata.insert_tile(address, tile.encode());
+        let mut ports = ClientPorts::null();
+        ports.geodata = Box::new(geodata);
+        let mut layer = BuiltLayer::new("base", QualityTier::High.settings(false));
+        let at = Geodetic::new(middle.latitude_rad, middle.longitude_rad, 30.0);
+        let frame = ow_geo::LocalFrame::at(at);
+        let view = View {
+            position: frame.origin,
+            forward: frame.up * -1.0,
+            up: frame.north,
+            fov_y_rad: 1.0,
+            aspect_ratio: 1.8,
+            viewport_height_px: 720.0,
+        };
+        let mut inbox = TileInbox::new();
+        let mut pass = |layer: &mut BuiltLayer| {
+            for _ in 0..200 {
+                inbox.collect(&mut ports, 0.1);
+                layer.update(&mut ports, &mut inbox, &view, 1.0);
+            }
+            assert!(layer.is_settled() && layer.has_finest_at(at.latitude_rad, at.longitude_rad));
+        };
+        pass(&mut layer);
+        // From above on the first tree, and from beside it on the second.
+        let down = frame.up * -1.0;
+        let own = layer.own_along(frame.origin, down, 100.0).unwrap();
+        assert!((own.far_m - 12.0).abs() < 0.5, "{}", own.far_m);
+        assert_eq!(
+            own.without.content,
+            ow_mods::Content::Without(TakenKind::Tree)
+        );
+        assert!(layer.own_along(frame.origin, frame.up, 100.0).is_none());
+        let beside = frame.origin + frame.up * -14.0 + frame.east * 3.0;
+        let second = layer.own_along(beside, frame.east, 100.0).unwrap();
+        assert!(second.without.at_deg.1 > own.without.at_deg.1);
+
+        let mut added: Added = crate::play::building::added_of(&own.put.unwrap()).unwrap();
+        added.at = GeoPoint::new(added.at.longitude_deg - 2e-4, added.at.latitude_deg);
+        layer.change(Changes {
+            taken: vec![Taken {
+                kind: TakenKind::Tree,
+                at: tile.trees[0].point,
+            }],
+            added: vec![added.clone()],
+        });
+        assert!(!layer.is_settled() && !layer.has_added(&added));
+        pass(&mut layer);
+        assert!(layer.has_added(&added));
+        assert_eq!(layer.renewals_of(id), 1);
+        assert!(layer.own_along(frame.origin, down, 100.0).is_none());
+        // What was put down is not the map's.
+        let over = frame.origin - frame.east * 18.5;
+        assert!(layer.own_along(over, down, 100.0).is_none());
+        layer.change(Changes::default());
+        pass(&mut layer);
+        assert!(layer.own_along(frame.origin, down, 100.0).is_some());
+    }
 }
