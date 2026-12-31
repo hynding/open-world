@@ -456,6 +456,12 @@ impl ClientContext<'_> {
             .name_of(key, activity, self.viewport, self.settings)
     }
 
+    /// Says for this frame how far up the screen words reach that no button may lie over, in
+    /// logical pixels.
+    pub(crate) fn leave_room_below(&mut self, below_px: f32) {
+        self.aside.below_px = below_px;
+    }
+
     /// Says for this frame that the player is laying out a challenge.
     pub(crate) fn show_making(&mut self) {
         self.aside.making = true;

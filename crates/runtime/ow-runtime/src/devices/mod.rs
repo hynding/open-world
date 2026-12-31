@@ -107,6 +107,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) spelling: Option<Spelling>,
     /// How much larger than usual lists are drawn.
     pub(crate) text_scale: f32,
+    /// How far up the screen words reach that no button may lie over, in logical pixels.
+    pub(crate) below_px: f32,
 }
 
 /// Another moment that is drawn in place of the world as it is.
@@ -165,6 +167,8 @@ pub(crate) struct Aside {
     pub(crate) task: Option<(String, String)>,
     /// The figures of the client's own that are drawn beside the server's.
     pub(crate) figures: Vec<ReplicatedEntity>,
+    /// How far up the screen words reach that no button may lie over, in logical pixels.
+    pub(crate) below_px: f32,
 }
 
 impl Aside {
@@ -204,6 +208,7 @@ impl<'a> Moment<'a> {
                 door: DoorStands::Shut,
                 spelling: aside.spelling,
                 text_scale: 1.0,
+                below_px: aside.below_px,
             };
         }
         Self {
@@ -220,6 +225,7 @@ impl<'a> Moment<'a> {
             door: aside.door,
             spelling: aside.spelling,
             text_scale: 1.0,
+            below_px: aside.below_px,
         }
     }
 
@@ -793,6 +799,52 @@ mod tests {
             ],
         );
         assert!(dragged.is_empty(), "{dragged:?}");
+    }
+
+    #[test]
+    fn a_swipe_that_is_over_within_a_frame_turns_the_view_all_the_same() {
+        let mut devices = Devices::new(true);
+        let status = status(PlayerActivity::OnFoot, "", &[]);
+        let swipe = [
+            touch(1, TouchPhase::Started, 600.0, 200.0),
+            touch(1, TouchPhase::Moved, 660.0, 200.0),
+            touch(1, TouchPhase::Ended, 700.0, 200.0),
+        ];
+        let (_, steering) = read(&mut devices, &status, &swipe);
+        assert!(steering.turn_rad > 0.3, "{steering:?}");
+        let (_, steering) = read(&mut devices, &status, &[]);
+        assert_eq!(steering, Steering::default());
+    }
+
+    #[test]
+    fn the_buttons_of_a_phone_leave_the_small_map_and_the_credits_free() {
+        let status = status(PlayerActivity::OnFoot, "", &[]);
+        for (width_px, height_px) in [(390, 844), (667, 375), (844, 390)] {
+            let viewport = Viewport {
+                width_px,
+                height_px,
+                scale_factor: 1.0,
+            };
+            let below_px = 40.0;
+            let aside = Aside {
+                below_px,
+                ..Aside::default()
+            };
+            let mut devices = Devices::new(true);
+            for placed in devices.widgets(&Moment::of(Some(&status), viewport, &aside)) {
+                let ow_port_ui::Widget::Image {
+                    height_px: side, ..
+                } = placed.widget
+                else {
+                    continue;
+                };
+                let [x, y] = placed.offset_px;
+                let bottom_px = y + side as f32;
+                assert!(bottom_px <= height_px as f32 - below_px, "{placed:?}");
+                let on_map = x < crate::play::MAP_ENDS_PX - 8.0 && y < 266.0;
+                assert!(!on_map, "{width_px}: {x} {y}");
+            }
+        }
     }
 
     #[test]

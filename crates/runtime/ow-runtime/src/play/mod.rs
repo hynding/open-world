@@ -34,7 +34,7 @@ pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]
 pub(crate) use hud::panel_line_middle_px;
 pub use hud::{Hud, MapShape, MapSign, Minimap};
-pub(crate) use hud::{TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
+pub(crate) use hud::{MAP_ENDS_PX, TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
 pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
