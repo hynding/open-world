@@ -1658,7 +1658,7 @@ impl EarthViewer {
                 news.push(format!("session: {from} said: {}", chat.text));
             }
         }
-        let ending = match (&session.refusal, &session.ended) {
+        let ending = match (&session.refusal, session.lost()) {
             (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
             (None, _) if session.is_coming_back() => {
                 Some("session: the connection was lost; trying to join again".to_owned())

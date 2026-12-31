@@ -104,7 +104,7 @@ impl Rejoin {
             }
             return;
         }
-        let ended = client.session().ended.clone();
+        let ended = client.session().lost().cloned();
         let welcome = client.session().welcome.as_ref();
         let back = welcome.map(|welcome| welcome.back);
         self.lost_for_s += elapsed_s.max(0.0);
