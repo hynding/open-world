@@ -55,22 +55,18 @@ impl Playback {
 impl PlayServer {
     /// A session that plays a recording back: it starts as the recorded
     /// session did and takes its players and their controls from the
-    /// recording. `wheels` are the big wheels of the world, `courts` its
-    /// volleyball courts, `landmarks` its landmarks and `missions` what
-    /// people on its streets offer, none of which a recording holds, and `build` is what [`crate::play::PlayConfig::build`] is here.
+    /// recording. A recording does not hold the places of its world, such as
+    /// bus lines, hospitals and big wheels: `place_world` puts them into the
+    /// settings, and must be what recorded sessions get theirs from, or the
+    /// replay drifts. `build` is what [`crate::play::PlayConfig::build`] is
+    /// here.
     pub fn replaying(
         recording: &Recording,
         build: &str,
-        wheels: Vec<crate::PlacedWheel>,
-        courts: Vec<super::PlacedCourt>,
-        landmarks: Vec<crate::PlacedLandmark>,
-        missions: Vec<ow_scenario::Scenario>,
+        place_world: impl FnOnce(&mut crate::play::PlayConfig),
     ) -> Result<Self, String> {
         let mut config = recording.config()?;
-        config.wheels = wheels;
-        config.courts = courts;
-        config.landmarks = landmarks;
-        config.missions = missions;
+        place_world(&mut config);
         config.build = build.to_owned();
         let mut server = Self::new(config);
         server.playback = Some(Playback {
