@@ -224,6 +224,34 @@ fn a_place_is_built_kept_and_put_up_in_ones_own_world() {
 }
 
 #[test]
+fn the_camera_comes_out_of_a_house_put_down_round_it() {
+    let mut player = Player::new();
+    player.begin();
+    player.hold("house");
+    let site = Site {
+        ground_m: &|_, _| Some(0.0),
+        wall_m: &|_, _| None,
+        top_m: &|_| None,
+    };
+    let frame = LocalFrame::at(home());
+    let at = |up_m: f64| frame.to_world(DVec3::new(0.0, up_m, -12.0));
+    let back = frame.direction_to_world(DVec3::new(0.0, 0.6, 0.8));
+    // Nothing is put down yet.
+    assert_eq!(player.builder.way_out(at(1.5), back, &site), None);
+    player.look_at(0.0, 0.0, 12.0);
+    player.tool(Key::Space);
+    let out = player.builder.way_out(at(1.5), back, &site).unwrap();
+    let far_m = out.distance(at(1.5));
+    assert!((9.0..35.0).contains(&far_m), "{far_m}");
+    // It has come out of that one, and stays wherever it goes next.
+    assert_eq!(player.builder.way_out(at(1.5), back, &site), None);
+    // From over it one sees it well.
+    player.look_at(40.0, 0.0, 12.0);
+    player.tool(Key::Space);
+    assert_eq!(player.builder.way_out(at(30.0), back, &site), None);
+}
+
+#[test]
 fn things_go_on_top_of_beside_and_in_line_with_others() {
     let mut player = Player::new();
     player.begin();

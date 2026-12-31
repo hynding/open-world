@@ -496,3 +496,4 @@ core crate, and any exception to the engineering standards.
 | [0970](0970-three-hundred-models.md) | 224 more models made in code, and room on the wire for more |
 | [0971](0971-shops-sell-things-one-can-tell-apart.md) | Goods in shops are models close by and boxes farther off |
 | [0972](0972-more-in-homes-halls-and-streets.md) | More kinds of furniture, things in halls and things along streets |
+| [1050](1050-the-camera-keeps-out-of-balconies-and-new-houses.md) | The camera keeps out of balconies and of what was just built |

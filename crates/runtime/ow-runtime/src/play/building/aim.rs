@@ -62,7 +62,7 @@ pub(crate) struct Met {
 const TOUCHES_M: f64 = 0.4;
 /// How far from it the eye goes, as a share of its longest side, and in what steps of so many
 /// metres that is looked for.
-const SEEN_FROM_SHARE: f64 = 0.6;
+const SEEN_FROM_SHARE: f64 = 1.2;
 const OUT_STEPS: u32 = 160;
 const OUT_STEP_M: f64 = 0.5;
 
