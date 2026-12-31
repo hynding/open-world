@@ -471,3 +471,4 @@ core crate, and any exception to the engineering standards.
 | [0921](0921-films-have-sound.md) | Films have sound, heard from their camera and wound onto a tape frame by frame |
 | [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
 | [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
+| [1000](1000-touch-buttons-keep-clear-of-the-words.md) | Buttons under the thumbs and words on the screen make room for each other |

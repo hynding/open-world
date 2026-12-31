@@ -1358,10 +1358,15 @@ impl EarthViewer {
 
     /// Keeps the words over a bare view within the window and clear of the credits.
     fn break_words(&self, widgets: &mut [PlacedWidget], viewport: ow_port_platform::Viewport) {
-        let credits = self.credits(viewport);
-        let credits_px = credits.map_or(0.0, |credits| credits_high_px(&credits, viewport));
+        let credits_px = self.credits_px(viewport);
         let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
         Hud::break_words(widgets, wide_px, credits_px);
+    }
+
+    /// About how far up a window the credits reach now, in logical pixels.
+    fn credits_px(&self, viewport: ow_port_platform::Viewport) -> f32 {
+        let credits = self.credits(viewport);
+        credits.map_or(0.0, |credits| credits_high_px(&credits, viewport))
     }
 
     /// Whom the map is owed to, which every picture of it shows.
@@ -3782,6 +3787,7 @@ impl ClientModule for EarthViewer {
             }
             self.interpreter.reword(widgets.iter_mut());
             self.break_words(&mut widgets, context.viewport);
+            context.leave_room_below(self.credits_px(context.viewport));
             UiFrame {
                 widgets,
                 ..UiFrame::default()
@@ -3862,9 +3868,8 @@ impl ClientModule for EarthViewer {
                 own.extend(hud.list_widgets(&lines));
             }
             Hud::enlarge(&mut own, text_scale);
-            let credits = self.credits(context.viewport);
-            let credits_px =
-                credits.map_or(0.0, |credits| credits_high_px(&credits, context.viewport));
+            let credits_px = self.credits_px(context.viewport);
+            context.leave_room_below(credits_px);
             Hud::clear_credits(&mut own, credits_px, text_scale);
             let logical = context.viewport.scale_factor.max(0.1);
             let room_px = [context.viewport.width_px, context.viewport.height_px];
@@ -3877,7 +3882,13 @@ impl ClientModule for EarthViewer {
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
             Hud::fit_lines(&mut own, wide_px);
-            Hud::break_lines(&mut own, (wide_px, high_px));
+            if context.on_screen.is_empty() {
+                Hud::break_lines(&mut own, (wide_px, high_px));
+            } else {
+                let mirrored = context.settings.left_handed.then_some(wide_px);
+                let buttons = taken_by(context.on_screen, mirrored);
+                Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
+            }
             Hud::clear_task(&mut own, wide_px);
             // On a touch screen it goes by the hand, for the buttons are in the way.
             let turned_round = if context.on_screen.is_empty() {
@@ -4405,6 +4416,29 @@ fn named_near<'a>(labels: impl Iterator<Item = &'a Label>, at: Geodetic) -> Opti
         .filter(|(away_m, _)| *away_m < NAMED_WITHIN_M)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, label)| label.text.clone())
+}
+
+/// Where the pictures among widgets at the top left are, which a touch screen's buttons are: the
+/// left, top, right and bottom of each in logical pixels. With the width of a window they are as
+/// if they were on its other side.
+fn taken_by(widgets: &[PlacedWidget], mirrored: Option<f32>) -> Vec<[f32; 4]> {
+    let pictures = widgets.iter().filter_map(|placed| match placed.widget {
+        Widget::Image {
+            width_px,
+            height_px,
+            ..
+        } => {
+            let [x, y] = placed.offset_px;
+            Some([x, y, x + width_px as f32, y + height_px as f32])
+        }
+        _ => None,
+    });
+    pictures
+        .map(|[left, top, right, bottom]| match mirrored {
+            Some(wide_px) => [wide_px - right, top, wide_px - left, bottom],
+            None => [left, top, right, bottom],
+        })
+        .collect()
 }
 
 /// How high the letters of the credits are in a window, in logical pixels.
