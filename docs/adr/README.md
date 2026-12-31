@@ -493,3 +493,6 @@ core crate, and any exception to the engineering standards.
 | [1030](1030-work-is-told-where-a-mission-is.md) | Work is told where a mission is, and shown on the small map |
 | [1031](1031-people-of-a-mission-turn-to-the-player.md) | The people of a mission look at the player, walk briskly and are kept apart from failures |
 | [1032](1032-rides-say-when-they-leave.md) | Rides say when they leave, and are seen from where they look best |
+| [0970](0970-three-hundred-models.md) | 224 more models made in code, and room on the wire for more |
+| [0971](0971-shops-sell-things-one-can-tell-apart.md) | Goods in shops are models close by and boxes farther off |
+| [0972](0972-more-in-homes-halls-and-streets.md) | More kinds of furniture, things in halls and things along streets |
