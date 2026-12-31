@@ -39,6 +39,7 @@ fn squares(kind: BayKind) -> Squares {
         BayKind::Garibaldi => (8.0, 0.4, 0x6761_7269),
         BayKind::KelpBass => (9.0, 0.35, 0x6261_7373),
         BayKind::LeopardShark => (30.0, 0.3, 0x7368_726b),
+        BayKind::BatRay => (38.0, 0.35, 0x7261_7973),
         BayKind::MoonJelly => (24.0, 0.3, 0x6a65_6c6c),
     };
     Squares {
@@ -306,6 +307,20 @@ const BELL: [(f32, f32); 5] = [
 const BELL_COLOR: Color = [0.5, 0.56, 0.68];
 const BELL_RINGS: Color = [0.72, 0.5, 0.62];
 const HANGS_COLOR: Color = [0.66, 0.62, 0.66];
+/// The wing of a bat ray from its back out to the tip: how far out, how far back its front edge
+/// and its hind edge are, and how thick it is, as shares of its whole length.
+const RAY_WING: [(f32, f32, f32, f32); 6] = [
+    (0.0, 0.0, 0.47, 0.075),
+    (0.07, 0.03, 0.47, 0.07),
+    (0.17, 0.1, 0.45, 0.045),
+    (0.28, 0.17, 0.41, 0.026),
+    (0.39, 0.26, 0.4, 0.012),
+    (0.47, 0.37, 0.41, 0.003),
+];
+/// The colours of its back, its belly and its tail, and how far its tips go up and down.
+const RAY_BACK: Color = [0.055, 0.042, 0.03];
+const RAY_BELLY: Color = [0.62, 0.6, 0.55];
+const RAY_FLAPS: f32 = 0.17;
 /// How bright an eye is, and how wide and how far back it is, as shares of the length.
 const EYE: Color = [0.008, 0.008, 0.01];
 
@@ -458,6 +473,10 @@ fn push_one(mesh: &mut MeshData, (kind, seed): (BayKind, u64), at: Vec3, is: &Af
         BayKind::Garibaldi => &GARIBALDI,
         BayKind::KelpBass => &KELP_BASS,
         BayKind::LeopardShark => &LEOPARD_SHARK,
+        BayKind::BatRay => {
+            push_ray(mesh, at, long_m, is);
+            return;
+        }
         BayKind::MoonJelly => {
             push_jelly(mesh, at, long_m, is);
             return;
@@ -558,6 +577,77 @@ fn painted(fish: &Fish, back: f32, up: f32) -> [f32; 4] {
     }
     let [r, g, b] = color;
     [r, g, b, 1.0]
+}
+
+/// Adds a bat ray whose middle is at `at`, with Y up.
+fn push_ray(mesh: &mut MeshData, at: Vec3, long_m: f32, is: &Afloat) {
+    let (sin, cos) = (is.heading_rad.sin() as f32, is.heading_rad.cos() as f32);
+    let (ahead, right) = (Vec3::new(sin, 0.0, -cos), Vec3::new(cos, 0.0, sin));
+    let beat = is.beat as f32;
+    let place = |back: f32, up: f32, aside: f32| {
+        at + (ahead * (0.45 - back) + Vec3::Y * up + right * aside) * long_m
+    };
+    let opaque = |[r, g, b]: Color| [[r, g, b, 1.0]; 4];
+    let out_m = RAY_WING.last().map_or(1.0, |tip| tip.0);
+    for side in [1.0, -1.0] {
+        // Its front edge, the ridge between them and its hind edge, over and under.
+        let section = |(out, front, hind, thick): (f32, f32, f32, f32)| {
+            let share = out / out_m;
+            let up = beat * RAY_FLAPS * share * share;
+            let ridge = front + (hind - front) * 0.42;
+            let aside = out * side;
+            [
+                place(front, up, aside),
+                place(ridge, up + thick * 0.6, aside),
+                place(hind, up, aside),
+                place(ridge, up - thick * 0.4, aside),
+            ]
+        };
+        for two in RAY_WING.windows(2) {
+            let [one, next] = two else { continue };
+            let (near, far) = (section(*one), section(*next));
+            for (from, to, color) in [
+                (0, 1, RAY_BACK),
+                (1, 2, RAY_BACK),
+                (2, 3, RAY_BELLY),
+                (3, 0, RAY_BELLY),
+            ] {
+                let normal = if from < 2 { Vec3::Y } else { -Vec3::Y };
+                let mut corners = [near[from], near[to], far[to], far[from]];
+                let faces = (corners[2] - corners[0]).cross(corners[3] - corners[1]);
+                if faces.dot(normal) < 0.0 {
+                    corners.reverse();
+                }
+                push_piece(mesh, corners, normal, opaque(color));
+            }
+        }
+        // Its raised head has an eye at each side.
+        let [front, eye] = [0.055, 0.075].map(|back| place(back, 0.045, 0.052 * side));
+        let [under, behind] = [
+            place(0.065, 0.028, 0.056 * side),
+            place(0.095, 0.036, 0.055 * side),
+        ];
+        push_piece(mesh, [front, eye, behind, under], right * side, opaque(EYE));
+    }
+    // The tail, a whip that trails its way.
+    let tail = [(0.44, 0.02), (0.6, 0.011), (0.8, 0.006), (1.0, 0.0)];
+    for two in tail.windows(2) {
+        let [(from, wide), (to, thin)] = two else {
+            continue;
+        };
+        let sways = |back: f32| beat * 0.05 * (back - 0.44);
+        for (across, over) in [(1.0, 0.0), (0.0, 1.0)] {
+            let edge = |back: f32, half: f32| place(back, sways(back) + half * over, half * across);
+            let corners = [
+                edge(*from, -wide),
+                edge(*from, *wide),
+                edge(*to, *thin),
+                edge(*to, -thin),
+            ];
+            let normal = if over > 0.0 { right } else { Vec3::Y };
+            push_piece(mesh, corners, normal, opaque(RAY_BACK));
+        }
+    }
 }
 
 /// Adds a jelly whose bell is at `at`, with Y up.
