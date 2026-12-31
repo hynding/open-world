@@ -507,3 +507,6 @@ core crate, and any exception to the engineering standards.
 | [1041](1041-themes-groups-and-models-in-the-editor.md) | The editor's lists go from themes to groups to models |
 | [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |
 | [1050](1050-the-camera-keeps-out-of-balconies-and-new-houses.md) | The camera keeps out of balconies and of what was just built |
+| [1100](1100-a-place-changes-the-map-with-lines-of-its-own.md) | A place takes away, moves and adds what the map has with lines of its own; the tiles never change |
+| [1101](1101-changed-tiles-are-read-again-while-they-stay.md) | Tiles that are changed are read again in the background while the old ones stay |
+| [1102](1102-the-editor-takes-what-the-map-has.md) | The place editor takes what the map has in hand like its own things |

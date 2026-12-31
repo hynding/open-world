@@ -1,6 +1,7 @@
 # 0951: Places are put up while the world runs
 
 Date: 2026-12-31. Status: accepted. Goes on from 0480 and 0452.
+The last consequence is changed by [1100](1100-a-place-changes-the-map-with-lines-of-its-own.md).
 
 ## Context
 

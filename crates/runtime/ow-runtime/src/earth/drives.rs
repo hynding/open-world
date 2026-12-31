@@ -78,7 +78,9 @@ const DEEP_M: f64 = 0.35;
 /// A patch that is drawn, how fine the ground was under it and how many ways it has.
 struct Patch {
     held: Option<(MeshHandle, InstanceHandle)>,
-    made_of: (u8, usize),
+    /// How fine the ground was, how many ways there were, and how often their tiles had been
+    /// made anew.
+    made_of: (u8, usize, u32),
 }
 
 /// A tile, and which of [`PATCHES`] it is asked about for.
@@ -89,6 +91,8 @@ struct Known {
     ways: Vec<PavedWay>,
     /// How many tiles next to it were there, for what depends on their roads.
     beside: usize,
+    /// How often the tile had been made anew then.
+    renewals: u32,
     /// The patches that have some of it, and how many ways.
     patches: BTreeMap<PatchId, usize>,
 }
@@ -243,6 +247,12 @@ impl DriveLayer {
         self.waiting == 0
     }
 
+    /// Whether what it knows is of the tiles as they are, and none has been made anew since.
+    pub(crate) fn is_up_to(&self, built: &BuiltLayer) -> bool {
+        let mut known = self.known.iter();
+        known.all(|((_, id), known)| known.renewals == built.renewals_of(*id))
+    }
+
     /// The ways of the built tiles near the camera.
     pub(crate) fn ways(&self) -> impl Iterator<Item = &PavedWay> {
         self.known.values().flat_map(|known| &known.ways)
@@ -277,11 +287,11 @@ impl DriveLayer {
             }
         };
         for id in &shown {
-            let beside = beside(id);
+            let (beside, renewals) = (beside(id), built.renewals_of(id.1));
             if self
                 .known
                 .get(id)
-                .is_some_and(|known| known.beside == beside)
+                .is_some_and(|known| (known.beside, known.renewals) == (beside, renewals))
             {
                 continue;
             }
@@ -296,6 +306,7 @@ impl DriveLayer {
                 Known {
                     ways,
                     beside,
+                    renewals,
                     patches,
                 },
             );
@@ -306,17 +317,23 @@ impl DriveLayer {
         }
         let is_known = |id: &&PatchId| {
             let known = self.known.get(*id);
-            known.is_some_and(|known| known.beside == beside(id))
+            known.is_some_and(|known| {
+                known.beside == beside(id) && known.renewals == built.renewals_of(id.1)
+            })
         };
         self.waiting = shown.len() - shown.iter().filter(is_known).count();
 
-        let mut around: BTreeMap<PatchId, usize> = self.patches.keys().map(|id| (*id, 0)).collect();
-        for (id, count) in self.known.values().flat_map(|known| &known.patches) {
-            *around.entry(*id).or_insert(0) += count;
+        let mut around: BTreeMap<PatchId, (usize, u32)> =
+            self.patches.keys().map(|id| (*id, (0, 0))).collect();
+        for known in self.known.values() {
+            for (id, count) in &known.patches {
+                let all = around.entry(*id).or_insert((0, 0));
+                *all = (all.0 + count, all.1 + known.renewals);
+            }
         }
         let mut kept = BTreeSet::new();
-        let mut next: Option<(f64, PatchId, (u8, usize))> = None;
-        for (id, count) in around {
+        let mut next: Option<(f64, PatchId, (u8, usize, u32))> = None;
+        for (id, (count, renewals)) in around {
             let (which, tile) = id;
             let bounds = tile.bounds();
             let (latitude, longitude) = bounds.clamp(eye.latitude_rad, eye.longitude_rad);
@@ -337,7 +354,7 @@ impl DriveLayer {
             }
             let middle = bounds.center();
             let level = terrain.level_at(middle.latitude_rad, middle.longitude_rad);
-            let made_of = (level.unwrap_or(0), count);
+            let made_of = (level.unwrap_or(0), count, renewals);
             let is_made = patch.is_some_and(|patch| patch.made_of == made_of);
             if count == 0 || made_of.0 < PATCHES[which].ground_from || is_made {
                 continue;

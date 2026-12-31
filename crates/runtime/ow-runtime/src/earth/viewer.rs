@@ -26,7 +26,7 @@ use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
-use crate::earth::flora::Land;
+use crate::earth::flora::{KnownFineness, Land};
 use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::glow::GlowLayer;
@@ -571,12 +571,14 @@ impl Land for DrawnLand<'_> {
         self.terrain.ground_height_m(latitude_rad, longitude_rad)
     }
 
-    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> (u8, u8) {
+    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> KnownFineness {
         let ground = self.terrain.level_at(latitude_rad, longitude_rad);
         let built = self
             .built
             .and_then(|built| built.level_at(latitude_rad, longitude_rad));
-        (ground.unwrap_or(0), built.unwrap_or(0))
+        let here = GeoRect::around(Geodetic::new(latitude_rad, longitude_rad, 0.0), 0.0);
+        let renewals = self.built.map_or(0, |built| built.renewals_in(&here));
+        (ground.unwrap_or(0), built.unwrap_or(0), renewals)
     }
 
     fn paved_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[PavedArea])) {

@@ -852,6 +852,7 @@ impl GroundTiles {
         std::mem::take(&mut self.renewed)
     }
 
+    #[cfg(test)]
     /// Whether the town has all that players have changed of it.
     pub(super) fn has_every_change(&self) -> bool {
         !self.has_new_changes && self.built.renewing.is_empty()

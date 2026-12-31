@@ -948,12 +948,20 @@ fn help(
                 vec![
                     "A puts it down, B puts it back, the right stick takes it away".to_owned(),
                     "The triggers turn it, D-pad up and down raise and lower it".to_owned(),
-                    "D-pad left and right make it smaller and larger, RB gives it a colour"
-                        .to_owned(),
+                    if about == About::OfMap {
+                        "Select takes a step back".to_owned()
+                    } else {
+                        "D-pad left and right make it smaller and larger, RB gives it a colour"
+                            .to_owned()
+                    },
                 ]
             } else if has_aim {
                 vec![
-                    "A takes it, the right stick makes another, RB changes it".to_owned(),
+                    match about {
+                        About::Fixed => "The right stick takes it away".to_owned(),
+                        About::OfMap => "A takes it, the right stick makes another".to_owned(),
+                        _ => "A takes it, the right stick makes another, RB changes it".to_owned(),
+                    },
                     "Y for things to put down".to_owned(),
                 ]
             } else {
@@ -967,7 +975,7 @@ fn help(
             if holds {
                 vec!["Tap where it is to go".to_owned()]
             } else {
-                vec!["Tap something of the place to take it".to_owned()]
+                vec!["Tap something to take it".to_owned()]
             }
         }
     }

@@ -797,8 +797,6 @@ fn a_copy_leaves_the_map_as_it_is_and_a_fence_only_goes() {
     player.look_at(-5.0, 1.0, 0.0);
     assert_eq!(player.builder.is_of_map(), (true, true));
     assert!(matches!(player.tool(Key::Space)[..], [Deed::Tell(_)]));
-    assert!(matches!(player.tool(Key::V)[..], [Deed::Tell(_)]));
-    player.look_at(-5.0, 1.0, 0.0);
-    player.tool(Key::Backspace);
+    assert!(player.tool(Key::V).is_empty());
     assert_eq!(contents(&player).len(), 3);
 }

@@ -82,7 +82,7 @@ fn all_kinds() -> impl Iterator<Item = TakenKind> {
 fn every_kind_has_a_word_of_its_own() {
     let mut words: Vec<String> = all_kinds().map(TakenKind::word).collect();
     for kind in all_kinds() {
-        let can = !matches!(kind, TakenKind::Fitting(kind) if !can_be_taken(kind));
+        let can = kind.can_be_taken();
         assert_eq!(TakenKind::from_word(&kind.word()), can.then_some(kind));
         assert!(
             !kind.word().contains(char::is_whitespace),
@@ -98,7 +98,8 @@ fn every_kind_has_a_word_of_its_own() {
 
 #[test]
 fn what_is_taken_is_gone_and_the_rest_keeps_its_number() {
-    let whole = tile();
+    let mut whole = tile();
+    whole.change(&Changes::default());
     let second = whole.buildings[1].known_at().unwrap();
     let changes = Changes {
         taken: vec![
@@ -335,5 +336,34 @@ fn a_thing_is_drawn_by_itself_on_its_foot() {
             most(0),
             most(2)
         );
+    }
+}
+
+#[test]
+fn a_building_is_known_in_a_coarser_tile_that_has_less_of_it() {
+    let mut finest = tile();
+    finest.buildings = vec![house(HERE, 12.0), house(beside(HERE, (-0.5, 0.0)), 5.0)];
+    let at = finest.buildings[0].known_at().unwrap();
+    let changes = Changes {
+        taken: vec![Taken {
+            kind: TakenKind::Building,
+            at,
+        }],
+        added: Vec::new(),
+    };
+    let mut coarser = finest.clone();
+    coarser.id = coarser.id.parent().unwrap();
+    // Without its last corner its middle is elsewhere.
+    coarser.buildings[0].footprint.pop();
+    coarser.buildings[0].ground_m.pop();
+    let moved_m = apart_m(coarser.buildings[0].known_at().unwrap(), at);
+    assert!(
+        (SAME_WITHIN_M..SAME_AFAR_WITHIN_M).contains(&(moved_m + 0.1)),
+        "{moved_m}"
+    );
+    for tile in [&mut finest, &mut coarser] {
+        tile.change(&changes);
+        assert!(tile.buildings[0].footprint.is_empty());
+        assert_eq!(tile.buildings[1].footprint.len(), 4);
     }
 }

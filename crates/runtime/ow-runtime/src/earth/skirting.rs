@@ -35,6 +35,8 @@ struct Patch {
 /// The buildings of a built tile by the patch they are in, as places in the tile's list.
 struct Known {
     patches: BTreeMap<TileId, Vec<u32>>,
+    /// How often the tile had been made anew then.
+    renewals: u32,
     /// The wall sections that were knocked out then.
     walls_lost: Vec<(u32, u64)>,
 }
@@ -88,7 +90,8 @@ impl SkirtingLayer {
         for known in self.known.values() {
             for (id, buildings) in &known.patches {
                 let walls = around.entry(*id).or_insert(0);
-                *walls = walls.wrapping_add(buildings.len() as u64);
+                let renewals = u64::from(known.renewals) << 32;
+                *walls = walls.wrapping_add(buildings.len() as u64 + renewals);
                 for (index, lost) in &known.walls_lost {
                     if buildings.binary_search(index).is_ok() {
                         *walls = walls
@@ -146,6 +149,10 @@ impl SkirtingLayer {
             let Some(standing) = built.walls_in(*id) else {
                 continue;
             };
+            let renewals = built.renewals_of(*id);
+            if (self.known.get(id)).is_some_and(|known| known.renewals != renewals) {
+                self.known.remove(id);
+            }
             let known = self.known.entry(*id).or_insert_with(|| {
                 let mut patches: BTreeMap<TileId, Vec<u32>> = BTreeMap::new();
                 for (index, building) in standing.buildings.iter().enumerate() {
@@ -155,6 +162,7 @@ impl SkirtingLayer {
                 }
                 Known {
                     patches,
+                    renewals,
                     walls_lost: Vec::new(),
                 }
             });

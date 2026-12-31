@@ -6,7 +6,7 @@
 
 use crate::earth::built::BuiltLayer;
 use crate::earth::terrain::TerrainLayer;
-use ow_built::{Tree, linear_color};
+use ow_built::{GeoPoint, Tree, linear_color};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
@@ -48,8 +48,8 @@ const ROUGHNESS: f32 = 0.9;
 type Key = (TileId, u32);
 
 struct Lying {
-    /// The day it was made for, and how fine the ground was.
-    made_for: (f64, u8),
+    /// The day it was made for, how fine the ground was, and where the tree stood.
+    made_for: (f64, u8, GeoPoint),
     held: Option<(MeshHandle, InstanceHandle)>,
 }
 
@@ -108,7 +108,9 @@ impl LitterLayer {
             let level = terrain.level_at(foot.latitude_rad, foot.longitude_rad);
             let level = level.unwrap_or(0);
             let lying = self.lying.get(key);
-            if level < GROUND_FROM || lying.is_some_and(|lying| lying.made_for == (day, level)) {
+            if level < GROUND_FROM
+                || lying.is_some_and(|lying| lying.made_for == (day, level, tree.point))
+            {
                 continue;
             }
             let away_m = foot.to_ecef().distance(eye);
@@ -124,7 +126,7 @@ impl LitterLayer {
             if let Some(old) = self.lying.insert(
                 key,
                 Lying {
-                    made_for: (day, level),
+                    made_for: (day, level, tree.point),
                     held,
                 },
             ) {
@@ -240,7 +242,7 @@ fn release(render: &mut dyn RenderPort, lying: &Lying) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_built::{GeoPoint, TreeSpecies};
+    use ow_built::TreeSpecies;
 
     fn tree(species: TreeSpecies) -> Tree {
         Tree {

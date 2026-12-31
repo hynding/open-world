@@ -1843,7 +1843,7 @@ pub(crate) struct MadeBuilt {
 impl MadeBuilt {
     /// Goes on to make it look as it did before it was made anew: from near by or not, and with
     /// all there is to these of the things along its streets.
-    fn as_it_was(
+    fn looking_as_before(
         mut self,
         id: TileId,
         (near, modelled): (bool, Vec<u32>),
@@ -2388,7 +2388,7 @@ impl TileContent for BuiltContent {
             make(id, bytes, (&cleared, &changes), damaged, errand_sent)
                 .unwrap_or_else(|why| Step::Done(Err(why)))
                 .then(move |made| match (made, was) {
-                    (Ok(made), Some(was)) => made.as_it_was(id, was),
+                    (Ok(made), Some(was)) => made.looking_as_before(id, was),
                     (made, _) => Step::Done(made),
                 })
         })
@@ -2527,6 +2527,8 @@ pub struct BuiltLayer {
     falling: Falling,
     /// Whether the changes of the map are others since the tiles were looked through for them.
     has_new_changes: bool,
+    /// How often each tile has been made anew because the changes were others.
+    renewals: BTreeMap<TileId, u32>,
 }
 
 impl BuiltLayer {
@@ -2547,6 +2549,7 @@ impl BuiltLayer {
             modelling: None,
             falling: Falling::default(),
             has_new_changes: false,
+            renewals: BTreeMap::new(),
         }
     }
 
@@ -2603,6 +2606,7 @@ impl BuiltLayer {
     fn renew_changed(&mut self) {
         let placed = self.tiles.take_placed();
         for (id, _) in placed.iter().filter(|(_, was_held)| *was_held) {
+            *self.renewals.entry(*id).or_insert(0) += 1;
             // What is being made of it is of the tile as it was.
             self.looking.take_if(|(of, _)| of == id);
             self.stocking.take_if(|(of, ..)| of == id);
@@ -2687,7 +2691,7 @@ impl BuiltLayer {
 
     /// True once nothing more will change for the current view.
     pub fn is_settled(&self) -> bool {
-        self.tiles.is_settled()
+        self.tiles.is_settled() && self.has_every_change()
     }
 
     /// Whether the source of the tiles could not be reached when last asked.
@@ -3221,6 +3225,19 @@ impl BuiltLayer {
                 let signs = drawn.signs.iter();
                 signs.filter(|sign| !drawn.is_by_a_ruin(sign.at))
             })
+    }
+
+    /// How often a tile has been made anew because the map was changed, for whoever keeps
+    /// something that was made of it.
+    pub(crate) fn renewals_of(&self, tile: TileId) -> u32 {
+        self.renewals.get(&tile).copied().unwrap_or(0)
+    }
+
+    /// The same of the tiles together that touch an area.
+    pub(crate) fn renewals_in(&self, area: &GeoRect) -> u32 {
+        let touching = self.renewals.iter();
+        let touching = touching.filter(|(id, _)| id.bounds().intersects(area));
+        touching.map(|(_, times)| times).sum()
     }
 
     /// The level of the tile being drawn at a place.

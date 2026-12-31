@@ -355,7 +355,7 @@ fn many(layout: &Layout) -> (usize, usize, usize) {
 }
 
 /// Words with a capital.
-fn capital(words: &str) -> String {
+pub(crate) fn capital(words: &str) -> String {
     let mut letters = words.chars();
     let first = letters.next().map(|letter| letter.to_ascii_uppercase());
     first.into_iter().chain(letters).collect()
@@ -868,7 +868,7 @@ impl Builder {
                 return Ok(());
             }
             let Some(put) = work.aimed.and_then(|at| work.layout.puts().get(at)) else {
-                return Err("There is nothing of the place to take there".to_owned());
+                return Err("There is nothing to take there".to_owned());
             };
             work.held = Some(Held::new(put.clone(), work.aimed));
             work.aimed = None;
@@ -992,14 +992,11 @@ impl Builder {
                 if work.held.is_some() {
                     return self.remove(store);
                 }
-                let own = work.aimed_own.take();
-                if let Some(Own {
-                    put: None, name, ..
-                }) = &own
-                {
-                    let words = format!("There can be no other {name} like it");
-                    return vec![Deed::Tell(words)];
+                // Of a fence there is no other, and on a gamepad this is what takes away too.
+                if work.aimed_own.as_ref().is_some_and(|own| own.put.is_none()) {
+                    return self.remove(store);
                 }
+                let own = work.aimed_own.take();
                 let aimed = work
                     .aimed
                     .and_then(|at| work.layout.puts().get(at))

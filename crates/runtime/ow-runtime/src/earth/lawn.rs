@@ -9,6 +9,7 @@
 use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
 use crate::earth::drives::DriveLayer;
+use crate::earth::flora::KnownFineness;
 use crate::earth::terrain::{TerrainLayer, picture_of};
 use crate::play::inside_footprint;
 use ow_built::{Building, GeoPoint, Planting, Road, planting_at, verge_beside_m};
@@ -349,7 +350,7 @@ fn tufts_of(
 /// A patch that is drawn, and how fine what it was made from was.
 struct Patch {
     held: Option<(MeshHandle, InstanceHandle)>,
-    fineness: (u8, u8),
+    fineness: KnownFineness,
     triangles: usize,
 }
 
@@ -447,7 +448,7 @@ impl LawnLayer {
         growth: Growth,
         layers: Layers<'_>,
     ) {
-        let (terrain, built, _) = layers;
+        let (terrain, built, drives) = layers;
         let eye = Geodetic::from_ecef(eye);
         let is_faded = |drawn: Growth| (drawn.grass - growth.grass).abs() >= GRASS_SEEN;
         if self.growth.is_none_or(is_faded) {
@@ -478,9 +479,15 @@ impl LawnLayer {
         for id in wanted {
             let middle = id.bounds().center();
             let (latitude, longitude) = (middle.latitude_rad, middle.longitude_rad);
+            let was = self.patches.get(&id).map(|patch| patch.fineness.2);
+            let bounds = id.bounds();
             let fineness = (
                 terrain.level_at(latitude, longitude).unwrap_or(0),
                 built.level_at(latitude, longitude).unwrap_or(0),
+                // The ways to houses that were changed have to be known first.
+                was.filter(|_| !drives.is_up_to(built)).unwrap_or_else(|| {
+                    built.renewals_in(&bounds.expanded(bounds.height_rad() * 4.0))
+                }),
             );
             if fineness.0 < PICTURE_FROM_LEVEL
                 || self
@@ -506,7 +513,7 @@ impl LawnLayer {
         &mut self,
         ports: &mut ClientPorts,
         id: TileId,
-        fineness: (u8, u8),
+        fineness: KnownFineness,
         (terrain, built, drives): Layers<'_>,
     ) -> Patch {
         let area = id.bounds();

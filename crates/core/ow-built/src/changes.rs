@@ -31,6 +31,9 @@ const LOOKS: u32 = 64;
 /// How far from where it is said to be something of the map may be, in metres. Tiles keep places
 /// to a centimetre, and each level in steps of its own.
 const SAME_WITHIN_M: f64 = 0.15;
+/// The same of a building in a coarser tile, which has fewer corners and so another middle: the
+/// nearest that is not farther is taken for it.
+const SAME_AFAR_WITHIN_M: f64 = 0.7;
 /// How far from its first corner towards its middle a building is known by, in metres: houses in
 /// a row may begin at the same corner.
 const FROM_CORNER_M: f64 = 0.3;
@@ -94,12 +97,17 @@ impl TakenKind {
         self.name().replace(' ', "-")
     }
 
-    /// The kind of a word.
-    pub fn from_word(word: &str) -> Option<Self> {
+    /// Every kind that can be taken away.
+    pub fn every() -> impl Iterator<Item = Self> {
         [Self::Building, Self::Tree, Self::Light, Self::Fence]
             .into_iter()
             .chain(FittingKind::all().map(Self::Fitting))
-            .find(|kind| kind.can_be_taken() && kind.word() == word)
+            .filter(|kind| kind.can_be_taken())
+    }
+
+    /// The kind of a word.
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::every().find(|kind| kind.word() == word)
     }
 }
 
@@ -496,6 +504,27 @@ pub struct Listed<'a> {
     pub barriers: &'a [Barrier],
 }
 
+impl Listed<'_> {
+    /// Which of the buildings it is that is taken away.
+    fn building_taken(&self, taken: &Taken) -> Option<usize> {
+        let within_m = if self.id.level >= STREET_LIGHTS_FROM_LEVEL {
+            SAME_WITHIN_M
+        } else {
+            SAME_AFAR_WITHIN_M
+        };
+        (self.buildings.iter().enumerate())
+            .filter(|(_, it)| {
+                // Most are far away, which one look at a corner tells.
+                let corner = it.footprint.first();
+                corner.is_some_and(|at| (at.latitude_deg - taken.at.latitude_deg).abs() < 2e-5)
+            })
+            .filter_map(|(index, it)| Some((index, apart_m(it.known_at()?, taken.at))))
+            .filter(|(_, away_m)| *away_m < within_m)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
+    }
+}
+
 impl BuiltTile {
     /// What it has to be known by.
     pub fn listed(&self) -> Listed<'_> {
@@ -561,16 +590,12 @@ impl Changes {
             .collect();
         // Where all of a kind are is only worked out if one of the kind may be here.
         let has_kind = |kind: TakenKind| near.iter().any(|taken| taken.kind == kind);
-        let buildings: Vec<GeoPoint> = (tile.buildings.iter())
-            .filter(|_| has_kind(TakenKind::Building))
-            .filter_map(Building::known_at)
-            .collect();
         let fences: Vec<GeoPoint> = (tile.barriers.iter())
             .filter(|_| has_kind(TakenKind::Fence))
             .filter_map(Barrier::known_at)
             .collect();
         let has = |taken: &&&Taken| match taken.kind {
-            TakenKind::Building => buildings.iter().any(|at| taken.is(taken.kind, *at)),
+            TakenKind::Building => tile.building_taken(taken).is_some(),
             TakenKind::Fence => fences.iter().any(|at| taken.is(taken.kind, *at)),
             TakenKind::Tree => {
                 (tile.trees.iter()).any(|tree| !tree.is_gone() && taken.is(taken.kind, tree.point))
@@ -874,10 +899,9 @@ impl BuiltTile {
         for taken in &by.taken {
             match taken.kind {
                 TakenKind::Building => {
-                    let is_it = |(_, it): &(usize, &mut Building)| {
-                        it.known_at().is_some_and(|at| taken.is(taken.kind, at))
-                    };
-                    let found = self.buildings.iter_mut().enumerate().find(is_it);
+                    let index = self.listed().building_taken(taken);
+                    let found =
+                        index.and_then(|index| Some((index, self.buildings.get_mut(index)?)));
                     if let Some((index, building)) = found {
                         building.footprint.clear();
                         building.ground_m.clear();
