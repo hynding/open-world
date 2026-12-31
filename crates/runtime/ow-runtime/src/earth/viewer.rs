@@ -4070,6 +4070,7 @@ impl ClientModule for EarthViewer {
             widgets.extend_from_slice(context.on_screen);
             self.interpreter.reword(widgets.iter_mut());
             self.break_words(&mut widgets, context.viewport);
+            context.leave_room_below(self.credits_px(context.viewport));
             UiFrame {
                 widgets,
                 ..UiFrame::default()
@@ -4080,6 +4081,7 @@ impl ClientModule for EarthViewer {
             widgets.extend(self.studio.bare_widgets(context));
             self.interpreter.reword(widgets.iter_mut());
             self.break_words(&mut widgets, context.viewport);
+            context.leave_room_below(self.credits_px(context.viewport));
             UiFrame {
                 widgets,
                 ..UiFrame::default()

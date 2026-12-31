@@ -506,3 +506,4 @@ core crate, and any exception to the engineering standards.
 | [1040](1040-a-piece-can-be-a-model-of-the-library.md) | A piece of a model can be a model of the library |
 | [1041](1041-themes-groups-and-models-in-the-editor.md) | The editor's lists go from themes to groups to models |
 | [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |
+| [1050](1050-the-camera-keeps-out-of-balconies-and-new-houses.md) | The camera keeps out of balconies and of what was just built |

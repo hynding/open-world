@@ -166,6 +166,7 @@ pub use tile::{
     PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
 pub use tree::trunk_tapers;
+pub use trim::balconies;
 pub use verge::{Planting, planting_at, verge_beside_m};
 pub use wares::Wares;
 pub use wings::{

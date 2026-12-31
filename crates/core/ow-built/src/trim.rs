@@ -4,6 +4,7 @@
 //! The map knows of none of these, so they are ours, as the windows are. The
 //! cornice and the band only show; balconies can be stood on.
 
+use crate::Awning;
 use crate::covering::{Covering, Eaves, Skin};
 use crate::entrance::add_block;
 use crate::facade::{Front, WallWindows, is_house};
@@ -430,23 +431,57 @@ pub(crate) fn add_balconies(
     tile: &BuiltTile,
     lost_walls: &dyn Fn(u32) -> u64,
 ) {
+    each_balcony(tile, lost_walls, &mut |at, reach, color| {
+        add_balcony(mesh, at, reach, color);
+    });
+    mesh.bare_from_here();
+}
+
+/// The room the balconies of a tile's buildings take up, each as a box from the foot of its
+/// floor to the top of its rail, for what must not look through them.
+pub fn balconies(tile: &BuiltTile) -> Vec<Awning> {
+    let mut found = Vec::new();
+    each_balcony(tile, &|_| 0, &mut |at, (start, end), _| {
+        let (along_m, out_m) = (f64::midpoint(start, end), BALCONY_OUT_M * 0.5);
+        let up_m = f64::midpoint(-BALCONY_FLOOR_M, BALCONY_RAIL_M);
+        let middle = at(along_m, out_m, up_m);
+        found.push(Awning {
+            middle,
+            half: [
+                at(end, out_m, up_m) - middle,
+                at(along_m, out_m, BALCONY_RAIL_M) - middle,
+                at(along_m, BALCONY_OUT_M, up_m) - middle,
+            ],
+        });
+    });
+    found
+}
+
+/// A place by a balcony, by how far along the wall it is, how far out from it and how high
+/// above the storey's floor, in metres.
+type ByBalcony<'a> = dyn Fn(f64, f64, f64) -> ow_math::DVec3 + 'a;
+
+/// What is done with a balcony: `(at, (from, to) along the wall in metres, colour)`.
+type TakeBalcony<'a> = dyn FnMut(&ByBalcony<'_>, (f64, f64), [f32; 4]) + 'a;
+
+/// Gives `take` every balcony of a tile's buildings.
+fn each_balcony(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64, take: &mut TakeBalcony<'_>) {
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
     for (index, building) in tile.buildings.iter().enumerate() {
         let painted = mural_on(tile, index).map(|mural| mural.wall);
-        add_balconies_of(mesh, building, tile, (lost_walls(index as u32), painted));
+        balconies_of(building, tile, (lost_walls(index as u32), painted), take);
     }
-    mesh.bare_from_here();
 }
 
-/// Adds the balconies of a building, if it is a block that has any. `tile`
+/// Gives `take` the balconies of a building, if it is a block that has any. `tile`
 /// tells what stands before them. None hangs over a hole, nor before the wall with a mural.
-fn add_balconies_of(
-    mesh: &mut BuiltMesh,
+fn balconies_of(
     building: &Building,
     tile: &BuiltTile,
     (lost, painted): (u64, Option<usize>),
+    take: &mut TakeBalcony<'_>,
 ) {
     let Some(first) = building.footprint.first().copied() else {
         return;
@@ -586,7 +621,7 @@ fn add_balconies_of(
                         let place = at(along_m, out_m);
                         site.world(place.0, place.1, floor_m + up_m)
                     };
-                    add_balcony(mesh, &place, (start, end), color);
+                    take(&place, (start, end), color);
                 }
             }
         }
@@ -597,7 +632,7 @@ fn add_balconies_of(
 /// far out from it and how high above the storey's floor, in metres.
 fn add_balcony(
     mesh: &mut BuiltMesh,
-    at: &dyn Fn(f64, f64, f64) -> ow_math::DVec3,
+    at: &ByBalcony<'_>,
     (start, end): (f64, f64),
     color: [f32; 4],
 ) {
@@ -705,11 +740,32 @@ mod tests {
         // None is before the wall with a mural.
         let with = |painted: Option<usize>| {
             let mut mesh = BuiltMesh::new(&tile);
-            add_balconies_of(&mut mesh, &tile.buildings[0], &tile, (0, painted));
+            let mut add =
+                |at: &ByBalcony<'_>, reach, color| add_balcony(&mut mesh, at, reach, color);
+            balconies_of(&tile.buildings[0], &tile, (0, painted), &mut add);
             mesh.triangle_count()
         };
         assert!((0..4).any(|wall| with(Some(wall)) < with(None)));
         assert_eq!(with(Some(9)), with(None));
+    }
+
+    #[test]
+    fn a_balcony_is_in_the_way_of_a_look_and_a_block_without_has_none() {
+        let tile = block(13.0, true);
+        let boxes = balconies(&tile);
+        let mut mesh = BuiltMesh::new(&tile);
+        add_balconies(&mut mesh, &tile, &|_| 0);
+        // Three sides seen from both, a floor and its foot, of two triangles each.
+        assert_eq!(boxes.len() * 16, mesh.triangle_count());
+        let one = boxes[0];
+        assert!((one.half[2].length() - BALCONY_OUT_M * 0.5).abs() < 0.01);
+        let (above, below) = (
+            one.middle + one.half[1] * 4.0,
+            one.middle - one.half[1] * 4.0,
+        );
+        assert!((one.met(above, below).unwrap() - 0.375).abs() < 0.01);
+        assert_eq!(one.met(above, above + one.half[0]), None);
+        assert!(balconies(&block(13.0, false)).is_empty());
     }
 
     #[test]
