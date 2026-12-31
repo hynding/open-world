@@ -26,6 +26,8 @@ use std::sync::Arc;
 
 /// How far away a landmark is drawn from, in metres.
 const SHOWN_WITHIN_M: f64 = 12_000.0;
+/// How far from its foot a lamp of what a mod puts up is looked for, in metres.
+const MODEL_REACH_M: f64 = 40.0;
 /// How many models that have not been drawn yet are made in one frame.
 const MODELS_IN_FRAME: usize = 1;
 /// A landmark is drawn whole from nearer than this many times its own
@@ -564,6 +566,31 @@ impl LandmarkLayer {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(most);
         near.into_iter().map(|(_, at, light)| (at, light)).collect()
+    }
+
+    /// The lamps on models of the library nearest `eye`, at most `most` of them and none
+    /// farther than `within_m` metres, nearest first, in Earth-centred metres. A broken one
+    /// is dark.
+    pub(crate) fn library_lamps_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+        let near = |index: &usize| {
+            let there = self.landmarks.get(*index);
+            there.is_some_and(|it| it.foot.to_ecef().distance(eye) < within_m + MODEL_REACH_M)
+                && !self.waits(*index)
+        };
+        let mut lamps: Vec<(f64, DVec3)> = Vec::new();
+        // Only mods and players put such models down.
+        for index in (self.mods_from..self.landmarks.len()).filter(near) {
+            let (landmark, lost) = (&self.landmarks[index], &self.lost[index]);
+            for (number, piece) in (0..).zip(landmark.model.pieces()) {
+                if let Some(at) = piece.lamp().filter(|_| !lost.contains(&number)) {
+                    let at = landmark.place(at, Quat::IDENTITY).translation;
+                    lamps.push((at.distance(eye), at));
+                }
+            }
+        }
+        lamps.retain(|(away_m, _)| *away_m < within_m);
+        lamps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        lamps.into_iter().take(most).map(|(_, at)| at).collect()
     }
 
     /// Takes over what is broken of them. `change` counts the changes of the
@@ -1188,6 +1215,46 @@ mod tests {
             ..ModsHere::default()
         };
         assert_eq!(drawn(&gone), [true]);
+    }
+
+    #[test]
+    fn lamps_put_down_light_what_is_round_them_until_they_break() {
+        let lamp = Piece::prop(
+            ow_props::Prop::TableLamp,
+            Vec3::Y,
+            Quat::IDENTITY,
+            [0.2, 0.3, 0.5, 1.0],
+        );
+        let with = |lamp: Piece| {
+            let assembly = Assembly::new(vec![Part {
+                name: "lamp".to_owned(),
+                on: None,
+                at: Vec3::ZERO,
+                connection: Connection::Fixed,
+                pieces: vec![lamp],
+            }]);
+            Arc::new(LandmarkModel {
+                assembly: assembly.unwrap(),
+                rides: Vec::new(),
+                rooms: Vec::new(),
+                flags: Vec::new(),
+                made_of: Some(ow_destruction::Material::Glass),
+                unseen: BTreeSet::new(),
+            })
+        };
+        let place = placed(&with(lamp.lit()), 34.0);
+        let eye = place.place(Vec3::Y, Quat::IDENTITY).translation;
+        let mut layer = LandmarkLayer::new(vec![place]);
+        layer.mods_from = 0;
+        let lit = layer.library_lamps_near(eye, 10.0, 4);
+        assert_eq!(lit.len(), 1);
+        let high_m = lit[0].length() - eye.length();
+        assert!(high_m > 0.1 && high_m < 0.6, "{high_m}");
+        layer.lost[0].insert(0);
+        assert!(layer.library_lamps_near(eye, 10.0, 4).is_empty());
+        let mut dark = LandmarkLayer::new(vec![placed(&with(lamp), 34.0)]);
+        dark.mods_from = 0;
+        assert!(dark.library_lamps_near(eye, 10.0, 4).is_empty());
     }
 
     #[test]

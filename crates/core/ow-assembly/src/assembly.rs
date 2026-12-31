@@ -149,6 +149,25 @@ impl Piece {
         self.glowing([r * LAMP_CD_M2, g * LAMP_CD_M2, b * LAMP_CD_M2])
     }
 
+    /// Where the middle of what shines on a model of the library is while it is lit, in the
+    /// part, in metres. `None` for what is not lit and for plain solids.
+    pub fn lamp(&self) -> Option<Vec3> {
+        let PieceShape::Prop(prop) = self.shape else {
+            return None;
+        };
+        self.light?;
+        let it = prop.measure();
+        let from_middle = it.glow? - (it.low + it.high) * 0.5;
+        let whole = it.high - it.low;
+        let grown = |at: f32, size: f32, whole: f32| at * size / whole.max(f32::MIN_POSITIVE);
+        let from_middle = Vec3::new(
+            grown(from_middle.x, self.size.x, whole.x),
+            grown(from_middle.y, self.size.y, whole.y),
+            grown(from_middle.z, self.size.z, whole.z),
+        );
+        Some(self.center + self.rotation.rotate(from_middle))
+    }
+
     /// The same piece giving off this light after dark, as linear red,
     /// green and blue in candela per square metre.
     pub const fn glowing(mut self, light: [f32; 3]) -> Self {

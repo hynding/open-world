@@ -57,8 +57,13 @@ const STRUCK_LONG_M: f32 = 2.0;
 /// How thick the walls of what is made of metal are, in metres: beams and
 /// posts are hollow.
 const METAL_WALL_M: f64 = 0.005;
-/// How much of its box a model of the library is made of, as a share: a desk is mostly air.
-const LIBRARY_FILLS: f64 = 0.25;
+/// How much of its box a model of the library is made of, as a share: a desk is mostly air,
+/// and what is made of metal still more so.
+const LIBRARY_FILLS: f64 = 0.1;
+const LIBRARY_METAL_FILLS: f64 = 0.02;
+/// How much of such a model has to give way before it goes, as a share of its mass: it stands
+/// free, and is pushed over sooner than it breaks.
+const LIBRARY_GIVES: f64 = 0.1;
 /// How far from its middle a car reaches up and down, in metres, and how near
 /// its side must come to a piece to strike it: a little more than a car
 /// covers in one tick at speed.
@@ -400,17 +405,14 @@ fn heavy(piece: &Piece, material: Material) -> (f64, f64) {
     let mut sides = piece.size.to_array().map(f64::from);
     sides.sort_by(f64::total_cmp);
     let [thin, wide, long] = sides;
-    let across_m2 = match material {
-        Material::Steel | Material::Aluminium => {
-            (2.0 * (thin + wide) * METAL_WALL_M).min(thin * wide)
-        }
+    let is_metal = matches!(material, Material::Steel | Material::Aluminium);
+    let across_m2 = match piece.shape {
+        PieceShape::Prop(_) if is_metal => thin * wide * LIBRARY_METAL_FILLS,
+        PieceShape::Prop(_) => thin * wide * LIBRARY_FILLS,
+        _ if is_metal => (2.0 * (thin + wide) * METAL_WALL_M).min(thin * wide),
         _ => thin * wide,
     };
-    let filled = match piece.shape {
-        PieceShape::Prop(_) => LIBRARY_FILLS,
-        _ => 1.0,
-    };
-    (across_m2 * filled * material.density_kg_m3(), long)
+    (across_m2 * material.density_kg_m3(), long)
 }
 
 /// The mass that has to give way for a piece to break, in kilograms. `None`
@@ -419,6 +421,9 @@ fn breaking_kg(piece: &Piece, material: Material) -> Option<f64> {
     let mut sides = piece.size.to_array();
     sides.sort_by(f32::total_cmp);
     let (kg_m, long_m) = heavy(piece, material);
+    if matches!(piece.shape, PieceShape::Prop(_)) {
+        return Some(kg_m * long_m * LIBRARY_GIVES);
+    }
     (sides[1] <= BREAKS_UNDER_M).then(|| kg_m * long_m.min(STRUCK_LONG_M.into()))
 }
 
@@ -910,5 +915,34 @@ impl Landmarks {
         self.standing
             .get(index)
             .is_some_and(|it| it.lost.contains(&piece))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_destruction::DestructionRules;
+    use ow_props::Prop;
+
+    #[test]
+    fn a_slow_car_knocks_a_drum_kit_over_and_stops_at_a_dumpster() {
+        let gives_way = |prop: Prop, material: Material, speed_m_s: f64| {
+            let piece = Piece::prop(prop, Vec3::ZERO, Quat::IDENTITY, [0.5; 4]);
+            let kg = breaking_kg(&piece, material).unwrap();
+            let energy_j = impact_energy_j(1_400.0, speed_m_s);
+            damage_from(
+                energy_j,
+                speed_m_s,
+                material,
+                kg,
+                &DestructionRules::default(),
+            ) >= 1.0
+        };
+        assert!(gives_way(Prop::DrumKit, Material::Wood, 4.0));
+        assert!(gives_way(Prop::RockingChair, Material::Wood, 3.0));
+        assert!(!gives_way(Prop::Dumpster, Material::Steel, 5.0));
+        assert!(gives_way(Prop::Dumpster, Material::Steel, 25.0));
+        let flat = |prop| is_solid(&Piece::prop(prop, Vec3::ZERO, Quat::IDENTITY, [0.5; 4]));
+        assert!(!flat(Prop::Rug) && flat(Prop::Piano));
     }
 }
