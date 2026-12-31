@@ -92,10 +92,48 @@ pub(super) struct Hearsay {
     landed: BTreeMap<BodyId, f64>,
     /// The buses that stood at a stop.
     standing: BTreeSet<u64>,
+    /// What goes on by itself for a while, and when each is said next.
+    going_on: Vec<GoingOn>,
     watch: NoiseWatch,
 }
 
+/// Something that is said once a second for a while.
+struct GoingOn {
+    kind: NoiseKind,
+    at: DVec3,
+    /// How many ticks it is until it is said, and how often it still is.
+    in_ticks: u64,
+    left: u32,
+}
+
 impl Hearsay {
+    /// Something is heard at a place in Earth-centred metres from `after_s` whole seconds on,
+    /// and for `for_s` of them.
+    pub(super) fn goes_on(&mut self, kind: NoiseKind, at: DVec3, after_s: u32, for_s: u32) {
+        self.going_on.push(GoingOn {
+            kind,
+            at,
+            in_ticks: u64::from(after_s) * WINCH_EVERY_TICKS,
+            left: for_s,
+        });
+    }
+
+    /// One tick of what goes on by itself.
+    fn go_on(&mut self) {
+        let mut going_on = std::mem::take(&mut self.going_on);
+        for one in &mut going_on {
+            if one.in_ticks > 0 {
+                one.in_ticks -= 1;
+            } else if one.left > 0 {
+                one.left -= 1;
+                one.in_ticks = WINCH_EVERY_TICKS - 1;
+                self.make(one.kind, one.at, 0.0);
+            }
+        }
+        going_on.retain(|one| one.left > 0);
+        self.going_on = going_on;
+    }
+
     /// Something was heard at a place in Earth-centred metres, done with
     /// some energy in joules where that matters.
     pub(super) fn make(&mut self, kind: NoiseKind, at: DVec3, energy_j: f64) {
@@ -164,6 +202,8 @@ impl PlayServer {
         self.hear_contacts(context);
         self.hear_players();
         self.hear_drivers();
+        self.hear_work_on_cars(context);
+        self.noise.go_on();
         let fallen: BTreeMap<u64, Geodetic> = self.town.fallen().collect();
         for (id, place) in &fallen {
             if !self.noise.fallen.contains(id) {

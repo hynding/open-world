@@ -19,6 +19,7 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, StandIn};
+use ow_sound::NoiseKind;
 use ow_traffic::{BreakdownRules, Fault, cruising_w};
 use ow_vehicles::{CarKind, ElectricRules, FuelRules, Held, Parts, car_part};
 
@@ -365,6 +366,9 @@ impl PlayServer {
                 if fault == Fault::Empty {
                     car.energy = 0.0;
                 }
+                if matches!(fault, Fault::Tyre { .. }) {
+                    self.noise.make(NoiseKind::Burst, car.place.to_ecef(), 0.0);
+                }
                 self.breakdowns.watch.begun += 1;
                 self.breakdowns.now = Some(Breakdown {
                     car: car.id,
@@ -532,6 +536,10 @@ impl PlayServer {
         }
         car.is_broken = false;
         car.leans_rad = (0.0, 0.0);
+        if !car.kind.is_electric() {
+            self.noise
+                .make(NoiseKind::Starter, car.place.to_ecef(), 0.0);
+        }
         if broken.fault == Fault::Empty {
             car.energy = if goes_for.is_some() {
                 (litres / self.garage.fuel.tank()).clamp(FUMES * 2.0, 1.0)
@@ -573,6 +581,25 @@ impl PlayServer {
             "a player got a car that had broken down going again",
         );
         None
+    }
+
+    /// What is heard now of somebody who works on a car, and where, in Earth-centred metres.
+    /// The jack is turned in the first of the shares of the time a wheel takes, and from the
+    /// second on.
+    pub(in crate::play::server) fn heard_at_the_roadside(
+        &self,
+        jacks: (f64, f64),
+    ) -> Option<(NoiseKind, DVec3)> {
+        let broken = self.breakdowns.now.as_ref()?;
+        let helper = broken.helper.as_ref()?;
+        let takes_s = self.breakdowns.rules.work_s(broken.fault).max(1e-3);
+        let share = 1.0 - helper.left_s / takes_s;
+        let kind = match broken.fault {
+            Fault::Empty => NoiseKind::Pours,
+            Fault::Tyre { .. } if share < jacks.0 || share > jacks.1 => NoiseKind::Jack,
+            Fault::Engine | Fault::Tyre { .. } => NoiseKind::Ratchet,
+        };
+        Some((kind, broken.work_at.to_ecef()))
     }
 
     /// What to say to a player who could get a car going, or is about to.

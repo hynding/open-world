@@ -7,6 +7,7 @@
 
 use crate::basin::{Maker, Site};
 use crate::{InBore, TerrainTile, TerrainTileError};
+use ow_geo::Geodetic;
 use ow_math::{SeededRng, hypot, lerp, smoothstep};
 use ow_wire::{ByteReader, ByteWriter};
 use std::f64::consts::{PI, TAU};
@@ -203,6 +204,26 @@ fn ledge_m(seed: u32, height_m: f64) -> f64 {
     (lumps(seed ^ 0x9E1, [0.0, 0.0, height_m], LEDGE_M) - 0.5) * LEDGES_M
 }
 
+/// A cave as it lies around somebody in it or before it, such as for what is heard there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CaveNear {
+    /// The nearest of its openings, in the middle between its floor and its ceiling.
+    pub mouth: Geodetic,
+    /// Its other end there: where it ends in rock, or its other opening.
+    pub end: Geodetic,
+    /// How long it is, in metres.
+    pub long_m: f64,
+    /// How wide and how high the nearest opening is, in metres.
+    pub mouth_m: [f64; 2],
+    /// How far in the place is that was asked for, in metres from the nearest opening; none
+    /// for one that is outside.
+    pub in_m: Option<f64>,
+    /// Whether it ends in rock, and is not open at both ends.
+    pub is_shut: bool,
+    /// Whether it has a floor of its own. In one without, the sea may go in.
+    pub has_floor: bool,
+}
+
 /// A section in metres from the tile's south-west corner.
 #[derive(Clone, Copy)]
 struct Cut {
@@ -386,6 +407,43 @@ impl Cave {
                 ceiling_m: Some(cut.of.floor_m + cut.of.high_m + UNDER_M),
             })
         })
+    }
+
+    /// How it lies around a place, given as shares of the tile's side and a height in metres
+    /// above the ellipsoid, and how far its nearest opening is, in metres.
+    pub(crate) fn near(
+        &self,
+        site: &Site,
+        tile: &TerrainTile,
+        [u, v]: [f64; 2],
+        height_m: f64,
+    ) -> Option<(CaveNear, f64)> {
+        let at = site.at(u, v);
+        let away_m = |cut: &Cut| hypot(cut.at.0 - at.0, cut.at.1 - at.1);
+        let cuts = self.cuts(site);
+        let (first, last) = (cuts.first()?, cuts.last()?);
+        let is_by_last = !self.is_shut && away_m(last) < away_m(first);
+        let (mouth, end) = if is_by_last {
+            (last, first)
+        } else {
+            (first, last)
+        };
+        let middle = |cut: &Cut| site.place(cut.at, cut.of.floor_m + cut.of.high_m * 0.5);
+        let is_in = self
+            .at(site, tile, u, v)
+            .and_then(|there| there.ceiling_m)
+            .is_some_and(|ceiling_m| height_m < ceiling_m);
+        let near = CaveNear {
+            mouth: middle(mouth),
+            end: middle(end),
+            long_m: last.along_m,
+            mouth_m: [mouth.of.half_m * 2.0, mouth.of.high_m],
+            // As the crow flies, which in a cave with bends is a little less than the way.
+            in_m: is_in.then(|| away_m(mouth).min(last.along_m)),
+            is_shut: self.is_shut,
+            has_floor: self.has_floor,
+        };
+        Some((near, away_m(mouth)))
     }
 
     /// Where it is, for what has to keep off it: the ends of each stretch that the ground
@@ -942,6 +1000,26 @@ mod tests {
                 assert!(met.iter().skip(2).all(|(_, faces_up)| *faces_up), "{met:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_cave_says_where_its_mouth_is_and_how_far_in_somebody_stands() {
+        let tile = hillside().with_rocks(vec![cave()], Vec::new());
+        let near = |north_m: f64, height_m: f64, within_m: f64| {
+            let [u, v] = share(300.0, north_m);
+            tile.cave_near(u, v, height_m, within_m)
+        };
+        let floor_m = GROUND_M + 5.5;
+        let deep = near(228.0, floor_m + 1.0, 60.0).unwrap();
+        assert!((deep.in_m.unwrap() - 18.0).abs() < 0.1, "{deep:?}");
+        assert!((deep.long_m - 24.0).abs() < 0.1 && deep.is_shut, "{deep:?}");
+        assert!((deep.mouth.height_m - floor_m - 1.5).abs() < 0.01);
+        let apart_m = deep.mouth.to_ecef().distance(deep.end.to_ecef());
+        assert!((apart_m - 24.0).abs() < 0.3, "{apart_m}");
+        // On the hill over it, and before it.
+        assert_eq!(near(228.0, floor_m + 9.0, 60.0).unwrap().in_m, None);
+        assert_eq!(near(190.0, GROUND_M, 60.0).unwrap().in_m, None);
+        assert_eq!(near(190.0, GROUND_M, 10.0), None);
     }
 
     #[test]

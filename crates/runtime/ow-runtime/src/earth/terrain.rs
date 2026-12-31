@@ -22,7 +22,7 @@ use ow_port_render::{
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
 use ow_terrain::{
-    BasinMesh, BasinPart, Fountain, StreamMesh, StreamRuns, TerrainTile, WaterMesh,
+    BasinMesh, BasinPart, CaveNear, Fountain, StreamMesh, StreamRuns, TerrainTile, WaterMesh,
     build_basin_mesh, build_mesh, build_stream_mesh, build_water_mesh, fountains_of,
     skirt_height_m,
 };
@@ -209,6 +209,8 @@ const STREAM_RIPPLES: [([f32; 2], f32, f32); 6] = [
 ];
 /// How many radians one of these is behind the one before.
 const STREAM_PHASE_RAD: f32 = 1.9;
+/// How far off the mouth of a cave is heard, in metres.
+const CAVE_HEARD_M: f64 = 90.0;
 /// How far off a creek is heard, in metres.
 const CREEK_HEARD_M: f64 = 45.0;
 /// The water surface over a tile's sea.
@@ -1874,11 +1876,10 @@ impl TerrainLayer {
             .is_some_and(|ceiling_m| at.height_m < ceiling_m)
     }
 
-    /// Whether a place is in a cave.
-    pub(crate) fn is_in_cave(&self, at: Geodetic) -> bool {
-        self.finest_at(at.latitude_rad, at.longitude_rad)
-            .and_then(|(tile, u, v)| tile.cave_at(u, v)?.ceiling_m)
-            .is_some_and(|ceiling_m| at.height_m < ceiling_m)
+    /// The cave a place is in, or the nearest that is near enough to be heard.
+    pub(crate) fn cave_near(&self, at: Geodetic) -> Option<CaveNear> {
+        let (tile, u, v) = self.finest_at(at.latitude_rad, at.longitude_rad)?;
+        tile.cave_near(u, v, at.height_m, CAVE_HEARD_M)
     }
 
     /// How far from one place on the way to another the rock of a cave or a crag is met, in

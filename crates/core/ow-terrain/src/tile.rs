@@ -2,7 +2,7 @@
 
 use crate::basin::{Basin, Footing, Fountain, Site, fountain_beside, from_line_m};
 use crate::bore::{Bore, InBore};
-use crate::rock::{Cave, Crag};
+use crate::rock::{Cave, CaveNear, Crag};
 use crate::stream::{Stream, StreamAt, StreamRuns};
 use ow_geo::TileId;
 use ow_math::DVec3;
@@ -244,6 +244,26 @@ impl TerrainTile {
         self.caves
             .iter()
             .find_map(|cave| cave.at(&site, self, u, v))
+    }
+
+    /// The cave whose nearest opening is nearest to a point inside the tile, given as for
+    /// [`TerrainTile::sample_height_m`], and to a height in metres above the ellipsoid, if one
+    /// is nearer than `within_m` metres. One that the place is in comes before all others.
+    pub fn cave_near(&self, u: f64, v: f64, height_m: f64, within_m: f64) -> Option<CaveNear> {
+        if self.caves.is_empty() {
+            return None;
+        }
+        let site = Site::of(self.id);
+        let near = self
+            .caves
+            .iter()
+            .filter_map(|cave| cave.near(&site, self, [u, v], height_m))
+            .filter(|(near, away_m)| near.in_m.is_some() || *away_m < within_m);
+        let sorted = near.min_by(|(a, a_m), (b, b_m)| {
+            let is_out = |near: &CaveNear| near.in_m.is_none();
+            is_out(a).cmp(&is_out(b)).then(a_m.total_cmp(b_m))
+        });
+        sorted.map(|(near, _)| near)
     }
 
     /// What there is of a tunnel or a cave at a point inside the tile, given as for

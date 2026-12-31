@@ -137,6 +137,8 @@ const BESIDE_MAST_RAD: f64 = 1.9;
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
 const BONNET: (f32, f32) = (0.3, 0.33);
+/// How far off what somebody has put down hums, in metres.
+const MACHINES_HEARD_M: f64 = 20.0;
 /// How far off fountains are seen and heard, in metres.
 const FOUNTAIN_SEEN_M: f64 = 400.0;
 const FOUNTAIN_HEARD_M: f64 = 60.0;
@@ -2168,8 +2170,8 @@ impl EarthViewer {
                 },
             );
         }
-        // The player hears from where they stand, turned as they look. A film is heard from
-        // where its camera is.
+        // The player hears from where they stand, turned as they look, and whoever builds from
+        // where their camera is, as a film is heard.
         let film = self.studio.listened();
         if film.as_ref().map_or(play.hears_film, |film| film.begins)
             || film.is_some() != play.hears_film
@@ -2178,9 +2180,11 @@ impl EarthViewer {
             play.heard_from = None;
         }
         play.hears_film = film.is_some();
-        let world =
-            (film.as_ref().and_then(|film| film.ear)).unwrap_or(followed.transform.translation);
-        let place = if film.is_some() {
+        let builds_at = self.builder.eye().filter(|_| film.is_none());
+        let world = (film.as_ref().and_then(|film| film.ear))
+            .or(builds_at)
+            .unwrap_or(followed.transform.translation);
+        let place = if film.is_some() || builds_at.is_some() {
             Geodetic::from_ecef(world)
         } else {
             place
@@ -2223,9 +2227,9 @@ impl EarthViewer {
             &self.config.landmarks,
             &ground_m,
         );
-        if (self.terrain.as_ref()).is_some_and(|terrain| terrain.is_in_cave(place)) {
-            around.go_into_a_cave();
-        }
+        let cave = (self.terrain.as_ref()).and_then(|terrain| terrain.cave_near(place));
+        around.go_by_a_cave(cave);
+        around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });
@@ -3313,6 +3317,9 @@ impl EarthViewer {
             (self.builder).step(context, busy, (subject, looks_rad), lens_rad, &site);
         if let Some(words) = told {
             self.tell(words);
+        }
+        if let (Some(puts_down), Some(play)) = (self.builder.take_touched(), &mut self.play) {
+            play.sound.builds(puts_down);
         }
         if self.builder.is_flying() && self.map_on {
             self.set_map(false);

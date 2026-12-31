@@ -341,10 +341,15 @@ impl Kerb {
         }
     }
 
+    /// Where the cars stand that are being charged here, in Earth-centred metres.
+    pub(super) fn being_charged(&self) -> impl Iterator<Item = DVec3> {
+        let is_charging = |car: &&Out| !car.cable.is_empty() && car.left < Some(1.0);
+        self.out.values().filter(is_charging).map(|car| car.at)
+    }
+
     /// How many cars are being charged here.
     pub(super) fn charging(&self) -> usize {
-        let is_charging = |car: &&Out| !car.cable.is_empty() && car.left < Some(1.0);
-        self.out.values().filter(is_charging).count()
+        self.being_charged().count()
     }
 
     fn watch(&self) -> KerbWatch {

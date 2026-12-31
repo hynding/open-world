@@ -310,6 +310,18 @@ impl BuilderLayer {
         self.flight.is_some()
     }
 
+    /// Where the camera of whoever builds is, in Earth-centred metres, while they are at it.
+    pub(super) fn eye(&self) -> Option<DVec3> {
+        self.flight
+            .as_ref()
+            .map(|flight| flight.pose.position.to_ecef())
+    }
+
+    /// See [`Builder::take_touched`].
+    pub(super) fn take_touched(&mut self) -> Option<bool> {
+        self.builder.take_touched()
+    }
+
     /// Whether that camera is being turned with the pointer.
     pub(super) fn is_looking(&self) -> Option<bool> {
         self.flight.as_ref().map(Flight::is_looking)

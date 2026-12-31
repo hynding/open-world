@@ -47,6 +47,104 @@ pub(super) fn collapse() -> Tape {
     out.driven(0.7)
 }
 
+pub(super) fn great_fall() -> Tape {
+    // A frame of many storeys: its columns snap one after another, each floor comes down on
+    // the next, faster and faster, then all of it is on the ground, and glass and rubble rain
+    // down for long after.
+    let seconds = 12.0;
+    let rumble = Tape::noise(seconds, 3_301)
+        .low(120.0)
+        .shaped(|t| (t / 1.6).min(1.0).powi(2) * (-(t - 3.6).max(0.0) / 1.5).exp());
+    let roar = Tape::noise(seconds, 3_302)
+        .sweeping(|t| 700.0 - 38.0 * t, 0.4)
+        .shaped(|t| (t / 2.2).min(1.0).powi(2) * (-(t - 3.3).max(0.0) / 1.3).exp());
+    let dust = Tape::noise(seconds, 3_303)
+        .band(2_300.0, 0.4)
+        .shaped(|t| (t / 3.0).min(1.0) * (-(t - 3.8).max(0.0) / 2.3).exp());
+    let mut out = rumble.with(&roar, 0.95).with(&dust, 0.17);
+    let snap = Tape::noise(0.4, 3_304)
+        .band(1_050.0, 0.4)
+        .struck(0.001, 0.05)
+        .with(
+            &Tape::ring(0.4, &[(164.0, 0.1, 0.9), (397.0, 0.08, 0.5)]),
+            1.0,
+        );
+    for (at_s, share) in [(0.0, 1.0), (0.38, 0.6), (0.61, 0.8), (0.97, 0.55)] {
+        out = out.with_at(&snap, at_s, share);
+    }
+    let floor = Tape::noise(1.2, 3_305).low(210.0).struck(0.006, 0.2);
+    for (at_s, share) in [
+        (0.9, 0.9),
+        (1.5, 1.2),
+        (2.0, 1.5),
+        (2.42, 1.8),
+        (2.78, 2.0),
+        (3.1, 2.6),
+    ] {
+        out = out.with_at(&floor, at_s, share);
+    }
+    let sizes: Vec<Tape> = (0..6)
+        .map(|size| {
+            let hz = 1_350.0 - 190.0 * size as f32;
+            Tape::noise(0.14, 3_310 + size)
+                .band(hz, 0.8)
+                .struck(0.0008, 0.013)
+                .with(&Tape::ring(0.14, &[(hz * 0.4, 0.018, 0.6)]), 0.8)
+        })
+        .collect();
+    for (at, size) in scattered(1.0, 230.0, 3_320) {
+        let at_s = 2.4 + at.powf(1.4) * 9.0;
+        let share = (1.0 - 0.9 * at) * (0.2 + 0.7 * size);
+        out = out.with_at(&sizes[(size * 5.99) as usize], at_s, share);
+    }
+    let pane = Tape::ring(
+        0.12,
+        &[
+            (3_150.0, 0.018, 0.8),
+            (4_700.0, 0.012, 0.6),
+            (6_900.0, 0.007, 0.4),
+        ],
+    );
+    for (at, size) in scattered(1.0, 60.0, 3_321) {
+        out = out.with_at(&pane, 1.0 + at * 7.5, (1.0 - at) * (0.1 + 0.3 * size));
+    }
+    out.driven(0.7)
+        .shaped(move |t| ((seconds - t) / 0.5).clamp(0.0, 1.0))
+}
+
+pub(super) fn groan() -> Tape {
+    // Steel that bends under more than it bears: it sticks and slips so slowly that each
+    // slip is heard, drops in pitch as it gives, and a bolt goes.
+    let seconds = 3.4;
+    let bends = |t: f32| 118.0 - 34.0 * (t / 3.4) + 9.0 * (TAU * 0.9 * t).sin();
+    let voice = Tape::tone(
+        seconds,
+        bends,
+        &[0.5, 0.9, 1.0, 0.8, 0.9, 0.5, 0.6, 0.3, 0.35, 0.2],
+    )
+    .shaped(|t| 0.62 + 0.38 * (TAU * 17.0 * t).sin());
+    let rasp = Tape::noise(seconds, 3_331).sweeping(move |t| bends(t) * 5.0, 3.0);
+    let bolt = Tape::ring(
+        0.5,
+        &[
+            (530.0, 0.09, 1.0),
+            (1_270.0, 0.07, 0.7),
+            (2_640.0, 0.04, 0.4),
+        ],
+    )
+    .with(
+        &Tape::noise(0.5, 3_332)
+            .band(1_700.0, 0.6)
+            .struck(0.0008, 0.012),
+        1.2,
+    );
+    voice
+        .with(&rasp, 0.7)
+        .shaped(|t| ((t / 0.5).min(1.0) * ((3.2 - t) / 0.9).clamp(0.0, 1.0)).powf(0.8))
+        .with_at(&bolt, 2.1, 1.1)
+        .with_at(&bolt, 2.48, 0.6)
+}
+
 pub(super) fn creak() -> Tape {
     // Wood that sticks and slips: ticks that come faster and slower, each ringing in the
     // beam, and then a crack.
