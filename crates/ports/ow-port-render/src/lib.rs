@@ -16,8 +16,8 @@ pub use capabilities::{RenderCapabilities, RenderStats};
 pub use packing::{ColorPacking, MeshPacking, ten_bits};
 pub use ready::{MeshPacker, ReadyMesh};
 pub use scene::{
-    CameraDesc, EnvironmentDesc, Focus, InstanceDesc, LightDesc, LightKind, LightMask, Projection,
-    SeaDesc, Shimmer,
+    CameraDesc, EnvironmentDesc, Focus, InstanceDesc, LightDesc, LightKind, LightMask, MAX_PLUMES,
+    Plume, Projection, SeaDesc, Shimmer,
 };
 pub use surface::{
     BlockFormat, Bluffs, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Relief,
