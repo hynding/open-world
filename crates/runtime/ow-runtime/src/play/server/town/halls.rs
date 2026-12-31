@@ -108,7 +108,7 @@ pub struct HallWatch {
 fn hours(hall: Hall) -> (f64, f64) {
     match hall {
         Hall::Office | Hall::Bank => (9.0, 18.0),
-        Hall::Clinic | Hall::Hotel => (0.0, 24.0),
+        Hall::Clinic | Hall::Hotel | Hall::FireStation => (0.0, 24.0),
         Hall::Church => (7.0, 21.0),
         Hall::Library => (9.0, 20.0),
         Hall::Gallery => (10.0, 19.0),
@@ -136,6 +136,7 @@ fn welcome(hall: Hall) -> &'static str {
         Hall::Hotel => "Welcome. Would you like a room?",
         Hall::School => "Good to see you. Shall we see what you know?",
         Hall::Salon => "Hello! Take a chair if one is free.",
+        Hall::FireStation => "Hi there! Come in and have a look at the engine.",
     }
 }
 
@@ -459,6 +460,7 @@ impl Open {
             Hall::Hotel => "Take a room and sleep",
             Hall::School => "Answer a question",
             Hall::Salon => "Have your hair cut",
+            Hall::FireStation => "Is the crew in?",
         }
     }
 }
@@ -749,7 +751,7 @@ impl PlayServer {
             }
             (None, 0) => match price_cents {
                 Some(cents) => self.pay_at_hall(peer, kind, cents, context),
-                None => self.told_at_hall(peer, kind),
+                None => self.told_at_hall(peer, hall, kind),
             },
             (None, 1) => self.way_to_a_shop(&who, Geodetic::from_ecef(desk)),
             _ => return,
@@ -774,7 +776,7 @@ impl PlayServer {
     }
 
     /// What is said for nothing.
-    fn told_at_hall(&self, peer: PeerId, kind: Hall) -> String {
+    fn told_at_hall(&self, peer: PeerId, hall: HallKey, kind: Hall) -> String {
         match kind {
             Hall::Bank => {
                 let money = self
@@ -783,7 +785,19 @@ impl PlayServer {
                     .map_or(0, |it| it.inventory.money_cents);
                 format!("You have {}.", money_text(money))
             }
+            Hall::FireStation => self.told_of_crews(hall).to_owned(),
             _ => "They are all of this coast: the light changes every hour.".to_owned(),
+        }
+    }
+
+    /// What whoever keeps the watch at a fire station says of who is in.
+    fn told_of_crews(&self, hall: HallKey) -> &'static str {
+        let [engine, ambulance] = self.traffic.are_out(hall);
+        match (engine, ambulance) {
+            (true, true) => "They are all out on calls. It is very quiet here.",
+            (true, false) => "The engine is out on a call. It will be back soon.",
+            (false, true) => "The ambulance is out on a call. It will be back soon.",
+            (false, false) => "Everybody is in, and we can be out of the door in a minute.",
         }
     }
 

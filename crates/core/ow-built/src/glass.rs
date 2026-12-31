@@ -222,10 +222,13 @@ pub fn window_panes(tile: &BuiltTile, building: u32) -> Vec<WindowPane> {
         };
         let (start, end, foot, top) = door.hole;
         let beside_m = BESIDE_DOOR_M;
-        vec![(
-            door.wall,
-            (start - beside_m, end + beside_m, foot, top + beside_m),
-        )]
+        let bays = door.bays.iter().flatten().copied();
+        bays.chain([(start, end, foot, top)])
+            .map(|(start, end, foot, top)| {
+                let hole = (start - beside_m, end + beside_m, foot, top + beside_m);
+                (door.wall, hole)
+            })
+            .collect()
     } else {
         doors_in(tile, of, &corners)
     };

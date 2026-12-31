@@ -360,37 +360,7 @@ impl Garage {
             (start, end, sill, high),
             (0.0, WALL_THICKNESS_M),
         );
-        // From the sill down to under the ground.
-        let (left, right) = (start - RAMP_ASIDE_M, end + RAMP_ASIDE_M);
-        let foot = sill - RAMP_M * RAMP_FALLS;
-        let corner = |along_m: f64, up_m: f64, out_m: f64| on_wall(along_m, up_m, -out_m);
-        mesh.quad(
-            [
-                corner(left, foot, RAMP_M),
-                corner(right, foot, RAMP_M),
-                corner(right, sill, 0.0),
-                corner(left, sill, 0.0),
-            ],
-            concrete,
-        );
-        mesh.quad(
-            [
-                corner(left, foot, 0.0),
-                corner(left, foot, RAMP_M),
-                corner(left, sill, 0.0),
-                corner(left, sill, 0.0),
-            ],
-            concrete,
-        );
-        mesh.quad(
-            [
-                corner(right, foot, RAMP_M),
-                corner(right, foot, 0.0),
-                corner(right, sill, 0.0),
-                corner(right, sill, 0.0),
-            ],
-            concrete,
-        );
+        add_ramp(mesh, &on_wall, (start, end, sill, high));
         let Some(door) = &self.inner else {
             return;
         };
@@ -418,9 +388,53 @@ impl Garage {
     }
 }
 
+/// How steeply the ramp before a doorway for cars falls, as metres down for each metre out, and
+/// how far out it goes, in metres.
+pub const RAMP_DOWN: (f64, f64) = (RAMP_FALLS, RAMP_M);
+
+/// Adds the ramp before a doorway for cars, from its sill down to under the ground. `on_wall`
+/// gives places by its wall: metres along it, up, and in from it.
+pub(crate) fn add_ramp(
+    mesh: &mut BuiltMesh,
+    on_wall: &dyn Fn(f64, f64, f64) -> DVec3,
+    (start, end, sill, _): Hole,
+) {
+    let concrete = linear(CONCRETE, 1.0);
+    let (left, right) = (start - RAMP_ASIDE_M, end + RAMP_ASIDE_M);
+    let foot = sill - RAMP_M * RAMP_FALLS;
+    let corner = |along_m: f64, up_m: f64, out_m: f64| on_wall(along_m, up_m, -out_m);
+    mesh.quad(
+        [
+            corner(left, foot, RAMP_M),
+            corner(right, foot, RAMP_M),
+            corner(right, sill, 0.0),
+            corner(left, sill, 0.0),
+        ],
+        concrete,
+    );
+    mesh.quad(
+        [
+            corner(left, foot, 0.0),
+            corner(left, foot, RAMP_M),
+            corner(left, sill, 0.0),
+            corner(left, sill, 0.0),
+        ],
+        concrete,
+    );
+    mesh.quad(
+        [
+            corner(right, foot, RAMP_M),
+            corner(right, foot, 0.0),
+            corner(right, sill, 0.0),
+            corner(right, sill, 0.0),
+        ],
+        concrete,
+    );
+}
+
 /// Adds what is seen in the thickness of a wall round a doorway, from where to where into it:
 /// its sides, its top and its threshold.
-fn add_jambs(
+pub(crate) fn add_jambs(
     mesh: &mut BuiltMesh,
     at: &dyn Fn(f64, f64, f64) -> DVec3,
     (start, end, low, high): Hole,

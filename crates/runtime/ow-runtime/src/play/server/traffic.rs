@@ -9,6 +9,7 @@
 //! vanish out of the players' way, so the same streets are busy wherever
 //! the players go without the whole city being driven.
 
+mod bays;
 mod block;
 mod breakdowns;
 mod buses;
@@ -39,6 +40,7 @@ use crate::dates::clock_text;
 use crate::play::GroundTiles;
 use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
+pub(super) use bays::{BayKey, Obstacles};
 pub(super) use block::placed;
 pub use breakdowns::BreakdownWatch;
 pub(super) use breakdowns::{Breakdowns, TowedCar};
@@ -77,8 +79,9 @@ use ow_weather::Weather;
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
 pub use pumps::RefuelWatch;
+pub(super) use riders::Shapes;
 pub(super) use riders::shape_of;
-use riders::{Ride, Rider, Shapes};
+use riders::{Ride, Rider};
 pub(super) use standing::Spot;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -163,6 +166,12 @@ pub struct TrafficWatch {
     pub standing: usize,
     /// How many times one has driven out from there.
     pub drove_out: u32,
+    /// How many of those that stand do so inside, in a bay.
+    pub inside: usize,
+    /// How many times one has come back and backed into its bay.
+    pub backed_in: u32,
+    /// How many are on the way back to their bays now.
+    pub homing: usize,
     /// How many times a player's car has run into one of them.
     pub struck: u32,
     /// How many are stopped after being run into, wrecks not counted.
@@ -741,6 +750,10 @@ struct TrafficCar {
     parks: Option<Parks>,
     /// Its visit to a gas station, on the way there and at the pump.
     fills: Option<Box<pumps::Visit>>,
+    /// The bay it belongs in, if it is of a station that has one for it, and its way out of
+    /// there or back in.
+    bay: Option<BayKey>,
+    yard: Option<Box<bays::Yard>>,
     /// What is left in its tank or battery, as a share of a full one.
     energy: f64,
     /// What stands beside it: its driver, the hose they fill it with.
@@ -828,6 +841,9 @@ pub(super) struct Traffic {
     stations: Vec<(String, DVec3)>,
     /// Those that stand before one.
     standing: Vec<standing::Standing>,
+    /// The bays of the stations near players, and how far open the door of each stands, 0 to 1.
+    bays: Vec<bays::Bay>,
+    bay_doors: BTreeMap<BayKey, f64>,
     /// When garbage trucks come, and the tiles they come to now.
     collection: CollectionRules,
     collecting: BTreeSet<TileId>,
@@ -1069,6 +1085,12 @@ struct Standing {
 }
 
 impl TrafficCar {
+    /// Whether it is off the road, at a pump or between its bay and the road, and does not
+    /// follow its lane.
+    fn is_off_the_lanes(&self) -> bool {
+        self.is_at_the_pumps() || self.is_in_a_yard()
+    }
+
     /// Moves for `dt` seconds across the road towards where it is `wanted_m`
     /// metres right of the middle of its lane. It waits while somebody or
     /// something is right beside it on that side.
@@ -1242,6 +1264,8 @@ fn put_out(
         line: None,
         parks: None,
         fills: None,
+        bay: None,
+        yard: None,
         energy: 1.0,
         beside: Vec::new(),
         looked_on: None,
@@ -1324,6 +1348,8 @@ impl Traffic {
             emergency,
             stations: Vec::new(),
             standing: Vec::new(),
+            bays: Vec::new(),
+            bay_doors: BTreeMap::new(),
             lanes: BTreeMap::new(),
             cars: Vec::new(),
             lights: BTreeMap::new(),
@@ -1624,6 +1650,7 @@ impl Traffic {
             self.lights_go(*tile, world, physics);
         }
         self.clear_stations_without_roads(world, physics);
+        self.forget_bays_without_roads(world, physics);
         for (tile, worked) in ground.built_worked() {
             if !self.settled.contains(&tile.id) {
                 self.roads_arrive(tile, worked);
@@ -1686,7 +1713,10 @@ impl Traffic {
                 .is_none_or(|slot| !PlayServer::is_ceded(ceded, slot.home));
             let stays = ours
                 && (car.is_wanted()
-                    || ((car.is_sent_for() || car.is_from_the_kerb() || car.is_at_the_pumps())
+                    || ((car.is_sent_for()
+                        || car.is_from_the_kerb()
+                        || car.is_off_the_lanes()
+                        || car.is_homing())
                         && away <= VANISH_BEYOND_M)
                     || (away <= VANISH_BEYOND_M && (wanted || away <= PARK_BEYOND_M)));
             if !stays {
@@ -2112,7 +2142,7 @@ impl Traffic {
                     car.driver.speed_m_s = 0.0;
                     continue;
                 }
-                if car.parks.is_some_and(|parks| parks.is_at_the_kerb()) || car.is_at_the_pumps() {
+                if car.parks.is_some_and(|parks| parks.is_at_the_kerb()) || car.is_off_the_lanes() {
                     continue;
                 }
             }
@@ -2947,8 +2977,11 @@ impl Traffic {
             world,
             physics,
         );
+        self.step_yards(dt, &others, people, ground, world, physics);
         self.watch.let_go += let_go;
         self.watch.standing = self.standing.len();
+        self.watch.inside = self.standing_inside();
+        self.watch.homing = self.cars.iter().filter(|car| car.is_homing()).count();
         self.watch.at_line = at_line;
         self.watch.at_the_side = self.at_the_side();
         self.show_sirens(world);
@@ -3065,7 +3098,10 @@ impl Traffic {
         let way = if lane.forward { 1.0 } else { -1.0 };
         let on_lane = lane.place(car.driver.along_m, car.place.height_m);
         let at_pumps = car.fills.as_ref().and_then(|visit| visit.place());
-        let off_lane = at_pumps.or_else(|| car.turn.map(|turn| turn.place()));
+        let in_yard = car.yard.as_ref().map(|yard| yard.place());
+        let off_lane = in_yard
+            .or(at_pumps)
+            .or_else(|| car.turn.map(|turn| turn.place()));
         let is_off_lane = off_lane.is_some();
         let Some((mut place, heading_rad)) = off_lane.or(on_lane) else {
             return 0.0;
@@ -3076,6 +3112,13 @@ impl Traffic {
             car.place.height_m
         } else {
             lane.height_m(car.driver.along_m)
+        };
+        // The floor of a bay and its ramp lie on the ground, or over it.
+        let yard = car.yard.as_ref();
+        let on_ground = |at: Geodetic| {
+            let ground_m = ground.surface_m(at.latitude_rad, at.longitude_rad, near_m)?;
+            let floor_m = yard.and_then(|yard| yard.floor_m(at));
+            Some(floor_m.map_or(ground_m, |floor_m| ground_m.max(floor_m)))
         };
         let turning = is_off_lane.then(|| LocalFrame::at(place));
         let height_at = |along_m: f64| {
@@ -3090,13 +3133,13 @@ impl Traffic {
                 }
                 None => lane.place(along_m, 0.0)?.0,
             };
-            ground.surface_m(at.latitude_rad, at.longitude_rad, near_m)
+            on_ground(at)
         };
         // A way from one lane to the next ends as far aside as the car was to
         // be then, and it may have pulled out since.
         let aside_m = car.aside_m - car.turn.map_or(0.0, |turn| turn.ends_aside_m);
         place = moved_aside(place, heading_rad, aside_m);
-        if let Some(height) = ground.surface_m(place.latitude_rad, place.longitude_rad, near_m) {
+        if let Some(height) = on_ground(place) {
             place.height_m = height;
         }
         let half = SLOPE_SPAN_M * 0.5 * way;

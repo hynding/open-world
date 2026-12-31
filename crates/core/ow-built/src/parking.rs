@@ -6,6 +6,7 @@
 //! holds the same tile works out the same places, each with the same number.
 
 use crate::car_park::bays_to_park_in;
+use crate::hall::Hall;
 use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, street_lights, within_of_stretch};
 use crate::mesh::door_of;
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
@@ -35,6 +36,10 @@ const CLEAR_OF_LIGHTS_M: f64 = 1.3;
 /// near it a parked car's middle line may come, in metres.
 const CLEAR_WAY_OUT_M: f64 = 14.0;
 const CLEAR_OF_WAY_M: f64 = 2.2;
+/// The same before a fire station, whose engines turn there: how far out, and how far to either
+/// side of its door the lines are along which nobody parks, in metres.
+const ENGINES_WAY_OUT_M: f64 = 26.0;
+const ENGINES_ASIDE_M: [f64; 5] = [-8.0, -4.0, 0.0, 4.0, 8.0];
 
 /// One place to park at the kerb.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,7 +86,7 @@ impl ParkingRoom {
         let frame = LocalFrame::at(tile.id.bounds().center());
         let here = |point: GeoPoint| local(&frame, point);
         let clear = Clear::new(tile, &here);
-        let bays = if tile.id.level >= STREET_LIGHTS_FROM_LEVEL {
+        let mut bays = if tile.id.level >= STREET_LIGHTS_FROM_LEVEL {
             bays_to_park_in(tile, &clear)
         } else {
             Vec::new()
@@ -89,23 +94,38 @@ impl ParkingRoom {
         let lights = street_lights(tile);
         let mut lights: Vec<(f64, f64)> = lights.iter().map(|light| here(light.point)).collect();
         lights.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut ways_out = Vec::new();
+        for place in &tile.places {
+            let Some(door) = door_of(tile, place) else {
+                continue;
+            };
+            let is_station = Hall::of_kind(place.kind) == Some(Hall::FireStation);
+            let (asides, out_m): (&[f64], f64) = if is_station {
+                (&ENGINES_ASIDE_M, ENGINES_WAY_OUT_M)
+            } else {
+                (&[0.0], CLEAR_WAY_OUT_M)
+            };
+            let at = here(door.point);
+            let (sin, cos) = door.inward_rad.sin_cos();
+            let first = ways_out.len();
+            ways_out.extend(asides.iter().map(|aside_m| {
+                let from = (at.0 + cos * aside_m, at.1 - sin * aside_m);
+                (from, (from.0 - sin * out_m, from.1 - cos * out_m))
+            }));
+            if is_station {
+                let ways = ways_out.get(first..).unwrap_or_default();
+                bays.retain(|bay: &ParkingPlace| {
+                    let spot = here(bay.point);
+                    let mut ways = ways.iter();
+                    ways.all(|(door, out)| !within_of_stretch(spot, *door, *out, CLEAR_OF_WAY_M))
+                });
+            }
+        }
         Self {
             clear,
             bays,
             lights,
-            ways_out: tile
-                .places
-                .iter()
-                .filter_map(|place| door_of(tile, place))
-                .map(|door| {
-                    let at = here(door.point);
-                    let out = (
-                        at.0 - door.inward_rad.sin() * CLEAR_WAY_OUT_M,
-                        at.1 - door.inward_rad.cos() * CLEAR_WAY_OUT_M,
-                    );
-                    (at, out)
-                })
-                .collect(),
+            ways_out,
             frame,
         }
     }
@@ -320,6 +340,31 @@ mod tests {
             hypot(a.0 - b.0, a.1 - b.1) < 20.0
         });
         assert!(near.len() > 4 && near.iter().eq(of_all), "{}", near.len());
+    }
+
+    #[test]
+    fn nobody_parks_where_the_engines_of_a_fire_station_turn() {
+        let places = |hall| {
+            let mut tile = crate::hall::tests::town(hall, 3, (24.0, 18.0, 8.0));
+            let first = tile.buildings[0].footprint[0];
+            let at = |east_m: f64| RoadPoint {
+                point: GeoPoint::new(
+                    first.longitude_deg + east_m / 92_300.0,
+                    first.latitude_deg - 14.0 / 110_900.0,
+                ),
+                height_m: 0.0,
+            };
+            tile.roads = vec![Road {
+                points: vec![at(-60.0), at(84.0)],
+                width_m: 8.0,
+                kind: RoadKind::Residential,
+                ..Road::default()
+            }];
+            tile.trees.clear();
+            places_of(&tile).len()
+        };
+        let (gallery, station) = (places(Hall::Gallery), places(Hall::FireStation));
+        assert!(station + 4 <= gallery, "{station} of {gallery}");
     }
 
     #[test]

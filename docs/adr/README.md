@@ -546,6 +546,8 @@ core crate, and any exception to the engineering standards.
 | [1170](1170-riders-face-the-way-they-go.md) | Riders face the way they go |
 | [1180](1180-roundabouts-are-gone-round-against-the-clock.md) | Traffic goes round roundabouts against the clock, and streets that lead to them give way |
 | [1181](1181-streets-fall-to-their-gutters-and-have-holes.md) | Streets fall to their gutters and have holes that wheels feel |
+| [1190](1190-fire-stations-with-bays.md) | Fire stations are halls with two bays |
+| [1191](1191-back-into-the-bay.md) | Engines drive out of their bay and back into it in reverse |
 | [1200](1200-trains-lifts-and-rooms-are-heard.md) | Trains, lifts, room doors and floors have sounds, and a storey between takes from them |
 | [1201](1201-games-schools-and-movers-are-heard.md) | Arcade machines play tunes, balls roll, school bells ring and movers put boxes down |
 | [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |

@@ -12,6 +12,7 @@
 
 mod approach;
 mod barrier;
+mod bays;
 mod bike_lane;
 mod billboard;
 mod bridge;
@@ -89,6 +90,7 @@ pub use approach::{
 pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
+pub use bays::{BAY_DEEP_M, BAYS_ASIDE_M, BAYS_HIGH_M, StationBay, station_bays};
 pub use billboard::lit_billboards;
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
@@ -123,8 +125,8 @@ pub use flats::{
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
 pub use forecourt::{Forecourt, PumpBay, forecourts};
 pub use garage::{
-    DoorPart, GARAGE_RISE_M, GARAGE_UP, GaragePart, HomeParts, MOST_GARAGE_UP, OPEN_GARAGE, Spot,
-    TapKind, TapPart, home_parts, with_garage,
+    DoorPart, GARAGE_RISE_M, GARAGE_UP, GaragePart, HomeParts, MOST_GARAGE_UP, OPEN_GARAGE,
+    RAMP_DOWN, Spot, TapKind, TapPart, home_parts, with_garage,
 };
 pub use garden::gardens_look_alike;
 pub use glass::{WindowPane, reach_of, window_panes};

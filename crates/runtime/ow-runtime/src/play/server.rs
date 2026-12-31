@@ -230,10 +230,10 @@ pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    AskingWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch,
-    FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch,
-    OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch,
-    StrikeWatch, TheftWatch, TillWatch, VisitWatch, VisitedHome,
+    AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
+    FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
+    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch,
+    StreetWatch, StrikeWatch, TheftWatch, TillWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};

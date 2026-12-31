@@ -1,12 +1,13 @@
 //! Buildings that people walk into to do something there: offices, banks, clinics, churches,
-//! libraries, galleries, gyms, hotels, schools and salons.
+//! libraries, galleries, gyms, hotels, schools, salons and fire stations.
 //!
 //! The map says which building is one and nothing of its inside, so that is ours: rooms as a
 //! house has them behind a door that always stands open, with what belongs in them set out from
 //! the door inwards. The same tile gives the same rooms to everybody.
 
+use crate::bays::{bays_beside, bays_taken};
 use crate::entrance::{Doorway, OpenDoors, add_block};
-use crate::home::{Home, sides};
+use crate::home::{Home, MOST_ROOM_M, sides};
 use crate::interior::{Standing, touch};
 use crate::lettering::letters;
 use crate::machines::{Machine, runs};
@@ -53,6 +54,9 @@ const MOST_PIECES: usize = 84;
 const DESK_AT_M: Plan = (2.4, 3.4);
 const BEHIND_DESK_M: f64 = 0.75;
 const BEFORE_DESK_M: f64 = 0.9;
+/// How high the room of a fire station is at most, in metres: its doors lie under the ceiling
+/// while they are open.
+const STATION_ROOM_M: f64 = 4.8;
 /// How far from the far wall an altar is, in metres.
 const ALTAR_M: f64 = 1.75;
 
@@ -103,11 +107,13 @@ pub enum Hall {
     School,
     /// Chairs before mirrors.
     Salon,
+    /// Bays for a fire engine and an ambulance, and the gear of the crew.
+    FireStation,
 }
 
 impl Hall {
     /// All of them, in the order of the numbers tiles store.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Office,
         Self::Bank,
         Self::Clinic,
@@ -118,6 +124,7 @@ impl Hall {
         Self::Hotel,
         Self::School,
         Self::Salon,
+        Self::FireStation,
     ];
 
     /// What a [`Place`] stores as its kind for this hall in rooms of a size from 0 to
@@ -150,10 +157,12 @@ impl Hall {
             Self::Hotel => "hotel",
             Self::School => "school",
             Self::Salon => "hair salon",
+            Self::FireStation => "fire station",
         }
     }
 
-    /// An invented name for one. The same seed always gives the same name.
+    /// An invented name for one. The same seed always gives the same name. A fire station has a
+    /// number instead, which is its seed.
     pub fn name(self, seed: u32) -> String {
         const FIRST: [&str; 12] = [
             "Pacific",
@@ -169,6 +178,9 @@ impl Hall {
             "Eucalyptus",
             "Pelican",
         ];
+        if self == Self::FireStation {
+            return format!("Fire Station {}", seed % 1000);
+        }
         let mut rng = SeededRng::new(u64::from(seed));
         let first = FIRST[rng.index(FIRST.len())];
         let endings: &[&str] = match self {
@@ -182,6 +194,7 @@ impl Hall {
             Self::Hotel => &["Hotel", "Inn", "House Hotel"],
             Self::School => &["School", "Academy", "Learning Center"],
             Self::Salon => &["Hair Salon", "Barbers", "Hair Studio"],
+            Self::FireStation => &["Fire Station"],
         };
         let ending = endings[rng.index(endings.len())];
         format!("{first} {ending}")
@@ -192,7 +205,7 @@ impl Hall {
         match self {
             Self::Office => 3,
             Self::Clinic | Self::Library | Self::Gallery | Self::Gym | Self::School => 2,
-            Self::Bank | Self::Church | Self::Hotel | Self::Salon => 1,
+            Self::Bank | Self::Church | Self::Hotel | Self::Salon | Self::FireStation => 1,
         }
     }
 
@@ -207,6 +220,7 @@ impl Hall {
             Self::Gym => [76, 80, 86],
             Self::School => [164, 148, 118],
             Self::Salon => [198, 192, 184],
+            Self::FireStation => [146, 146, 142],
         }
     }
 
@@ -223,6 +237,7 @@ impl Hall {
             Self::Hotel => [78, 48, 78],
             Self::School => [52, 88, 54],
             Self::Salon => [132, 58, 92],
+            Self::FireStation => [150, 28, 24],
         }
     }
 }
@@ -259,9 +274,13 @@ impl HallIn {
         self.hall.most_levels()
     }
 
-    /// Whether its room goes up to the roof.
-    pub(crate) fn is_open_to_the_roof(self) -> bool {
-        self.hall == Hall::Church
+    /// The most its highest room goes up, in metres. That of a church goes up to its roof.
+    pub(crate) fn most_room_m(self) -> f64 {
+        match self.hall {
+            Hall::Church => f64::INFINITY,
+            Hall::FireStation => STATION_ROOM_M,
+            _ => MOST_ROOM_M,
+        }
     }
 }
 
@@ -291,6 +310,7 @@ pub(crate) fn doorway_of(
     let (deep_m, aside_m) = hall_room_m((place.kind >> SIZE_FROM_BIT) & MOST_SIZE);
     Some(Doorway {
         garage: None,
+        bays: None,
         is_flat: false,
         flats: None,
         wall,
@@ -915,6 +935,33 @@ impl Room<'_> {
                 ];
                 self.one_each(&more, 0.6);
             }
+            Hall::FireStation => {
+                // The desk of whoever keeps the watch, between the bays or behind them.
+                let color = self.pick(&METAL);
+                let places = [
+                    (0.0, 5.0),
+                    (0.0, deep_m - 2.2),
+                    (0.0, 4.0),
+                    (2.4, 3.4),
+                    (-2.4, 3.4),
+                ];
+                let _ = places
+                    .into_iter()
+                    .any(|at| self.put(Prop::Reception, color, at, false));
+                self.line_walls(Prop::TurnoutRack, &RED, (2.1, 1.0), 4);
+                self.line_walls(Prop::Lockers, &METAL, (1.3, 1.0), 4);
+                self.line_walls(Prop::OpenShelves, &METAL, (1.2, 1.0), 2);
+                self.line_walls(Prop::NoticeBoard, &WOOD, (1.7, 0.4), 2);
+                let more: [(Prop, &[[u8; 3]]); 6] = [
+                    (Prop::FireExtinguisher, &RED),
+                    (Prop::WorldMap, &[[66, 104, 132]]),
+                    (Prop::WaterCooler, &CLOTH),
+                    (Prop::WeightBench, &CLOTH),
+                    (Prop::WaitingBench, &CLOTH),
+                    (Prop::PunchingBag, &RED),
+                ];
+                self.one_each(&more, 0.6);
+            }
         }
     }
 }
@@ -924,9 +971,10 @@ impl Room<'_> {
 pub(crate) fn pieces_in(
     home: &Home,
     within: HallIn,
-    windows: &[(usize, Plan, Plan)],
+    (windows, bays): (&[(usize, Plan, Plan)], &[Standing]),
 ) -> Vec<Vec<Piece>> {
-    let stairs: Vec<Standing> = home.stairs_taken();
+    let mut stairs: Vec<Standing> = home.stairs_taken();
+    stairs.extend_from_slice(bays);
     let (door, inward) = home.door();
     (0..home.levels.len())
         .map(|level| {
@@ -1129,7 +1177,7 @@ pub fn hall_inside(
     lost_walls: &dyn Fn(u32) -> u64,
 ) -> Option<HallInside> {
     let mut doors = OpenDoors::of(tile, lost_walls);
-    let (site, home, within, pieces) = laid_out(tile, &mut doors, building)?;
+    let (site, home, within, pieces, stairs) = laid_out(tile, &mut doors, building)?;
     let (door, inward) = home.door();
     let floor_m = home.levels.first().map_or(0.0, |level| level.floor_m);
     let ground = pieces.first().map_or(&[][..], Vec::as_slice);
@@ -1151,7 +1199,6 @@ pub fn hall_inside(
             before: place(before_m),
         })
     });
-    let stairs = home.stairs_taken();
     let seats = home.levels.iter().zip(&pieces).flat_map(|(level, pieces)| {
         pieces.iter().flat_map(|piece| {
             piece
@@ -1181,8 +1228,8 @@ pub fn hall_inside(
     })
 }
 
-/// The rooms of a hall and what is in them.
-type LaidOut = (Site, Home, HallIn, Vec<Vec<Piece>>);
+/// The rooms of a hall, what is in them, and what of their floor is kept free.
+type LaidOut = (Site, Home, HallIn, Vec<Vec<Piece>>, Vec<Standing>);
 
 fn laid_out(tile: &BuiltTile, doors: &mut OpenDoors<'_>, building: u32) -> Option<LaidOut> {
     let (site, corners, doorway) = doors.doorway(building)?;
@@ -1192,8 +1239,11 @@ fn laid_out(tile: &BuiltTile, doors: &mut OpenDoors<'_>, building: u32) -> Optio
     let walls = crate::glass::Walls::of(own, &corners, reversed, false);
     let home = Home::of(&walls, &corners, &doorway)?;
     let windows = home.windows(&walls, &corners, &doorway);
-    let pieces = pieces_in(&home, within, &windows);
-    Some((site, home, within, pieces))
+    let bays = bays_taken(&doorway, &corners);
+    let pieces = pieces_in(&home, within, (&windows, &bays));
+    let mut taken = home.stairs_taken();
+    taken.extend(bays);
+    Some((site, home, within, pieces, taken))
 }
 
 /// The machines in a hall that run all day.
@@ -1202,7 +1252,7 @@ pub(crate) fn hall_machines(
     doors: &mut OpenDoors<'_>,
     building: u32,
 ) -> Vec<Machine> {
-    let Some((site, home, _, pieces)) = laid_out(tile, doors, building) else {
+    let Some((site, home, _, pieces, _)) = laid_out(tile, doors, building) else {
         return Vec::new();
     };
     let levels = home.levels.iter().zip(&pieces);
@@ -1226,7 +1276,7 @@ pub fn hall_looks(
     lost_walls: &dyn Fn(u32) -> u64,
 ) -> Option<BuiltMesh> {
     let mut doors = OpenDoors::of(tile, lost_walls);
-    let (site, home, within, pieces) = laid_out(tile, &mut doors, building)?;
+    let (site, home, within, pieces, _) = laid_out(tile, &mut doors, building)?;
     let mut mesh = BuiltMesh::new(tile);
     for (level, pieces) in home.levels.iter().zip(&pieces) {
         for piece in pieces {
@@ -1257,14 +1307,16 @@ pub(crate) fn add_hall_doors(
 ) {
     let color = linear(FRAME_COLOR, 1.0);
     each_door(tile, lost_walls, |_, at, doorway, _| {
-        let (start, end, foot, top) = doorway.hole;
-        for (left, right, low) in [
-            (start - FRAME_M.0, start, foot),
-            (end, end + FRAME_M.0, foot),
-            (start, end, top),
-        ] {
-            let place = (left, right, low, top + FRAME_M.0);
-            add_block(mesh, at, place, FRAME_M.1, low > foot, color);
+        let bays = doorway.bays.iter().flatten().copied();
+        for (start, end, foot, top) in bays.chain([doorway.hole]) {
+            for (left, right, low) in [
+                (start - FRAME_M.0, start, foot),
+                (end, end + FRAME_M.0, foot),
+                (start, end, top),
+            ] {
+                let place = (left, right, low, top + FRAME_M.0);
+                add_block(mesh, at, place, FRAME_M.1, low > foot, color);
+            }
         }
     });
 }
@@ -1287,6 +1339,9 @@ pub(crate) fn add_hall_signs(
             let middle_m = f64::midpoint(start, end);
             let to_end_m = middle_m.min(length_m - middle_m) - SIGN_FROM_END_M;
             let most_m = SIGN_LONGEST_M.min(to_end_m * 2.0) - SIGN_MORE_M;
+            // Over the bays of a fire station as well.
+            let bays = doorway.bays.iter().flatten();
+            let top = bays.fold(top, |top, bay| top.max(bay.3));
             let foot_m = top + SIGN_OVER_M;
             if most_m <= 0.0 || foot_m + SIGN_M.0 > high_m {
                 return;
@@ -1365,10 +1420,11 @@ pub(crate) fn hall_doorway(
     let mut corners = local_corners(own, &site);
     let reversed = is_reversed(own, &site);
     let sizes = (f64::from(own.base_m), f64::from(own.height_m));
-    let doorway = doorway_of(place, &corners, reversed, sizes)?;
+    let mut doorway = doorway_of(place, &corners, reversed, sizes)?;
     if reversed {
         corners.reverse();
     }
+    doorway.bays = bays_beside(&doorway, &corners, sizes.1);
     Some((site, corners, doorway))
 }
 
@@ -1376,7 +1432,7 @@ pub(crate) fn hall_doorway(
 pub const HALL_FLOOR_LIFT_M: f64 = FLOOR_LIFT_M;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mesh::{breach_of, buildings_look_as, buildings_mesh_as, solid_as};
     use crate::tile::GeoPoint;
@@ -1384,7 +1440,11 @@ mod tests {
 
     /// A tile with one flat building, so long along its street, so deep and so high, in metres,
     /// with a hall of this kind and size behind a door in the middle of its south wall.
-    fn town(hall: Hall, size: u8, (long_m, deep_m, high_m): (f64, f64, f32)) -> BuiltTile {
+    pub(crate) fn town(
+        hall: Hall,
+        size: u8,
+        (long_m, deep_m, high_m): (f64, f64, f32),
+    ) -> BuiltTile {
         let mut tile = sample();
         let first = tile.buildings[0].footprint[0];
         let site = Site::at(first, 0.0);
@@ -1415,7 +1475,7 @@ mod tests {
 
     fn rooms(tile: &BuiltTile) -> (Home, Vec<Vec<Piece>>) {
         let mut doors = OpenDoors::of(tile, &|_| 0);
-        let (_, home, _, pieces) = laid_out(tile, &mut doors, 0).unwrap();
+        let (_, home, _, pieces, _) = laid_out(tile, &mut doors, 0).unwrap();
         (home, pieces)
     }
 

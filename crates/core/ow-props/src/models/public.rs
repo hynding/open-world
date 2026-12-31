@@ -1458,3 +1458,90 @@ pub(crate) fn hall_flag(it: &mut Solid, color: Color) {
     }
     it.bar(at(0.0, 2.1, 0.0), at(0.02, 1.2, 0.0), 0.007, 5, BRASS);
 }
+
+/// The wide door of a fire station: five sections, the third of glass, with a handle at its foot.
+pub(crate) fn station_door(it: &mut Solid, color: Color) {
+    const HIGH_M: f32 = 0.72;
+    it.block(at(0.0, 1.8, 0.012), at(3.8, 3.6, 0.036), shade(color, 0.7));
+    for row in 0..5_u8 {
+        let y = HIGH_M * (f32::from(row) + 0.5);
+        it.bevelled(at(0.0, y, -0.016), at(3.78, 0.7, 0.02), 0.006, color);
+        for column in 0..5_u8 {
+            let x = -1.5 + 0.75 * f32::from(column);
+            let pane = if row == 2 { SCREEN } else { shade(color, 1.15) };
+            it.bevelled(at(x, y, -0.026), at(0.64, 0.48, 0.012), 0.004, pane);
+        }
+    }
+    it.bar(
+        at(-0.16, 0.36, -0.03),
+        at(0.16, 0.36, -0.03),
+        0.01,
+        7,
+        STEEL,
+    );
+}
+
+/// Four hooks of a fire crew: a coat over trousers on each, boots under it and a helmet above.
+pub(crate) fn turnout_rack(it: &mut Solid, color: Color) {
+    const TAN: Color = [0.42, 0.29, 0.13, 1.0];
+    const BAND: Color = [0.72, 0.76, 0.1, 1.0];
+    it.bevelled(at(0.0, 1.0, 0.235), at(2.0, 2.0, 0.03), 0.006, WHITE);
+    it.bevelled(at(0.0, 1.66, 0.0), at(2.0, 0.03, 0.44), 0.006, STEEL);
+    it.bevelled(at(0.0, 0.2, 0.0), at(2.0, 0.03, 0.44), 0.006, STEEL);
+    for end in [-0.985_f32, 0.985] {
+        it.bevelled(at(end, 1.0, 0.0), at(0.03, 2.0, 0.5), 0.004, STEEL);
+    }
+    for hook in 0..4_u8 {
+        let x = -0.72 + 0.48 * f32::from(hook);
+        // A coat with its sleeves down, two bright bands round it.
+        it.bevelled(at(x, 1.2, 0.08), at(0.3, 0.66, 0.2), 0.05, TAN);
+        for side in [-1.0_f32, 1.0] {
+            it.bevelled(
+                at(x + side * 0.19, 1.2, 0.08),
+                at(0.09, 0.6, 0.14),
+                0.03,
+                shade(TAN, 0.85),
+            );
+            it.bevelled(
+                at(x + side * 0.075, 0.68, 0.08),
+                at(0.13, 0.42, 0.17),
+                0.03,
+                shade(TAN, 0.9),
+            );
+            it.bevelled(
+                at(x + side * 0.075, 0.3, 0.02),
+                at(0.1, 0.17, 0.26),
+                0.03,
+                RUBBER,
+            );
+        }
+        for y in [1.0, 1.34] {
+            it.bevelled(at(x, y, 0.08), at(0.31, 0.05, 0.21), 0.01, BAND);
+        }
+        // The helmet on the shelf, its brim longer behind.
+        fire_helmet(it, at(x, 1.68, 0.0), color);
+    }
+}
+
+/// A fire helmet that stands so.
+fn fire_helmet(it: &mut Solid, foot: Vec3, color: Color) {
+    it.turned(
+        (foot, Vec3::Y),
+        &[
+            (0.0, 0.17),
+            (0.02, 0.17),
+            (0.03, 0.125),
+            (0.1, 0.115),
+            (0.16, 0.07),
+            (0.18, 0.004),
+        ],
+        12,
+        color,
+    );
+    it.bevelled(
+        foot + at(0.0, 0.1, -0.115),
+        at(0.09, 0.1, 0.012),
+        0.004,
+        BRASS,
+    );
+}

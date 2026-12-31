@@ -1280,6 +1280,10 @@ props! {
     GravelBag "gravel-bag" (0.95, 1.01, 0.954) kerb::gravel_bag;
     /// Bricks on a pallet.
     BrickStack "brick-stack" (0.95, 0.615, 0.82) kerb::brick_stack;
+    /// The wide door of a fire station in five sections, one of them of glass.
+    StationDoor "station-door" (3.8, 3.6, 0.08) public::station_door;
+    /// A rack with the coats, trousers, boots and helmets of a fire crew.
+    TurnoutRack "turnout-rack" (2.0, 2.0, 0.5) public::turnout_rack;
 }
 
 impl Prop {

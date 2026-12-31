@@ -631,7 +631,7 @@ impl Junctions {
     pub(super) fn of(cars: &[TrafficCar], lanes: &BTreeMap<TileId, Vec<Lane>>, dark: bool) -> Self {
         let mut found = Self::default();
         let lane_of = |(tile, number): (TileId, usize)| lanes.get(&tile)?.get(number);
-        for car in cars.iter().filter(|car| !car.is_at_the_pumps()) {
+        for car in cars.iter().filter(|car| !car.is_off_the_lanes()) {
             if let Some(lane) = lane_of((car.tile, car.lane)).filter(|lane| lane.ring.is_some()) {
                 let goes_off = car
                     .next
