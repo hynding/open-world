@@ -4,6 +4,7 @@
 //! the wall, as in a cabin of glass, for there is nothing inside these buildings.
 
 use super::PlayServer;
+use super::noise::is_said_anew;
 use crate::{PlayerInputs, ServerContext};
 use ow_assembly::lift_share;
 use ow_built::Lift;
@@ -12,6 +13,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_sound::NoiseKind;
 
 /// How far a door may be above or below someone who stands before it, in metres.
 const SAME_FLOOR_M: f64 = 2.5;
@@ -38,6 +40,8 @@ pub(super) struct LiftRide {
     dark_s: Option<f64>,
     /// How it is stuck, or will be further on.
     stuck: Option<Stuck>,
+    /// How many ticks its motor has run.
+    runs_ticks: u64,
 }
 
 /// How a lift gets stuck between floors on one ride.
@@ -49,6 +53,8 @@ struct Stuck {
     left_s: f64,
     /// Whether somebody has rung for help.
     has_rung: bool,
+    /// Whether it has been heard to stop.
+    is_heard: bool,
 }
 
 impl LiftRide {
@@ -184,8 +190,12 @@ impl PlayServer {
     /// Rings for help in a lift that is stuck.
     fn ring_in_lift(&mut self, peer: PeerId) {
         let helped_in_s = self.lift_rules.helped_in_s;
-        let ride = self.players.get_mut(&peer).and_then(|it| it.hoist.as_mut());
-        if let Some(stuck) = ride.and_then(LiftRide::stuck_now) {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let at = player.place.to_ecef();
+        if let Some(stuck) = player.hoist.as_mut().and_then(LiftRide::stuck_now) {
+            self.noise.make(NoiseKind::LiftAlarm, at, 0.0);
             stuck.has_rung = true;
             stuck.left_s = stuck.left_s.min(helped_in_s);
         }
@@ -202,6 +212,7 @@ impl PlayServer {
             at_s: takes_s * (from + (to - from) * rng.next_f64()),
             left_s: self.lift_rules.stuck_s,
             has_rung: false,
+            is_heard: false,
         })
     }
 
@@ -245,8 +256,11 @@ impl PlayServer {
             takes_s,
             dark_s: None,
             stuck,
+            runs_ticks: 0,
         });
         player.surf = None;
+        self.noise
+            .make(NoiseKind::LiftDoors, player.place.to_ecef(), 0.0);
         true
     }
 
@@ -263,13 +277,24 @@ impl PlayServer {
                 continue;
             };
             ride.dark_s = is_dark.then(|| ride.dark_s.map_or(0.0, |dark_s| dark_s + dt));
+            let at = player.place.to_ecef();
             if let Some(stuck) = ride.stuck_now() {
+                if !std::mem::replace(&mut stuck.is_heard, true) {
+                    self.noise.make(NoiseKind::Clank, at, 0.0);
+                }
                 stuck.left_s -= dt;
                 if stuck.left_s <= 0.0 {
                     self.lift_watch.stuck += 1;
                 }
             } else {
-                ride.gone_s += dt * self.lift_rules.goes_on(ride.dark_s);
+                let goes_on = self.lift_rules.goes_on(ride.dark_s);
+                ride.gone_s += dt * goes_on;
+                if goes_on > 0.0 {
+                    if is_said_anew(ride.runs_ticks) {
+                        self.noise.make(NoiseKind::LiftRuns, at, 0.0);
+                    }
+                    ride.runs_ticks += 1;
+                }
             }
             let ride = *ride;
             let (street, out_rad) = ride.lift.street;
@@ -309,6 +334,9 @@ impl PlayServer {
             player.character.stamina_s = stamina_s;
             player.speed_m_s = 0.0;
             player.hoist = None;
+            for kind in [NoiseKind::LiftBell, NoiseKind::LiftDoors] {
+                self.noise.make(kind, player.place.to_ecef(), 0.0);
+            }
             let rise_m = roof.height_m - street.height_m;
             let line = if ride.is_up {
                 self.lift_watch.up += 1;

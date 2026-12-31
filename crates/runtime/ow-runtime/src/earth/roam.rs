@@ -657,7 +657,7 @@ mod tests {
             one_way: false,
             trains: ow_built::Trains::None,
             bridges: Vec::new(),
-            leans: Vec::new(),
+            ..Road::default()
         };
         let roads = [road(40.0, RoadKind::Residential), road(5.0, RoadKind::Path)];
         let (stand, heading) = beside_street(roads.iter(), at, -1.0).unwrap();

@@ -13,8 +13,10 @@ use super::residents::is_within;
 use super::shelves::{NEXT_PAGE, PER_PAGE, page_after, page_of};
 use super::{Panel, apart};
 use crate::play::server::breach::BuildingKey;
+use crate::play::server::noise::is_said_anew;
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
+use ow_assembly::lift_share;
 use ow_built::{
     BuiltTile, DoorPart, FlatsInside, HomeInside, flats_inside, home_inside, with_hall,
 };
@@ -87,6 +89,8 @@ struct Ride {
     takes_s: f64,
     /// How long it has been without power, in seconds, if it is.
     dark_s: Option<f64>,
+    /// How many ticks its motor has run.
+    runs_ticks: u64,
 }
 
 /// One half of the doors of a lift on one storey.
@@ -423,7 +427,7 @@ impl PlayServer {
     pub(super) fn go_into_block(&mut self, peer: PeerId, key: BuildingKey) {
         self.blocks.asked.insert(key);
         if let Some((door, _)) = self.door_of(key) {
-            self.noise.make(NoiseKind::Door, door.to_ecef(), 0.0);
+            self.noise.make(NoiseKind::RoomDoor, door.to_ecef(), 0.0);
         }
         if let Some(player) = self.players.get_mut(&peer) {
             player.panel = Panel::Closed;
@@ -565,8 +569,14 @@ impl PlayServer {
         }
         if let Some(ride) = &mut block.lift.ride {
             ride.dark_s = is_dark.then(|| ride.dark_s.map_or(0.0, |dark_s| dark_s + dt));
-            ride.gone_s += dt * self.lift_rules.goes_on(ride.dark_s);
+            let goes_on = self.lift_rules.goes_on(ride.dark_s);
+            ride.gone_s += dt * goes_on;
+            let is_said = goes_on > 0.0 && is_said_anew(ride.runs_ticks);
+            ride.runs_ticks += u64::from(goes_on > 0.0);
             let ride = *ride;
+            if is_said && let Some(at) = self.lift_is_heard_at(block, &ride) {
+                self.noise.make(NoiseKind::LiftRuns, at, 0.0);
+            }
             if ride.gone_s >= ride.takes_s {
                 self.arrive(block, ride.to, context);
             }
@@ -593,6 +603,11 @@ impl PlayServer {
         }
         let most = dt / OPENS_IN_S;
         lift.open += (wanted - was).clamp(-most, most);
+        let begins = was != wanted && (was <= 0.0 || was >= 1.0);
+        if begins && let Some(storey) = block.inside.storeys.get(lift.at) {
+            let door = Block::lift_door(storey);
+            self.noise.make(NoiseKind::LiftDoors, door, 0.0);
+        }
         let physics = context.ports.physics.as_mut();
         for leaf in lift.doors.get_mut(lift.at).into_iter().flatten() {
             if lift.open > 0.0 {
@@ -616,8 +631,24 @@ impl PlayServer {
                 gone_s: 0.0,
                 takes_s: self.lift_rules.takes_s(rise_m),
                 dark_s: None,
+                runs_ticks: 0,
             });
         }
+    }
+
+    /// Where the motor of a lift is heard, in Earth-centred metres: round whoever rides in it,
+    /// who stay on the storey they got in on until it arrives, or else where the cabin is.
+    fn lift_is_heard_at(&self, block: &Block, ride: &Ride) -> Option<DVec3> {
+        let from = block.lift.at;
+        let cabin = block.inside.storeys.get(from)?.cabin;
+        let has_somebody =
+            (self.players.values()).any(|player| block.cabin_of(player.place) == Some(from));
+        if has_somebody {
+            return Some(cabin);
+        }
+        let rise_m = block.height_m(ride.to) - block.height_m(Stop::Storey(from));
+        let share = lift_share(ride.gone_s / ride.takes_s.max(1e-3));
+        Some(cabin + LocalFrame::at_ecef(cabin).up * (rise_m * share))
     }
 
     /// Lets whoever is in a lift out where it has come to.
@@ -686,10 +717,18 @@ impl PlayServer {
                 block.lift.at = storey;
                 block.lift.stays_s = STANDS_OPEN_S;
                 if let Some(storey) = block.inside.storeys.get(storey) {
-                    self.noise.make(NoiseKind::Beep, storey.before_lift, 0.0);
+                    self.noise
+                        .make(NoiseKind::LiftBell, storey.before_lift, 0.0);
                 }
             }
-            Stop::Roof => block.lift.at = block.inside.storeys.len().saturating_sub(1),
+            Stop::Roof => {
+                block.lift.at = block.inside.storeys.len().saturating_sub(1);
+                if let Some((roof, _)) = block.roof {
+                    for kind in [NoiseKind::LiftBell, NoiseKind::LiftDoors] {
+                        self.noise.make(kind, roof.to_ecef(), 0.0);
+                    }
+                }
+            }
         }
         if !in_it.is_empty() {
             self.blocks.rides += 1;

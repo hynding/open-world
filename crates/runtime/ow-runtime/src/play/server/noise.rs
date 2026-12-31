@@ -45,6 +45,11 @@ pub(super) fn winches_sound(clock: &SimClock) -> bool {
     clock.tick().0.is_multiple_of(WINCH_EVERY_TICKS)
 }
 
+/// Whether something that has gone on for so many ticks is to be said once more.
+pub(super) fn is_said_anew(ticks: u64) -> bool {
+    ticks.is_multiple_of(WINCH_EVERY_TICKS)
+}
+
 /// What there is to hear of a car in traffic.
 pub(super) struct HeardCar {
     pub(super) id: u64,
@@ -364,7 +369,8 @@ impl PlayServer {
         self.noise.players = stand;
     }
 
-    /// The horns of drivers who are held up, and the brakes of buses.
+    /// The horns of drivers who are held up, the brakes of buses, and the doors of cars before a
+    /// school.
     fn hear_drivers(&mut self) {
         let (mut held, mut standing) = (BTreeSet::new(), BTreeSet::new());
         for car in self.traffic.heard() {
@@ -382,8 +388,13 @@ impl PlayServer {
             if car.at_stop {
                 standing.insert(car.id);
                 if !self.noise.standing.contains(&car.id) {
-                    self.noise
-                        .make(NoiseKind::AirBrake, car.place.to_ecef(), 0.0);
+                    // Who stops before a school lets somebody out, and has no brakes that hiss.
+                    let kind = if car.is_bus {
+                        NoiseKind::AirBrake
+                    } else {
+                        NoiseKind::Door
+                    };
+                    self.noise.make(kind, car.place.to_ecef(), 0.0);
                 }
             }
         }

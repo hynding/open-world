@@ -14,12 +14,14 @@ mod cab;
 mod crossings;
 mod makeup;
 
-pub(super) use cab::{Controls, DRIVEN_FASTER, Hands, ROLLS_M_S2, distance_words, limit_words};
+pub(super) use cab::{
+    Controls, DRIVEN_FASTER, Hands, ROLLS_M_S2, TRACK_ENDS, distance_words, limit_words,
+};
 
 use super::PlayServer;
 use super::struck::Oncoming;
 use super::traffic::{Cab, Carrier, OpenBus, car_body};
-use super::trams::{moved, off_line, rest_on, stops_within_m_s};
+use super::trams::{doors_shut_at_s, moved, off_line, rest_on, stops_within_m_s};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use crossings::Crossings;
@@ -249,10 +251,13 @@ struct Train {
     held_m: Option<f64>,
     /// Who drives it and what they do.
     driver: Option<(PeerId, Controls)>,
-    /// The last crossing the horn sounded for, and how long ago it did.
-    hooted: (Option<DVec3>, f64),
+    /// The crossings ahead that the horn has sounded for, and how long ago it last did, in
+    /// seconds.
+    hooted: (Vec<DVec3>, f64),
     /// The fastest it may go now, in metres per second.
     allowed_m_s: f64,
+    /// Whether the track ends before its nose.
+    at_the_end: bool,
 }
 
 /// The tracks and stations of a tile.
@@ -286,6 +291,8 @@ pub(super) struct Railway {
     met: BTreeSet<(u64, u64)>,
     /// Where horns have sounded since this was last asked.
     horns: Vec<DVec3>,
+    /// Where the doors of cars have opened or shut since.
+    doors: Vec<DVec3>,
     /// What the players who drive do, by the numbers of the trains.
     pub(super) controls: BTreeMap<u64, (PeerId, Controls)>,
     pub(super) watch: RailwayWatch,
@@ -522,6 +529,7 @@ impl Railway {
             is_waited_for: false,
             met: BTreeSet::new(),
             horns: Vec::new(),
+            doors: Vec::new(),
             controls: BTreeMap::new(),
             watch: RailwayWatch::default(),
         }
@@ -843,8 +851,9 @@ impl Railway {
             limits: Vec::new(),
             held_m: None,
             driver: None,
-            hooted: (None, 0.0),
+            hooted: (Vec::new(), 0.0),
             allowed_m_s: 0.0,
+            at_the_end: false,
         });
         self.trains.last_mut()
     }
@@ -1273,6 +1282,7 @@ impl Railway {
                 continue;
             };
             train.allowed_m_s = allowed_m_s;
+            train.at_the_end = at_the_end;
             let gives_up = train.waits_s > rules.gives_way_after_s.max(1.0) * GIVES_UP_AFTER;
             if !train.consist.stays_on(&self.rails) || (is_unseen && gives_up) {
                 leaving.push(index);
@@ -1290,7 +1300,11 @@ impl Railway {
                 continue;
             }
             if let Some((_, controls)) = train.driver {
+                let stood = train.stood_s.is_some();
                 train.stood_s = (at_stop && train.stands()).then_some(0.0);
+                if stood != train.stood_s.is_some() {
+                    self.doors.extend(train.doors_heard());
+                }
                 let wanted = controls.throttle;
                 let change_m_s2 = if wanted >= 0.0 {
                     // Left alone it slows down very little.
@@ -1312,13 +1326,18 @@ impl Railway {
                     }
                     continue;
                 }
-                if let Some(stood_s) = train.stood_s.as_mut() {
-                    *stood_s += dt;
-                    let is_ready = if train.turns {
-                        *stood_s >= rules.turns_round_s
+                if let Some(before_s) = train.stood_s {
+                    let stood_s = before_s + dt;
+                    train.stood_s = Some(stood_s);
+                    let stands_s = if train.turns {
+                        rules.turns_round_s
                     } else {
-                        *stood_s >= rules.stands_s
+                        rules.stands_s
                     };
+                    let is_ready = stood_s >= stands_s;
+                    if (before_s..stood_s).contains(&doors_shut_at_s(stands_s)) {
+                        self.doors.extend(train.doors_heard());
+                    }
                     if is_ready && train.turns && asks {
                         self.go_back(index);
                     } else if is_ready && !train.turns {
@@ -1336,6 +1355,7 @@ impl Railway {
                     train.turns = is_terminus;
                     train.waits_s = 0.0;
                     self.watch.stops += 1;
+                    self.doors.extend(train.doors_heard());
                     continue;
                 }
                 train.hooted.1 += dt;
@@ -1523,18 +1543,28 @@ impl Railway {
             let ahead = train.ahead(&self.rails, ahead_m, CROSSING_STEP_M);
             let hoots_m = train.speed_m_s * HORN_BEFORE_S;
             if !train.is_driven() && !train.stands() {
-                let coming = self.crossings.places().find(|place| {
-                    let is_new = train
-                        .hooted
-                        .0
-                        .is_none_or(|before| before.distance(*place) > OUT_OF_SIGHT_M * 0.3);
-                    is_new
-                        && ahead.iter().any(|(at_m, (at, _))| {
-                            *at_m < hoots_m && at.distance(*place) < AT_CROSSING_M
-                        })
+                // Those that lie close together are hooted for once, and each of them again only
+                // when the train comes back.
+                let is_ahead = |place: DVec3, within_m: f64| {
+                    (ahead.iter()).any(|(at_m, (at, _))| {
+                        *at_m < within_m && at.distance(place) < AT_CROSSING_M
+                    })
+                };
+                train
+                    .hooted
+                    .0
+                    .retain(|place| is_ahead(*place, f64::INFINITY));
+                let known = train.hooted.0.len();
+                let coming = (self.crossings.places())
+                    .filter(|place| !train.hooted.0.contains(place) && is_ahead(*place, hoots_m));
+                let coming: Vec<DVec3> = coming.collect();
+                let is_alone = coming.iter().any(|place| {
+                    let mut hooted = train.hooted.0.iter().take(known);
+                    hooted.all(|before| before.distance(*place) > OUT_OF_SIGHT_M * 0.3)
                 });
-                if let Some(place) = coming {
-                    train.hooted = (Some(place), 0.0);
+                train.hooted.0.extend(coming);
+                if is_alone {
+                    train.hooted.1 = 0.0;
                     self.horns
                         .extend(train.cars.first().map(|car| car.transform.translation));
                 }
@@ -1622,6 +1652,11 @@ impl Railway {
                 id: train.id,
                 name: if is_freight { "freight train" } else { "train" },
                 place,
+                heading_rad: if is_freight || train.is_driven() {
+                    front.heading_rad
+                } else {
+                    car.heading_rad
+                },
                 speed_m_s: train.speed_m_s,
                 doors,
                 is_open,
@@ -1707,6 +1742,14 @@ impl Railway {
 }
 
 impl Train {
+    /// Where the doors of its cars for people are heard, in Earth-centred metres.
+    fn doors_heard(&self) -> impl Iterator<Item = DVec3> + '_ {
+        use ow_session::StandIn::{CabCar, PassengerCar};
+        let cars = self.cars.iter();
+        cars.filter(|car| matches!(car.vehicle.kind, CabCar | PassengerCar))
+            .map(|car| car.transform.translation)
+    }
+
     /// Where someone stands who gets off by one of the doors of its cars for
     /// people.
     fn passenger_doors(&self) -> impl Iterator<Item = Geodetic> + '_ {
@@ -1804,6 +1847,9 @@ impl PlayServer {
             .step(dt, &watchers, context.world, context.ports.physics.as_mut());
         for at in std::mem::take(&mut self.railway.horns) {
             self.noise.make(NoiseKind::TrainHorn, at, 0.0);
+        }
+        for at in std::mem::take(&mut self.railway.doors) {
+            self.noise.make(NoiseKind::TrainDoors, at, 0.0);
         }
         if self.railway.ticks.is_multiple_of(CROSSINGS_EVERY_TICKS) {
             self.note_met_by_trains();

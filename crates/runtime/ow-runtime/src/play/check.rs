@@ -168,7 +168,9 @@ mod riders;
 mod rings;
 mod rip;
 mod roadside;
+mod rough_street;
 mod round;
+mod roundabout;
 mod sail;
 mod sandcastle;
 mod scooter;
@@ -188,6 +190,7 @@ mod solid;
 mod sound;
 mod sport;
 mod stands;
+mod station_bays;
 mod strike;
 mod stuck;
 mod sub;
@@ -367,7 +370,9 @@ pub use rewind::{RewindReport, check_rewind};
 pub use riders::{RidersReport, check_riders};
 pub use rip::{RipReport, check_rip};
 pub use roadside::{RoadsideReport, TowInReport, check_roadside, check_tow_in};
+pub use rough_street::{RoughStreetReport, check_rough_street};
 pub use round::{RoundReport, check_round};
+pub use roundabout::{RoundaboutReport, check_roundabout};
 pub use sail::{SailReport, check_sail};
 pub use sandcastle::{SandcastleReport, check_sandcastle};
 pub use scooter::{ScooterReport, check_scooter};
@@ -384,6 +389,7 @@ pub use solid::{SolidReport, check_solid};
 pub use sound::{SoundReport, check_sound};
 pub use sport::{SportReport, check_sport};
 pub use stands::{StandsReport, check_stands};
+pub use station_bays::{StationBaysReport, check_station_bays};
 pub use strike::{StrikeReport, check_strike};
 pub use stuck::{StuckReport, check_stuck};
 pub use sub::{SubReport, check_sub};
@@ -739,6 +745,11 @@ pub(super) struct Coast {
     has_many_houses: bool,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
+    /// How far from its middle the road round the roundabout to the north runs, in metres, if
+    /// there is one, with a street to each side of it.
+    roundabout_m: Option<f64>,
+    /// Whether the street has a crown and a hole in it.
+    is_rough: bool,
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
@@ -755,6 +766,13 @@ pub(super) struct Coast {
     /// A stair of a raised station, tall enough to move, that begins this many metres
     /// north of the start and climbs north to its platform.
     stair_north_m: Option<f64>,
+}
+
+/// Whether a hole in the made-up street is in the lane of whoever goes west from its middle, and
+/// far enough on for them to be under way.
+fn is_in_the_way_west(hole: &ow_built::Pothole) -> bool {
+    const ON_M: std::ops::Range<f64> = 40.0..80.0;
+    hole.left_m > 1.0 && ON_M.contains(&(STREET_REACH_M - hole.along_m))
 }
 
 impl Coast {
@@ -825,6 +843,8 @@ impl Coast {
             hangar_north_m: None,
             mole_north_m: None,
             crossroads: false,
+            roundabout_m: None,
+            is_rough: false,
             bridge: false,
             lit_road_north_m: None,
             pole_north_m: None,
@@ -967,6 +987,72 @@ impl Coast {
         let mut coast = Self::new()?;
         coast.crossroads = true;
         Ok(coast)
+    }
+
+    /// The coast with a roundabout whose road runs `radius_m` metres from its middle, and four
+    /// streets that lead to it.
+    fn with_roundabout(radius_m: f64) -> Result<Self, String> {
+        let mut coast = Self::new()?;
+        coast.roundabout_m = Some(radius_m);
+        Ok(coast)
+    }
+
+    /// The middle of the roundabout, in metres east and north of the start.
+    const ROUNDABOUT_AT_M: (f64, f64) = (-20.0, 110.0);
+
+    /// The roundabout, cut where its streets meet it, and those.
+    fn roundabout(&self, radius_m: f64) -> Vec<Road> {
+        let (east, north) = Self::ROUNDABOUT_AT_M;
+        let line = |points: &[(f64, f64)]| -> Vec<RoadPoint> {
+            points
+                .iter()
+                .map(|(east_m, north_m)| {
+                    let at = self.place(east + east_m, north + north_m);
+                    let (longitude, latitude) = (at.longitude_rad, at.latitude_rad);
+                    RoadPoint {
+                        point: GeoPoint::new(longitude.to_degrees(), latitude.to_degrees()),
+                        height_m: coast_height_m(north + north_m) as f32,
+                    }
+                })
+                .collect()
+        };
+        const PIECES: u32 = 6;
+        let mut roads = Vec::new();
+        for (quarter, reach_m) in [(0_u32, 200.0), (1, 110.0), (2, 180.0), (3, 105.0)] {
+            let on = |piece: u32| {
+                let turned = f64::from(quarter) + f64::from(piece) / f64::from(PIECES);
+                let (sine, cosine) = (turned * std::f64::consts::FRAC_PI_2).sin_cos();
+                (cosine, sine)
+            };
+            let round: Vec<(f64, f64)> = (0..=PIECES)
+                .map(on)
+                .map(|(east, north)| (east * radius_m, north * radius_m))
+                .collect();
+            let middle = self.place(east, north);
+            let (longitude, latitude) = (middle.longitude_rad, middle.latitude_rad);
+            roads.push(Road {
+                points: line(&round),
+                width_m: 6.0,
+                kind: RoadKind::Minor,
+                one_way: true,
+                round: Some(ow_built::Round {
+                    center: GeoPoint::new(longitude.to_degrees(), latitude.to_degrees()),
+                    radius_m: radius_m as f32,
+                }),
+                ..Road::default()
+            });
+            let out = on(0);
+            roads.push(Road {
+                points: line(&[
+                    (out.0 * reach_m, out.1 * reach_m),
+                    (out.0 * radius_m, out.1 * radius_m),
+                ]),
+                width_m: 9.0,
+                kind: RoadKind::Minor,
+                ..Road::default()
+            });
+        }
+        roads
     }
 
     /// The roads that meet, cut where they do, as the map's are.
@@ -1366,6 +1452,27 @@ impl Coast {
     /// The made-up street: straight, east to west, north of the start.
     fn street(&self) -> Road {
         self.street_like((0.0, STREET_NORTH_M), STREET_WIDTH_M, RoadKind::Residential)
+    }
+
+    /// The same with a crown, moved along until it has a hole in the lane that goes west.
+    fn rough_street(&self, id: TileId) -> Road {
+        const TRIES: u32 = 200;
+        let mut road = self.street();
+        for shift in 0..TRIES {
+            let at = (f64::from(shift) * 0.25, STREET_NORTH_M);
+            road = self.street_like(at, STREET_WIDTH_M, RoadKind::Residential);
+            road.crowns = vec![0.02; road.points.len()];
+            let mut tile = BuiltTile::empty(id);
+            tile.roads.push(road);
+            // As it is once it has been sent, for that is what holes are made from.
+            let sent = BuiltTile::decode(&tile.encode()).unwrap_or_else(|_| BuiltTile::empty(id));
+            let has_one = ow_built::potholes(&sent).iter().any(is_in_the_way_west);
+            road = tile.roads.pop().unwrap_or_default();
+            if has_one {
+                break;
+            }
+        }
+        road
     }
 
     /// A paved way north from where the first car stands.
@@ -1773,6 +1880,11 @@ impl Coast {
         {
             things.roads.extend(self.crossing_roads());
         }
+        if let Some(radius_m) = self.roundabout_m
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            things.roads.extend(self.roundabout(radius_m));
+        }
         for (kind, at_m) in [
             (FittingKind::Bench, self.bench_at_m),
             (FittingKind::Fountain, self.drinks_at_m.map(|at| at.0)),
@@ -1867,7 +1979,11 @@ impl Coast {
                 things.places.push(place);
             }
             if id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad) {
-                things.roads.push(self.street());
+                things.roads.push(if self.is_rough {
+                    self.rough_street(id)
+                } else {
+                    self.street()
+                });
                 if self.driveway {
                     things.roads.push(self.driveway());
                 }

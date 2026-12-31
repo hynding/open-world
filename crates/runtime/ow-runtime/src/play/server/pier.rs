@@ -839,7 +839,7 @@ impl PlayServer {
             }
             if let Some(hands) = played.filter(|_| works || by_player.is_some()) {
                 for event in game.step(&hands, dt) {
-                    let Some((noise, energy_j)) = heard_as(event) else {
+                    let Some((noise, energy_j)) = heard_as(kind, event) else {
                         continue;
                     };
                     self.noise.make(noise, at, energy_j);
@@ -1128,7 +1128,7 @@ impl Regular {
 }
 
 /// What is heard of something that happened in a game, and with how much energy, in joules.
-fn heard_as(event: PierEvent) -> Option<(NoiseKind, f64)> {
+fn heard_as(kind: PierGameKind, event: PierEvent) -> Option<(NoiseKind, f64)> {
     match event {
         PierEvent::Knocked => Some((NoiseKind::Struck(Material::Wood, Material::Wood), KNOCK_J)),
         PierEvent::Rung => Some((NoiseKind::Struck(Material::Glass, Material::Wood), KNOCK_J)),
@@ -1136,6 +1136,7 @@ fn heard_as(event: PierEvent) -> Option<(NoiseKind, f64)> {
         PierEvent::Scored(_) | PierEvent::Blip => Some((NoiseKind::GameBlip, 0.0)),
         PierEvent::Motor => Some((NoiseKind::Winch, 0.0)),
         PierEvent::Lost => Some((NoiseKind::GameLost, 0.0)),
+        PierEvent::Sent if kind == PierGameKind::Roller => Some((NoiseKind::BallRolls, 0.0)),
         PierEvent::Sent | PierEvent::Missed | PierEvent::Over => None,
     }
 }

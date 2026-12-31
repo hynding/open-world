@@ -1,7 +1,8 @@
-//! Fire engines and ambulances that stand before their station until somebody needs them, and
+//! Fire engines and ambulances that stand in their station or before it until somebody needs them, and
 //! drive out onto the road from there.
 
-use super::emergency::{LEAST_FROM_STATION_M, LaneKey, along_m_of};
+use super::bays::BayKey;
+use super::emergency::{LEAST_FROM_BAY_M, LEAST_FROM_STATION_M, LaneKey, along_m_of};
 use super::junctions::Turn;
 use super::{
     CarShape, PutOut, Service, Shapes, Traffic, TrafficCar, car_body, car_transform, look_of,
@@ -37,6 +38,8 @@ pub(super) struct Standing {
     spot: Spot,
     entity: Entity,
     body: Option<BodyId>,
+    /// The bay it stands in, if it is inside.
+    bay: Option<BayKey>,
 }
 
 /// Where one can stand before its station.
@@ -50,14 +53,20 @@ pub(in crate::play::server) struct Spot {
     /// Where on the road its front comes out.
     pub(in crate::play::server) kerb: Geodetic,
     /// The lane it turns onto, and how far along that it stands, in metres.
-    lane: (LaneKey, f64),
+    pub(super) lane: (LaneKey, f64),
 }
 
-fn shape_of(service: Service, shapes: &Shapes) -> CarShape {
+pub(super) fn shape_of(service: Service, shapes: &Shapes) -> CarShape {
     CarShape {
         size: service.size_m(shapes.car.size),
         ground_drop: shapes.car.ground_drop,
     }
+}
+
+/// Half the width and half the length of one of a service, in metres.
+pub(super) fn half_of(service: Service, shapes: &Shapes) -> (f64, f64) {
+    let size = shape_of(service, shapes).size;
+    (f64::from(size.x) * 0.5, f64::from(size.z) * 0.5)
 }
 
 impl Traffic {
@@ -69,8 +78,7 @@ impl Traffic {
         service: Service,
         shapes: &Shapes,
     ) -> Vec<Spot> {
-        let size = shape_of(service, shapes).size;
-        let half_m = (f64::from(size.x) * 0.5, f64::from(size.z) * 0.5);
+        let half_m = half_of(service, shapes);
         let mut lanes: Vec<(f64, LaneKey, f64)> = Vec::new();
         for (tile, list) in &self.lanes {
             for (number, lane) in list.iter().enumerate() {
@@ -124,10 +132,10 @@ impl Traffic {
         spots
     }
 
-    /// Has one stand before the station of a number, at a spot on the ground.
+    /// Has one stand before the station of a number, at a spot on the ground, or in a bay.
     pub(in crate::play::server) fn stand(
         &mut self,
-        (station, service, spot): (usize, Service, Spot),
+        (station, service, spot, bay): (usize, Service, Spot, Option<BayKey>),
         shapes: &Shapes,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
@@ -150,7 +158,61 @@ impl Traffic {
             spot,
             entity,
             body,
+            bay,
         });
+        if let Some(key) = bay {
+            self.fills_bay(key);
+        }
+    }
+
+    /// Has a vehicle that has backed into its bay stand there from now on.
+    pub(super) fn stands_again(&mut self, car: TrafficCar) {
+        let bay = self.bays.iter().find(|bay| Some(bay.key) == car.bay);
+        let Some((station, service, key, lane)) =
+            bay.map(|bay| (bay.station, bay.service, bay.key, bay.joins()))
+        else {
+            return;
+        };
+        self.standing.push(Standing {
+            station,
+            service,
+            spot: Spot {
+                place: car.place,
+                heading_rad: car.heading_rad,
+                half_m: car.half_m,
+                kerb: car.place,
+                lane,
+            },
+            entity: car.entity,
+            body: car.body,
+            bay: Some(key),
+        });
+        self.fills_bay(key);
+    }
+
+    /// Takes away those that stand in some bays.
+    pub(super) fn clear_bays_of(
+        &mut self,
+        bays: &[BayKey],
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        self.clear_standing(
+            |one| one.bay.is_some_and(|bay| bays.contains(&bay)),
+            world,
+            physics,
+        );
+    }
+
+    /// Where each stands and which way it faces, with half its width and length in metres.
+    pub(super) fn standing_poses(&self) -> impl Iterator<Item = (Geodetic, f64, (f64, f64))> {
+        let standing = self.standing.iter();
+        standing.map(|one| (one.spot.place, one.spot.heading_rad, one.spot.half_m))
+    }
+
+    /// How many stand inside.
+    pub(super) fn standing_inside(&self) -> usize {
+        self.standing.iter().filter(|one| one.bay.is_some()).count()
     }
 
     /// Whether one of a service stands before the station of a number.
@@ -172,8 +234,17 @@ impl Traffic {
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) {
+        self.clear_standing(|one| is_over(one.station), world, physics);
+    }
+
+    fn clear_standing(
+        &mut self,
+        is_over: impl Fn(&Standing) -> bool,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
         self.standing.retain(|one| {
-            let stays = !is_over(one.station);
+            let stays = !is_over(one);
             if !stays {
                 world.despawn(one.entity);
                 if let Some(body) = one.body {
@@ -218,6 +289,41 @@ impl Traffic {
             .map(|one| one.entity)
     }
 
+    /// The lane that the one of a service at the station at a place drives out onto, and how far
+    /// along it, in metres, if one stands there.
+    pub(super) fn standing_lane(
+        &self,
+        service: Service,
+        station: DVec3,
+    ) -> Option<((LaneKey, f64), bool)> {
+        let mut standing = self.standing.iter();
+        let one = standing.find(|one| {
+            let its = self.stations.get(one.station);
+            one.service == service && its.is_some_and(|(_, at)| *at == station)
+        })?;
+        Some((one.spot.lane, one.bay.is_some()))
+    }
+
+    /// Whether one who comes onto a lane there gets to `goal` by a way that is long enough and
+    /// not too long. `ways` are how far it is from the start of each lane, in metres. Who comes
+    /// out of a bay is seen to do so, and may be wanted just beyond.
+    pub(super) fn is_way_from(
+        &self,
+        ((from, gone_m), is_inside): ((LaneKey, f64), bool),
+        goal: LaneKey,
+        ways: &BTreeMap<LaneKey, f64>,
+    ) -> bool {
+        let least_m = if is_inside {
+            LEAST_FROM_BAY_M
+        } else {
+            LEAST_FROM_STATION_M
+        };
+        (is_inside || from != goal)
+            && ways.get(&from).is_some_and(|way_m| {
+                (least_m..=self.emergency.from_station_m).contains(&(way_m - gone_m))
+            })
+    }
+
     /// Has the one that stands before the station at a place drive out, if it is of the service
     /// and its road leads where it is wanted by a way of `ways` that is short enough. Gives the
     /// car, which has no errand yet.
@@ -229,23 +335,20 @@ impl Traffic {
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) -> Option<TrafficCar> {
-        let farthest_m = self.emergency.from_station_m;
         let index = self.standing.iter().position(|one| {
-            let (key, gone_m) = one.spot.lane;
             let is_its = self
                 .stations
                 .get(one.station)
                 .is_some_and(|(_, at)| *at == station);
             is_its
                 && one.service == service
-                && key != goal
-                && ways.get(&key).is_some_and(|way_m| {
-                    (LEAST_FROM_STATION_M..=farthest_m).contains(&(way_m - gone_m))
-                })
+                && self.is_way_from((one.spot.lane, one.bay.is_some()), goal, ways)
         })?;
         let (key, gone_m) = self.standing.get(index)?.spot.lane;
         let lane = self.lanes.get(&key.0)?.get(key.1)?;
-        let along_m = along_m_of(lane, gone_m + TURNS_OUT_IN_M);
+        let is_inside = self.standing.get(index)?.bay.is_some();
+        let turns_in_m = if is_inside { 0.0 } else { TURNS_OUT_IN_M };
+        let along_m = along_m_of(lane, gone_m + turns_in_m);
         let (at, heading_rad) = lane.place(along_m, lane.height_m(along_m))?;
         let one = self.standing.remove(index);
         let ride = service.ride();
@@ -264,6 +367,11 @@ impl Traffic {
             world,
             physics,
         );
+        self.watch.drove_out += 1;
+        if let Some(key) = one.bay {
+            self.begins_from_bay(&mut car, key);
+            return Some(car);
+        }
         let keeps_m = ride.keeps_m(lane);
         car.turn = Some(Turn::between(
             None,
@@ -274,7 +382,6 @@ impl Traffic {
         car.place = one.spot.place;
         car.heading_rad = one.spot.heading_rad;
         car.driver.speed_m_s = 0.0;
-        self.watch.drove_out += 1;
         Some(car)
     }
 }

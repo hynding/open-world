@@ -108,6 +108,20 @@ impl Clear {
         self.0.is_free((local.x, -local.z), clear_m)
     }
 
+    /// Whether a place in Earth-centred metres is inside a building or on a pier.
+    pub(super) fn is_indoors(&self, frame: &LocalFrame, at: DVec3) -> bool {
+        let local = frame.to_local(at);
+        let here = (local.x, -local.z);
+        let mut outlines = self.0.outlines.iter();
+        outlines.any(|corners| inside(corners, here))
+    }
+
+    /// The trees, at the height of the frame in Earth-centred metres.
+    pub(super) fn trees(&self, frame: &LocalFrame) -> impl Iterator<Item = DVec3> {
+        let trees = self.0.trees.iter();
+        trees.map(|(east, north)| frame.to_world(DVec3::new(*east, 0.0, -north)))
+    }
+
     /// Whether no tree is within `clear_m` metres of a place.
     pub(super) fn is_free_of_trees(&self, frame: &LocalFrame, at: Geodetic, clear_m: f64) -> bool {
         let local = frame.to_local(at.to_ecef());

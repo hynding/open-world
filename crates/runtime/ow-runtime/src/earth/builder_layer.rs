@@ -337,7 +337,7 @@ impl BuilderLayer {
     }
 
     /// See [`Builder::take_touched`].
-    pub(super) fn take_touched(&mut self) -> Option<bool> {
+    pub(super) fn take_touched(&mut self) -> Option<(bool, bool)> {
         self.builder.take_touched()
     }
 

@@ -113,6 +113,26 @@ pub enum NoiseKind {
     Charges,
     /// The driver of a train sounded its horn.
     TrainHorn,
+    /// The doors of a train or a tram open, or are about to shut.
+    TrainDoors,
+    /// The driver of a tram rang its bell.
+    TramBell,
+    /// A lift runs. It is said anew each second that it does.
+    LiftRuns,
+    /// The doors of a lift began to open or shut.
+    LiftDoors,
+    /// A lift has come to a floor.
+    LiftBell,
+    /// Somebody in a lift that is stuck rang for help.
+    LiftAlarm,
+    /// A door of a house or between two rooms was opened or shut.
+    RoomDoor,
+    /// An officer shouted at somebody.
+    Shout,
+    /// People who march called out together.
+    Chant,
+    /// The engine of an aeroplane missed.
+    Sputter,
     /// A bell was rung for a prize.
     PrizeBell,
     /// Something was touched on the screen of a game.
@@ -121,16 +141,16 @@ pub enum NoiseKind {
     GameLost,
     /// A balloon burst.
     BalloonPop,
-    /// People who march called out together.
-    Chant,
-    /// The engine of an aeroplane missed.
-    Sputter,
+    /// A wooden ball rolls up the lane of a game.
+    BallRolls,
+    /// The bell of a school rings.
+    SchoolBell,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 40] = [
+    const PLAIN: [(Self, Recipe); 50] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -165,12 +185,22 @@ impl NoiseKind {
         (Self::Pours, Recipe::Pour),
         (Self::Charges, Recipe::Charger),
         (Self::TrainHorn, Recipe::TrainHorn),
+        (Self::TrainDoors, Recipe::TrainDoors),
+        (Self::TramBell, Recipe::TramBell),
+        (Self::LiftRuns, Recipe::LiftMotor),
+        (Self::LiftDoors, Recipe::LiftDoors),
+        (Self::LiftBell, Recipe::LiftBell),
+        (Self::LiftAlarm, Recipe::LiftAlarm),
+        (Self::RoomDoor, Recipe::RoomDoor),
+        (Self::Shout, Recipe::Shout),
+        (Self::Chant, Recipe::Chant),
+        (Self::Sputter, Recipe::Sputter),
         (Self::PrizeBell, Recipe::PrizeBell),
         (Self::GameBlip, Recipe::GameBlip),
         (Self::GameLost, Recipe::GameLost),
         (Self::BalloonPop, Recipe::BalloonPop),
-        (Self::Chant, Recipe::Chant),
-        (Self::Sputter, Recipe::Sputter),
+        (Self::BallRolls, Recipe::BallRolls),
+        (Self::SchoolBell, Recipe::SchoolBell),
     ];
 
     fn numbers(self) -> [u8; 3] {

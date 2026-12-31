@@ -415,10 +415,14 @@ impl Block {
         Some((storey, stack.door))
     }
 
+    /// The rooms of the flats that stand open.
+    pub(crate) fn open_flats(&self) -> impl Iterator<Item = &Home> {
+        self.open.iter().map(|(_, home)| home)
+    }
+
     /// Every room there is to walk in: the halls from below, and then the flats.
     pub(crate) fn rooms(&self) -> impl Iterator<Item = &Home> {
-        let flats = self.open.iter().map(|(_, home)| home);
-        self.halls.iter().chain(flats)
+        self.halls.iter().chain(self.open_flats())
     }
 
     /// Every room there is to walk in, the halls from below and then the flats, with the walls

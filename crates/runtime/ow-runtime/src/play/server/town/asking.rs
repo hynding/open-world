@@ -127,6 +127,7 @@ fn work_at(hall: Hall) -> &'static str {
         Hall::Hotel => "I'm at the desk. I hand out keys and find lost socks.",
         Hall::School => "I teach history. The past keeps getting longer.",
         Hall::Salon => "I cut hair. People tell me everything.",
+        Hall::FireStation => "I'm a firefighter. Most calls are not even fires.",
     }
 }
 
@@ -170,6 +171,10 @@ fn sits_in(hall: Option<Hall>, which: u64) -> &'static str {
         Hall::Salon => of([
             "I'm next. Only a trim.",
             "I want something new. Maybe green?",
+        ]),
+        Hall::FireStation => of([
+            "I'm here to say thank you. They got my cat down.",
+            "I want to be a firefighter one day.",
         ]),
     }
 }

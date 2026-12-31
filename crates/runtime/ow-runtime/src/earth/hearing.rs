@@ -92,6 +92,8 @@ pub(crate) struct Surroundings {
     /// Where they were last worked out for, in Earth-centred metres, and
     /// how many frames ago.
     last: Option<(DVec3, u32)>,
+    /// What is underfoot there out of doors.
+    ground: Underfoot,
 }
 
 /// The ground a building covers, in square metres.
@@ -226,6 +228,14 @@ impl Surroundings {
             _ if self.is_indoors() => Shut::House,
             _ => Shut::Out,
         };
+        // Wherever a building stands, on whichever storey, it has a floor. That of a pier's
+        // halls is its deck.
+        let has_floor = self.around.shut == Shut::House && self.ground != Underfoot::Boards;
+        self.around.underfoot = if has_floor {
+            Underfoot::Floor
+        } else {
+            self.ground
+        };
         &mut self.around
     }
 
@@ -290,6 +300,7 @@ impl Surroundings {
                         f64::from(building.base_m),
                         f64::from(building.base_m + building.height_m),
                     ),
+                    is_a_hall: false,
                 });
             }
         }
@@ -305,6 +316,7 @@ impl Surroundings {
             blocks.push(Block {
                 corners: floor.map(|corner| (corner.x, -corner.z)).to_vec(),
                 height_m: (low_m, low_m + high_m),
+                is_a_hall: true,
             });
         }
         let mut trees: Vec<(f64, DVec3)> = standing
@@ -353,6 +365,7 @@ impl Surroundings {
         if around.echo > STREET_FROM {
             around.space = STREET;
         }
+        self.ground = around.underfoot;
         self.around = around;
         if self.is_indoors() {
             self.around.echo = ROOM_ECHO;
@@ -427,6 +440,7 @@ mod tests {
         surroundings.around.blocks = vec![Block {
             corners: vec![(-20.0, -10.0), (20.0, -10.0), (20.0, -20.0), (-20.0, -20.0)],
             height_m: (up - 2.0, up + 10.0),
+            is_a_hall: false,
         }];
         let frame = surroundings.around.frame;
         let sun = |south: f64, high: f64| {

@@ -5,7 +5,7 @@
 
 use crate::ClientPorts;
 use crate::errands::plain;
-use ow_built::{Road, runoff_mesh};
+use ow_built::{Pothole, Road, add_puddles, runoff_mesh};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
@@ -66,7 +66,7 @@ impl RunoffLayer {
 
     /// Shows the water about an eye at `eye`, in Earth-centred metres and `over_m` metres
     /// over the ground, `dt` seconds after the last time, in rain of so many millimetres an
-    /// hour, along those of `roads` that are near it.
+    /// hour, along those of `roads` that are near it and in the holes `potholes` gives.
     pub(crate) fn update<'a, I: Iterator<Item = &'a Road>>(
         &mut self,
         ports: &mut ClientPorts,
@@ -74,6 +74,7 @@ impl RunoffLayer {
         dt: f64,
         rain_mm_h: f64,
         roads: impl FnOnce() -> I,
+        potholes: impl FnOnce() -> Vec<Pothole>,
     ) {
         let render = ports.render.as_mut();
         let wanted = 1.0 - (-rain_mm_h.max(0.0) / FULL_FROM_MM_H).exp();
@@ -105,7 +106,9 @@ impl RunoffLayer {
         }
         self.since_s = 0.0;
         let place = Geodetic::from_ecef(eye);
-        let mesh = runoff_mesh(roads(), place, SEEN_M, f64::from(step) / STEPS);
+        let much = f64::from(step) / STEPS;
+        let mut mesh = runoff_mesh(roads(), place, SEEN_M, much);
+        add_puddles(&mut mesh, &potholes(), place, SEEN_M, much);
         self.erase(render);
         self.shown = Some((eye, step));
         if mesh.is_empty() {
@@ -182,7 +185,14 @@ mod tests {
         let mut ports = ClientPorts::null();
         let mut layer = RunoffLayer::default();
         let mut look = |ports: &mut ClientPorts, over_m, dt, rain| {
-            layer.update(ports, (eye, over_m), dt, rain, || std::iter::once(&road));
+            layer.update(
+                ports,
+                (eye, over_m),
+                dt,
+                rain,
+                || std::iter::once(&road),
+                Vec::new,
+            );
             (layer.much(), ports.render.stats().instances)
         };
         assert_eq!(look(&mut ports, 2.0, 0.1, 0.0), (0.0, 0));
