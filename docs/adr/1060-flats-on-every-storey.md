@@ -29,6 +29,9 @@ it were windows with nothing behind them.
 - **A flat upstairs is forgotten 20 seconds after the last player left its storey**, sooner than a
   house, so that whoever goes from storey to storey finds doors that open. It waits up to a minute
   where somebody is about to call the police, and stays while a player is in it.
+- **The view stays in the room.** Rooms tell of the walls inside the building, the flights of
+  stairs and the top of the lift (`InnerWall`), which stop the camera as outer walls did. Beside a
+  wall the picture begins as near as 0.12 m, and from inside a player's head they are not drawn.
 
 ## Consequences
 

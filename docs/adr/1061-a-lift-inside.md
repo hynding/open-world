@@ -15,7 +15,7 @@ inside. Buildings of flats now have halls over one another (1060).
   shaken.
 - **Its doors are things of their own** that slide, as the doors in homes are (0832): the walls of a
   whole tile are remade when a record changes, which is too much for a door. They are solid while
-  shut, and do not shut on anybody.
+  shut, and do not shut on anybody in the doorway; those inside are told what the lift waits for.
 - **It is called and sent as lifts are**: the use key before the doors calls it, and in the cabin
   opens a list of floors, with the roof where the building had a lift to it. Calls are kept in
   order. A ride takes as long as `LiftRules` say, and a power cut halts it as it does others.

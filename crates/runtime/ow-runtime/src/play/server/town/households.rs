@@ -16,7 +16,7 @@ use crate::play::server::bells::BellKind;
 use crate::play::server::breach::BuildingKey;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::{Caller, Deed, Offence, Stance, Standing, VisitRules, Welcome, is_asleep};
-use ow_built::{GeoPoint, HomeInside, HomeSpotKind, home_inside};
+use ow_built::{FLATS_ON_A_STOREY, GeoPoint, HomeInside, HomeSpotKind, home_inside};
 use ow_character::AT_EASE_C;
 use ow_destruction::Material;
 use ow_geo::Geodetic;
@@ -217,6 +217,15 @@ impl Household {
     }
 }
 
+/// What the log says of the floor a home is on, where that is not the lowest.
+fn floor_of((_, flat): HomeKey) -> String {
+    let storey = usize::from(flat.saturating_sub(1)) / FLATS_ON_A_STOREY;
+    if storey == 0 {
+        return String::new();
+    }
+    format!(", on floor {}", storey + 1)
+}
+
 /// The number of the home behind a front door. The doors of flats lie over one another.
 fn number_of(door: Geodetic, flat: u8) -> u64 {
     let place = homes::number_of(GeoPoint::new(door.longitude_deg(), door.latitude_deg()));
@@ -376,7 +385,8 @@ impl PlayServer {
             Welcome::Friend => "somebody let a friend who plays into their home",
             _ => "somebody let a player into their home",
         };
-        context.ports.telemetry.log(Severity::Info, "play", why);
+        let line = format!("{why}{}", floor_of(key));
+        context.ports.telemetry.log(Severity::Info, "play", &line);
     }
 
     /// Tells a player something at a door: in the list they have open there, if they do.
@@ -458,8 +468,9 @@ impl PlayServer {
             player.panel = Panel::Closed;
             player.said = Some((format!("{GIVES}{follows}"), seconds + SAID_FOR_S));
         }
-        let line = "a player broke the front door of a home open";
-        context.ports.telemetry.log(Severity::Info, "play", line);
+        let broke = "a player broke the front door of a home open";
+        let line = format!("{broke}{}", floor_of(key));
+        context.ports.telemetry.log(Severity::Info, "play", &line);
         None
     }
 

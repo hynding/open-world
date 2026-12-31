@@ -106,7 +106,8 @@ pub use fittings::{
     add_fittings, fittings,
 };
 pub use flats::{
-    Flat, FlatsInside, FlatsStorey, MOST_OPEN_FLATS, OPEN_HALL, flats_inside, open_flats, with_hall,
+    FLATS_ON_A_STOREY, Flat, FlatsInside, FlatsStorey, MOST_OPEN_FLATS, OPEN_HALL, flats_inside,
+    open_flats, with_hall,
 };
 pub use foot_shade::{cornice_shade_mesh, foot_shade_mesh};
 pub use forecourt::{Forecourt, PumpBay, forecourts};

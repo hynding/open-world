@@ -33,6 +33,8 @@ type Plan = (f64, f64);
 /// says of its garage. Two numbers of so many bits follow one another, each that of a flat or 0.
 const OPEN_FLATS: u32 = GARAGE_UP + MOST_GARAGE_UP.count_ones();
 const FLAT_BITS: u32 = 6;
+/// How many flats there are on a storey at most: flats are numbered from below, so many a storey.
+pub const FLATS_ON_A_STOREY: usize = 2;
 /// How many flats of one building stand open at once at most.
 pub const MOST_OPEN_FLATS: usize = 2;
 /// The bit of a building's record that says its street door leads into a hall with flats off it,
@@ -142,7 +144,7 @@ pub fn open_flats(lost: u64) -> Option<[u8; MOST_OPEN_FLATS]> {
 /// Which storey a flat is on, and which of the two there it is, from its number.
 fn place_of(flat: u8) -> Option<(usize, usize)> {
     let index = usize::from(flat.checked_sub(1)?);
-    Some((index / 2, index % 2))
+    Some((index / FLATS_ON_A_STOREY, index % FLATS_ON_A_STOREY))
 }
 
 /// Where the halls are.
@@ -469,7 +471,7 @@ impl Block {
             ((CABIN_M.0, cabin_far_m), (CABIN_M.1, cabin_far_m)),
         ];
         let is_open = |side: usize| {
-            let number = u8::try_from(storey * 2 + side + 1);
+            let number = u8::try_from(storey * FLATS_ON_A_STOREY + side + 1);
             number.is_ok_and(|number| self.is_open(number))
         };
         let has_passage = self.stacks.iter().flatten().any(|it| it.door.across);
@@ -558,7 +560,7 @@ impl Block {
         (0..self.halls.len()).flat_map(move |storey| {
             (0..2)
                 .filter(|side| self.stacks[*side].is_some())
-                .filter_map(move |side| u8::try_from(storey * 2 + side + 1).ok())
+                .filter_map(move |side| u8::try_from(storey * FLATS_ON_A_STOREY + side + 1).ok())
         })
     }
 
