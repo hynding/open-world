@@ -59,6 +59,17 @@ const FAR_TALLER: f64 = 1.25;
 /// leaves are then at the ground or a little under it, however uneven the mass is.
 const SHRUB_HALF: f64 = 0.72;
 
+/// Shrubs that reach farther than this, in metres, are drawn close by as several masses: one that
+/// has this share of the whole reach, and so many round it with that share.
+const BROAD_FROM_M: f64 = 1.0;
+const MAIN_LOBE: f64 = 0.75;
+const SIDE_LOBE: f64 = 0.5;
+const SIDE_LOBES: u32 = 3;
+/// How many sides and rings one of the masses round the main one has.
+const SIDE_LOBE_SIDES: (usize, usize) = (4, 1);
+/// The share of the single sprays that such a shrub keeps, since its masses break its outline.
+const BROAD_SPRAYS: f64 = 0.5;
+
 /// How much of the slope of the ground the top of a shrub takes on, as a share. From near it is seen
 /// to grow upward, and from afar it stands for all the brush round it. Its lowest leaves lie along
 /// the whole of the slope, or daylight would show under them on the lower side.
@@ -487,9 +498,39 @@ fn add_plant(
                 top_m: foot.y + height,
                 sway: 0.12,
             };
-            mesh.blob(&blob, detail, paint, rng);
+            let is_broad = near && blob.radius_m > BROAD_FROM_M;
+            if is_broad {
+                // A broad bush is several that have grown into one another.
+                mesh.blob(
+                    &Blob {
+                        radius_m: blob.radius_m * MAIN_LOBE,
+                        ..blob
+                    },
+                    detail,
+                    paint,
+                    rng,
+                );
+                let first_way = rng.range(0.0, TAU);
+                for side in 0..SIDE_LOBES {
+                    let way = first_way + TAU * f64::from(side) / f64::from(SIDE_LOBES);
+                    let out = DVec3::new(way.sin(), 0.0, -way.cos()) * blob.radius_m;
+                    let lower = rng.range(0.5, 0.85);
+                    let lobe = Blob {
+                        middle: foot
+                            + out * (1.0 - SIDE_LOBE)
+                            + DVec3::Y * (height * lower * (1.0 - SHRUB_HALF)),
+                        radius_m: blob.radius_m * SIDE_LOBE,
+                        half_m: half * lower,
+                        ..blob
+                    };
+                    mesh.mass(&lobe, SIDE_LOBE_SIDES, paint, true, rng);
+                }
+            } else {
+                mesh.blob(&blob, detail, paint, rng);
+            }
             if near {
-                let leaves = (20.0 * look.leafiness + 4.0) as usize;
+                let share = if is_broad { BROAD_SPRAYS } else { 1.0 };
+                let leaves = ((20.0 * look.leafiness + 4.0) * share) as usize;
                 mesh.sprinkle(
                     &blob,
                     leaves,
