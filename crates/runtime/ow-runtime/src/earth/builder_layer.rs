@@ -310,6 +310,18 @@ impl BuilderLayer {
         self.flight.is_some()
     }
 
+    /// Where the camera of whoever builds is, in Earth-centred metres, while they are at it.
+    pub(super) fn eye(&self) -> Option<DVec3> {
+        self.flight
+            .as_ref()
+            .map(|flight| flight.pose.position.to_ecef())
+    }
+
+    /// See [`Builder::take_touched`].
+    pub(super) fn take_touched(&mut self) -> Option<bool> {
+        self.builder.take_touched()
+    }
+
     /// Whether that camera is being turned with the pointer.
     pub(super) fn is_looking(&self) -> Option<bool> {
         self.flight.as_ref().map(Flight::is_looking)
@@ -401,6 +413,12 @@ impl BuilderLayer {
                     }
                 };
                 deeds.extend(self.builder.tool(key, store.as_deref_mut()));
+                // A house put down near by would otherwise be all there is to see.
+                let back = -flight.along(context.viewport, lens_rad, None);
+                let eye = flight.pose.position.to_ecef();
+                if let Some(eye) = self.builder.way_out(eye, back, site) {
+                    flight.pose.position = Geodetic::from_ecef(eye);
+                }
             }
         }
         if self.builder.is_flying() && self.flight.is_none() {

@@ -263,7 +263,8 @@ impl Shallows {
 }
 
 /// The part of a surface with [`Grain`] that is too steep for soil to lie on: layers of
-/// rock and earth, one over another, with gullies the rain has cut down through them.
+/// rock and earth, one over another, with gullies the rain has cut down through them. Where
+/// the mesh has colours, their opacity is how much of the light of day comes to the rock.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bluffs {
     /// The way up, along the world's axes, of length 1.

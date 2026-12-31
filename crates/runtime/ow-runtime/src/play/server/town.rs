@@ -10,6 +10,7 @@
 mod aim;
 mod asking;
 mod block;
+
 mod brawl;
 mod buskers;
 mod chats;
@@ -22,6 +23,7 @@ mod fares;
 pub(super) mod festive;
 mod film;
 mod fixtures;
+mod flats;
 mod grip;
 pub(super) mod guises;
 mod halls;
@@ -70,6 +72,8 @@ pub(super) use fares::Shift;
 pub(super) use film::Extra;
 pub use fixtures::FixtureWatch;
 pub(super) use fixtures::Fixtures;
+pub(super) use flats::Blocks;
+pub use flats::{FlatsWatch, OpenFlats};
 pub use halls::HallWatch;
 pub(super) use households::Households;
 pub use households::{VisitWatch, VisitedHome};
@@ -279,6 +283,11 @@ pub(super) enum Panel {
         house: House,
         doing: AtHome,
         said: String,
+    },
+    /// The buttons in the lift of a building of flats, and which page of them.
+    Lift {
+        block: super::breach::BuildingKey,
+        page: usize,
     },
     /// The game of chess the player sits at, and the squares picked for the next move:
     /// each column and row, 0 to 7.
@@ -2220,6 +2229,7 @@ impl PlayServer {
                 Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
                 Panel::Ask { whom, .. } => self.town.is_by_whom(player, *whom),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
+                Panel::Lift { block, .. } => Self::is_at_buttons(&self.blocks, player, *block),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
                     player.driving.is_none()
                         && apart(player.place, unit.place).0 <= super::CAR_REACH_M + 1.0
@@ -2441,6 +2451,10 @@ impl PlayServer {
             }
             Panel::House { house, doing, .. } => {
                 self.choose_at_house(peer, (house, doing), line, context);
+            }
+            Panel::Lift { block, page } => {
+                let seconds = context.clock.simulated_seconds();
+                self.choose_button(peer, (block, page), line, seconds);
             }
         }
     }
@@ -2752,6 +2766,7 @@ impl PlayServer {
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::Pet { pet, said } => self.pet_lines(player, *pet, said),
             Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
+            Panel::Lift { block, page } => self.button_lines(*block, *page),
             Panel::Shop {
                 shop,
                 said,

@@ -5,8 +5,10 @@ use crate::{ModSound, ModsHere};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform};
 use ow_port_audio::Space;
+use ow_props::Prop;
 use ow_session::{NetId, PlayerStatus, Snapshot};
 use ow_sound::{Noise, Recipe};
+use ow_terrain::CaveNear;
 use std::collections::BTreeSet;
 
 /// What lies under someone's feet, as it sounds.
@@ -21,6 +23,8 @@ pub enum Underfoot {
     Sand,
     /// Open ground.
     Grass,
+    /// Bare rock, as on the floor of a cave.
+    Rock,
 }
 
 /// A creek near by with water in it.
@@ -100,6 +104,13 @@ pub struct Around {
     pub town: f32,
     /// What is on fire, in Earth-centred metres.
     pub fires: Vec<DVec3>,
+    /// The cave the player is in, or one near by.
+    pub cave: Option<CaveNear>,
+    /// The things near by that hum, tick or play while there is power, and where each stands,
+    /// in Earth-centred metres. What makes no sound may be among them.
+    pub machines: Vec<(Prop, DVec3)>,
+    /// The same of what mods and players have put down.
+    pub placed: Vec<(Prop, DVec3)>,
 }
 
 impl Default for Around {
@@ -121,6 +132,9 @@ impl Default for Around {
             trees: Vec::new(),
             town: 0.0,
             fires: Vec::new(),
+            cave: None,
+            machines: Vec::new(),
+            placed: Vec::new(),
         }
     }
 }
@@ -129,6 +143,18 @@ impl Default for Around {
 /// metres.
 const HANGS_WITHIN_M: f64 = 1.0;
 const INSIDE_M: f64 = 1.5;
+
+/// So far into a cave hardly anything is left of what is all around outside, in metres, and
+/// what that is less by there, in decibels.
+const CAVE_SHUTS_M: f64 = 13.0;
+const CAVE_SHUTS_DB: f32 = 20.0;
+/// The same for what sounds at one place outside, and the pitch nothing is left above of it,
+/// in hertz.
+const FROM_OUTSIDE_DB: f32 = 13.0;
+const FROM_OUTSIDE_HZ: (f32, f32) = (12_000.0, 1_400.0);
+/// How far from the line between the ends of a cave what is in it may be, over half its
+/// width, in metres: caves bend.
+const BENDS_M: f64 = 2.5;
 
 /// Where along the way from `a` to `b` a wall from `c` to `d` crosses it, 0
 /// to 1, if it does.
@@ -150,6 +176,38 @@ impl Around {
     pub fn local(&self, place: DVec3) -> (f64, f64, f64) {
         let local = self.frame.to_local(place);
         (local.x, -local.z, local.y)
+    }
+
+    /// How shut off from the open the player is by the rock of a cave they are in, 0 to 1.
+    pub fn deep_in_cave(&self) -> f32 {
+        let in_m = self.cave.and_then(|cave| cave.in_m);
+        in_m.map_or(0.0, |in_m| (in_m / CAVE_SHUTS_M).clamp(0.0, 1.0) as f32)
+    }
+
+    /// What is all around outside is so much louder where the player is, in decibels: less
+    /// than nothing. `house_db` is that of the walls of a house or the windows of a car.
+    pub(super) fn ambience_db(&self, house_db: f32) -> f32 {
+        if self.shut == Shut::Out {
+            -CAVE_SHUTS_DB * self.deep_in_cave()
+        } else {
+            house_db
+        }
+    }
+
+    /// What the rock takes from something that sounds at a place, in decibels, and the pitch
+    /// it leaves nothing above, in hertz, if the player is in a cave and it is not.
+    pub(super) fn rock_takes(&self, place: DVec3) -> Option<(f32, f32)> {
+        let deep = self.deep_in_cave();
+        let cave = self.cave.filter(|_| deep > 0.0)?;
+        let (mouth, end) = (cave.mouth.to_ecef(), cave.end.to_ecef());
+        let way = end - mouth;
+        let along = ((place - mouth).dot(way) / way.dot(way).max(1e-6)).clamp(0.0, 1.0);
+        let aside_m = place.distance(mouth + way * along);
+        let (bright_hz, dull_hz) = FROM_OUTSIDE_HZ;
+        (aside_m > cave.mouth_m[0].max(cave.mouth_m[1]) * 0.5 + BENDS_M).then(|| {
+            let hz = bright_hz * (dull_hz / bright_hz).powf(deep);
+            (FROM_OUTSIDE_DB * deep, hz)
+        })
     }
 
     /// Whether a wall stands between the player and a place.

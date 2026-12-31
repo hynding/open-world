@@ -14,7 +14,7 @@ use ow_port_audio::AudioBus;
 use ow_session::{Appearance, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
-use ow_vehicles::CarKind;
+use ow_vehicles::{CarKind, has_flat_tyres};
 
 /// How much quieter an engine is to whoever sits behind it with the windows
 /// up, in decibels, and how much louder than a metre away to whoever sits on
@@ -57,6 +57,8 @@ const AIR_FROM_M_S: f32 = 5.0;
 /// be without taking any, in metres per second.
 const STROKE_EVERY_S: f64 = 1.3;
 const STROKES_FROM_M_S: f32 = 0.4;
+/// How much of flat tyres comes up through the floor of a car, in decibels.
+const FLAT_DB: f32 = -10.0;
 /// Two tyres on loose ground, against four, in decibels.
 const TWO_WHEELS_DB: f32 = -5.0;
 
@@ -105,12 +107,14 @@ pub(super) fn tyres(speed_m_s: f32, wetness: f64, ground: Ground) -> Option<Soun
 
 fn step_on(underfoot: Underfoot, wetness: f64, is_in_creek: bool) -> Recipe {
     match underfoot {
-        Underfoot::Sand | Underfoot::Grass if is_in_creek => Recipe::StepWet,
+        Underfoot::Sand | Underfoot::Grass | Underfoot::Rock if is_in_creek => Recipe::StepWet,
         Underfoot::Boards => Recipe::StepBoards,
         Underfoot::Sand => Recipe::StepSand,
         Underfoot::Paving | Underfoot::Grass if wetness > SPLASHES_FROM => Recipe::StepWet,
         Underfoot::Paving => Recipe::StepPaving,
         Underfoot::Grass => Recipe::StepGrass,
+        // The rain does not come in to a cave.
+        Underfoot::Rock => Recipe::StepStone,
     }
 }
 
@@ -292,6 +296,15 @@ impl Own {
                 }
                 if let Some(tyres) = tyres(speed, status.weather.wetness, status.ground) {
                     hold("own tyres", tyres.louder(IN_CAR_DB - 6.0));
+                }
+                if has_flat_tyres(status.stages) && speed > 0.5 {
+                    let recipe = Recipe::FlatTyre;
+                    let fast_db = with_speed(recipe, speed, 18.0).min(6.0);
+                    let slaps = Sounding::here(recipe).louder(FLAT_DB + fast_db);
+                    hold(
+                        "own flat",
+                        slaps.pitched((speed / recipe.made_at()).clamp(0.3, 2.0)),
+                    );
                 }
                 air_db = Some(-16.0);
             }

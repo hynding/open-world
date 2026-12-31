@@ -1,5 +1,5 @@
 //! Finds room for something wide to stand: away from buildings, trees and
-//! traffic, on ground that is nearly level.
+//! traffic, on ground that is nearly level and holds no pool.
 
 use super::PlayServer;
 use super::craft::Craft;
@@ -171,8 +171,8 @@ impl PlayServer {
             }
             let taken =
                 taken.get_or_insert_with(|| self.taken_around(first, LOOKED_WITHIN_M + clear_m));
-            if taken.is_free(spot, clear_m) {
-                let at = place(spot);
+            let at = place(spot);
+            if taken.is_free(spot, clear_m) && !self.is_by_a_pool(at, clear_m) {
                 return Room::At(Geodetic::new(at.latitude_rad, at.longitude_rad, height_m));
             }
         }

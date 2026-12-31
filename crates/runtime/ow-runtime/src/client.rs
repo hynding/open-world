@@ -424,6 +424,12 @@ impl ClientContext<'_> {
         self.aside.unseen = unseen.into_iter().collect();
     }
 
+    /// Leaves one figure out of what is drawn of this frame: the player's own, where the view is
+    /// from inside its head.
+    pub(crate) fn leave_out(&mut self, unseen: NetId) {
+        self.aside.unseen.push(unseen);
+    }
+
     /// Has another moment drawn in the next frame, in place of the world, which waits if it
     /// can. All that is asked of this context then is answered as it was in that moment.
     pub(crate) fn show_moment(&mut self, shown: Shown) {

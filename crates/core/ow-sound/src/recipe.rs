@@ -265,6 +265,49 @@ pub enum Recipe {
     Parrot,
     /// An animal that eats something crisp out of a hand.
     Crunch,
+    /// A drop that falls into a pool in a cave.
+    Drip,
+    /// Wind over the mouth of a cave.
+    Moan,
+    /// A wave that runs into a cave by the sea, slams on its end and gurgles out.
+    Surge,
+    /// A shoe on bare rock.
+    StepStone,
+    /// Heavy rain some way off, before it is here.
+    Downpour,
+    /// Sand and dust that the wind drives along.
+    Grit,
+    /// Cicadas in the brush on a hot day.
+    Cicadas,
+    /// A large building coming down, or a wing of one.
+    GreatFall,
+    /// The steel frame of a large building that is about to give way.
+    Groan,
+    /// A flat tyre that slaps the road, at [`Recipe::made_at`]
+    /// metres a second.
+    FlatTyre,
+    /// A tyre that bursts, and its air going out.
+    Burst,
+    /// A starter motor that turns an engine which does not catch.
+    Cranking,
+    /// Steam out of the engine of a car that has boiled over.
+    Steam,
+    /// A pump that fills a car up, for a little over a second.
+    FuelPump,
+    /// A can that is emptied into a tank, for a little over a second.
+    Pour,
+    /// One turn of the handle of a car jack.
+    Jack,
+    /// An electric car being charged, for a little over a second.
+    Charger,
+    /// Something put down where it is to stand.
+    PutDown,
+    /// The hum of a refrigerator or of the coolers in a shop.
+    Compressor,
+    /// A large clock.
+    Clockwork,
+    /// An arcade machine that nobody plays.
+    Arcade,
     /// The horn of a locomotive: five trumpets at once.
     TrainHorn,
     /// The wheels of a train on its rails, at [`Recipe::made_at`] metres a second.
@@ -305,7 +348,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 128] = [
+        const PLAIN: [Recipe; 149] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -427,6 +470,27 @@ impl Recipe {
             Purr,
             Parrot,
             Crunch,
+            Drip,
+            Moan,
+            Surge,
+            StepStone,
+            Downpour,
+            Grit,
+            Cicadas,
+            GreatFall,
+            Groan,
+            FlatTyre,
+            Burst,
+            Cranking,
+            Steam,
+            FuelPump,
+            Pour,
+            Jack,
+            Charger,
+            PutDown,
+            Compressor,
+            Clockwork,
+            Arcade,
             TrainHorn,
             TrainWheels,
             CrossingBell,
@@ -502,6 +566,15 @@ impl Recipe {
                 | FireHorn
                 | DirtBike
                 | Mudflow
+                | Moan
+                | Downpour
+                | Grit
+                | Cicadas
+                | FlatTyre
+                | Steam
+                | Compressor
+                | Clockwork
+                | Arcade
                 | TrainWheels
                 | CrossingBell
         )
@@ -643,6 +716,27 @@ impl Recipe {
             Purr => 52.0,
             Parrot => 80.0,
             Crunch => 56.0,
+            Drip => 60.0,
+            Moan => 66.0,
+            Surge => 98.0,
+            StepStone => 57.0,
+            Downpour => 60.0,
+            Grit => 56.0,
+            Cicadas => 54.0,
+            GreatFall => 136.0,
+            Groan => 108.0,
+            FlatTyre => 86.0,
+            Burst => 118.0,
+            Cranking => 82.0,
+            Steam => 70.0,
+            FuelPump => 70.0,
+            Pour => 66.0,
+            Jack => 72.0,
+            Charger => 52.0,
+            PutDown => 62.0,
+            Compressor => 50.0,
+            Clockwork => 46.0,
+            Arcade => 66.0,
             // 110 decibels at 30 m is what a locomotive's horn has to be at most.
             TrainHorn => 136.0,
             TrainWheels => 92.0,
@@ -678,6 +772,7 @@ impl Recipe {
             Rolling => 4.0,
             TrainWheels => 15.0,
             Swash => 1.5,
+            FlatTyre => 8.0,
             _ => 1.0,
         }
     }
@@ -916,6 +1011,28 @@ impl Recipe {
             TrainWheels => like((2.0, 6.0), (100.0, 1_200.0), (0.0, 0.7)),
             CrossingBell => like((1.0, 4.0), (600.0, 3_000.0), (0.0, 0.3)),
 
+            // The bubble that a drop takes under rings at about a thousand hertz.
+            Drip => pitched((0.1, 0.5), (700.0, 3_000.0), (800.0, 1_800.0), (0.0, 0.4)),
+            Moan => like((6.0, 20.0), (120.0, 500.0), (0.0, 0.3)),
+            Surge => like((3.5, 8.0), (60.0, 1_200.0), (0.0, 0.5)),
+            StepStone => like((0.08, 0.4), (500.0, 3_500.0), (0.0, 0.9)),
+            Downpour => like((8.0, 30.0), (300.0, 1_400.0), (0.02, 0.9)),
+            Grit => like((6.0, 20.0), (3_500.0, 8_000.0), (0.2, 1.0)),
+            Cicadas => like((4.0, 15.0), (4_500.0, 7_500.0), (0.0, 0.6)),
+            GreatFall => like((8.0, 14.0), (50.0, 800.0), (0.0, 0.5)),
+            Groan => like((2.0, 5.0), (150.0, 1_200.0), (0.0, 0.4)),
+            FlatTyre => like((1.5, 3.0), (120.0, 1_000.0), (0.0, 0.6)),
+            Burst => like((0.6, 2.5), (150.0, 2_500.0), (0.0, 0.8)),
+            Cranking => like((1.5, 3.5), (150.0, 1_500.0), (0.0, 0.5)),
+            Steam => like((2.0, 10.0), (2_500.0, 7_000.0), (0.1, 1.0)),
+            FuelPump => like((1.0, 1.4), (200.0, 1_500.0), (0.0, 0.5)),
+            Pour => like((1.0, 1.4), (220.0, 1_500.0), (0.0, 0.5)),
+            Jack => like((0.6, 1.4), (500.0, 2_200.0), (0.0, 0.5)),
+            Charger => like((1.0, 1.4), (200.0, 1_100.0), (0.0, 0.3)),
+            PutDown => like((0.15, 0.6), (130.0, 800.0), (0.0, 0.4)),
+            Compressor => like((2.0, 10.0), (110.0, 600.0), (0.0, 0.3)),
+            Clockwork => like((1.9, 2.1), (800.0, 3_500.0), (0.0, 0.6)),
+            Arcade => like((4.0, 15.0), (500.0, 2_500.0), (0.0, 0.3)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
             Coins => like((0.2, 1.2), (2_500.0, 9_000.0), (0.0, 0.4)),
@@ -995,6 +1112,11 @@ impl Recipe {
             Parrot => "a parrot",
             Gale => "the wind howling",
             Bubbles => "bubbles",
+            Surge => "a wave booming in a cave",
+            GreatFall => "a large building coming down",
+            Groan => "steel groaning",
+            Burst => "a tyre bursting",
+            Cranking => "an engine that will not start",
             Fire => "fire crackling",
             Quake => "the ground rumbling",
             Jet => "a jetpack",
@@ -1115,6 +1237,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 122 + 28);
+        assert_eq!(Recipe::all().count(), 143 + 28);
     }
 }

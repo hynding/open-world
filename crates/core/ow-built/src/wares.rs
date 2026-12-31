@@ -9,6 +9,7 @@ use crate::mesh::{BuiltMesh, linear};
 use crate::shopfront::{Front, HEIGHT_M};
 use ow_math::{SeededRng, Vec3};
 use ow_props::{Prop, Solid};
+use std::rc::Rc;
 
 /// What a shop sells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,6 +390,13 @@ impl Wares {
     }
 }
 
+impl Stand {
+    /// Whether it is one of coolers, which hum.
+    pub(crate) fn has_coolers(self) -> bool {
+        matches!(self, Self::Pieces(_, wares) if wares.iter().any(|ware| ware.prop == Prop::DrinksCooler))
+    }
+}
+
 /// How far from the wall goods begin, and how deep they may be, in metres: in a window and
 /// inside. What is deeper is drawn flatter.
 const WINDOW_M: (f64, f64) = (0.07, 0.19);
@@ -409,7 +417,6 @@ pub(crate) const MOST_TRIANGLES: (usize, usize) = (8_000, 12_000);
 
 /// A model that is ready to be put on a shelf: its middle at zero, its back at zero too and
 /// its front away from the wall.
-#[derive(Clone)]
 struct Ready {
     solid: Solid,
     wide_m: f64,
@@ -484,7 +491,10 @@ impl Counter<'_> {
     ) {
         let (rise_m, wares) = match stand {
             Stand::Pieces(up, wares) => {
-                let things = wares.iter().cycle().map(|ware| ware.ready(deep_m, rng));
+                let things = wares
+                    .iter()
+                    .cycle()
+                    .map(|ware| Rc::new(ware.ready(deep_m, rng)));
                 let row = self.row_of(things, most);
                 self.put_row(mesh, &row, (up, near));
                 return;
@@ -504,11 +514,11 @@ impl Counter<'_> {
                 out: (near.min(INSIDE_M.0), near + deep_m),
             }
             .add(mesh, self.wall, 1.0, linear(WOOD, 1.0));
-            // Some of each, side by side.
+            // Some of each, side by side: one model, put down several times.
             let things = wares.iter().cycle().skip(first).flat_map(|ware| {
                 let thing = ware.ready(deep_m, rng);
                 let many = (ROW_M / thing.step_m()).floor() as usize;
-                std::iter::repeat_n(thing, many.clamp(1, MOST_IN_A_ROW))
+                std::iter::repeat_n(Rc::new(thing), many.clamp(1, MOST_IN_A_ROW))
             });
             let row = self.row_of(things, most / count as usize);
             self.put_row(mesh, &row, (up + SHELF_M, near));
@@ -517,7 +527,7 @@ impl Counter<'_> {
     }
 
     /// As many of these as have room side by side and weigh no more than `most` triangles.
-    fn row_of(&self, things: impl Iterator<Item = Ready>, most: usize) -> Vec<Ready> {
+    fn row_of(&self, things: impl Iterator<Item = Rc<Ready>>, most: usize) -> Vec<Rc<Ready>> {
         let wide_m = self.across.1 - self.across.0;
         let (mut taken_m, mut drawn) = (0.0, 0);
         things
@@ -531,7 +541,7 @@ impl Counter<'_> {
     }
 
     /// Puts things side by side with as much room between all of them.
-    fn put_row(&self, mesh: &mut BuiltMesh, row: &[Ready], (up, near): (f64, f64)) {
+    fn put_row(&self, mesh: &mut BuiltMesh, row: &[Rc<Ready>], (up, near): (f64, f64)) {
         let taken_m: f64 = row.iter().map(|thing| thing.wide_m).sum();
         let between = (self.across.1 - self.across.0 - taken_m) / (row.len() + 1) as f64;
         let mut from = self.across.0 + between;

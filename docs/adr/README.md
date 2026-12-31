@@ -495,6 +495,7 @@ core crate, and any exception to the engineering standards.
 | [0991](0991-ordinary-mishaps-do-not-end-an-outing.md) | Ordinary mishaps do not end an outing: walls, bills, beach take-offs, warnings |
 | [0992](0992-no-garage-over-a-front-door.md) | No garage over a front door |
 | [1000](1000-touch-buttons-keep-clear-of-the-words.md) | Buttons under the thumbs and words on the screen make room for each other |
+| [1010](1010-caves-and-leaning-rocks-are-part-of-the-terrain-tile.md) | Caves, arches and leaning rocks are part of the terrain tile, as tunnels are |
 | [1020](1020-others-are-drawn-on-a-steady-clock.md) | Others are drawn on a steady clock, as late as messages usually are |
 | [1021](1021-the-server-sends-what-the-line-carries.md) | The server sends each player what their line carries |
 | [1022](1022-speech-waits-as-long-as-it-must.md) | Speech is held as long as its frames are late, and said twice to those who lose some |
@@ -506,6 +507,12 @@ core crate, and any exception to the engineering standards.
 | [1040](1040-a-piece-can-be-a-model-of-the-library.md) | A piece of a model can be a model of the library |
 | [1041](1041-themes-groups-and-models-in-the-editor.md) | The editor's lists go from themes to groups to models |
 | [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |
+| [1050](1050-the-camera-keeps-out-of-balconies-and-new-houses.md) | The camera keeps out of balconies and of what was just built |
+| [1060](1060-flats-on-every-storey.md) | Flats on every storey, off halls with stairs |
+| [1061](1061-a-lift-inside.md) | A lift between the halls of a building of flats |
+| [1070](1070-a-mesh-is-made-ready-beside-the-frame.md) | A mesh is made ready for the renderer beside the frame |
+| [1071](1071-what-is-worked-out-about-streets-goes-in-steps.md) | What is worked out about streets, doors and shops goes in small steps |
+| [1080](1080-caves-storms-and-work-on-cars-are-heard.md) | Caves, storms, great falls and work on cars are heard |
 | [1090](1090-trains-take-the-track-ahead-of-them.md) | Trains plan a way and take the track ahead of them |
 | [1091](1091-level-crossings-close-by-the-trains.md) | Level crossings close by where the trains are |
 | [1092](1092-players-drive-trains-and-trams.md) | Whoever sits in the cab drives, and the rails still guide |

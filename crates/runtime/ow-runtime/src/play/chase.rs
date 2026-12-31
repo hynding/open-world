@@ -1,5 +1,6 @@
 //! The camera of whoever is in or on a vehicle: it goes round behind it when they get in and
-//! keeps behind it as it turns, and it leaves whoever looks about to themselves.
+//! keeps behind it as it turns, and it leaves whoever looks about to themselves. It also goes
+//! behind whoever hangs from an edge, whom the roof would hide otherwise.
 
 use ow_character::{CameraKind, CameraRig};
 use ow_math::wrap_angle;
@@ -16,6 +17,8 @@ const TURNS_PER_S: f64 = 2.6;
 const MOST_RAD_S: f64 = 3.2;
 /// Once this near behind a vehicle the view has come round, in radians.
 const THERE_RAD: f64 = 0.05;
+/// Whoever has been climbing for longer than this hangs from an edge, in seconds.
+const HANGS_S: f64 = 1.5;
 /// How far down the view looks behind a vehicle, in radians.
 const PITCH_RAD: f64 = -0.22;
 
@@ -41,12 +44,22 @@ fn is_followed(activity: PlayerActivity) -> bool {
 }
 
 /// Whether the player sits on something that turns the view with it, and has only to be shown
-/// the way ahead once they sit down.
+/// the way ahead once they sit down, or hangs from an edge, with the wall ahead.
 fn is_taken_round(activity: PlayerActivity) -> bool {
     matches!(
         activity,
-        PlayerActivity::OnTrain | PlayerActivity::OnCarousel
+        PlayerActivity::OnTrain | PlayerActivity::OnCarousel | PlayerActivity::Climbing
     )
+}
+
+/// For how long the player is there before the view comes round, in seconds. Going up an edge or
+/// over a wall takes less, and is no reason to turn the view.
+fn settles_s(activity: PlayerActivity) -> f64 {
+    if activity == PlayerActivity::Climbing {
+        HANGS_S
+    } else {
+        0.0
+    }
 }
 
 /// Keeps the view behind a vehicle.
@@ -58,6 +71,8 @@ pub(super) struct Chase {
     alone_s: f64,
     /// Whether they have just got in, and the view is yet to come round.
     comes_round: bool,
+    /// How long the player has been there, in seconds.
+    there_s: f64,
 }
 
 impl Chase {
@@ -86,6 +101,10 @@ impl Chase {
         }
         let elapsed_s = elapsed_s.max(0.0);
         self.alone_s += elapsed_s;
+        self.there_s += elapsed_s;
+        if self.there_s < settles_s(activity) {
+            return;
+        }
         let was_rad = self.was_rad.replace(heading_rad);
         self.comes_round |= was_rad.is_none();
         let off_rad = wrap_angle(heading_rad - rig.heading_rad);
@@ -153,6 +172,24 @@ mod tests {
         chase.looked();
         assert!(off_after(&mut chase, &mut rig, (1.5, 9.0), 1.5) > 0.9);
         assert!(off_after(&mut chase, &mut rig, (1.5, 9.0), 3.0) < 0.05);
+    }
+
+    #[test]
+    fn the_view_goes_behind_whoever_hangs_from_an_edge_but_not_over_a_wall() {
+        let (mut chase, mut rig) = (Chase::default(), CameraRig::new(3.0));
+        let mut climbs = |rig: &mut CameraRig, seconds: f64| {
+            for _ in 0..(seconds / FRAME_S) as u32 {
+                chase.follow(rig, PlayerActivity::Climbing, (0.0, 0.0), FRAME_S);
+            }
+        };
+        climbs(&mut rig, 1.2);
+        assert_eq!(rig.heading_rad, 3.0);
+        climbs(&mut rig, 3.0);
+        assert!(wrap_angle(rig.heading_rad).abs() < 0.06);
+        // From there on they look where they like.
+        rig.look(1.0, 0.0);
+        climbs(&mut rig, 3.0);
+        assert!((wrap_angle(rig.heading_rad) - 1.0).abs() < 0.06);
     }
 
     #[test]

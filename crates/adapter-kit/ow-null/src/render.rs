@@ -3,9 +3,9 @@
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, CopiedPicture, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc,
-    LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, PictureRequest,
-    RenderCapabilities, RenderError, RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle,
-    sharpness_of, validate_look,
+    LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, MeshPacker, PictureRequest,
+    ReadyMesh, RenderCapabilities, RenderError, RenderPort, RenderStats, SeaDesc, TextureData,
+    TextureHandle, sharpness_of, validate_look,
 };
 use std::collections::BTreeMap;
 
@@ -94,6 +94,17 @@ impl NullRender {
     }
 }
 
+/// A mesh found to be sound ahead of time, as how many triangles it has.
+struct Checked(u64);
+
+fn checked_ahead(mesh: MeshData, within_m: f32) -> ReadyMesh {
+    if mesh.validate().is_err() {
+        return ReadyMesh::plain(mesh, within_m);
+    }
+    let triangles = Checked(mesh.triangle_count() as u64);
+    ReadyMesh::own(mesh.packed_bytes(within_m), triangles)
+}
+
 impl RenderPort for NullRender {
     fn capabilities(&self) -> RenderCapabilities {
         RenderCapabilities::headless("null")
@@ -103,6 +114,27 @@ impl RenderPort for NullRender {
         mesh.validate()?;
         let handle = MeshHandle(self.allocate());
         self.meshes.insert(handle, mesh.triangle_count() as u64);
+        Ok(handle)
+    }
+
+    fn mesh_packer(&self) -> MeshPacker {
+        checked_ahead
+    }
+
+    fn create_ready_mesh(&mut self, mesh: ReadyMesh) -> Result<MeshHandle, RenderError> {
+        let triangles = match mesh.into_own::<Checked>() {
+            Ok(Checked(triangles)) => triangles,
+            Err(other) => {
+                let plain = other.into_plain().map_err(|_| {
+                    RenderError::InvalidData(
+                        "the mesh was made ready for another renderer".to_owned(),
+                    )
+                });
+                return self.create_mesh(plain?.0);
+            }
+        };
+        let handle = MeshHandle(self.allocate());
+        self.meshes.insert(handle, triangles);
         Ok(handle)
     }
 

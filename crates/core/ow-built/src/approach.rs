@@ -17,6 +17,7 @@ use crate::tile::{Building, BuiltTile, GeoPoint, Road, Roof};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, hypot};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 /// The least and the most a drive or a path is long, in metres, and the most it rises or
 /// falls to the road for each metre.
@@ -212,48 +213,79 @@ pub fn paved_ways(tile: &BuiltTile) -> Vec<PavedWay> {
 /// building at the edge of a tile often looks on one of those.
 pub fn frontages(tile: &BuiltTile, beside: &[&Road]) -> Vec<PavedWay> {
     let mut paved = Vec::new();
-    if tile.id.level < PAINT_FROM_LEVEL {
-        return paved;
-    }
-    let Some(mut streets) = Streets::of(tile) else {
-        return paved;
-    };
-    streets.add(beside.iter().copied());
-    let on_foot = streets.on_foot(tile, beside);
-    let trades: BTreeSet<u32> = tile.places.iter().map(|place| place.building).collect();
-    for (index, building) in (0_u32..).zip(&tile.buildings) {
-        let Some(first) = building.footprint.first().copied() else {
-            continue;
-        };
-        if building.roof == Roof::Deck {
-            continue;
-        }
-        let site = Site::at(first, f64::from(building.base_m));
-        let corners = corners_of(building, &site);
-        let is_house = || doors_of(&streets, building, &corners).is_none_or(|doors| doors.house);
-        let has_garden = !trades.contains(&index) && is_house();
-        let offset = streets.plan(first);
-        // Of a town's streets only those right before the building are asked about, for each
-        // piece of its walls.
-        let start = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-        let around = corners.iter().fold(start, |(least, most), corner| {
-            let (east, north) = (corner.0 + offset.0, corner.1 + offset.1);
-            (
-                (least.0.min(east), least.1.min(north)),
-                (most.0.max(east), most.1.max(north)),
-            )
-        });
-        let near = |streets: &Streets| streets.within(around, FRONTAGE_M.1);
-        let front = Front {
-            offset,
-            streets: (!has_garden).then(|| near(&streets)),
-            on_foot: near(&on_foot),
-            site: &site,
-        };
-        let mut rng = SeededRng::new((f64::from(variation(first)) * 7e9) as u64);
-        front.pave(&corners, &mut rng, &mut paved);
+    if let Some(frontages) = Frontages::of(tile, beside) {
+        frontages.pave(tile, 0..tile.buildings.len(), &mut paved);
     }
     paved
+}
+
+/// The same a few buildings at a time, for whoever cannot wait for all of a tile.
+pub struct Frontages {
+    streets: Streets,
+    on_foot: Streets,
+    /// The buildings that somebody trades in.
+    trades: BTreeSet<u32>,
+}
+
+impl Frontages {
+    /// The streets that the buildings of a tile look on, or `None` when nothing is paved there.
+    pub fn of(tile: &BuiltTile, beside: &[&Road]) -> Option<Self> {
+        if tile.id.level < PAINT_FROM_LEVEL {
+            return None;
+        }
+        let mut streets = Streets::of(tile)?;
+        streets.add(beside.iter().copied());
+        Some(Self {
+            on_foot: streets.on_foot(tile, beside),
+            trades: tile.places.iter().map(|place| place.building).collect(),
+            streets,
+        })
+    }
+
+    /// Adds the paving before some of the buildings of the same tile, by their numbers.
+    pub fn pave(&self, tile: &BuiltTile, which: Range<usize>, paved: &mut Vec<PavedWay>) {
+        let Self {
+            streets, on_foot, ..
+        } = self;
+        let buildings = tile.buildings.iter().enumerate();
+        for (index, building) in buildings.skip(which.start).take(which.len()) {
+            let Some(first) = building.footprint.first().copied() else {
+                continue;
+            };
+            if building.roof == Roof::Deck {
+                continue;
+            }
+            let site = Site::at(first, f64::from(building.base_m));
+            let corners = corners_of(building, &site);
+            let offset = streets.plan(first);
+            // Of a town's streets only those right before the building are asked about, for each
+            // piece of its walls.
+            let start = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+            let around = corners.iter().fold(start, |(least, most), corner| {
+                let (east, north) = (corner.0 + offset.0, corner.1 + offset.1);
+                (
+                    (least.0.min(east), least.1.min(north)),
+                    (most.0.max(east), most.1.max(north)),
+                )
+            });
+            let near = |streets: &Streets| streets.within(around, FRONTAGE_M.1);
+            let is_house = || doors_of(streets, building, &corners).is_none_or(|doors| doors.house);
+            let has_garden = || !self.trades.contains(&(index as u32)) && is_house();
+            // To look for its doors takes longest, and most buildings stand back from the street.
+            let before = Some(near(streets)).filter(|streets| !streets.is_empty());
+            let front = Front {
+                offset,
+                streets: before.filter(|_| !has_garden()),
+                on_foot: near(on_foot),
+                site: &site,
+            };
+            if front.streets.is_none() && front.on_foot.is_empty() {
+                continue;
+            }
+            let mut rng = SeededRng::new((f64::from(variation(first)) * 7e9) as u64);
+            front.pave(&corners, &mut rng, paved);
+        }
+    }
 }
 
 /// What the paving before the walls of a building is worked out from.

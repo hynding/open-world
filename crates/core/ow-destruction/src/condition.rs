@@ -41,8 +41,19 @@ const EIGHT_MORE_STEPS: u32 = LESS_DEEP + MOST_LESS_DEEP.count_ones();
 const GARAGE: u32 = EIGHT_MORE_STEPS + 1;
 /// The most those three can say.
 pub const MOST_GARAGE_UP: u32 = 7;
+/// The first of the bits of a building's record that number the flats of it that stand open: after
+/// its garage. A number is that of a flat, or 0 for none.
+const OPEN_FLATS: u32 = GARAGE + 1 + MOST_GARAGE_UP.count_ones();
+/// The largest number a flat of a building has in its record.
+pub const MOST_FLAT: u8 = 63;
+/// How many flats of one building stand open at once at most.
+pub const MOST_OPEN_FLATS: usize = 2;
+const FLAT_BITS: u32 = MOST_FLAT.count_ones();
+/// The bit of a building's record that says its open front door leads into a hall with flats off
+/// it, and not into a flat.
+const HALL: u32 = OPEN_FLATS + FLAT_BITS * MOST_OPEN_FLATS as u32;
 /// How many bits a building's record has with all of that.
-const RECORD_BITS: u32 = GARAGE + 1 + MOST_GARAGE_UP.count_ones();
+const RECORD_BITS: u32 = HALL + 1;
 /// How many bits of the number of a window say which of its building's windows it is. The rest
 /// say which building.
 const WINDOW_BITS: u32 = 13;
@@ -251,8 +262,38 @@ impl Condition {
         self.lost_walls |= u64::from(steps > STEPS_IN_THREE) << EIGHT_MORE_STEPS;
     }
 
-    /// Undoes [`Condition::open_door`].
+    /// Has the front door of a building, that stands open, lead into a hall with flats off it, of
+    /// which those of these numbers stand open, 0 for none. Without a front door that stands open
+    /// it does nothing.
+    pub fn open_hall(&mut self, flats: [u8; MOST_OPEN_FLATS]) {
+        if !self.wall_is_lost(FRONT_DOOR) {
+            return;
+        }
+        self.shut_hall();
+        self.lost_walls |= 1 << HALL;
+        for (slot, flat) in (0_u32..).zip(flats) {
+            self.lost_walls |= u64::from(flat.min(MOST_FLAT)) << (OPEN_FLATS + slot * FLAT_BITS);
+        }
+    }
+
+    fn shut_hall(&mut self) {
+        self.lost_walls &= !(((1 << (HALL + 1 - OPEN_FLATS)) - 1) << OPEN_FLATS);
+    }
+
+    /// The numbers of the flats of a building that stand open, 0 for none, if its front door
+    /// leads into a hall.
+    pub fn hall_flats(&self) -> Option<[u8; MOST_OPEN_FLATS]> {
+        (self.lost_walls >> HALL & 1 == 1).then(|| {
+            std::array::from_fn(|slot| {
+                let from = OPEN_FLATS + slot as u32 * FLAT_BITS;
+                (self.lost_walls >> from) as u8 & MOST_FLAT
+            })
+        })
+    }
+
+    /// Undoes [`Condition::open_door`], and with it [`Condition::open_hall`].
     pub fn shut_door(&mut self) {
+        self.shut_hall();
         let door = 1 | u64::from(STEPS_IN_THREE) << 1;
         let depth = u64::from(MOST_LESS_DEEP) << LESS_DEEP;
         self.lost_walls &= !(door << FRONT_DOOR | depth | 1 << EIGHT_MORE_STEPS);
@@ -682,6 +723,33 @@ mod tests {
         state.shut_door();
         assert!(state.door_steps().is_none() && state.wall_is_lost(4));
         assert!(!state.wall_is_lost(SHOP_GLASS) && state.wall_is_lost(SHOP_GLASS + 1));
+    }
+
+    #[test]
+    fn a_hall_with_two_open_flats_reads_back_and_shuts_with_the_front_door() {
+        let mut state = Condition::AS_BUILT;
+        state.set_garage(Some(MOST_GARAGE_UP));
+        state.open_hall([3, 9]);
+        assert_eq!(state.hall_flats(), None, "its door is shut");
+        state.open_door(9, 2);
+        assert_eq!(state.hall_flats(), None);
+        state.open_hall([62, 61]);
+        state.open_hall([3, 40]);
+        assert_eq!(state.hall_flats(), Some([3, 40]));
+        assert_eq!(state.garage_up(), Some(MOST_GARAGE_UP));
+        assert_eq!(
+            (state.door_steps(), state.less_deep_m()),
+            (Some(9), Some(2))
+        );
+        let mut written = ByteWriter::new();
+        state.write(&mut written);
+        let bytes = written.into_bytes();
+        let read = Condition::read(&mut ByteReader::new(&bytes));
+        assert_eq!(read, Ok(state));
+        state.shut_door();
+        assert_eq!(state.hall_flats(), None);
+        state.set_garage(None);
+        assert!(state.is_as_built());
     }
 
     #[test]

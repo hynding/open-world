@@ -1666,17 +1666,36 @@ fn sore_words(injuries: &[u8; 4]) -> String {
     format!("Hurt: {}", words.join(", "))
 }
 
+/// What a number is not parted from by the end of a line.
+const UNITS: [&str; 8] = ["s", "min", "h", "m", "km", "km/h", "m/s", "C"];
+
+/// The words of a line, with a number and its unit as one.
+fn words_of(line: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in line.split_whitespace() {
+        let is_unit = UNITS.contains(&word.trim_end_matches(['.', ',', ':', ';']));
+        match words.last_mut() {
+            Some(last) if is_unit && last.ends_with(|it: char| it.is_ascii_digit()) => {
+                last.push(' ');
+                last.push_str(word);
+            }
+            _ => words.push(word.to_owned()),
+        }
+    }
+    words
+}
+
 /// A line broken between its words so that each part is at most `room_px` wide, where a word
 /// allows it.
 fn broken_to(line: &str, room_px: f32, size_px: f32) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
-    for word in line.split_whitespace() {
+    for word in words_of(line) {
         match parts.last_mut() {
             Some(part) if text_width_px(&format!("{part} {word}"), size_px) <= room_px => {
                 part.push(' ');
-                part.push_str(word);
+                part.push_str(&word);
             }
-            _ => parts.push(word.to_owned()),
+            _ => parts.push(word),
         }
     }
     parts
@@ -2188,6 +2207,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_number_keeps_its_unit() {
+        for room_px in [60.0, 90.0, 130.0, 180.0, 240.0] {
+            let lines = broken_to("The seats go up in 27 s. Press E", room_px, 20.0);
+            assert_eq!(lines.join(" "), "The seats go up in 27 s. Press E");
+            assert!(lines.iter().any(|line| line.contains("27 s.")), "{lines:?}");
+        }
+        assert_eq!(broken_to("At 5 stations", 1.0, 20.0).len(), 3);
     }
 
     #[test]

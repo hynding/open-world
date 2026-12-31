@@ -143,6 +143,7 @@ pub(crate) mod weather;
 mod wildlife;
 mod window_cleaners;
 mod wishes;
+mod workings;
 mod yards;
 
 pub use adrift::AdriftWatch;
@@ -224,9 +225,9 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch, FixtureWatch,
-    HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, RiderWatch, RoundWatch,
-    RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch,
-    VisitWatch, VisitedHome,
+    FlatsWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState, MissionWatch, OpenFlats,
+    RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch, StreetWatch, StrikeWatch,
+    TheftWatch, TillWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -278,6 +279,13 @@ const CAR_ROOM_M: f64 = 2.6;
 /// from the walls of buildings that is, in metres.
 const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
 const LOOSE_ROOM_M: f64 = 2.2;
+/// How many ways round a place, and at which shares of the room it needs, a pool is looked for.
+const POOL_WAYS: u32 = 16;
+const POOL_REACHES: [f64; 3] = [0.0, 0.5, 1.0];
+/// Ground that rises by more than this over so far is too steep to park a car on, both in
+/// metres: 17 degrees, which is steeper than any street here.
+const STEEP_RISE_M: f64 = 1.2;
+const STEEP_OVER_M: f64 = 4.0;
 /// How far from the side of a car a loose object is put at least, in metres.
 const LOOSE_FROM_CAR_M: f64 = 0.3;
 /// How far from the lines of a volleyball court both are, in metres, and how
@@ -1130,6 +1138,10 @@ fn is_sunk(ground: &GroundTiles, sea_m: f64, place: Geodetic) -> bool {
 /// roadway of a tunnel that the place is in.
 fn terrain_at(ground: &GroundTiles, at: Geodetic) -> Option<(f64, Vec3)> {
     let height = ground.floor_m(at.latitude_rad, at.longitude_rad, at.height_m)?;
+    if ground.cave_floor_m(at).is_some() {
+        // The floor of a cave is as level, and may lie over the ground before its mouth.
+        return Some((height, Vec3::Y));
+    }
     if ground.has_tunnel(at.latitude_rad, at.longitude_rad)
         && height < ground.undug_m(at.latitude_rad, at.longitude_rad)?
     {
@@ -1386,6 +1398,8 @@ pub struct PlayServer {
     households: town::Households,
     /// The doors, taps and beds in those that stand open.
     fixtures: town::Fixtures,
+    /// The buildings of flats whose street doors stand open.
+    blocks: town::Blocks,
     missions: town::Missions,
     haul: haul::Haul,
     hitches: hitch::Hitches,
@@ -1956,6 +1970,7 @@ impl PlayServer {
             houses: town::Houses::new(property_rules),
             households: town::Households::new(visit_rules),
             fixtures: town::Fixtures::default(),
+            blocks: town::Blocks::default(),
             missions: town::Missions::new(mission_rules, &config_at_start),
             haul: haul::Haul::new(handling_rules),
             lines: lines::Lines::new(line_rules),
@@ -2824,6 +2839,7 @@ impl PlayServer {
         let is_clear = |(ahead_m, right_m): (f64, f64)| {
             let place = spot(ahead_m, right_m);
             self.is_dry(place)
+                && !self.is_by_a_pool(place, room_m)
                 && !self
                     .ground
                     .built_tiles()
@@ -2851,6 +2867,40 @@ impl PlayServer {
         let ground_m = self.ground.height_m(latitude_rad, longitude_rad);
         ground_m.is_none_or(|ground_m| ground_m > dry_m)
             && self.ground.basin_at(latitude_rad, longitude_rad).is_none()
+    }
+
+    /// Whether the ground at a place falls away so much that a parked car would not stay, as far
+    /// as is known.
+    fn is_steep(&self, place: Geodetic) -> bool {
+        let frame = LocalFrame::at(place);
+        let ground_m = |east: f64, north: f64| {
+            let at = Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)));
+            self.ground.height_m(at.latitude_rad, at.longitude_rad)
+        };
+        let half_m = STEEP_OVER_M / 2.0;
+        let rises_m = |one: Option<f64>, other: Option<f64>| Some(one? - other?);
+        let eastward = rises_m(ground_m(half_m, 0.0), ground_m(-half_m, 0.0));
+        let northward = rises_m(ground_m(0.0, half_m), ground_m(0.0, -half_m));
+        eastward
+            .zip(northward)
+            .is_some_and(|(east_m, north_m)| ow_math::hypot(east_m, north_m) > STEEP_RISE_M)
+    }
+
+    /// Whether a pool, a pond or a fountain reaches within `room_m` metres of a place.
+    fn is_by_a_pool(&self, place: Geodetic, room_m: f64) -> bool {
+        let frame = LocalFrame::at(place);
+        (0..POOL_WAYS)
+            .flat_map(|way| {
+                let angle = f64::from(way) / f64::from(POOL_WAYS) * std::f64::consts::TAU;
+                POOL_REACHES.map(|share| (angle, room_m * share))
+            })
+            .any(|(angle, off_m)| {
+                let to = DVec3::new(off_m * angle.sin(), 0.0, off_m * angle.cos());
+                let at = Geodetic::from_ecef(frame.to_world(to));
+                self.ground
+                    .basin_at(at.latitude_rad, at.longitude_rad)
+                    .is_some()
+            })
     }
 
     /// How far ahead and to the right the car and the loose objects are moved
@@ -2987,8 +3037,9 @@ impl PlayServer {
         else {
             return;
         };
-        // Out at sea there is nowhere to put them.
-        if kept.is_none() && self.config.deck_m.is_none() && !self.is_dry(car_at) {
+        // Out at sea there is nowhere to put them, and from a steep hillside they would roll.
+        let is_unfit = !self.is_dry(car_at) || self.is_steep(car_at);
+        if kept.is_none() && self.config.deck_m.is_none() && is_unfit {
             self.world_spawned = true;
             return;
         }
@@ -3934,11 +3985,12 @@ impl PlayServer {
                 .players
                 .get(&peer)
                 .is_some_and(|player| !player.world_known);
-            let deck_wait_ticks = if is_new && self.is_in_a_home(peer) {
-                FLOOR_WAIT_TICKS
-            } else {
-                DECK_WAIT_TICKS
-            };
+            let deck_wait_ticks =
+                if is_new && (self.is_in_a_home(peer) || self.is_in_open_flats(peer)) {
+                    FLOOR_WAIT_TICKS
+                } else {
+                    DECK_WAIT_TICKS
+                };
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
@@ -4919,6 +4971,7 @@ impl ServerModule for PlayServer {
             self.step_alarms(dt);
             self.step_meters(dt, context);
             self.step_houses(context);
+            self.step_flats(dt, context);
             self.step_households(dt, context);
             self.step_fixtures(dt, context);
             self.step_bells(dt, context);

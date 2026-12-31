@@ -6,6 +6,7 @@ use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_null::NullAudio;
 use ow_port_task::{Job, TaskCapabilities, TaskId, TaskOutput, TaskPort};
+use ow_props::Prop;
 use ow_session::{Appearance, NetId, PlayerStatus, ReplicatedEntity, Snapshot, StandIn};
 use ow_sound::{Noise, Recipe};
 use std::collections::BTreeSet;
@@ -230,6 +231,7 @@ fn a_step_sounds_like_what_it_falls_on_and_none_is_made_up() {
         (Underfoot::Sand, 0.0, Recipe::StepSand),
         (Underfoot::Boards, 0.9, Recipe::StepBoards),
         (Underfoot::Grass, 0.0, Recipe::StepGrass),
+        (Underfoot::Rock, 0.9, Recipe::StepStone),
     ] {
         assert_eq!(listener.times(recipe), 0, "{recipe:?}");
         listener.around.underfoot = underfoot;
@@ -298,6 +300,31 @@ fn a_car_is_heard_as_it_comes_by_and_a_parked_one_is_not() {
     listener.snapshot.entities.clear();
     listener.run(0.2);
     assert_eq!(listener.sound.mixer.going_on().count(), 0);
+}
+
+#[test]
+fn a_seaplane_at_its_mooring_is_silent_and_one_that_taxies_is_not() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let size = Vec3::new(11.0, 3.0, 9.0);
+    // The wind pushes it about, and the waves lift it.
+    for step in 0..240 {
+        let t = f64::from(step) * FRAME_S;
+        let up = aside(0.0).normalize_or(DVec3::Y) * (t * 2.0).sin();
+        listener.put(
+            5,
+            StandIn::Seaplane,
+            size,
+            aside(20.0 + 6.0 * (t * 0.4).sin()) + up,
+        );
+        listener.frame();
+    }
+    assert!(!listener.goes_on(Recipe::Propeller));
+    for step in 0..60 {
+        let along_m = 20.0 + f64::from(step) * 8.0 * FRAME_S;
+        listener.put(6, StandIn::Seaplane, size, aside(along_m));
+        listener.frame();
+    }
+    assert!(listener.goes_on(Recipe::Propeller));
 }
 
 #[test]
@@ -1188,4 +1215,169 @@ fn a_film_is_written_with_as_much_sound_as_it_is_long_and_nothing_comes_late() {
         0,
         "nobody hears it meanwhile"
     );
+}
+
+/// A cave that goes 24 m off to the side, with somebody `in_m` metres in it.
+fn cave(in_m: Option<f64>, has_floor: bool) -> ow_terrain::CaveNear {
+    let out_m = in_m.map_or(8.0, |in_m| -in_m);
+    ow_terrain::CaveNear {
+        mouth: Geodetic::from_ecef(aside(out_m)),
+        end: Geodetic::from_ecef(aside(out_m + 24.0)),
+        long_m: 24.0,
+        mouth_m: [4.0, 3.0],
+        in_m,
+        is_shut: true,
+        has_floor,
+    }
+}
+
+/// How loud something that goes on was last asked to be.
+fn gain_of(listener: &mut Listener, recipe: Recipe) -> f32 {
+    listener.run(0.5);
+    assert!(listener.goes_on(recipe), "{recipe:?}");
+    let levels = listener.sound.mixer.levels();
+    let found = levels.into_iter().find(|(other, _)| *other == recipe);
+    found.map_or(f32::NEG_INFINITY, |(_, level_db)| level_db)
+}
+
+#[test]
+fn rain_and_what_is_outside_are_left_behind_in_a_cave() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.status.weather.rain_mm_h = 6.0;
+    let open_db = gain_of(&mut listener, Recipe::Rain);
+    listener.around.cave = Some(cave(Some(3.0), true));
+    let mouth_db = gain_of(&mut listener, Recipe::Rain);
+    listener.around.cave = Some(cave(Some(20.0), true));
+    let deep_db = gain_of(&mut listener, Recipe::Rain);
+    assert!(open_db > mouth_db + 2.0 && mouth_db > deep_db + 10.0);
+    // What is in the cave as well is as clear as ever.
+    let around = &listener.around;
+    assert!(around.rock_takes(aside(2.0)).is_none());
+    let outside = around.rock_takes(aside(-60.0)).unwrap();
+    assert!(outside.0 > 10.0 && outside.1 < 2_000.0, "{outside:?}");
+}
+
+#[test]
+fn a_cave_drips_and_moans_and_the_sea_slams_in_one_by_the_shore() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.cave = Some(cave(Some(12.0), true));
+    listener.run(40.0);
+    let dry = listener.times(Recipe::Drip);
+    assert!((3..25).contains(&dry), "{dry}");
+    assert!(!listener.goes_on(Recipe::Moan));
+    assert_eq!(listener.times(Recipe::Surge), 0);
+    listener.status.weather.wetness = 1.0;
+    listener.status.weather.wind_east_m_s = 9.0;
+    listener.run(40.0);
+    assert!(listener.times(Recipe::Drip) - dry > dry);
+    assert!(listener.goes_on(Recipe::Moan));
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.cave = Some(cave(None, false));
+    listener.around.sea_m = 10.0;
+    listener.status.wave_height_m = 1.0;
+    listener.run(45.0);
+    let slams = listener.times(Recipe::Surge);
+    assert!((3..=5).contains(&slams), "{slams}");
+}
+
+#[test]
+fn a_front_is_heard_before_it_is_here_and_from_where_it_comes() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Downpour));
+    let to = |front_m: f64| {
+        ow_weather::Horizon::along(0.0, move |toward_m| {
+            (if toward_m > front_m { 20.0 } else { 0.0 }, 0.0)
+        })
+    };
+    listener.status.weather.horizon = to(20_000.0);
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Downpour), "it is far off");
+    listener.status.weather.horizon = to(1_000.0);
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Downpour));
+    // It rains as hard here now.
+    listener.status.weather.horizon = to(-40_000.0);
+    listener.status.weather.rain_mm_h = 20.0;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Downpour) && listener.goes_on(Recipe::Rain));
+}
+
+#[test]
+fn dust_hisses_in_a_dry_gale_and_cicadas_call_on_hot_days_by_trees() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.trees = vec![aside(6.0); 12];
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Grit) && !listener.goes_on(Recipe::Cicadas));
+    listener.status.weather.temperature_c = 33.0;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Cicadas));
+    listener.sun_rad = -0.3;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Cicadas));
+    listener.around.trees.clear();
+    listener.status.weather.gust_m_s = 22.0;
+    listener.status.weather.humidity = 0.15;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Grit));
+}
+
+#[test]
+fn a_flat_tyre_slaps_and_a_car_that_broke_down_steams_and_does_not_start() {
+    let mut listener = Listener::new(PlayerActivity::Driving);
+    listener.status.speed_m_s = 8.0;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::FlatTyre));
+    listener.status.stages = ow_vehicles::with_tyres_flat([0; 3], true);
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::FlatTyre));
+    listener.status.speed_m_s = 0.0;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::FlatTyre));
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.put(7, StandIn::OpenHood, CAR, aside(6.0));
+    listener.run(60.0);
+    assert!(listener.goes_on(Recipe::Steam));
+    let tries = listener.times(Recipe::Cranking);
+    assert!((1..=5).contains(&tries), "{tries}");
+}
+
+#[test]
+fn machines_hum_while_there_is_power_and_are_not_heard_from_afar() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.machines = vec![
+        (Prop::DrinksCooler, aside(2.0)),
+        (Prop::Bookcase, aside(1.0)),
+    ];
+    listener.around.placed = vec![(Prop::ArcadeMachine, aside(-3.0))];
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Compressor) && listener.goes_on(Recipe::Arcade));
+    listener.status.power_on = false;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Compressor) && !listener.goes_on(Recipe::Arcade));
+    listener.status.power_on = true;
+    listener.around.machines = vec![(Prop::DrinksCooler, aside(25.0))];
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Compressor));
+}
+
+#[test]
+fn what_goes_on_at_a_pump_is_played_as_it_was_made_and_what_is_built_is_heard() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    for kind in [NoiseKind::Pump, NoiseKind::Pours, NoiseKind::Charges] {
+        listener.noises = vec![Noise {
+            kind,
+            at: aside(3.0),
+            energy_j: 0.0,
+        }];
+        listener.run(0.2);
+    }
+    for recipe in [Recipe::FuelPump, Recipe::Pour, Recipe::Charger] {
+        assert_eq!(listener.times(recipe), 1, "{recipe:?}");
+    }
+    listener.sound.builds(true);
+    listener.sound.builds(false);
+    listener.run(0.2);
+    assert_eq!(listener.times(Recipe::PutDown), 1);
+    assert_eq!(listener.times(Recipe::Rustle), 1);
 }

@@ -132,6 +132,9 @@ fn mended(condition: Condition) -> Condition {
     if let (Some(steps), Some(less_deep_m)) = (condition.door_steps(), condition.less_deep_m()) {
         whole.open_door(steps, less_deep_m);
     }
+    if let Some(flats) = condition.hall_flats() {
+        whole.open_hall(flats);
+    }
     whole
 }
 

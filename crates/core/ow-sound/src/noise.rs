@@ -22,6 +22,10 @@ const SNAP_J: f32 = 2_000.0;
 /// number is part of a building, and more is one that comes down whole.
 const FALL_J: f32 = 5.0e6;
 const WHOLE_FROM_J: f32 = 3.0e5;
+/// The same for a large building or a wing of one, in joules: some thousands of tonnes from
+/// half of six storeys. What comes down whole with more than the second number is one.
+const GREAT_FALL_J: f32 = 4.0e8;
+const GREAT_FROM_J: f32 = 5.0e7;
 /// How far from its usual loudness a noise can go, down and up, in decibels.
 const SOFTER_DB: f32 = 30.0;
 const LOUDER_DB: f32 = 15.0;
@@ -97,6 +101,16 @@ pub enum NoiseKind {
     Purr,
     /// An animal ate out of somebody's hand.
     Crunch,
+    /// A tyre burst.
+    Burst,
+    /// A car jack was turned once.
+    Jack,
+    /// A pump at a filling station runs. Said about once a second as long as it does.
+    Pump,
+    /// Petrol is poured out of a can. Said like that too.
+    Pours,
+    /// An electric car is being charged. Said like that too.
+    Charges,
     /// The driver of a train sounded its horn.
     TrainHorn,
 }
@@ -104,7 +118,7 @@ pub enum NoiseKind {
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 29] = [
+    const PLAIN: [(Self, Recipe); 34] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -133,6 +147,11 @@ impl NoiseKind {
         (Self::Help, Recipe::Help),
         (Self::Purr, Recipe::Purr),
         (Self::Crunch, Recipe::Crunch),
+        (Self::Burst, Recipe::Burst),
+        (Self::Jack, Recipe::Jack),
+        (Self::Pump, Recipe::FuelPump),
+        (Self::Pours, Recipe::Pour),
+        (Self::Charges, Recipe::Charger),
         (Self::TrainHorn, Recipe::TrainHorn),
     ];
 
@@ -168,8 +187,8 @@ pub struct Noise {
     pub kind: NoiseKind,
     /// Where, in metres of the world.
     pub at: DVec3,
-    /// How hard, in joules, of what knocks what breaks and what goes off. Of anything else
-    /// it says nothing.
+    /// How hard, in joules, of what knocks, what breaks and what goes off. Of a building
+    /// that creaks, with how much it would come down. Of anything else it says nothing.
     pub energy_j: f32,
 }
 
@@ -242,9 +261,14 @@ impl Noise {
             NoiseKind::Broke(Material::Wood | Material::Concrete | Material::Masonry)
                 if energy_j >= WHOLE_FROM_J =>
             {
-                let falls = Voicing::with_energy(Recipe::Collapse, energy_j, FALL_J);
+                let falls = if energy_j >= GREAT_FROM_J {
+                    Voicing::with_energy(Recipe::GreatFall, energy_j, GREAT_FALL_J)
+                } else {
+                    Voicing::with_energy(Recipe::Collapse, energy_j, FALL_J)
+                };
                 (falls, None)
             }
+            NoiseKind::Creak if energy_j >= GREAT_FROM_J => (Voicing::plain(Recipe::Groan), None),
             NoiseKind::Broke(material) => {
                 let usual_j = match material {
                     Material::Steel | Material::Concrete | Material::Masonry => CRASH_J,
@@ -369,7 +393,13 @@ mod tests {
                 energy_j: 40.0,
             },
         ];
-        noises.extend(NoiseKind::PLAIN.map(|(kind, _)| Noise { kind, ..noises[0] }));
+        let plain = NoiseKind::PLAIN.map(|(kind, _)| Noise { kind, ..noises[0] });
+        // More kinds than one message holds.
+        for noises in plain.chunks(MOST_NOISES).map(<[Noise]>::to_vec) {
+            let message = Noises { noises };
+            assert_eq!(Noises::decode(&message.encode()).unwrap(), message);
+        }
+        noises.extend(plain.into_iter().take(MOST_NOISES - 2));
         let message = Noises { noises };
         let bytes = message.encode();
         assert_eq!(Noises::decode(&bytes).unwrap(), message);
@@ -420,6 +450,19 @@ mod tests {
         assert_eq!(hall.recipe, Recipe::Collapse);
         assert!(hall.level_db > house.level_db && hall.pitch < house.pitch);
         assert!(house.level_db > wall.level_db);
+        // A tower is not a loud house: it has a sound of its own, before and as it falls.
+        let tower = first(Material::Concrete, 1.0e9);
+        assert_eq!(tower.recipe, Recipe::GreatFall);
+        assert!(tower.level_db > hall.level_db);
+        let creaks = |energy_j: f32| {
+            let creak = Noise {
+                kind: NoiseKind::Creak,
+                ..struck(Material::Wood, Material::Wood, energy_j)
+            };
+            creak.voicings().next().unwrap().recipe
+        };
+        assert_eq!(creaks(0.0), Recipe::Creak);
+        assert_eq!(creaks(1.0e9), Recipe::Groan);
     }
 
     #[test]

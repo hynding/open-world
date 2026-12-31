@@ -1,17 +1,20 @@
 //! The terrain tile and its file format.
 
-use crate::basin::{Basin, Footing, Fountain, Site, fountain_beside};
+use crate::basin::{Basin, Footing, Fountain, Site, fountain_beside, from_line_m};
 use crate::bore::{Bore, InBore};
+use crate::rock::{Cave, CaveNear, Crag};
 use crate::stream::{Stream, StreamAt, StreamRuns};
 use ow_geo::TileId;
 use ow_math::DVec3;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
-/// The version of the terrain tile file format this crate writes. A tile without
-/// tunnels is written as version 3, one without creeks too as version 2, and one without
+/// The version of the terrain tile file format this crate writes. A tile without caves and
+/// crags is written as version 4, one without tunnels too as version 3, one without creeks too as version 2, and one without
 /// pools and ponds either as version 1. They are the same but for what they leave out, and are read as well.
-pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 4;
+pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 5;
+/// The version without caves and crags.
+const WITHOUT_ROCKS: u32 = 4;
 /// The version without tunnels.
 const WITHOUT_BORES: u32 = 3;
 /// The version without creeks.
@@ -24,6 +27,8 @@ const MAX_BASINS: u64 = 4096;
 const MAX_STREAMS: u64 = 4096;
 /// The most tunnels a tile may have.
 const MAX_BORES: u64 = 256;
+/// The most caves, and the most crags, a tile may have.
+const MAX_ROCKS: u64 = 1024;
 
 /// The four bytes every terrain tile file starts with.
 const MAGIC: [u8; 4] = *b"OWTT";
@@ -61,6 +66,8 @@ pub enum TerrainTileError {
     BadStream,
     /// A tunnel makes no sense.
     BadBore,
+    /// A cave or a crag makes no sense.
+    BadRock,
     /// The bytes are not a terrain tile file.
     Wire(WireError),
 }
@@ -86,6 +93,7 @@ impl fmt::Display for TerrainTileError {
             Self::BadBasin => write!(f, "a pool or a pond has too few or too many corners"),
             Self::BadStream => write!(f, "a creek has too few or too many points"),
             Self::BadBore => write!(f, "a tunnel makes no sense"),
+            Self::BadRock => write!(f, "a cave or a crag makes no sense"),
             Self::Wire(error) => write!(f, "not a terrain tile: {error}"),
         }
     }
@@ -114,6 +122,8 @@ pub struct TerrainTile {
     basins: Vec<Basin>,
     streams: Vec<Stream>,
     bores: Vec<Bore>,
+    caves: Vec<Cave>,
+    crags: Vec<Crag>,
 }
 
 impl TerrainTile {
@@ -154,6 +164,8 @@ impl TerrainTile {
             basins: Vec::new(),
             streams: Vec::new(),
             bores: Vec::new(),
+            caves: Vec::new(),
+            crags: Vec::new(),
         })
     }
 
@@ -193,19 +205,103 @@ impl TerrainTile {
         &self.bores
     }
 
-    /// What there is of a tunnel at a point inside the tile, given as for
+    /// The same tile with caves and crags in it.
+    pub fn with_rocks(self, caves: Vec<Cave>, crags: Vec<Crag>) -> Self {
+        Self {
+            caves,
+            crags,
+            ..self
+        }
+    }
+
+    /// The caves and arches of rock in the tile.
+    pub fn caves(&self) -> &[Cave] {
+        &self.caves
+    }
+
+    /// The rocks in the tile that are wider than their foot.
+    pub fn crags(&self) -> &[Crag] {
+        &self.crags
+    }
+
+    /// Where the rock of caves and crags is seen over the ground: the ends of a stretch of
+    /// it, as shares of the tile's side, and how far it reaches from there, in metres.
+    pub fn rock_reaches(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2], f64)> + '_ {
+        let crags = self.crags.iter().map(Crag::reaches);
+        self.caves
+            .iter()
+            .flat_map(Cave::reaches)
+            .chain(crags.map(|(at, reach_m)| (at, at, reach_m)))
+    }
+
+    /// What there is of a cave at a point inside the tile, given as for
     /// [`TerrainTile::sample_height_m`], if one is there.
-    pub fn bore_at(&self, u: f64, v: f64) -> Option<InBore> {
-        if self.bores.is_empty() {
+    pub fn cave_at(&self, u: f64, v: f64) -> Option<InBore> {
+        if self.caves.is_empty() {
             return None;
         }
         let site = Site::of(self.id);
-        self.bores.iter().find_map(|bore| bore.at(&site, u, v))
+        self.caves
+            .iter()
+            .find_map(|cave| cave.at(&site, self, u, v))
+    }
+
+    /// The cave whose nearest opening is nearest to a point inside the tile, given as for
+    /// [`TerrainTile::sample_height_m`], and to a height in metres above the ellipsoid, if one
+    /// is nearer than `within_m` metres. One that the place is in comes before all others.
+    pub fn cave_near(&self, u: f64, v: f64, height_m: f64, within_m: f64) -> Option<CaveNear> {
+        if self.caves.is_empty() {
+            return None;
+        }
+        let site = Site::of(self.id);
+        let near = self
+            .caves
+            .iter()
+            .filter_map(|cave| cave.near(&site, self, [u, v], height_m))
+            .filter(|(near, away_m)| near.in_m.is_some() || *away_m < within_m);
+        let sorted = near.min_by(|(a, a_m), (b, b_m)| {
+            let is_out = |near: &CaveNear| near.in_m.is_none();
+            is_out(a).cmp(&is_out(b)).then(a_m.total_cmp(b_m))
+        });
+        sorted.map(|(near, _)| near)
+    }
+
+    /// What there is of a tunnel or a cave at a point inside the tile, given as for
+    /// [`TerrainTile::sample_height_m`], if one is there.
+    pub fn bore_at(&self, u: f64, v: f64) -> Option<InBore> {
+        if self.bores.is_empty() {
+            return self.cave_at(u, v);
+        }
+        let site = Site::of(self.id);
+        self.bores
+            .iter()
+            .find_map(|bore| bore.at(&site, u, v))
+            .or_else(|| self.cave_at(u, v))
+    }
+
+    /// Whether the ground is gone, or covered with rock, at a point inside the tile, given as
+    /// for [`TerrainTile::sample_height_m`]: nothing grows there.
+    pub fn is_bare_at(&self, u: f64, v: f64) -> bool {
+        if self.bore_at(u, v).is_some_and(|bore| {
+            bore.ceiling_m
+                .is_none_or(|ceiling_m| self.sample_height_m(u, v) < ceiling_m)
+        }) {
+            return true;
+        }
+        if self.caves.is_empty() && self.crags.is_empty() {
+            return false;
+        }
+        let site = Site::of(self.id);
+        let at = site.at(u, v);
+        self.rock_reaches().any(|(a, b, reach_m)| {
+            let (a, b) = (site.at(a[0], a[1]), site.at(b[0], b[1]));
+            from_line_m(at, a, b) < reach_m
+        })
     }
 
     /// What there is to stand on at a point inside the tile, given as for
     /// [`TerrainTile::sample_height_m`], for whoever is `near_m` metres high: the roadway
-    /// of a tunnel if they are in it, or else the ground. In metres above the ellipsoid.
+    /// of a tunnel or the floor of a cave if they are in it, or else the ground. In metres above the ellipsoid.
     pub fn height_under_m(&self, u: f64, v: f64, near_m: f64) -> f64 {
         match self.bore_at(u, v) {
             Some(bore) if bore.ceiling_m.is_none_or(|top_m| near_m < top_m) => bore.floor_m,
@@ -387,8 +483,10 @@ impl TerrainTile {
         for byte in MAGIC {
             w.u8(byte);
         }
-        let version = if !self.bores.is_empty() {
+        let version = if !(self.caves.is_empty() && self.crags.is_empty()) {
             TERRAIN_TILE_FORMAT_VERSION
+        } else if !self.bores.is_empty() {
+            WITHOUT_ROCKS
         } else if !self.streams.is_empty() {
             WITHOUT_BORES
         } else if !self.basins.is_empty() {
@@ -422,10 +520,20 @@ impl TerrainTile {
                 stream.write(&mut w);
             }
         }
-        if version >= TERRAIN_TILE_FORMAT_VERSION {
+        if version >= WITHOUT_ROCKS {
             w.varint(self.bores.len() as u64);
             for bore in &self.bores {
                 bore.write(&mut w);
+            }
+        }
+        if version >= TERRAIN_TILE_FORMAT_VERSION {
+            w.varint(self.caves.len() as u64);
+            for cave in &self.caves {
+                cave.write(&mut w);
+            }
+            w.varint(self.crags.len() as u64);
+            for crag in &self.crags {
+                crag.write(&mut w);
             }
         }
         w.into_bytes()
@@ -490,7 +598,7 @@ impl TerrainTile {
             }
         }
         let mut bores = Vec::new();
-        if version >= u64::from(TERRAIN_TILE_FORMAT_VERSION) {
+        if version >= u64::from(WITHOUT_ROCKS) {
             let count = r.varint()?;
             if count > MAX_BORES {
                 return Err(TerrainTileError::BadBore);
@@ -499,10 +607,28 @@ impl TerrainTile {
                 bores.push(Bore::read(&mut r)?);
             }
         }
+        let (mut caves, mut crags) = (Vec::new(), Vec::new());
+        if version >= u64::from(TERRAIN_TILE_FORMAT_VERSION) {
+            let count = r.varint()?;
+            if count > MAX_ROCKS {
+                return Err(TerrainTileError::BadRock);
+            }
+            for _ in 0..count {
+                caves.push(Cave::read(&mut r)?);
+            }
+            let count = r.varint()?;
+            if count > MAX_ROCKS {
+                return Err(TerrainTileError::BadRock);
+            }
+            for _ in 0..count {
+                crags.push(Crag::read(&mut r)?);
+            }
+        }
         Ok(Self::new(id, samples, heights_m, imagery)?
             .with_basins(basins)
             .with_streams(streams)
-            .with_bores(bores))
+            .with_bores(bores)
+            .with_rocks(caves, crags))
     }
 }
 

@@ -943,7 +943,7 @@ impl PlayServer {
         for at in self.traffic.let_tyres_down(is_over) {
             self.equipment.watch.tyres_let_down += 1;
             self.equipment.watch.traffic_let_down += 1;
-            self.noise.make(NoiseKind::AirBrake, at, 0.0);
+            self.noise.make(NoiseKind::Burst, at, 0.0);
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
@@ -971,7 +971,7 @@ impl PlayServer {
         for (index, at) in over {
             self.set_tyres_flat(index, true);
             self.equipment.watch.tyres_let_down += 1;
-            self.noise.make(NoiseKind::AirBrake, at, 0.0);
+            self.noise.make(NoiseKind::Burst, at, 0.0);
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",

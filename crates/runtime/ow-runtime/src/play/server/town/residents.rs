@@ -2,9 +2,9 @@
 //! kitchen counter, before the bookcase or in bed; and what they do when somebody breaks in.
 
 use super::buskers::Music;
+use super::flats::HomeKey;
 use super::{Person, Town, apart, offset};
 use crate::play::GroundTiles;
-use crate::play::server::breach::BuildingKey;
 use ow_agents::Composure;
 use ow_built::{HomeInside, HomeSpotKind};
 use ow_entity::World;
@@ -55,7 +55,7 @@ enum Whereabouts {
 /// Somebody's time at home.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Stay {
-    pub(super) key: BuildingKey,
+    pub(super) key: HomeKey,
     pub(super) about: About,
     at: Whereabouts,
     /// Where they are going, and where they turn on the way there.
@@ -75,7 +75,7 @@ pub(super) struct Stay {
 
 impl Stay {
     /// For somebody who stands in the open door.
-    fn at_the_door(key: BuildingKey) -> Self {
+    fn at_the_door(key: HomeKey) -> Self {
         Self {
             key,
             about: About::AtHome,
@@ -93,7 +93,7 @@ impl Stay {
 
 /// A home as those in it go about it.
 pub(super) struct Rooms<'a> {
-    pub(super) key: BuildingKey,
+    pub(super) key: HomeKey,
     pub(super) inside: &'a HomeInside,
     /// Whether a visitor has come in.
     pub(super) has_guest: bool,
@@ -101,12 +101,17 @@ pub(super) struct Rooms<'a> {
     pub(super) players: &'a [(PeerId, Geodetic)],
 }
 
+/// Whether a place is within the rooms of a home.
+pub(super) fn is_within(inside: &HomeInside, at: Geodetic) -> bool {
+    let local = LocalFrame::at_ecef(inside.door).to_local(at.to_ecef());
+    (-UNDER_FLOOR_M..inside.high_m).contains(&local.y)
+        && holds_point(&inside.outline, (local.x, -local.z))
+}
+
 impl Rooms<'_> {
     /// Whether a place is within the rooms.
     pub(super) fn holds(&self, at: Geodetic) -> bool {
-        let local = LocalFrame::at_ecef(self.inside.door).to_local(at.to_ecef());
-        (-UNDER_FLOOR_M..self.inside.high_m).contains(&local.y)
-            && holds_point(&self.inside.outline, (local.x, -local.z))
+        is_within(self.inside, at)
     }
 
     fn floor_m(&self) -> f64 {
@@ -160,7 +165,7 @@ impl Person {
     }
 
     /// Whether they are in the home of a building.
-    pub(super) fn is_at_home_in(&self, key: BuildingKey) -> bool {
+    pub(super) fn is_at_home_in(&self, key: HomeKey) -> bool {
         self.stay().is_some_and(|stay| stay.key == key)
     }
 
@@ -199,19 +204,31 @@ impl Person {
         }
     }
 
-    /// Goes on along their way for `dt` seconds. Returns whether they have come to its end.
+    /// Goes on along their way for `dt` seconds, that may lead over stairs. Returns whether they have come to its end.
     fn goes_on(
         &mut self,
         stay: &mut Stay,
         dt: f64,
-        ground: &GroundTiles,
-        world: &mut World,
+        has_stairs: bool,
+        (ground, world): (&GroundTiles, &mut World),
     ) -> bool {
         let Some(next) = stay.way.front().copied() else {
             return true;
         };
         (stay.at, stay.does) = (Whereabouts::Between, None);
-        if self.go_toward(next, dt, ground, world) {
+        let (from, to_m) = (self.place.height_m, apart(self.place, next).0);
+        let is_there = self.go_toward(next, dt, ground, world);
+        // Up and down stairs they go as fast as they go along them.
+        let left_m = apart(self.place, next).0;
+        let share = if to_m > 1e-3 {
+            (1.0 - left_m / to_m).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if has_stairs {
+            self.place.height_m = from + (next.height_m - from) * share;
+        }
+        if is_there {
             stay.way.pop_front();
         }
         stay.way.is_empty()
@@ -248,6 +265,7 @@ impl Person {
             return true;
         };
         let floor_m = rooms.floor_m();
+        let has_stairs = !rooms.inside.way_out.is_empty();
         let is_upstairs = self.place.height_m - floor_m > FLOOR_APART_M;
         let is_calm = self.composure == Composure::Calm;
         let mut has_left = false;
@@ -262,10 +280,14 @@ impl Person {
                 if stay.to != Whereabouts::Hall || stay.way.is_empty() {
                     stay.way = rooms.way(stay.at, Whereabouts::Hall);
                     stay.way.push_back(Geodetic::from_ecef(rooms.inside.door));
-                    stay.way.push_back(rooms.outside());
+                    let down = rooms.inside.way_out.iter();
+                    stay.way.extend(down.map(|at| Geodetic::from_ecef(*at)));
+                    if rooms.inside.way_out.is_empty() {
+                        stay.way.push_back(rooms.outside());
+                    }
                     stay.to = Whereabouts::Hall;
                 }
-                has_left = self.goes_on(&mut stay, dt * 2.0, ground, world);
+                has_left = self.goes_on(&mut stay, dt * 2.0, has_stairs, (ground, &mut *world));
             } else if matches!(stay.does, Some(HomeSpotKind::Bed)) {
                 stay.does = None;
             }
@@ -285,7 +307,7 @@ impl Person {
         } else if is_calm && is_talking {
             // They stand and listen.
         } else if is_calm && !stay.way.is_empty() {
-            if self.goes_on(&mut stay, dt, ground, world) {
+            if self.goes_on(&mut stay, dt, has_stairs, (ground, &mut *world)) {
                 stay.at = stay.to;
                 if let Whereabouts::Spot(spot) = stay.to {
                     self.settles(&mut stay, rooms, spot);

@@ -8,6 +8,7 @@
 //! [`home_parts`] says they are.
 
 use crate::entrance::{Hung, OpenDoors};
+use crate::flats::Block;
 use crate::glass::Walls;
 use crate::home::{Home, Placed, add_box, holes_on, sides};
 use crate::interior::standing;
@@ -539,7 +540,10 @@ const BED_TOP_M: f64 = 0.55;
 const BESIDE_BED_M: f64 = 0.45;
 
 /// What there is in a house of a tile whose record is `lost`. `None` for one that is shut.
-pub fn home_parts(tile: &BuiltTile, building: u32, lost: u64) -> Option<HomeParts> {
+///
+/// In a building whose street door leads into a hall, `flat` is the number of the flat, and in all
+/// others 0.
+pub fn home_parts(tile: &BuiltTile, building: u32, lost: u64, flat: u8) -> Option<HomeParts> {
     let lost_walls = |_: u32| lost;
     let mut doors = OpenDoors::of(tile, &lost_walls);
     let house = tile.buildings.get(building as usize)?;
@@ -549,7 +553,10 @@ pub fn home_parts(tile: &BuiltTile, building: u32, lost: u64) -> Option<HomePart
         return None;
     }
     let walls = Walls::of(house, &corners, is_reversed(house, &site), false);
-    let home = Home::of(&walls, &corners, &doorway)?;
+    let block = Block::of(&walls, &corners, &doorway);
+    let home = Home::behind(block.as_ref(), flat, || {
+        Home::of(&walls, &corners, &doorway)
+    })?;
     let world = |(east, north): Plan, up_m: f64| site.world(east, north, up_m);
     let mut parts = HomeParts::default();
     if let Some(garage) = &home.garage {
@@ -708,7 +715,7 @@ mod tests {
             corner.longitude_deg += (first.longitude_deg - corner.longitude_deg) * 0.36;
         }
         let lost = with_garage(OPEN, up);
-        let parts = home_parts(&tile, 0, lost).unwrap();
+        let parts = home_parts(&tile, 0, lost, 0).unwrap();
         (tile, lost, parts)
     }
 
@@ -735,8 +742,8 @@ mod tests {
             met(&mesh, over(garage.ramp[4]), over(back)).is_none()
         };
         assert!(is_clear(lost) && !is_clear(OPEN));
-        assert_eq!(home_parts(&tile, 0, OPEN).unwrap().garage, None);
-        assert_eq!(home_parts(&tile, 0, 0), None);
+        assert_eq!(home_parts(&tile, 0, OPEN, 0).unwrap().garage, None);
+        assert_eq!(home_parts(&tile, 0, 0, 0), None);
         // It has a lamp of its own, and nobody has lost their stairs to it.
         assert_eq!(home_rooms(&tile, &|_| lost).len(), 3);
         assert_eq!(home_rooms(&tile, &|_| OPEN).len(), 2);
