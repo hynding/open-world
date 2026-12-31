@@ -66,6 +66,11 @@ const TRIES_M: f64 = 14.0;
 /// The most roads that are followed one after the other.
 const ROADS_MOST: usize = 24;
 
+/// Where somebody is who has the right of way over whoever comes to a give way sign: how far past
+/// the sign, and how far to the left of it, at least and at most, in metres.
+const COMES_PAST_M: std::ops::Range<f64> = 1.0..22.0;
+const COMES_LEFT_M: std::ops::Range<f64> = -2.0..24.0;
+
 /// A place over the ground, in metres east and north of the car.
 type Flat = (f64, f64);
 
@@ -149,6 +154,20 @@ pub(super) struct Signal {
     pub faces_rad: f64,
     /// What it shows.
     pub lamp: Lamp,
+}
+
+/// Whether one of `others` comes round from the left to a give way sign that faces `faces_rad`,
+/// so that whoever it is for has to wait.
+pub(super) fn somebody_comes(sign: Geodetic, faces_rad: f64, others: &[Geodetic]) -> bool {
+    let frame = LocalFrame::at(sign);
+    let (sin, cos) = faces_rad.sin_cos();
+    others.iter().any(|other| {
+        let local = frame.to_local(other.to_ecef());
+        let (east, north) = (local.x, -local.z);
+        local.y.abs() < LEVELS_M
+            && COMES_PAST_M.contains(&-(east * sin + north * cos))
+            && COMES_LEFT_M.contains(&(east * cos - north * sin))
+    })
 }
 
 /// How far along the path the car has to stop for a light, in metres, if it does.
@@ -781,6 +800,20 @@ mod tests {
         assert!((0.9..2.5).contains(&seconds), "stood for {seconds} s");
         assert!(stood.iter().all(|m| (62.0..69.0).contains(m)), "{stood:?}");
         assert!(went.last().unwrap().0.1 > 200.0, "it goes on");
+    }
+
+    #[test]
+    fn a_give_way_sign_is_for_whoever_comes_from_the_left() {
+        // Whoever goes north has the sign to their right, and it faces south.
+        let comes = |east_m: f64, north_m: f64| {
+            let faces_rad = std::f64::consts::PI;
+            somebody_comes(place(5.0, 30.0), faces_rad, &[place(east_m, north_m)])
+        };
+        assert!(comes(-10.0, 40.0));
+        // One behind it, one that has gone by to the right, and one far off.
+        assert!(!comes(0.0, 20.0));
+        assert!(!comes(16.0, 40.0));
+        assert!(!comes(-10.0, 80.0));
     }
 
     #[test]

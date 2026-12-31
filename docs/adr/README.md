@@ -544,3 +544,5 @@ core crate, and any exception to the engineering standards.
 | [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
 | [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |
 | [1170](1170-riders-face-the-way-they-go.md) | Riders face the way they go |
+| [1180](1180-roundabouts-are-gone-round-against-the-clock.md) | Traffic goes round roundabouts against the clock, and streets that lead to them give way |
+| [1181](1181-streets-fall-to-their-gutters-and-have-holes.md) | Streets fall to their gutters and have holes that wheels feel |

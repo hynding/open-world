@@ -736,6 +736,8 @@ props! {
     GopherGarden "gopher-garden" (1.0, 2.155, 1.04) pier::gopher_garden;
     /// The cabinet of a video game with a dark screen.
     GameCabinet "game-cabinet" (0.75, 1.85, 0.74) pier::game_cabinet;
+    /// A sign to give way on its post: a triangle that stands on its point.
+    GiveWaySign "give-way-sign" (0.824, 2.976, 0.075) street::give_way_sign;
 }
 
 impl Prop {

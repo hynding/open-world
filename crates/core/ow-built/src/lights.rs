@@ -113,6 +113,8 @@ pub struct StreetLight {
     pub climb: f64,
     /// How steeply the road rises the way the light faces, in metres up for each metre along.
     pub rises: f64,
+    /// How much higher the middle of the road is than it would be without a crown, in metres.
+    pub crown_m: f64,
     /// Whether cars can be charged at its post.
     pub charges: bool,
 }
@@ -371,7 +373,8 @@ pub(crate) fn lights_of_the_map(tile: &BuiltTile) -> Vec<StreetLight> {
                     a.1 + way.1 * to_next_m + aside.1 * out_m,
                 );
                 let left_m = if left { out_m } else { -out_m };
-                if clear.at(at) {
+                // To the left of a roundabout is its middle.
+                if clear.at(at) && !(left && road.round.is_some()) {
                     let foot = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
                     lights.push(StreetLight {
                         number,
@@ -387,6 +390,7 @@ pub(crate) fn lights_of_the_map(tile: &BuiltTile) -> Vec<StreetLight> {
                         rises: (road.surface_m(stretch, share, 0.0)
                             - road.surface_m(stretch, share, left_m))
                             / out_m,
+                        crown_m: road.crown_m(stretch, share, 0.0),
                         charges: !is_on_foot && has_charger(tile, number),
                     });
                 }
@@ -555,7 +559,7 @@ fn add_pool(mesh: &mut BuiltMesh, light: &StreetLight, site: &Site) {
     let (sin, cos) = light.heading_rad.sin_cos();
     let climb = |east: f64, north: f64| {
         let (right_m, ahead_m) = (east * cos - north * sin, east * sin + north * cos);
-        POOL_LIFT_M + right_m * light.climb + ahead_m * light.rises
+        POOL_LIFT_M + light.crown_m + right_m * light.climb + ahead_m * light.rises
     };
     let shade = |opacity: f32| [1.0, 1.0, 1.0, opacity];
     let middle = mesh.vertex(

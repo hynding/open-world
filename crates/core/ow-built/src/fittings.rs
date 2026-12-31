@@ -118,6 +118,8 @@ pub enum FittingKind {
     StreetClock,
     /// A small house on a post with books anybody may take.
     BookHouse,
+    /// The sign where cars give way without having to stop, as before a roundabout.
+    GiveWaySign,
 }
 
 impl FittingKind {
@@ -131,6 +133,7 @@ impl FittingKind {
             Self::Meter => "parking meter",
             Self::BusShelter => "bus shelter",
             Self::StopSign => "stop sign",
+            Self::GiveWaySign => "give way sign",
             Self::BusStop => "bus stop",
             Self::Fountain => "drinking fountain",
             Self::BicycleStand => "bicycle stand",
@@ -158,7 +161,7 @@ impl FittingKind {
     pub fn color(self) -> [u8; 3] {
         match self {
             Self::Hydrant => HYDRANT_YELLOW,
-            Self::StopSign => SIGN_RED,
+            Self::StopSign | Self::GiveWaySign => SIGN_RED,
             Self::BusStop => BLUE,
             Self::FlagPole => STEEL,
             _ => blocks(self).first().map_or(IRON, |(_, _, color)| *color),
@@ -174,7 +177,7 @@ impl FittingKind {
             Self::LetterBox => 100.0,
             Self::Meter => 20.0,
             Self::BusShelter => 500.0,
-            Self::StopSign | Self::BicycleStand => 15.0,
+            Self::StopSign | Self::GiveWaySign | Self::BicycleStand => 15.0,
             Self::BusStop => 25.0,
             Self::Fountain => 80.0,
             Self::Pump => 220.0,
@@ -205,7 +208,7 @@ impl FittingKind {
             Self::Meter => (0.18, 0.12, 1.4),
             Self::BusShelter => (3.4, 1.3, 2.5),
             // The plate is above whoever walks past.
-            Self::StopSign => (0.08, 0.08, SIGN_M.0 + SIGN_M.1),
+            Self::StopSign | Self::GiveWaySign => (0.08, 0.08, SIGN_M.0 + SIGN_M.1),
             Self::BusStop => (0.1, 0.1, 2.75),
             Self::Fountain => (0.45, 0.45, 0.95),
             Self::BicycleStand => (0.75, 0.06, 0.85),
@@ -279,6 +282,7 @@ impl FittingKind {
             Self::Meter => Prop::ParkingMeter,
             Self::BusShelter => Prop::BusShelter,
             Self::StopSign => Prop::StopSign,
+            Self::GiveWaySign => Prop::GiveWaySign,
             Self::BusStop => Prop::BusStop,
             Self::Fountain => Prop::DrinkingFountain,
             Self::BicycleStand => Prop::BicycleStand,
@@ -519,6 +523,9 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         .map(|road| road.points.iter().map(|p| local(p.point)).collect())
         .collect();
     for (number, (road, line)) in tile.roads.iter().zip(&lines).enumerate() {
+        if road.round.is_some() {
+            continue;
+        }
         let (Some(beside_m), Some((every_m, kinds))) = (
             stands_beside_m(road.kind, IN_FROM_KERB_SHARE),
             along(road.kind),
@@ -598,7 +605,11 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
                 taken.push(at);
                 found.push(Fitting {
                     number: its_number,
-                    kind: FittingKind::StopSign,
+                    kind: if mark.gives_way {
+                        FittingKind::GiveWaySign
+                    } else {
+                        FittingKind::StopSign
+                    },
                     point: point_at(at),
                     base_m: base(height_m),
                     heading_rad: (way.0 * side).atan2(way.1 * side),
@@ -850,7 +861,9 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((-0.3, -1.0, 0.15), (0.06, 0.3, 0.6), IRON),
             ((-0.3, 1.0, 0.15), (0.06, 0.3, 0.6), IRON),
         ],
-        FittingKind::StopSign => &[((0.0, 0.0, 1.2), (0.06, 0.06, 2.7), STEEL)],
+        FittingKind::StopSign | FittingKind::GiveWaySign => {
+            &[((0.0, 0.0, 1.2), (0.06, 0.06, 2.7), STEEL)]
+        }
         FittingKind::Hydrant
         | FittingKind::TramStop
         | FittingKind::TrainStop
@@ -1016,6 +1029,13 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
                 add_plate(mesh, &site, heading, (0.045, SIGN_M.1 * 0.9), SIGN_RED);
                 add_plate(mesh, &site, heading + PI, (-0.035, SIGN_M.1), STEEL);
             }
+            FittingKind::GiveWaySign => {
+                for (out_m, share, color) in [(0.04, 1.3, SIGN_RED), (0.045, 0.7, SIGN_WHITE)] {
+                    let plate = (out_m, SIGN_M.1 * share);
+                    add_triangle(mesh, &site, heading, plate, color);
+                }
+                add_triangle(mesh, &site, heading + PI, (-0.035, SIGN_M.1 * 1.3), STEEL);
+            }
             FittingKind::Hydrant => add_hydrant(mesh, &site, heading),
             FittingKind::FlagPole => add_flagpole(mesh, &site, heading),
             FittingKind::CafeTable => add_parasol(mesh, &site, fitting.number, -heading),
@@ -1132,6 +1152,28 @@ fn add_plate(
     for index in 1..SIGN_SIDES - 1 {
         mesh.join([corner(0), corner(index + 1), corner(index)]);
     }
+}
+
+/// Adds a triangle on its point, as [`add_plate`] adds a plate.
+fn add_triangle(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    heading_rad: f64,
+    (out_m, radius_m): (f64, f64),
+    color: [u8; 3],
+) {
+    let (sin, cos) = heading_rad.sin_cos();
+    let corners = [0.0, 1.0, 2.0].map(|side| {
+        let (up, across) = (PI * (2.0 * side / 3.0 - 0.5)).sin_cos();
+        let across = across * radius_m;
+        site.world(
+            sin * out_m + cos * across,
+            cos * out_m - sin * across,
+            SIGN_M.0 + 0.15 + up * radius_m,
+        )
+    });
+    let [a, b, c] = corners;
+    mesh.triangle([a, c, b], linear(color, 1.0));
 }
 
 /// Joins rings of a thing that is round, each from the one below it.
@@ -1312,6 +1354,7 @@ mod tests {
             at_end,
             back_m: 8.0,
             crossing,
+            gives_way: false,
         };
         let signs = |marks: &[RoadMark]| -> Vec<Fitting> {
             let mut found = fittings(&main_road(), marks);
@@ -1337,6 +1380,7 @@ mod tests {
             at_end: true,
             back_m: 6.0,
             crossing: false,
+            gives_way: false,
         };
         let sign_m = |tile: &BuiltTile| {
             let found = fittings(tile, &[mark]);

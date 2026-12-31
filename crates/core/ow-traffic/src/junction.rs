@@ -34,6 +34,9 @@ pub enum Control {
     GiveWay,
     /// Everyone stops and goes in the order they came.
     AllStop,
+    /// A roundabout: whoever is on it goes first, and with nobody near on it a driver
+    /// goes on without stopping.
+    Round,
 }
 
 /// How each arm of a junction is run, in the order the arms are given.

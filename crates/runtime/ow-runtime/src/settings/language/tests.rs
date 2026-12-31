@@ -906,6 +906,9 @@ fn what_nobody_planned_is_told() {
     ] {
         assert_eq!(spanish(text), said);
     }
+}
+
+#[test]
 fn what_somebody_types_stays_as_it_is_in_a_line_of_their_language() {
     let mut interpreter = Interpreter::default();
     interpreter.speak(Language::Arabic);
