@@ -6,12 +6,13 @@ use super::scene::{Shut, SoundScene, Underfoot};
 use crate::airliners::AirSort;
 use crate::fireworks::Display;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, Vec3, smoothstep};
 use ow_port_audio::AudioBus;
+use ow_props::Prop;
 use ow_session::PlayerActivity;
 use ow_sound::Recipe;
 use ow_weather::strikes_where;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 /// Water runs along the kerbs in more rain than this, in millimetres an hour, and how much
 /// quieter it is than a creek at one's feet in the rain below, in decibels.
@@ -64,6 +65,59 @@ const CRICKETS_FROM_C: f64 = 12.0;
 const FROGS_FROM_WET: f64 = 0.35;
 const FROGS_FROM_C: f64 = 6.0;
 const FROGS_UP_TO_MM_H: f64 = 4.0;
+/// How much louder dust is than its recipe where the air is full of it, in decibels: it has to
+/// be heard over the wind that carries it.
+const DUST_DB: f32 = 7.0;
+/// Less dust in the air than this is not heard, 0 to 1.
+const DUST_FROM: f64 = 0.04;
+/// Cicadas begin to call when the air is as warm as the first and all do at the second, in
+/// degrees Celsius, and with the sun this high, in radians. In the middle of a town there are
+/// this many of those in the hills, as a share.
+const CICADAS_C: (f64, f64) = (25.0, 31.0);
+const CICADAS_ABOVE_RAD: f64 = 0.35;
+const CICADAS_IN_TOWN: f64 = 0.15;
+/// How far off rain is listened for, in metres, how heavy that rain is that the sound of it
+/// was made for at the first of them, in millimetres an hour, and how much quieter than that
+/// it is not heard at all, in decibels.
+const RAIN_ABOUT_M: [f64; 5] = [600.0, 1_200.0, 2_000.0, 3_000.0, 4_500.0];
+const HEAVY_MM_H: f64 = 10.0;
+const RAIN_ABOUT_FROM_DB: f32 = -22.0;
+/// How far from the ear it is given a place, in metres, and how high over it, as a share.
+const RAIN_FROM_M: f64 = 60.0;
+const RAIN_FROM_UP: f64 = 0.4;
+/// Mixed into the time to deal out drops and waves in caves.
+const CAVE_SALT: u64 = 0x6361_7665;
+/// A cave shorter than this does not moan, in metres, nor in less wind than so many metres a
+/// second. The sound was made for one so long and for such a wind.
+const MOANS_FROM_M: f64 = 6.0;
+const MOANS_FROM_M_S: f64 = 2.5;
+const MOANS_LONG_M: f64 = 15.0;
+const MOANS_AT_M_S: f64 = 8.0;
+/// How much more of it there is at the far end, where the air is pressed together, in
+/// decibels.
+const MOANS_DEEP_DB: f32 = 14.0;
+/// The sea is in a cave without a floor of its own when it is nearer than this, in metres.
+const SEA_IN_CAVE_M: f64 = 60.0;
+/// How much quieter a wave slams where a cave is open at both ends, in decibels, and how long
+/// the cave is that the sound was made for, in metres.
+const OPEN_ENDS_DB: f32 = -9.0;
+const SURGES_LONG_M: f64 = 15.0;
+/// A shelter shorter than this is dry, in metres, and drops are heard from so far before the
+/// mouth.
+const DRIPS_FROM_M: f64 = 7.0;
+const DRIPS_WITHIN_M: f64 = 6.0;
+/// At how many places drops fall, how often one may at each, in seconds, and how likely it is
+/// when it has not rained for long.
+const DRIPS: u64 = 4;
+const DRIPS_EVERY_S: f64 = 5.0;
+const DRIPS_DRY: f64 = 0.3;
+/// The air that is blown through a fish tank, against that of a diver, in decibels.
+const TANK_DB: f32 = -24.0;
+/// Mixed into the place of a machine to tell it from others.
+const MACHINE_SALT: u64 = 0x6d61_6368;
+/// The most machines that are heard one by one, and how far off, in metres.
+const MOST_MACHINES: usize = 5;
+const MACHINES_WITHIN_M: f64 = 18.0;
 /// The ground's speed in an earthquake that the rumble was made for, in
 /// metres per second.
 const QUAKE_M_S: f32 = 0.3;
@@ -127,6 +181,7 @@ impl Air {
             mixer.hold(("air", 0), Sounding::around(recipe, recipe.level_db()));
         } else {
             weather(scene, mixer);
+            rain_about(scene, mixer);
             town(scene, mixer);
             airliners(scene, mixer);
         }
@@ -141,6 +196,9 @@ impl Air {
             let since = (before_s, scene.seconds);
             waves(scene, since, mixer);
             thunder(scene, since, mixer);
+            if !under {
+                cave(scene, since, mixer);
+            }
             birds(scene, since, mixer);
         }
         self.fireworks(scene, before_s, mixer);
@@ -222,7 +280,7 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
     let weather = &scene.status.weather;
     let shut = scene.around.shut;
     // What the weather loses on its way in.
-    let inside_db = if shut == Shut::Out { 0.0 } else { -16.0 };
+    let inside_db = scene.around.ambience_db(-16.0);
     let mut around = |what: &'static str, recipe: Recipe, more_db: f32| {
         mixer.hold(
             (what, 0),
@@ -243,6 +301,10 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             around("kerbs", Recipe::Brook, KERBS_DB + fuller_db);
         }
     }
+    let dust = weather.dust();
+    if dust > DUST_FROM {
+        around("dust", Recipe::Grit, DUST_DB + times_db(dust) + inside_db);
+    }
     let wind_m_s = weather.wind_east_m_s.hypot(weather.wind_north_m_s);
     if wind_m_s > 0.5 {
         // The noise of air grows with the fifth power of its speed.
@@ -254,11 +316,7 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             } else {
                 0.0
             };
-            let shut_db = if shut == Shut::Out {
-                0.0
-            } else {
-                AT_WINDOWS_DB
-            };
+            let shut_db = scene.around.ambience_db(AT_WINDOWS_DB);
             let gale_db = 5.0 * times_db(wind_m_s / GALE_M_S);
             around("gale", Recipe::Gale, gale_db + bare_db + shut_db);
         }
@@ -298,6 +356,14 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             );
         }
     }
+    let near = scene.around.trees.len().min(20) as f64;
+    let hot = smoothstep(CICADAS_C.0, CICADAS_C.1, weather.temperature_c)
+        * smoothstep(0.0, CICADAS_ABOVE_RAD, scene.sun_rad)
+        * f64::from(1.0 - scene.around.town).max(CICADAS_IN_TOWN);
+    if near > 0.0 && hot > 0.05 && weather.rain_mm_h < 0.05 {
+        let many_db = times_db(near / 10.0 * hot);
+        around("cicadas", Recipe::Cicadas, many_db + inside_db);
+    }
     let is_mild = weather.temperature_c > FROGS_FROM_C && weather.rain_mm_h < FROGS_UP_TO_MM_H;
     if scene.sun_rad < CRICKETS_BELOW_RAD
         && is_mild
@@ -306,6 +372,104 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         && !scene.around.trees.is_empty()
     {
         around("frogs", Recipe::Frogs, inside_db);
+    }
+}
+
+/// Heavy rain that is not here yet, or has gone by, from where it falls.
+fn rain_about(scene: &SoundScene<'_>, mixer: &mut Mixer) {
+    let weather = &scene.status.weather;
+    let horizon = &weather.horizon;
+    if horizon.is_dry() {
+        return;
+    }
+    // Fronts are straight, so that what comes from one of them comes from ahead of it or from
+    // behind it.
+    let heard = [0.0, PI].into_iter().filter_map(|turned| {
+        let (sin, cos) = (horizon.from_rad + turned).sin_cos();
+        let loudest = RAIN_ABOUT_M.iter().map(|away_m| {
+            let there = horizon.rain_mm_h(sin * away_m, cos * away_m);
+            // A wide front is a line, so it fades by half as much as one place does.
+            times_db((there - weather.rain_mm_h) / HEAVY_MM_H) - times_db(away_m / RAIN_ABOUT_M[0])
+        });
+        let more_db = loudest.fold(f32::NEG_INFINITY, f32::max);
+        (more_db > RAIN_ABOUT_FROM_DB).then_some(((sin, cos), more_db))
+    });
+    let around = scene.around;
+    for (which, ((sin, cos), more_db)) in heard.enumerate() {
+        let (east, north, up) = around.local(scene.ear.translation);
+        let away_m = RAIN_FROM_M;
+        let local = DVec3::new(
+            east + sin * away_m,
+            up + away_m * RAIN_FROM_UP,
+            -(north + cos * away_m),
+        );
+        // It is given a place near by for its side, and as loud as it is here all the same.
+        let far_db = 20.0 * away_m.hypot(away_m * RAIN_FROM_UP).log10() as f32;
+        mixer.hold(
+            ("rain about", which as u64),
+            Sounding {
+                bus: AudioBus::Ambience,
+                ..Sounding::at(Recipe::Downpour, around.frame.to_world(local))
+                    .louder(more_db + far_db)
+            },
+        );
+    }
+}
+
+/// What is heard of a cave: drops that fall in it, the wind over its mouth and the sea in it.
+fn cave(scene: &SoundScene<'_>, (before_s, now_s): (f64, f64), mixer: &mut Mixer) {
+    let Some(cave) = &scene.around.cave else {
+        return;
+    };
+    let (mouth, end) = (cave.mouth.to_ecef(), cave.end.to_ecef());
+    let ear = scene.ear.translation;
+    let which = mouth.x.to_bits() ^ mouth.y.to_bits().rotate_left(17);
+    let weather = &scene.status.weather;
+    let ambient = |sounding: Sounding| Sounding {
+        bus: AudioBus::Ambience,
+        ..sounding
+    };
+    let wind_m_s = weather.wind_speed_m_s();
+    if cave.is_shut && cave.long_m > MOANS_FROM_M && wind_m_s > MOANS_FROM_M_S {
+        // The longer it is, the deeper, as with the pipe of an organ.
+        let pitch = (MOANS_LONG_M / cave.long_m).powf(0.5).clamp(0.6, 1.5);
+        let more_db = 3.0 * times_db(wind_m_s / MOANS_AT_M_S);
+        let deep_db = MOANS_DEEP_DB * scene.around.deep_in_cave();
+        let moan = Sounding::at(Recipe::Moan, mouth).louder(more_db + deep_db);
+        mixer.hold(("cave", 0), ambient(moan.pitched(pitch as f32)));
+    }
+    let is_by_sea = !cave.has_floor && scene.around.sea_m < SEA_IN_CAVE_M;
+    if is_by_sea && scene.status.wave_height_m > BREAKS_FROM_M {
+        let turn = (now_s / WAVE_EVERY_S).floor();
+        let (at_s, mut rng) = dealt(CAVE_SALT, which, turn, WAVE_EVERY_S);
+        if (before_s..now_s).contains(&at_s) {
+            let height_m = scene.status.wave_height_m * rng.range(0.7, 1.2) as f32;
+            // Where the sea goes in at one end and out at the other nothing shuts the air in.
+            let open_db = if cave.is_shut { 0.0 } else { OPEN_ENDS_DB };
+            let surge = Sounding::at(Recipe::Surge, end).louder(20.0 * height_m.log10() + open_db);
+            let pitch = (SURGES_LONG_M / cave.long_m).powf(0.25).clamp(0.75, 1.3);
+            mixer.once(ambient(surge.pitched(pitch as f32)));
+        }
+    }
+    if cave.long_m < DRIPS_FROM_M || mouth.distance(ear) > cave.long_m + DRIPS_WITHIN_M {
+        return;
+    }
+    // Water that fell on the hill weeks ago comes through, and more of it after rain.
+    let chance = DRIPS_DRY + (1.0 - DRIPS_DRY) * weather.wetness.clamp(0.0, 1.0);
+    for drip in 0..DRIPS {
+        let turn = (now_s / DRIPS_EVERY_S).floor();
+        let place = which.rotate_left(7) ^ drip;
+        let (at_s, mut rng) = dealt(CAVE_SALT, place, turn, DRIPS_EVERY_S);
+        if !(before_s..now_s).contains(&at_s) || rng.next_f64() > chance {
+            continue;
+        }
+        // Each falls at the same place every time, on the floor.
+        let mut spot = SeededRng::new(CAVE_SALT).fork(place);
+        let share = spot.range(0.15, 1.0);
+        let size = spot.range(0.75, 1.3);
+        let down = mouth.normalize_or(DVec3::Y) * (cave.mouth_m[1] * -0.5);
+        let at = mouth + (end - mouth) * share + down;
+        mixer.once(ambient(Sounding::at(Recipe::Drip, at).pitched(size as f32)));
     }
 }
 
@@ -337,15 +501,68 @@ fn town(scene: &SoundScene<'_>, mixer: &mut Mixer) {
     let awake = 0.5 - 0.5 * ((scene.hour - 3.0) / 24.0 * TAU).cos();
     let share = f64::from(scene.around.town) * (0.12 + 0.88 * awake);
     let recipe = Recipe::City;
-    let inside_db = if scene.around.shut == Shut::Out {
-        0.0
-    } else {
-        -18.0
-    };
+    let inside_db = scene.around.ambience_db(-18.0);
     mixer.hold(
         ("town", 0),
         Sounding::around(recipe, recipe.level_db() + times_db(share) + inside_db),
     );
+}
+
+/// What is heard of something that runs all day, if anything is: the larger the pump in it,
+/// the louder and the deeper.
+fn machine(prop: Prop) -> Option<Sounding> {
+    let hums = |more_db: f32, pitch: f32| {
+        Sounding::here(Recipe::Compressor)
+            .louder(more_db)
+            .pitched(pitch)
+    };
+    let ticks = |more_db: f32| Sounding::here(Recipe::Clockwork).louder(more_db);
+    Some(match prop {
+        Prop::DrinksCooler => hums(0.0, 1.0),
+        Prop::FreezerChest => hums(1.0, 0.9),
+        Prop::VendingMachine => hums(0.0, 0.95),
+        Prop::Refrigerator => hums(-7.0, 1.0),
+        Prop::WaterCooler => hums(-9.0, 1.1),
+        Prop::UtilityBox => hums(-6.0, 2.0),
+        Prop::WallClock => ticks(-4.0),
+        Prop::AlarmClock => ticks(-8.0),
+        Prop::StreetClock => ticks(8.0),
+        Prop::ArcadeMachine => Sounding::here(Recipe::Arcade),
+        Prop::FishTank => Sounding::here(Recipe::Bubbles).louder(TANK_DB),
+        _ => return None,
+    })
+}
+
+/// What hums, ticks and plays in shops, homes and halls.
+fn machines(scene: &SoundScene<'_>, mixer: &mut Mixer) {
+    let ear = scene.ear.translation;
+    let mut near: Vec<(f64, Sounding, DVec3)> = scene
+        .around
+        .machines
+        .iter()
+        .chain(&scene.around.placed)
+        .filter_map(|(prop, at)| Some((at.distance(ear), machine(*prop)?, *at)))
+        .filter(|(away_m, ..)| *away_m < MACHINES_WITHIN_M)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, sounding, at) in near.into_iter().take(MOST_MACHINES) {
+        // The place says which it is, so that it goes on as others come nearer. No two run
+        // quite alike.
+        let which = at.x.to_bits() ^ at.y.to_bits().rotate_left(17) ^ at.z.to_bits();
+        let mut rng = SeededRng::new(MACHINE_SALT).fork(which);
+        let pitch = match sounding.recipe {
+            Recipe::Clockwork => 1.0,
+            _ => rng.range(0.96, 1.04) as f32,
+        };
+        mixer.hold(
+            ("machine", which),
+            Sounding {
+                bus: AudioBus::Ambience,
+                from: Some((at, Vec3::ZERO)),
+                ..sounding.pitched(sounding.pitch * pitch)
+            },
+        );
+    }
 }
 
 /// Fires, and what plays by itself.
@@ -364,6 +581,9 @@ fn near_things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             ("fire", index as u64),
             Sounding::at(Recipe::Fire, fire).louder(10.0),
         );
+    }
+    if scene.status.power_on {
+        machines(scene, mixer);
     }
     if let Some(creek) = scene.around.creek {
         let fuller_db = creek.stage as f32 * CREEK_STAGE_DB;

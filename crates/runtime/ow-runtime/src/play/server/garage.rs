@@ -239,6 +239,8 @@ impl PlayServer {
             return;
         }
         unit.fuel = 1.0;
+        let at = unit.place.to_ecef();
+        self.hear_filling_up(at);
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -305,6 +307,8 @@ impl PlayServer {
             return;
         }
         unit.fuel = 1.0;
+        let at = unit.place.to_ecef();
+        self.hear_filling_up(at);
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -395,10 +399,9 @@ impl PlayServer {
             return String::new();
         };
         unit.fuel = (unit.fuel + litres.max(0.0) / holds_l).min(1.0);
-        format!(
-            "{name}: poured in. The tank is {:.0}% full.",
-            unit.fuel * 100.0
-        )
+        let (share, at) = (unit.fuel, unit.place.to_ecef());
+        self.hear_pouring(at);
+        format!("{name}: poured in. The tank is {:.0}% full.", share * 100.0)
     }
 
     /// Pours a can of petrol into what a player rides, or the car, motorcycle
@@ -435,10 +438,9 @@ impl PlayServer {
             return String::new();
         };
         unit.fuel = (unit.fuel + litres.max(0.0) / rules.tank()).min(1.0);
-        format!(
-            "{name}: poured in. The tank is {:.0}% full.",
-            unit.fuel * 100.0
-        )
+        let (share, at) = (unit.fuel, unit.place.to_ecef());
+        self.hear_pouring(at);
+        format!("{name}: poured in. The tank is {:.0}% full.", share * 100.0)
     }
 
     /// Changes a wheel of the car a player stands by, which takes a jack and a spare wheel. It
@@ -491,6 +493,9 @@ impl PlayServer {
         self.fit_car(index, fit);
         if let Some(unit) = self.cars.get(index) {
             show_parts(context.world, unit.entity, fit.parts);
+        }
+        if let Some(at) = self.cars.get(index).map(|unit| unit.place.to_ecef()) {
+            self.hear_wheel_changed(at);
         }
         let line = "a player changed a wheel of a car";
         context.ports.telemetry.log(Severity::Info, "play", line);

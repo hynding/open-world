@@ -891,12 +891,22 @@ impl PlayControls {
             PlayerActivity::OnLift | PlayerActivity::OnCarousel
         );
         let free = rig.kind == CameraKind::FirstPerson || within;
-        let wall_m = (!free)
-            .then(|| rig.view(focus, &world).eye)
-            .and_then(|eye| (room.wall_m)(place(focus), place(eye)));
-        let open = wall_m.map_or(1.0, |wall_m| {
-            ((wall_m - WALL_CLEARANCE_M).max(NEAREST_M) / rig.distance_m).min(1.0)
-        });
+        let open = if free {
+            1.0
+        } else {
+            // From their feet, and from their head, which is as near as the camera comes: a low
+            // ceiling is farther along the way from the feet than it is from there.
+            let eye = rig.view(focus, &world).eye;
+            let at_head = CameraRig {
+                distance_m: NEAREST_M,
+                ..rig
+            };
+            let head = at_head.view(focus, &world).eye;
+            let met = [focus, head].map(|from| (room.wall_m)(place(from), place(eye)));
+            met.into_iter().flatten().fold(1.0, |open: f64, wall_m| {
+                open.min((wall_m - WALL_CLEARANCE_M).max(NEAREST_M) / rig.distance_m)
+            })
+        };
         if activity == PlayerActivity::Climbing && open * rig.distance_m < CRAMPED_M {
             // They hold on to the very wall that is behind the camera: it goes round to look at
             // them and the wall.
@@ -1028,6 +1038,30 @@ mod tests {
         assert!((behind_m(None, PlayerActivity::OnFoot) - far).abs() < 0.01);
         // Far walls change nothing.
         assert!((behind_m(Some(30.0), PlayerActivity::OnFoot) - far).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_camera_stays_under_a_low_ceiling() {
+        let mut controls = PlayControls::new(0.0);
+        let place = Geodetic::from_degrees(34.01, -118.49, 30.0);
+        let ceiling = |from: Geodetic, to: Geodetic| {
+            let share = (32.15 - from.height_m) / (to.height_m - from.height_m);
+            let far_m = from.to_ecef().distance(to.to_ecef());
+            (0.0..=1.0).contains(&share).then_some(share * far_m)
+        };
+        let room = CameraRoom {
+            ground_m: &|_, _| Some(30.0),
+            wall_m: &ceiling,
+            elapsed_s: 0.1,
+            looks_past: false,
+            low_m: 0.0,
+            towed_m: 0.0,
+            leans: 0.0,
+        };
+        let followed = Transform::from_translation(place.to_ecef());
+        let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
+        let over_m = eye.height_m - place.height_m;
+        assert!((1.5..2.15).contains(&over_m), "{over_m} m over the floor");
     }
 
     #[test]

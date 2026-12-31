@@ -8,11 +8,13 @@
 
 mod capabilities;
 mod packing;
+mod ready;
 mod scene;
 mod surface;
 
 pub use capabilities::{RenderCapabilities, RenderStats};
 pub use packing::{ColorPacking, MeshPacking, ten_bits};
+pub use ready::{MeshPacker, ReadyMesh};
 pub use scene::{
     CameraDesc, EnvironmentDesc, Focus, InstanceDesc, LightDesc, LightKind, LightMask, Projection,
     SeaDesc, Shimmer,
@@ -116,6 +118,21 @@ pub trait RenderPort: Send {
     ) -> Result<MeshHandle, RenderError> {
         let _ = within_m;
         self.create_mesh(mesh)
+    }
+    /// How to make a mesh ready for [`RenderPort::create_ready_mesh`] ahead of time, away from
+    /// the renderer and on any thread. An adapter that has nothing to gain leaves this alone.
+    fn mesh_packer(&self) -> MeshPacker {
+        ReadyMesh::plain
+    }
+    /// Uploads a mesh that this renderer's [`RenderPort::mesh_packer`] has made ready, or a
+    /// plain one. It is the same mesh that [`RenderPort::create_rough_mesh`] would have made.
+    fn create_ready_mesh(&mut self, mesh: ReadyMesh) -> Result<MeshHandle, RenderError> {
+        match mesh.into_plain() {
+            Ok((mesh, within_m)) => self.create_rough_mesh(mesh, within_m),
+            Err(_) => Err(RenderError::InvalidData(
+                "the mesh was made ready for another renderer".to_owned(),
+            )),
+        }
     }
     /// Releases a mesh. Instances still using it stop being drawn.
     fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), RenderError>;

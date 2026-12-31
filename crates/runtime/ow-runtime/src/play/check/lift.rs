@@ -30,10 +30,10 @@ pub struct LiftReport {
 }
 
 /// A session with a player before the street door of a tower, and how they stood there.
-fn at_the_tower(
+pub(super) fn at_the_tower(
     physics: Box<dyn PhysicsPort>,
     is_flats: bool,
-    sticks_share: f64,
+    more: &[(&str, f64)],
 ) -> Result<(Session, Moment), String> {
     let mut coast = Coast::new()?;
     coast.tower_north_m = Some(TOWER_NORTH_M);
@@ -43,9 +43,12 @@ fn at_the_tower(
             ("traffic.density", 0.0),
             ("traffic.parked_share", 0.0),
             ("ecology.plants", 0.0),
-            ("lift.sticks_share", sticks_share),
-        ] {
-            let _ = config.rules.set(rule, value);
+            ("lift.sticks_share", 0.0),
+        ]
+        .iter()
+        .chain(more)
+        {
+            let _ = config.rules.set(rule, *value);
         }
     })?;
     session.until("standing on the ground", 20.0, |m| {
@@ -66,7 +69,7 @@ fn at_the_tower(
 ///
 /// Returns how much higher the player was let out, in metres, or says what went wrong.
 pub fn check_lift_beside_a_flat(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<f64, String> {
-    let (mut session, below) = at_the_tower(physics(), true, 0.0)?;
+    let (mut session, below) = at_the_tower(physics(), true, &[])?;
     let prompt = session.status().prompt;
     expect(prompt.contains("door of these flats"), || {
         format!("no flat is offered beside the lift: {prompt:?}")
@@ -88,7 +91,7 @@ pub fn check_lift_beside_a_flat(physics: impl Fn() -> Box<dyn PhysicsPort>) -> R
 ///
 /// Returns how long it stood still after that, in seconds, or says what went wrong.
 pub fn check_stuck_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<f64, String> {
-    let (mut session, _) = at_the_tower(physics(), false, 1.0)?;
+    let (mut session, _) = at_the_tower(physics(), false, &[("lift.sticks_share", 1.0)])?;
     session.set(|input| input.use_presses += 1);
     session.run("riding up", 1.0)?;
     for _ in 0..40 {
@@ -135,7 +138,7 @@ pub fn check_stuck_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<f6
 
 /// Rides a lift on `physics` and reports how it went, or says what went wrong.
 pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftReport, String> {
-    let (mut session, below) = at_the_tower(physics(), false, 0.0)?;
+    let (mut session, below) = at_the_tower(physics(), false, &[])?;
     let prompt = session.status().prompt;
     expect(prompt.contains("lift to the roof"), || {
         format!("no lift is offered at {below:?}: {prompt:?}")

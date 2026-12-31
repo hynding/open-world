@@ -5,8 +5,8 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     BlockFormat, Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle,
     LightDesc, LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle,
-    MeshData, MeshHandle, Relief, RenderError, RenderPort, Ripple, SeaDesc, Shallows, Shimmer,
-    Slabs, Swell, TextureData, TextureFormat, TextureHandle,
+    MeshData, MeshHandle, ReadyMesh, Relief, RenderError, RenderPort, Ripple, SeaDesc, Shallows,
+    Shimmer, Slabs, Swell, TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -115,6 +115,37 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             before.meshes,
             "meshes after it is gone",
         )
+    });
+
+    report.check("a mesh made ready is the same as one made at once", || {
+        let packer = port.mesh_packer();
+        ensure_err(
+            port.create_ready_mesh(packer(MeshData::default(), 0.01)),
+            "an empty mesh made ready",
+        )?;
+        let foreign = ReadyMesh::own(0, "of no adapter");
+        ensure_err(
+            port.create_ready_mesh(foreign),
+            "a mesh made ready for another renderer",
+        )?;
+        let before = port.stats();
+        let ready = packer(triangle(), 0.01);
+        ensure_eq(
+            ready.bytes(),
+            triangle().packed_bytes(0.01),
+            "bytes of a mesh made ready",
+        )?;
+        let mesh = must(port.create_ready_mesh(ready), "create_ready_mesh")?;
+        let plain = ReadyMesh::plain(triangle(), 0.01);
+        let other = must(port.create_ready_mesh(plain), "a plain ready mesh")?;
+        let with = port.stats();
+        ensure_eq(
+            (with.meshes, with.mesh_triangles),
+            (before.meshes + 2, before.mesh_triangles + 2),
+            "meshes and triangles with two ready ones",
+        )?;
+        must(port.destroy_mesh(mesh), "destroy_mesh of a ready one")?;
+        must(port.destroy_mesh(other), "destroy_mesh of a plain one")
     });
 
     report.check(

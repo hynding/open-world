@@ -30,6 +30,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The walls of a building, one bit each, in its record.
 const WALLS: u64 = (1 << WALL_SECTIONS) - 1;
+/// How often a large building that is about to give way groans anew, in ticks.
+const GROANS_EVERY_TICKS: u64 = 150;
 /// How heavy a building is for the room it takes, of timber and of masonry, in kilograms per
 /// cubic metre.
 const WEIGHS_KG_M3: (f64, f64) = (110.0, 260.0);
@@ -261,7 +263,24 @@ impl PlayServer {
         };
         let height_m = f64::from(building.base_m + building.height_m * 0.5);
         let at = Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, height_m);
-        self.noise.make(NoiseKind::Creak, at.to_ecef(), 0.0);
+        // What stands on a frame groans, if there is enough of it.
+        let energy_j = if falls_whole(building, &rules) {
+            0.0
+        } else {
+            self.falls_with_j(building, footprint_m2(building))
+        };
+        self.noise.make(NoiseKind::Creak, at.to_ecef(), energy_j);
+    }
+
+    /// How much a building comes down with, or a part of it that covers so many square metres,
+    /// in joules.
+    fn falls_with_j(&self, building: &Building, floor_m2: f64) -> f64 {
+        let weighs = match wall_of(building).0 {
+            Material::Wood => WEIGHS_KG_M3.0,
+            _ => WEIGHS_KG_M3.1,
+        };
+        let height_m = f64::from(building.height_m);
+        weighs * floor_m2 * height_m * self.nature().gravity_m_s2 * height_m * 0.5
     }
 
     /// One tick of buildings coming down.
@@ -275,6 +294,21 @@ impl PlayServer {
         for key in due {
             self.collapses.straining.remove(&key);
             self.give_way(key, now_s, context);
+        }
+        if context.clock.tick().0.is_multiple_of(GROANS_EVERY_TICKS) {
+            // A frame gives slowly, and is heard all the while.
+            let framed: Vec<BuildingKey> = {
+                let rules = self.collapses.rules;
+                let keys = self.collapses.straining.keys().copied();
+                let is_framed = |key: &BuildingKey| {
+                    let building = self.building(*key);
+                    building.is_some_and(|building| !falls_whole(building, &rules))
+                };
+                keys.filter(is_framed).collect()
+            };
+            for key in framed {
+                self.creak(key);
+            }
         }
         if std::mem::take(&mut self.collapses.is_new) {
             // Their solid shapes are made over soon, and once for all of a tick.
@@ -511,18 +545,13 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> usize {
         let (material, _) = wall_of(building);
-        let weighs = match material {
-            Material::Wood => WEIGHS_KG_M3.0,
-            _ => WEIGHS_KG_M3.1,
-        };
         let height_m = f64::from(building.height_m);
         let middle = Geodetic::from_degrees(
             coming.middle.latitude_deg,
             coming.middle.longitude_deg,
             f64::from(building.base_m) + (height_m * 0.3).min(HEARD_UP_TO_M),
         );
-        let mass_kg = weighs * coming.floor_m2 * height_m;
-        let energy_j = mass_kg * self.nature().gravity_m_s2 * height_m * 0.5;
+        let energy_j = self.falls_with_j(building, coming.floor_m2);
         self.noise
             .make(NoiseKind::Broke(material), middle.to_ecef(), energy_j);
         if self.is_seen(building) {

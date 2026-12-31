@@ -13,6 +13,7 @@
 //! be walked onto. Its record must outlive the session. Blasts round the rest of it must bring
 //! that down too, not all at once, until nothing but a heap is left.
 
+use super::sound::said;
 use super::strike::resource;
 use super::{Coast, SAPLINGS_EAST_M, Session, expect, lock};
 use crate::play::{CollapseWatch, DamageWatch, GoOff, NoiseWatch};
@@ -334,6 +335,12 @@ pub fn check_large_collapse(
     expect(wing_after_s > 1.0, || {
         format!("it fell all at once, {wing_after_s:.2} s after the blast")
     })?;
+    // It is heard to give all that while.
+    let groans = said(&session, NoiseKind::Creak);
+    expect(
+        f64::from(groans) >= (wing_after_s / 3.0).floor().max(1.0),
+        || format!("{groans} groans in {wing_after_s:.1} s"),
+    )?;
     session.run("the rubble falling", WING_WITHIN_S)?;
     let first: CollapseWatch = resource(&session);
     expect(first.fallen == 0 && first.wings <= 3, || {

@@ -5,6 +5,7 @@
 //! without a jump and without running into a pump or each other. Those with an electric car
 //! leave it at the kerb by a charging post with a cable in it. With the rule off nobody does.
 
+use super::sound::said;
 use super::strike::resource;
 use super::{Coast, Session, expect};
 use crate::play::{RefuelWatch, TrafficWatch};
@@ -12,6 +13,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::OnFoot;
+use ow_sound::NoiseKind;
 
 /// Where the pumps stand, in metres east and north of the start: a row along the road.
 const PUMPS_M: [(f64, f64); 3] = [(-32.5, 78.0), (-26.0, 78.0), (-19.5, 78.0)];
@@ -96,7 +98,8 @@ fn charge(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
         session.run("drivers looking for a post", 1.0)?;
         took_s += 1.0;
         let watch: RefuelWatch = resource(&session);
-        if watch.charging > 0 && watch.plugged_in > 0 {
+        let is_heard = said(&session, NoiseKind::Charges) > 0;
+        if watch.charging > 0 && watch.plugged_in > 0 && is_heard {
             return Ok((took_s, watch.plugged_in));
         }
         expect(took_s < WATCHED_S, || {
@@ -170,6 +173,11 @@ pub fn check_refuel(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Refuel
         })?;
     }
     expect(has_stood, || "nobody ever stood at a pump".to_owned())?;
+    // It runs for as long as each tank takes, and is said anew each second.
+    let pumped = said(&session, NoiseKind::Pump);
+    expect(pumped > report.filled * 3, || {
+        format!("the pumps were heard {pumped} times: {report:?}")
+    })?;
     drop(session);
     let (charged_after_s, plugged_in) = charge(physics())?;
     report.took_s += charged_after_s;

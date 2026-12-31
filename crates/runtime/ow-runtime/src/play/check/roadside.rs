@@ -8,6 +8,7 @@
 use super::breakdown::until_one_stands;
 use super::fares::drive_to;
 use super::pets::use_item;
+use super::sound::said;
 use super::strike::resource;
 use super::town::choose;
 use super::traversal::walk_to;
@@ -21,6 +22,7 @@ use ow_props::Prop;
 use ow_session::{
     Appearance, CarFit, CarLook, PlayerActivity, PrimitiveShape, SaveGame, SavedCar, StandIn,
 };
+use ow_sound::NoiseKind;
 use ow_traffic::{BreakdownRules, Fault};
 use ow_vehicles::{Held, Parts, TOW_TRUCK_PAINTS, car_part};
 
@@ -259,6 +261,10 @@ pub fn check_roadside(
     expect(shown(&session, Prop::CarJack) == 0, || {
         "the jack still lies there".to_owned()
     })?;
+    let heard = [NoiseKind::Burst, NoiseKind::Jack, NoiseKind::Ratchet].map(|k| said(&session, k));
+    expect(!heard.contains(&0), || {
+        format!("no tyre, jack or wrench is heard: {heard:?}")
+    })?;
     frames += session.frames;
     drop(session);
 
@@ -276,6 +282,9 @@ pub fn check_roadside(
         for_petrol_cents == rules.thanks_for_cents(price("petrol-can")),
         || format!("the can of petrol brought {for_petrol_cents}"),
     )?;
+    expect(said(&session, NoiseKind::Pours) > 0, || {
+        "nobody hears the petrol run".to_owned()
+    })?;
     frames += session.frames;
     drop(session);
     frames += change_own_wheel(physics())?;
