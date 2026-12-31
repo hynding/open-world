@@ -17,9 +17,9 @@ pub const LINE_REPORT_MAGIC: [u8; 4] = *b"OWLR";
 /// How often a client sends a [`LineReport`], in seconds.
 pub const REPORTS_EVERY_S: f64 = 0.2;
 
-/// What a client is sent at first, as a share of the most, and after its line
-/// was cut, as a share of what it was sent before.
-const STARTS_AT: f64 = 0.5;
+/// What a client is sent after its line was cut, as a share of what it was sent
+/// before.
+const GOES_ON_AT: f64 = 0.5;
 /// How much later than at its best an answer may come before the line counts
 /// as full, and how little later counts as clear, in seconds.
 const FULL_S: f64 = 0.14;
@@ -39,6 +39,9 @@ const LOSS_LEAST: f64 = 0.25;
 /// How much the pace grows with each report while the line is clear: up to
 /// where it was last full, and from there on.
 const GROWS: f64 = 1.1;
+/// The same for a client who has just come and whose line has not been full yet. It
+/// begins with the least, so that what they are told on joining comes first.
+const GROWS_AT_FIRST: f64 = 1.25;
 const FEELS_ITS_WAY: f64 = 1.015;
 /// The least time between two cuts for losses or for silence, in seconds: the
 /// effect of one is waited for.
@@ -110,7 +113,7 @@ struct Count {
 /// How much and how often one client is sent, going by its reports.
 #[derive(Debug, Clone, Default)]
 pub struct LinePace {
-    /// What the client may be sent, in bytes a second. `None` until it is asked.
+    /// What the client may be sent, in bytes a second. `None` until they answer.
     bytes_s: Option<f64>,
     /// What the line carried when it was last full, in bytes a second.
     full_at: Option<f64>,
@@ -131,6 +134,8 @@ pub struct LinePace {
     cut_s: f64,
     /// The pace there was before the reports stayed away, in bytes a second.
     before: Option<f64>,
+    /// Whether the line has ever seemed full.
+    was_full: bool,
     /// When updates were last lost, in seconds.
     lost_s: Option<f64>,
 }
@@ -195,12 +200,15 @@ impl LinePace {
         if let Some(before) = self.before.take() {
             // It was not full, only gone.
             let now = self.bytes_per_second(rules);
-            self.bytes_s = Some(now.max(before * STARTS_AT));
+            self.bytes_s = Some(now.max(before * GOES_ON_AT));
         }
         let bytes_s = self.bytes_per_second(rules);
         let late_s = self.waits_s();
         if self.loss() > 0.0 {
             self.lost_s = Some(now_s);
+        }
+        if late_s > CLEAR_S || self.loss() > FULL_LOSS {
+            self.was_full = true;
         }
         if late_s > FULL_S {
             // While things wait, what arrives is what the line can carry.
@@ -208,15 +216,20 @@ impl LinePace {
             let free = (late_s * LEFT_FREE.1).clamp(LEFT_FREE.0, LEFT_FREE.2);
             self.full_at = Some(carries);
             self.bytes_s = Some((carries * (1.0 - free)).max(least));
-        } else if self.loss() > FULL_LOSS {
+        } else if self.loss() > FULL_LOSS && bytes_s >= most * LOSS_LEAST {
             if now_s - self.cut_s >= BETWEEN_CUTS_S.max(round_s) {
                 self.cut_s = now_s;
-                let least = least.max(most * LOSS_LEAST).min(bytes_s);
+                let least = least.max(most * LOSS_LEAST);
                 self.bytes_s = Some((bytes_s * LOSS_KEEPS).max(least));
             }
         } else if late_s < CLEAR_S {
             let near = self.full_at.is_some_and(|full| bytes_s >= full * 0.85);
-            let more = bytes_s * if near { FEELS_ITS_WAY } else { GROWS };
+            let more = bytes_s
+                * match self.full_at {
+                    _ if near => FEELS_ITS_WAY,
+                    None if !self.was_full => GROWS_AT_FIRST,
+                    _ => GROWS,
+                };
             if self.full_at.is_some_and(|full| more > full * 1.3) {
                 // The line has more room than it had.
                 self.full_at = None;
@@ -229,7 +242,9 @@ impl LinePace {
     /// into a line that is cut waits there, and holds up what comes after.
     pub fn wait(&mut self, tick: u64, tick_hz: f64, rules: &ViewRules) {
         let now_s = tick as f64 / tick_hz;
-        let Some(heard_s) = self.heard_s else {
+        // Whoever has not answered at all yet may be waiting behind it, too.
+        let first_s = self.sent.front().map(|(tick, _, _)| *tick as f64 / tick_hz);
+        let Some(heard_s) = self.heard_s.or(first_s) else {
             return;
         };
         if now_s - heard_s > CUT_AFTER_S && now_s - self.cut_s >= BETWEEN_CUTS_S {
@@ -296,7 +311,7 @@ impl LinePace {
     /// What the client may be sent now, in bytes a second.
     pub fn bytes_per_second(&self, rules: &ViewRules) -> f64 {
         self.bytes_s
-            .unwrap_or(rules.budget_bytes_s * STARTS_AT)
+            .unwrap_or(rules.least_bytes_s)
             .min(rules.budget_bytes_s)
             .max(rules.least_bytes_s.min(rules.budget_bytes_s))
     }

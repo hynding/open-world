@@ -33,8 +33,9 @@ const UNEVEN_SHARE: f64 = 0.06;
 const BEHIND_S: f64 = 0.8;
 /// ... at least this share of what is said heard as it was said, ...
 const HEARD_SHARE: f64 = 0.9;
-/// ... and going on this soon after the line carries again, in seconds.
-const MOVES_AGAIN_WITHIN_S: f64 = 1.0;
+/// ... and going on this soon after the line carries again, in seconds: her controls
+/// have to arrive, she has to walk some way, and all of it is shown as late as ever.
+const MOVES_AGAIN_WITHIN_S: f64 = 1.5;
 
 /// How many samples of speech go into one byte: a frame is then as long as one
 /// of a real codec.
@@ -247,7 +248,14 @@ fn try_line(
     for seat in &table.seats {
         table.hub.hold(seat.peer, DROPS_FOR_S);
     }
-    table.run(DROPS_FOR_S);
+    table.run(1.5);
+    // By now she is no longer walked on with nobody at the controls.
+    let stopped = on_server(&table, 0).ok_or("Ann is nowhere")?;
+    table.run(DROPS_FOR_S - 1.5);
+    let walked_on_m = apart_m(on_server(&table, 0).ok_or("Ann is nowhere")?, stopped);
+    expect(walked_on_m < 0.5, || {
+        format!("{line}: Ann walked {walked_on_m:.1} m on while her line was down")
+    })?;
     let told = table.seats[1].client.session().standing();
     expect(told.contains("Nothing arrives"), || {
         format!("{line}: while nothing came the player was told {told:?}")

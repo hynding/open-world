@@ -199,6 +199,9 @@ impl SessionNews {
 
 /// How long nothing has to arrive before the player is told, in seconds.
 const SILENT_TOLD_S: f64 = 2.0;
+/// How much of a frame's time the world drawn may go on by in it, as shares of
+/// one, and still seem to move evenly.
+const EVEN: (f64, f64) = (0.2, 2.0);
 /// The world is shown this late over a poor line, in seconds, and no more than
 /// this over one that is good again.
 const POOR_S: (f64, f64) = (0.45, 0.3);
@@ -228,6 +231,11 @@ pub struct LineNews {
     pub silent_s: f64,
     /// Whether the player is being told that the line is poor.
     pub is_told: bool,
+    /// How late the world is shown, in seconds.
+    pub late_s: f64,
+    /// How many frames the world has been drawn in, and in how many of them it
+    /// stood still or went far too fast.
+    pub frames: (u64, u64),
     /// How long ago the line became poor, and how long it has been good since, in
     /// seconds.
     poor_s: f64,
@@ -235,10 +243,20 @@ pub struct LineNews {
 }
 
 impl LineNews {
+    /// Takes in how far the time drawn went on in a frame, and how long that frame
+    /// was, both in seconds.
+    fn drew(&mut self, went_s: f64, frame_s: f64) {
+        if frame_s > 0.0 {
+            self.frames.0 += 1;
+            self.frames.1 += u64::from(!(EVEN.0..=EVEN.1).contains(&(went_s / frame_s)));
+        }
+    }
+
     /// Takes in how long nothing has arrived and how late the world is shown, both
     /// in seconds, `seconds` after the last time.
     fn hear(&mut self, silent_s: f64, late_s: f64, seconds: f64) {
         self.silent_s = silent_s;
+        self.late_s = late_s;
         if late_s > POOR_S.0 || (self.poor_s > 0.0 && late_s > POOR_S.1) {
             self.poor_s += seconds;
             self.good_s = 0.0;
@@ -1713,7 +1731,11 @@ impl Client {
             }
         } else if self.view.updates() > 0 && (!waits || comes_back) {
             let elapsed_seconds = world_seconds;
+            let drawn_s = self.view.seconds(false);
             self.view.advance(elapsed_seconds);
+            self.session
+                .line
+                .drew(self.view.seconds(false) - drawn_s, elapsed_seconds);
             let own = self.status.as_ref().and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
             self.lead_own_player(elapsed_seconds);

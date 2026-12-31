@@ -267,6 +267,19 @@ pub struct PlayerInput {
 }
 
 impl PlayerInput {
+    /// These controls let go of: nothing is held, and whoever or whatever they move
+    /// comes to rest by itself. What was pressed stays counted.
+    pub fn let_go(self) -> Self {
+        Self {
+            forward: 0.0,
+            right: 0.0,
+            looked_rad: 0.0,
+            sprint: false,
+            jump: false,
+            ..self
+        }
+    }
+
     /// Encodes the input to bytes.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = ByteWriter::new();

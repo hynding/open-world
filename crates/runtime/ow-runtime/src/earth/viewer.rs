@@ -536,6 +536,8 @@ const MOVED_M: f64 = 2.0;
 const CUT_OFF_TOLD_S: std::ops::Range<f64> = 3.0..12.0;
 /// What they are told.
 const CUT_OFF: &str = "Parts of the map cannot be loaded. Trying again...";
+/// How often the log says how the line to the server does, in seconds.
+const LINE_TOLD_EVERY_S: f64 = 10.0;
 
 /// The names of those heard speaking now.
 fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
@@ -601,6 +603,10 @@ struct Play {
     voice: VoiceChat,
     /// Who the log was last told is speaking.
     speaking_told: Vec<String>,
+    /// For how long the line to the server has been watched since it was last
+    /// told of, in seconds, and what had been counted then: frames, uneven frames,
+    /// frames of speech and those of them that were made up.
+    line_told: (f64, [u64; 4]),
     /// Where each car drawn was first seen, in Earth-centred metres.
     cars_seen: BTreeMap<NetId, DVec3>,
     /// Where the followed entity was last seen.
@@ -660,6 +666,7 @@ impl Play {
             hears_film: false,
             voice: VoiceChat::new(config.voice),
             speaking_told: Vec::new(),
+            line_told: (0.0, [0; 4]),
             cars_seen: BTreeMap::new(),
             followed: None,
             told_at: None,
@@ -1477,6 +1484,25 @@ impl EarthViewer {
                 news.push(format!("session: speaking nearby: {}", speaking.join(", ")));
             }
             play.speaking_told = speaking;
+        }
+        if session.line.late_s > 0.0 {
+            play.line_told.0 += context.real_seconds;
+        }
+        if play.line_told.0 >= LINE_TOLD_EVERY_S {
+            let (frames, uneven) = session.line.frames;
+            let (heard, made_up) = (play.voice.frames_heard(), play.voice.frames_made_up());
+            let now = [frames, uneven, heard, made_up];
+            let before = std::mem::replace(&mut play.line_told, (0.0, now)).1;
+            let since = |place: usize| now[place].saturating_sub(before[place]);
+            news.push(format!(
+                "session: the line: others shown {:.2} s late, uneven in {} of {} frames, \
+                 {} frames of speech played, {} of them made up",
+                session.line.late_s,
+                since(1),
+                since(0),
+                since(2),
+                since(3)
+            ));
         }
         if session.welcome.is_none() {
             // Not welcomed yet, or moving to another server of the map:

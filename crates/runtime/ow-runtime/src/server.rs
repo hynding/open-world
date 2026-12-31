@@ -18,7 +18,14 @@ use std::collections::BTreeMap;
 pub struct PlayerInputs {
     latest: BTreeMap<PeerId, PlayerInput>,
     gone: Vec<PeerId>,
+    /// For how many ticks nothing has come from whoever plays over a line.
+    silent: BTreeMap<PeerId, u32>,
 }
+
+/// How long controls are held on to when no more come, in seconds. A few that are
+/// late or lost make no difference; after this the line has dropped, and nobody is
+/// to walk or drive on with no one at the controls.
+const HELD_ON_S: f64 = 0.6;
 
 impl PlayerInputs {
     /// The latest controls from one player, if any have arrived.
@@ -41,6 +48,19 @@ impl PlayerInputs {
         self.latest.insert(peer, input);
     }
 
+    /// Lets go of the controls of everyone from whom nothing has come for too long.
+    /// To be called once a tick, of which there are so many a second.
+    fn let_go_of_the_silent(&mut self, tick_hz: f64) {
+        for (peer, silent) in &mut self.silent {
+            *silent = silent.saturating_add(1);
+            if f64::from(*silent) > HELD_ON_S * tick_hz
+                && let Some(input) = self.latest.get_mut(peer)
+            {
+                *input = input.let_go();
+            }
+        }
+    }
+
     fn take(&mut self, events: &[NetEvent], members: Option<&crate::Members>) {
         self.gone.clear();
         for event in events {
@@ -58,11 +78,13 @@ impl PlayerInputs {
                         input.sequence.wrapping_sub(held.sequence) < u32::MAX / 2
                     });
                     if newer {
+                        self.silent.insert(*from, 0);
                         self.latest.insert(*from, input);
                     }
                 }
                 NetEvent::Disconnected(peer, _) => {
                     self.latest.remove(peer);
+                    self.silent.remove(peer);
                     self.gone.push(*peer);
                 }
                 _ => {}
@@ -342,8 +364,12 @@ impl Server {
         world.insert_resource(crate::guises::GuiseAsks::of(&events, members.as_ref()));
         if let Some(inputs) = world.resource_mut::<PlayerInputs>() {
             inputs.take(&events, members.as_ref());
+            if ports.net.capabilities().remote {
+                inputs.let_go_of_the_silent(tick_hz);
+            }
             if let Some(members) = &members {
                 for (peer, _) in members.left() {
+                    inputs.silent.remove(peer);
                     if inputs.latest.remove(peer).is_some() || !inputs.gone.contains(peer) {
                         inputs.gone.push(*peer);
                     }
