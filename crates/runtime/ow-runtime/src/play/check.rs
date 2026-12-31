@@ -247,7 +247,10 @@ pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use charging::{ChargingReport, check_charging};
 pub use chosen::{ChosenReport, PassedOnReport, check_chosen, check_passed_on};
 pub use climb::{ClimbReport, check_climb};
-pub use collapse::{CollapseReport, LargeCollapseReport, check_collapse, check_large_collapse};
+pub use collapse::{
+    CollapseReport, LargeCollapseReport, check_collapse, check_large_collapse,
+    check_struck_neighbour,
+};
 pub use collection::{CollectionReport, check_collection};
 pub use collide::{CollideReport, check_collide};
 pub use company::{CompanyReport, check_company};
@@ -268,7 +271,9 @@ pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use escalator::{EscalatorReport, check_escalator};
-pub use far_rescue::{FarRescueReport, check_far_rescue, check_rescuers, check_stations};
+pub use far_rescue::{
+    FarRescueReport, check_far_rescue, check_rescuers, check_rope_crew, check_stations,
+};
 pub use fares::{FaresReport, check_fares};
 pub use fence::{
     FenceReport, GardenWallReport, check_fence, check_fence_by_hand, check_garden_wall,
@@ -309,7 +314,7 @@ pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, 
 pub use laps::{LapReport, check_laps};
 pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
-pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat};
+pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
 pub use mail::{MailReport, check_mail};

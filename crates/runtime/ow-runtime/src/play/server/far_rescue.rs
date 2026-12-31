@@ -13,6 +13,7 @@
 
 pub(super) mod crew;
 mod helper;
+mod ropes;
 mod spots;
 
 use self::crew::{Crew, HELD_UP_M, Kind, bearing_rad, raised};
@@ -127,7 +128,8 @@ pub struct FarRescueWatch {
     pub stuck: u32,
     /// How many crews set out.
     pub sent: u32,
-    /// By which means the last did: 1 for a helicopter, 2 for a boat and 3 for a lifeguard.
+    /// By which means the last did: 1 for a helicopter, 2 for a boat, 3 for a lifeguard and
+    /// 4 for a crew with ropes.
     pub last_kind: u32,
     /// How many of those who were stuck a crew brought to safety.
     pub by_crew: u32,
@@ -703,6 +705,7 @@ impl PlayServer {
                 let height_m = self.sea_surface_m(crew.place, context);
                 crew.goes(to, height_m, rules.boat_m_s, dt)
             }
+            (Kind::Ropes, _) => return self.ropes_go_on(call, crew, at, dt, context),
             (Kind::Guard, stage) => {
                 let to = match stage {
                     Stage::Carried => call.to.unwrap_or(crew.from),
@@ -806,6 +809,8 @@ impl PlayServer {
                     }
                 }
             }
+            // They have gone on already.
+            (Stage::Coming, Kind::Ropes) => {}
             (Stage::Carried, kind) => {
                 let is_hurt = matches!(&call.who, Who::Player(peer) if self.is_hurt(*peer));
                 let is_long = call.for_s > COMES_WITHIN_S || call.to.is_none();
@@ -815,6 +820,7 @@ impl PlayServer {
                     return None;
                 }
                 match kind {
+                    Kind::Ropes => {}
                     Kind::Helicopter => {
                         let to = call.to.unwrap_or(at);
                         self.carry(&mut call, raised(crew.place, -1.0), dt);
@@ -975,7 +981,10 @@ impl PlayServer {
                 self.boat_comes_from(at, from_rad)
             })
             .flatten();
-        let (kind, from, station) = if let Some(mut post) = guard {
+        let ropes = (!call.is_sea).then(|| self.ropes_for(call, at)).flatten();
+        let (kind, from, station) = if let Some((_, from)) = ropes {
+            (Kind::Ropes, from, None)
+        } else if let Some(mut post) = guard {
             post.height_m = self
                 .ground
                 .height_m(post.latitude_rad, post.longitude_rad)?;
@@ -996,18 +1005,21 @@ impl PlayServer {
         if kind == Kind::Guard {
             self.noise.make(NoiseKind::Whistle, from.to_ecef(), 0.0);
         }
-        let crew = self.crew_appears(kind, from, bearing_rad(from, at), context);
+        let mut crew = self.crew_appears(kind, from, bearing_rad(from, at), context);
+        crew.edge = ropes.map(|(edge, _)| edge);
         call.goes_on_to(Stage::Coming);
         self.far.watch.sent += 1;
         self.far.watch.last_kind = match kind {
             Kind::Helicopter => 1,
             Kind::Boat => 2,
             Kind::Guard => 3,
+            Kind::Ropes => 4,
         };
         let what = match kind {
             Kind::Helicopter => "A rescue helicopter is on its way",
             Kind::Boat => "A rescue boat is on its way",
             Kind::Guard => "A lifeguard is on the way",
+            Kind::Ropes => "A rope crew is on its way",
         };
         let words = station.map_or_else(
             || format!("{what}."),
@@ -1272,6 +1284,7 @@ impl PlayServer {
                     let left_m = crew.goes(to, height_m, rules.boat_m_s, dt);
                     (left_m, GONE_AFTER_M)
                 }
+                Kind::Ropes => self.ropes_go_home(&mut crew, dt, context),
                 Kind::Guard => {
                     let speed_m_s = self.guard_speed_m_s(crew.place, false).min(2.6);
                     let left_m = crew.walks(to, speed_m_s, dt);
@@ -1377,6 +1390,13 @@ impl PlayServer {
                 }
                 (Stage::Coming, Kind::Boat) => format!("The rescue boat is {away_m:.0} m away"),
                 (Stage::Coming, Kind::Guard) => format!("The lifeguard is {away_m:.0} m away"),
+                (Stage::Coming, Kind::Ropes) => {
+                    format!("The rope crew is {away_m:.0} m away, over you. Stay where you are")
+                }
+                (Stage::LineDown, Kind::Ropes) => {
+                    "Stay where you are. One of them climbs down to you".to_owned()
+                }
+                (Stage::LineUp, Kind::Ropes) => "Hold on. You are on the rope, going up".to_owned(),
                 (Stage::LineDown, _) => "Stay where you are. The line comes down".to_owned(),
                 (Stage::LineUp, _) => "Hold on. You are on the line".to_owned(),
                 (Stage::Carried, Kind::Guard) => "The lifeguard has you".to_owned(),

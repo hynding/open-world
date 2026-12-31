@@ -2638,6 +2638,7 @@ impl PlayServer {
                 | Effect::Look
                 | Effect::Line
                 | Effect::Skateboard
+                | Effect::Skates
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
                 | Effect::Paint { .. }

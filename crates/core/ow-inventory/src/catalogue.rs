@@ -105,6 +105,8 @@ pub enum Effect {
     Line,
     /// Is stood on and ridden, and is kept.
     Skateboard,
+    /// Are worn on the feet to roll along on, and are kept.
+    Skates,
     /// Mends a vehicle by hand, and is used up.
     Mend {
         /// The share of a vehicle's strength it gives back, 0 to 1.
@@ -733,6 +735,14 @@ look skateboard 0.21 0.12 0.8 0.75 0.2 0.12
 effect skateboard
 sold-by sport yard-sale
 
+item roller-skates
+name Roller skates
+mass 2.9
+price 64.00
+look roller-skates 0.27 0.28 0.3 0.82 0.8 0.76
+effect skates
+sold-by sport yard-sale
+
 item cutters
 name Bolt cutters
 mass 2.4
@@ -1125,6 +1135,7 @@ fn effect(words: &str) -> Result<Effect, String> {
         "look" => Effect::Look,
         "line" => Effect::Line,
         "skateboard" => Effect::Skateboard,
+        "skates" => Effect::Skates,
         "mend" => Effect::Mend {
             share: share(words.next(), "the share of its strength")?,
         },
@@ -1182,8 +1193,8 @@ impl Catalogue {
     /// `mass KILOGRAMS`, `price DOLLARS`, `effect ...` and `sold-by KIND
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
     /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
-    /// `light METRES`, `cut`, `spikes`, `dig`, `skateboard`, `mend SHARE`, `paint RED GREEN
-    /// BLUE`, `petrol LITRES`, `tune engine|brakes|tyres`, `pet dog|cat|rabbit|parrot`, `treat`
+    /// `light METRES`, `cut`, `spikes`, `dig`, `skateboard`, `skates`, `mend SHARE`, `paint RED
+    /// GREEN BLUE`, `petrol LITRES`, `tune engine|brakes|tyres`, `pet dog|cat|rabbit|parrot`, `treat`
     /// and `whistle`.
     ///
     /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
@@ -1360,7 +1371,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 69);
+        assert_eq!(catalogue.len(), 70);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1459,7 +1470,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 70);
+        assert_eq!(catalogue.len(), 71);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

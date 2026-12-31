@@ -1031,7 +1031,7 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
     };
     Some(match craft {
         // It goes in its rider's bag.
-        Craft::Skateboard(_) => return None,
+        Craft::Skateboard(_) | Craft::Skates(_) => return None,
         Craft::Bike(bike)
         | Craft::DirtBike { bike, .. }
         | Craft::Cycle(bike)

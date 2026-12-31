@@ -42,6 +42,8 @@ pub(super) enum Kind {
     Boat,
     /// A lifeguard, on foot and swimming.
     Guard,
+    /// Two with a rope at the top of a cliff.
+    Ropes,
 }
 
 /// A line that hangs from a helicopter.
@@ -62,10 +64,12 @@ pub(super) struct Crew {
     pub(super) line: Option<Line>,
     /// Who goes down on the line, while they are out.
     pub(super) winchman: Option<Entity>,
-    /// Who steers its boat.
-    helmsman: Option<Entity>,
+    /// Who steers its boat, or goes down the rope.
+    pub(super) helmsman: Option<Entity>,
     /// Where it set out, and goes back to.
     pub(super) from: Geodetic,
+    /// Where they let the rope down from, if they do.
+    pub(super) edge: Option<Geodetic>,
 }
 
 impl Line {
@@ -85,6 +89,13 @@ impl Line {
     pub(super) fn show(&self, hook: Geodetic, world: &mut World) {
         if let Some(at) = world.get_mut::<Transform>(self.rope) {
             *at = stretched(hook.to_ecef(), raised(hook, -self.out_m).to_ecef());
+        }
+    }
+
+    /// Draws it from one place to another.
+    pub(super) fn show_to(&self, from: Geodetic, to: Geodetic, world: &mut World) {
+        if let Some(at) = world.get_mut::<Transform>(self.rope) {
+            *at = stretched(from.to_ecef(), to.to_ecef());
         }
     }
 
@@ -244,13 +255,16 @@ impl PlayServer {
                 }
             }
             Kind::Guard => self.dressed(GUARD_COLOR),
+            Kind::Ropes => self.dressed(WINCHMAN_COLOR),
         };
         let at = Self::person_transform(place, heading_rad);
         let (entity, _) = spawn_replicated(context.world, at, look);
-        let helmsman = (kind == Kind::Boat).then(|| {
+        let helmsman = matches!(kind, Kind::Boat | Kind::Ropes).then(|| {
             let mut look = self.dressed(WINCHMAN_COLOR);
-            if let Appearance::Figure { kind, .. } = &mut look {
-                *kind = StandIn::Sitting;
+            if let Appearance::Figure { kind: posed, .. } = &mut look
+                && kind == Kind::Boat
+            {
+                *posed = StandIn::Sitting;
             }
             spawn_replicated(context.world, at, look).0
         });
@@ -264,6 +278,7 @@ impl PlayServer {
             winchman: None,
             helmsman,
             from: place,
+            edge: None,
         }
     }
 
@@ -293,6 +308,17 @@ impl PlayServer {
         };
         if let Some(transform) = world.get_mut::<Transform>(crew.entity) {
             *transform = at;
+        }
+        if crew.kind == Kind::Ropes {
+            // The other one is behind them while neither is on the rope.
+            if let (Some(other), None) = (crew.helmsman, &crew.line)
+                && let Some(transform) = world.get_mut::<Transform>(other)
+            {
+                let (sin, cos) = crew.heading_rad.sin_cos();
+                let beside = super::spots::aside(crew.place, cos * 0.9 - sin, -sin * 0.9 - cos);
+                *transform = Self::person_transform(beside, crew.heading_rad);
+            }
+            return;
         }
         if let Some(helmsman) = crew.helmsman
             && let Some(at) = crew.on_seat(0, world)
@@ -337,6 +363,7 @@ mod tests {
             winchman: None,
             helmsman: None,
             from: at,
+            edge: None,
         }
     }
 

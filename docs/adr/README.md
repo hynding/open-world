@@ -516,3 +516,11 @@ core crate, and any exception to the engineering standards.
 | [1100](1100-a-place-changes-the-map-with-lines-of-its-own.md) | A place takes away, moves and adds what the map has with lines of its own; the tiles never change |
 | [1101](1101-changed-tiles-are-read-again-while-they-stay.md) | Tiles that are changed are read again in the background while the old ones stay |
 | [1102](1102-the-editor-takes-what-the-map-has.md) | The place editor takes what the map has in hand like its own things |
+| [1110](1110-townspeople-ride-the-big-wheel.md) | Townspeople ride the big wheel, and the server says who sits where |
+| [1111](1111-frogs-and-bat-rays-are-the-clients.md) | Frogs and bat rays are drawn by the client from its clock |
+| [1112](1112-where-speed-limits-stand.md) | Speed limit signs stand along main roads, by the speeds that traffic keeps |
+| [1113](1113-roller-skates-are-a-ride-from-the-bag.md) | Roller skates are put on from the bag and ride as the skateboard does |
+| [1114](1114-lifts-that-get-stuck.md) | A lift may get stuck between floors, and whoever rings is helped sooner |
+| [1115](1115-what-falls-strikes-its-neighbours.md) | A large building that falls breaks the walls beside it |
+| [1116](1116-crews-with-ropes.md) | Half of those stuck on a cliff are fetched by a crew with ropes |
+| [1117](1117-typed-arabic.md) | Whoever plays in Arabic types its letters, by where the keys are |

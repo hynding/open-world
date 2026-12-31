@@ -37,6 +37,11 @@ rule_struct! {
         hovers_m: 17.0,
         /// How fast its winch lets a line out and takes it in, in metres per second.
         winch_m_s: 2.4,
+        /// How often somebody on a cliff is fetched by a crew with ropes from its top, where
+        /// one can stand there, and not by a helicopter, as a share.
+        ropes_share: 0.5,
+        /// How fast one of them climbs down and up on the rope, in metres per second.
+        climbs_m_s: 1.1,
         /// How far off a rescue boat comes into view, in metres.
         boat_from_m: 450.0,
         /// How fast it goes, in metres per second.

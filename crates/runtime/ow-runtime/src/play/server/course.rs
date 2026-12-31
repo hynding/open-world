@@ -138,6 +138,7 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
         | Craft::DockCycle(bike)
         | Craft::Scooter(bike)
         | Craft::Skateboard(bike)
+        | Craft::Skates(bike)
         | Craft::Horse { horse: bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad, 0.0, false),
         Craft::Sub(sub) => (sub.heading_rad, 0.0, 0.0, 0.0, false),
     }
@@ -196,6 +197,7 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
         | Craft::DockCycle(bike)
         | Craft::Scooter(bike)
         | Craft::Skateboard(bike)
+        | Craft::Skates(bike)
         | Craft::DirtBike { bike, .. }
         | Craft::Horse { horse: bike, .. } => {
             bike.heading_rad = mark.heading_rad;

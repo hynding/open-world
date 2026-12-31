@@ -124,6 +124,52 @@ const LETTERS: [(Key, char); 41] = [
     (Key::Slash, '/'),
 ];
 
+/// What the keys type on an Arabic keyboard, by where they are.
+const ARABIC_LETTERS: [(Key, &str); 34] = [
+    (Key::Q, "ض"),
+    (Key::W, "ص"),
+    (Key::E, "ث"),
+    (Key::R, "ق"),
+    (Key::T, "ف"),
+    (Key::Y, "غ"),
+    (Key::U, "ع"),
+    (Key::I, "ه"),
+    (Key::O, "خ"),
+    (Key::P, "ح"),
+    (Key::BracketLeft, "ج"),
+    (Key::BracketRight, "د"),
+    (Key::A, "ش"),
+    (Key::S, "س"),
+    (Key::D, "ي"),
+    (Key::F, "ب"),
+    (Key::G, "ل"),
+    (Key::H, "ا"),
+    (Key::J, "ت"),
+    (Key::K, "ن"),
+    (Key::L, "م"),
+    (Key::Semicolon, "ك"),
+    (Key::Quote, "ط"),
+    (Key::Backquote, "ذ"),
+    (Key::Z, "ئ"),
+    (Key::X, "ء"),
+    (Key::C, "ؤ"),
+    (Key::V, "ر"),
+    (Key::B, "لا"),
+    (Key::N, "ى"),
+    (Key::M, "ة"),
+    (Key::Comma, "و"),
+    (Key::Period, "ز"),
+    (Key::Slash, "ظ"),
+];
+
+/// What a key types on an Arabic keyboard, if anything. The marks and the digits are where they
+/// are on others.
+fn typed_in_arabic(key: Key) -> Option<&'static str> {
+    let mut keys = ARABIC_LETTERS.iter();
+    keys.find(|(candidate, _)| *candidate == key)
+        .map(|(_, letters)| *letters)
+}
+
 /// The character a key types into the search, if it types one.
 pub(crate) fn typed(key: Key) -> Option<char> {
     LETTERS
@@ -240,6 +286,9 @@ pub struct PlayControls {
     typing: Option<String>,
     /// What it is for.
     spells: Spelling,
+    /// Whether the player plays in Arabic, and whether what they say is typed in its letters.
+    knows_arabic: bool,
+    in_arabic: bool,
     /// A name that has been typed and not yet taken.
     asked: Option<String>,
     /// Something typed to say and not yet taken.
@@ -306,6 +355,8 @@ impl PlayControls {
             dial: 0,
             typing: None,
             spells: Spelling::Finding,
+            knows_arabic: false,
+            in_arabic: false,
             asked: None,
             said: None,
             named: None,
@@ -353,6 +404,24 @@ impl PlayControls {
         };
         self.typing = Some(String::new());
         self.spells = spelling;
+    }
+
+    /// Has what the player says be typed in Arabic letters, by where the keys are on an Arabic
+    /// keyboard, or not. The left Alt key changes between those and Latin ones.
+    pub fn know_arabic(&mut self, does: bool) {
+        if self.knows_arabic != does {
+            (self.knows_arabic, self.in_arabic) = (does, does);
+        }
+    }
+
+    /// The letters that the left Alt key changes to while the player types what they say, where
+    /// it does.
+    pub fn other_letters(&self) -> Option<&'static str> {
+        (self.knows_arabic && self.spells == Spelling::Saying).then_some(if self.in_arabic {
+            "abc"
+        } else {
+            "أبت"
+        })
     }
 
     /// Whether the keys are spelling something out.
@@ -431,15 +500,25 @@ impl PlayControls {
             Key::Backspace => {
                 text.pop();
             }
+            Key::AltLeft if self.knows_arabic && self.spells == Spelling::Saying => {
+                self.in_arabic = !self.in_arabic;
+            }
             other => {
-                if let Some(letter) = typed(other)
-                    && text.chars().count()
-                        < match self.spells {
-                            Spelling::Finding => MAX_SEARCH_CHARS,
-                            Spelling::Saying => ow_session::MAX_CHAT_CHARS,
-                            Spelling::Naming => ow_scenario::MAX_TITLE_CHARS,
-                            Spelling::Telling => ow_mods::LONGEST_LINE,
-                        }
+                let most = match self.spells {
+                    Spelling::Finding => MAX_SEARCH_CHARS,
+                    Spelling::Saying => ow_session::MAX_CHAT_CHARS,
+                    Spelling::Naming => ow_scenario::MAX_TITLE_CHARS,
+                    Spelling::Telling => ow_mods::LONGEST_LINE,
+                };
+                // The names of the map and of the player's own things are in Latin letters.
+                let arabic = (self.in_arabic && self.spells == Spelling::Saying)
+                    .then(|| typed_in_arabic(other))
+                    .flatten();
+                let room = most.saturating_sub(text.chars().count());
+                if let Some(letters) = arabic {
+                    text.extend(letters.chars().take(room));
+                } else if let Some(letter) = typed(other)
+                    && room > 0
                 {
                     text.push(letter);
                 }
@@ -1108,6 +1187,43 @@ mod tests {
         controls.handle(&[key(Key::Escape, true)], 0.016);
         controls.handle(&[key(Key::Enter, true), key(Key::Enter, true)], 0.016);
         assert!(controls.take_said().is_none() && controls.take_search().is_none());
+    }
+
+    #[test]
+    fn whoever_plays_in_arabic_types_its_letters_and_may_change_to_others() {
+        let mut controls = PlayControls::new(0.0);
+        controls.know_arabic(true);
+        let press = |controls: &mut PlayControls, keys: &[Key]| {
+            let events: Vec<_> = keys.iter().map(|it| key(*it, true)).collect();
+            controls.handle(&events, 0.016);
+        };
+        press(&mut controls, &[Key::Enter]);
+        assert_eq!(controls.other_letters(), Some("abc"));
+        press(
+            &mut controls,
+            &[
+                Key::L,
+                Key::V,
+                Key::P,
+                Key::F,
+                Key::H,
+                Key::Space,
+                Key::Digit7,
+            ],
+        );
+        assert_eq!(controls.saying(), Some("مرحبا 7"));
+        press(&mut controls, &[Key::AltLeft, Key::H, Key::I]);
+        assert_eq!(controls.saying(), Some("مرحبا 7hi"));
+        assert_eq!(controls.other_letters(), Some("أبت"));
+        // The map has its names in Latin letters.
+        press(&mut controls, &[Key::Escape, Key::T, Key::A]);
+        assert_eq!(controls.typing(), Some("a"));
+        controls.know_arabic(false);
+        press(&mut controls, &[Key::Escape, Key::Enter, Key::A]);
+        assert_eq!(
+            (controls.saying(), controls.other_letters()),
+            (Some("a"), None)
+        );
     }
 
     #[test]

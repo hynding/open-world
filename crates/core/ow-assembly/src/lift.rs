@@ -19,6 +19,12 @@ rule_struct! {
         standby_after_s: 6.0,
         /// How fast it goes on then without the mains, as a share of the usual.
         standby_share: 0.3,
+        /// How many of all rides get stuck between floors, as a share.
+        sticks_share: 0.04,
+        /// How long one stays stuck when nobody rings for help, in seconds.
+        stuck_s: 120.0,
+        /// How long it takes to get it going once somebody has rung, in seconds.
+        helped_in_s: 20.0,
     }
 }
 

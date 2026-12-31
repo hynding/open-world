@@ -43,6 +43,7 @@ pub(super) fn at_the_tower(
             ("traffic.density", 0.0),
             ("traffic.parked_share", 0.0),
             ("ecology.plants", 0.0),
+            ("lift.sticks_share", 0.0),
         ]
         .iter()
         .chain(more)
@@ -84,6 +85,55 @@ pub fn check_lift_beside_a_flat(physics: impl Fn() -> Box<dyn PhysicsPort>) -> R
         m.activity != PlayerActivity::OnLift
     })?;
     Ok(up.height_m - below.height_m)
+}
+
+/// Rides a lift that gets stuck between floors, rings for help and is let out on the roof.
+///
+/// Returns how long it stood still after that, in seconds, or says what went wrong.
+pub fn check_stuck_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<f64, String> {
+    let (mut session, _) = at_the_tower(physics(), false, &[("lift.sticks_share", 1.0)])?;
+    session.set(|input| input.use_presses += 1);
+    session.run("riding up", 1.0)?;
+    for _ in 0..40 {
+        if session.status().prompt.contains("ring for help") {
+            break;
+        }
+        session.run("riding up", 0.25)?;
+    }
+    let prompt = session.status().prompt;
+    expect(prompt.contains("ring for help"), || {
+        format!("the lift does not get stuck: {prompt:?}")
+    })?;
+    let before = session.run("standing still", 1.0)?;
+    let after = session.run("standing still", 1.0)?;
+    expect((before.height_m - after.height_m).abs() < 0.01, || {
+        format!("a stuck lift goes on: {before:?} then {after:?}")
+    })?;
+    session.set(|input| input.use_presses += 1);
+    let rang = session.frames;
+    session.run("ringing", 0.5)?;
+    let prompt = session.status().prompt;
+    expect(prompt.contains("Help is at work"), || {
+        format!("nobody hears the bell: {prompt:?}")
+    })?;
+    while session.status().prompt.contains("Help is at work") {
+        session.run("waiting for help", 0.25)?;
+    }
+    let stood_s = f64::from(session.frames - rang) / super::RATE_HZ;
+    session.until("riding the rest of the way", WITHIN_S, |m| {
+        m.activity != PlayerActivity::OnLift
+    })?;
+    let watch: LiftWatch = resource(&session);
+    expect(
+        watch
+            == LiftWatch {
+                up: 1,
+                down: 0,
+                stuck: 1,
+            },
+        || format!("not one stuck ride up: {watch:?}"),
+    )?;
+    Ok(stood_s)
 }
 
 /// Rides a lift on `physics` and reports how it went, or says what went wrong.
@@ -156,9 +206,15 @@ pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftRepo
         format!("not back in the street: {back:?}")
     })?;
     let watch: LiftWatch = resource(&session);
-    expect(watch == LiftWatch { up: 1, down: 1 }, || {
-        format!("one ride each way: {watch:?}")
-    })?;
+    expect(
+        watch
+            == LiftWatch {
+                up: 1,
+                down: 1,
+                stuck: 0,
+            },
+        || format!("one ride each way: {watch:?}"),
+    )?;
     Ok(LiftReport {
         rose_m,
         stood: true,
@@ -171,6 +227,12 @@ pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftRepo
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn whoever_rings_in_a_stuck_lift_is_helped() {
+        let stood_s = check_stuck_lift(|| Box::new(NullPhysics::new())).unwrap();
+        assert!((18.0..23.0).contains(&stood_s), "{stood_s}");
+    }
 
     #[test]
     fn a_lift_behind_the_door_of_a_flat_is_a_line_there() {

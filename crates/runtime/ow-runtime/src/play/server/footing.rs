@@ -22,6 +22,7 @@ impl Craft {
                 | Self::DockCycle(_)
                 | Self::Scooter(_)
                 | Self::Skateboard(_)
+                | Self::Skates(_)
                 | Self::Horse { .. }
         )
     }

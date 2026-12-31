@@ -65,6 +65,7 @@ mod runoff;
 mod shopfront;
 mod solid;
 mod species;
+mod speed_sign;
 mod stock;
 mod street_sign;
 mod style;
@@ -168,6 +169,7 @@ pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_
 pub use runoff::runoff_mesh;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use species::{Dress, TreeSpecies};
+pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};
 pub use style::Style;

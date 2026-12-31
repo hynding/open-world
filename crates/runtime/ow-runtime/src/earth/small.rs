@@ -1,4 +1,4 @@
-//! Butterflies, bees, dragonflies, moths, lizards, hummingbirds and bats near the eye.
+//! Butterflies, bees, dragonflies, moths, lizards, frogs, hummingbirds and bats near the eye.
 //!
 //! None of them is sent. Which plants, trees and lamps have one follows from their
 //! numbers, and where it is from the clock, so that players side by side see the same.
@@ -12,7 +12,8 @@ use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
 use ow_wildlife::{
-    LIZARD_SHY_M, Outdoors, Small, flight, lizard_is_back, lizard_push, lizard_ran_m,
+    FROG_SHY_M, Frog, LIZARD_SHY_M, Outdoors, Small, Startle, flight, frog, frog_is_back,
+    lizard_is_back, lizard_push, lizard_ran_m,
 };
 use std::collections::BTreeMap;
 
@@ -28,6 +29,10 @@ const LOOKED_AFTER_M: f64 = 5.0;
 const BUTTERFLY_SHARE: f64 = 0.03;
 const LIZARD_SHARE: f64 = 0.012;
 const DRAGONFLY_SHARE: f64 = 0.06;
+/// The share of the plants along a creek that have a frog, and how low the sun is, in radians,
+/// when frogs call.
+const FROG_SHARE: f64 = 0.14;
+const FROGS_CALL_BELOW_RAD: f64 = -0.05;
 /// The share of the trees of a town that have butterflies, how many a tree with
 /// monarchs has in winter, and how high over the ground they are, in metres.
 const TREE_SHARE: f64 = 0.35;
@@ -86,6 +91,14 @@ const THROAT: [f32; 3] = [0.55, 0.02, 0.16];
 const BREAST: [f32; 3] = [0.34, 0.36, 0.32];
 const BAT: [f32; 3] = [0.045, 0.034, 0.028];
 const LIZARD: [f32; 3] = [0.20, 0.16, 0.11];
+/// The backs of frogs, the red under their legs, and their throats.
+const FROGS: [[f32; 3]; 3] = [
+    [0.12, 0.105, 0.035],
+    [0.17, 0.085, 0.04],
+    [0.09, 0.11, 0.05],
+];
+const FROG_LEGS: [f32; 3] = [0.30, 0.09, 0.04];
+const FROG_THROAT: [f32; 3] = [0.55, 0.50, 0.30];
 
 /// A place one of them keeps to.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -115,20 +128,26 @@ pub(crate) fn home_at_plant(plant: &Plant, number: u64) -> Option<Home> {
         plant.kind,
         PlantKind::Cattail | PlantKind::Willow | PlantKind::MuleFat
     );
-    let dragonflies = if is_by_creek { DRAGONFLY_SHARE } else { 0.0 };
+    let (dragonflies, frogs) = if is_by_creek {
+        (DRAGONFLY_SHARE, FROG_SHARE)
+    } else {
+        (0.0, 0.0)
+    };
     let kind = if lot < BUTTERFLY_SHARE {
         Small::Butterfly
     } else if lot < BUTTERFLY_SHARE + LIZARD_SHARE {
         Small::Lizard
     } else if lot < BUTTERFLY_SHARE + LIZARD_SHARE + dragonflies {
         Small::Dragonfly
+    } else if lot < BUTTERFLY_SHARE + LIZARD_SHARE + dragonflies + frogs {
+        Small::Frog
     } else {
         return None;
     };
     let is_tree = plant.kind.form() == PlantForm::Tree;
     let (out_m, up_m) = match kind {
-        Small::Lizard if is_tree => (0.6, 0.0),
-        Small::Lizard => (plant.radius_m + LIZARD_OUT_M, 0.0),
+        Small::Lizard | Small::Frog if is_tree => (0.6, 0.0),
+        Small::Lizard | Small::Frog => (plant.radius_m + LIZARD_OUT_M, 0.0),
         _ if is_tree => (plant.radius_m, TREE_HEIGHT_M.0),
         _ => (0.0, plant.height_m * 1.1 + OVER_PLANT_M),
     };
@@ -281,7 +300,7 @@ fn homes_at_lamp(lamp: DVec3) -> impl Iterator<Item = Home> {
 
 /// The same home on the ground as `ground_m` has it, for what lies there.
 fn on_ground(home: Home, ground_m: &dyn Fn(f64, f64) -> Option<f64>) -> Option<Home> {
-    if home.kind != Small::Lizard {
+    if !matches!(home.kind, Small::Lizard | Small::Frog) {
         return Some(home);
     }
     let place = Geodetic::from_ecef(home.at);
@@ -318,6 +337,8 @@ pub(crate) struct SmallLife {
     looked: Option<(DVec3, f64)>,
     /// When each lizard that was frightened was, by its seed, in seconds.
     frightened: BTreeMap<u64, f64>,
+    /// What made each frog leap that has not come back, by its seed.
+    startled: BTreeMap<u64, Startle>,
     material: Option<MaterialHandle>,
     drawn: Option<(MeshHandle, InstanceHandle)>,
     count: usize,
@@ -583,6 +604,145 @@ fn push_lizard(mesh: &mut MeshData, axes: &Axes, pushed: f32) {
     }
 }
 
+/// How the frog of a home is now. It leaps from anyone at a place in `people`.
+fn frog_now(
+    startled: &mut BTreeMap<u64, Startle>,
+    home: &Home,
+    seconds: f64,
+    day: &Outdoors,
+    people: &[DVec3],
+) -> Option<Frog> {
+    let is_dark = day.sun_rad < FROGS_CALL_BELOW_RAD;
+    let known = startled.get(&home.seed).copied();
+    let now = frog(home.seed, seconds, known.as_ref(), is_dark)?;
+    if known.is_some_and(|startle| !frog_is_back(&startle, seconds)) {
+        return Some(now);
+    }
+    let frame = LocalFrame::at(Geodetic::from_ecef(home.at));
+    let from = people
+        .iter()
+        .map(|one| frame.to_local(*one))
+        .map(|one| (now.at_m.0 - one.x, now.at_m.1 + one.z, one.y))
+        .filter(|(east, north, up)| east.hypot(*north) < FROG_SHY_M && up.abs() < FROG_SHY_M)
+        .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
+    if let Some((east, north, _)) = from {
+        startled.insert(
+            home.seed,
+            Startle {
+                since_s: seconds,
+                from_m: now.at_m,
+                away_rad: east.atan2(north),
+            },
+        );
+    }
+    Some(now)
+}
+
+/// Adds a frog, which sits with its head up on folded hind legs or stretches them behind it in a
+/// leap.
+fn push_frog(mesh: &mut MeshData, axes: &Axes, now: &Frog, seed: u64) {
+    let long = Small::Frog.span_m() as f32;
+    let color = FROGS[(seed % FROGS.len() as u64) as usize];
+    let (stretched, throat) = (now.stretched as f32, now.throat as f32);
+    let leans = 0.55 * (1.0 - stretched);
+    let body = Axes {
+        at: axes.point(-0.05 * long, long * 0.2, 0.0),
+        ahead: (axes.ahead + axes.up * leans).normalize_or(axes.ahead),
+        up: (axes.up - axes.ahead * leans).normalize_or(axes.up),
+        ..*axes
+    };
+    push_body(
+        mesh,
+        &body,
+        (-long * 0.32, long * 0.36, 0.45),
+        long * 0.19,
+        color,
+    );
+    push_body(
+        mesh,
+        &body,
+        (long * 0.05, long * 0.47, 0.5),
+        long * 0.15,
+        color,
+    );
+    // Its throat swells under its chin, and its eyes stand up from its head.
+    let under = Axes {
+        at: body.point(long * 0.25, -long * (0.07 + 0.05 * throat), 0.0),
+        ..body
+    };
+    let blown = long * (0.09 + 0.13 * throat);
+    push_body(mesh, &under, (-blown, blown, 0.5), blown, FROG_THROAT);
+    for side in [-1.0, 1.0] {
+        let eye = Axes {
+            at: body.point(long * 0.27, long * 0.13, side * long * 0.09),
+            ..body
+        };
+        push_body(
+            mesh,
+            &eye,
+            (-long * 0.045, long * 0.045, 0.5),
+            long * 0.045,
+            DARK,
+        );
+        // The thigh, the shank and the long foot: folded beside it, or out behind it.
+        let folded = [
+            (-0.22, 0.12, 0.14),
+            (0.08, 0.1, 0.27),
+            (-0.26, 0.05, 0.22),
+            (0.02, 0.01, 0.31),
+        ];
+        let out = [
+            (-0.28, 0.14, 0.1),
+            (-0.55, 0.12, 0.17),
+            (-0.85, 0.1, 0.12),
+            (-1.1, 0.07, 0.15),
+        ];
+        let joint = |at: usize| {
+            let (a, b): ((f32, f32, f32), (f32, f32, f32)) = (folded[at], out[at]);
+            let mix = |a: f32, b: f32| (a + (b - a) * stretched) * long;
+            axes.point(mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2) * side)
+        };
+        for (part, (thick, paint)) in [(0.055, color), (0.042, FROG_LEGS), (0.022, color)]
+            .into_iter()
+            .enumerate()
+        {
+            push_limb(
+                mesh,
+                (joint(part), joint(part + 1)),
+                axes.up,
+                thick * long,
+                paint,
+            );
+        }
+        let hand = axes.point(
+            long * (0.2 + 0.1 * stretched),
+            long * 0.01,
+            side * long * 0.17,
+        );
+        let shoulder = body.point(long * 0.14, -long * 0.03, side * long * 0.12);
+        push_limb(mesh, (shoulder, hand), axes.up, long * 0.03, color);
+    }
+}
+
+/// Adds a limb from one place to another.
+fn push_limb(
+    mesh: &mut MeshData,
+    (from, to): (Vec3, Vec3),
+    up: Vec3,
+    thick_m: f32,
+    color: [f32; 3],
+) {
+    let ahead = (to - from).normalize_or(Vec3::X);
+    let right = ahead.cross(up).normalize_or(Vec3::Z);
+    let axes = Axes {
+        at: from,
+        ahead,
+        up: right.cross(ahead),
+        right,
+    };
+    push_body(mesh, &axes, (0.0, from.distance(to), 0.3), thick_m, color);
+}
+
 impl SmallLife {
     /// How many are drawn.
     pub(crate) fn count(&self) -> usize {
@@ -625,6 +785,8 @@ impl SmallLife {
         self.homes = homes.into_iter().map(|(_, home)| home).collect();
         self.frightened
             .retain(|_, when| !lizard_is_back(seconds - *when));
+        self.startled
+            .retain(|_, startle| !frog_is_back(startle, seconds));
     }
 
     /// Draws them as they are at `seconds` of the world's clock on a day like `day`.
@@ -657,6 +819,19 @@ impl SmallLife {
             if home.kind == Small::Hummingbird {
                 push_hummingbird(&mut mesh, &axes, way.wings_rad as f32);
                 count += 1;
+                continue;
+            }
+            if home.kind == Small::Frog {
+                if let Some(now) = frog_now(&mut self.startled, home, seconds, day, people) {
+                    let (east, north) = now.at_m;
+                    let (up_east, up_north) = home.rises;
+                    let up = now.over_m + east * up_east + north * up_north;
+                    let at = middle.to_local(home.at).as_vec3()
+                        + Vec3::new(east as f32, up as f32, -north as f32);
+                    let axes = Axes::facing(at, now.heading_rad).lying_on(home.rises);
+                    push_frog(&mut mesh, &axes, &now, home.seed);
+                    count += 1;
+                }
                 continue;
             }
             if home.kind != Small::Lizard {
@@ -780,6 +955,50 @@ mod tests {
         assert_eq!(count(13.0, &[home.at]), 0);
         assert_eq!(count(20.0, &[]), 0);
         assert_eq!(count(60.0, &[]), 1);
+    }
+
+    #[test]
+    fn a_frog_leaps_from_whoever_comes_and_is_back_later() {
+        let mut ports = ClientPorts::null();
+        let mut life = SmallLife::default();
+        let home = Home {
+            kind: Small::Frog,
+            ..lizard()
+        };
+        let night = Outdoors {
+            sun_rad: -0.5,
+            air_c: 15.0,
+            ..NOON
+        };
+        let mut count = |seconds: f64, people: &[DVec3]| {
+            let ground_m = |_: f64, _: f64| Some(200.0);
+            life.look(home.at, seconds, haunts(vec![home], Vec::new()), &ground_m);
+            life.update(&mut ports, &night, seconds, people);
+            life.count()
+        };
+        assert_eq!(count(10.0, &[]), 1);
+        assert_eq!(count(11.0, &[home.at]), 1);
+        assert_eq!(count(11.5, &[home.at]), 1, "it is in the air");
+        assert_eq!(count(14.0, &[]), 0);
+        assert_eq!(count(60.0, &[]), 1);
+    }
+
+    #[test]
+    fn a_frog_is_drawn_whole_sitting_and_in_a_leap() {
+        for stretched in [0.0, 1.0] {
+            let mut mesh = MeshData::default();
+            let now = Frog {
+                at_m: (0.0, 0.0),
+                over_m: 0.0,
+                heading_rad: 0.0,
+                stretched,
+                throat: 1.0 - stretched,
+            };
+            push_frog(&mut mesh, &Axes::facing(Vec3::ZERO, 0.0), &now, 1);
+            assert_eq!(mesh.validate(), Ok(()));
+            let lowest = mesh.positions.iter().map(|at| at[1]).fold(1.0, f32::min);
+            assert!(lowest > -0.012, "{lowest}");
+        }
     }
 
     #[test]

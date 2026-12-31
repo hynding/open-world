@@ -1237,7 +1237,12 @@ impl EarthViewer {
                 notice.push_str(&session.board.join("\n"));
             }
             self.interpreter.turn(&mut notice);
-            widgets.extend(Hud::talk_widgets(&lines, play.controls.saying(), &notice));
+            widgets.extend(Hud::talk_widgets(
+                &lines,
+                play.controls.saying(),
+                play.controls.other_letters(),
+                &notice,
+            ));
             let mut voice: Vec<PlacedWidget> = Hud::voice_widget(
                 play.voice.is_talking(),
                 play.voice.problem(),
@@ -4060,6 +4065,8 @@ impl ClientModule for EarthViewer {
             play.hud.fit(context.settings.text_scale(context.viewport));
             play.hud.set_easy_colors(context.settings.easy_colors);
             play.hud.set_past(self.studio.is_showing());
+            play.controls
+                .know_arabic(context.settings.language == crate::settings::Language::Arabic);
             play.hud.set_crowded(Hud::is_crowded(
                 !context.on_screen.is_empty(),
                 context.viewport,
@@ -4632,7 +4639,9 @@ impl ClientModule for EarthViewer {
             let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
             riders_share(local_hours.rem_euclid(24.0))
         });
-        context.also_show(self.landmarks.riders(&next, share));
+        let mut riders = self.landmarks.riders(&next, share);
+        riders.extend(self.wheels.people(eye, &wheels));
+        context.also_show(riders);
         let air = Air {
             wind_m_s: self.wind_m_s(),
             waves_m: context.status.map_or(0.0, |status| status.wave_height_m),

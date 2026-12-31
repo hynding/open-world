@@ -4551,7 +4551,7 @@ impl PlayServer {
                     self.quakes.shaking_m_s().max(blast_m_s) as f32
                 },
                 weather: player.weather,
-                wheels: self.rides.states(),
+                wheels: self.rides.states_for(player.place),
                 wave_height_m: self.wave_height_m() as f32,
                 sea_level_m: self.tide_level_m() as f32,
                 grunion: self.grunion() as f32,
