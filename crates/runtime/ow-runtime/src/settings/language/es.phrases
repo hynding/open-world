@@ -3585,6 +3585,7 @@ Next stop {} = Próxima parada: {}
 {} in {} m = {} a {} m
 {} in {} km = {} a {} km
 Limit {} km/h = Límite {} km/h
+The track ends here = La vía termina aquí
 Wait here, another train has the track ahead = Espera aquí: otro tren ocupa la vía
 Press {} to drive from the other end = Pulsa {} para conducir desde el otro extremo
 Points in {} set to left, steer to change them = Agujas a {} puestas hacia la izquierda, gira para cambiarlas

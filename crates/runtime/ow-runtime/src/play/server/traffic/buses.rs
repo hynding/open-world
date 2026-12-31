@@ -52,6 +52,8 @@ pub(in crate::play::server) struct Carrier {
     pub(in crate::play::server) name: &'static str,
     /// Where whoever rides it is.
     pub(in crate::play::server) place: Geodetic,
+    /// Which way it goes there, as a compass heading in radians.
+    pub(in crate::play::server) heading_rad: f64,
     /// How fast it goes, in metres per second.
     pub(in crate::play::server) speed_m_s: f64,
     /// Where someone stands who has just got off by each of its doors.
@@ -421,6 +423,7 @@ impl PlayServer {
                 id: car.id,
                 name: "bus",
                 place: car.place,
+                heading_rad: car.heading_rad,
                 speed_m_s: car.driver.speed_m_s,
                 doors: vec![car.door()],
                 is_open: car.is_open(),
@@ -657,7 +660,9 @@ impl PlayServer {
                 player.sprinting = false;
                 player.character.position = DVec3::new(0.0, player.place.height_m, 0.0);
                 player.character.velocity = DVec3::ZERO;
-                player.character.facing_rad = facing;
+                // They sit facing the way it goes, whatever they look at, and the view keeps
+                // behind that.
+                player.character.facing_rad = carrier.heading_rad;
                 player.character.mode = Mode::OnFoot;
                 continue;
             }

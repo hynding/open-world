@@ -906,4 +906,19 @@ fn what_nobody_planned_is_told() {
     ] {
         assert_eq!(spanish(text), said);
     }
+fn what_somebody_types_stays_as_it_is_in_a_line_of_their_language() {
+    let mut interpreter = Interpreter::default();
+    interpreter.speak(Language::Arabic);
+    // "Sound" is in the book too, and is not put in Arabic for them.
+    let typed = crate::play::Hud::talk_widgets(&[], Some("Sound"), Some("abc"), "", &|line| {
+        interpreter.turn(line)
+    });
+    let texts: Vec<&str> = typed
+        .iter()
+        .filter_map(|placed| match &placed.widget {
+            Widget::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["قل: Sound_", "مفتاح Alt الأيسر: abc"]);
 }

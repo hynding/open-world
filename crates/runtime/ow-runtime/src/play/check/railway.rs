@@ -34,6 +34,9 @@ const ON_TRACK_M: f64 = 1.2;
 /// The farthest a train may move in a tick, in metres.
 const STEP_MOST_M: f64 = 1.0;
 
+/// How much of the way they face lies along the tracks at least, 0 to 1.
+const ALONG_AT_LEAST: f64 = 0.95;
+
 /// What the check of trains measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RailwayReport {
@@ -90,6 +93,21 @@ fn walk(
         session.status().prompt,
         trains(session)
     ))
+}
+
+/// Whoever is on a train faces the way it goes, which is along the tracks from west to east,
+/// though they look across them: the camera keeps behind where they face.
+fn faces_along(session: &mut Session) -> Result<(), String> {
+    let mut looks_rad = 0.0;
+    session.set(|input| looks_rad = std::mem::replace(&mut input.heading_rad, 0.0));
+    session.run("looking out to the side", 0.3)?;
+    let (before, faces_rad) = (session.step()?, session.facing_rad());
+    let along = faces_rad.sin().abs();
+    session.set(|input| input.heading_rad = looks_rad);
+    session.run("looking ahead again", 0.2)?;
+    expect(along > ALONG_AT_LEAST, || {
+        format!("they face {faces_rad:.2} rad on a train that goes east: {before:?}")
+    })
 }
 
 /// Rides a train from one station to the next and drives it on from there, on
@@ -149,6 +167,7 @@ pub fn check_railway(physics: Box<dyn PhysicsPort>) -> Result<RailwayReport, Str
     session.until("the train going on", RIDE_SECONDS, |m| {
         m.distance_m(&on) > 20.0
     })?;
+    faces_along(&mut session)?;
     session.set(|input| input.use_presses += 1);
     let off = session.until("riding to the next station", RIDE_SECONDS, |m| {
         m.activity == OnFoot
@@ -196,6 +215,7 @@ pub fn check_railway(physics: Box<dyn PhysicsPort>) -> Result<RailwayReport, Str
         top_speed_m_s = top_speed_m_s.max(m.speed_m_s);
         on_other(m)
     })?;
+    faces_along(&mut session)?;
     session.set(|input| {
         input.forward = -1.0;
         input.jump = true;

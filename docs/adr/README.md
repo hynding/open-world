@@ -543,3 +543,4 @@ core crate, and any exception to the engineering standards.
 | [1152](1152-lives-go-on-over-the-years.md) | People move house, change jobs and grow older over the years |
 | [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
 | [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |
+| [1170](1170-riders-face-the-way-they-go.md) | Riders face the way they go |

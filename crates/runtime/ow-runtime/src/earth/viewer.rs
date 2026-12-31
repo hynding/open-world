@@ -1265,6 +1265,7 @@ impl EarthViewer {
                 play.controls.saying(),
                 play.controls.other_letters(),
                 &notice,
+                &|line| self.interpreter.turn(line),
             ));
             let mut voice: Vec<PlacedWidget> = Hud::voice_widget(
                 play.voice.is_talking(),
