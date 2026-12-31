@@ -553,3 +553,7 @@ core crate, and any exception to the engineering standards.
 | [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
 | [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
 | [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |
+| [1260](1260-places-to-go-have-a-height.md) | Places to go have a height, and ways know what is over them |
+| [1261](1261-things-to-do-lists-everything.md) | "Things to do" lists everything there is |
+| [1262](1262-people-leave-a-beach-the-sea-floods.md) | People leave a beach the sea floods |
+| [1263](1263-platforms-tell-when-a-tram-comes.md) | Platforms tell when a tram comes |

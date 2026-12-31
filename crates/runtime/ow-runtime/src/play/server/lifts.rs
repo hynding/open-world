@@ -113,6 +113,9 @@ impl PlayServer {
                     .map(|(door, is_up)| (away(door), *lift, is_up))
             })
             .filter(|(away_m, ..)| *away_m <= self.lift_rules.reach_m)
+            // Through a door that stands open one walks to the lift: E there would whisk off to
+            // the roof somebody who has just asked to go in.
+            .filter(|(_, lift, is_up)| !(*is_up && self.blocks.has_roof(lift.roof.0)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, lift, is_up)| (lift, is_up))
     }
