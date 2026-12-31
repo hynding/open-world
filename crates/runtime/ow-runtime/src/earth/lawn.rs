@@ -1,4 +1,5 @@
-//! Blades of grass round the camera, wherever the picture of the ground is green.
+//! Blades of grass round the camera, wherever the picture of the ground is green, and straw
+//! where it is that of dry hills.
 //!
 //! The ground near the camera is cut into patches about 9 m across, each drawn as one mesh of
 //! tufts that have the colour of the picture under them, so that where they end is hard to
@@ -11,7 +12,7 @@ use crate::earth::drives::DriveLayer;
 use crate::earth::terrain::{TerrainLayer, picture_of};
 use crate::play::inside_footprint;
 use ow_built::{Building, GeoPoint, Planting, Road, planting_at, verge_beside_m};
-use ow_ecology::Growth;
+use ow_ecology::{Growth, looks_dry};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, SeededRng, Transform};
 use ow_port_render::{
@@ -57,6 +58,16 @@ const CLEAR_M: f64 = 0.12;
 /// green and blue as linear shares.
 const VERGE_OVER_M: f64 = 0.06;
 const VERGE_COLOR: [f32; 3] = [0.115, 0.165, 0.045];
+/// Straw: how dry the ground has to look, 0 to 1, how high it has to lie over the sea in metres,
+/// for beaches look dry too, how many times longer and how wide against grass the blades are, how
+/// many there are to a tuft and how many of the tufts there are, and how much brighter it is than the ground, as shares.
+const STRAW_FROM: f64 = 0.3;
+const STRAW_ABOVE_M: f64 = 8.0;
+const STRAW_LONGER: f64 = 2.2;
+const STRAW_WIDE: f64 = 0.55;
+const STRAW_BLADES: usize = 5;
+const STRAW_TUFTS: f64 = 0.55;
+const STRAW_BRIGHTER: f32 = 1.25;
 /// By how much the grass of the season has to change for the patches to be made anew.
 const GRASS_SEEN: f64 = 0.12;
 
@@ -244,27 +255,39 @@ fn color_at(picture: &TextureData, u: f64, v: f64) -> Option<[f32; 3]> {
     Some(color)
 }
 
+/// A channel of a colour, from 0 to 255, as the linear one it stands for, 0 to 1.
+fn linear(channel: f32) -> f32 {
+    let share = channel / 255.0;
+    if share <= 0.040_45 {
+        share / 12.92
+    } else {
+        ((share + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// A colour from 0 to 255 as the linear one it stands for, 0 to 1, or nothing where it is not
 /// that of grass.
 fn grassy([red, green, blue]: [f32; 3]) -> Option<[f32; 3]> {
     let is_green = green >= red * GREENER.0 && green >= blue * GREENER.1;
-    let linear = |channel: f32| {
-        let share = channel / 255.0;
-        if share <= 0.040_45 {
-            share / 12.92
-        } else {
-            ((share + 0.055) / 1.055).powf(2.4)
-        }
-    };
     is_green.then(|| [red, green, blue].map(linear))
 }
 
-/// The tufts of a patch. `ground` gives the height at a place, in metres above the ellipsoid,
-/// and the colour of the grass there, or nothing where none grows.
+/// What grows at a place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Sward {
+    /// The height of the ground, in metres above the ellipsoid.
+    height_m: f64,
+    /// The linear colour of the blades, red, green and blue.
+    color: [f32; 3],
+    /// Whether it is the straw of dry hills, and not green grass.
+    is_straw: bool,
+}
+
+/// The tufts of a patch. `ground` gives what grows at a place, or nothing where nothing does.
 fn tufts_of(
     patch: TileId,
     frame: &LocalFrame,
-    ground: &dyn Fn(GeoPoint) -> Option<(f64, [f32; 3])>,
+    ground: &dyn Fn(GeoPoint) -> Option<Sward>,
 ) -> MeshData {
     let mut mesh = MeshData::default();
     let bounds = patch.bounds();
@@ -280,19 +303,27 @@ fn tufts_of(
             rng.range(1.0 - UNEVEN, 1.0 + UNEVEN) as f32,
         );
         let long_m = rng.range(LONG_M.0, LONG_M.1);
+        let is_thin = rng.next_f64() > STRAW_TUFTS;
         let place = GeoPoint::new(
             (bounds.west_rad + bounds.width_rad() * u).to_degrees(),
             (bounds.south_rad + bounds.height_rad() * v).to_degrees(),
         );
-        let Some((height_m, color)) = ground(place) else {
+        let grows = ground(place).filter(|sward| !(sward.is_straw && is_thin));
+        let Some(sward) = grows else {
             continue;
+        };
+        let (height_m, color) = (sward.height_m, sward.color);
+        let (long_m, wide_m, blades) = if sward.is_straw {
+            (long_m * STRAW_LONGER, WIDE_M * STRAW_WIDE, STRAW_BLADES)
+        } else {
+            (long_m, WIDE_M, BLADES)
         };
         let at = Geodetic::from_degrees(place.latitude_deg, place.longitude_deg, height_m);
         let middle = frame.to_local(at.to_ecef());
-        for blade in 0..BLADES {
-            let turn = turn + blade as f64 / BLADES as f64 * std::f64::consts::TAU;
+        for blade in 0..blades {
+            let turn = turn + blade as f64 / blades as f64 * std::f64::consts::TAU;
             let out = DVec3::new(turn.cos(), 0.0, turn.sin());
-            let aside = DVec3::new(-out.z, 0.0, out.x) * (WIDE_M * 0.5);
+            let aside = DVec3::new(-out.z, 0.0, out.x) * (wide_m * 0.5);
             let foot = middle + out * APART_M - DVec3::Y * SUNK_M;
             let tip = foot + DVec3::Y * (long_m + SUNK_M) + out * (long_m * LEANS);
             let first = mesh.positions.len() as u32;
@@ -507,7 +538,11 @@ impl LawnLayer {
                 (at.latitude_deg.to_radians(), at.longitude_deg.to_radians());
             if covers.is_on_verge(at) {
                 let ground_m = terrain.ground_height_m(latitude, longitude)?;
-                return Some((ground_m + VERGE_OVER_M, VERGE_COLOR));
+                return Some(Sward {
+                    height_m: ground_m + VERGE_OVER_M,
+                    color: VERGE_COLOR,
+                    is_straw: false,
+                });
             }
             let tile = tiles.iter().find(|tile| {
                 TileId::containing(tile.id().level, latitude, longitude) == tile.id()
@@ -518,12 +553,23 @@ impl LawnLayer {
                 (latitude - bounds.south_rad) / bounds.height_rad(),
             );
             let picture = self.pictures.get(&tile.id())?.as_ref()?;
-            let color = grassy(color_at(picture, u, v)?)?;
+            let seen = color_at(picture, u, v)?;
+            let green = grassy(seen);
+            // Bare earth in a yard is no hill.
+            let is_straw =
+                green.is_none() && covers.outlines.is_empty() && looks_dry(seen) >= STRAW_FROM;
+            let straw = || seen.map(|channel| linear(channel) * STRAW_BRIGHTER);
+            let color = green.or_else(|| is_straw.then(straw))?;
             let is_wet = tile.basin_at(u, v).is_some() || tile.stream_at(u, v).is_some();
             if is_wet || tile.is_bare_at(u, v) || covers.hides(at) {
                 return None;
             }
-            Some((terrain.ground_height_m(latitude, longitude)?, color))
+            let height_m = terrain.ground_height_m(latitude, longitude)?;
+            (!is_straw || height_m > STRAW_ABOVE_M).then_some(Sward {
+                height_m,
+                color,
+                is_straw,
+            })
         };
         let middle = area.center();
         let frame = LocalFrame::at(Geodetic::new(
@@ -611,10 +657,14 @@ mod tests {
             middle.longitude_rad,
             30.0,
         ));
-        let color = grassy(LAWN).unwrap();
-        let all = tufts_of(id, &frame, &|_| Some((30.0, color)));
+        let sward = Sward {
+            height_m: 30.0,
+            color: grassy(LAWN).unwrap(),
+            is_straw: false,
+        };
+        let all = tufts_of(id, &frame, &|_| Some(sward));
         assert_eq!(all.validate(), Ok(()));
-        assert_eq!(all, tufts_of(id, &frame, &|_| Some((30.0, color))));
+        assert_eq!(all, tufts_of(id, &frame, &|_| Some(sward)));
         assert!((500..4_500).contains(&all.triangle_count()));
         for at in &all.positions {
             assert!((-0.05..0.2).contains(&at[1]), "{at:?}");
@@ -633,15 +683,23 @@ mod tests {
         };
         let mut covers = Covers::default();
         covers.add(&bounds, &[], &[road]);
-        let beside = tufts_of(id, &frame, &|at| {
-            (!covers.hides(at)).then_some((30.0, color))
-        });
+        let beside = tufts_of(id, &frame, &|at| (!covers.hides(at)).then_some(sward));
         let left = beside.triangle_count() as f64 / all.triangle_count() as f64;
         assert!((0.4..0.7).contains(&left), "{left} is left beside a path");
         for at in &beside.positions {
             assert!(at[2].abs() > 2.0, "{at:?} is on the path");
         }
         assert!(tufts_of(id, &frame, &|_| None).indices.is_empty());
+        // Straw on a hill stands higher and thinner.
+        let straw = Sward {
+            is_straw: true,
+            ..sward
+        };
+        let straw = tufts_of(id, &frame, &|_| Some(straw));
+        let left = straw.triangle_count() as f64 / all.triangle_count() as f64;
+        assert!((0.7..1.1).contains(&left), "{left} as many on a hill");
+        let highest = straw.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
+        assert!((0.25..0.45).contains(&highest), "{highest} m high");
     }
 
     #[test]

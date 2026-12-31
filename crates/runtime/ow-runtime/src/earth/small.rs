@@ -849,6 +849,7 @@ mod tests {
                 base_m: 100.0,
                 height_m: 0.8,
                 radius_m: 0.6,
+                rises: [0.0; 2],
                 own: 0.5,
                 felled: false,
             };

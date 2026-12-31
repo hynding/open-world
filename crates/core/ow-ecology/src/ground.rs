@@ -68,6 +68,12 @@ fn dry_share([red, green, blue]: [f64; 3]) -> f64 {
         * ramp(toward_yellow, RED)
 }
 
+/// How much ground of a colour in a picture, red, green and blue from 0 to 255, looks like dry
+/// grass or the earth it grows on, 0 to 1.
+pub fn looks_dry(color: [f32; 3]) -> f64 {
+    dry_share(color.map(|channel| f64::from(channel) / 255.0))
+}
+
 /// The brightness of a colour, 0 to 1.
 fn brightness([red, green, blue]: [f64; 3]) -> f64 {
     0.3 * red + 0.6 * green + 0.1 * blue
@@ -135,6 +141,13 @@ mod tests {
         color_ground(&mut pixels, growth);
         assert_eq!(pixels[3], 9);
         [pixels[0], pixels[1], pixels[2]]
+    }
+
+    #[test]
+    fn straw_looks_dry_and_a_street_and_a_lawn_do_not() {
+        assert!(looks_dry([128.0, 116.0, 78.0]) > 0.6);
+        assert_eq!(looks_dry([120.0, 119.0, 117.0]), 0.0);
+        assert_eq!(looks_dry([226.0, 208.0, 170.0]), 0.0);
     }
 
     #[test]

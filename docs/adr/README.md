@@ -307,6 +307,7 @@ core crate, and any exception to the engineering standards.
 | [0350](0350-a-parking-officer-walks-to-the-car.md) | A parking officer walks to a car with the ticket when somebody is near enough to see |
 | [0351](0351-a-replay-gets-its-places-from-where-sessions-do.md) | A replay gets the places of its world from the same function as sessions |
 | [0352](0352-leaves-are-cut-back-at-walls.md) | Leaves that would grow through the walls of a building are left out |
+| [0353](0353-dry-hills-have-straw-and-brush-lies-along-slopes.md) | Dry hills have straw close by, and brush lies along the slope it grows on |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -483,4 +484,6 @@ core crate, and any exception to the engineering standards.
 | [0952](0952-places-are-built-at-a-camera-in-the-world.md) | Places are built in the world itself, at a camera |
 | [0960](0960-a-door-opens-without-holding-up-the-frame.md) | A front door opens without holding up the frame |
 | [0961](0961-an-alarm-is-heard-in-its-own-building.md) | An alarm is heard in its own building |
+| [0980](0980-drivers-fill-up-and-charge.md) | Drivers fill up at gas stations and charge at the kerb |
+| [0981](0981-empty-tanks-flat-tyres-and-tows.md) | Empty tanks, flat tyres and tows |
 | [1010](1010-caves-and-leaning-rocks-are-part-of-the-terrain-tile.md) | Caves, arches and leaning rocks are part of the terrain tile, as tunnels are |

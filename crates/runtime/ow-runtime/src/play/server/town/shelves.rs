@@ -354,6 +354,9 @@ impl PlayServer {
         if let Effect::Petrol { litres } = item.effect {
             return Some(self.pour_by_hand(peer, &item, litres, context));
         }
+        if matches!(item.effect, Effect::Jack | Effect::Wheel) {
+            return Some(self.change_wheel_by_hand(peer, &item, context));
+        }
         if let Effect::Tune(part) = item.effect {
             return Some(self.tune_by_hand(peer, &item, part, context));
         }

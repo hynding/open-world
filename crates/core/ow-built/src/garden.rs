@@ -372,7 +372,7 @@ impl Bed<'_> {
 
     /// A bunch of leaves or flowers `half_m` metres to each side of its middle, that faces a
     /// way given along the wall, out from it and up.
-    fn spray(
+    pub(crate) fn spray(
         &mut self,
         (along_m, out_m, up_m): (f64, f64, f64),
         faces: (f64, f64, f64),
