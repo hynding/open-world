@@ -1,8 +1,8 @@
 //! The names of the models.
 
 use crate::models::{
-    balls, dress, fixtures, food, gear, home, house, living, pantry, pavement, play, public, rooms,
-    sand, shelf, street, tools, trade, wear, workshop, yard,
+    balls, dress, fixtures, food, gear, home, house, living, outdoors, pantry, pavement, play,
+    public, rooms, sand, shelf, street, tools, trade, wear, workshop, yard,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -702,6 +702,14 @@ props! {
     Dumpster "dumpster" (1.98, 1.29, 1.17) pavement::dumpster;
     /// A small house on a post with books anybody may take.
     BookHouse "book-house" (0.609, 1.7, 0.46) pavement::book_house;
+    /// The seat of a swing on its chains.
+    SwingSeat "swing-seat" (0.54, 1.94, 0.24) outdoors::swing_seat;
+    /// The plank of a seesaw with its seats and handles.
+    SeesawPlank "seesaw-plank" (0.4, 0.6, 3.56) outdoors::seesaw_plank;
+    /// A limb of a tree.
+    TreeLimb "tree-limb" (0.75, 0.43, 2.4) outdoors::tree_limb;
+    /// A flower with its stem.
+    CutFlower "cut-flower" (0.09, 0.31, 0.09) outdoors::cut_flower;
 }
 
 impl Prop {

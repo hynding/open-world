@@ -209,6 +209,23 @@ fn ways(activity: PlayerActivity) -> Ways {
             "On the rings",
             &[("Swing", AHEAD, Use::Hold), ("Let go", USE, Use::Press)],
         ),
+        PlayerActivity::OnSwing => (
+            "On a swing",
+            &[
+                ("Swing higher", AHEAD, Use::Hold),
+                ("Leap off", UP, Use::Press),
+                ("Get off", USE, Use::Press),
+            ],
+        ),
+        PlayerActivity::OnSlide => ("On a slide", &[]),
+        PlayerActivity::OnSeesaw => (
+            "On a seesaw",
+            &[("Kick off", AHEAD, Use::Hold), ("Get off", USE, Use::Press)],
+        ),
+        PlayerActivity::InTree => (
+            "Up a tree",
+            &[("Climb down", USE, Use::Press), ("Jump", UP, Use::Press)],
+        ),
         PlayerActivity::Sleeping => ("Asleep", &[("Get up", USE, Use::Press)]),
         PlayerActivity::DrivingTrain => (
             "Driving a train",

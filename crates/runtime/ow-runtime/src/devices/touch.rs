@@ -141,6 +141,15 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
             ("Down", Key::C),
         ],
         PlayerActivity::OnRings => &[("Let go", Key::E)],
+        PlayerActivity::OnSwing => &[
+            ("Higher", Key::W),
+            ("Slower", Key::S),
+            ("Leap", Key::Space),
+            ("Off", Key::E),
+        ],
+        PlayerActivity::OnSlide => &[],
+        PlayerActivity::OnSeesaw => &[("Kick off", Key::W), ("Off", Key::E)],
+        PlayerActivity::InTree => &[("Down", Key::E), ("Jump", Key::Space)],
         PlayerActivity::Sleeping => &[("Get up", Key::E)],
         PlayerActivity::Surfing => &[("Jump", Key::Space), ("Off", Key::C)],
         PlayerActivity::Driving | PlayerActivity::Riding => &[

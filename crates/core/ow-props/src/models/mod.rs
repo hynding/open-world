@@ -8,6 +8,7 @@ pub(crate) mod gear;
 pub(crate) mod home;
 pub(crate) mod house;
 pub(crate) mod living;
+pub(crate) mod outdoors;
 pub(crate) mod pantry;
 pub(crate) mod pavement;
 pub(crate) mod play;

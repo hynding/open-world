@@ -1862,6 +1862,12 @@ made-of stone
 prop flower-trough 0 0 0 0.7 0.12 0.25
 end model
 
+# A fallen branch
+model fallen-branch
+made-of wood
+prop tree-limb 0 0 0 0.2 0.13 0.08
+end model
+
 # == Bins and boxes
 
 # A round bin with a dome
@@ -2159,6 +2165,30 @@ end model
 model seedlings
 made-of stone
 prop seedlings 0 0 0 0.5 0.17 0.07
+end model
+
+# A swing in its frame
+model garden-swing
+made-of steel
+prop swing-seat 0 0.46 0 0.04 0.16 0.5
+piece box 0 2.45 0 2.1 0.1 0.1 0.62 0.06 0.04
+piece box -1 1.2 0 0.1 2.4 0.1 0.62 0.06 0.04
+piece box 1 1.2 0 0.1 2.4 0.1 0.62 0.06 0.04
+piece box -1 0.05 0 0.1 0.1 1.6 0.62 0.06 0.04
+piece box 1 0.05 0 0.1 0.1 1.6 0.62 0.06 0.04
+end model
+
+# A seesaw
+model garden-seesaw
+made-of wood
+prop seesaw-plank 0 0.42 0 0.72 0.42 0.03
+piece box 0 0.23 0 0.4 0.46 0.24 0.42 0.43 0.44
+end model
+
+# A flower
+model cut-flower
+made-of wood
+prop cut-flower 0 0 0 0.7 0.08 0.1
 end model
 
 # == Tools

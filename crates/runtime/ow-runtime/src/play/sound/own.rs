@@ -441,6 +441,10 @@ impl Own {
             | PlayerActivity::Waiting
             | PlayerActivity::OnWheel
             | PlayerActivity::OnRings
+            | PlayerActivity::OnSwing
+            | PlayerActivity::OnSlide
+            | PlayerActivity::OnSeesaw
+            | PlayerActivity::InTree
             | PlayerActivity::Sleeping
             | PlayerActivity::OnCarousel
             | PlayerActivity::OnLift

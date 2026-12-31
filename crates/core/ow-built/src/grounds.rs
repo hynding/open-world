@@ -9,6 +9,7 @@
 use crate::car_park::{Laid, dot, each_area, left_of, point_at};
 use crate::mesh::{BuiltMesh, Site, linear};
 use crate::paint::Plan;
+use crate::playground::put_up_playground;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind};
 use ow_math::polygon::signed_area_m2;
 use ow_math::{DVec3, SeededRng, hypot};
@@ -28,7 +29,7 @@ const FIELD_LINE_M: f64 = 0.12;
 const LANE_M: f64 = 1.22;
 const FINISH_M: f64 = 0.15;
 /// How far what stands there goes into the ground, in metres.
-const DEEP_M: f64 = 0.4;
+pub(crate) const DEEP_M: f64 = 0.4;
 
 /// Colours, as sRGB.
 const WHITE: [u8; 3] = [228, 228, 222];
@@ -45,12 +46,12 @@ const SAND: [u8; 3] = [214, 198, 162];
 const TRACK: [u8; 3] = [166, 82, 62];
 const CLAY: [u8; 3] = [156, 108, 74];
 const CHIPS: [[u8; 3]; 3] = [[166, 134, 98], [70, 100, 128], [152, 88, 68]];
-const STEEL: [f32; 4] = [0.42, 0.43, 0.44, 1.0];
+pub(crate) const STEEL: [f32; 4] = [0.42, 0.43, 0.44, 1.0];
 const FENCE: [f32; 4] = [0.05, 0.09, 0.06, 1.0];
 const NET: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
 const PAINTED_WHITE: [f32; 4] = [0.75, 0.75, 0.72, 1.0];
 const ORANGE: [f32; 4] = [0.75, 0.16, 0.02, 1.0];
-const PLAY_COLORS: [[f32; 4]; 4] = [
+pub(crate) const PLAY_COLORS: [[f32; 4]; 4] = [
     [0.62, 0.06, 0.04, 1.0],
     [0.04, 0.16, 0.5, 1.0],
     [0.72, 0.42, 0.03, 1.0],
@@ -720,7 +721,7 @@ impl Kit<'_> {
     }
 
     /// A post that stands on the ground, so high and so thick.
-    fn post(&mut self, (along, left): Plan, high_m: f64, thick_m: f64, color: [f32; 4]) {
+    pub(crate) fn post(&mut self, (along, left): Plan, high_m: f64, thick_m: f64, color: [f32; 4]) {
         let half = thick_m * 0.5;
         self.block(
             (along - half, left - half, -DEEP_M),
@@ -988,7 +989,7 @@ fn put_up(laid: &Laid<'_>, kit_at: &mut KitAt<'_>) {
                 kit_at(court.at, court.along, &mut |kit| backstop(kit, base_m));
             }
         }
-        Kind::Playground => playground(laid, kit_at),
+        Kind::Playground => put_up_playground(laid, kit_at),
         Kind::SkatePark => skate_park(laid, kit_at),
         Kind::Green => {
             let (middle, _) = reach_of(laid);
@@ -1194,14 +1195,9 @@ fn fence(laid: &Laid<'_>, kit_at: &mut KitAt<'_>, high_m: f64) {
     }
 }
 
-/// How much room each thing on a playground has round its middle, in metres, and the most of
-/// them there are.
-const PLAY_ROOM_M: f64 = 3.6;
-const MOST_TO_PLAY_ON: usize = 9;
-
 /// The places on a ground that have some room round them, in rows, in an order that is the same
 /// for everyone.
-fn places_on(laid: &Laid<'_>, room_m: f64, rng: &mut SeededRng) -> Vec<Plan> {
+pub(crate) fn places_on(laid: &Laid<'_>, room_m: f64, rng: &mut SeededRng) -> Vec<Plan> {
     let (_, half) = reach_of(laid);
     let (middle, _) = reach_of(laid);
     let left = left_of(laid.along);
@@ -1240,175 +1236,6 @@ fn places_on(laid: &Laid<'_>, room_m: f64, rng: &mut SeededRng) -> Vec<Plan> {
         found.swap(index, rng.index(index + 1));
     }
     found
-}
-
-fn playground(laid: &Laid<'_>, kit_at: &mut KitAt<'_>) {
-    let mut rng = SeededRng::new(seed_of(laid)).fork(1);
-    let mut places = places_on(laid, PLAY_ROOM_M, &mut rng);
-    if places.is_empty() {
-        // A small one has the one thing it has room for.
-        let (middle, _) = reach_of(laid);
-        places.extend(laid.outline.holds(middle).then_some(middle));
-    }
-    let first = rng.index(2);
-    for (number, at) in places.into_iter().take(MOST_TO_PLAY_ON).enumerate() {
-        let turns = rng.index(4);
-        let along = (0..turns).fold(laid.along, |along, _| left_of(along));
-        let (one, other) = (
-            PLAY_COLORS[rng.index(PLAY_COLORS.len())],
-            PLAY_COLORS[rng.index(PLAY_COLORS.len())],
-        );
-        kit_at(at, along, &mut |kit| match (number + first) % 5 {
-            0 => slide(kit, one, other),
-            1 => swings(kit, one),
-            2 => climbing_dome(kit, one),
-            3 => seesaw(kit, one, other),
-            _ => bars(kit, one),
-        });
-    }
-}
-
-/// A platform on posts with a roof, steps up one side and a slide down the other.
-fn slide(kit: &mut Kit<'_>, one: [f32; 4], other: [f32; 4]) {
-    let (half, floor, roof) = (0.75, 1.5, 3.1);
-    for (along, left) in [(-half, -half), (half, -half), (half, half), (-half, half)] {
-        kit.post((along, left), roof, 0.1, one);
-    }
-    kit.block((-half, -half, floor - 0.1), (half, half, floor), other);
-    for left in [-half, half] {
-        kit.bar(
-            (-half, left, floor + 0.7),
-            (half, left, floor + 0.7),
-            0.06,
-            one,
-        );
-        kit.bar(
-            (-half, left, floor + 0.35),
-            (half, left, floor + 0.35),
-            0.06,
-            one,
-        );
-    }
-    let edge = half + 0.15;
-    let peak = (0.0, 0.0, roof + 0.7);
-    let rim = [(-edge, -edge), (edge, -edge), (edge, edge), (-edge, edge)];
-    for (a, b) in rim.iter().zip(rim.iter().cycle().skip(1)) {
-        let (a, b) = ((a.0, a.1, roof), (b.0, b.1, roof));
-        kit.sheet([a, b, peak, peak], other);
-    }
-    // Steps, each a block down to the ground.
-    let steps = 5;
-    for step in 0..steps {
-        let far = -half - f64::from(step + 1) * 0.28;
-        let up = floor - floor * f64::from(step + 1) / f64::from(steps + 1);
-        kit.block((far, -0.45, -DEEP_M), (far + 0.28, 0.45, up), STEEL);
-    }
-    // The slide, with a raised edge on each side.
-    let (top, end) = ((half, floor), (half + 2.6, 0.3));
-    let chute = [
-        (top.0, -0.3, top.1),
-        (end.0, -0.3, end.1),
-        (end.0, 0.3, end.1),
-        (top.0, 0.3, top.1),
-    ];
-    kit.sheet(chute, other);
-    for left in [-0.3, 0.3] {
-        kit.bar(
-            (top.0, left, top.1 + 0.1),
-            (end.0, left, end.1 + 0.1),
-            0.1,
-            one,
-        );
-    }
-    kit.block(
-        (end.0 - 0.1, -0.3, -DEEP_M),
-        (end.0 + 0.4, 0.3, 0.28),
-        other,
-    );
-}
-
-/// Two swings under a beam.
-fn swings(kit: &mut Kit<'_>, one: [f32; 4]) {
-    let (half, high) = (1.9, 2.4);
-    kit.bar((0.0, -half, high), (0.0, half, high), 0.1, one);
-    for left in [-half, half] {
-        for along in [-0.9, 0.9] {
-            kit.bar((along, left, -0.1), (0.0, left, high), 0.08, one);
-        }
-    }
-    for left in [-0.85, 0.85] {
-        for side in [-0.25, 0.25] {
-            kit.bar(
-                (0.0, left + side, high),
-                (0.0, left + side, 0.5),
-                0.02,
-                STEEL,
-            );
-        }
-        kit.block((-0.12, left - 0.27, 0.46), (0.12, left + 0.27, 0.5), NET);
-    }
-}
-
-/// A dome of bars.
-fn climbing_dome(kit: &mut Kit<'_>, one: [f32; 4]) {
-    let sides = 8_u32;
-    let rings = [(1.7, 0.0), (1.5, 0.75), (1.0, 1.3), (0.35, 1.6)];
-    let on = |ring: (f64, f64), step: u32| {
-        let (sin, cos) = (f64::from(step % sides) / f64::from(sides) * TAU).sin_cos();
-        (ring.0 * cos, ring.0 * sin, ring.1)
-    };
-    for (index, ring) in rings.iter().enumerate() {
-        for step in 0..sides {
-            if index > 0 {
-                kit.bar(on(*ring, step), on(*ring, step + 1), 0.045, one);
-            }
-            if let Some(above) = rings.get(index + 1) {
-                kit.bar(on(*ring, step), on(*above, step), 0.045, one);
-            }
-        }
-    }
-}
-
-/// A plank on a trestle, with a seat at each end.
-fn seesaw(kit: &mut Kit<'_>, one: [f32; 4], other: [f32; 4]) {
-    kit.block((-0.12, -0.25, -DEEP_M), (0.12, 0.25, 0.5), STEEL);
-    kit.bar((-1.7, 0.0, 0.25), (1.7, 0.0, 0.85), 0.12, one);
-    for (along, up) in [(-1.6, 0.3), (1.6, 0.86)] {
-        kit.block(
-            (along - 0.18, -0.16, up),
-            (along + 0.18, 0.16, up + 0.06),
-            other,
-        );
-        let handle = along * 0.76;
-        kit.bar(
-            (handle, -0.2, up + 0.3),
-            (handle, 0.2, up + 0.3),
-            0.03,
-            STEEL,
-        );
-        kit.bar((handle, 0.0, up), (handle, 0.0, up + 0.3), 0.03, STEEL);
-    }
-}
-
-/// A ladder that lies on posts, to swing along.
-fn bars(kit: &mut Kit<'_>, one: [f32; 4]) {
-    let (long, half, high) = (1.8, 0.45, 2.1);
-    for along in [-long, long] {
-        for left in [-half, half] {
-            kit.post((along, left), high, 0.08, one);
-        }
-        for rung in 1..5 {
-            let up = f64::from(rung) * 0.42;
-            kit.bar((along, -half, up), (along, half, up), 0.04, STEEL);
-        }
-    }
-    for left in [-half, half] {
-        kit.bar((-long, left, high), (long, left, high), 0.06, one);
-    }
-    for rung in 0..=10 {
-        let along = -long + f64::from(rung) * long / 5.0;
-        kit.bar((along, -half, high), (along, half, high), 0.035, STEEL);
-    }
 }
 
 /// How much room each thing in a skate park has round its middle, in metres, and the most of
@@ -1508,7 +1335,7 @@ fn ramps(kit: &mut Kit<'_>, paint: [f32; 4]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::approach::WayKind;
     use crate::tile::tests::sample;
@@ -1516,7 +1343,7 @@ mod tests {
     use crate::{buildings_mesh, paved_areas};
 
     /// A tile with one ground of a kind, a rectangle of so many metres.
-    fn with_ground(kind: PavedKind, long_m: f64, wide_m: f64) -> BuiltTile {
+    pub(crate) fn with_ground(kind: PavedKind, long_m: f64, wide_m: f64) -> BuiltTile {
         let mut tile = sample();
         tile.roads.clear();
         tile.buildings.clear();

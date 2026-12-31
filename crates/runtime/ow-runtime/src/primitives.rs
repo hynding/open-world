@@ -1205,6 +1205,9 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Leaping
         | StandIn::OnLadder
         | StandIn::OnRings
+        | StandIn::SwingingOut
+        | StandIn::SwingingBack
+        | StandIn::GoingDown
         | StandIn::Struggling
         | StandIn::Floating
         | StandIn::Kneeling

@@ -566,6 +566,9 @@ impl Pose {
             StandIn::Floating => Self::floating(),
             StandIn::OnLadder => Self::on_ladder(0.0),
             StandIn::OnRings => Self::on_rings(),
+            StandIn::SwingingOut => Self::on_swing(true),
+            StandIn::SwingingBack => Self::on_swing(false),
+            StandIn::GoingDown => Self::going_down(),
             StandIn::Vaulting => Self::vaulting(),
             StandIn::Kneeling => Self::kneeling(),
             StandIn::Crouching => stands.crouching(),
@@ -1170,6 +1173,50 @@ impl Pose {
             ..Side::default()
         };
         pose
+    }
+
+    /// On the seat of a swing with the hands on its chains: with the legs out and leaning back,
+    /// or with them folded under it and leaning ahead.
+    fn on_swing(goes_out: bool) -> Self {
+        let (hip_rad, knee_rad, leans_rad) = if goes_out {
+            (1.62, 0.25, -0.38)
+        } else {
+            (1.25, 1.95, 0.2)
+        };
+        // The chains go up on both sides, beside the shoulders, whichever way they lean.
+        let side = Side {
+            hip_rad,
+            knee_rad,
+            shoulder_rad: if goes_out { 1.2 } else { 0.35 },
+            elbow_rad: if goes_out { 1.25 } else { 2.2 },
+            out_rad: 0.2,
+            foot_rad: if goes_out { -0.4 } else { -0.6 },
+            ..Side::default()
+        };
+        Self {
+            sides: [side; 2],
+            leans_rad,
+            hips_up_m: Some(SITS_UP_M),
+            ..Self::default()
+        }
+    }
+
+    /// Down a slide: sitting with the legs straight ahead, leaning back, a hand at each side.
+    fn going_down() -> Self {
+        let side = Side {
+            hip_rad: 1.5,
+            knee_rad: 0.12,
+            shoulder_rad: 0.05,
+            out_rad: 0.3,
+            elbow_rad: 0.45,
+            ..Side::default()
+        };
+        Self {
+            sides: [side; 2],
+            leans_rad: -0.35,
+            hips_up_m: Some(SITS_UP_M),
+            ..Self::default()
+        }
     }
 
     /// The same with a guitar before the chest: the left hand on its neck, and

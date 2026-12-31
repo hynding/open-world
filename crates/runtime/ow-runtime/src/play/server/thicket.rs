@@ -7,11 +7,13 @@
 
 use super::PlayServer;
 use super::damage::{Damage, Post, Top};
+use super::flowers::is_picked;
 use crate::ServerContext;
 use crate::wild::{Bars, LandSurvey, around};
 use ow_built::{BuiltTile, GeoPoint, TreeKind};
 use ow_ecology::{CELL_LEVEL, Creature, Detail, Plant, PlantForm};
 use ow_geo::{Geodetic, TileId};
+use ow_math::DVec3;
 use ow_terrain::TerrainTile;
 use ow_wildlife::Species;
 use std::collections::BTreeMap;
@@ -43,6 +45,8 @@ const METRES_PER_RAD: f64 = 6_371_009.0;
 
 /// The plants of one cell that matter to someone in it.
 struct Cell {
+    /// Those that are picked from, whether they flower now or not.
+    herbs: Vec<Plant>,
     trees: Vec<Post>,
     scrub: Vec<Plant>,
 }
@@ -117,6 +121,29 @@ impl Thicket {
             .fold(0.0, f64::max);
         let thick = ((deepest - STEPPED_OVER_M) / (THICKEST_M - STEPPED_OVER_M)).clamp(0.0, 1.0);
         1.0 - MOST_SLOWED * thick.sqrt()
+    }
+
+    /// The plants that are picked from within so many metres of a place, given in Earth-centred
+    /// metres, each with its cell.
+    pub(super) fn herbs_near(
+        &self,
+        here: DVec3,
+        within_m: f64,
+    ) -> impl Iterator<Item = (TileId, &Plant)> {
+        let at = Geodetic::from_ecef(here);
+        let here = (at.latitude_rad, at.longitude_rad);
+        let cell = TileId::containing(CELL_LEVEL, here.0, here.1);
+        let found = self
+            .cells
+            .iter()
+            .filter(move |(id, _)| id.x.abs_diff(cell.x) <= 1 && id.y.abs_diff(cell.y) <= 1);
+        found.flat_map(move |(id, cell)| {
+            (cell.herbs.iter())
+                .filter(move |plant| {
+                    apart_m(here, (plant.latitude_rad, plant.longitude_rad)) < within_m
+                })
+                .map(|plant| (*id, plant))
+        })
     }
 
     /// The trees of each cell, as things that stand.
@@ -243,10 +270,14 @@ impl PlayServer {
             };
             made += 1;
             let mut cell = Cell {
+                herbs: Vec::new(),
                 trees: Vec::new(),
                 scrub: Vec::new(),
             };
-            for plant in survey.plants(id, Detail::Middle, density) {
+            for plant in survey.plants(id, Detail::Near, density) {
+                if is_picked(&plant) {
+                    cell.herbs.push(plant.clone());
+                }
                 match plant.kind.form() {
                     PlantForm::Tree => cell.trees.push(standing(&plant)),
                     PlantForm::Shrub if plant.height_m > STEPPED_OVER_M => cell.scrub.push(plant),

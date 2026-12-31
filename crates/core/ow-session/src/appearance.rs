@@ -424,11 +424,19 @@ pub enum StandIn {
     /// The arm of a level crossing. The size is its length, height and thickness; the origin is
     /// where it turns, and it reaches out towards -X.
     CrossingArm,
+    /// A person on the seat of a swing with their legs out ahead of them and their hands on its
+    /// chains, measured as they are standing.
+    SwingingOut,
+    /// The same with their legs folded under the seat, as they come back.
+    SwingingBack,
+    /// A person who sits with their legs straight ahead of them, leaning back, as they go down
+    /// a slide, measured in the same way.
+    GoingDown,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 143] = [
+    pub const ALL: [Self; 146] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -572,6 +580,9 @@ impl StandIn {
         Self::ContainerCar,
         Self::CrossingSignal,
         Self::CrossingArm,
+        Self::SwingingOut,
+        Self::SwingingBack,
+        Self::GoingDown,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.
@@ -622,6 +633,9 @@ impl StandIn {
                 | Self::Leaping
                 | Self::OnLadder
                 | Self::OnRings
+                | Self::SwingingOut
+                | Self::SwingingBack
+                | Self::GoingDown
                 | Self::Struggling
                 | Self::Floating
                 | Self::Kneeling
