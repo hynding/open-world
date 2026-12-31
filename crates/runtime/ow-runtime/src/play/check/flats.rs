@@ -26,6 +26,8 @@ const WAITS_S: f64 = 4.0;
 const MOST_SHOVES: u32 = 14;
 /// How far off a floor somebody who stands on it may be, in metres.
 const ON_FLOOR_M: f64 = 0.12;
+/// How many half seconds an offer may be hidden by something said.
+const SAID_FOR_STEPS: u32 = 10;
 /// The storey that the lift is taken to, counted from the street from 1.
 const RIDES_TO: usize = 5;
 
@@ -85,6 +87,13 @@ pub(super) fn stands_on(session: &mut Session, floor_m: f64, what: &str) -> Resu
 }
 
 fn press(session: &mut Session, wants: &str) -> Result<(), String> {
+    // What a player was just told stands in the place of an offer for a few seconds.
+    for _ in 0..SAID_FOR_STEPS {
+        if session.status().prompt == wants {
+            break;
+        }
+        session.run("reading what was said", 0.5)?;
+    }
     let prompt = session.status().prompt;
     expect(prompt == wants, || {
         let (status, before) = (session.status(), session.before);

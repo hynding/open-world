@@ -94,8 +94,9 @@ const HEARD_M_S: f32 = 1.0;
 const SEES_LIFT_WITHIN_M: f64 = 9.0;
 /// How long an officer takes to ride to the roof or back, in seconds.
 const RIDES_S: f64 = 7.0;
-/// How long a player is told that officers are inside, in seconds.
-const TOLD_S: f64 = 5.0;
+/// How long a player is told that officers are inside, in seconds. Short, since it hides what a
+/// lift or a door before them offers.
+const TOLD_S: f64 = 3.0;
 /// What they are told.
 const COME_IN: &str = "The police are coming into the building.";
 
