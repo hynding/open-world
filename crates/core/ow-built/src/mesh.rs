@@ -20,6 +20,7 @@ use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::species::Habit;
 use crate::tree::add_near_tree;
 use crate::trim::add_balconies;
+use crate::wings::add_wings;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
@@ -1526,8 +1527,21 @@ fn add_buildings<'a>(
             add_shop_steps(mesh, building, place);
         }
         add_shopfronts(mesh, building, &places, lost);
+        add_wings(mesh, from_index, building, lost, sees);
         add_bays(mesh, from_index, building, lost, sees);
     }
+}
+
+/// The mesh of one building of a tile alone, with the wall sections knocked out that
+/// `lost_walls` names.
+pub(crate) fn building_mesh(tile: &BuiltTile, index: u32, lost_walls: u64) -> BuiltMesh {
+    let mut mesh = BuiltMesh::new(tile);
+    let index = index as usize;
+    let lost: Broken<'_, '_> = (&|_| lost_walls, &|_| &[]);
+    let what = (&BTreeSet::new(), true);
+    add_buildings(&mut mesh, tile, index..index + 1, lost, what, &|_, _| true);
+    mesh.bare_from_here();
+    mesh
 }
 
 /// The mesh of the buildings in a tile as they look to someone among them: as

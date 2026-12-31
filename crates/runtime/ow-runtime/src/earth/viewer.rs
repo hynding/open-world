@@ -4208,7 +4208,10 @@ impl ClientModule for EarthViewer {
                 .draw(context.ports, eye, is_hidden || play.photo.is_some());
         }
         if let Some(built) = self.built.as_mut() {
+            built.let_fall(context.ports.render.as_mut(), elapsed);
             built.detail_near(context.ports, &mut self.inbox, eye);
+            let falling = built.falling() as f64;
+            context.ports.telemetry.gauge("built.falling", falling);
             built.stock_near(context.ports, &mut self.inbox, eye);
             built.models_near(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);

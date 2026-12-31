@@ -183,6 +183,8 @@ const VANISH_BEYOND_M: f64 = 200.0;
 /// How far from every player someone must be to go indoors when the hour
 /// calls fewer people out, in metres.
 const INDOORS_BEYOND_M: f64 = 60.0;
+/// A shop this near to a wing of its building that has come down is shut, in metres.
+const SHOP_DEEP_M: f64 = 4.0;
 /// How often the streets are looked over for people to put out and take
 /// away, in ticks.
 const POPULATE_EVERY_TICKS: u64 = 30;
@@ -678,6 +680,8 @@ pub(super) struct Town {
     settled: BTreeSet<TileId>,
     /// The buildings whose shops and doors are shut because they lie in a heap.
     fallen: BTreeSet<(TileId, u32)>,
+    /// The records of the large buildings that have wings down, which shut the shops in those.
+    torn: BTreeMap<(TileId, u32), u64>,
     /// Who each line asked of the dialogue adapter is for.
     asked: BTreeMap<DialogueRequestId, PeerId>,
     /// The buildings people walk into near the players, with whoever is in them.
@@ -889,6 +893,7 @@ impl Town {
             since_populated: POPULATE_EVERY_TICKS,
             settled: BTreeSet::new(),
             fallen: BTreeSet::new(),
+            torn: BTreeMap::new(),
             asked: BTreeMap::new(),
             halls: halls::Halls::new(HallRules::default()),
         }
@@ -1275,6 +1280,7 @@ impl Town {
     /// been built again.
     fn settle_ruins(&mut self, ground: &GroundTiles, world: &mut World, size: Vec3) {
         self.fallen = ground.fallen().collect();
+        self.torn.clone_from(ground.torn());
         // Which houses have a door is looked up anew.
         self.doors.clear();
         for tile in ground.built_tiles() {
@@ -1285,7 +1291,12 @@ impl Town {
                 let Some(unit) = self.shops.iter_mut().find(is_it) else {
                     continue;
                 };
-                if self.fallen.contains(&(tile.id, place.building)) {
+                let key = (tile.id, place.building);
+                let is_down = self.fallen.contains(&key)
+                    || self.torn.contains_key(&key)
+                        && door_of(tile, place)
+                            .is_some_and(|door| ground.is_down_at(key, door.point, SHOP_DEEP_M));
+                if is_down {
                     for entity in unit.entities.drain(..) {
                         world.despawn(entity);
                     }
@@ -1861,8 +1872,10 @@ impl PlayServer {
             size,
             context.ports.physics.as_mut(),
         );
-        let is_as_known = self.town.fallen.iter().copied().eq(self.ground.fallen());
-        if !is_as_known || (settled && !self.town.fallen.is_empty()) {
+        let is_as_known = self.town.fallen.iter().copied().eq(self.ground.fallen())
+            && self.town.torn == *self.ground.torn();
+        let has_ruins = !self.town.fallen.is_empty() || !self.town.torn.is_empty();
+        if !is_as_known || (settled && has_ruins) {
             self.town.settle_ruins(&self.ground, context.world, size);
         }
         self.step_halls(context);

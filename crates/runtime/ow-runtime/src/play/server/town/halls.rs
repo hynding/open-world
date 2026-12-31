@@ -11,6 +11,7 @@ use super::{
     KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, guises, identity,
     on_the_street,
 };
+use crate::play::server::quake::on_map;
 use crate::play::server::{BellKind, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::Identity;
@@ -133,6 +134,10 @@ fn welcome(hall: Hall) -> &'static str {
         Hall::Salon => "Hello! Take a chair if one is free.",
     }
 }
+
+/// A hall whose door is this near to a wing of its building that has come down is shut, in
+/// metres: about how far in its rooms go.
+const DEEP_M: f64 = 12.0;
 
 /// Which hall: its tile and its building there.
 pub(super) type HallKey = (TileId, u32);
@@ -414,7 +419,12 @@ impl PlayServer {
                 .iter()
                 .any(|at| at.distance(open.inside.door) < near_m * STAYS_TIMES);
             let is_there = self.ground.built_tiles().any(|tile| tile.id == key.0);
-            if !stays || !is_there || self.town.fallen.contains(key) {
+            if !stays
+                || !is_there
+                || self
+                    .ground
+                    .is_down_at(*key, on_map(open.inside.door), DEEP_M)
+            {
                 left.push(*key);
             }
         }
@@ -425,7 +435,7 @@ impl PlayServer {
                 if is_near
                     && found.is_none()
                     && !self.town.halls.open.contains_key(&key)
-                    && !self.town.fallen.contains(&key)
+                    && !self.ground.is_down_at(key, on_map(door.at), DEEP_M)
                 {
                     found = hall_inside(tile, door.building, &|_| 0).map(|inside| (key, inside));
                 }
