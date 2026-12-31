@@ -981,6 +981,7 @@ pub fn check_handover(
         ride: None,
         group: None,
         rides_with: 0,
+        unheard: ow_session::Unheard::default(),
     };
     let mut link = pair.servers[1].hub.join();
     let _ = link.broadcast(Delivery::ReliableOrdered, forged.encode(KEY + 1));

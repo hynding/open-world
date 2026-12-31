@@ -60,7 +60,7 @@ pub use files::{
     MOST_WORLD_FILE_BYTES,
 };
 pub use items::MOST_ITEMS;
-pub use kit::{KitGroup, KitModel, kit, kit_model};
+pub use kit::{KitGroup, KitModel, KitTheme, kit, kit_model};
 pub use layout::{Content, Layout, LayoutError, Put, rounded_deg};
 pub use parse::{
     INTERFACE_VERSION, LONGEST_SCRIPT, LONGEST_TITLE, MOST_BYTES, Mod, ModError, Need, Version,

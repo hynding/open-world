@@ -158,7 +158,7 @@ pub fn street_tables(
                             let near = nearest(tile, point, &local, HEIGHT_WITHIN_M, |kind| {
                                 !matches!(kind, RoadKind::Rail | RoadKind::Runway)
                             })?;
-                            Some(near.height_m + PAVED_OVER_M)
+                            Some(near.edge_m() + PAVED_OVER_M)
                         });
                         let Some(base_m) = base_m else { continue };
                         if f64::from(place.floor_m - base_m).abs() > LEVEL_WITHIN_M {
@@ -222,7 +222,7 @@ fn planters(
         let mut to_next_m = every_m * 0.5;
         // The lights begin on the right.
         let mut left = true;
-        for pair in road.points.windows(2) {
+        for (stretch, pair) in road.points.windows(2).enumerate() {
             let [from, to] = pair else { continue };
             let (a, b) = (plan.local(from.point), plan.local(to.point));
             let long_m = hypot(b.0 - a.0, b.1 - a.1);
@@ -237,7 +237,7 @@ fn planters(
                     a.1 + way.1 * to_next_m + way.0 * out_m,
                 );
                 let share = to_next_m / long_m;
-                let height_m = from.height_m + (to.height_m - from.height_m) * share as f32;
+                let height_m = road.surface_m(stretch, share, out_m) as f32;
                 let far = |o: &Plan| hypot(o.0 - at.0, o.1 - at.1) > CLEAR_OF_OTHERS_M;
                 if clear.with_room(at, None, LEAVES_M, CLEAR_OF_OTHERS_M) && taken.iter().all(far) {
                     taken.push(at);

@@ -201,7 +201,7 @@ pub struct Road {
     pub bridges: Vec<(u16, u16)>,
     /// How much the surface rises to its left at each point of the centre line, as metres up
     /// for each metre across. Empty for one that is level from side to side, as all are but
-    /// footpaths on a slope.
+    /// those on a slope.
     pub leans: Vec<f32>,
 }
 
@@ -219,6 +219,18 @@ const LANE_LEAST_M: f64 = 3.0;
 const MOTORWAY_LANE_LEAST_M: f64 = 3.4;
 
 impl Road {
+    /// How high the surface is at a place on or beside one of its stretches, in metres above
+    /// the ellipsoid: `share` of the way from point `stretch` to the next, and so many metres
+    /// to the left of the line. 0 for a road without that point.
+    pub fn surface_m(&self, stretch: usize, share: f64, left_m: f64) -> f64 {
+        let mix = |of: &dyn Fn(usize) -> Option<f32>| {
+            let from = of(stretch).map_or(0.0, f64::from);
+            from + (of(stretch + 1).map_or(from, f64::from) - from) * share
+        };
+        mix(&|at| self.points.get(at).map(|point| point.height_m))
+            + mix(&|at| self.leans.get(at).copied()) * left_m
+    }
+
     /// How far the road reaches from its centre line to each side, with what is paved beside
     /// it to park and to walk on, in metres.
     pub fn reaches_m(&self) -> f64 {

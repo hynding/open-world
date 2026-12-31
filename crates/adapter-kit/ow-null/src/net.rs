@@ -16,6 +16,7 @@ impl NetPort for NullNet {
         NetCapabilities {
             adapter_name: "null".to_owned(),
             max_message_bytes: MAX_MESSAGE_BYTES,
+            whole_bytes: MAX_MESSAGE_BYTES,
             remote: false,
         }
     }
@@ -105,6 +106,7 @@ impl NetPort for LoopbackNet {
         NetCapabilities {
             adapter_name: "loopback".to_owned(),
             max_message_bytes: MAX_MESSAGE_BYTES,
+            whole_bytes: MAX_MESSAGE_BYTES,
             remote: false,
         }
     }

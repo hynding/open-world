@@ -50,7 +50,8 @@ struct Stretch {
     way: (f64, f64),
     long_m: f64,
     before_m: f64,
-    heights_m: (f32, f32),
+    /// Which of the road's it is.
+    number: usize,
 }
 
 /// Where the houses of a tile put their bins out. A tile too coarse to have its doors drawn
@@ -85,7 +86,7 @@ pub fn kerb_bins_before(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<KerbBins> 
         };
         let mut stretches: Vec<Stretch> = Vec::new();
         let mut long_m = 0.0;
-        for pair in road.points.windows(2) {
+        for (number, pair) in road.points.windows(2).enumerate() {
             let [a, b] = pair else { continue };
             let (from, to) = (local(a.point), local(b.point));
             let this_m = hypot(to.0 - from.0, to.1 - from.1);
@@ -97,7 +98,7 @@ pub fn kerb_bins_before(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<KerbBins> 
                 way: ((to.0 - from.0) / this_m, (to.1 - from.1) / this_m),
                 long_m: this_m,
                 before_m: long_m,
-                heights_m: (a.height_m, b.height_m),
+                number,
             });
             long_m += this_m;
         }
@@ -142,10 +143,10 @@ pub fn kerb_bins_before(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<KerbBins> 
             clear
                 .with_room(at, Some(near.number), CLEAR_OF_ROADS_M, CLEAR_OF_TREES_M)
                 .then(|| {
-                    let share = (on_m / stretch.long_m) as f32;
-                    let (from_m, to_m) = stretch.heights_m;
-                    let laid_m = laid_over_m(road, out_m).unwrap_or(0.0) as f32;
-                    (at, out, from_m + (to_m - from_m) * share + laid_m)
+                    let share = on_m / stretch.long_m;
+                    let surface_m = road.surface_m(stretch.number, share, -side * out_m);
+                    let laid_m = laid_over_m(road, out_m).unwrap_or(0.0);
+                    (at, out, (surface_m + laid_m) as f32)
                 })
         };
         let Some((gap, (at, out, height_m))) = [gap, gap + 1, gap - 1]

@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 101;
+pub const PLAY_FORMAT_VERSION: u32 = 103;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -168,6 +168,8 @@ pub enum MessageKind {
     GuiseAsk,
     /// A [`crate::WorldLaws`]: rules asked for or told of while playing.
     Laws,
+    /// A [`crate::LineReport`]: what a client has heard of late.
+    LineReport,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -200,6 +202,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::PLACE_ASK_MAGIC => Some(MessageKind::PlaceAsk),
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
+        magic if magic == crate::LINE_REPORT_MAGIC => Some(MessageKind::LineReport),
         _ => None,
     }
 }
@@ -264,6 +267,19 @@ pub struct PlayerInput {
 }
 
 impl PlayerInput {
+    /// These controls let go of: nothing is held, and whoever or whatever they move
+    /// comes to rest by itself. What was pressed stays counted.
+    pub fn let_go(self) -> Self {
+        Self {
+            forward: 0.0,
+            right: 0.0,
+            looked_rad: 0.0,
+            sprint: false,
+            jump: false,
+            ..self
+        }
+    }
+
     /// Encodes the input to bytes.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = ByteWriter::new();

@@ -9,7 +9,7 @@
 use super::clear_view::enters;
 use crate::landmarks::Kept;
 use crate::mods::added_by;
-use crate::pieces::pieces_mesh;
+use crate::pieces::{pieces_mesh, shining_mesh};
 use crate::play::STREET_COLORS;
 use crate::{ClientPorts, LandmarkModel, ModsHere, PlacedLandmark, RoomLight};
 use ow_assembly::{Piece, PieceShape, Ride, RideRun, Solid, TownspersonAt};
@@ -26,6 +26,8 @@ use std::sync::Arc;
 
 /// How far away a landmark is drawn from, in metres.
 const SHOWN_WITHIN_M: f64 = 12_000.0;
+/// How far from its foot a lamp of what a mod puts up is looked for, in metres.
+const MODEL_REACH_M: f64 = 40.0;
 /// How many models that have not been drawn yet are made in one frame.
 const MODELS_IN_FRAME: usize = 1;
 /// A landmark is drawn whole from nearer than this many times its own
@@ -35,6 +37,12 @@ const WHOLE_LEAST_M: f64 = 350.0;
 /// How far past that it goes before it is drawn plainer, as a share, so
 /// that it does not flicker between the two.
 const WHOLE_SLACK: f64 = 1.1;
+/// Of a model of the library alone it is so many times its reach that it is drawn whole from,
+/// between these, in metres, and so many times its reach that it is drawn from at all: many
+/// small ones are put down together.
+const LIBRARY_WHOLE_WITHIN_REACHES: f64 = 150.0;
+const LIBRARY_WHOLE_M: (f64, f64) = (60.0, WHOLE_LEAST_M);
+const LIBRARY_SHOWN_WITHIN_REACHES: f64 = 1_500.0;
 /// From further off, pieces smaller than this share of its reach are left
 /// out.
 const PLAIN_LEAST_SHARE: f32 = 0.05;
@@ -76,6 +84,9 @@ struct Dressed {
 struct Meshes {
     model: Arc<LandmarkModel>,
     reach_m: f64,
+    /// From how near it is drawn whole, and from how near at all, in metres.
+    whole_m: f64,
+    shown_m: f64,
     /// All of it that stands still.
     whole: Dressed,
     /// Everything but the small pieces, for further off.
@@ -100,7 +111,8 @@ fn blocks_of(pieces: &[Piece]) -> Vec<(u32, Solid)> {
             let fills = match piece.shape {
                 PieceShape::Box => true,
                 PieceShape::Drum { top } | PieceShape::Prism { top, .. } => top > FILLS_FROM,
-                PieceShape::Gable { .. } | PieceShape::Dome => false,
+                // Nor does a model of the library: one sees past a bed or under a parasol.
+                PieceShape::Gable { .. } | PieceShape::Dome | PieceShape::Prop(_) => false,
             };
             fills && opaque >= 1.0 && sides[1] >= HIDES_FROM_M
         })
@@ -572,6 +584,31 @@ impl LandmarkLayer {
         near.into_iter().map(|(_, at, light)| (at, light)).collect()
     }
 
+    /// The lamps on models of the library nearest `eye`, at most `most` of them and none
+    /// farther than `within_m` metres, nearest first, in Earth-centred metres. A broken one
+    /// is dark.
+    pub(crate) fn library_lamps_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+        let near = |index: &usize| {
+            let there = self.landmarks.get(*index);
+            there.is_some_and(|it| it.foot.to_ecef().distance(eye) < within_m + MODEL_REACH_M)
+                && !self.waits(*index)
+        };
+        let mut lamps: Vec<(f64, DVec3)> = Vec::new();
+        // Only mods and players put such models down.
+        for index in (self.mods_from..self.landmarks.len()).filter(near) {
+            let (landmark, lost) = (&self.landmarks[index], &self.lost[index]);
+            for (number, piece) in (0..).zip(landmark.model.pieces()) {
+                if let Some(at) = piece.lamp().filter(|_| !lost.contains(&number)) {
+                    let at = landmark.place(at, Quat::IDENTITY).translation;
+                    lamps.push((at.distance(eye), at));
+                }
+            }
+        }
+        lamps.retain(|(away_m, _)| *away_m < within_m);
+        lamps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        lamps.into_iter().take(most).map(|(_, at)| at).collect()
+    }
+
     /// Takes over what is broken of them. `change` counts the changes of the
     /// damage.
     pub(crate) fn show_damage(&mut self, (damage, change): (&DamageBook, u64)) {
@@ -755,8 +792,8 @@ impl LandmarkLayer {
         } else {
             1.0
         };
-        let whole_m = (meshes.reach_m * WHOLE_WITHIN_REACHES).max(WHOLE_LEAST_M) * slack;
-        let look = if away >= SHOWN_WITHIN_M {
+        let whole_m = meshes.whole_m * slack;
+        let look = if away >= meshes.shown_m {
             Look::Hidden
         } else if away >= whole_m {
             Look::Plain
@@ -824,13 +861,39 @@ fn plain_pieces(pieces: &[Piece], reach_m: f32) -> impl Iterator<Item = &Piece> 
         .filter(move |piece| piece.extent_m() >= least_m)
 }
 
+/// The same piece as it is drawn from further off: a model of the library as the box it fills.
+fn plainer(piece: &Piece) -> Piece {
+    match piece.shape {
+        PieceShape::Prop(_) => Piece {
+            shape: PieceShape::Box,
+            ..*piece
+        },
+        _ => *piece,
+    }
+}
+
+/// From how near a model that reaches so far from its foot is drawn whole, and from how near
+/// at all, in metres.
+fn seen_from_m(pieces: &[Piece], reach_m: f64) -> (f64, f64) {
+    let is_library = |piece: &Piece| matches!(piece.shape, PieceShape::Prop(_));
+    if !pieces.is_empty() && pieces.iter().all(is_library) {
+        let (least_m, most_m) = LIBRARY_WHOLE_M;
+        let whole_m = (reach_m * LIBRARY_WHOLE_WITHIN_REACHES).clamp(least_m, most_m);
+        let shown_m = (reach_m * LIBRARY_SHOWN_WITHIN_REACHES).max(whole_m);
+        return (whole_m, shown_m.min(SHOWN_WITHIN_M));
+    }
+    let whole_m = (reach_m * WHOLE_WITHIN_REACHES).max(WHOLE_LEAST_M);
+    (whole_m, SHOWN_WITHIN_M)
+}
+
 /// The mesh of those, if there are any.
 fn plain_mesh(
     render: &mut dyn RenderPort,
     pieces: &[Piece],
     reach_m: f32,
 ) -> Result<Option<MeshHandle>, RenderError> {
-    let mesh = pieces_mesh(plain_pieces(pieces, reach_m));
+    let plain: Vec<Piece> = plain_pieces(pieces, reach_m).map(plainer).collect();
+    let mesh = pieces_mesh(&plain);
     if mesh.positions.is_empty() {
         return Ok(None);
     }
@@ -864,9 +927,12 @@ fn make_meshes(
         }
         cars.push(dressed);
     }
+    let (whole_m, shown_m) = seen_from_m(&pieces, reach_m.into());
     Ok(Meshes {
         model: Arc::clone(model),
         reach_m: f64::from(reach_m),
+        whole_m,
+        shown_m,
         whole,
         plain,
         cars,
@@ -882,15 +948,17 @@ fn dress(render: &mut dyn RenderPort, pieces: &[Piece]) -> Result<Dressed, Rende
             lights.push(light);
         }
     }
-    let paint = if pieces.iter().any(|piece| piece.light.is_none()) {
-        let mesh = pieces_mesh(pieces.iter().filter(|piece| piece.light.is_none()));
-        Some(render.create_mesh(mesh)?)
-    } else {
-        None
-    };
+    let unlit = shining_mesh(pieces, false);
+    let paint = (!unlit.positions.is_empty())
+        .then(|| render.create_mesh(unlit))
+        .transpose()?;
     let mut lamps = Vec::new();
     for light in lights {
-        let mesh = pieces_mesh(pieces.iter().filter(|piece| piece.light == Some(light)));
+        let of_it = pieces.iter().filter(|piece| piece.light == Some(light));
+        let mesh = shining_mesh(of_it, true);
+        if mesh.positions.is_empty() {
+            continue;
+        }
         lamps.push((
             render.create_mesh(mesh)?,
             render.create_material(MaterialDesc {
@@ -1163,6 +1231,46 @@ mod tests {
             ..ModsHere::default()
         };
         assert_eq!(drawn(&gone), [true]);
+    }
+
+    #[test]
+    fn lamps_put_down_light_what_is_round_them_until_they_break() {
+        let lamp = Piece::prop(
+            ow_props::Prop::TableLamp,
+            Vec3::Y,
+            Quat::IDENTITY,
+            [0.2, 0.3, 0.5, 1.0],
+        );
+        let with = |lamp: Piece| {
+            let assembly = Assembly::new(vec![Part {
+                name: "lamp".to_owned(),
+                on: None,
+                at: Vec3::ZERO,
+                connection: Connection::Fixed,
+                pieces: vec![lamp],
+            }]);
+            Arc::new(LandmarkModel {
+                assembly: assembly.unwrap(),
+                rides: Vec::new(),
+                rooms: Vec::new(),
+                flags: Vec::new(),
+                made_of: Some(ow_destruction::Material::Glass),
+                unseen: BTreeSet::new(),
+            })
+        };
+        let place = placed(&with(lamp.lit()), 34.0);
+        let eye = place.place(Vec3::Y, Quat::IDENTITY).translation;
+        let mut layer = LandmarkLayer::new(vec![place]);
+        layer.mods_from = 0;
+        let lit = layer.library_lamps_near(eye, 10.0, 4);
+        assert_eq!(lit.len(), 1);
+        let high_m = lit[0].length() - eye.length();
+        assert!(high_m > 0.1 && high_m < 0.6, "{high_m}");
+        layer.lost[0].insert(0);
+        assert!(layer.library_lamps_near(eye, 10.0, 4).is_empty());
+        let mut dark = LandmarkLayer::new(vec![placed(&with(lamp), 34.0)]);
+        dark.mods_from = 0;
+        assert!(dark.library_lamps_near(eye, 10.0, 4).is_empty());
     }
 
     #[test]

@@ -517,12 +517,8 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         // left, with the way the road runs there and its height.
         let place = |along_m: f64, out_m: f64| {
             let mut left_m = along_m;
-            for ((ends, points), length) in
-                line.windows(2).zip(road.points.windows(2)).zip(&lengths)
-            {
-                let ([a, b], [from, to]) = (ends, points) else {
-                    continue;
-                };
+            for (stretch, (ends, length)) in line.windows(2).zip(&lengths).enumerate() {
+                let [a, b] = ends else { continue };
                 if left_m <= *length && *length > 0.0 {
                     let share = left_m / length;
                     let way = ((b.0 - a.0) / length, (b.1 - a.1) / length);
@@ -530,7 +526,7 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
                         a.0 + way.0 * left_m - way.1 * out_m,
                         a.1 + way.1 * left_m + way.0 * out_m,
                     );
-                    let height_m = from.height_m + (to.height_m - from.height_m) * share as f32;
+                    let height_m = road.surface_m(stretch, share, out_m) as f32;
                     return Some((at, way, height_m));
                 }
                 left_m -= length;
@@ -659,7 +655,7 @@ fn mapped(
                     near.foot.0 + near.side.0 * out_m,
                     near.foot.1 + near.side.1 * out_m,
                 );
-                base_m = near.height_m + (ROAD_LIFT_M - PAVEMENT_DROP_M) as f32;
+                base_m = near.surface_m(out_m) + (ROAD_LIFT_M - PAVEMENT_DROP_M) as f32;
             }
         }
         let room_m = thing.kind.size_m().0 * 0.5;
@@ -694,13 +690,31 @@ pub(crate) struct NearRoad {
     /// The way from there to the place, east and north, one metre long.
     pub(crate) side: (f64, f64),
     /// The height of the road there, in metres.
-    pub(crate) height_m: f32,
+    height_m: f32,
+    /// How much its surface rises toward the place, as metres up for each metre.
+    rises: f32,
     /// Half its width, in metres.
     half_m: f64,
     /// Its pavement, if it has one.
     pavement: Option<(f64, f64)>,
     /// How far from its edge what stands there stands, in metres.
     stands_m: f64,
+}
+
+impl NearRoad {
+    /// How high its surface is, or that of its pavement, so many metres from its line toward
+    /// the place, in metres.
+    pub(crate) fn surface_m(&self, out_m: f64) -> f32 {
+        self.height_m + self.rises * out_m as f32
+    }
+
+    /// How high the surface is where it is nearest to the place, in metres.
+    pub(crate) fn edge_m(&self) -> f32 {
+        let beside_m = self
+            .pavement
+            .map_or(0.0, |(wide_m, begins_m)| wide_m + begins_m);
+        self.surface_m(self.away_m.min(self.half_m + beside_m))
+    }
 }
 
 /// The road of a kind that `is_meant` nearest to a place, by its edge, if one is within so
@@ -721,7 +735,7 @@ pub(crate) fn nearest(
     let roads = tile.roads.iter().enumerate();
     for (number, road) in roads.filter(|(_, road)| is_meant(road.kind)) {
         let half_m = f64::from(road.width_m) * 0.5;
-        for pair in road.points.windows(2) {
+        for (stretch, pair) in road.points.windows(2).enumerate() {
             let [from, to] = pair else { continue };
             if !nearby.may_meet([&from.point, &to.point]) {
                 continue;
@@ -747,12 +761,15 @@ pub(crate) fn nearest(
             } else {
                 (way.1 / length_m, -way.0 / length_m)
             };
+            let left = (side.1 * way.0 - side.0 * way.1) / length_m;
+            let height_m = road.surface_m(stretch, share, 0.0);
             best = Some(NearRoad {
                 number,
                 away_m,
                 foot,
                 side,
-                height_m: from.height_m + (to.height_m - from.height_m) * share as f32,
+                height_m: height_m as f32,
+                rises: (road.surface_m(stretch, share, left) - height_m) as f32,
                 half_m,
                 pavement: pavement(road.kind),
                 stands_m: stands_beside_m(road.kind, IN_FROM_KERB_SHARE).unwrap_or(0.0),

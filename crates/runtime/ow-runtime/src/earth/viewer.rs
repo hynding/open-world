@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use super::globe_clouds::GlobeClouds;
 use crate::airliners::AirRoute;
 use crate::body::Fineness;
 use crate::dates::moment_text;
@@ -119,7 +120,7 @@ use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
 use ow_session::{
     Appearance, Dents, NetId, PlayerActivity, PlayerStatus, ReplicatedEntity, Snapshot, StandIn,
 };
-use ow_sky::WorldTime;
+use ow_sky::{WorldTime, sun_direction};
 use ow_sound::NoiseKind;
 use ow_terrain::{Ground, TerrainTile};
 use ow_traffic::Lamp;
@@ -150,6 +151,8 @@ const FAR_FOCUS_M: f64 = 300.0;
 const NAMED_WITHIN_M: f64 = 120.0;
 /// Something no farther than this over or under the land, in metres, stands on it.
 const ON_LAND_WITHIN_M: f64 = 0.9;
+/// The weather is clear for whoever looks from space with less of the sky in cloud than this.
+const CLEAR_COVER: f64 = 0.1;
 /// Once detail is this many times coarser than the tier's own, because the
 /// device cannot keep up, the sun's shadows go too.
 const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
@@ -425,6 +428,7 @@ pub struct EarthViewer {
     docks: DockLayer,
     lawn: LawnLayer,
     clouds: CloudLayer,
+    globe_clouds: GlobeClouds,
     rain: RainLayer,
     wakes: WakeLayer,
     spouts: SpoutLayer,
@@ -541,6 +545,8 @@ const MOVED_M: f64 = 2.0;
 const CUT_OFF_TOLD_S: std::ops::Range<f64> = 3.0..12.0;
 /// What they are told.
 const CUT_OFF: &str = "Parts of the map cannot be loaded. Trying again...";
+/// How often the log says how the line to the server does, in seconds.
+const LINE_TOLD_EVERY_S: f64 = 10.0;
 
 /// The names of those heard speaking now.
 fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
@@ -606,6 +612,10 @@ struct Play {
     voice: VoiceChat,
     /// Who the log was last told is speaking.
     speaking_told: Vec<String>,
+    /// For how long the line to the server has been watched since it was last
+    /// told of, in seconds, and what had been counted then: frames, uneven frames,
+    /// frames of speech and those of them that were made up.
+    line_told: (f64, [u64; 4]),
     /// Where each car drawn was first seen, in Earth-centred metres.
     cars_seen: BTreeMap<NetId, DVec3>,
     /// Where the followed entity was last seen.
@@ -665,6 +675,7 @@ impl Play {
             hears_film: false,
             voice: VoiceChat::new(config.voice),
             speaking_told: Vec::new(),
+            line_told: (0.0, [0; 4]),
             cars_seen: BTreeMap::new(),
             followed: None,
             told_at: None,
@@ -905,6 +916,7 @@ impl EarthViewer {
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
             clouds: CloudLayer::new(),
+            globe_clouds: GlobeClouds::default(),
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
@@ -1496,6 +1508,26 @@ impl EarthViewer {
                 news.push(format!("session: speaking nearby: {}", speaking.join(", ")));
             }
             play.speaking_told = speaking;
+        }
+        if session.line.late_s > 0.0 {
+            play.line_told.0 += context.real_seconds;
+        }
+        if play.line_told.0 >= LINE_TOLD_EVERY_S {
+            let (frames, uneven) = session.line.frames;
+            let (heard, made_up) = (play.voice.frames_heard(), play.voice.frames_made_up());
+            let now = [frames, uneven, heard, made_up];
+            let before = std::mem::replace(&mut play.line_told, (0.0, now)).1;
+            // On another server it is counted anew.
+            let since = |place: usize| now[place].checked_sub(before[place]).unwrap_or(now[place]);
+            news.push(format!(
+                "session: the line: others shown {:.2} s late, uneven in {} of {} frames, \
+                 {} frames of speech played, {} of them made up",
+                session.line.late_s,
+                since(1),
+                since(0),
+                since(2),
+                since(3)
+            ));
         }
         if session.welcome.is_none() {
             // Not welcomed yet, or moving to another server of the map:
@@ -3499,6 +3531,11 @@ impl EarthViewer {
             is_shown,
             &ground_m,
         );
+        // A map is drawn as if it were day everywhere.
+        let is_photo = self.play.is_some() || self.roam.style() == MapStyle::Satellite;
+        let sun = (is_photo && !self.map_on).then(|| sun_direction(self.sky.time()));
+        self.atlas
+            .light_cities(context.ports.render.as_mut(), sun, above_m, &ground_m);
     }
 
     fn pressed(input: &[InputEvent], wanted: Key) -> bool {
@@ -4202,6 +4239,15 @@ impl ClientModule for EarthViewer {
         self.low_deck
             .update(context.ports, eye, elapsed, weather, &light);
         let world_s = self.sky.time().unix_seconds;
+        // Whoever looks at a map, or has asked for clear weather, wants to see the ground.
+        let is_clear = weather.is_some_and(|weather| weather.cloud_cover < CLEAR_COVER);
+        let is_photo = !self.map_on && self.roam.style() == MapStyle::Satellite;
+        self.globe_clouds.update(
+            context.ports,
+            Geodetic::from_ecef(eye).height_m,
+            world_s,
+            is_photo && !is_clear,
+        );
         self.curtains
             .update(context.ports, eye, world_s, weather, &light);
         let cloud = weather.map(|weather| weather.cloud_cover);

@@ -168,7 +168,7 @@ impl Flat {
             number: pairs * 2 + u32::from(!is_left),
             is_left,
             on_m,
-            road_m: f64::from(near.height_m),
+            road_m: f64::from(near.edge_m()),
             pavement: (
                 near.foot.0 + near.side.0 * out_m,
                 near.foot.1 + near.side.1 * out_m,

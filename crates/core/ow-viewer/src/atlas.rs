@@ -6,8 +6,10 @@ use std::fmt;
 
 /// The first bytes of an atlas file.
 const MAGIC: u32 = u32::from_le_bytes(*b"OWAT");
-/// The version of the format this crate reads and writes.
-pub const ATLAS_FORMAT_VERSION: u16 = 1;
+/// The version of the format this crate writes.
+pub const ATLAS_FORMAT_VERSION: u16 = 2;
+/// The version before, which did not say how many people live anywhere. It is still read.
+const WITHOUT_PEOPLE: u16 = 1;
 /// Places are kept to a hundred-thousandth of a degree: about a metre.
 const PER_DEGREE: f64 = 100_000.0;
 /// How far off what a map shows from zoom 0 on is seen from, in metres: web maps
@@ -102,6 +104,8 @@ pub struct AtlasPlace {
     /// The zoom of a web map it is shown from: 0 for the whole world, one more for
     /// each time the map is twice as large. Less is more important.
     pub zoom: f32,
+    /// How many people live there, or 0 where that is not known or means nothing.
+    pub people: u32,
 }
 
 impl AtlasPlace {
@@ -396,6 +400,7 @@ impl Atlas {
             out.signed_varint(fixed(place.latitude_deg));
             out.signed_varint(fixed(place.longitude_deg));
             out.f32(place.zoom);
+            out.varint(u64::from(place.people));
         }
         out.varint(self.borders.len() as u64);
         for border in &self.borders {
@@ -431,7 +436,7 @@ impl Atlas {
             return Err(AtlasError::NotAnAtlas);
         }
         let version = reader.u16()?;
-        if version != ATLAS_FORMAT_VERSION {
+        if ![WITHOUT_PEOPLE, ATLAS_FORMAT_VERSION].contains(&version) {
             return Err(AtlasError::Version(version));
         }
         let malformed = || AtlasError::OutOfRange;
@@ -453,6 +458,11 @@ impl Atlas {
                 latitude_deg: checked(latitude_deg, 90.0)?,
                 longitude_deg: checked(longitude_deg, 180.0)?,
                 zoom: reader.f32()?,
+                people: if version == WITHOUT_PEOPLE {
+                    0
+                } else {
+                    u32::try_from(reader.varint()?).map_err(|_| malformed())?
+                },
             });
         }
         let mut borders = Vec::new();
@@ -516,6 +526,7 @@ mod tests {
             latitude_deg: at.0,
             longitude_deg: at.1,
             zoom,
+            people: if kind == PlaceKind::City { 400_000 } else { 0 },
         }
     }
 

@@ -1117,18 +1117,9 @@ impl Hud {
                     *size_px *= share;
                 }
             }
-            // Going under what is at the left may bring it beside something else at the right.
-            let room_to_px = |y: f32| {
-                let beside = right
-                    .iter()
-                    .filter(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px);
-                beside
-                    .map(|[left_px, ..]| left_px - BESIDE_MAP_PX - width_px)
-                    .fold(f32::INFINITY, f32::min)
-                    .max(MARGIN_PX)
-            };
             let y = placed.offset_px[1];
-            let fits_px = |y: f32| room_to_px(y) - wide_px * 0.5;
+            // Going under what is at the left may bring it beside something else at the right.
+            let fits_px = |y: f32| (ends_px(y) - width_px).max(MARGIN_PX) - wide_px * 0.5;
             let usual_px = placed.offset_px[0];
             placed.offset_px[0] = usual_px.min(fits_px(y));
             let from_px = wide_px * 0.5 + placed.offset_px[0];

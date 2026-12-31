@@ -58,6 +58,11 @@ const STRAIGHT_BELOW_RAD: f32 = 0.05;
 /// How long the helps let a slide go on for a driver who holds the wheel straight, in
 /// seconds: one with much power would never come out of it by itself.
 const SLIDES_ON_S: f32 = 1.5;
+/// How much more of what a corner of the car weighs one wheel of an axle may pull than the
+/// other did just before, with all of the help: more on one side turns the car round.
+const PULLS_MORE: f32 = 0.1;
+/// From how far round the wheel is, as a share of all the way, the driver means to turn.
+const STEERS_FROM: f32 = 0.05;
 /// How far a car may slide before it is kept from spinning, and how much further until all
 /// of the help is used, in radians.
 const SPINS_FROM_RAD: f32 = 0.35;
@@ -144,6 +149,9 @@ rule_struct! {
         stability: 0.9,
         /// How far the front wheels turn with a slide by themselves, as a share of it.
         steers_into_slide: 0.7,
+        /// How far a driver who goes straight ahead turns the front wheels against each turn
+        /// the car makes by itself, in radians for each radian per second.
+        holds_straight_s: 0.3,
         /// The most the front wheels turn, in radians.
         max_steer_rad: 0.6,
         /// The speed at which steering has narrowed to half, in metres per second.
@@ -273,6 +281,9 @@ pub struct Car {
     thrown: bool,
     /// For how long the wheel has been held straight in the slide since, in seconds.
     straight_s: f32,
+    /// What the engine moved the car on with at each wheel in the last step, in newtons, or
+    /// nothing where the wheel was off the ground.
+    pulled_n: [Option<f32>; WHEELS],
     /// What the ground under the car does for it.
     pub footing: Footing,
     /// Which of its parts hang loose or are gone.
@@ -296,6 +307,7 @@ impl Car {
             sliding: [0.0; WHEELS],
             shift_left_s: 0.0,
             thrown: false,
+            pulled_n: [None; WHEELS],
             straight_s: 0.0,
             footing: Footing::default(),
             parts: Parts::WHOLE,
@@ -437,7 +449,16 @@ impl Car {
             .max(0.0)
             .copysign(slide_rad)
             * rules.steers_into_slide as f32;
-        let target = (asked_rad + into_slide).clamp(-most_steer, most_steer);
+        // Nobody lets a strong car wander off the way it was going when they steer straight on.
+        let is_straight = controls.steer.abs() < STEERS_FROM
+            && !self.thrown
+            && slide_rad.abs() < STRAIGHT_BELOW_RAD;
+        let held_rad = if is_straight && self.speed_m_s > HELPS_FROM_M_S {
+            view.angular_velocity.dot(up) * rules.holds_straight_s as f32
+        } else {
+            0.0
+        };
+        let target = (asked_rad + into_slide + held_rad).clamp(-most_steer, most_steer);
         let step = rules.steer_rate_rad_s as f32 * dt_seconds;
         self.steer_rad += (target - self.steer_rad).clamp(-step, step);
 
@@ -527,6 +548,7 @@ impl Car {
         let mounts = self.mounts();
         let wheels = self.parts.wheels();
         let whole_reach = self.reach_m();
+        let pulled_before_n = std::mem::take(&mut self.pulled_n);
         for (i, mount) in mounts.iter().enumerate() {
             let front = i < 2;
             let held = wheels[i];
@@ -654,6 +676,15 @@ impl Car {
             let free_n = left_n * HELPED_PULL;
             let too_much = (f_along.abs() - free_n).max(0.0);
             f_along -= (too_much * helps).copysign(f_along);
+            // And straight on they even out what the two wheels of an axle give, or the one
+            // that spins first lets the other push the car round.
+            let other_n = pulled_before_n.get(i ^ 1).copied().flatten();
+            let is_even = drives && is_straight && wheels.get(i ^ 1) == Some(&Held::Fast);
+            if let (true, Some(other_n)) = (is_even, other_n) {
+                let most_n = other_n.abs() + PULLS_MORE * corner_mass * GRAVITY_M_S2;
+                f_along -= ((f_along.abs() - most_n).max(0.0) * helps).copysign(f_along);
+            }
+            let pull_n = f_along;
 
             // Left to itself on a near-level place a car stands where it stopped. The
             // slope is answered in full there, so whoever pushes the car feels no more
@@ -689,6 +720,9 @@ impl Car {
                 let scale = grip / asked * (1.0 - (1.0 - sliding) * let_go);
                 f_along *= scale;
                 f_across *= scale;
+                self.pulled_n[i] = Some(pull_n * scale);
+            } else {
+                self.pulled_n[i] = Some(pull_n);
             }
             let turned = slip_rad / (rules.best_slip_rad as f32).max(1e-3);
             let skids = if locked {
@@ -1327,6 +1361,26 @@ mod tests {
             let ahead = rig.rotation.rotate(-Vec3::Z);
             assert!(ahead.z < -0.9, "{kind:?} {ahead:?}");
         }
+    }
+
+    #[test]
+    fn a_strong_car_pulls_away_straight_though_something_nudges_it() {
+        let off_rad = |holds_straight_s: f64| {
+            let mut rules = CarKind::Sports.rules(&CarRules::realistic());
+            rules.holds_straight_s = holds_straight_s;
+            let mut rig = Rig::new(rules);
+            rig.run(1.0, CarControls::default());
+            rig.run(1.0, full_throttle());
+            rig.spin.y += 0.05;
+            rig.run(5.0, full_throttle());
+            let ahead = rig.rotation.rotate(-Vec3::Z);
+            ahead.x.atan2(-ahead.z).abs()
+        };
+        let (held, loose) = (
+            off_rad(CarRules::realistic().holds_straight_s),
+            off_rad(0.0),
+        );
+        assert!(held < 0.02 && held < loose * 0.6, "{held} and {loose} rad");
     }
 
     #[test]

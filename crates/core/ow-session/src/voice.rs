@@ -15,6 +15,9 @@ use ow_wire::WireError;
 pub const SPEECH_MAGIC: [u8; 4] = *b"OWSP";
 /// The most bytes of packed sound one [`Speech`] carries.
 pub const MAX_SPEECH_BYTES: usize = 512;
+/// How many frames back the one is that a [`Speech`] says again. Two, so that
+/// two lost in a row are both made good.
+pub const SPEECH_AGAIN: u32 = 2;
 /// The four bytes a [`SpeechAcross`] begins with.
 pub const SPEECH_ACROSS_MAGIC: [u8; 4] = *b"OWSA";
 /// The most devices a [`SpeechAcross`] lists as blocked.
@@ -35,6 +38,9 @@ pub struct Speech {
     pub format: u8,
     /// The sound, packed by a voice codec.
     pub packed: Vec<u8>,
+    /// The frame [`SPEECH_AGAIN`] before this one once more, in case it was
+    /// lost, or empty.
+    pub again: Vec<u8>,
 }
 
 impl Speech {
@@ -45,6 +51,7 @@ impl Speech {
         w.u32(self.sequence);
         w.u8(self.format);
         w.bytes(&self.packed);
+        w.bytes(&self.again);
         w.into_bytes()
     }
 
@@ -57,9 +64,11 @@ impl Speech {
             sequence: r.u32()?,
             format: r.u8()?,
             packed: r.bytes()?.to_vec(),
+            again: r.bytes()?.to_vec(),
         };
-        if speech.packed.len() > MAX_SPEECH_BYTES {
-            return Err(WireError::BlockTooLarge(speech.packed.len() as u64));
+        let longest = speech.packed.len().max(speech.again.len());
+        if longest > MAX_SPEECH_BYTES {
+            return Err(WireError::BlockTooLarge(longest as u64));
         }
         Ok(speech)
     }
@@ -151,6 +160,7 @@ mod tests {
                 sequence: 3,
                 format: 2,
                 packed: vec![7; 60],
+                again: Vec::new(),
             },
         };
         let bytes = across.encode(5);
@@ -173,9 +183,10 @@ mod tests {
             sequence: 70_000,
             format: 2,
             packed: vec![7; 60],
+            again: vec![8; 58],
         };
         let bytes = speech.encode();
-        assert!(bytes.len() < 80, "{} bytes", bytes.len());
+        assert!(bytes.len() < 140, "{} bytes", bytes.len());
         assert_eq!(message_kind(&bytes), Some(MessageKind::Speech));
         assert_eq!(Speech::decode(&bytes), Ok(speech.clone()));
         for cut in 0..bytes.len() {
@@ -183,6 +194,11 @@ mod tests {
         }
         let long = Speech {
             packed: vec![0; MAX_SPEECH_BYTES + 1],
+            ..speech.clone()
+        };
+        assert!(Speech::decode(&long.encode()).is_err());
+        let long = Speech {
+            again: vec![0; MAX_SPEECH_BYTES + 1],
             ..speech
         };
         assert!(Speech::decode(&long.encode()).is_err());

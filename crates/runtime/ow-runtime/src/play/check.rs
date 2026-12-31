@@ -144,6 +144,7 @@ mod pets;
 mod phone;
 mod pile;
 mod pool;
+mod poor_lines;
 mod pursuit;
 mod quake;
 mod race;
@@ -330,6 +331,7 @@ pub use pets::{PetsReport, check_pets};
 pub use phone::{PhoneReport, check_phone};
 pub use pile::{PileReport, check_pile};
 pub use pool::{PoolReport, check_pool};
+pub use poor_lines::{PoorLineReport, check_poor_lines};
 pub use pursuit::{
     BlockReport, PatrolReport, PursuitReport, check_block, check_patrol, check_pursuit,
 };

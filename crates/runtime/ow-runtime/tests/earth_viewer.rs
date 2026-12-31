@@ -809,6 +809,7 @@ fn atlas() -> Atlas {
         latitude_deg: 34.0086,
         longitude_deg: -118.4986,
         zoom: 10.0,
+        people: 0,
     };
     let area = AtlasArea {
         name: "Santa Monica".to_owned(),

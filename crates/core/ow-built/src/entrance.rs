@@ -128,6 +128,8 @@ struct Stretch {
     from: Plan,
     to: Plan,
     heights_m: (f64, f64),
+    /// How much higher it is at the end of its pavement on the left, at each end, in metres.
+    left_m: (f64, f64),
     is_alley: bool,
     /// How far from the line the road and its pavement end, in metres.
     edge_m: f64,
@@ -137,6 +139,12 @@ struct Stretch {
 }
 
 impl Stretch {
+    /// How high the end of its pavement is on one side, `share` of the way along, in metres.
+    fn edge_height_m(&self, share: f64, is_left: bool) -> f64 {
+        let mix = |(from, to): (f64, f64)| from + (to - from) * share;
+        mix(self.heights_m) + mix(self.left_m) * if is_left { 1.0 } else { -1.0 }
+    }
+
     /// The corner least east and north of what holds it, and the one opposite.
     fn area(&self) -> (Plan, Plan) {
         widened((self.from, self.from), self.to)
@@ -275,12 +283,16 @@ impl Streets {
         let half_m = f64::from(road.width_m) * 0.5;
         let verge_m = verge_beside_m(road.kind)
             .map(|(from_m, to_m)| (edge_m - half_m - to_m, edge_m - half_m - from_m));
-        for pair in road.points.windows(2) {
+        for (number, pair) in road.points.windows(2).enumerate() {
             let [a, b] = pair else { continue };
+            let left_m = |share: f64| {
+                road.surface_m(number, share, edge_m) - road.surface_m(number, share, 0.0)
+            };
             let stretch = Stretch {
                 from: self.plan(a.point),
                 to: self.plan(b.point),
                 heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
+                left_m: (left_m(0.0), left_m(1.0)),
                 is_alley,
                 edge_m,
                 verge_m,
@@ -320,10 +332,10 @@ impl Streets {
                 }
                 // How squarely the way ahead meets the road, 0 to 1.
                 let square = cross.abs() / hypot(way.0, way.1).max(1e-9);
-                let (low, high) = stretch.heights_m;
                 (square >= LOOKS_AT).then_some((
                     ahead_m - stretch.edge_m / square,
-                    low + (high - low) * share,
+                    // The wall is on its left where it runs to the right as seen from there.
+                    stretch.edge_height_m(share, cross > 0.0),
                     stretch
                         .verge_m
                         .map(|(near, far)| (near / square, far / square)),
@@ -385,8 +397,8 @@ impl Streets {
             let faces = there.0 * outward.0 + there.1 * outward.1 >= distance * LOOKS_AT;
             let is_nearer = nearest.is_none_or(|(nearest_m, _)| distance < nearest_m);
             if distance < within && faces && is_nearer {
-                let (from, to) = stretch.heights_m;
-                nearest = Some((distance, from + (to - from) * share));
+                let is_left = way.0 * to.1 - way.1 * to.0 > 0.0;
+                nearest = Some((distance, stretch.edge_height_m(share, is_left)));
                 farthest_m2 = distance * distance * NEARLY;
             }
         }
@@ -1522,6 +1534,7 @@ pub(crate) mod tests {
                 from: at,
                 to,
                 heights_m: (0.0, 0.0),
+                left_m: (0.0, 0.0),
                 is_alley: number % 5 == 0,
                 edge_m: rng.range(3.0, 12.0),
                 verge_m: None,

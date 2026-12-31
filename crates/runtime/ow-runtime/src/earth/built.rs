@@ -8,7 +8,7 @@ use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
 use crate::earth::small::Host;
-use crate::earth::split_mesh::{data_of, in_pieces, in_pieces_about, rough_m};
+use crate::earth::split_mesh::{Halving, data_of, in_pieces, in_pieces_about, rough_m};
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
@@ -1418,7 +1418,7 @@ impl BuiltContent {
             self.redraw_part(render, Part::Shade, shade, drawn, shown)?;
         }
         let mesh = buildings_of(&tile, &breached, drawn.near);
-        let pieces = in_pieces_about(mesh, &open_homes(&tile, &breached));
+        let pieces = in_pieces_about(mesh, open_homes(&tile, &breached));
         self.redraw_pieces(render, Part::Buildings, pieces, drawn, shown)?;
         if breached.has_ruins() || drawn.breached.has_ruins() {
             let boards = boards_of(&tile, &breached);
@@ -1741,11 +1741,9 @@ impl MadeLook {
                 self.freshen(&tile);
                 Step::more(move || {
                     let nothing = BuiltMesh::new(&tile);
-                    let buildings = std::mem::replace(&mut self.buildings, nothing);
-                    self.pieces = in_pieces_about(buildings, &open_homes(&tile, &self.breached));
-                    // To cut them up takes long enough for one frame, and so does handing them
-                    // to the renderer.
-                    Step::more(move || Step::Done(self))
+                    let whole = std::mem::replace(&mut self.buildings, nothing);
+                    let homes = open_homes(&tile, &self.breached);
+                    self.cut(Halving::about(whole, homes))
                 })
             });
         }
@@ -1762,6 +1760,18 @@ impl MadeLook {
                 add_buildings_part(mesh, &tile, part, &lost, &broken, self.near);
             }
             self.build(tile, part + 1)
+        })
+    }
+
+    /// Goes on cutting the buildings up, one cut a step: a cut takes long enough for one frame,
+    /// and so does handing the pieces to the renderer.
+    fn cut(mut self, mut halving: Halving) -> Step<Self> {
+        Step::more(move || {
+            if !halving.step() {
+                return self.cut(halving);
+            }
+            self.pieces = halving.into_pieces();
+            Step::Done(self)
         })
     }
 }

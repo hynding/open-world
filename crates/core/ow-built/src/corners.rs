@@ -93,7 +93,7 @@ pub(crate) struct Corner {
     edge: Vec<Plan>,
     /// The kerb and the back of the pavement of each street a little farther on, where its own
     /// may not have begun, with how high the street is there in metres.
-    beside: [Vec<([Plan; 2], f64)>; 2],
+    beside: [Vec<[(Plan, f64); 2]>; 2],
     /// The middle that it goes round.
     middle: Plan,
     /// Where the backs of the two pavements meet.
@@ -233,12 +233,7 @@ fn corner(node: Plan, a: &Arm, b: &Arm, roads: &[Option<Laid>]) -> Option<Corner
         let laid = roads.get(arm.road)?.as_ref()?;
         let sign = if arm.forward { 1.0 } else { -1.0 };
         let point = laid.at(arm.along_m + sign * end_m)?;
-        let out_m = aside_m * sign;
-        let at = (
-            point.at.0 + point.left.0 * out_m,
-            point.at.1 + point.left.1 * out_m,
-        );
-        Some((at, point.height_m))
+        Some(point.beside(aside_m * sign))
     };
     let mut road = vec![node];
     for past_m in PAST_M.iter().rev() {
@@ -254,11 +249,8 @@ fn corner(node: Plan, a: &Arm, b: &Arm, roads: &[Option<Laid>]) -> Option<Corner
             .iter()
             .filter(|past_m| end_m + **past_m <= arm.long_m);
         let places = within.filter_map(|past_m| {
-            let (kerb, height_m) = beside(arm, end_m + past_m, side * kerb_m)?;
-            Some((
-                [kerb, beside(arm, end_m + past_m, side * back_m)?.0],
-                height_m,
-            ))
+            let place = |aside_m: f64| beside(arm, end_m + past_m, side * aside_m);
+            Some([place(kerb_m)?, place(back_m)?])
         });
         places.collect()
     };
@@ -361,8 +353,10 @@ pub(crate) fn add_corners(
             let off = (at.0 - from.at.0, at.1 - from.at.1);
             let on_m = ((off.0 * way.0 + off.1 * way.1) / long_m).max(0.0);
             let point = laid.at(street.along_m + street.sign * on_m)?;
-            let aside_m = length_2d(at.0 - point.at.0, at.1 - point.at.1);
-            Some((point.height_m, aside_m - street.half_m))
+            let aside = (at.0 - point.at.0, at.1 - point.at.1);
+            let left_m = aside.0 * point.left.0 + aside.1 * point.left.1;
+            let surface_m = point.height_m + point.lean * left_m;
+            Some((surface_m, length_2d(aside.0, aside.1) - street.half_m))
         };
         let height_m = |at: Plan| {
             let [a, b] = corner
@@ -418,14 +412,14 @@ pub(crate) fn add_corners(
             };
             let end = ends.get(index).copied().flatten();
             let start = end.and_then(|end| {
-                let height_m = of_street(*end, *street)?.0;
-                Some(([*end, corner.back], height_m))
+                let on_street = |at: Plan| Some((at, of_street(at, *street)?.0));
+                Some([on_street(*end)?, on_street(corner.back)?])
             });
             start
                 .iter()
                 .chain(places)
-                .map(|(pair, height_m)| {
-                    pair.map(|at| put((at, height_m - UNDER_PAVEMENTS_M), paving, true))
+                .map(|pair| {
+                    pair.map(|(at, height_m)| put((at, height_m - UNDER_PAVEMENTS_M), paving, true))
                 })
                 .collect()
         };

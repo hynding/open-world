@@ -289,7 +289,7 @@ impl Layout {
             match &put.content {
                 Content::Thing(word) => {
                     things += 1;
-                    pieces += self.model(word).ok_or(LayoutError::NoModel)?.pieces.len();
+                    pieces += self.model(word).ok_or(LayoutError::NoModel)?.weight();
                 }
                 Content::Person { .. } => people += 1,
             }
