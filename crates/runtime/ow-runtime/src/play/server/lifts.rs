@@ -95,6 +95,9 @@ impl PlayServer {
             return Some(words.to_owned());
         }
         let (lift, is_up) = self.lift_in_reach(player)?;
+        if is_up && self.has_flat_bells(player) {
+            return None;
+        }
         let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
         Some(if !self.power.is_on() {
             "The lift is dark: there is no power".to_owned()
@@ -117,20 +120,52 @@ impl PlayServer {
         let Some((lift, is_up)) = self.lift_in_reach(player) else {
             return false;
         };
-        if self.power.is_on() {
-            let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
-            let takes_s = self.lift_rules.takes_s(rise_m);
-            if let Some(player) = self.players.get_mut(&peer) {
-                player.hoist = Some(LiftRide {
-                    lift,
-                    is_up,
-                    gone_s: 0.0,
-                    takes_s,
-                    dark_s: None,
-                });
-                player.surf = None;
-            }
+        if is_up && self.has_flat_bells(player) {
+            return false;
         }
+        self.board_lift(peer, lift, is_up);
+        true
+    }
+
+    /// The line about the lift behind the same front door as a flat, for a player who
+    /// stands there, if the building has one.
+    pub(super) fn lift_line(&self, player: &super::Player) -> Option<String> {
+        let (lift, _) = self.lift_in_reach(player).filter(|(_, is_up)| *is_up)?;
+        let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
+        Some(if self.power.is_on() {
+            format!("Take the lift to the roof, {rise_m:.0} m up")
+        } else {
+            "The lift is dark: there is no power".to_owned()
+        })
+    }
+
+    /// Takes a player from the front door of a building up in its lift. Returns
+    /// whether they are on their way.
+    pub(super) fn ride_up(&mut self, peer: PeerId) -> bool {
+        let lift = (self.players.get(&peer))
+            .filter(|player| player.hoist.is_none())
+            .and_then(|player| self.lift_in_reach(player))
+            .filter(|(_, is_up)| *is_up);
+        lift.is_some_and(|(lift, is_up)| self.board_lift(peer, lift, is_up))
+    }
+
+    /// Lets a player into a lift, unless the power is off.
+    fn board_lift(&mut self, peer: PeerId, lift: Lift, is_up: bool) -> bool {
+        if !self.power.is_on() {
+            return false;
+        }
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
+        player.hoist = Some(LiftRide {
+            lift,
+            is_up,
+            gone_s: 0.0,
+            takes_s: self.lift_rules.takes_s(rise_m),
+            dark_s: None,
+        });
+        player.surf = None;
         true
     }
 

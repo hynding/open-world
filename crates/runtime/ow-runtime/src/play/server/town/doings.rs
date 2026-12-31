@@ -324,7 +324,7 @@ impl PlayServer {
             // Whoever is indoors or on the ground themselves sees nothing of it.
             if person.id == victim
                 || person.composure.is_down()
-                || person.is_in_shop()
+                || person.is_indoors()
                 || person.hired.is_some()
                 || apart(at, person.place).0 > daily.sees_within_m
             {

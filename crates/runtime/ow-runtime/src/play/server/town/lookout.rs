@@ -145,7 +145,7 @@ impl PlayServer {
             .people
             .iter()
             .filter(|person| {
-                !person.composure.is_down() && !person.is_in_shop() && person.hired.is_none()
+                !person.composure.is_down() && !person.is_indoors() && person.hired.is_none()
             })
             .map(|person| person.place);
         let officers = self

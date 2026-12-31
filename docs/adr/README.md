@@ -464,5 +464,8 @@ core crate, and any exception to the engineering standards.
 | [0890](0890-pets-of-several-kinds.md) | Pets of several kinds, and several at once |
 | [0891](0891-saves-hold-all-pets.md) | Saves hold all pets |
 | [0892](0892-animals-that-sit.md) | Animals that sit |
+| [0910](0910-people-let-visitors-in.md) | People answer their doors and let visitors in |
+| [0911](0911-breaking-into-homes.md) | A front door can be broken open, and those at home answer it |
+| [0912](0912-a-flat-on-the-ground-floor.md) | Blocks of flats have one flat to walk into |
 | [0920](0920-what-is-new-is-heard-too.md) | What came after the sixteen sounds is heard too: winches, hitches, paddles, calls for help, pets |
 | [0921](0921-films-have-sound.md) | Films have sound, heard from their camera and wound onto a tape frame by frame |

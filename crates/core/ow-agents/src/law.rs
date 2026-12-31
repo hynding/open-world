@@ -29,6 +29,12 @@ rule_struct! {
         take_car_heat: 2.0,
         /// The attention breaking what belongs to somebody draws.
         damage_heat: 1.0,
+        /// The attention breaking into somebody's home draws.
+        break_in_heat: 3.0,
+        /// The attention staying in one when told to go draws.
+        trespass_heat: 3.0,
+        /// The attention taking what belongs to somebody draws.
+        theft_heat: 2.0,
         /// The attention driving on when told to pull over draws.
         flee_heat: 1.0,
         /// The attention driving too fast in front of the police draws.
@@ -102,6 +108,12 @@ rule_struct! {
         take_car_dollars: 300.0,
         /// What each thing broken adds, in dollars.
         damage_dollars: 100.0,
+        /// What breaking into a home adds, in dollars.
+        break_in_dollars: 400.0,
+        /// What staying in one when told to go adds, in dollars.
+        trespass_dollars: 100.0,
+        /// What each thing taken adds, in dollars.
+        theft_dollars: 200.0,
         /// What driving on when told to pull over adds, in dollars.
         flee_dollars: 150.0,
         /// What driving too fast adds, in dollars.
@@ -141,6 +153,12 @@ pub enum Offence {
     TakeCar,
     /// Broke what belongs to somebody.
     Damage,
+    /// Broke into somebody's home.
+    BreakIn,
+    /// Stayed in somebody's home when told to go.
+    Trespass,
+    /// Took what belongs to somebody.
+    Theft,
     /// Drove over a red light.
     RedLight,
     /// Drove too fast.
@@ -151,14 +169,17 @@ pub enum Offence {
 
 impl Offence {
     /// How many kinds there are.
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 12;
     /// All of them, the worst first.
     pub const ALL: [Self; Self::COUNT] = [
         Self::KnockDown,
+        Self::BreakIn,
         Self::TakeCar,
+        Self::Theft,
         Self::Strike,
         Self::Push,
         Self::Damage,
+        Self::Trespass,
         Self::Collision,
         Self::RedLight,
         Self::Speeding,
@@ -174,6 +195,9 @@ impl Offence {
             Self::Collision => rules.collision_heat,
             Self::TakeCar => rules.take_car_heat,
             Self::Damage => rules.damage_heat,
+            Self::BreakIn => rules.break_in_heat,
+            Self::Trespass => rules.trespass_heat,
+            Self::Theft => rules.theft_heat,
             Self::RedLight => rules.red_light_heat,
             Self::Speeding => rules.speeding_heat,
             Self::Flee => rules.flee_heat,
@@ -189,6 +213,9 @@ impl Offence {
             Self::Collision => rules.collision_dollars,
             Self::TakeCar => rules.take_car_dollars,
             Self::Damage => rules.damage_dollars,
+            Self::BreakIn => rules.break_in_dollars,
+            Self::Trespass => rules.trespass_dollars,
+            Self::Theft => rules.theft_dollars,
             Self::RedLight => rules.red_light_dollars,
             Self::Speeding => rules.speeding_dollars,
             Self::Flee => rules.flee_dollars,
@@ -204,6 +231,9 @@ impl Offence {
             Self::Collision => "running into cars",
             Self::TakeCar => "taking a car",
             Self::Damage => "breaking things",
+            Self::BreakIn => "breaking into a home",
+            Self::Trespass => "staying in a home uninvited",
+            Self::Theft => "taking what is not yours",
             Self::RedLight => "driving over a red light",
             Self::Speeding => "driving too fast",
             Self::Flee => "driving on",
