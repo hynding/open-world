@@ -5,9 +5,9 @@
 
 use crate::corners::Corner;
 use crate::lettering::letters;
-use crate::lights::Clear;
 use crate::mesh::{BuiltMesh, Site, linear};
 use crate::paint::{PAINT_FROM_LEVEL, Plan, streets_of};
+use crate::street_room::StreetRoom;
 use crate::tile::{BuiltTile, Crossroads, GeoPoint};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, length_2d};
@@ -81,6 +81,11 @@ pub(crate) fn way(heading_rad: f64) -> (f64, f64) {
 
 /// The signs of a tile. A tile coarser than level 15 has none.
 pub fn street_signs(tile: &BuiltTile) -> Vec<StreetSign> {
+    street_signs_in(tile, &StreetRoom::default())
+}
+
+/// The [`street_signs`] of a tile, with what is known of its streets.
+pub fn street_signs_in(tile: &BuiltTile, room: &StreetRoom) -> Vec<StreetSign> {
     if tile.id.level < PAINT_FROM_LEVEL || tile.crossroads.is_empty() {
         return Vec::new();
     }
@@ -91,7 +96,7 @@ pub fn street_signs(tile: &BuiltTile) -> Vec<StreetSign> {
         );
         (at.x, -at.z)
     };
-    let clear = Clear::new(tile, &local);
+    let clear = room.clear(tile);
     let (_, _, corners) = streets_of(tile, &frame);
     let sign = |crossing: &Crossroads| {
         let middle = local(crossing.point);

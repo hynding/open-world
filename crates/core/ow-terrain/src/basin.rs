@@ -299,6 +299,20 @@ impl Basin {
 
     pub(crate) fn footing_at(&self, site: &Site, u: f64, v: f64) -> Option<Footing> {
         let at = site.at(u, v);
+        // Whoever asks is hardly ever near it, which needs no list of its corners to see.
+        let corners = || {
+            self.corners
+                .iter()
+                .map(|corner| site.at(corner.u, corner.v))
+        };
+        let beside_m = RIM_WIDE_M + 0.01;
+        if corners().all(|corner| corner.0 > at.0 + beside_m)
+            || corners().all(|corner| corner.0 < at.0 - beside_m)
+            || corners().all(|corner| corner.1 > at.1 + beside_m)
+            || corners().all(|corner| corner.1 < at.1 - beside_m)
+        {
+            return None;
+        }
         let outline = self.outline(site);
         if holds_point(&outline, at) {
             return Some(Footing {
