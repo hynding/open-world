@@ -179,7 +179,7 @@ const FOLLOW_NEAR_M: f64 = 0.5;
 const WALLED_NEAR_M: f64 = 0.12;
 const WALLED_NEAR_SHARE: f64 = 0.7;
 /// How high the head of a player is over their feet, and how far from it the camera has to be for
-/// that, in metres: from nearer, the head itself is not to be seen.
+/// that, in metres: from nearer, they are not drawn themselves.
 const HEAD_UP_M: f64 = 1.6;
 const PAST_HEAD_M: f64 = 0.55;
 /// The map view looks this far from straight down, in radians, so that
@@ -1792,7 +1792,10 @@ impl EarthViewer {
             heading_rad += travel_m * SHAKE_TURN_RAD_PER_M * (phase * 1.7).sin();
         }
         play.followed = Some(place);
-        let near_m = near_beside_walls_m(place, eye, heading_rad, &wall_m);
+        let near_m = near_beside_walls_m(eye, heading_rad, &wall_m);
+        if near_m < FOLLOW_NEAR_M && is_at_head(place, eye) {
+            context.leave_out(followed.id);
+        }
         // A change is logged as it happens. The line says how far above the
         // ground the player is only when the finest ground there has come, and
         // what is built on it; a coarse tile can be hundreds of metres out. A
@@ -4613,31 +4616,30 @@ impl ClientModule for EarthViewer {
     }
 }
 
-/// How near the near plane has to be, in metres, for a camera at `eye` that looks at a player at
-/// `place` along a heading in radians, so that no wall beside it is cut open. `wall_m` says how
-/// far from one place towards another the first wall is.
+/// Whether a camera at `eye` is at the head of a player who stands at `place`.
+fn is_at_head(place: Geodetic, eye: Geodetic) -> bool {
+    let head = Geodetic {
+        height_m: place.height_m + HEAD_UP_M,
+        ..place
+    };
+    head.to_ecef().distance(eye.to_ecef()) < PAST_HEAD_M
+}
+
+/// How near the near plane has to be, in metres, for a camera at `eye` that looks along a heading
+/// in radians, so that no wall beside it is cut open. `wall_m` says how far from one place
+/// towards another the first wall is.
 fn near_beside_walls_m(
-    place: Geodetic,
     eye: Geodetic,
     heading_rad: f64,
     wall_m: &dyn Fn(Geodetic, Geodetic) -> Option<f64>,
 ) -> f64 {
     let frame = LocalFrame::at(eye);
-    let head = Geodetic {
-        height_m: place.height_m + HEAD_UP_M,
-        ..place
-    };
-    if head.to_ecef().distance(eye.to_ecef()) < PAST_HEAD_M {
-        return FOLLOW_NEAR_M;
-    }
     let reach_m = FOLLOW_NEAR_M / WALLED_NEAR_SHARE;
-    // To either side, and a little ahead.
-    let nearest_m = [-FRAC_PI_3, FRAC_PI_3]
+    // To either side and a little ahead, and up to a low ceiling.
+    let aside = |aside_rad: f64| ow_character::heading_vector(heading_rad + aside_rad);
+    let nearest_m = [aside(-FRAC_PI_3), aside(FRAC_PI_3), DVec3::Y]
         .into_iter()
-        .filter_map(|aside_rad| {
-            let way = ow_character::heading_vector(heading_rad + aside_rad) * reach_m;
-            wall_m(eye, Geodetic::from_ecef(frame.to_world(way)))
-        })
+        .filter_map(|way| wall_m(eye, Geodetic::from_ecef(frame.to_world(way * reach_m))))
         .fold(reach_m, f64::min);
     (nearest_m * WALLED_NEAR_SHARE).clamp(WALLED_NEAR_M, FOLLOW_NEAR_M)
 }
@@ -4752,19 +4754,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_picture_begins_nearer_beside_a_wall_but_not_inside_a_head() {
+    fn the_picture_begins_nearer_beside_a_wall() {
         let place = Geodetic::from_degrees(34.0, -118.0, 10.0);
+        let near_m = |wall: Option<f64>| near_beside_walls_m(place, 0.0, &|_, _| wall);
+        assert!((near_m(None) - FOLLOW_NEAR_M).abs() < 1e-9);
+        assert!((near_m(Some(0.4)) - 0.28).abs() < 1e-9);
+        assert!((near_m(Some(0.0)) - WALLED_NEAR_M).abs() < 1e-9);
         let from = |back_m: f64| {
             let at = LocalFrame::at(place).to_world(DVec3::new(0.0, 1.8, back_m));
-            Geodetic::from_ecef(at)
+            is_at_head(place, Geodetic::from_ecef(at))
         };
-        let near_m = |back_m: f64, wall: Option<f64>| {
-            near_beside_walls_m(place, from(back_m), 0.0, &|_, _| wall)
-        };
-        assert!((near_m(2.0, None) - FOLLOW_NEAR_M).abs() < 1e-9);
-        assert!((near_m(2.0, Some(0.4)) - 0.28).abs() < 1e-9);
-        assert!((near_m(2.0, Some(0.0)) - WALLED_NEAR_M).abs() < 1e-9);
-        assert!((near_m(0.1, Some(0.2)) - FOLLOW_NEAR_M).abs() < 1e-9);
+        assert!(from(0.1) && !from(0.8));
     }
 
     #[test]

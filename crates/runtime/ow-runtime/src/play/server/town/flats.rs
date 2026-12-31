@@ -44,7 +44,7 @@ const CALLS_WITHIN_M: f64 = 1.5;
 const STOREY_APART_M: f64 = 1.4;
 /// How far to either side of the middle of the doorway, and before and behind it, somebody keeps
 /// the doors from shutting, in metres.
-const IN_WAY_M: (f64, f64) = (0.8, 0.45);
+const IN_WAY_M: (f64, f64) = (0.5, 0.45);
 /// How far behind a street door, and from it, somebody is within the building, in metres.
 const BEHIND_DOOR_M: f64 = 0.6;
 const WITHIN_BLOCK_M: f64 = 16.0;
@@ -57,6 +57,7 @@ const DARK: &str = "The lift is dark: there is no power";
 const COMES: &str = "The lift is on its way";
 const CALL: &str = "Press E to call the lift";
 const CHOOSE: &str = "Press E to choose a floor";
+const IN_WAY: &str = "The lift waits: somebody is in the doorway";
 const WHICH_FLOOR: &str = "Which floor?";
 const ROOF: &str = "The roof";
 
@@ -640,7 +641,10 @@ impl PlayServer {
             return Some(self.on_ride(ride.is_up, ride.dark_s).to_owned());
         }
         if is_in {
-            return Some(CHOOSE.to_owned());
+            let waits = lift.at == storey
+                && !lift.called.is_empty()
+                && (self.players.values()).any(|other| block.is_in_way(other.place));
+            return Some(if waits { IN_WAY } else { CHOOSE }.to_owned());
         }
         if is_there && lift.open > 0.5 {
             return None;
@@ -793,7 +797,7 @@ mod tests {
     #[test]
     fn everything_said_in_a_lift_is_in_every_book() {
         let floors = [Stop::Storey(2), Stop::Roof].map(name_of);
-        let mut lines: Vec<String> = [DARK, COMES, CALL, CHOOSE, WHICH_FLOOR]
+        let mut lines: Vec<String> = [DARK, COMES, CALL, CHOOSE, IN_WAY, WHICH_FLOOR]
             .map(str::to_owned)
             .to_vec();
         lines.extend(page_of(&floors, 0));
