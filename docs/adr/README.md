@@ -553,3 +553,8 @@ core crate, and any exception to the engineering standards.
 | [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
 | [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
 | [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |
+| [1220](1220-sleepers-lie-in-their-beds.md) | Whoever sleeps at home is seen lying in bed |
+| [1221](1221-friends-go-up-on-the-line.md) | A friend can go up on the line of a helicopter |
+| [1222](1222-car-alarms-are-stopped.md) | A car alarm stops when somebody stops it |
+| [1224](1224-hot-air-over-fires.md) | The air trembles over fires |
+| [1225](1225-solar-panels-on-roofs.md) | Some houses have solar panels |

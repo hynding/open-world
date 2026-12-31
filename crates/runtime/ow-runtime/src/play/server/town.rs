@@ -97,7 +97,7 @@ pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
 pub use sleep::SleepWatch;
-pub(super) use sleep::{Asleep, sleep_prompt};
+pub(super) use sleep::{Asleep, Bed, sleep_prompt};
 pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;

@@ -442,6 +442,7 @@ Going down = نزول
 ## Vehicles
 Press {} to drive = اضغط {} للقيادة
 Press {} to drive, or {} with {} to untie the rope = اضغط {} للقيادة، أو {} مع {} لفك الحبل
+Press {} to drive, or {} with {} to stop its alarm = اضغط {} للقيادة، أو {} مع {} لإيقاف جهاز إنذارها
 Press {} to get out = اضغط {} للخروج
 Press {} to get off = اضغط {} للنزول
 Press {} to step off = اضغط {} للترجل
@@ -504,6 +505,8 @@ Press {} to fill it up for {}, {} to get out = اضغط {} لملئه بـ {}، 
 Press {} to fill it up for {}, {} to get off = اضغط {} لملئه بـ {}، {} للنزول
 This is someone's car = هذه سيارة شخص ما
 Its alarm goes off = انطلق جهاز إنذارها
+{} with {} stops it = {} مع {} لإيقافه
+You stop the car's alarm = أوقفت جهاز إنذار السيارة
 A hose has come off. You put it back on = انفصل خرطوم. أعدته إلى مكانه
 The car runs again = عادت السيارة تعمل
 The car runs again. The driver gave you {} = عادت السيارة تعمل. أعطاك السائق {}
@@ -2787,6 +2790,10 @@ Look after yourself." = اعتن بنفسك."
 Press {} to take them aboard = اضغط {} لترفعه إلى القارب
 Press {} to let a line down to them = اضغط {} لتنزل إليه حبلاً
 They are coming up on the line. Hold still = إنه يصعد على الحبل. اثبت مكانك
+You are coming up on the line. Press {} to let go = أنت تصعد على الحبل. اضغط {} لتتركه
+{} is coming up on the line. Hold still = {} يصعد على الحبل. اثبت في مكانك
+{} can take your line. Hold still = يمكن لـ{} الإمساك بحبلك. اثبت في مكانك
+Press {} to go up on the line to {} = اضغط {} للصعود على الحبل إلى {}
 Take them to the beach = خذه إلى الشاطئ
 Set down on level ground to let them out = اهبط على أرض مستوية لينزل
 

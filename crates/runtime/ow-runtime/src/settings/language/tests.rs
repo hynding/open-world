@@ -16,6 +16,14 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
         ),
         ("Wait. Do you smell that?", "Espera. ¿Hueles eso?"),
         (
+            "This is someone's car. Its alarm goes off. C with E stops it.",
+            "Este auto es de alguien. Salta su alarma. C con E la detiene.",
+        ),
+        (
+            "Press E to go up on the line to Ana",
+            "Pulsa E para subir por el cable hasta Ana",
+        ),
+        (
             "2 Dark ground behind text: off",
             "2 Fondo oscuro tras el texto: no",
         ),

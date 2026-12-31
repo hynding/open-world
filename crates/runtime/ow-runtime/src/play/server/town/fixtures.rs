@@ -8,6 +8,7 @@
 use super::bay_doors::Bays;
 use super::flats::HomeKey;
 use super::property::door_of_home;
+use super::sleep::Bed;
 use super::{REACH_HEIGHT_M, apart};
 use crate::dates::clock_text;
 use crate::play::server::{CAR_REACH_M, PlayServer, Player};
@@ -60,6 +61,11 @@ const OFFICERS_OPEN_M: f64 = 1.1;
 const REACH_UP_M: f64 = 1.2;
 /// How long water runs before the tap is shut again, in seconds.
 const RUNS_FOR_S: f64 = 20.0;
+/// How far down a bed from its middle the feet of whoever lies there are, how far to a side they
+/// lie, which leaves room for another, and how far they sink in, in metres.
+const FEET_M: f64 = 0.86;
+const LIES_ASIDE_M: f64 = 0.36;
+const SINKS_IN_M: f64 = 0.1;
 /// The colour of running water, as linear red, green, blue and alpha.
 const WATER: [f32; 4] = [0.5, 0.7, 0.85, 1.0];
 /// How far into a garage and beside its doorway the ground it covers goes, in metres.
@@ -283,7 +289,7 @@ struct Fittings {
     garage: Option<Leaf>,
     doors: Vec<Leaf>,
     taps: Vec<Tap>,
-    bed: Option<DVec3>,
+    bed: Option<(Spot, DVec3)>,
     looks: u32,
 }
 
@@ -382,14 +388,15 @@ impl Fixtures {
                         let counts = counts_as(away_m, tap.part.spout.at);
                         Some((*key, Which::Tap(index), counts, away_m))
                     });
-                let bed = house
-                    .bed
-                    .iter()
-                    .filter(move |_| has_nights)
-                    .filter_map(move |beside| {
-                        let away_m = stood_by(*beside)?;
-                        Some((*key, Which::Bed, away_m + LOOKS_AT_M, away_m))
-                    });
+                let bed =
+                    house
+                        .bed
+                        .iter()
+                        .filter(move |_| has_nights)
+                        .filter_map(move |(_, beside)| {
+                            let away_m = stood_by(*beside)?;
+                            Some((*key, Which::Bed, away_m + LOOKS_AT_M, away_m))
+                        });
                 leaves.chain(taps).chain(bed)
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
@@ -442,6 +449,20 @@ pub(super) fn hang(
     leaf
 }
 
+/// Where the feet of somebody are who lies in a bed: on this side of its middle, 0 for the left
+/// and 1 for the right as they look.
+fn feet_in(bed: Spot, side: usize) -> Bed {
+    let (ahead, right) = ways(bed.heading_rad);
+    let aside_m = if side.is_multiple_of(2) {
+        -LIES_ASIDE_M
+    } else {
+        LIES_ASIDE_M
+    };
+    let feet = ahead * FEET_M + right * aside_m - DVec3::Y * SINKS_IN_M;
+    let feet = LocalFrame::at_ecef(bed.at).to_world(feet);
+    Bed::Seen(Geodetic::from_ecef(feet), bed.heading_rad)
+}
+
 /// How far the front door is from somebody, in metres, for whether they mean it rather than
 /// what else is near: never, from the floor above it.
 fn front_door_m(place: Geodetic, door: Geodetic) -> f64 {
@@ -454,6 +475,31 @@ fn front_door_m(place: Geodetic, door: Geodetic) -> f64 {
 }
 
 impl PlayServer {
+    /// The free side of the bed in a home.
+    fn bed_of(&self, key: HomeKey) -> Bed {
+        let bed = self.fixtures.houses.get(&key).and_then(|house| house.bed);
+        let Some((bed, _)) = bed else {
+            return Bed::None;
+        };
+        let is_free = |side: &usize| {
+            let there = feet_in(bed, *side);
+            let mut sleepers = self.players.values().filter_map(|player| player.asleep);
+            !sleepers.any(|asleep| asleep.bed() == there)
+        };
+        feet_in(bed, (0..2).find(is_free).unwrap_or_default())
+    }
+
+    /// The free side of the bed in the home behind a front door.
+    pub(super) fn bed_behind(&self, door: Geodetic) -> Bed {
+        let mut houses = self.fixtures.houses.iter();
+        houses
+            .find(|(_, house)| {
+                let (over_m, up_m) = apart(house.door, door);
+                over_m < 1.0 && up_m.abs() <= REACH_UP_M
+            })
+            .map_or(Bed::None, |(key, _)| self.bed_of(*key))
+    }
+
     /// Hangs the doors of the houses that have come to stand open and takes down those of the
     /// others, moves the doors, and shuts taps that have run long enough.
     pub(in crate::play::server) fn step_fixtures(
@@ -572,7 +618,7 @@ impl PlayServer {
                     .into_iter()
                     .map(|part| Tap { part, runs: None })
                     .collect(),
-                bed: bed.map(|(_, beside)| beside),
+                bed,
                 looks: 0,
             };
             self.fixtures.houses.insert(key, fittings);
@@ -591,7 +637,7 @@ impl PlayServer {
                 .map(|tap| (Geodetic::from_ecef(tap.part.before), tap.runs.is_some()))
                 .collect(),
             beds: houses()
-                .filter_map(|house| house.bed.map(Geodetic::from_ecef))
+                .filter_map(|house| house.bed.map(|(_, beside)| Geodetic::from_ecef(beside)))
                 .collect(),
         };
         context.world.insert_resource(watch);
@@ -864,7 +910,8 @@ impl PlayServer {
                 }
             }
             Which::Bed => {
-                if let Some(cannot) = self.falls_asleep(peer, self.sleeps_until(hour))
+                let bed = self.bed_of(key);
+                if let Some(cannot) = self.falls_asleep(peer, self.sleeps_until(hour), bed)
                     && let Some(player) = self.players.get_mut(&peer)
                 {
                     player.said = Some((cannot, seconds + 5.0));
