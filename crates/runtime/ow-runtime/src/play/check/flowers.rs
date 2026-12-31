@@ -53,17 +53,19 @@ pub fn check_flowers(physics: Box<dyn PhysicsPort>) -> Result<FlowerReport, Stri
     let stood = session.run("the houses being there", 2.0)?;
     let watch: FlowerWatch = resource(&session);
     let frame = ow_geo::LocalFrame::at(Coast::new()?.start);
-    let near = |(at, out_rad): &(ow_geo::Geodetic, f64)| {
+    let before = |(at, out_rad): &(ow_geo::Geodetic, f64), out_m: f64| {
         let foot = frame.to_local(at.to_ecef());
         let (sin, cos) = out_rad.sin_cos();
-        (foot.x + BEFORE_M * sin, -foot.z + BEFORE_M * cos)
+        (foot.x + out_m * sin, -foot.z + out_m * cos)
     };
-    let away_m = |at: &(f64, f64)| (at.0 - stood.east_m).hypot(at.1 - stood.north_m);
-    let bed = (watch.in_beds.iter().map(near))
-        .min_by(|a, b| away_m(a).total_cmp(&away_m(b)))
+    let away_m = |at: (f64, f64)| (at.0 - stood.east_m).hypot(at.1 - stood.north_m);
+    let bed = (watch.in_beds.iter())
+        .min_by(|a, b| away_m(before(a, 0.0)).total_cmp(&away_m(before(b, 0.0))))
         .ok_or("nothing flowers before the houses")?;
     expect(watch.gardeners > 0, || "nobody cuts flowers".to_owned())?;
-    goes_to(&mut session, "walking to the bed", bed)?;
+    // From the street, as the house may be in the way.
+    goes_to(&mut session, "walking to the house", before(bed, 5.0))?;
+    goes_to(&mut session, "walking to the bed", before(bed, BEFORE_M))?;
     let offered = session.status().prompt;
     let mut picked = 0;
     // Whoever kneels there has a word for them, after which the next is offered.

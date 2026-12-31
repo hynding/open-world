@@ -2010,6 +2010,10 @@ struct Shared {
     figure: Option<StandIn>,
     /// Where everyone else drawn as a person is.
     people: Vec<Geodetic>,
+    /// Where everyone who sits or swings is, and the middle of every seat of a swing with its
+    /// chains, in Earth-centred metres.
+    on_swings: Vec<ow_math::DVec3>,
+    swing_seats: Vec<ow_math::DVec3>,
     /// Where every car in traffic is: every car but the player's own.
     traffic: Vec<Geodetic>,
     /// The cars that signal a turn: whether to the right, and how each stands.
@@ -2108,6 +2112,21 @@ impl ClientModule for Scripted {
             _ => None,
         });
         let me = followed.map(|entity| entity.id);
+        shared.on_swings.clear();
+        shared.swing_seats.clear();
+        for entity in &context.snapshot.entities {
+            match entity.appearance {
+                Appearance::Figure {
+                    kind: StandIn::Sitting | StandIn::SwingingOut | StandIn::SwingingBack,
+                    ..
+                } => shared.on_swings.push(entity.transform.translation),
+                Appearance::Primitive {
+                    shape: ow_session::PrimitiveShape::Prop(ow_props::Prop::SwingSeat),
+                    ..
+                } => shared.swing_seats.push(entity.transform.translation),
+                _ => {}
+            }
+        }
         shared.people = context
             .snapshot
             .entities

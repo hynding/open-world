@@ -543,3 +543,6 @@ core crate, and any exception to the engineering standards.
 | [1152](1152-lives-go-on-over-the-years.md) | People move house, change jobs and grow older over the years |
 | [1160](1160-each-device-is-held-its-own-way.md) | Each device is held its own way, and so can each gamepad be |
 | [1161](1161-a-phone-steers-by-being-tilted.md) | A phone steers by being tilted |
+| [1240](1240-a-playground-is-a-frame-and-what-moves-in-it.md) | A playground is a frame and what moves in it |
+| [1241](1241-a-tree-is-climbed-to-its-first-branch.md) | A tree is climbed to its first branch, and one sits there |
+| [1242](1242-flowers-are-picked-from-what-is-drawn.md) | Flowers are picked from what is drawn |

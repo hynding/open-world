@@ -28,7 +28,7 @@ const SITS_FROM_M: f64 = 0.35;
 const FEET_UNDER_M: f64 = 0.42;
 /// How thick the limb is where they sit, as a share of its model.
 const LIMB_THICK: f32 = 1.0;
-/// How near a trunk somebody stands who reads how it is climbed, in metres from its bark, and
+/// How near a trunk somebody stands who can take hold of it, in metres from its bark, and
 /// how slowly they go, in metres per second.
 const TOLD_WITHIN_M: f64 = 0.9;
 const STANDS_M_S: f32 = 0.2;
@@ -163,17 +163,39 @@ impl PlayServer {
             .map(|_| "Press E to sit on a branch".to_owned())
     }
 
-    /// How the tree is climbed that a player stands before.
-    pub(super) fn climbing_hint(&self, player: &Player) -> Option<String> {
-        if player.speed_m_s > STANDS_M_S || !Self::has_hands_free(player) {
+    /// The tree a player stands before who could climb it: where its foot is.
+    fn tree_before(&self, player: &Player) -> Option<DVec3> {
+        let stands = player.character.mode == Mode::OnFoot && player.speed_m_s < STANDS_M_S;
+        if !stands || !player.character.is_alive() || !Self::has_hands_free(player) {
             return None;
         }
         let here = player.place.to_ecef();
-        let is_there = self
-            .damage
-            .crowns()
-            .any(|crown| crown.foot.distance(here) < crown.radius_m + TOLD_WITHIN_M);
-        is_there.then(|| "Jump at the tree and hold forward to climb it".to_owned())
+        let away_m = |crown: &Crown| crown.foot.distance(here) - crown.radius_m;
+        (self.damage.crowns())
+            .filter(|crown| away_m(crown) < TOLD_WITHIN_M)
+            .min_by(|a, b| away_m(a).total_cmp(&away_m(b)))
+            .map(|crown| crown.foot)
+    }
+
+    /// What somebody reads who stands before a tree they can climb.
+    pub(super) fn climbing_hint(&self, player: &Player) -> Option<String> {
+        self.tree_before(player)
+            .map(|_| "Press E to climb the tree, then hold forward".to_owned())
+    }
+
+    /// The use control before a tree. Returns whether the press was used up.
+    pub(super) fn takes_trunk(&mut self, peer: PeerId) -> bool {
+        let Some(player) = self.players.get(&peer) else {
+            return false;
+        };
+        let Some(foot) = self.tree_before(player) else {
+            return false;
+        };
+        let to = LocalFrame::at(player.place).to_local(foot);
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.character.holds_on(to.x.atan2(-to.z));
+        }
+        true
     }
 
     /// The use control of somebody who holds on to a trunk. Returns whether the press was used

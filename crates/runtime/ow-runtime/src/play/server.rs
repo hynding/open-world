@@ -3783,6 +3783,9 @@ impl PlayServer {
                 physics.apply_impulse(prop.body, kick.as_vec3() * (KICK_SPEED_M_S * prop.mass_kg));
             return;
         }
+        if self.takes_trunk(peer) {
+            return;
+        }
         // Their own pets are always about, so whatever else is to hand comes before them.
         self.use_own_pet(peer);
     }
@@ -4134,8 +4137,8 @@ impl PlayServer {
                 .or_else(|| self.way_besides(peer, player, seconds))
                 .or_else(|| Self::errand_prompt(player))
                 .or_else(|| self.bus_stop_prompt(player))
-                .or_else(|| self.own_pet_prompt(player, peer, false))
                 .or_else(|| self.climbing_hint(player))
+                .or_else(|| self.own_pet_prompt(player, peer, false))
                 .unwrap_or_default()
         }
     }

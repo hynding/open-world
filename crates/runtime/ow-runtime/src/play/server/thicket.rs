@@ -276,7 +276,7 @@ impl PlayServer {
             };
             for plant in survey.plants(id, Detail::Near, density) {
                 if is_picked(&plant) {
-                    cell.herbs.push(plant.clone());
+                    cell.herbs.push(plant);
                 }
                 match plant.kind.form() {
                     PlantForm::Tree => cell.trees.push(standing(&plant)),

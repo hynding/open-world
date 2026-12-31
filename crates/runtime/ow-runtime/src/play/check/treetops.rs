@@ -1,7 +1,7 @@
 //! The headless check of sitting in a tree.
 //!
-//! A player jumps at a tree whose limbs begin a few metres up, climbs to them, sits down on a
-//! branch, climbs down again, and the next time jumps off.
+//! A player takes hold of a tree whose limbs begin a few metres up, climbs to them, sits down on a
+//! branch, climbs down again, and the next time jumps at it and off it.
 
 use super::playground::goes_to;
 use super::strike::resource;
@@ -34,7 +34,7 @@ pub fn check_treetops(physics: Box<dyn PhysicsPort>) -> Result<TreetopReport, St
     let stood = session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
     })?;
-    climbs_up(&mut session)?;
+    climbs_up(&mut session, true)?;
     sits_down(&mut session)?;
     let sits = session.run("sitting", 1.0)?;
     let sat_m = sits.height_m - stood.height_m;
@@ -57,7 +57,7 @@ pub fn check_treetops(physics: Box<dyn PhysicsPort>) -> Result<TreetopReport, St
     session.set(|input| input.forward = 0.0);
     expect(down.health > 0.99, || format!("hurt by climbing: {down:?}"))?;
     // And up once more, to jump.
-    climbs_up(&mut session)?;
+    climbs_up(&mut session, false)?;
     sits_down(&mut session)?;
     session.set(|input| input.jump = true);
     session.until("jumping off", 1.0, |m| {
@@ -77,21 +77,26 @@ pub fn check_treetops(physics: Box<dyn PhysicsPort>) -> Result<TreetopReport, St
     })
 }
 
-/// Goes to the trunk from where they stand, jumps at it and climbs until a branch is offered.
-fn climbs_up(session: &mut Session) -> Result<(), String> {
+/// Goes to the trunk from where they stand, takes hold of it by the use control or by a jump, and
+/// climbs until a branch is offered.
+fn climbs_up(session: &mut Session, by_use: bool) -> Result<(), String> {
     let before = (TREE_AT_M.0, TREE_AT_M.1 - JUMPS_FROM_M);
     goes_to(session, "walking to the tree", before)?;
     session.run("standing before it", 0.6)?;
     let hint = session.status().prompt;
     expect(
-        hint == "Jump at the tree and hold forward to climb it",
+        hint == "Press E to climb the tree, then hold forward",
         || format!("before a tree: {hint:?}"),
     )?;
-    session.set(|input| (input.heading_rad, input.forward, input.jump) = (0.0, 1.0, true));
+    session.set(|input| {
+        (input.heading_rad, input.forward) = (0.0, if by_use { 0.0 } else { 1.0 });
+        input.jump = !by_use;
+        input.use_presses += u32::from(by_use);
+    });
     session.until("taking hold of the trunk", 3.0, |m| {
         m.figure == Some(StandIn::OnLadder)
     })?;
-    session.set(|input| input.jump = false);
+    session.set(|input| (input.forward, input.jump) = (1.0, false));
     for _ in 0..30 {
         session.run("climbing", 0.5)?;
         if session.status().prompt == "Press E to sit on a branch" {

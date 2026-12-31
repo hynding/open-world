@@ -27,7 +27,9 @@ const SET_UP_WITHIN_M: f64 = 120.0;
 const TAKEN_BEYOND_M: f64 = 150.0;
 /// How near a player has to be for whoever plays there to stay on after hours, in metres.
 const STAY_WITHIN_M: f64 = 40.0;
-/// How near the place under a seat one has to be to sit down on it, in metres.
+/// How near the place under a seat one has to be to sit down on it, and how near the middle of
+/// the platform of a slide or the foot of its steps, in metres.
+const SEAT_REACH_M: f64 = 1.5;
 const REACH_M: f64 = 1.2;
 /// How far under the top of a seat the feet of somebody who sits on it are, in metres.
 const SEAT_OVER_FEET_M: f64 = 0.45;
@@ -74,6 +76,9 @@ const COATS: [[f32; 4]; 5] = [
 
 /// One thing to play on: the tile it is in and its number there.
 type Key = (TileId, usize);
+
+/// A place at a thing: along the way it runs, to its left and over the ground, in metres.
+type Spot = (f64, f64, f64);
 
 /// What a player plays on, and how they are seen there.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -190,7 +195,7 @@ impl Playgrounds {
 
 /// How far down the chute of a slide goes, in radians, and how long the way down it is from
 /// where somebody sits down, in metres: first along the platform and then down the chute.
-fn chute() -> (f64, f64, f64) {
+fn chute() -> Spot {
     let (long, high) = (
         SLIDE_END_M.0 - SLIDE_HALF_M,
         SLIDE_PLATFORM_M - SLIDE_END_M.1,
@@ -204,7 +209,7 @@ fn chute() -> (f64, f64, f64) {
 
 /// The way round a slide from its end to the middle of its platform: places along its way, to
 /// its left and over the ground, in metres.
-const ROUND_A_SLIDE: [(f64, f64, f64); 6] = [
+const ROUND_A_SLIDE: [Spot; 6] = [
     (SLIDE_END_M.0 + SLIDE_LEDGE_M + STANDS_AHEAD_M, 0.0, 0.0),
     (SLIDE_END_M.0 + SLIDE_LEDGE_M, ROUND_M, 0.0),
     (-SLIDE_FOOT_M - 0.3, ROUND_M, 0.0),
@@ -215,7 +220,7 @@ const ROUND_A_SLIDE: [(f64, f64, f64); 6] = [
 
 /// Where on that way somebody is who has come so many metres, and which way they go, along it
 /// and to its left. `None` once they are there.
-fn on_the_way_round(gone_m: f64) -> Option<((f64, f64, f64), (f64, f64))> {
+fn on_the_way_round(gone_m: f64) -> Option<(Spot, (f64, f64))> {
     let mut left_m = gone_m;
     for ends in ROUND_A_SLIDE.windows(2) {
         let [from, to] = ends else { continue };
@@ -242,7 +247,7 @@ impl Thing {
     }
 
     /// A place so far along its way, to its left and over the ground under its middle.
-    fn at(&self, (along_m, left_m, up_m): (f64, f64, f64)) -> Geodetic {
+    fn at(&self, (along_m, left_m, up_m): Spot) -> Geodetic {
         let turned = DQuat::from_rotation_y(-self.laid.heading_rad);
         let way = turned * DVec3::new(-left_m, up_m, -along_m);
         Geodetic::from_ecef(LocalFrame::at(self.foot()).to_world(way))
@@ -250,7 +255,7 @@ impl Thing {
 
     /// Something at such a place that is turned to its left by so many radians and then with
     /// its front up by so many.
-    fn placed(&self, at: (f64, f64, f64), (left_rad, up_rad): (f64, f64)) -> Transform {
+    fn placed(&self, at: Spot, (left_rad, up_rad): (f64, f64)) -> Transform {
         let frame = LocalFrame::at(self.foot());
         let turned = frame.orientation()
             * DQuat::from_rotation_y(left_rad - self.laid.heading_rad)
@@ -338,7 +343,7 @@ impl Thing {
 
     /// Where somebody of the town stands who does not play just now, and which way they look,
     /// as a turn to the left from the way it runs, in radians.
-    fn rests_at(&self, seat: usize) -> ((f64, f64, f64), f64) {
+    fn rests_at(&self, seat: usize) -> (Spot, f64) {
         match self.laid.kind {
             PlaythingKind::Swings => ((0.75, aside_m(seat) * 1.5, 0.0), PI),
             PlaythingKind::Slide => (ROUND_A_SLIDE[0], PI),
@@ -413,9 +418,13 @@ impl PlayServer {
             if foot.to_ecef().distance(here) > SLIDE_FOOT_M + SWING_BEAM_M {
                 continue;
             }
-            let there = |at: (f64, f64, f64)| thing.at(at).to_ecef().distance(here);
+            let there = |at: Spot| thing.at(at).to_ecef().distance(here);
             let mut offer = |away_m: f64, on: On, seat: usize| {
-                if away_m < REACH_M
+                let reach_m = match on {
+                    On::Slide(..) => REACH_M,
+                    _ => SEAT_REACH_M,
+                };
+                if away_m < reach_m
                     && nearest.is_none_or(|(least, _)| away_m < least)
                     && self.is_free(*key, seat)
                 {
@@ -828,7 +837,7 @@ impl PlayServer {
                 .surface_m(at.latitude_rad, at.longitude_rad, thing.laid.ground_m)
                 .unwrap_or(thing.laid.ground_m)
         };
-        let stands = |at: (f64, f64, f64), left_rad: f64| {
+        let stands = |at: Spot, left_rad: f64| {
             let place = thing.at(at);
             let height_m = if at.2 > 0.0 {
                 place.height_m

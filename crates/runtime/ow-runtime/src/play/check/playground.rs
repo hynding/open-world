@@ -10,6 +10,7 @@ use crate::play::PlaygroundWatch;
 use ow_built::{PavedKind, PlaythingKind, SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M, SWING_ASIDE_M};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
+use std::f64::consts::FRAC_PI_2;
 
 /// Where the middle of the playground is, east and north of the start, and how large it is,
 /// in metres.
@@ -101,9 +102,14 @@ pub fn check_playground(
 }
 
 /// Walks a player to a place at an easy pace and has them stop there, in metres east and north
-/// of the start.
+/// of the start. Whoever is held up by something steps aside, to their left and to their right
+/// in turn, and farther each time.
 pub(super) fn goes_to(session: &mut Session, what: &str, to: (f64, f64)) -> Result<Moment, String> {
     const WITHIN_S: f64 = 60.0;
+    const HELD_UP_S: f64 = 1.0;
+    let (mut nearest_m, mut held_up_s) = (f64::MAX, 0.0);
+    let mut aside_rad = FRAC_PI_2;
+    let mut steps_aside_s: f64 = 0.8;
     for _ in 0..(WITHIN_S * RATE_HZ) as u32 {
         let Some(moment) = session.step()? else {
             continue;
@@ -114,12 +120,31 @@ pub(super) fn goes_to(session: &mut Session, what: &str, to: (f64, f64)) -> Resu
             session.set(|input| input.forward = 0.0);
             return session.run(what, 0.4);
         }
+        let toward_rad = east.atan2(north);
+        if far_m < nearest_m - 0.05 {
+            (nearest_m, held_up_s) = (far_m, 0.0);
+        } else {
+            held_up_s += 1.0 / RATE_HZ;
+        }
+        if held_up_s > HELD_UP_S {
+            session.set(|input| {
+                (input.heading_rad, input.forward) = ((toward_rad + aside_rad) as f32, 0.7);
+            });
+            session.run("stepping aside", steps_aside_s)?;
+            (nearest_m, held_up_s) = (f64::MAX, 0.0);
+            aside_rad = -aside_rad;
+            steps_aside_s *= 1.8;
+            continue;
+        }
         session.set(|input| {
-            input.heading_rad = east.atan2(north) as f32;
+            input.heading_rad = toward_rad as f32;
             input.forward = if far_m > 3.0 { 1.0 } else { 0.35 };
         });
     }
-    Err(format!("{what} did not come to an end within {WITHIN_S} s"))
+    let last = session.run(what, 0.1)?;
+    Err(format!(
+        "{what} did not come to an end within {WITHIN_S} s, at {last:?} on the way to {to:?}"
+    ))
 }
 
 fn presses_use(session: &mut Session) {
@@ -255,7 +280,12 @@ mod tests {
     use super::super::stands::{set, walk_to as walk_there};
     use super::super::together::{Table, table_on};
     use super::*;
+    use ow_math::DVec3;
     use ow_null::NullPhysics;
+
+    /// How far the feet of somebody on a swing are from the middle of its seat and chains, in
+    /// metres.
+    const FEET_OFF_M: f64 = 1.38;
 
     #[test]
     fn a_player_swings_leaps_and_rides_a_seesaw() {
@@ -350,5 +380,67 @@ mod tests {
         table.run(3.0);
         assert_eq!(table.seats[1].activity(), Some(PlayerActivity::OnFoot));
         assert_eq!(table.seats[0].activity(), Some(PlayerActivity::OnSeesaw));
+    }
+
+    #[test]
+    fn whoever_swings_is_seen_on_the_seat_by_themselves_and_by_others() {
+        let mut coast = Coast::new().unwrap();
+        coast
+            .grounds
+            .push((PavedKind::Playground, GROUND_M.0, GROUND_M.1));
+        let mut table = table_on(&coast, Box::new(NullPhysics::new()), |config| {
+            let _ = config.rules.set("playground.waits_share", 0.0);
+            let _ = config.rules.set("playground.used_share", 0.0);
+            let _ = config.rules.set("ecology.plants", 0.0);
+        })
+        .unwrap();
+        table.sit();
+        table.sit();
+        table
+            .until("two players seeing each other", 30.0, |table| {
+                table.everyone_sees(1)
+            })
+            .unwrap();
+        table.run(1.0);
+        let watch = |table: &Table| {
+            let world = table.server.world();
+            world.resource::<PlaygroundWatch>().cloned().unwrap()
+        };
+        let (_, at, heading_rad, _) = (watch(&table).things.into_iter())
+            .find(|(kind, ..)| *kind == PlaythingKind::Swings)
+            .unwrap();
+        let foot = table.frame.to_local(at.to_ecef());
+        let (sin, cos) = heading_rad.sin_cos();
+        for (seat, aside_m) in [(0, SWING_ASIDE_M), (1, -SWING_ASIDE_M)] {
+            let to = (foot.x - aside_m * cos, -foot.z + aside_m * sin);
+            walk_there(&mut table, seat, to).unwrap();
+            set(&table, seat, |input| input.use_presses += 1);
+            table.run(0.6);
+            let does = table.seats[seat].activity();
+            assert_eq!(does, Some(PlayerActivity::OnSwing));
+            set(&table, seat, |input| input.forward = 1.0);
+        }
+        table.run(10.0);
+        // The feet are as far from the middle of the seat and its chains wherever it is.
+        let mut worst_m: f64 = 0.0;
+        for _ in 0..180 {
+            table.run(1.0 / 60.0);
+            for seat in &table.seats {
+                let shared = super::super::lock(&seat.shared);
+                let off_m = |feet: &DVec3| {
+                    (shared.swing_seats.iter())
+                        .map(|middle| middle.distance(*feet))
+                        .fold(f64::MAX, f64::min)
+                };
+                let near: Vec<f64> = (shared.on_swings.iter().map(off_m))
+                    .filter(|off_m| *off_m < 3.0)
+                    .collect();
+                assert_eq!(near.len(), 2);
+                for off_m in near {
+                    worst_m = worst_m.max((off_m - FEET_OFF_M).abs());
+                }
+            }
+        }
+        assert!(worst_m < 0.02, "{worst_m:.3} m off the seat");
     }
 }
