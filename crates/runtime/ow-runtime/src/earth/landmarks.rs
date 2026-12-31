@@ -465,6 +465,22 @@ impl LandmarkLayer {
         self.landmarks.iter()
     }
 
+    /// Whether a place in Earth-centred metres is over the foot of a drop tower, where its
+    /// seats go up and down.
+    pub(crate) fn at_drop(&self, at: DVec3) -> bool {
+        self.landmarks.iter().any(|landmark| {
+            let here = landmark.local(at);
+            let mut towers = landmark.model.rides.iter().filter_map(|ride| match ride {
+                Ride::Drop(tower) => Some(tower.shape()),
+                _ => None,
+            });
+            towers.any(|tower| {
+                let off = here - tower.middle;
+                off.x.hypot(off.z) < tower.door.x.hypot(tower.door.z)
+            })
+        })
+    }
+
     /// Where the middle of each train and each side of a drop tower that runs
     /// was last drawn, in Earth-centred metres.
     pub(crate) fn trains(&self) -> impl Iterator<Item = DVec3> {

@@ -19,5 +19,8 @@ rule_struct! {
         /// How far from where a mission goes on from after it went wrong a
         /// player may be and stay where they are, in metres.
         stays_within_m: 25.0,
+        /// How fast somebody of a mission who is sent somewhere walks at the least, in metres
+        /// per second: a brisk walk, so that who goes after them need not stand and wait.
+        sent_walks_m_s: 2.4,
     }
 }

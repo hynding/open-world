@@ -163,6 +163,17 @@ impl Ride {
         }
     }
 
+    /// How long until it sets off, in seconds, while it stands. The time is as in
+    /// [`Self::gone`].
+    pub fn leaves_in_s(&self, seconds: f64) -> f64 {
+        f64::from(self.lap_s()) - self.gone_for_s(seconds)
+    }
+
+    /// How long ago it set off, in seconds. The time is as in [`Self::gone`].
+    pub fn gone_for_s(&self, seconds: f64) -> f64 {
+        seconds.rem_euclid(f64::from(self.lap_s()).max(1e-3))
+    }
+
     /// How long it takes to go round and be ready to go again, in seconds.
     pub fn lap_s(&self) -> f32 {
         match self {
@@ -291,6 +302,8 @@ mod tests {
             let lap = f64::from(ride.lap_s());
             assert!((ride.back_in_s(4.0) - (lap - 24.0)).abs() < 1e-3);
             assert!(ride.back_in_s(lap - 1.0) < 1e-6);
+            assert!((ride.leaves_in_s(lap * 3.0 - 7.0) - 7.0).abs() < 1e-3);
+            assert!((ride.gone_for_s(lap * 3.0 + 4.0) - 4.0).abs() < 1e-3);
             let mut run = RideRun::default();
             assert!(run.step(&ride, 4.0, true) > 0.5 && !run.stands());
             assert!(run.step(&ride, 6.0, false) > run.step(&ride, 4.0, false));

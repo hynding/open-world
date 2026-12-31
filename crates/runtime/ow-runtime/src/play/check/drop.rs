@@ -87,7 +87,7 @@ pub fn check_drop_tower(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Dr
     let beside = (HOUSE_EAST_M, HOUSE_NORTH_M - f64::from(DOOR_M));
     walk_to(&mut ride, "walking to the tower", beside, 0.4, 40.0)?;
     let mut waited_s = 0.0;
-    while ride.status().prompt != "Press E to ride the Test Tower" {
+    while ride.status().prompt != "Press E to ride the drop tower" {
         let prompt = ride.status().prompt;
         expect(
             waited_s < ROUND_S && prompt.starts_with("The seats are down in"),

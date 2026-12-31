@@ -544,7 +544,24 @@ impl Runner {
                 .map_or(String::new(), |limit| format!(" of {}", minutes(limit)));
             told.push_str(&format!("  {}{of}", minutes(self.clock_s)));
         }
+        if let Some(left_s) = self.left_s() {
+            told.push_str(&format!("  {} left", minutes(left_s.ceil())));
+        }
         told
+    }
+
+    /// How long it takes until the step in progress goes another way because of the time alone,
+    /// in seconds. `None` where there is no hurry.
+    pub fn left_s(&self) -> Option<f64> {
+        let step = self.scenario.steps.get(self.step)?;
+        let done = self.ways.iter().copied().chain(std::iter::repeat(0.0));
+        let waits = step.ways.iter().zip(done);
+        waits
+            .filter_map(|(way, done_s)| match way.goal {
+                Goal::Wait(s) => Some((s - done_s).max(0.0)),
+                _ => None,
+            })
+            .min_by(f64::total_cmp)
     }
 
     /// The scenario being run.

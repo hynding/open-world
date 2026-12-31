@@ -182,12 +182,23 @@ impl PlotReader {
                 if self.plot.things.iter().any(|thing| thing.id == id) {
                     return Err(format!("there are two called {id:?}"));
                 }
+                let latitude_deg = number(words.next(), "the latitude in degrees")?;
+                let longitude_deg = number(words.next(), "the longitude in degrees")?;
+                let mut ahead = words.clone();
+                let like = if ahead.next() == Some("like") {
+                    words = ahead;
+                    let item = words.next().ok_or("the item it looks like is missing")?;
+                    Some(item.to_owned())
+                } else {
+                    None
+                };
                 self.plot.things.push(Thing {
                     id,
                     name: text,
-                    latitude_deg: number(words.next(), "the latitude in degrees")?,
-                    longitude_deg: number(words.next(), "the longitude in degrees")?,
+                    latitude_deg,
+                    longitude_deg,
                     deck_m: deck(&mut words)?,
+                    like,
                 });
             }
             "hail" => rest.clone_into(&mut self.plot.hail),
@@ -440,10 +451,11 @@ impl Scenario {
         }
         for thing in &self.plot.things {
             text.push_str(&format!(
-                "thing {} {} {}{} | {}\n",
+                "thing {} {} {}{}{} | {}\n",
                 thing.id,
                 thing.latitude_deg,
                 thing.longitude_deg,
+                (thing.like.as_ref()).map_or(String::new(), |item| format!(" like {item}")),
                 deck_words(thing.deck_m),
                 thing.name
             ));

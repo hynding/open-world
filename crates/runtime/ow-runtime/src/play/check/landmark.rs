@@ -280,7 +280,7 @@ pub fn check_broken_landmark(
     let door = (SHELTER_EAST_M, SHELTER_NORTH_M + f64::from(RIDE_M));
     walk_to(&mut again, "walking to the ride", door, 0.8, 60.0)?;
     let prompt = again.status().prompt;
-    expect(prompt == "The Test Shelter is broken and shut", || {
+    expect(prompt == "The drop tower is broken and shut", || {
         format!("beside the ride of a broken landmark it says {prompt:?}")
     })?;
     again.set(|input| input.use_presses += 1);
