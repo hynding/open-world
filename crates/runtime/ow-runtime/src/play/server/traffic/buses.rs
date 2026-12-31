@@ -483,9 +483,12 @@ impl PlayServer {
                 .carriers()
                 .any(|carrier| carrier.id == seat.bus && carrier.is_open);
             return Some(if stands_open {
-                match goes.next.as_deref() {
-                    Some(stop) => format!("Next stop {stop}. Press E to get off here"),
-                    None => "Press E to get off here".to_owned(),
+                match (goes.line, goes.next.as_deref()) {
+                    (Some((number, end)), _) => {
+                        format!("{number} to {end}. Press E to get off here")
+                    }
+                    (None, Some(stop)) => format!("Next stop {stop}. Press E to get off here"),
+                    (None, None) => "Press E to get off here".to_owned(),
                 }
             } else if seat.leaving {
                 format!("You get off at {stop}")
