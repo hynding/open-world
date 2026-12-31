@@ -6,6 +6,8 @@
 //! from it, and so does the night outside the reach of its lamp.
 
 use super::{apart, offset};
+use crate::play::server::playground::On;
+use crate::play::server::treetops::HIDDEN_BEYOND_M;
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::Standing;
@@ -73,6 +75,13 @@ impl PlayServer {
         player: &Player,
         physics: &dyn PhysicsPort,
     ) -> bool {
+        let is_among_leaves = player.at_play.is_some_and(|play| match play.on {
+            On::Branch(seat) => seat.is_hidden,
+            _ => false,
+        });
+        if is_among_leaves && eyes.to_ecef().distance(player.place.to_ecef()) > HIDDEN_BEYOND_M {
+            return false;
+        }
         let up_m = seen_at_m(player);
         // A head that is out round a corner is seen there.
         let feet = LocalFrame::at(player.place);

@@ -2,6 +2,7 @@
 //! escalators that carry them.
 
 use super::PlayServer;
+use super::treetops::HOLDS_OVER_M;
 use ow_built::{Escalator, Ladder};
 use ow_geo::{LocalFrame, TileId};
 use ow_math::DVec3;
@@ -69,6 +70,17 @@ pub(super) struct Stem {
     /// How thick it is from its middle, and how high it goes, in metres.
     pub(super) radius_m: f64,
     pub(super) bare_m: f64,
+    /// How high the feet of somebody are who stands in its crown, if one can climb there.
+    pub(super) crown_m: Option<f64>,
+}
+
+impl Stem {
+    /// How high it is climbed, by the hands, in metres. `None` for one that is not.
+    fn climbed_m(&self) -> Option<f64> {
+        self.crown_m
+            .map(|up_m| up_m + HOLDS_OVER_M)
+            .or((self.bare_m >= CLIMBED_FROM_M).then_some(self.bare_m))
+    }
 }
 
 /// The nearest of some trunks to a place in a frame, to be climbed on the side the place is on.
@@ -81,18 +93,21 @@ pub(super) fn nearest_stem(
     let here = frame.to_world(at);
     stems
         .iter()
-        .filter(|stem| stem.bare_m >= CLIMBED_FROM_M)
-        .filter(|stem| stem.foot.distance(here) < stem.bare_m + NEAR_M)
-        .map(|stem| (stem, frame.to_local(stem.foot)))
-        .map(|(stem, foot)| (flat(foot - at).length() - stem.radius_m, stem, foot))
+        .filter_map(|stem| Some((stem, stem.climbed_m()?)))
+        .filter(|(stem, tall_m)| stem.foot.distance(here) < tall_m + NEAR_M)
+        .map(|(stem, tall_m)| (stem, tall_m, frame.to_local(stem.foot)))
+        .map(|(stem, tall_m, foot)| {
+            let away_m = flat(foot - at).length() - stem.radius_m;
+            (away_m, stem, tall_m, foot)
+        })
         .filter(|(away_m, ..)| *away_m < HELD_FROM_M)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .and_then(|(_, stem, foot)| {
+        .and_then(|(_, stem, tall_m, foot)| {
             let way = flat(foot - at).try_normalize()?;
             Some(ow_character::Ladder {
-                top: foot + DVec3::Y * stem.bare_m - way * (stem.radius_m - CLASPED_M),
+                top: foot + DVec3::Y * tall_m - way * (stem.radius_m - CLASPED_M),
                 way,
-                tall_m: stem.bare_m,
+                tall_m,
                 is_trunk: true,
             })
         })

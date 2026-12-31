@@ -34,10 +34,46 @@ enum Form {
     Rosette,
 }
 
+/// A flower of a front garden that is cut and taken along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Flower {
+    /// A rose.
+    Rose,
+    /// A daisy.
+    Daisy,
+    /// A geranium.
+    Geranium,
+    /// A sprig of lavender.
+    Lavender,
+    /// A lily of the Nile.
+    LilyOfTheNile,
+    /// A bird of paradise.
+    BirdOfParadise,
+}
+
+/// A plant in a bed before a house that is in flower.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Blossom {
+    /// What flowers on it.
+    pub flower: Flower,
+    /// The colour it flowers in, as linear red, green, blue and alpha.
+    pub color: [f32; 4],
+    /// Which building of the tile it grows before, and which plant of that house it is.
+    pub building: u32,
+    /// The number of the plant among those of its house.
+    pub number: u32,
+    /// Where its foot is, in Earth-centred metres.
+    pub foot: DVec3,
+    /// The level unit direction from the wall behind it to the street.
+    pub out: DVec3,
+}
+
 /// A kind of small plant.
 #[derive(Debug)]
 pub(crate) struct Small {
     form: Form,
+    /// What is cut from it, if anything is.
+    flower: Option<Flower>,
     leaf: [u8; 3],
     /// The colours its flowers may have, one to a plant, and the days they begin and end. None
     /// for what is grown for its leaf.
@@ -53,6 +89,7 @@ pub(crate) struct Small {
 pub(crate) const FLOWERS: &[Small] = &[
     Small {
         form: Form::Mound,
+        flower: Some(Flower::Rose),
         leaf: [62, 92, 50],
         blooms: &[
             [196, 36, 48],
@@ -66,6 +103,7 @@ pub(crate) const FLOWERS: &[Small] = &[
     },
     Small {
         form: Form::Mound,
+        flower: Some(Flower::Daisy),
         leaf: [84, 118, 62],
         blooms: &[[244, 240, 228], [246, 204, 60], [206, 90, 160]],
         spell: (10.0, 190.0),
@@ -74,6 +112,7 @@ pub(crate) const FLOWERS: &[Small] = &[
     },
     Small {
         form: Form::Mound,
+        flower: Some(Flower::Geranium),
         leaf: [88, 122, 58],
         blooms: &[[206, 44, 48], [222, 96, 132]],
         spell: (50.0, 350.0),
@@ -82,6 +121,7 @@ pub(crate) const FLOWERS: &[Small] = &[
     },
     Small {
         form: Form::Tuft,
+        flower: Some(Flower::Lavender),
         leaf: [124, 136, 112],
         blooms: &[[138, 112, 186]],
         spell: (100.0, 270.0),
@@ -90,6 +130,7 @@ pub(crate) const FLOWERS: &[Small] = &[
     },
     Small {
         form: Form::Tuft,
+        flower: Some(Flower::LilyOfTheNile),
         leaf: [72, 112, 52],
         blooms: &[[98, 116, 200], [98, 116, 200], [236, 236, 240]],
         spell: (145.0, 240.0),
@@ -98,6 +139,7 @@ pub(crate) const FLOWERS: &[Small] = &[
     },
     Small {
         form: Form::Tuft,
+        flower: Some(Flower::BirdOfParadise),
         leaf: [78, 110, 74],
         blooms: &[[238, 132, 30]],
         spell: (260.0, 165.0),
@@ -109,6 +151,7 @@ pub(crate) const FLOWERS: &[Small] = &[
 pub(crate) const DRY: &[Small] = &[
     Small {
         form: Form::Rosette,
+        flower: None,
         leaf: [132, 152, 136],
         blooms: &[],
         spell: (0.0, 0.0),
@@ -117,6 +160,7 @@ pub(crate) const DRY: &[Small] = &[
     },
     Small {
         form: Form::Rosette,
+        flower: None,
         leaf: [108, 136, 98],
         blooms: &[[226, 86, 40]],
         spell: (325.0, 85.0),
@@ -125,6 +169,7 @@ pub(crate) const DRY: &[Small] = &[
     },
     Small {
         form: Form::Tuft,
+        flower: None,
         leaf: [126, 146, 148],
         blooms: &[],
         spell: (0.0, 0.0),
@@ -241,6 +286,18 @@ impl Bed<'_> {
         let flower = kind.blooms.get(rng.index(kind.blooms.len().max(1)));
         let is_out = during(day_of_year, kind.spell.0, kind.spell.1) > FLOWERS_FROM;
         let flower = flower.filter(|_| is_out).copied();
+        if let (Some(flower), Some(color)) = (kind.flower, flower) {
+            let foot = self.at(along_m, out_m, 0.0);
+            let out = self.way((0.0, 1.0, 0.0)).normalize_or(DVec3::ZERO);
+            self.blossoms.push(Blossom {
+                flower,
+                color: linear(color, 1.0),
+                building: 0,
+                number: self.blossoms.len() as u32,
+                foot,
+                out,
+            });
+        }
         // The rest has draws of its own, so that it is the same plant all year.
         let mut rng = rng.fork(along_m.to_bits());
         match kind.form {

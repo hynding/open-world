@@ -48,7 +48,7 @@ fn along_m(session: &Session, at: &Moment) -> Option<f64> {
 
 /// Goes up to whoever is nearest and talks to them. Returns where the player
 /// stands.
-fn talk_to_someone(session: &mut Session) -> Result<Moment, String> {
+pub(super) fn talk_to_someone(session: &mut Session) -> Result<Moment, String> {
     for _ in 0..(CHASE_SECONDS * super::RATE_HZ) as u32 {
         let Some(at) = session.step()? else {
             continue;

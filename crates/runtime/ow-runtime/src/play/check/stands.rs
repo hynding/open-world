@@ -48,14 +48,14 @@ fn place(table: &Table, seat: usize) -> Result<(f64, f64, f64), String> {
     Ok((local.x, local.y, -local.z))
 }
 
-fn set(table: &Table, seat: usize, change: impl FnOnce(&mut PlayerInput)) {
+pub(super) fn set(table: &Table, seat: usize, change: impl FnOnce(&mut PlayerInput)) {
     if let Some(seat) = table.seats.get(seat) {
         change(&mut lock(&seat.shared).input);
     }
 }
 
 /// Walks a player to a place, in metres east and north of the start.
-fn walk_to(table: &mut Table, seat: usize, to: (f64, f64)) -> Result<(), String> {
+pub(super) fn walk_to(table: &mut Table, seat: usize, to: (f64, f64)) -> Result<(), String> {
     for _ in 0..(WITHIN_S * RATE_HZ) as u32 {
         let (east_m, _, north_m) = place(table, seat)?;
         let (east, north) = (to.0 - east_m, to.1 - north_m);

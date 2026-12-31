@@ -560,3 +560,6 @@ core crate, and any exception to the engineering standards.
 | [1225](1225-solar-panels-on-roofs.md) | Some houses have solar panels |
 | [1230](1230-nobody-reaches-through-a-deck.md) | Nobody reaches through a deck to what stands under it |
 | [1231](1231-a-screen-has-what-a-prompt-asks-for.md) | A screen has a button for every letter a prompt asks for |
+| [1240](1240-a-playground-is-a-frame-and-what-moves-in-it.md) | A playground is a frame and what moves in it |
+| [1241](1241-a-tree-is-climbed-to-its-first-branch.md) | A tree is climbed to its first branch, and one sits there |
+| [1242](1242-flowers-are-picked-from-what-is-drawn.md) | Flowers are picked from what is drawn |
