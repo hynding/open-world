@@ -2697,10 +2697,8 @@ impl PlayServer {
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
         let prompt = at_feet.or_else(|| self.order_prompt(peer, player));
         let prompt = prompt.or_else(|| self.hall_prompt(player));
-        if let Some(prompt) = prompt
-            .or_else(|| self.sitter_prompt(player))
-            .or_else(|| self.drawer_prompt(player, seconds))
-        {
+        let prompt = prompt.or_else(|| self.sitter_prompt(player));
+        if let Some(prompt) = prompt.or_else(|| self.drawer_prompt(player, seconds)) {
             return Some(prompt);
         }
         self.town

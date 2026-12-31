@@ -20,7 +20,7 @@ const MOSTLY_ZERO_IN_WEATHER: [usize; 17] = [
 /// How many numbers a weather has.
 const WEATHER_NUMBERS: usize = 25;
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 96;
+pub const PLAY_FORMAT_VERSION: u32 = 97;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
