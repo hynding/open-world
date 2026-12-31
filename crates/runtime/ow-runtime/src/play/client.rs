@@ -1,6 +1,7 @@
 //! The client side of play: the player's controls and the camera that
 //! follows them.
 
+use super::chase::Chase;
 use super::film::Film;
 use crate::{Spelling, Steering};
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, LEANS_OUT_M, Surroundings};
@@ -71,6 +72,10 @@ const ROUND_RAD_S: f64 = 3.0;
 const SHOULDER_M: f64 = 0.62;
 const SHOULDER_M_S: f64 = 2.5;
 const SHOULDER_DISTANCE: f64 = 0.72;
+/// A wall that brings the camera this near to a player on foot, in metres, has it look past them
+/// too, or their head hides whom they came to see. It goes back behind them from farther off.
+const CLOSE_M: f64 = 2.0;
+const CLOSE_NO_MORE_M: f64 = 2.8;
 /// The longest name that can be typed into the search, in characters.
 const MAX_SEARCH_CHARS: usize = 40;
 
@@ -205,12 +210,16 @@ pub struct PlayControls {
     towed_m: f64,
     /// How far right of the player it looks past them now, in metres.
     aside_m: f64,
+    /// Whether a wall has brought it close behind them.
+    is_close: bool,
     /// Whether the player looks at themselves, from ahead.
     shows_self: bool,
     /// How fast the view turns against how fast it usually does.
     turns: f64,
     /// The heading of what carried the player when last told, in radians.
     carried_rad: Option<f64>,
+    /// What keeps the view behind the vehicle they are in.
+    chase: Chase,
     held: Held,
     /// Whether the mouse may look around with no button held, in this frame.
     pointer_free: bool,
@@ -277,9 +286,11 @@ impl PlayControls {
             low_m: 0.0,
             towed_m: 0.0,
             aside_m: 0.0,
+            is_close: false,
             shows_self: false,
             turns: 1.0,
             carried_rad: None,
+            chase: Chase::default(),
             held: Held::default(),
             pointer_free: false,
             pointer_looks: false,
@@ -451,6 +462,21 @@ impl PlayControls {
         self.carried_rad = heading_rad;
     }
 
+    /// Keeps the view behind what the player drives, rides or sits in, given its compass heading
+    /// in radians and its speed in metres per second, unless they are looking about.
+    pub(crate) fn chase(
+        &mut self,
+        activity: PlayerActivity,
+        (heading_rad, speed_m_s): (f64, f64),
+        elapsed_s: f64,
+    ) {
+        if self.held.pointer {
+            self.chase.looked();
+        }
+        let vehicle = (heading_rad, speed_m_s);
+        (self.chase).follow(&mut self.rig, activity, vehicle, elapsed_s);
+    }
+
     /// Has the view turn so fast from now on, as a multiple of how fast it usually does: slower
     /// for whoever looks through a telescope.
     pub fn set_turning(&mut self, turns: f64) {
@@ -529,7 +555,7 @@ impl PlayControls {
 
     /// Takes in a frame's input and returns the message for the server.
     pub fn handle(&mut self, input: &[InputEvent], elapsed_seconds: f64) -> PlayerInput {
-        let before = self.rig.heading_rad;
+        let looked = (self.rig.heading_rad, self.rig.pitch_rad);
         for event in input {
             match *event {
                 InputEvent::Key { key, pressed } if self.typing.is_some() => {
@@ -632,6 +658,9 @@ impl PlayControls {
             steering.turn_rad * self.turns,
             steering.tilt_rad * self.turns,
         );
+        if (self.rig.heading_rad, self.rig.pitch_rad) != looked {
+            self.chase.looked();
+        }
         self.sequence = self.sequence.wrapping_add(1);
         PlayerInput {
             sequence: self.sequence,
@@ -639,7 +668,7 @@ impl PlayControls {
                 .clamp(-1.0, 1.0),
             right: (axis(self.held.right, self.held.left) as f32 + steering.right).clamp(-1.0, 1.0),
             heading_rad: self.rig.heading_rad as f32,
-            looked_rad: ow_math::wrap_angle(self.rig.heading_rad - before) as f32,
+            looked_rad: ow_math::wrap_angle(self.rig.heading_rad - looked.0) as f32,
             sprint: self.held.sprint,
             jump: self.held.jump,
             crouch: self.held.crouch,
@@ -758,7 +787,7 @@ impl PlayControls {
                 0.0
             };
             (LEANS_OUT_M + more_m) * room.leans.signum()
-        } else if room.looks_past && rig.kind == CameraKind::ThirdPerson {
+        } else if (room.looks_past || self.is_close) && rig.kind == CameraKind::ThirdPerson {
             SHOULDER_M
         } else {
             0.0
@@ -799,6 +828,13 @@ impl PlayControls {
         }
         let eased = self.drawn_out + BACK_OUT_PER_S * room.elapsed_s.max(0.0);
         self.drawn_out = open.min(eased);
+        let near_m = open * rig.distance_m / (1.0 - (1.0 - SHOULDER_DISTANCE) * past);
+        let limit_m = if self.is_close {
+            CLOSE_NO_MORE_M
+        } else {
+            CLOSE_M
+        };
+        self.is_close = !free && activity == PlayerActivity::OnFoot && near_m < limit_m;
         if !free {
             rig.distance_m *= self.drawn_out;
         }
@@ -973,6 +1009,15 @@ mod tests {
         assert!(beside_m(true, Some(0.1)) < 0.01, "there is a wall");
         beside_m(false, None);
         assert!(beside_m(false, None).abs() < 0.01, "and it goes back");
+        // A wall close behind them puts their head before whom they look at.
+        for _ in 0..3 {
+            beside_m(false, Some(1.9));
+        }
+        assert!(beside_m(false, Some(1.9)) > 0.5, "it looks past them there");
+        for _ in 0..20 {
+            beside_m(false, None);
+        }
+        assert!(beside_m(false, None).abs() < 0.01, "and not in the open");
     }
 
     #[test]

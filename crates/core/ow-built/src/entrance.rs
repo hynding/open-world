@@ -548,7 +548,10 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
     let front = wall_on(streets, first, corners, shortest_m, false);
     let alley = house
         .then(|| wall_on(streets, first, corners, GARAGE_WALL_M, true))
-        .flatten();
+        .flatten()
+        // A wall may look on a street and on an alley. The front door goes there, and the garage
+        // beside it if there is room, not over it.
+        .filter(|alley| front.is_none_or(|front| front.from != alley.from));
     let mut doors = Doors {
         house,
         alley: alley.map(|wall| (wall, wall.length_m / 2.0, GARAGE_M)),
@@ -1699,6 +1702,26 @@ pub(crate) mod tests {
             .filter(|normal| Vec3::from_array(**normal).dot(north.as_vec3()) > 0.9)
             .count();
         assert_eq!(behind, 5 * 4);
+    }
+
+    #[test]
+    fn a_garage_is_never_painted_over_the_front_door() {
+        let mut tile = street();
+        let mut alley = tile.roads[0].clone();
+        alley.kind = RoadKind::Service;
+        for point in &mut alley.points {
+            // Between the street and the house, whose wall looks on both.
+            point.point.latitude_deg += 3.0 / METRES_PER_DEGREE;
+        }
+        tile.roads.push(alley);
+        let streets = Streets::of(&tile).unwrap();
+        let building = &tile.buildings[0];
+        let site = Site::at(building.footprint[0], f64::from(building.base_m));
+        let doors = doors_of(&streets, building, &corners_of(building, &site)).unwrap();
+        assert!(doors.alley.is_none());
+        let (_, front_m, front) = doors.front.unwrap();
+        let (_, garage_m, garage) = doors.garage.unwrap();
+        assert!((front_m - garage_m).abs() > f64::midpoint(front.0, garage.0));
     }
 
     #[test]

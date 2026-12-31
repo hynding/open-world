@@ -13,13 +13,14 @@ use super::company::on_foot;
 use super::work::{roughly, way};
 use super::{Panel, REACH_HEIGHT_M, TALK_REACH_M, apart, offset};
 use crate::play::Digest;
+use crate::play::server::equipment::lying_look;
 use crate::play::server::phone::Page;
 use crate::play::server::{DECK_WAIT_TICKS, PlayConfig, PlayServer, Player, deck_under};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::{Composure, Deed};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{Transform, Vec3};
+use ow_math::Vec3;
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
@@ -41,13 +42,20 @@ const GONE_BEYOND_M: f64 = 220.0;
 const THING_REACH_M: f64 = 2.5;
 /// How large something that lies about is shown, in metres, and its colour:
 /// larger than a ring is, to be found by eye.
-const THING_M: f32 = 0.22;
-const THING_COLOR: [f32; 4] = [1.0, 0.72, 0.12, 1.0];
+const THING_LOOK: Appearance = Appearance::Primitive {
+    shape: PrimitiveShape::Sphere,
+    size: Vec3::new(0.22, 0.22, 0.22),
+    color: [1.0, 0.72, 0.12, 1.0],
+};
 /// How far beside a player whoever goes along with them is put out, in metres.
 const BESIDE_M: f64 = 1.2;
 /// How far from where they belong whoever offers a mission may stand and need
 /// not go back there, in metres.
 const AT_HOME_M: f64 = 6.0;
+/// How near a player must come for whoever offers a mission to look at them, in metres, and how
+/// fast people turn to whom they talk to, in radians per second.
+const LOOKS_WITHIN_M: f64 = 9.0;
+const TURNS_RAD_S: f64 = 3.5;
 /// How long a player is told how a mission ended, in seconds.
 const ENDING_FOR_S: f64 = 14.0;
 /// How long something said to a player is shown, in seconds.
@@ -193,6 +201,14 @@ pub(in crate::play::server) struct Jobs {
     ending: Option<(String, String, f64)>,
 }
 
+/// What a player has to do for work they have taken on.
+pub(in crate::play::server) struct WorkTold {
+    pub(super) title: String,
+    pub(super) text: String,
+    /// Where it is, if it is somewhere.
+    pub(super) at: Option<Geodetic>,
+}
+
 /// What a player is told of what there is to do.
 pub(in crate::play::server) struct Task {
     pub(in crate::play::server) title: String,
@@ -320,6 +336,11 @@ impl Missions {
 }
 
 impl Jobs {
+    /// Whether a player is told at a second of play how their last mission ended.
+    pub(super) fn is_told_ending(&self, seconds: f64) -> bool {
+        (self.ending.as_ref()).is_some_and(|(.., until_s)| seconds < *until_s)
+    }
+
     /// What was kept of somebody's missions, but for the one they are on.
     pub(in crate::play::server) fn kept(done: &[(String, String)]) -> Self {
         Self {
@@ -354,11 +375,12 @@ impl Player {
         }
     }
 
-    /// Where there is to be a marker for them, who are `on` this mission: a latitude and a
-    /// longitude in degrees.
+    /// Where there is to be a marker for them, who are `on` this mission or else have `work`:
+    /// a latitude and a longitude in degrees.
     pub(in crate::play::server) fn marked(
         &self,
         on: Option<&OnMission>,
+        work: Option<&WorkTold>,
         missions: &Missions,
     ) -> Option<(f64, f64)> {
         if let Some(on) = on {
@@ -368,12 +390,21 @@ impl Player {
         if let Some(at) = sought.and_then(Offer::giver_at) {
             return Some((at.latitude_deg(), at.longitude_deg()));
         }
+        if let Some(at) = work.and_then(|work| work.at) {
+            return Some((at.latitude_deg(), at.longitude_deg()));
+        }
         let (latitude_deg, longitude_deg, _) = self.runner.target()?;
         Some((latitude_deg, longitude_deg))
     }
 
     /// What they, who are `on` this mission, are told there is to do, at a second of play.
-    pub(in crate::play::server) fn task(&self, on: Option<&OnMission>, seconds: f64) -> Task {
+    /// What there is to do for `work` comes after a mission.
+    pub(in crate::play::server) fn task(
+        &self,
+        on: Option<&OnMission>,
+        work: Option<WorkTold>,
+        seconds: f64,
+    ) -> Task {
         let here = (self.place.latitude_deg(), self.place.longitude_deg());
         if let Some(on) = on {
             let step = on.runner.current_step().map_or(0, |step| step as u16 + 1);
@@ -390,6 +421,14 @@ impl Player {
                 title: title.clone(),
                 text: text.clone(),
                 progress: 1.0,
+                step: (0, 0),
+            };
+        }
+        if let Some(work) = work {
+            return Task {
+                title: work.title,
+                text: work.text,
+                progress: 0.0,
                 step: (0, 0),
             };
         }
@@ -698,6 +737,8 @@ impl PlayServer {
             cast: Vec::new(),
         });
         player.jobs.seeks = None;
+        // What they called out has been answered.
+        player.said = None;
         player.panel = Panel::Job;
         true
     }
@@ -1096,6 +1137,12 @@ impl PlayServer {
             }
         }
         self.put_back_props(Some(peer), self.config.ocean.level_m(), context);
+        // Everybody stands where they stood, and is not looked for where it went wrong.
+        let known = (self.players.get(&peer)).and_then(|player| self.known_in(peer, index, player));
+        let on = (self.players.get_mut(&peer)).and_then(|player| player.jobs.on.as_mut());
+        if let (Some(on), Some(known)) = (on, known) {
+            on.runner.know(known);
+        }
     }
 
     /// A mission is over.
@@ -1407,8 +1454,35 @@ impl PlayServer {
         self.take_mission_news(peer, peer, context);
     }
 
-    /// Has everybody with a part who is on their way somewhere go on.
+    /// Whom each of those with a part who stand look at, by their number: whoever talks to
+    /// them, or whoever they have called to and who comes near.
+    fn looked_at(&self) -> BTreeMap<u64, Geodetic> {
+        let mut looked_at = BTreeMap::new();
+        for player in self.players.values() {
+            let talk = (self.on_job(player)).filter(|_| player.panel == Panel::Job);
+            let with = talk.and_then(|on| Some((on.index, on.runner.talk()?.0)));
+            for (index, offer) in self.missions.offers.iter().enumerate() {
+                for (member, role) in offer.cast.iter().enumerate() {
+                    let Some(spot) = role.spot else {
+                        continue;
+                    };
+                    let talks = with == Some((index, member));
+                    let awaits = offer.by.is_none() && member == offer.giver;
+                    let is_near = apart(spot.at, player.place).0 <= LOOKS_WITHIN_M;
+                    if talks || awaits && is_near && !looked_at.contains_key(&role.id) {
+                        looked_at.insert(role.id, player.place);
+                    }
+                }
+            }
+        }
+        looked_at
+    }
+
+    /// Has everybody with a part who is on their way somewhere go on, and those who stand turn
+    /// to whom they have to do with.
     fn move_cast(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let looked_at = self.looked_at();
+        let sent_m_s = self.missions.rules.sent_walks_m_s;
         for person in &mut self.town.people {
             if !person.stays_in_part() || person.composure.is_down() || person.composure.is_held() {
                 continue;
@@ -1424,6 +1498,10 @@ impl PlayServer {
             };
             let Does::Goes(places) = &mut role.does else {
                 person.poses = role.pose;
+                let whom = looked_at.get(&person.id);
+                if let Some(whom) = whom.filter(|_| role.pose == Pose::Stands) {
+                    person.turn_toward(*whom, TURNS_RAD_S * dt, context.world);
+                }
                 continue;
             };
             person.poses = Pose::Stands;
@@ -1432,7 +1510,8 @@ impl PlayServer {
                 continue;
             };
             let to = Geodetic::from_degrees(latitude_deg, longitude_deg, person.place.height_m);
-            if person.go_toward(to, dt, &self.ground, context.world) {
+            let pace = (sent_m_s / person.walker.speed_m_s.max(0.1)).max(1.0);
+            if person.go_toward(to, dt * pace, &self.ground, context.world) {
                 places.pop_front();
             }
         }
@@ -1581,15 +1660,16 @@ impl PlayServer {
                         let Some(at) = self.footing(at, thing.deck_m, &mut 0, physics) else {
                             continue;
                         };
-                        let up_m = f64::from(THING_M) * 0.5;
+                        let like = thing.like.as_ref();
+                        let item = like.and_then(|like| self.town.catalogue.get(like));
+                        let look = item.map_or(THING_LOOK, lying_look);
+                        let up_m = match &look {
+                            Appearance::Primitive { size, .. } => f64::from(size.y) * 0.5,
+                            _ => 0.0,
+                        };
                         let middle =
                             Geodetic::new(at.latitude_rad, at.longitude_rad, at.height_m + up_m);
-                        let look = Appearance::Primitive {
-                            shape: PrimitiveShape::Sphere,
-                            size: Vec3::new(THING_M, THING_M, THING_M),
-                            color: THING_COLOR,
-                        };
-                        let transform = Transform::from_translation(middle.to_ecef());
+                        let transform = PlayServer::person_transform(middle, 0.0);
                         Some(spawn_replicated(context.world, transform, look).0)
                     }
                     _ => continue,
@@ -1785,7 +1865,12 @@ impl PlayServer {
             if let (Some(offer), Some(player)) = (offer, self.players.get_mut(&peer)) {
                 player.jobs.done.remove(&offer.scenario.id);
                 player.jobs.seeks = index;
-                said = format!("A marker shows where {} is.", offer.giver_name());
+                // That is all there is to do on the phone, and the way is before them.
+                let words = format!("A marker shows where {} is.", offer.giver_name());
+                let until = context.clock.simulated_seconds() + TOLD_FOR_S;
+                player.said = Some((words, until));
+                player.panel = Panel::Closed;
+                return;
             }
         }
         if let Some(player) = self.players.get_mut(&peer) {

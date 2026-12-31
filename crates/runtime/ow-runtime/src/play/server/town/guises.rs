@@ -7,13 +7,14 @@ use ow_math::Vec3;
 use ow_session::{Age, Appearance, Feature, Frame, Guise, Print, StandIn};
 
 /// Given names that most often go with one frame or the other. The rest go with either.
-const CURVED: [&str; 19] = [
+const CURVED: [&str; 24] = [
     "Ana", "Carla", "Elena", "Grace", "Imani", "Keiko", "Maya", "Priya", "Rosa", "Tara", "Uma",
-    "Ximena", "Zoe", "Bianca", "Fiona", "Hana", "Jade", "Lena", "Nia",
+    "Ximena", "Zoe", "Bianca", "Fiona", "Hana", "Jade", "Lena", "Nia", "Cleo", "Ines", "June",
+    "Nell", "Odile",
 ];
-const BROAD: [&str; 16] = [
+const BROAD: [&str; 20] = [
     "Ben", "Dev", "Farid", "Hiro", "Jonas", "Luis", "Omar", "Victor", "Yusuf", "Andre", "Cole",
-    "Emeka", "Gabe", "Ivan", "Kofi", "Mateo",
+    "Emeka", "Gabe", "Ivan", "Kofi", "Mateo", "Milo", "Theo", "Vern", "Wes",
 ];
 /// From which age on somebody looks middle-aged, and old, in years.
 const AGES: (u8, u8) = (36, 61);
@@ -119,6 +120,9 @@ mod tests {
             assert_eq!(guise, guise_of(&identity(seed)), "{} changed", who.name);
             if CURVED.contains(&given(&who)) {
                 assert_eq!(guise.frame(), Frame::Curved, "{}", who.name);
+            }
+            if BROAD.contains(&given(&who)) {
+                assert_ne!(guise.frame(), Frame::Curved, "{}", who.name);
             }
             assert_eq!(who.age >= AGES.1, guise.age() == Age::Old);
             heights.push(sized(Vec3::new(0.6, 1.8, 0.6), &guise).y);

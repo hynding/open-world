@@ -23,6 +23,17 @@ const MARKERS_EVERY_TICKS: u64 = 30;
 const MARKER_SIZE_M: (f32, f32) = (40.0, 0.9);
 /// The colour of a marker, as linear red, green and blue.
 const MARKER_COLOR: [f32; 4] = [1.0, 0.32, 0.02, 1.0];
+/// How high over the ground a marker ends, in metres: whoever stands under it is to be seen.
+const MARKER_OVER_M: f64 = 2.4;
+
+/// Whether something is a marker that stands where a player is asked to go.
+pub(crate) fn is_marker(appearance: &Appearance) -> bool {
+    matches!(
+        appearance,
+        Appearance::Primitive { shape: PrimitiveShape::Sphere, size, color }
+            if *color == MARKER_COLOR && size.y == MARKER_SIZE_M.0
+    )
+}
 /// The least depth of water a boat is put out in, in metres.
 const BOAT_NEEDS_M: f64 = 0.8;
 /// How far from its place a vehicle may be found and still be left there
@@ -514,9 +525,11 @@ impl PlayServer {
     /// takes away those nobody is.
     fn mark_targets(&mut self, sea_m: f64, context: &mut ServerContext<'_>) {
         let mut wanted: Vec<((f64, f64), f64)> = Vec::new();
-        for player in self.players.values() {
+        let seconds = context.clock.simulated_seconds();
+        for (peer, player) in &self.players {
+            let work = self.work_told(*peer, player, seconds);
             if let Some((latitude, longitude)) =
-                player.marked(self.on_mission(player), &self.missions)
+                player.marked(self.on_mission(player), work.as_ref(), &self.missions)
                 && !wanted.iter().any(|(at, _)| *at == (latitude, longitude))
             {
                 wanted.push(((latitude, longitude), player.place.height_m));
@@ -542,7 +555,7 @@ impl PlayServer {
             let middle = Geodetic::new(
                 at.latitude_rad,
                 at.longitude_rad,
-                foot_m + f64::from(tall) * 0.5,
+                foot_m + MARKER_OVER_M + f64::from(tall) * 0.5,
             );
             let frame = LocalFrame::at(middle);
             let transform = Transform::from_translation(frame.origin)
