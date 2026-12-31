@@ -1,8 +1,9 @@
 //! The names of the models.
 
 use crate::models::{
-    balls, dress, fixtures, food, gear, home, house, living, pantry, pavement, pier, play, public,
-    rooms, sand, shelf, street, tools, trade, wear, workshop, yard,
+    attire, balls, civic, decor, dress, dwelling, fixtures, food, gadgets, gear, home, house, kerb,
+    larder, leisure, living, pantry, pastimes, pavement, pier, play, public, rooms, sand, serving,
+    shed, shelf, street, tools, trade, wear, workshop, worktop, yard,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -738,6 +739,547 @@ props! {
     GameCabinet "game-cabinet" (0.75, 1.85, 0.74) pier::game_cabinet;
     /// A sign to give way on its post: a triangle that stands on its point.
     GiveWaySign "give-way-sign" (0.824, 2.976, 0.075) street::give_way_sign;
+    // The third library.
+    /// A pear with its leaf.
+    Pear "pear" (0.072, 0.104, 0.07) larder::pear;
+    /// A bunch of grapes.
+    Grapes "grapes" (0.098, 0.058, 0.186) larder::grapes;
+    /// Strawberries in an open box.
+    Strawberries "strawberries" (0.174, 0.09, 0.124) larder::strawberries;
+    /// An avocado and half of another.
+    Avocados "avocados" (0.148, 0.067, 0.092) larder::avocados;
+    /// Six tomatoes on their vine.
+    Tomatoes "tomatoes" (0.191, 0.07, 0.116) larder::tomatoes;
+    /// Three ears of corn.
+    Corn "corn" (0.186, 0.047, 0.221) larder::corn;
+    /// A head of broccoli.
+    Broccoli "broccoli" (0.152, 0.145, 0.152) larder::broccoli;
+    /// Three peppers.
+    Peppers "peppers" (0.177, 0.105, 0.157) larder::peppers;
+    /// Mushrooms in an open box.
+    Mushrooms "mushrooms" (0.174, 0.079, 0.124) larder::mushrooms;
+    /// A packet of spaghetti.
+    Pasta "pasta" (0.08, 0.26, 0.045) larder::pasta;
+    /// A bag of flour.
+    Flour "flour" (0.111, 0.186, 0.074) larder::flour;
+    /// A jar of honey.
+    Honey "honey" (0.091, 0.111, 0.093) larder::honey;
+    /// A bottle of olive oil.
+    OliveOil "olive-oil" (0.06, 0.27, 0.065) larder::olive_oil;
+    /// Six jars of spices in a rack.
+    SpiceJars "spice-jars" (0.208, 0.23, 0.061) larder::spice_jars;
+    /// A tin of fish.
+    FishTin "fish-tin" (0.108, 0.03, 0.064) larder::fish_tin;
+    /// Butter on a dish with a knife.
+    Butter "butter" (0.184, 0.073, 0.1) larder::butter;
+    /// Four pots of yogurt.
+    Yogurts "yogurts" (0.142, 0.072, 0.144) larder::yogurts;
+    /// A box of tea.
+    TeaBox "tea-box" (0.15, 0.102, 0.082) larder::tea_box;
+    /// A bar of chocolate.
+    Chocolate "chocolate" (0.082, 0.021, 0.165) larder::chocolate;
+    /// A glass jar of sweets.
+    SweetJar "sweet-jar" (0.132, 0.217, 0.132) larder::sweet_jar;
+    /// A tub of popcorn.
+    Popcorn "popcorn" (0.14, 0.214, 0.14) larder::popcorn;
+    /// A pretzel on a paper.
+    Pretzel "pretzel" (0.18, 0.043, 0.15) larder::pretzel;
+    /// Four muffins in a tin.
+    Muffins "muffins" (0.2, 0.082, 0.2) larder::muffins;
+    /// A plate of cookies.
+    Cookies "cookies" (0.24, 0.054, 0.24) larder::cookies;
+    /// Six macarons in a box.
+    Macarons "macarons" (0.224, 0.052, 0.064) larder::macarons;
+    /// Lollipops in a block of wood.
+    Lollipops "lollipops" (0.22, 0.229, 0.1) larder::lollipops;
+    /// An ice cream with two scoops, in a stand.
+    IceCreamCone "ice-cream-cone" (0.09, 0.271, 0.09) larder::ice_cream_cone;
+    /// Sushi on a board.
+    Sushi "sushi" (0.27, 0.059, 0.15) larder::sushi;
+    /// Three tacos on a plate.
+    Tacos "tacos" (0.25, 0.073, 0.25) larder::tacos;
+    /// Noodles in a deep bowl.
+    Noodles "noodles" (0.251, 0.095, 0.197) larder::noodles;
+    /// A steak with potatoes and beans.
+    Steak "steak" (0.28, 0.047, 0.28) larder::steak;
+    /// A bowl of salad.
+    Salad "salad" (0.26, 0.13, 0.256) larder::salad;
+    /// A pile of pancakes with syrup.
+    Pancakes "pancakes" (0.25, 0.095, 0.25) larder::pancakes;
+    /// Fries in a sleeve of card.
+    Fries "fries" (0.12, 0.161, 0.046) larder::fries;
+    /// A roast chicken on a dish.
+    RoastChicken "roast-chicken" (0.38, 0.142, 0.26) larder::roast_chicken;
+    /// Fried eggs with bacon and toast.
+    Breakfast "breakfast" (0.26, 0.046, 0.26) larder::breakfast;
+    /// A glass of beer.
+    BeerGlass "beer-glass" (0.115, 0.156, 0.083) larder::beer_glass;
+    /// Six bottles in a carrier.
+    SixPack "six-pack" (0.206, 0.262, 0.146) larder::six_pack;
+    /// A bottle in a bucket of ice.
+    Champagne "champagne" (0.207, 0.348, 0.2) larder::champagne;
+    /// A milkshake with cream.
+    Milkshake "milkshake" (0.08, 0.246, 0.08) larder::milkshake;
+    /// A jug of lemonade with a glass.
+    Lemonade "lemonade" (0.248, 0.192, 0.11) larder::lemonade;
+    /// Bottles of water wrapped together.
+    WaterPack "water-pack" (0.276, 0.269, 0.144) larder::water_pack;
+    /// A cocktail with a paper umbrella.
+    Cocktail "cocktail" (0.145, 0.175, 0.114) larder::cocktail;
+    /// A cup of coffee on its saucer.
+    Latte "latte" (0.16, 0.071, 0.163) larder::latte;
+    /// A small box of juice with a straw.
+    JuiceBox "juice-box" (0.054, 0.15, 0.045) larder::juice_box;
+    /// A bed with four posts and a cloth over its head.
+    PosterBed "poster-bed" (1.5, 1.8, 1.99) dwelling::poster_bed;
+    /// A low bed of boards.
+    SlatBed "slat-bed" (1.5, 1.0, 1.99) dwelling::slat_bed;
+    /// A sofa of woven cane.
+    WickerSofa "wicker-sofa" (1.86, 0.815, 0.805) dwelling::wicker_sofa;
+    /// A sofa with buttons and high arms.
+    ButtonSofa "button-sofa" (1.87, 0.823, 0.85) dwelling::button_sofa;
+    /// A deep chair with its footrest out.
+    Recliner "recliner" (0.91, 1.12, 1.24) dwelling::recliner;
+    /// A bag of beans to sink into.
+    Beanbag "beanbag" (0.815, 0.75, 0.807) dwelling::beanbag;
+    /// A round stool for the feet.
+    Footstool "footstool" (0.557, 0.408, 0.56) dwelling::footstool;
+    /// A chair for a table.
+    DiningChair "dining-chair" (0.43, 0.943, 0.483) dwelling::dining_chair;
+    /// A baby's chair with a tray.
+    HighChair "high-chair" (0.512, 1.06, 0.586) dwelling::high_chair;
+    /// A table of glass with a vase.
+    GlassTable "glass-table" (1.4, 1.01, 0.8) dwelling::glass_table;
+    /// A table with a bench on either side.
+    BenchTable "bench-table" (1.4, 0.845, 0.8) dwelling::bench_table;
+    /// A wardrobe with a mirror.
+    MirrorWardrobe "mirror-wardrobe" (1.6, 2.0, 0.59) dwelling::mirror_wardrobe;
+    /// A cabinet with china behind glass.
+    ChinaCabinet "china-cabinet" (1.0, 1.8, 0.3) dwelling::china_cabinet;
+    /// A long low cupboard with a lamp on it.
+    Sideboard "sideboard" (1.5, 1.11, 0.44) dwelling::sideboard;
+    /// Shoes on two shelves.
+    ShoeRack "shoe-rack" (0.86, 0.575, 0.32) dwelling::shoe_rack;
+    /// A trolley with bottles and glasses.
+    BarCart "bar-cart" (0.753, 1.01, 0.45) dwelling::bar_cart;
+    /// A table with a mirror, and its stool.
+    DressingTable "dressing-table" (1.0, 1.45, 0.65) dwelling::dressing_table;
+    /// An open chest full of toys.
+    ToyChest "toy-chest" (0.76, 0.785, 0.5) dwelling::toy_chest;
+    /// A kitchen with a deep sink and open shelves.
+    FarmKitchen "farm-kitchen" (2.4, 2.1, 0.607) dwelling::farm_kitchen;
+    /// A cooker with an oven.
+    Cooker "cooker" (0.6, 1.07, 0.635) dwelling::cooker;
+    /// An open dishwasher with plates in it.
+    Dishwasher "dishwasher" (0.6, 0.85, 1.07) dwelling::dishwasher;
+    /// A dryer with folded clothes on it.
+    TumbleDryer "tumble-dryer" (0.6, 1.05, 0.626) dwelling::tumble_dryer;
+    /// An ironing board with an iron.
+    IroningBoard "ironing-board" (1.27, 1.13, 0.354) dwelling::ironing_board;
+    /// A vacuum cleaner.
+    VacuumCleaner "vacuum-cleaner" (0.3, 1.19, 0.479) dwelling::vacuum_cleaner;
+    /// A fan on a stand.
+    ElectricFan "electric-fan" (0.44, 1.26, 0.4) dwelling::electric_fan;
+    /// An iron stove with a fire in it.
+    WoodStove "wood-stove" (0.58, 2.01, 0.481) dwelling::wood_stove;
+    /// A sewing machine on its table.
+    SewingTable "sewing-table" (0.9, 1.05, 0.429) dwelling::sewing_table;
+    /// A mirror with rays round it, at the height of eyes.
+    SunMirror "sun-mirror" (0.72, 0.72, 0.038) decor::sun_mirror;
+    /// A poster of a wave, at the height of eyes.
+    SurfPoster "surf-poster" (0.6, 0.84, 0.028) decor::surf_poster;
+    /// A woven cloth on a rod, at the height of eyes.
+    Tapestry "tapestry" (1.0, 0.792, 0.045) decor::tapestry;
+    /// Five painted plates, at the height of eyes.
+    WallPlates "wall-plates" (0.82, 0.478, 0.02) decor::wall_plates;
+    /// A clock with a bird in it, at the height of eyes.
+    CuckooClock "cuckoo-clock" (0.403, 0.785, 0.217) decor::cuckoo_clock;
+    /// A lamp on a wall, at the height of eyes.
+    WallLamp "wall-lamp" (0.19, 0.3, 0.214) decor::wall_lamp;
+    /// Hooks with keys and a hat, at the height of eyes.
+    KeyRack "key-rack" (0.7, 0.475, 0.159) decor::key_rack;
+    /// A calendar, at the height of eyes.
+    Calendar "calendar" (0.34, 0.596, 0.022) decor::calendar;
+    /// Three pictures that make one, at the height of eyes.
+    ThreePictures "three-pictures" (0.99, 0.6, 0.037) decor::three_pictures;
+    /// A tall clock with a pendulum.
+    GrandfatherClock "grandfather-clock" (0.5, 2.06, 0.308) decor::grandfather_clock;
+    /// Posts for a cat to climb and scratch.
+    CatTree "cat-tree" (0.67, 1.41, 0.507) decor::cat_tree;
+    /// A plant with stiff upright leaves.
+    SnakePlant "snake-plant" (0.387, 1.2, 0.387) decor::snake_plant;
+    /// A small tree with broad leaves.
+    RubberPlant "rubber-plant" (0.722, 1.57, 0.618) decor::rubber_plant;
+    /// An orchid in flower.
+    Orchid "orchid" (0.405, 0.565, 0.28) decor::orchid;
+    /// A tiny old tree in a tray.
+    Bonsai "bonsai" (0.359, 0.36, 0.2) decor::bonsai;
+    /// Three fat little plants in pots.
+    Succulents "succulents" (0.31, 0.095, 0.088) decor::succulents;
+    /// A bird in a cage on a stand.
+    BirdCage "bird-cage" (0.4, 1.49, 0.4) decor::bird_cage;
+    /// Moss and ferns under glass.
+    Terrarium "terrarium" (0.27, 0.31, 0.267) decor::terrarium;
+    /// A mixer with its bowl.
+    StandMixer "stand-mixer" (0.239, 0.355, 0.376) worktop::stand_mixer;
+    /// A press for coffee.
+    CoffeePress "coffee-press" (0.152, 0.256, 0.105) worktop::coffee_press;
+    /// Plates and cups that dry in a rack.
+    DishRack "dish-rack" (0.46, 0.266, 0.32) worktop::dish_rack;
+    /// Spoons and a whisk in a jar.
+    Utensils "utensils" (0.155, 0.388, 0.119) worktop::utensils;
+    /// A board with bread and a knife.
+    CuttingBoard "cutting-board" (0.38, 0.092, 0.25) worktop::cutting_board;
+    /// A bowl of fruit.
+    FruitBowl "fruit-bowl" (0.3, 0.212, 0.297) worktop::fruit_bowl;
+    /// Four glasses for wine.
+    WineGlasses "wine-glasses" (0.181, 0.19, 0.179) worktop::wine_glasses;
+    /// Scales with a dish.
+    KitchenScales "kitchen-scales" (0.24, 0.218, 0.238) worktop::kitchen_scales;
+    /// A wok with vegetables in it.
+    Wok "wok" (0.35, 0.139, 0.568) worktop::wok;
+    /// Toothbrushes in a cup.
+    Toothbrushes "toothbrushes" (0.117, 0.198, 0.134) worktop::toothbrushes;
+    /// Rolls of paper in a pile.
+    ToiletRolls "toilet-rolls" (0.232, 0.202, 0.115) worktop::toilet_rolls;
+    /// Three bottles for the hair.
+    Shampoo "shampoo" (0.186, 0.2, 0.04) worktop::shampoo;
+    /// A bottle of scent.
+    Perfume "perfume" (0.107, 0.11, 0.035) worktop::perfume;
+    /// A duck for the bath.
+    RubberDuck "rubber-duck" (0.09, 0.116, 0.148) worktop::rubber_duck;
+    /// A dryer for hair on its stand.
+    BlowDryer "blow-dryer" (0.133, 0.215, 0.186) worktop::blow_dryer;
+    /// A brush and a comb.
+    Hairbrush "hairbrush" (0.157, 0.04, 0.232) worktop::hairbrush;
+    /// Scales to stand on.
+    BathScales "bath-scales" (0.31, 0.05, 0.31) worktop::bath_scales;
+    /// Folded towels with a sponge and a brush.
+    BathSet "bath-set" (0.3, 0.213, 0.222) worktop::bath_set;
+    /// A tablet on a stand.
+    Tablet "tablet" (0.25, 0.184, 0.103) gadgets::tablet;
+    /// A game console with two controllers.
+    GameConsole "game-console" (0.335, 0.065, 0.325) gadgets::game_console;
+    /// A printer with a page coming out.
+    Printer "printer" (0.42, 0.366, 0.481) gadgets::printer;
+    /// A computer with its screen and keys.
+    DesktopComputer "desktop-computer" (0.72, 0.48, 0.375) gadgets::desktop_computer;
+    /// A projector for films.
+    Projector "projector" (0.3, 0.128, 0.257) gadgets::projector;
+    /// A small aircraft with four rotors.
+    Drone "drone" (0.437, 0.12, 0.454) gadgets::drone;
+    /// A lamp with wax that rises in it.
+    LavaLamp "lava-lamp" (0.12, 0.354, 0.118) gadgets::lava_lamp;
+    /// A lamp with a jointed arm.
+    DeskLamp "desk-lamp" (0.17, 0.433, 0.301) gadgets::desk_lamp;
+    /// A telephone on its charger.
+    MobilePhone "mobile-phone" (0.08, 0.158, 0.079) gadgets::mobile_phone;
+    /// A house in the snow in a ball of glass.
+    SnowGlobe "snow-globe" (0.116, 0.132, 0.116) gadgets::snow_globe;
+    /// A box with a dancer in it.
+    MusicBox "music-box" (0.201, 0.197, 0.169) gadgets::music_box;
+    /// A clock for the shelf over a fire.
+    MantelClock "mantel-clock" (0.34, 0.22, 0.132) gadgets::mantel_clock;
+    /// An open box with rings and pearls.
+    JewelleryBox "jewellery-box" (0.24, 0.234, 0.221) gadgets::jewellery_box;
+    /// An old typewriter with a page in it.
+    Typewriter "typewriter" (0.407, 0.335, 0.34) gadgets::typewriter;
+    /// A model of a ship under sail.
+    ModelShip "model-ship" (0.396, 0.34, 0.11) gadgets::model_ship;
+    /// A pig to save coins in.
+    PiggyBank "piggy-bank" (0.116, 0.155, 0.213) gadgets::piggy_bank;
+    /// A glass with sand that runs.
+    Hourglass "hourglass" (0.096, 0.17, 0.095) gadgets::hourglass;
+    /// A cup won at something.
+    Trophy "trophy" (0.217, 0.264, 0.138) gadgets::trophy;
+    /// A flat machine that cleans floors.
+    RobotCleaner "robot-cleaner" (0.34, 0.105, 0.35) gadgets::robot_cleaner;
+    /// A watch on its cushion.
+    Watch "watch" (0.09, 0.098, 0.096) attire::watch;
+    /// A necklace on a dummy's neck.
+    Necklace "necklace" (0.162, 0.235, 0.126) attire::necklace;
+    /// A pair of shoes with high heels.
+    HighHeels "high-heels" (0.184, 0.134, 0.263) attire::high_heels;
+    /// A scarf over a rail.
+    Scarf "scarf" (0.26, 0.443, 0.197) attire::scarf;
+    /// A hat with a wide brim turned up.
+    CowboyHat "cowboy-hat" (0.34, 0.154, 0.4) attire::cowboy_hat;
+    /// Ties on a wheel.
+    Ties "ties" (0.24, 0.582, 0.24) attire::ties;
+    /// A long bag for sport.
+    DuffelBag "duffel-bag" (0.5, 0.339, 0.29) attire::duffel_bag;
+    /// A top with a hood on a stand.
+    Hoodie "hoodie" (0.703, 1.41, 0.336) attire::hoodie;
+    /// Jeans folded in two piles.
+    Jeans "jeans" (0.48, 0.181, 0.282) attire::jeans;
+    /// A skirt with pleats on a stand.
+    Skirt "skirt" (0.566, 1.09, 0.435) attire::skirt;
+    /// A bathing suit on a figure of wood.
+    Swimsuit "swimsuit" (0.34, 1.2, 0.276) attire::swimsuit;
+    /// A pair of slippers.
+    Slippers "slippers" (0.213, 0.081, 0.27) attire::slippers;
+    /// Three socks on a card.
+    Socks "socks" (0.34, 0.33, 0.12) attire::socks;
+    /// Two round boxes for hats.
+    HatBoxes "hat-boxes" (0.374, 0.324, 0.374) attire::hat_boxes;
+    /// A wallet and a belt.
+    Wallet "wallet" (0.244, 0.04, 0.113) attire::wallet;
+    /// A glove to catch with, and its ball.
+    BaseballGlove "baseball-glove" (0.244, 0.275, 0.154) leisure::baseball_glove;
+    /// A bag with golf clubs.
+    GolfBag "golf-bag" (0.324, 1.1, 0.523) leisure::golf_bag;
+    /// Two hockey sticks and a puck.
+    HockeySticks "hockey-sticks" (1.05, 1.33, 0.152) leisure::hockey_sticks;
+    /// A board for the snow on its rest.
+    Snowboard "snowboard" (0.28, 1.53, 0.275) leisure::snowboard;
+    /// A dartboard in its cabinet, at the height of eyes.
+    Dartboard "dartboard" (1.08, 0.56, 0.193) leisure::dartboard;
+    /// Ten pins and a ball.
+    BowlingSet "bowling-set" (0.628, 0.38, 0.605) leisure::bowling_set;
+    /// A table for table tennis.
+    TennisTable "tennis-table" (1.78, 0.912, 2.75) leisure::tennis_table;
+    /// The helmet of a football player.
+    FootballHelmet "football-helmet" (0.242, 0.275, 0.346) leisure::football_helmet;
+    /// A rope to skip with.
+    SkippingRope "skipping-rope" (0.227, 0.06, 0.188) leisure::skipping_rope;
+    /// A box with ice and drinks.
+    CoolBox "cool-box" (0.616, 0.644, 0.366) leisure::cool_box;
+    /// A small stove with a pot.
+    CampStove "camp-stove" (0.283, 0.262, 0.166) leisure::camp_stove;
+    /// A sleeping bag with a pillow.
+    SleepingBag "sleeping-bag" (0.631, 0.24, 1.24) leisure::sleeping_bag;
+    /// A folding chair of cloth.
+    CampChair "camp-chair" (0.67, 0.921, 0.584) leisure::camp_chair;
+    /// A striped chair for the beach.
+    DeckChair "deck-chair" (0.616, 0.96, 0.976) leisure::deck_chair;
+    /// A striped parasol over a towel.
+    BeachParasol "beach-parasol" (1.9, 2.06, 2.25) leisure::beach_parasol;
+    /// A kite on a stand.
+    Kite "kite" (0.72, 1.25, 0.243) leisure::kite;
+    /// A big pistol for water.
+    WaterPistol "water-pistol" (0.092, 0.286, 0.395) leisure::water_pistol;
+    /// Two discs to throw.
+    FlyingDisc "flying-disc" (0.272, 0.259, 0.272) leisure::flying_disc;
+    /// A house for dolls, open at its front.
+    DollHouse "doll-house" (0.74, 0.85, 0.36) pastimes::doll_house;
+    /// A horse on rockers.
+    RockingHorse "rocking-horse" (0.307, 0.882, 0.912) pastimes::rocking_horse;
+    /// A puzzle half done.
+    Jigsaw "jigsaw" (0.5, 0.176, 0.36) pastimes::jigsaw;
+    /// A toy aeroplane with two wings.
+    ToyPlane "toy-plane" (0.34, 0.132, 0.259) pastimes::toy_plane;
+    /// A toy boat with a sail.
+    ToyBoat "toy-boat" (0.1, 0.29, 0.175) pastimes::toy_boat;
+    /// A rabbit of cloth.
+    PlushRabbit "plush-rabbit" (0.194, 0.394, 0.227) pastimes::plush_rabbit;
+    /// A table with little players on rods.
+    FootballTable "football-table" (1.2, 0.904, 1.3) pastimes::football_table;
+    /// A table on which a puck floats.
+    AirHockey "air-hockey" (1.06, 1.46, 2.32) pastimes::air_hockey;
+    /// A hand of cards and some chips.
+    PlayingCards "playing-cards" (0.248, 0.026, 0.157) pastimes::playing_cards;
+    /// A ukulele.
+    Ukulele "ukulele" (0.138, 0.565, 0.072) pastimes::ukulele;
+    /// A violin with its bow.
+    Violin "violin" (0.226, 0.72, 0.068) pastimes::violin;
+    /// A trumpet on its peg.
+    Trumpet "trumpet" (0.14, 0.23, 0.495) pastimes::trumpet;
+    /// A saxophone on its stand.
+    Saxophone "saxophone" (0.24, 0.811, 0.419) pastimes::saxophone;
+    /// An electric guitar on its stand.
+    ElectricGuitar "electric-guitar" (0.317, 0.964, 0.315) pastimes::electric_guitar;
+    /// A box that makes a guitar loud.
+    Amplifier "amplifier" (0.533, 0.541, 0.282) pastimes::amplifier;
+    /// A keyboard on its stand.
+    Synthesizer "synthesizer" (1.0, 0.858, 0.4) pastimes::synthesizer;
+    /// A microphone on a stand.
+    Microphone "microphone" (0.28, 1.53, 0.28) pastimes::microphone;
+    /// Two drums for the hands.
+    Bongos "bongos" (0.394, 0.19, 0.206) pastimes::bongos;
+    /// A pair of pliers.
+    Pliers "pliers" (0.082, 0.021, 0.194) shed::pliers;
+    /// A tape to measure with, pulled out a little.
+    TapeMeasure "tape-measure" (0.044, 0.07, 0.177) shed::tape_measure;
+    /// A level with green tubes.
+    SpiritLevel "spirit-level" (0.612, 0.06, 0.028) shed::spirit_level;
+    /// A saw with a round blade.
+    CircularSaw "circular-saw" (0.18, 0.24, 0.325) shed::circular_saw;
+    /// A machine that smooths wood.
+    Sander "sander" (0.1, 0.133, 0.27) shed::sander;
+    /// Paint brushes in a tin.
+    PaintBrushes "paint-brushes" (0.125, 0.251, 0.108) shed::paint_brushes;
+    /// Small drawers of nails and screws.
+    NailDrawers "nail-drawers" (0.34, 0.32, 0.203) shed::nail_drawers;
+    /// A bench to work at, with a vice and tools.
+    Workbench "workbench" (1.6, 1.52, 0.765) shed::workbench;
+    /// A chest on wheels with many drawers.
+    ToolChest "tool-chest" (0.771, 1.22, 0.492) shed::tool_chest;
+    /// A shovel stuck in the soil.
+    GardenShovel "garden-shovel" (0.34, 1.18, 0.3) shed::garden_shovel;
+    /// Shears for hedges.
+    GardenShears "garden-shears" (0.193, 0.036, 0.505) shed::garden_shears;
+    /// A mower with its bag for grass.
+    Lawnmower "lawnmower" (0.556, 0.995, 1.23) shed::lawnmower;
+    /// A round grill with food on it.
+    Barbecue "barbecue" (0.83, 1.31, 0.708) shed::barbecue;
+    /// A bath of stone for birds.
+    BirdBath "bird-bath" (0.68, 0.897, 0.677) shed::bird_bath;
+    /// A house for birds on a post.
+    BirdHouse "bird-house" (0.302, 1.72, 0.32) shed::bird_house;
+    /// A bed to lie on in the sun.
+    SunLounger "sun-lounger" (0.645, 0.82, 1.9) shed::sun_lounger;
+    /// A fire in a ring of stones.
+    FirePit "fire-pit" (1.04, 0.644, 1.03) shed::fire_pit;
+    /// A seat for two that hangs under a roof of cloth.
+    GardenSwing "garden-swing" (1.96, 1.85, 1.15) shed::garden_swing;
+    /// Flower pots in a pile.
+    FlowerPots "flower-pots" (0.394, 0.262, 0.269) shed::flower_pots;
+    /// A low bed under glass, with tomatoes.
+    ColdFrame "cold-frame" (1.2, 1.13, 0.726) shed::cold_frame;
+    /// A bin that makes soil of garden waste.
+    CompostBin "compost-bin" (0.76, 0.91, 0.891) shed::compost_bin;
+    /// A chair on five wheels.
+    DeskChair "desk-chair" (0.65, 1.28, 0.662) civic::desk_chair;
+    /// A cupboard full of computers.
+    ServerRack "server-rack" (0.6, 2.0, 0.819) civic::server_rack;
+    /// A machine that cuts up papers.
+    PaperShredder "paper-shredder" (0.42, 0.695, 0.31) civic::paper_shredder;
+    /// A white cloth to show pictures on.
+    ProjectorScreen "projector-screen" (1.9, 2.15, 0.692) civic::projector_screen;
+    /// A safe with a wheel to open it.
+    Safe "safe" (0.66, 0.85, 0.716) civic::safe;
+    /// An arch that finds metal.
+    ScannerArch "scanner-arch" (1.06, 2.26, 0.62) civic::scanner_arch;
+    /// A machine that sells crisps and sweets.
+    SnackMachine "snack-machine" (0.95, 1.86, 0.797) civic::snack_machine;
+    /// A side table with coffee and cups.
+    CoffeeStation "coffee-station" (1.24, 1.24, 0.57) civic::coffee_station;
+    /// A screen between desks, notes pinned on it.
+    OfficeScreen "office-screen" (1.5, 1.55, 0.46) civic::office_screen;
+    /// A bed on wheels for the sick.
+    Stretcher "stretcher" (0.642, 1.13, 1.9) civic::stretcher;
+    /// Rows of letters to test eyes, hung on a wall.
+    EyeChart "eye-chart" (0.42, 0.7, 0.035) civic::eye_chart;
+    /// A microscope.
+    Microscope "microscope" (0.16, 0.376, 0.22) civic::microscope;
+    /// Two crutches.
+    Crutches "crutches" (0.338, 1.25, 0.2) civic::crutches;
+    /// A big lamp on an arm.
+    ExamLamp "exam-lamp" (0.554, 1.79, 0.858) civic::exam_lamp;
+    /// A box on the wall with a machine for hearts.
+    Defibrillator "defibrillator" (0.38, 0.42, 0.218) civic::defibrillator;
+    /// A trolley with books.
+    BookTrolley "book-trolley" (0.83, 1.07, 0.46) civic::book_trolley;
+    /// A glass case with cups that were won.
+    TrophyCase "trophy-case" (1.34, 1.97, 0.49) civic::trophy_case;
+    /// A bench with glass, a tap and a burner.
+    LabBench "lab-bench" (1.8, 1.23, 0.75) civic::lab_bench;
+    /// A machine to walk on air with.
+    CrossTrainer "cross-trainer" (0.6, 1.6, 1.56) civic::cross_trainer;
+    /// A machine to push weights with the legs.
+    LegPress "leg-press" (1.0, 1.32, 1.9) civic::leg_press;
+    /// A frame to pull oneself up on.
+    PullUpFrame "pull-up-frame" (2.0, 2.3, 1.47) civic::pull_up_frame;
+    /// Rolled mats and blocks on a rack.
+    MatRack "mat-rack" (1.14, 1.3, 0.44) civic::mat_rack;
+    /// An organ with its pipes.
+    ChurchOrgan "church-organ" (2.1, 2.7, 1.02) civic::church_organ;
+    /// The numbers of the hymns, hung on a wall.
+    HymnBoard "hymn-board" (0.48, 0.85, 0.041) civic::hymn_board;
+    /// A figure of marble that holds up a hand.
+    Statue "statue" (0.7, 2.08, 0.7) civic::statue;
+    /// An old painted jar on a pillar.
+    UrnOnPillar "urn-on-pillar" (0.44, 1.51, 0.44) civic::urn_on_pillar;
+    /// The keys of a hotel on their hooks, hung on a wall.
+    KeyCabinet "key-cabinet" (1.0, 0.72, 0.108) civic::key_cabinet;
+    /// The bones of a hunting dinosaur.
+    Fossil "fossil" (1.1, 2.26, 3.2) civic::fossil;
+    /// An open wall of cold shelves with milk and juice.
+    FridgeWall "fridge-wall" (1.8, 2.06, 0.663) serving::fridge_wall;
+    /// Fish on ice.
+    FishCounter "fish-counter" (1.56, 1.04, 0.888) serving::fish_counter;
+    /// Bread on sloping shelves.
+    BreadShelves "bread-shelves" (1.4, 1.97, 0.52) serving::bread_shelves;
+    /// A glass case with rings, watches and chains.
+    JewelleryCase "jewellery-case" (1.2, 0.994, 0.503) serving::jewellery_case;
+    /// Sunglasses on a tower that turns.
+    SunglassesRack "sunglasses-rack" (0.48, 1.82, 0.48) serving::sunglasses_rack;
+    /// Shoes on steps.
+    ShoeStand "shoe-stand" (1.3, 1.24, 0.52) serving::shoe_stand;
+    /// A till with its screen and a reader for cards.
+    Till "till" (0.42, 0.427, 0.42) serving::till;
+    /// A chest with bags of ice.
+    IceChest "ice-chest" (1.4, 1.99, 0.851) serving::ice_chest;
+    /// A cart that makes popcorn.
+    PopcornMachine "popcorn-machine" (0.76, 1.7, 0.678) serving::popcorn_machine;
+    /// A machine for soft ice cream.
+    SoftServeMachine "soft-serve-machine" (0.5, 0.855, 0.708) serving::soft_serve_machine;
+    /// Two tubs in which coloured ice turns.
+    SlushMachine "slush-machine" (0.46, 0.64, 0.57) serving::slush_machine;
+    /// Hot dogs that roll on hot tubes.
+    HotDogRoller "hot-dog-roller" (0.58, 0.406, 0.436) serving::hot_dog_roller;
+    /// An oven of bricks with a fire in it.
+    PizzaOven "pizza-oven" (1.4, 1.98, 1.3) serving::pizza_oven;
+    /// A tower with taps for beer.
+    BeerTaps "beer-taps" (0.6, 0.53, 0.249) serving::beer_taps;
+    /// A machine that presses oranges.
+    JuicePress "juice-press" (0.368, 0.647, 0.444) serving::juice_press;
+    /// A machine with a round knife for ham.
+    MeatSlicer "meat-slicer" (0.44, 0.406, 0.32) serving::meat_slicer;
+    /// Jars full of sweets, on steps.
+    SweetJars "sweet-jars" (0.66, 0.51, 0.42) serving::sweet_jars;
+    /// Scales that weigh fruit.
+    ShopScales "shop-scales" (0.36, 0.565, 0.36) serving::shop_scales;
+    /// Greeting cards in a tall rack.
+    CardWall "card-wall" (1.2, 1.84, 0.34) serving::card_wall;
+    /// Shirts on four arms.
+    GarmentTower "garment-tower" (0.76, 1.7, 0.76) serving::garment_tower;
+    /// A trolley with dishes.
+    ServingTrolley "serving-trolley" (0.9, 1.11, 0.52) serving::serving_trolley;
+    /// A bench of planks on feet of concrete.
+    PlankBench "plank-bench" (1.7, 0.885, 0.527) kerb::plank_bench;
+    /// A bin that runs on sunlight.
+    SolarBin "solar-bin" (0.62, 1.3, 0.657) kerb::solar_bin;
+    /// A round house for old bottles.
+    BottleBank "bottle-bank" (1.39, 1.75, 1.41) kerb::bottle_bank;
+    /// A machine that sells tickets for parking.
+    TicketMachine "ticket-machine" (0.4, 2.07, 0.34) kerb::ticket_machine;
+    /// A booth with a telephone.
+    PhoneBooth "phone-booth" (0.93, 2.44, 0.93) kerb::phone_booth;
+    /// Four small scooters to hire.
+    ScooterRack "scooter-rack" (1.7, 1.07, 1.07) kerb::scooter_rack;
+    /// A post with tools and a pump for bicycles.
+    RepairPost "repair-post" (0.72, 1.39, 0.42) kerb::repair_post;
+    /// A post to call for help.
+    EmergencyPhone "emergency-phone" (0.44, 2.82, 0.44) kerb::emergency_phone;
+    /// Bags for dog owners, with a bin.
+    DogStation "dog-station" (0.36, 1.8, 0.397) kerb::dog_station;
+    /// Lockers from which people fetch parcels.
+    ParcelLockers "parcel-lockers" (1.9, 2.11, 0.7) kerb::parcel_lockers;
+    /// A round pillar with posters.
+    PosterPillar "poster-pillar" (1.36, 3.26, 1.35) kerb::poster_pillar;
+    /// A seat round a small tree in a planter.
+    TreeSeat "tree-seat" (1.6, 3.05, 1.6) kerb::tree_seat;
+    /// A cabin with a toilet.
+    PortableToilet "portable-toilet" (1.12, 2.5, 1.14) kerb::portable_toilet;
+    /// A mixer on two wheels.
+    CementMixer "cement-mixer" (0.95, 1.43, 1.0) kerb::cement_mixer;
+    /// A low wall of concrete beside a road.
+    JerseyBarrier "jersey-barrier" (2.4, 0.87, 0.606) kerb::jersey_barrier;
+    /// A striped trestle with a lamp.
+    Sawhorse "sawhorse" (1.4, 1.21, 0.601) kerb::sawhorse;
+    /// Sandbags laid as a wall.
+    Sandbags "sandbags" (1.82, 0.515, 0.363) kerb::sandbags;
+    /// A huge reel of cable.
+    CableDrum "cable-drum" (0.95, 1.4, 1.4) kerb::cable_drum;
+    /// A machine that makes current.
+    Generator "generator" (0.838, 0.63, 0.64) kerb::generator;
+    /// Lamps on a mast over a trailer.
+    LightTower "light-tower" (1.64, 5.04, 2.25) kerb::light_tower;
+    /// A great bag of gravel.
+    GravelBag "gravel-bag" (0.95, 1.01, 0.954) kerb::gravel_bag;
+    /// Bricks on a pallet.
+    BrickStack "brick-stack" (0.95, 0.615, 0.82) kerb::brick_stack;
 }
 
 impl Prop {

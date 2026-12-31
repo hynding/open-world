@@ -772,6 +772,11 @@ coded!(FittingKind {
     TrainStop = 25,
     CrossingGate = 26,
     GiveWaySign = 27,
+    SolarBin = 28,
+    TicketMachine = 29,
+    PhoneBooth = 30,
+    RepairPost = 31,
+    DogStation = 32,
 });
 
 impl FittingKind {

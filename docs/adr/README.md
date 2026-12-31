@@ -548,3 +548,6 @@ core crate, and any exception to the engineering standards.
 | [1181](1181-streets-fall-to-their-gutters-and-have-holes.md) | Streets fall to their gutters and have holes that wheels feel |
 | [1200](1200-trains-lifts-and-rooms-are-heard.md) | Trains, lifts, room doors and floors have sounds, and a storey between takes from them |
 | [1201](1201-games-schools-and-movers-are-heard.md) | Arcade machines play tunes, balls roll, school bells ring and movers put boxes down |
+| [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
+| [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
+| [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |

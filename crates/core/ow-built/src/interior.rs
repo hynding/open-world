@@ -172,8 +172,17 @@ impl Story {
             Self::All | Self::Ground => &MORE_BELOW,
             Self::Upper => &MORE_ABOVE,
         };
-        let from = SeededRng::new(seed).index(more.len());
-        more.iter().cycle().skip(from).take(more.len())
+        let rarer: &'static [Piece] = match self {
+            Self::All | Self::Ground => &RARER_BELOW,
+            Self::Upper => &RARER_ABOVE,
+        };
+        let mut rng = SeededRng::new(seed);
+        let (from, rarer_from) = (rng.index(more.len()), rng.index(rarer.len()));
+        // By turns one that most homes have and one that few do.
+        let count = more.len().max(rarer.len());
+        let mut others = rarer.iter().cycle().skip(rarer_from).take(rarer.len());
+        let mut usual = more.iter().cycle().skip(from).take(more.len());
+        (0..count).flat_map(move |_| [usual.next(), others.next()].into_iter().flatten())
     }
 }
 
@@ -190,6 +199,8 @@ const PIECES: [Piece; 7] = [
             (Prop::Bed, [122, 142, 112]),
             (Prop::SoftBed, [82, 98, 122]),
             (Prop::BrassBed, [96, 118, 156]),
+            (Prop::SlatBed, [66, 104, 132]),
+            (Prop::SlatBed, [176, 132, 92]),
         ],
     },
     Piece {
@@ -197,7 +208,12 @@ const PIECES: [Piece; 7] = [
         off_wall_m: 0.02,
         parts: &WARDROBE,
         model: (Prop::Wardrobe, WALNUT),
-        others: &[(Prop::Wardrobe, PINE), (Prop::Wardrobe, CUPBOARD)],
+        others: &[
+            (Prop::Wardrobe, PINE),
+            (Prop::Wardrobe, CUPBOARD),
+            (Prop::MirrorWardrobe, [226, 222, 214]),
+            (Prop::MirrorWardrobe, WALNUT),
+        ],
     },
     Piece {
         size_m: (2.4, 0.6),
@@ -208,6 +224,8 @@ const PIECES: [Piece; 7] = [
             (Prop::Kitchen, [112, 134, 122]),
             (Prop::Kitchen, PINE),
             (Prop::Kitchen, [88, 104, 124]),
+            (Prop::FarmKitchen, [96, 122, 106]),
+            (Prop::FarmKitchen, [212, 204, 188]),
         ],
     },
     Piece {
@@ -219,6 +237,9 @@ const PIECES: [Piece; 7] = [
             (Prop::RoundTable, WALNUT),
             (Prop::DiningTable, WALNUT),
             (Prop::RoundTable, [214, 206, 192]),
+            (Prop::GlassTable, STEEL),
+            (Prop::BenchTable, PINE),
+            (Prop::BenchTable, WALNUT),
         ],
     },
     Piece {
@@ -232,6 +253,9 @@ const PIECES: [Piece; 7] = [
             (Prop::Couch, [146, 92, 74]),
             (Prop::SlimSofa, [176, 146, 84]),
             (Prop::LeatherSofa, [58, 50, 48]),
+            (Prop::ButtonSofa, [62, 118, 112]),
+            (Prop::WickerSofa, [204, 196, 180]),
+            (Prop::ButtonSofa, [142, 62, 70]),
         ],
     },
     Piece {
@@ -243,6 +267,8 @@ const PIECES: [Piece; 7] = [
             (Prop::OpenShelves, PINE),
             (Prop::Bookcase, [206, 198, 184]),
             (Prop::OpenShelves, DARK_WALNUT),
+            (Prop::ChinaCabinet, WALNUT),
+            (Prop::ChinaCabinet, [214, 206, 192]),
         ],
     },
     Piece {
@@ -390,6 +416,141 @@ const MORE_ABOVE: [Piece; 6] = [
         &TUB,
         &[(Prop::Fern, [206, 200, 188])],
     ),
+];
+const BUFFET: [Part; 1] = [part((0.0, 1.5), (0.0, 0.44), (0.0, 0.9), WALNUT)];
+const BAR: [Part; 1] = [part((0.0, 0.75), (0.0, 0.45), (0.0, 0.85), [184, 156, 92])];
+const TALL_CLOCK: [Part; 1] = [part((0.0, 0.5), (0.0, 0.3), (0.0, 2.05), DARK_WALNUT)];
+const STOVE: [Part; 1] = [part((0.0, 0.58), (0.0, 0.48), (0.0, 1.9), BLACK)];
+const COOKER: [Part; 1] = [part((0.0, 0.6), (0.0, 0.63), (0.0, 0.92), CUPBOARD)];
+const DRYER: [Part; 1] = [part((0.0, 0.6), (0.0, 0.63), (0.0, 0.86), CUPBOARD)];
+const FOR_CATS: [Part; 1] = [part(
+    (0.05, 0.62),
+    (0.03, 0.48),
+    (0.0, 1.35),
+    [186, 170, 146],
+)];
+const LONG_CHAIR: [Part; 2] = [
+    part((0.0, 0.91), (0.0, 0.45), (0.0, 1.05), [126, 92, 68]),
+    part((0.0, 0.91), (0.45, 1.24), (0.0, 0.5), [126, 92, 68]),
+];
+const SOFT_SEAT: [Part; 1] = [part((0.05, 0.76), (0.05, 0.76), (0.0, 0.5), [182, 92, 62])];
+const SHOES: [Part; 1] = [part((0.0, 0.86), (0.0, 0.32), (0.0, 0.55), PINE)];
+const TALL_CHAIR: [Part; 1] = [part((0.0, 0.5), (0.0, 0.58), (0.0, 1.0), CUPBOARD)];
+const TALL_PLANT: [Part; 1] = [part((0.2, 0.5), (0.15, 0.45), (0.0, 1.3), [178, 124, 88])];
+const CAGE: [Part; 1] = [part(
+    (0.02, 0.38),
+    (0.02, 0.38),
+    (0.0, 1.45),
+    [184, 156, 92],
+)];
+const FAN: [Part; 1] = [part((0.02, 0.42), (0.02, 0.38), (0.0, 1.2), CUPBOARD)];
+const DRESSER: [Part; 1] = [part((0.0, 1.0), (0.0, 0.42), (0.0, 1.4), CUPBOARD)];
+const SEWING: [Part; 1] = [part((0.0, 0.9), (0.0, 0.43), (0.0, 0.8), WALNUT)];
+const IRONING: [Part; 1] = [part((0.0, 1.26), (0.0, 0.34), (0.0, 0.95), [88, 122, 156])];
+const CHEST: [Part; 1] = [part((0.0, 0.76), (0.0, 0.48), (0.0, 0.5), [88, 148, 176])];
+const DOLLS: [Part; 1] = [part((0.0, 0.74), (0.0, 0.36), (0.0, 0.8), [208, 164, 172])];
+const HORSE: [Part; 1] = [part((0.0, 0.3), (0.0, 0.9), (0.0, 0.8), [198, 172, 134])];
+const ON_A_STAND: [Part; 1] = [part((0.0, 0.32), (0.0, 0.31), (0.0, 0.95), [172, 52, 46])];
+
+/// What only some homes have besides, below and upstairs.
+const RARER_BELOW: [Piece; 14] = [
+    boxed(
+        Prop::Sideboard,
+        (1.5, 0.44),
+        &BUFFET,
+        &[(Prop::Sideboard, [208, 198, 180])],
+    ),
+    boxed(Prop::GrandfatherClock, (0.5, 0.31), &TALL_CLOCK, &[]),
+    boxed(
+        Prop::CatTree,
+        (0.67, 0.51),
+        &FOR_CATS,
+        &[(Prop::CatTree, [120, 132, 146])],
+    ),
+    boxed(
+        Prop::BarCart,
+        (0.75, 0.45),
+        &BAR,
+        &[(Prop::BarCart, [128, 132, 138])],
+    ),
+    boxed(
+        Prop::RubberPlant,
+        (0.72, 0.62),
+        &TALL_PLANT,
+        &[
+            (Prop::SnakePlant, [218, 212, 200]),
+            (Prop::RubberPlant, [72, 92, 110]),
+        ],
+    ),
+    boxed(Prop::WoodStove, (0.58, 0.48), &STOVE, &[]),
+    boxed(
+        Prop::Recliner,
+        (0.91, 1.24),
+        &LONG_CHAIR,
+        &[(Prop::Recliner, [70, 82, 96])],
+    ),
+    boxed(
+        Prop::Cooker,
+        (0.6, 0.635),
+        &COOKER,
+        &[(Prop::Cooker, [52, 54, 58]), (Prop::Cooker, [168, 58, 50])],
+    ),
+    boxed(Prop::BirdCage, (0.4, 0.4), &CAGE, &[]),
+    boxed(
+        Prop::ShoeRack,
+        (0.86, 0.32),
+        &SHOES,
+        &[(Prop::ShoeRack, [118, 84, 56])],
+    ),
+    boxed(
+        Prop::Beanbag,
+        (0.81, 0.81),
+        &SOFT_SEAT,
+        &[(Prop::Beanbag, [74, 112, 128])],
+    ),
+    boxed(Prop::TumbleDryer, (0.6, 0.633), &DRYER, &[]),
+    boxed(Prop::HighChair, (0.51, 0.59), &TALL_CHAIR, &[]),
+    boxed(Prop::ElectricFan, (0.44, 0.4), &FAN, &[]),
+];
+const RARER_ABOVE: [Piece; 10] = [
+    boxed(
+        Prop::DressingTable,
+        (1.0, 0.65),
+        &DRESSER,
+        &[(Prop::DressingTable, [166, 120, 74])],
+    ),
+    boxed(
+        Prop::ToyChest,
+        (0.76, 0.5),
+        &CHEST,
+        &[(Prop::ToyChest, [196, 92, 78])],
+    ),
+    boxed(
+        Prop::SnakePlant,
+        (0.39, 0.39),
+        &CAGE,
+        &[(Prop::SnakePlant, [96, 118, 128])],
+    ),
+    boxed(Prop::IroningBoard, (1.27, 0.35), &IRONING, &[]),
+    boxed(
+        Prop::ElectricGuitar,
+        (0.32, 0.315),
+        &ON_A_STAND,
+        &[
+            (Prop::ElectricGuitar, [52, 92, 148]),
+            (Prop::ElectricGuitar, [222, 170, 82]),
+        ],
+    ),
+    boxed(Prop::DollHouse, (0.74, 0.36), &DOLLS, &[]),
+    boxed(Prop::SewingTable, (0.9, 0.43), &SEWING, &[]),
+    boxed(Prop::RockingHorse, (0.31, 0.91), &HORSE, &[]),
+    boxed(
+        Prop::Beanbag,
+        (0.81, 0.81),
+        &SOFT_SEAT,
+        &[(Prop::Beanbag, [142, 108, 152])],
+    ),
+    boxed(Prop::ElectricFan, (0.44, 0.4), &FAN, &[]),
 ];
 /// The room between the least circles round one of those and round anything else, in metres:
 /// enough to walk through.
@@ -717,7 +878,7 @@ impl Looks<'_> {
         (stand, holes): (&[Stood], &[(Plan, Plan, Hole)]),
         rng: &mut SeededRng,
     ) {
-        const HUNG: [(Prop, [u8; 3]); 7] = [
+        const HUNG: [(Prop, [u8; 3]); 16] = [
             (Prop::PierPicture, [214, 122, 84]),
             (Prop::Portrait, [92, 108, 84]),
             (Prop::ShapesPicture, [196, 78, 60]),
@@ -725,6 +886,15 @@ impl Looks<'_> {
             (Prop::PierPicture, [96, 134, 168]),
             (Prop::ShapesPicture, [62, 108, 122]),
             (Prop::WallShelf, PINE),
+            (Prop::ThreePictures, BLACK),
+            (Prop::SunMirror, [206, 172, 98]),
+            (Prop::SurfPoster, [66, 158, 188]),
+            (Prop::CuckooClock, WALNUT),
+            (Prop::Tapestry, [186, 98, 70]),
+            (Prop::KeyRack, PINE),
+            (Prop::ThreePictures, WALNUT),
+            (Prop::Calendar, [188, 66, 58]),
+            (Prop::Dartboard, DARK_WALNUT),
         ];
         let high = stand
             .iter()
@@ -787,9 +957,15 @@ impl Looks<'_> {
 mod tests {
     use super::*;
 
+    fn every_piece() -> impl Iterator<Item = &'static Piece> {
+        let more = MORE_BELOW.iter().chain(&MORE_ABOVE);
+        let rarer = RARER_BELOW.iter().chain(&RARER_ABOVE);
+        PIECES.iter().chain(more).chain(rarer)
+    }
+
     #[test]
     fn every_part_is_within_its_piece_and_has_a_size() {
-        for piece in PIECES.iter().chain(&MORE_BELOW).chain(&MORE_ABOVE) {
+        for piece in every_piece() {
             for part in piece.parts {
                 for ((from, to), most) in [
                     (part.across_m, piece.size_m.0),
@@ -804,7 +980,7 @@ mod tests {
 
     #[test]
     fn a_piece_looks_as_large_as_it_is_to_walk_into() {
-        for piece in PIECES.iter().chain(&MORE_BELOW).chain(&MORE_ABOVE) {
+        for piece in every_piece() {
             for (other, _) in piece.others {
                 let (size, own) = (other.size_m(), piece.model.0.size_m());
                 let most = if piece.parts.len() == 1 { 0.6 } else { 0.2 };
