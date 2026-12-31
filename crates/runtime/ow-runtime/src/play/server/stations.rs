@@ -121,7 +121,7 @@ impl PlayServer {
                 Severity::Info,
                 "play",
                 &format!(
-                    "{} stands before {} at {:.6}, {:.6}",
+                    "{} stands before {} at {:.6}, {:.6}, facing {:.0} degrees",
                     match service {
                         Service::Fire => "a fire engine",
                         _ => "an ambulance",
@@ -129,6 +129,7 @@ impl PlayServer {
                     name.map_or("its station", |it| it.name.as_str()),
                     spot.place.latitude_rad.to_degrees(),
                     spot.place.longitude_rad.to_degrees(),
+                    spot.heading_rad.to_degrees().rem_euclid(360.0),
                 ),
             );
             self.traffic.stand(

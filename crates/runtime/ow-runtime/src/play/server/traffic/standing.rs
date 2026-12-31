@@ -8,7 +8,7 @@ use super::{
     moved_aside, put_out, spawn_replicated, stood_on,
 };
 use ow_entity::{Entity, World};
-use ow_geo::{Geodetic, TileId};
+use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::DVec3;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_traffic::RoadClass;
@@ -62,7 +62,7 @@ fn shape_of(service: Service, shapes: &Shapes) -> CarShape {
 
 impl Traffic {
     /// Where one of a service could stand before a station at a place, Earth-centred, the
-    /// best first: beside the nearest road, with its front to it.
+    /// nearest to it first: beside a road, with its front to that.
     pub(in crate::play::server) fn spots_before(
         &self,
         station: DVec3,
@@ -114,6 +114,13 @@ impl Traffic {
                 }));
             }
         }
+        // As near to the station itself as can be, and not before the house next to it.
+        let frame = LocalFrame::at_ecef(station);
+        let off_m = |spot: &Spot| {
+            let to = frame.to_local(spot.place.to_ecef());
+            to.x.hypot(to.z)
+        };
+        spots.sort_by(|a, b| off_m(a).total_cmp(&off_m(b)));
         spots
     }
 
