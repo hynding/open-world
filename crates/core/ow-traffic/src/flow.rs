@@ -120,6 +120,57 @@ rule_struct! {
     }
 }
 
+rule_struct! {
+    /// How passenger and freight trains run on the main lines.
+    pub struct RailwayRules under "railway" {
+        /// Whether trains run: 1 for yes, 0 for no.
+        running: 1.0,
+        /// How long there is between one train and the next, in seconds.
+        every_s: 100.0,
+        /// The most trains under way around the players at once.
+        most: 4.0,
+        /// The share of them that carry freight where both kinds run, 0 to 1.
+        freight_share: 0.4,
+        /// The most trains that stand in yards around the players.
+        in_yards: 2.0,
+        /// How long a train stands in a yard before it sets out, in seconds.
+        yard_stands_s: 240.0,
+        /// How fast passenger trains go on an open track, in metres per second.
+        passengers_m_s: 24.0,
+        /// How fast freight trains do, in metres per second.
+        freight_m_s: 14.0,
+        /// How fast any train goes on sidings and over points, in metres per second.
+        sidings_m_s: 7.0,
+        /// How hard a train may be pressed sideways in a bend, in metres per second squared.
+        bends_m_s2: 0.8,
+        /// How passenger trains pick up speed, in metres per second squared.
+        passengers_faster_m_s2: 0.6,
+        /// How freight trains do, in metres per second squared.
+        freight_faster_m_s2: 0.3,
+        /// How passenger trains slow down, in metres per second squared.
+        passengers_slower_m_s2: 0.8,
+        /// How freight trains do, in metres per second squared.
+        freight_slower_m_s2: 0.45,
+        /// The hardest any train brakes, in metres per second squared.
+        hardest_braking_m_s2: 1.4,
+        /// How long passenger trains stand at a station, in seconds.
+        stands_s: 40.0,
+        /// How long they stand where the track ends, in seconds.
+        turns_round_s: 90.0,
+        /// How long before a train the level crossings on its way close, in seconds.
+        crossings_close_s: 22.0,
+        /// How long a train waits for another that comes towards it before it
+        /// goes back, in seconds.
+        gives_way_after_s: 40.0,
+        /// What a ride costs, in dollars.
+        fare: 5.0,
+        /// How many cars a passenger train has.
+        passenger_cars: 5.0,
+        /// The most cars a freight train has.
+        freight_cars: 14.0,
+    }
+}
+
 /// The kinds of road that carry traffic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RoadClass {

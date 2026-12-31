@@ -178,7 +178,7 @@ pub use terrace::{CHAIR_OUT_M, street_tables};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
-    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
+    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Trains, Tree, TreeKind,
 };
 pub use tree::trunk_tapers;
 pub use trim::balconies;

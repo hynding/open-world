@@ -159,6 +159,10 @@ fn is_polished(kind: StandIn) -> bool {
             | StandIn::IceCreamTruckSelling
             | StandIn::FoodTruck
             | StandIn::Tram
+            | StandIn::Locomotive
+            | StandIn::PassengerCar
+            | StandIn::CabCar
+            | StandIn::FreightLocomotive
             | StandIn::Ambulance
             | StandIn::AmbulanceHurrying
             | StandIn::AmbulanceThere

@@ -1555,6 +1555,7 @@ impl Hud {
             | PlayerActivity::JetSkiing
             | PlayerActivity::Riding
             | PlayerActivity::OnBus
+            | PlayerActivity::DrivingTrain
             | PlayerActivity::Passenger
             | PlayerActivity::OnTrain
             | PlayerActivity::Rescued

@@ -446,6 +446,14 @@ impl PlayServer {
                             | StandIn::PoliceCarHurrying
                             | StandIn::PoliceCarThere
                             | StandIn::Tram
+                            | StandIn::Locomotive
+                            | StandIn::PassengerCar
+                            | StandIn::CabCar
+                            | StandIn::FreightLocomotive
+                            | StandIn::BoxCar
+                            | StandIn::TankCar
+                            | StandIn::HopperCar
+                            | StandIn::ContainerCar
                             | StandIn::Bike,
                         size,
                         ground_drop,

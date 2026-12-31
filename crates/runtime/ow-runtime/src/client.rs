@@ -2106,6 +2106,8 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                         | StandIn::PoliceCarHurrying
                         | StandIn::PoliceCarThere
                         | StandIn::Tram
+                        | StandIn::Locomotive
+                        | StandIn::FreightLocomotive
                         | StandIn::Bike),
                     size,
                     ground_drop,

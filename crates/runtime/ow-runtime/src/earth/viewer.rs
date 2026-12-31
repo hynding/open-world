@@ -814,6 +814,8 @@ impl Play {
                     | StandIn::PoliceCarHurrying
                     | StandIn::PoliceCarThere
                     | StandIn::Tram
+                    | StandIn::Locomotive
+                    | StandIn::FreightLocomotive
                     | StandIn::Bike,
                 color,
                 ..

@@ -516,7 +516,13 @@ impl PlayServer {
 
     /// Where the bus or tram of a number goes.
     pub(super) fn goes_of(&self, id: u64) -> Goes {
-        let station = self.trams.next_station(id, &self.config.tram_stations);
+        let station = self
+            .trams
+            .next_station(id, &self.config.tram_stations)
+            .or_else(|| {
+                let next = self.railway.next_station(id, &self.config.train_stations);
+                next.map(|(name, _)| name)
+            });
         match station {
             Some(_) => Goes {
                 line: None,

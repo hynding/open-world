@@ -7,13 +7,17 @@ use super::strike::resource;
 use super::{Coast, Session, TRACKS_NORTH_M, TRAM_STOPS_EAST_M, expect};
 use crate::play::{RiderWatch, TramWatch};
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity::{OnBus, OnFoot};
+use ow_session::PlayerActivity::{DrivingTrain, OnBus, OnFoot};
 
 /// Where on the track the player stands, in metres east of the start.
 const STANDS_EAST_M: f64 = 2.0;
 /// Where they wait for the tram: how far along the track from the middle of
 /// where it stops, by a door, and how far beside the track, in metres.
 const DOOR_M: (f64, f64) = (5.4, 2.4);
+/// The same for the door of the cab at the front of a tram of two cars.
+const CAB_DOOR_M: (f64, f64) = (26.0, 2.4);
+/// How far a player drives a tram, in metres.
+const DRIVES_M: f64 = 15.0;
 /// The longest a tram may be in coming, in seconds.
 const WAIT_SECONDS: f64 = 150.0;
 /// The longest the ride may take, in seconds.
@@ -167,6 +171,59 @@ pub fn check_tram(physics: Box<dyn PhysicsPort>) -> Result<TramReport, String> {
     })
 }
 
+/// Takes the controls of a tram at its first stop, drives it on, brakes and
+/// gets out, on the adapter `physics`. Returns how fast it went, in metres
+/// per second, and how far, in metres, or says what went wrong.
+pub fn check_tram_driver(physics: Box<dyn PhysicsPort>) -> Result<(f64, f64), String> {
+    let mut coast = Coast::new()?;
+    coast.tram_tracks = true;
+    let mut session = Session::start(physics, coast, |config| {
+        config.set_local_hour(12.0);
+        for (rule, value) in [
+            ("time.fixed_hour", 12.0),
+            ("traffic.density", 0.0),
+            ("trams.every_s", 60.0),
+            ("conflict.enabled", 0.0),
+            ("ecology.plants", 0.0),
+        ] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    let door = (
+        TRAM_STOPS_EAST_M[0] + CAB_DOOR_M.0,
+        TRACKS_NORTH_M.0 - CAB_DOOR_M.1,
+    );
+    walk_to(&mut session, "walking to the front of the stop", door)?;
+    let mut waited_s = 0.0;
+    while !session.status().prompt.contains("drive the tram") {
+        expect(waited_s < WAIT_SECONDS, || {
+            format!("no tram could be driven: {:?}", trams(&session))
+        })?;
+        session.run("waiting for a tram to drive", 0.5)?;
+        waited_s += 0.5;
+    }
+    session.set(|input| input.use_presses += 1);
+    let on = session.until("taking the controls", 1.0, |m| m.activity == DrivingTrain)?;
+    session.set(|input| input.forward = 1.0);
+    let mut top_speed_m_s: f64 = 0.0;
+    let there = session.until("driving on", RIDE_SECONDS, |m| {
+        top_speed_m_s = top_speed_m_s.max(m.speed_m_s);
+        m.distance_m(&on) > DRIVES_M
+    })?;
+    session.set(|input| input.forward = -1.0);
+    session.run("braking", 8.0)?;
+    session.set(|input| {
+        input.forward = 0.0;
+        input.use_presses += 1;
+    });
+    let off = session.until("getting out", 2.0, |m| m.activity == OnFoot)?;
+    expect(off.health > 0.99, || {
+        format!("they should be unhurt: {off:?}")
+    })?;
+    Ok((top_speed_m_s, there.distance_m(&on)))
+}
+
 /// Watches a tram stop near a footpath with the adapter `physics` makes
 /// until one of the people who walk by has got on a tram and off it again.
 /// Returns how many got on and off, or says what went wrong.
@@ -212,6 +269,15 @@ mod tests {
     fn townspeople_take_the_tram() {
         let (on, off) = check_tram_riders(Box::new(NullPhysics::new())).unwrap();
         assert!(on > 0 && off > 0);
+    }
+
+    #[test]
+    fn a_player_drives_a_tram() {
+        let (top_speed_m_s, went_m) = check_tram_driver(Box::new(NullPhysics::new())).unwrap();
+        assert!(
+            top_speed_m_s > 3.0 && went_m > 14.0,
+            "{top_speed_m_s} {went_m}"
+        );
     }
 
     #[test]

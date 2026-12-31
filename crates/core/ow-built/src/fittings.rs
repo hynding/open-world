@@ -84,6 +84,11 @@ pub enum FittingKind {
     /// The place on a track where a tram stops. Nothing is drawn there and
     /// nothing stands in the way: it is for whoever runs the trams.
     TramStop,
+    /// The place on a track where trains with people stop, as [`FittingKind::TramStop`].
+    TrainStop,
+    /// The place beside a road where the gate stands that keeps cars off a railway they
+    /// cross. Nothing is drawn there: it is for whoever runs the trains.
+    CrossingGate,
     /// A place marked for helicopters to land, on the ground or on a roof. It
     /// lies flat and is drawn with the buildings.
     Helipad,
@@ -130,6 +135,8 @@ impl FittingKind {
             Self::Fountain => "drinking fountain",
             Self::BicycleStand => "bicycle stand",
             Self::TramStop => "tram stop",
+            Self::TrainStop => "train stop",
+            Self::CrossingGate => "level crossing gate",
             Self::Helipad => "helipad",
             Self::Pump => "gas pump",
             Self::FlagPole => "flagpole",
@@ -183,7 +190,7 @@ impl FittingKind {
             Self::TwinBin => 90.0,
             Self::StreetClock => 260.0,
             Self::BookHouse => 35.0,
-            Self::TramStop | Self::Helipad => 0.0,
+            Self::TramStop | Self::TrainStop | Self::CrossingGate | Self::Helipad => 0.0,
         }
     }
 
@@ -215,7 +222,9 @@ impl FittingKind {
             Self::TwinBin => (1.04, 0.5, 1.09),
             Self::StreetClock => (0.4, 0.4, 3.63),
             Self::BookHouse => (0.6, 0.45, 1.7),
-            Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
+            Self::TramStop | Self::TrainStop | Self::CrossingGate | Self::Helipad => {
+                (0.0, 0.0, 0.0)
+            }
         }
     }
 
@@ -285,7 +294,11 @@ impl FittingKind {
             Self::TwinBin => Prop::TwinBin,
             Self::StreetClock => Prop::StreetClock,
             Self::BookHouse => Prop::BookHouse,
-            Self::TramStop | Self::Helipad | Self::FlagPole => return None,
+            Self::TramStop
+            | Self::TrainStop
+            | Self::CrossingGate
+            | Self::Helipad
+            | Self::FlagPole => return None,
         })
     }
 
@@ -334,6 +347,14 @@ impl FittingKind {
                 | Self::PicnicTable
                 | Self::FlagPole
                 | Self::CafeTable
+        )
+    }
+
+    /// Whether it only marks a place, and nothing stands there.
+    fn is_mark(self) -> bool {
+        matches!(
+            self,
+            Self::TramStop | Self::TrainStop | Self::CrossingGate | Self::Helipad
         )
     }
 
@@ -629,7 +650,7 @@ fn mapped(
 ) -> Vec<Fitting> {
     let mut found: Vec<Fitting> = Vec::new();
     for (thing, number) in tile.standing.iter().zip(FIRST_MAPPED_NUMBER..) {
-        if matches!(thing.kind, FittingKind::TramStop | FittingKind::Helipad) {
+        if thing.kind.is_mark() {
             continue;
         }
         let at = local(thing.point);
@@ -832,6 +853,8 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
         FittingKind::StopSign => &[((0.0, 0.0, 1.2), (0.06, 0.06, 2.7), STEEL)],
         FittingKind::Hydrant
         | FittingKind::TramStop
+        | FittingKind::TrainStop
+        | FittingKind::CrossingGate
         | FittingKind::Helipad
         | FittingKind::FlagPole => &[],
         FittingKind::BusStop => &[
@@ -1465,7 +1488,7 @@ mod tests {
         assert!(back < -0.2 && ahead > 0.2);
     }
 
-    const ALL_KINDS: [FittingKind; 25] = [
+    const ALL_KINDS: [FittingKind; 27] = [
         FittingKind::Bench,
         FittingKind::Bin,
         FittingKind::Hydrant,
@@ -1477,6 +1500,8 @@ mod tests {
         FittingKind::Fountain,
         FittingKind::BicycleStand,
         FittingKind::TramStop,
+        FittingKind::TrainStop,
+        FittingKind::CrossingGate,
         FittingKind::Helipad,
         FittingKind::Pump,
         FittingKind::FlagPole,

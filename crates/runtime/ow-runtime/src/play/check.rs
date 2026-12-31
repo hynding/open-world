@@ -11,7 +11,7 @@ use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
     Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, Hall, PavedArea, PavedKind,
-    Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeSpecies,
+    Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Trains, Tree, TreeSpecies,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -151,6 +151,7 @@ mod pursuit;
 mod quake;
 mod race;
 mod ragdoll;
+mod railway;
 mod refresh;
 mod refuel;
 mod rejoin;
@@ -347,6 +348,7 @@ pub use pursuit::{
 pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
+pub use railway::{RailwayReport, check_railway};
 pub use refresh::{RefreshReport, check_refresh};
 pub use refuel::{RefuelReport, check_refuel};
 pub use rejoin::{RejoinReport, check_rejoin};
@@ -386,7 +388,7 @@ pub use together::{TogetherReport, check_together};
 pub use tow::{TowReport, check_tow};
 pub use town::{TownReport, check_town};
 pub use train::{TrainReport, check_train};
-pub use tram::{TramReport, check_tram, check_tram_riders};
+pub use tram::{TramReport, check_tram, check_tram_driver, check_tram_riders};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 pub use truck::{TruckReport, check_truck};
 pub use tunnel::{TunnelReport, check_tunnel};
@@ -576,6 +578,13 @@ const TRACKS_NORTH_M: (f64, f64) = (40.0, 44.0);
 const TRACKS_EAST_M: (f64, f64) = (-500.0, 90.0);
 const CROSSOVER_EAST_M: (f64, f64) = (-60.0, -95.0);
 const TRAM_STOPS_EAST_M: [f64; 2] = [40.0, -250.0];
+/// Where the stations of the made-up railway are, and where the way from its
+/// southern track to the northern one begins and ends, in metres east of where
+/// the tile after the start's begins.
+const RAILWAY_STOPS_EAST_M: [f64; 2] = [45.0, 520.0];
+const RAILWAY_POINTS_EAST_M: [f64; 2] = [640.0, 680.0];
+/// How far from the outer tracks the gates of its crossing stand, in metres.
+const GATES_FROM_TRACK_M: f64 = 6.0;
 
 /// What the scripted session measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -668,6 +677,8 @@ pub(super) struct Coast {
     furnished_road: bool,
     /// Whether trams run past the start, across the road with bus stops.
     tram_tracks: bool,
+    /// Whether a railway line for passenger trains runs there instead.
+    railway: bool,
     /// Where a bicycle stand is, in metres east and north of the start.
     bicycle_stand_at_m: Option<(f64, f64)>,
     /// How many helipads lie in a row east of the start, with an apron north of them if there
@@ -809,6 +820,7 @@ impl Coast {
             barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
             tram_tracks: false,
+            railway: false,
             bicycle_stand_at_m: None,
             helipads: 0,
             grounds: Vec::new(),
@@ -1108,6 +1120,102 @@ impl Coast {
                 base_m: coast_height_m(south) as f32,
             });
         (tracks, stops)
+    }
+
+    /// Where a place is, in metres east and north of the start.
+    fn local(&self, at: Geodetic) -> (f64, f64) {
+        let local = LocalFrame::at(self.start).to_local(at.to_ecef());
+        (local.x, -local.z)
+    }
+
+    /// How far east of the start the tile after the one with the start begins,
+    /// in metres.
+    fn next_tile_east_m(&self) -> f64 {
+        let id = TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad);
+        let edge = Geodetic::new(self.start.latitude_rad, id.bounds().east_rad, 0.0);
+        LocalFrame::at(self.start).to_local(edge.to_ecef()).x
+    }
+
+    /// The part of a double railway line that lies in a tile, with what stands
+    /// beside it: it runs from one end of the made-up ground to the other and
+    /// has two stations and, after the second, points to the other track. A
+    /// road with gates crosses it.
+    fn railway_in(&self, id: TileId) -> (Vec<Road>, Vec<Standing>) {
+        let (south, north) = TRACKS_NORTH_M;
+        let bounds = id.bounds();
+        if !bounds.contains(
+            self.place(0.0, south).latitude_rad,
+            (bounds.west_rad + bounds.east_rad) * 0.5,
+        ) {
+            return (Vec::new(), Vec::new());
+        }
+        let height_m = coast_height_m(south) as f32;
+        let deg = |rad: f64| rad.to_degrees();
+        let point = |longitude_rad: f64, north_m: f64| {
+            GeoPoint::new(
+                deg(longitude_rad),
+                deg(self.place(0.0, north_m).latitude_rad),
+            )
+        };
+        let along = |east_m: f64| self.place(east_m, south).longitude_rad;
+        let track = |ends: [(f64, f64); 2]| Road {
+            points: ends
+                .iter()
+                .map(|(longitude_rad, north_m)| RoadPoint {
+                    point: point(*longitude_rad, *north_m),
+                    height_m,
+                })
+                .collect(),
+            width_m: 3.0,
+            kind: RoadKind::Rail,
+            trains: Trains::Passengers,
+            ..Road::default()
+        };
+        let from_m = self.next_tile_east_m();
+        let inside =
+            |longitude_rad: f64| (bounds.west_rad..bounds.east_rad).contains(&longitude_rad);
+        let points = RAILWAY_POINTS_EAST_M.map(|east_m| along(from_m + east_m));
+        let mut tracks = Vec::new();
+        for (north_m, at) in [(south, points[0]), (north, points[1])] {
+            // The points are where a track ends and another begins.
+            if inside(at) {
+                tracks.push(track([(bounds.west_rad, north_m), (at, north_m)]));
+                tracks.push(track([(at, north_m), (bounds.east_rad, north_m)]));
+            } else {
+                tracks.push(track([
+                    (bounds.west_rad, north_m),
+                    (bounds.east_rad, north_m),
+                ]));
+            }
+        }
+        if inside(points[0]) {
+            tracks.push(track([(points[0], south), (points[1], north)]));
+        }
+        let mut standing = Vec::new();
+        for east_m in RAILWAY_STOPS_EAST_M {
+            let at = along(from_m + east_m);
+            if inside(at) {
+                standing.extend([south, north].map(|north_m| Standing {
+                    kind: FittingKind::TrainStop,
+                    point: point(at, north_m),
+                    base_m: height_m,
+                }));
+            }
+        }
+        let aside_m = f64::from(BUS_ROAD_WIDTH_M) * 0.5 + 1.0;
+        for (east_m, north_m) in [
+            (BUS_ROAD_EAST_M + aside_m, south - GATES_FROM_TRACK_M),
+            (BUS_ROAD_EAST_M - aside_m, north + GATES_FROM_TRACK_M),
+        ] {
+            if inside(along(east_m)) {
+                standing.push(Standing {
+                    kind: FittingKind::CrossingGate,
+                    point: point(along(east_m), north_m),
+                    base_m: height_m,
+                });
+            }
+        }
+        (tracks, standing)
     }
 
     /// The helipad so many along the row, 20 m from the last.
@@ -1702,6 +1810,11 @@ impl Coast {
             let (tracks, stops) = self.tram_tracks();
             things.roads.extend(tracks);
             things.standing.extend(stops);
+        }
+        if self.railway {
+            let (tracks, standing) = self.railway_in(id);
+            things.roads.extend(tracks);
+            things.standing.extend(standing);
         }
         if self.bridge
             && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)

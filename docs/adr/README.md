@@ -513,6 +513,9 @@ core crate, and any exception to the engineering standards.
 | [1070](1070-a-mesh-is-made-ready-beside-the-frame.md) | A mesh is made ready for the renderer beside the frame |
 | [1071](1071-what-is-worked-out-about-streets-goes-in-steps.md) | What is worked out about streets, doors and shops goes in small steps |
 | [1080](1080-caves-storms-and-work-on-cars-are-heard.md) | Caves, storms, great falls and work on cars are heard |
+| [1090](1090-trains-take-the-track-ahead-of-them.md) | Trains plan a way and take the track ahead of them |
+| [1091](1091-level-crossings-close-by-the-trains.md) | Level crossings close by where the trains are |
+| [1092](1092-players-drive-trains-and-trams.md) | Whoever sits in the cab drives, and the rails still guide |
 | [1100](1100-a-place-changes-the-map-with-lines-of-its-own.md) | A place takes away, moves and adds what the map has with lines of its own; the tiles never change |
 | [1101](1101-changed-tiles-are-read-again-while-they-stay.md) | Tiles that are changed are read again in the background while the old ones stay |
 | [1102](1102-the-editor-takes-what-the-map-has.md) | The place editor takes what the map has in hand like its own things |

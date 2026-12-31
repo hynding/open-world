@@ -189,6 +189,7 @@ impl PlayServer {
                     ),
                 runs: car.wreck_s.is_none(),
                 fare: drive.cents as f64 / 100.0,
+                cab: None,
                 called_by: Some(caller),
             })
         })

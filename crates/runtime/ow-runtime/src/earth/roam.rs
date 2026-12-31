@@ -655,6 +655,7 @@ mod tests {
             width_m: 10.0,
             kind,
             one_way: false,
+            trains: ow_built::Trains::None,
             bridges: Vec::new(),
             leans: Vec::new(),
         };
