@@ -3,6 +3,7 @@
 use crate::ClientPorts;
 use crate::blocks::in_blocks;
 use crate::earth::split_mesh::rough_m;
+use crate::earth::tide_pools::RockPiece;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
 };
@@ -12,7 +13,7 @@ use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use crate::steps::Step;
 use ow_ecology::{Growth, color_ground};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
-use ow_math::{DVec3, Transform};
+use ow_math::{DVec3, SeededRng, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
     BlockFormat, Bluffs, Foam, Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc,
@@ -22,9 +23,9 @@ use ow_port_render::{
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
 use ow_terrain::{
-    BasinMesh, BasinPart, CaveNear, Fountain, StreamMesh, StreamRuns, TerrainTile, WaterMesh,
-    build_basin_mesh, build_mesh, build_stream_mesh, build_water_mesh, fountains_of,
-    skirt_height_m,
+    BasinMesh, BasinPart, CaveNear, Fountain, StreamMesh, StreamRuns, TerrainTile, TidePool,
+    WaterMesh, build_basin_mesh, build_flood_mesh, build_mesh, build_stream_mesh, build_water_mesh,
+    fountains_of, skirt_height_m,
 };
 use ow_viewer::{GroundShape, MapStyle};
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -85,6 +86,12 @@ pub(crate) const MEAN_TIDE_M: f64 = 0.79;
 /// Water that goes with the tide is drawn over ground lower than this far above
 /// that level, in metres: the highest tides reach 1.4 m over it.
 const TIDE_REACH_M: f64 = 1.7;
+/// When the sea stands this far above that level, in metres, the land beyond what the tide
+/// reaches is flooded: it gets water of its own, made for so many metres more each time it
+/// is not enough, and for so many tiles in a frame.
+const FLOODS_FROM_M: f64 = 1.5;
+const FLOOD_STEP_M: f64 = 1.5;
+const FLOODED_AT_ONCE: usize = 2;
 /// The ground between so low and so high is drawn as sand the sea has wetted, in
 /// metres above the ellipsoid, and it takes so many metres to fade in from below, where
 /// the water over it deepens and less light comes down, and from above. It is the same in
@@ -221,6 +228,16 @@ struct Water {
     place: WaterPlace,
 }
 
+/// What a sea that stands higher than any tide floods of a tile.
+#[derive(Clone, Copy)]
+struct Flooded {
+    /// How far over the middle of the tide the sea may come for it to be all there is, in
+    /// metres.
+    reach_m: f64,
+    /// Nothing where none of the tile is so low.
+    water: Option<Water>,
+}
+
 /// Where a water surface lies.
 #[derive(Clone, Copy)]
 struct WaterPlace {
@@ -248,6 +265,8 @@ pub(crate) struct DrawnTile {
     center: DVec3,
     /// The water surface over the tile's sea, when it has any.
     water: Option<Water>,
+    /// The water over the rest of it that a storm surge or a tsunami floods.
+    flood: Option<Flooded>,
     /// Its pools and ponds: what is solid of them, and their water.
     basins: Vec<(MeshHandle, InstanceHandle)>,
     /// The rock of its caves and crags.
@@ -268,6 +287,12 @@ impl DrawnTile {
     /// say what is sea and how deep.
     fn has_seen_water(&self) -> bool {
         self.painted.1 == MapStyle::Satellite
+    }
+
+    /// The surfaces of its sea: that which it always has, and what is flooded.
+    fn waters(&self) -> impl Iterator<Item = Water> + use<> {
+        let flood = self.flood.and_then(|flood| flood.water);
+        self.water.into_iter().chain(flood)
     }
 
     fn is_faded(&self, paint: Paint) -> bool {
@@ -958,16 +983,26 @@ fn water_of(tile: &TerrainTile) -> Option<Placeable> {
     {
         return None;
     }
-    let moves = tile.id().level >= SWELL_FROM_LEVEL;
-    let cells = if moves {
+    let cells = water_cells(tile.id().level);
+    build_water_mesh(tile, level_m, reach_m, cells).map(|mesh| water_drawn(tile, mesh))
+}
+
+/// How many samples apart the vertices of the water of a tile of a level are.
+fn water_cells(level: u8) -> u16 {
+    if level >= SWELL_FROM_LEVEL {
         SWELL_CELL_SAMPLES
     } else {
         FLAT_CELL_SAMPLES
-    };
+    }
+}
+
+/// The water of a tile as it is drawn.
+fn water_drawn(tile: &TerrainTile, mesh: WaterMesh) -> Placeable {
+    let moves = tile.id().level >= SWELL_FROM_LEVEL;
     let WaterMesh {
         surface: water,
         depths_m,
-    } = build_water_mesh(tile, level_m, reach_m, cells)?;
+    } = mesh;
     // How deep it is and how much room for waves there is at each vertex, for a surface
     // that has them.
     let colors: Vec<[f32; 4]> = if moves {
@@ -983,7 +1018,7 @@ fn water_of(tile: &TerrainTile) -> Option<Placeable> {
     } else {
         Vec::new()
     };
-    Some(Placeable {
+    Placeable {
         center: water.center,
         mesh: MeshData {
             positions: water.positions,
@@ -992,7 +1027,7 @@ fn water_of(tile: &TerrainTile) -> Option<Placeable> {
             colors,
             indices: water.indices,
         },
-    })
+    }
 }
 
 /// The colour of the sea's surface from an eye so many steps of [`WATER_STEPS`] high.
@@ -1523,6 +1558,7 @@ impl TileContent for TerrainContent {
                 instance,
                 center: ground.center,
                 water,
+                flood: None,
                 basins,
                 rock,
                 streams,
@@ -1538,7 +1574,7 @@ impl TileContent for TerrainContent {
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile, visible: bool) {
         let _ = render.set_instance_visible(drawn.instance, visible);
-        if let Some(water) = drawn.water {
+        for water in drawn.waters() {
             let is_seen = visible && drawn.has_seen_water();
             let _ = render.set_instance_visible(water.instance, is_seen);
         }
@@ -1558,7 +1594,7 @@ impl TileContent for TerrainContent {
         // Each handle was created by this layer and is released once, so a
         // failure here could only mean the renderer already dropped it.
         let _ = render.despawn_instance(drawn.instance);
-        if let Some(water) = drawn.water {
+        for water in drawn.waters() {
             let _ = render.despawn_instance(water.instance);
             let _ = render.destroy_mesh(water.mesh);
         }
@@ -1727,9 +1763,10 @@ impl TerrainLayer {
     /// above the ellipsoid.
     pub(crate) fn set_tide(&mut self, render: &mut dyn RenderPort, level_m: f64) {
         self.tiles.rework(|content, _, drawn, _| {
-            if (content.tide_level_m - level_m).abs() >= TIDE_SEEN_M
-                && let Some(water) = drawn.water.filter(|water| water.place.up.is_some())
-            {
+            if (content.tide_level_m - level_m).abs() < TIDE_SEEN_M {
+                return;
+            }
+            for water in drawn.waters().filter(|water| water.place.up.is_some()) {
                 let _ =
                     render.set_instance_transform(water.instance, water.place.transform(level_m));
             }
@@ -1738,6 +1775,46 @@ impl TerrainLayer {
             if (content.tide_level_m - level_m).abs() >= TIDE_SEEN_M {
                 content.tide_level_m = level_m;
             }
+        });
+        self.flood(render, level_m - MEAN_TIDE_M);
+    }
+
+    /// Has the land the sea has come over when it stands `over_m` metres above the middle of
+    /// the tide drawn under water, and dry again once it has gone back.
+    fn flood(&mut self, render: &mut dyn RenderPort, over_m: f64) {
+        let floods = over_m > FLOODS_FROM_M;
+        let mut left = FLOODED_AT_ONCE;
+        self.tiles.rework(|content, id, drawn, is_shown| {
+            let has = drawn.flood.is_some_and(|flood| flood.reach_m >= over_m);
+            if id.level < TIDE_FROM_LEVEL || (floods && (has || !is_shown || left == 0)) {
+                return;
+            }
+            if let Some(water) = drawn.flood.take().and_then(|flood| flood.water) {
+                let _ = render.despawn_instance(water.instance);
+                let _ = render.destroy_mesh(water.mesh);
+            }
+            if !floods {
+                return;
+            }
+            let reach_m = (over_m / FLOOD_STEP_M).ceil() * FLOOD_STEP_M + TIDE_SEEN_M;
+            let had_m = drawn.water.map(|_| TIDE_REACH_M);
+            let is_low = f64::from(drawn.tile.height_range_m().0) < MEAN_TIDE_M + reach_m;
+            let mesh = is_low
+                .then(|| {
+                    let cells = water_cells(id.level);
+                    build_flood_mesh(&drawn.tile, MEAN_TIDE_M, (had_m, reach_m), cells)
+                })
+                .flatten()
+                .map(|mesh| water_drawn(&drawn.tile, mesh));
+            left -= usize::from(mesh.is_some());
+            let water = mesh.and_then(|mesh| content.water(render, id.level, mesh));
+            if let Some((water, _)) = water {
+                let _ = render.set_instance_visible(water.instance, drawn.has_seen_water());
+            }
+            drawn.flood = Some(Flooded {
+                reach_m,
+                water: water.map(|(water, _)| water),
+            });
         });
     }
 
@@ -1762,7 +1839,7 @@ impl TerrainLayer {
                         let render = ports.render.as_mut();
                         repaint(render, id, drawn, is_shown, (picture, content.damp));
                     }
-                    if let Some(water) = drawn.water {
+                    for water in drawn.waters() {
                         let is_seen = is_shown && drawn.has_seen_water();
                         let render = ports.render.as_mut();
                         let _ = render.set_instance_visible(water.instance, is_seen);
@@ -1938,6 +2015,50 @@ impl TerrainLayer {
     fn rock_met_m(&self, id: TileId, from: Geodetic, to: Geodetic) -> Option<f64> {
         let rock = self.tiles.get(id)?.rock.as_ref()?;
         rock.met_m(from.to_ecef(), to.to_ecef())
+    }
+
+    /// The rock of caves and crags within some metres of an eye, piece by piece, and the tide
+    /// pools there.
+    pub(crate) fn rock_pieces_near(
+        &self,
+        eye: DVec3,
+        within_m: f64,
+    ) -> (Vec<RockPiece>, Vec<TidePool>) {
+        let at = Geodetic::from_ecef(eye);
+        let Some((finest, ..)) = self.finest_at(at.latitude_rad, at.longitude_rad) else {
+            return Default::default();
+        };
+        let (level, area) = (finest.id().level, GeoRect::around(at, within_m));
+        let (mut pieces, mut pools) = (Vec::new(), Vec::new());
+        for (id, drawn, _) in self.tiles.held() {
+            // A coarser tile that is held as well has the same rock.
+            if id.level != level || !id.bounds().intersects(&area) {
+                continue;
+            }
+            let Some(rock) = &drawn.rock else { continue };
+            let from = eye - rock.center;
+            let corner = |index: u32| {
+                let corner = rock.corners.get(index as usize).copied()?;
+                Some(DVec3::from_array(corner.map(f64::from)))
+            };
+            let tile_seed = u64::from(id.x) << 32 | u64::from(id.y);
+            for (number, [a, b, c]) in rock.triangles.as_chunks::<3>().0.iter().enumerate() {
+                let (Some(a), Some(b), Some(c)) = (corner(*a), corner(*b), corner(*c)) else {
+                    continue;
+                };
+                // No piece is much larger than a metre or two.
+                if a.distance(from) < within_m {
+                    pieces.push(RockPiece {
+                        corners: [a, b, c].map(|corner| corner + rock.center),
+                        seed: SeededRng::new(tile_seed).fork(number as u64).next_u64(),
+                    });
+                }
+            }
+            let mut near = drawn.tile.tide_pools();
+            near.retain(|pool| pool.middle.to_ecef().distance(eye) < within_m);
+            pools.append(&mut near);
+        }
+        (pieces, pools)
     }
 
     /// The lamps in the tunnels no further from an eye than `within_m`, the nearest first

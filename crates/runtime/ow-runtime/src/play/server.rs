@@ -276,6 +276,13 @@ const JOINING_CLEAR_M: f64 = 1.0;
 const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
 /// How far from the walls of buildings its middle is, in metres.
 const CAR_ROOM_M: f64 = 2.6;
+/// How far from the side of the sleepers of a track whatever is put out for a new player
+/// stands, besides the room it takes, in metres: trains and trams are wider than their track.
+const TRACK_ROOM_M: f64 = 0.8;
+/// How far along the way the player looks a place for it is looked for when all those round
+/// about are taken, and in what steps, in metres.
+const ALONG_WITHIN_M: f64 = 40.0;
+const ALONG_STEP_M: f64 = 2.0;
 /// Where the middle of the crates and balls is, as for the car, and how far
 /// from the walls of buildings that is, in metres.
 const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
@@ -2830,8 +2837,9 @@ impl PlayServer {
 
     /// Where to put something out that would go `at` metres ahead and to the
     /// right of the start: there, or behind the start or on its other side when
-    /// a building is in the way within `room_m` metres, or water is there. `spot` says
-    /// where such a place is on the map.
+    /// a building or a railway is in the way within `room_m` metres, or water is there. On a
+    /// platform between two tracks it stands on the platform. `spot` says where such a place
+    /// is on the map.
     fn clear_of_buildings(
         &self,
         spot: &dyn Fn(f64, f64) -> Geodetic,
@@ -2842,6 +2850,7 @@ impl PlayServer {
             let place = spot(ahead_m, right_m);
             self.is_dry(place)
                 && !self.is_by_a_pool(place, room_m)
+                && !self.is_by_a_track(place, room_m + TRACK_ROOM_M)
                 && !self
                     .ground
                     .built_tiles()
@@ -2850,15 +2859,50 @@ impl PlayServer {
                     .any(|building| is_within(place, building, room_m))
         };
         let (ahead_m, right_m) = at;
-        [
+        let round_about = [
             at,
             (-ahead_m, right_m),
             (-ahead_m, -right_m),
             (ahead_m, -right_m),
-        ]
-        .into_iter()
-        .find(|place| is_clear(*place))
-        .unwrap_or(at)
+        ];
+        let steps = (ALONG_WITHIN_M / ALONG_STEP_M) as u32;
+        let along = (1..=steps).flat_map(|step| {
+            let far_m = ahead_m.abs() + f64::from(step) * ALONG_STEP_M;
+            [(far_m, 0.0), (-far_m, 0.0)]
+        });
+        round_about
+            .into_iter()
+            .chain(along)
+            .find(|place| is_clear(*place))
+            .unwrap_or(at)
+    }
+
+    /// Whether the track of a train or a tram runs within `room_m` metres of a place, over or
+    /// under it too.
+    fn is_by_a_track(&self, place: Geodetic, room_m: f64) -> bool {
+        let frame = LocalFrame::at(place);
+        let flat = |point: &ow_built::RoadPoint| {
+            let point = point.point;
+            let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+            let at = frame.to_local(at.to_ecef());
+            (at.x, -at.z)
+        };
+        let tracks = self
+            .ground
+            .built_tiles()
+            .flat_map(|tile| &tile.roads)
+            .filter(|road| road.kind == ow_built::RoadKind::Rail);
+        tracks.into_iter().any(|road| {
+            let reach_m = room_m + f64::from(road.width_m) / 2.0;
+            let nearby = ow_built::Nearby::new(place, reach_m);
+            road.points.windows(2).any(|ends| match ends {
+                [from, to] => {
+                    nearby.may_meet([&from.point, &to.point])
+                        && origin_from_wall_m(flat(from), flat(to)) < reach_m
+                }
+                _ => false,
+            })
+        })
     }
 
     /// Whether a place on the ground is neither in a pool nor within reach of the sea, as far
@@ -4570,7 +4614,7 @@ impl PlayServer {
                 weather: player.weather,
                 wheels: self.rides.states_for(player.place),
                 wave_height_m: self.wave_height_m() as f32,
-                sea_level_m: self.tide_level_m() as f32,
+                sea_level_m: self.config.ocean.level_m() as f32,
                 grunion: self.grunion() as f32,
                 sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
                 power_on: self.power.is_on(),

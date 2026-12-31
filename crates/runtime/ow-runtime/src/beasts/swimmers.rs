@@ -1,5 +1,6 @@
 //! Animals of the sea: dolphins and whales that beat their flukes up and down, sharks that
-//! sweep their tails from side to side, and sea lions that row with their front flippers.
+//! sweep their tails from side to side, sea lions that row with their front flippers, and
+//! harbour seals that swim with their hind ones.
 //!
 //! A body is one smooth skin cut in four at the joints of its tail. Each part turns a little
 //! more than the one before it and a little later, so that a wave runs down the body. Places
@@ -76,6 +77,9 @@ pub(super) struct Body {
     joints_m: OnceLock<[Vec3; 3]>,
     bends_rad: [f32; 3],
     is_sideways: bool,
+    /// Whether it has the slits of gills, and whether it comes ashore, where it lies still.
+    has_gills: bool,
+    comes_ashore: bool,
     /// How many times it beats its tail for each of its lengths it goes.
     beats: f32,
     on_trunk: &'static [Fin],
@@ -98,6 +102,7 @@ pub(crate) enum Swimmer {
     Whale,
     Shark,
     SeaLion,
+    HarbourSeal,
 }
 
 /// A part that moves by itself.
@@ -133,6 +138,8 @@ static DOLPHIN: Body = Body {
     joints_m: OnceLock::new(),
     bends_rad: [0.09, 0.16, 0.3],
     is_sideways: false,
+    has_gills: false,
+    comes_ashore: false,
     beats: 0.9,
     on_trunk: &[Fin {
         // It leans back, with a hollow behind it.
@@ -195,6 +202,8 @@ static WHALE: Body = Body {
     joints_m: OnceLock::new(),
     bends_rad: [0.07, 0.13, 0.26],
     is_sideways: false,
+    has_gills: false,
+    comes_ashore: false,
     beats: 0.95,
     // No fin on its back, only knuckles along the tail.
     on_trunk: &[],
@@ -246,6 +255,8 @@ static SHARK: Body = Body {
     joints_m: OnceLock::new(),
     bends_rad: [0.12, 0.19, 0.3],
     is_sideways: true,
+    has_gills: true,
+    comes_ashore: false,
     beats: 1.15,
     on_trunk: &[
         Fin {
@@ -331,6 +342,8 @@ static SEA_LION: Body = Body {
     joints_m: OnceLock::new(),
     bends_rad: [0.03, 0.06, 0.12],
     is_sideways: false,
+    has_gills: false,
+    comes_ashore: true,
     beats: 0.5,
     on_trunk: &[
         // Its ears are small and lie back.
@@ -367,6 +380,60 @@ static SEA_LION: Body = Body {
     flaps_rad: 0.6,
     eye: (0.062, 0.62, 0.016),
     coat: sea_lion_coat,
+};
+
+/// Short and round, with no neck to speak of and hind flippers that it holds up behind it.
+static HARBOUR_SEAL: Body = Body {
+    made_m: Vec3::new(0.95, 0.52, 1.65),
+    rings: &[
+        (0.0, 0.03, 0.56, 0.68),
+        (0.02, 0.07, 0.515, 0.755),
+        (0.045, 0.092, 0.49, 0.83),
+        (0.075, 0.125, 0.465, 0.94),
+        (0.115, 0.15, 0.435, 1.0),
+        (0.16, 0.156, 0.37, 0.985),
+        (0.21, 0.175, 0.25, 0.925),
+        (0.28, 0.235, 0.11, 0.87),
+        (0.38, 0.285, 0.02, 0.85),
+        (0.5, 0.29, 0.0, 0.83),
+        (0.62, 0.245, 0.02, 0.76),
+        (0.73, 0.175, 0.09, 0.68),
+        (0.81, 0.11, 0.2, 0.62),
+        (0.87, 0.06, 0.32, 0.585),
+        (0.9, 0.04, 0.38, 0.57),
+    ],
+    joints: [0.64, 0.76, 0.86],
+    joints_m: OnceLock::new(),
+    bends_rad: [0.05, 0.1, 0.2],
+    is_sideways: true,
+    has_gills: false,
+    comes_ashore: true,
+    beats: 0.8,
+    on_trunk: &[],
+    on_tail: &[Fin {
+        // The soles of its two feet are all but together.
+        edges: &[
+            ((0.02, 0.34, 0.875), (0.02, 0.6, 0.88)),
+            ((0.05, 0.38, 0.915), (0.05, 0.68, 0.925)),
+            ((0.085, 0.42, 0.95), (0.085, 0.76, 0.97)),
+            ((0.12, 0.5, 0.975), (0.12, 0.8, 1.0)),
+        ],
+        thick_m: 0.03,
+        is_twin: true,
+    }],
+    flipper: Fin {
+        edges: &[
+            ((0.21, 0.3, 0.29), (0.21, 0.26, 0.39)),
+            ((0.31, 0.17, 0.315), (0.3, 0.14, 0.42)),
+            ((0.4, 0.07, 0.35), (0.385, 0.05, 0.44)),
+            ((0.46, 0.02, 0.395), (0.45, 0.01, 0.445)),
+        ],
+        thick_m: 0.032,
+        is_twin: false,
+    },
+    flaps_rad: 0.1,
+    eye: (0.062, 0.68, 0.019),
+    coat: harbour_seal_coat,
 };
 
 /// A colour some share of the way from one to another.
@@ -459,6 +526,17 @@ fn sea_lion_coat(skin: Skin) -> [f32; 4] {
     mixed(lit, shade(skin.color, 2.1), head * 0.6)
 }
 
+/// Silver grey, paler below, with dark spots that run together over its back.
+fn harbour_seal_coat(skin: Skin) -> [f32; 4] {
+    if skin.is_fin {
+        return shade(skin.color, 0.5);
+    }
+    let lit = shade(skin.color, 1.25 - 0.5 * skin.up);
+    let spots = from_to(0.12, 0.34, blotches(skin.at, 2.6));
+    let thick = 0.35 + 0.5 * from_to(0.3, 0.9, skin.up);
+    mixed(lit, shade(skin.color, 0.22), spots * thick)
+}
+
 /// The curve through the middle two of four numbers, at a share of the way between them.
 fn curved([a, b, c, d]: [f32; 4], share: f32) -> f32 {
     let bends = (2.0 * a - 5.0 * b + 4.0 * c - d) + (3.0 * b - a - 3.0 * c + d) * share;
@@ -523,6 +601,7 @@ impl Swimmer {
             StandIn::Whale => Self::Whale,
             StandIn::Shark => Self::Shark,
             StandIn::SeaLion => Self::SeaLion,
+            StandIn::HarbourSeal => Self::HarbourSeal,
             _ => return None,
         })
     }
@@ -533,6 +612,7 @@ impl Swimmer {
             Self::Whale => &WHALE,
             Self::Shark => &SHARK,
             Self::SeaLion => &SEA_LION,
+            Self::HarbourSeal => &HARBOUR_SEAL,
         }
     }
 }
@@ -848,7 +928,7 @@ impl Body {
             self.push_fin(mesh, fin, Vec3::ZERO, color);
         }
         self.push_eyes(mesh);
-        if self.is_sideways {
+        if self.has_gills {
             self.push_gills(mesh);
         }
         let scale = self.scale(size);
@@ -898,7 +978,7 @@ impl Body {
         let lengths_s = speed_m_s / size.z.max(0.1);
         let hz = (lengths_s * self.beats).clamp(BEATS_HZ.0, BEATS_HZ.1);
         // One that lies on the sand does not swim.
-        let idles = if self.flaps_rad > 0.3 { 0.0 } else { IDLES };
+        let idles = if self.comes_ashore { 0.0 } else { IDLES };
         let goes = (lengths_s / FULL_AT_LENGTHS_S).min(1.0);
         (hz, idles + (1.0 - idles) * goes)
     }
@@ -988,11 +1068,12 @@ mod tests {
     use super::*;
     use ow_session::NetId;
 
-    const KINDS: [(StandIn, Swimmer); 4] = [
+    const KINDS: [(StandIn, Swimmer); 5] = [
         (StandIn::Dolphin, Swimmer::Dolphin),
         (StandIn::Whale, Swimmer::Whale),
         (StandIn::Shark, Swimmer::Shark),
         (StandIn::SeaLion, Swimmer::SeaLion),
+        (StandIn::HarbourSeal, Swimmer::HarbourSeal),
     ];
     const GREY: [f32; 4] = [0.3, 0.3, 0.3, 1.0];
 
@@ -1082,7 +1163,7 @@ mod tests {
                 let off = tail(&parts) - tail(&rest);
                 swings = (swings.0.max(off.x.abs()), swings.1.max(off.y.abs()));
             }
-            let (most, least) = if kind == StandIn::Shark {
+            let (most, least) = if swimmer.body().is_sideways {
                 swings
             } else {
                 (swings.1, swings.0)
@@ -1094,10 +1175,13 @@ mod tests {
     }
 
     #[test]
-    fn a_sea_lion_on_the_sand_lies_still_and_the_others_never_do() {
+    fn what_comes_ashore_lies_still_there_and_the_others_never_do() {
         for (kind, swimmer) in KINDS {
             let (_, still) = swimmer.body().beat(swimmer.body().made_m, 0.0);
-            assert_eq!(still == 0.0, kind == StandIn::SeaLion);
+            assert_eq!(
+                still == 0.0,
+                matches!(kind, StandIn::SeaLion | StandIn::HarbourSeal)
+            );
             let (hz, goes) = swimmer.body().beat(swimmer.body().made_m, 30.0);
             assert!(hz <= BEATS_HZ.1 && goes == 1.0);
         }

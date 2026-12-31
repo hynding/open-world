@@ -22,6 +22,7 @@ mod model;
 mod relief;
 mod state;
 mod warning;
+mod whirl;
 
 pub use calendar::{CivilDate, civil_date, days_in_month};
 pub use climate::{Climate, Month};
@@ -35,3 +36,4 @@ pub use model::{DayWeather, Site, WeatherModel, WeatherRules};
 pub use relief::LandWind;
 pub use state::Weather;
 pub use warning::{Danger, Warning, WarningRules};
+pub use whirl::{Whirl, whirl_in};

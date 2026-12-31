@@ -95,6 +95,7 @@ mod standing;
 mod studio;
 mod swash;
 mod terrain;
+mod tide_pools;
 mod tiles;
 mod tour;
 mod viewer;
@@ -103,6 +104,7 @@ mod waders;
 mod wakes;
 mod welcome;
 mod wheels;
+mod whirls;
 mod wisps;
 mod wrack;
 

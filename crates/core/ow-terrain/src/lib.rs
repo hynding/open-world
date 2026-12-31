@@ -24,7 +24,7 @@ pub use basin::{
 pub use bore::{Bore, BoreSection, InBore};
 pub use error::{geometric_error_m, skirt_height_m};
 pub use ground::Ground;
-pub use mesh::{TerrainMesh, WaterMesh, build_mesh, build_water_mesh};
-pub use rock::{Cave, CaveNear, CaveSection, Crag, Stone};
+pub use mesh::{TerrainMesh, WaterMesh, build_flood_mesh, build_mesh, build_water_mesh};
+pub use rock::{Cave, CaveNear, CaveSection, Crag, Stone, TidePool};
 pub use stream::{STREAM_STAGES, Stream, StreamAt, StreamMesh, StreamRuns, build_stream_mesh};
 pub use tile::{TERRAIN_TILE_FORMAT_VERSION, TerrainTile, TerrainTileError};

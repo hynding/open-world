@@ -95,7 +95,8 @@ impl PlayServer {
         for (peer, place) in due {
             let site =
                 (self.weather_model).site(place.latitude_rad, place.longitude_rad, place.height_m);
-            let warnings = (self.warning_rules).warnings(&self.weather_model, now, site);
+            let waves_m = |wind_m_s: f64| self.swell.rules.height_m(wind_m_s);
+            let warnings = (self.warning_rules).warnings(&self.weather_model, now, site, &waves_m);
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };

@@ -75,10 +75,12 @@ use crate::earth::studio::{Ask, Studio};
 use crate::earth::swash::SwashLayer;
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
+use crate::earth::tide_pools::TidePoolLife;
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::welcome::{Newcomers, Outing, Welcome};
+use crate::earth::whirls::{self, WhirlLayer};
 use crate::earth::wisps::Wisps;
 use crate::earth::wrack::WrackLayer;
 use crate::earth::{
@@ -448,9 +450,10 @@ pub struct EarthViewer {
     spouts: SpoutLayer,
     dust: DustLayer,
     blown: BlownLayer,
+    whirls: WhirlLayer,
     /// Which effects of the weather are in sight: hot air, what the wind drives, and rain or
     /// fog far off.
-    effects_shown: [bool; 3],
+    effects_shown: [bool; 4],
     marks: MarkLayer,
     puddles: PuddleLayer,
     runoff: RunoffLayer,
@@ -486,6 +489,7 @@ pub struct EarthViewer {
     perchers: Perchers,
     waders: Waders,
     crawlers: Crawlers,
+    tide_pools: TidePoolLife,
     /// The sea that runs up the sand.
     swash: SwashLayer,
     /// What it leaves on the beach.
@@ -941,7 +945,8 @@ impl EarthViewer {
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
             blown: BlownLayer::default(),
-            effects_shown: [false; 3],
+            whirls: WhirlLayer::default(),
+            effects_shown: [false; 4],
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
             runoff: RunoffLayer::default(),
@@ -972,6 +977,7 @@ impl EarthViewer {
             perchers: Perchers::default(),
             waders: Waders::default(),
             crawlers: Crawlers::default(),
+            tide_pools: TidePoolLife::default(),
             swash: SwashLayer::default(),
             wrack: WrackLayer::default(),
             squirrels: Squirrels::default(),
@@ -2814,6 +2820,28 @@ impl EarthViewer {
             lit,
             &ground,
         );
+        let now = weather.map(|weather| whirls::Now {
+            seconds: context.play_seconds().unwrap_or(self.viewed_seconds),
+            wavers: weather.wavers(self.sun_rad),
+            wind_m_s: (weather.wind_east_m_s, weather.wind_north_m_s),
+            lit,
+        });
+        self.whirls
+            .update(context.ports, (eye, over_m), now, &ground);
+        let words = self
+            .whirls
+            .places()
+            .first()
+            .map_or_else(String::new, |place| {
+                format!(
+                    "sky: a dust devil is in sight at {:.6}, {:.6}",
+                    place.latitude_rad.to_degrees(),
+                    place.longitude_rad.to_degrees()
+                )
+            });
+        self.begins_to_show(context, 3, !words.is_empty(), &words);
+        let whirls = self.whirls.places().len() as f64;
+        context.ports.telemetry.gauge("sky.dust_devils", whirls);
         let count = self.blown.count() as f64;
         let words = "sky: the wind drives sand or dust along the ground";
         self.begins_to_show(context, 1, count > 0.0, words);
@@ -4355,6 +4383,9 @@ impl ClientModule for EarthViewer {
             let near = crawlers::who_is_near(context.snapshot, eye);
             self.crawlers
                 .update(context.ports, eye, now, &near, &drawn_m);
+            let rock = |within_m| terrain.rock_pieces_near(eye, within_m);
+            self.tide_pools
+                .update(context.ports, eye, now, &near, &rock);
             let now = (sea.seconds, self.sea_level_m, f64::from(sea.swell_m));
             self.swash
                 .update(context.ports, context.snapshot, eye, now, &drawn_m);
@@ -4398,6 +4429,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.swash", self.swash.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.crawlers", self.crawlers.count() as f64);
+            telemetry.gauge("sea.on_rocks", self.tide_pools.count() as f64);
             telemetry.gauge("sea.fish", self.bay.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }

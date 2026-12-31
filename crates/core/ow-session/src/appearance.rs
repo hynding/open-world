@@ -424,11 +424,13 @@ pub enum StandIn {
     /// The arm of a level crossing. The size is its length, height and thickness; the origin is
     /// where it turns, and it reaches out towards -X.
     CrossingArm,
+    /// A harbour seal in the water or on the sand, measured as a sea lion is.
+    HarbourSeal,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 143] = [
+    pub const ALL: [Self; 144] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -572,6 +574,7 @@ impl StandIn {
         Self::ContainerCar,
         Self::CrossingSignal,
         Self::CrossingArm,
+        Self::HarbourSeal,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

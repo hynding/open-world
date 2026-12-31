@@ -375,6 +375,32 @@ pub fn build_water_mesh(
     reach_m: f64,
     cell_samples: u16,
 ) -> Option<WaterMesh> {
+    water_mesh(tile, level_m, (None, reach_m), cell_samples)
+}
+
+/// Builds the water surface over what more of a tile lies under water when the sea comes
+/// up to `reach_m` metres over `level_m`, or `None` when that is nothing.
+///
+/// It is made as [`build_water_mesh`] makes the surface for the reach `had_m`, in metres,
+/// and holds every cell that one leaves out, so the two join and nowhere overlap. With no
+/// `had_m` there is no such surface, and it holds all there is.
+pub fn build_flood_mesh(
+    tile: &TerrainTile,
+    level_m: f64,
+    (had_m, reach_m): (Option<f64>, f64),
+    cell_samples: u16,
+) -> Option<WaterMesh> {
+    water_mesh(tile, level_m, (had_m, reach_m), cell_samples)
+}
+
+/// The water over the cells with ground lower than `level_m` and the second reach, but for
+/// those with ground lower than it and the first.
+fn water_mesh(
+    tile: &TerrainTile,
+    level_m: f64,
+    (had_m, reach_m): (Option<f64>, f64),
+    cell_samples: u16,
+) -> Option<WaterMesh> {
     let cell_samples = i32::from(cell_samples.max(1));
     let samples = i32::from(tile.samples());
     let (low, _) = tile.height_range_m();
@@ -386,7 +412,7 @@ pub fn build_water_mesh(
     let side = (cells + 1) as u32;
     // Which cells hold water: any sample in the cell, or one step outside
     // it, low enough.
-    let wet = |cell_column: i32, cell_row: i32| {
+    let wet_to = |reach_m: f64, cell_column: i32, cell_row: i32| {
         let first_column = cell_column * cell_samples;
         let first_row = cell_row * cell_samples;
         let last_column = if cell_column == cells - 1 {
@@ -403,6 +429,9 @@ pub fn build_water_mesh(
             (first_column - 1..=last_column + 1)
                 .any(|column| f64::from(tile.height_m(column, row)) < level_m + reach_m)
         })
+    };
+    let wet = |column: i32, row: i32| {
+        wet_to(reach_m, column, row) && !had_m.is_some_and(|had_m| wet_to(had_m, column, row))
     };
     let mut center_position = bounds.center();
     center_position.height_m = level_m;
@@ -534,5 +563,20 @@ mod water_tests {
         // Raising the sea floods more.
         let higher = build_water_mesh(&tile, 6.0, 0.3, 4).unwrap().surface;
         assert!(higher.indices.len() > water.indices.len());
+    }
+
+    #[test]
+    fn a_flood_lies_over_just_what_the_sea_did_not() {
+        let tile = tile_with(|column, _| (column - 10) as f32);
+        let count = |mesh: Option<WaterMesh>| mesh.map_or(0, |mesh| mesh.surface.indices.len());
+        let sea = count(build_water_mesh(&tile, 0.0, 0.3, 4));
+        let all = count(build_water_mesh(&tile, 0.0, 6.3, 4));
+        assert_eq!(count(build_flood_mesh(&tile, 0.0, (None, 6.3), 4)), all);
+        assert_eq!(
+            count(build_flood_mesh(&tile, 0.0, (Some(0.3), 6.3), 4)),
+            all - sea
+        );
+        // Land that is under the sea as it is has nothing more to be flooded.
+        assert!(build_flood_mesh(&tile, 0.0, (Some(0.3), 0.3), 4).is_none());
     }
 }

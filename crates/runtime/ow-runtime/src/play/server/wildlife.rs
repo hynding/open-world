@@ -173,12 +173,12 @@ fn plan_of(species: Species, grown: f32) -> BodyPlan {
 }
 
 /// The size of an animal of a species as it is drawn, in metres.
-fn size_of(species: Species) -> Vec3 {
+pub(super) fn size_of(species: Species) -> Vec3 {
     let (width, height, length) = species.size_m();
     Vec3::new(width as f32, height as f32, length as f32)
 }
 
-fn figure_of(species: Species) -> StandIn {
+pub(super) fn figure_of(species: Species) -> StandIn {
     match species {
         Species::Dolphin => StandIn::Dolphin,
         Species::Deer => StandIn::Deer,
@@ -192,6 +192,7 @@ fn figure_of(species: Species) -> StandIn {
         Species::Opossum => StandIn::Opossum,
         Species::GrayWhale => StandIn::Whale,
         Species::SeaLion => StandIn::SeaLion,
+        Species::HarbourSeal => StandIn::HarbourSeal,
         Species::WhiteShark => StandIn::Shark,
         _ => StandIn::Bird,
     }

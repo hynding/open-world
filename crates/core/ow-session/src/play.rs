@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 106;
+pub const PLAY_FORMAT_VERSION: u32 = 107;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -694,8 +694,8 @@ pub struct PlayerStatus {
     /// The height of the sea's waves at `tick`, trough to crest, in metres.
     pub wave_height_m: f32,
     /// How high the sea stands without its waves, in metres over the zero of
-    /// the ground's heights: where the tide has it. The rise of a storm surge
-    /// is not in it, which is shown as water of its own.
+    /// the ground's heights: where the tide has it, and a storm surge or a
+    /// tsunami.
     pub sea_level_m: f32,
     /// How many grunion are on the sand at the water's edge, 0 for none to 1 for
     /// a good run.

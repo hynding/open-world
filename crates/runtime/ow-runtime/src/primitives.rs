@@ -1432,6 +1432,7 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Dolphin
         | StandIn::Whale
         | StandIn::SeaLion
+        | StandIn::HarbourSeal
         | StandIn::Shark
         | StandIn::Dog
         | StandIn::Coyote
