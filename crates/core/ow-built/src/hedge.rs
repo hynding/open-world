@@ -54,6 +54,16 @@ const LONGEST_BED_M: f64 = 7.0;
 /// How many sides a shrub has, and how much a corner is moved in or out at most, as a share.
 const SIDES: usize = 6;
 const LUMPY: f64 = 0.2;
+/// How many bunches of leaves stand out of a shrub, how large each is against its width, and how
+/// far from its middle, as a share of the way to its outside.
+const TUFTS: usize = 6;
+const TUFT: (f64, f64) = (0.24, 0.32);
+const TUFTS_OUT: f64 = 0.88;
+/// How many stand out of the edge and of the front of each bush of a hedge, how large they are in
+/// metres, and how far before its faces.
+const HEDGE_TUFTS: usize = 3;
+const HEDGE_TUFT_M: (f64, f64) = (0.16, 0.26);
+const TUFT_BEFORE_M: f64 = 0.03;
 /// How much brighter leaves are than their colour, for their picture takes as much away, and
 /// how dark they are at the foot.
 pub(crate) const LEAF_LIFT: f64 = 1.7;
@@ -186,7 +196,9 @@ fn plant(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, day_of_ye
             waits = !bed.climbs((length_m, high_m), &taken, day_of_year, &mut own);
         }
         match &grows {
-            Some(Grows::Hedge(high_m, color)) => bed.hedges(length_m, &taken, *high_m, *color),
+            Some(Grows::Hedge(high_m, color)) => {
+                bed.hedges(length_m, &taken, (*high_m, *color), &mut rng);
+            }
             Some(Grows::Shrubs(color)) => bed.shrubs(length_m, &taken, *color, &mut rng),
             Some(Grows::Small { is_dry, kinds }) => {
                 bed.beds(length_m, &taken, (*is_dry, kinds), day_of_year, &mut rng);
@@ -320,7 +332,13 @@ impl Bed<'_> {
         }
     }
 
-    fn hedges(&mut self, length_m: f64, doors: &Doors, high_m: f64, color: [u8; 3]) {
+    fn hedges(
+        &mut self,
+        length_m: f64,
+        doors: &Doors,
+        (high_m, color): (f64, [u8; 3]),
+        rng: &mut SeededRng,
+    ) {
         let mut from = FROM_END_M;
         let mut planted = 0;
         while from < length_m && planted < MOST {
@@ -331,7 +349,7 @@ impl Bed<'_> {
                 planted += 1;
             }
             if to - from >= LEAST_M {
-                self.hedge((from, to), high_m, color);
+                self.hedge((from, to), high_m, color, rng);
             }
             from = to + BUSH_M * 0.5;
         }
@@ -383,7 +401,7 @@ impl Bed<'_> {
     }
 
     /// A clipped hedge from one place along the wall to another.
-    fn hedge(&mut self, (from, to): (f64, f64), high_m: f64, color: [u8; 3]) {
+    fn hedge(&mut self, (from, to): (f64, f64), high_m: f64, color: [u8; 3], rng: &mut SeededRng) {
         let (near, far) = (FROM_WALL_M, FROM_WALL_M + THICK_M);
         let (dark, bright) = (
             linear(color, (LEAF_LIFT * FOOT_TONE) as f32),
@@ -431,6 +449,20 @@ impl Bed<'_> {
                 self.at(start, near, high_m),
             ];
             face(self, top, [bright; 4], THICK_M / BUSH_M);
+            // It was clipped a while ago.
+            for tuft in 0..HEDGE_TUFTS {
+                let half_m = rng.range(HEDGE_TUFT_M.0, HEDGE_TUFT_M.1);
+                let along = rng.range(start, end);
+                let is_on_top = tuft.is_multiple_of(2);
+                let (place, faces) = if is_on_top {
+                    let out = rng.range(near + half_m * 0.5, far);
+                    ((along, out, high_m + TUFT_BEFORE_M), (0.0, 0.5, 1.0))
+                } else {
+                    let up = high_m * rng.range(0.35, 0.95);
+                    ((along, far + TUFT_BEFORE_M, up), (0.0, 1.0, 0.35))
+                };
+                self.spray(place, faces, half_m, color, rng);
+            }
         }
         for (at, [a, b]) in [(from, [near, far]), (to, [far, near])] {
             let end = [
@@ -512,6 +544,21 @@ impl Bed<'_> {
             self.mesh.join([a, b, c]);
             self.mesh.join([a, c, d]);
             self.mesh.join([d, c, top]);
+        }
+        // Leaves that stand out of it, or its outline would be that of a cut stone.
+        for tuft in 0..TUFTS {
+            let share = (tuft as f64 + 0.5) / TUFTS as f64;
+            // Each a third of the way round and a little from the last, and higher.
+            let (sin, cos) = (turn + TAU * (tuft as f64 * 0.382 + rng.range(0.0, 0.08))).sin_cos();
+            let (up, out) = ((0.1 + 0.8 * share) * FRAC_PI_2).sin_cos();
+            let at = (
+                along_m + cos * out * half * TUFTS_OUT,
+                out_m - sin * out * half * TUFTS_OUT,
+                high_m * (0.4 + 0.5 * up),
+            );
+            let faces = (cos * out, -sin * out, 0.3 + up);
+            let half_m = wide_m * rng.range(TUFT.0, TUFT.1);
+            self.spray(at, faces, half_m, color, rng);
         }
     }
 }

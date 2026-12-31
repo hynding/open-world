@@ -582,3 +582,81 @@ pub(crate) fn spike_strip(it: &mut Solid, color: Color) {
         }
     }
 }
+
+/// A trolley jack: a long low body on wheels, a cup on its raised arm and a bar to pump it with.
+pub(crate) fn car_jack(it: &mut Solid, color: Color) {
+    // Two cheeks of steel with the ram between them.
+    for side in [-1.0_f32, 1.0] {
+        it.bevelled(
+            at(side * 0.085, 0.075, -0.02),
+            at(0.018, 0.08, 0.5),
+            0.004,
+            color,
+        );
+    }
+    it.bevelled(
+        at(0.0, 0.06, 0.16),
+        at(0.15, 0.07, 0.14),
+        0.008,
+        shade(color, 0.7),
+    );
+    it.bar(at(0.0, 0.08, 0.1), at(0.0, 0.1, -0.1), 0.022, 10, STEEL);
+    // The arm, and the cup a car stands on.
+    it.bar(at(0.0, 0.08, 0.08), at(0.0, 0.17, -0.2), 0.026, 8, color);
+    it.turned(
+        (at(0.0, 0.165, -0.2), Vec3::Y),
+        &[(0.0, 0.03), (0.012, 0.052), (0.035, 0.052)],
+        14,
+        STEEL,
+    );
+    // Its wheels, the front ones wider.
+    for (z, wide) in [(-0.23_f32, 0.05_f32), (0.2, 0.03)] {
+        for side in [-1.0_f32, 1.0] {
+            let hub = at(side * (0.1 + wide * 0.5) - wide * 0.5, 0.035, z);
+            it.turned((hub, Vec3::X), &[(0.0, 0.035), (wide, 0.035)], 14, RUBBER);
+        }
+    }
+    // The bar, leaning back to the hand.
+    it.bar(at(0.0, 0.1, 0.2), at(0.0, 0.42, 0.62), 0.013, 8, STEEL);
+    it.bar(at(0.0, 0.35, 0.528), at(0.0, 0.43, 0.633), 0.018, 8, RUBBER);
+}
+
+/// A wheel with its tyre, lying on its side.
+pub(crate) fn spare_wheel(it: &mut Solid, color: Color) {
+    let foot = at(0.0, 0.0, 0.0);
+    // The tyre: round at both shoulders, with the rim set into it.
+    it.turned(
+        (foot, Vec3::Y),
+        &[
+            (0.012, 0.215),
+            (0.0, 0.25),
+            (0.022, 0.31),
+            (0.06, 0.325),
+            (0.15, 0.325),
+            (0.188, 0.31),
+            (0.21, 0.25),
+            (0.198, 0.215),
+        ],
+        28,
+        RUBBER,
+    );
+    it.turned(
+        (foot, Vec3::Y),
+        &[(0.03, 0.2), (0.03, 0.214), (0.194, 0.214), (0.194, 0.2)],
+        28,
+        shade(color, 0.7),
+    );
+    // Five spokes round a hub.
+    it.turned(
+        (at(0.0, 0.12, 0.0), Vec3::Y),
+        &[(0.0, 0.07), (0.062, 0.062), (0.07, 0.045)],
+        16,
+        color,
+    );
+    for spoke in 0_u8..5 {
+        let turn = f32::from(spoke) * std::f32::consts::TAU / 5.0;
+        it.placed(Vec3::ZERO, Quat::from_rotation_y(turn), |it| {
+            it.bevelled(at(0.0, 0.165, 0.128), at(0.05, 0.03, 0.17), 0.006, color);
+        });
+    }
+}

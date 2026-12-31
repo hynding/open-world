@@ -439,6 +439,7 @@ impl LandSurvey {
             slope_rad,
             // Downhill is against the slope.
             north: if steep > 1e-6 { -slope.z / steep } else { 0.0 },
+            east: if steep > 1e-6 { -slope.x / steep } else { 0.0 },
             hollow_m: beside - height_m,
             coast_m,
         })

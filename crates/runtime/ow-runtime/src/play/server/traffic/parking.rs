@@ -197,26 +197,54 @@ struct Stood {
 }
 
 /// Something that may be in the way of a car at the kerb.
-struct Near {
-    at: DVec3,
-    heading_rad: Option<f64>,
-    half_m: (f64, f64),
-    speed_m_s: f64,
+pub(super) struct Near {
+    pub(super) at: DVec3,
+    pub(super) heading_rad: Option<f64>,
+    pub(super) half_m: (f64, f64),
+    pub(super) speed_m_s: f64,
 }
 
 impl Near {
+    /// A car of traffic.
+    pub(super) fn of(car: &TrafficCar) -> Self {
+        Self {
+            at: car.place.to_ecef(),
+            heading_rad: Some(car.heading_rad + car.lean_rad),
+            half_m: car.half_m,
+            speed_m_s: car.driver.speed_m_s,
+        }
+    }
+
+    /// Something else in the way, in Earth-centred metres.
+    pub(super) fn other(at: DVec3, thing: &InTheWay) -> Self {
+        Self {
+            at,
+            heading_rad: thing.heading_rad,
+            half_m: match (thing.half_m, thing.heading_rad) {
+                (Some(half_m), _) => half_m,
+                (None, Some(_)) => (1.0, 2.3),
+                (None, None) => (0.5, 0.5),
+            },
+            speed_m_s: thing.speed_m_s,
+        }
+    }
+
+    /// How far it reaches across a compass direction and along it, in metres.
+    pub(super) fn reaches(&self, heading_rad: f64) -> (f64, f64) {
+        self.heading_rad.map_or(self.half_m, |heading| {
+            turned_by(self.half_m, (heading - heading_rad).sin_cos())
+        })
+    }
+
     /// How far ahead of a place it is and how far to its right for somebody who faces a
     /// compass direction, and how far it reaches across and along that, in metres.
-    fn from(&self, frame: &LocalFrame, heading_rad: f64) -> ((f64, f64), (f64, f64)) {
+    pub(super) fn from(&self, frame: &LocalFrame, heading_rad: f64) -> ((f64, f64), (f64, f64)) {
         let local = frame.to_local(self.at);
         let (sine, cosine) = heading_rad.sin_cos();
         let (east, north) = (local.x, -local.z);
-        let half_m = self.heading_rad.map_or(self.half_m, |heading| {
-            turned_by(self.half_m, (heading - heading_rad).sin_cos())
-        });
         (
             (east * sine + north * cosine, east * cosine - north * sine),
-            half_m,
+            self.reaches(heading_rad),
         )
     }
 }
@@ -235,29 +263,10 @@ impl Traffic {
         if self.cars.iter().all(|car| car.parks.is_none()) {
             return;
         }
-        let near: Vec<Near> = self
-            .cars
-            .iter()
-            .map(|car| Near {
-                at: car.place.to_ecef(),
-                heading_rad: Some(car.heading_rad + car.lean_rad),
-                half_m: car.half_m,
-                speed_m_s: car.driver.speed_m_s,
-            })
-            .collect();
-        let of_others = |thing: &InTheWay| match (thing.half_m, thing.heading_rad) {
-            (Some(half_m), _) => half_m,
-            (None, Some(_)) => (1.0, 2.3),
-            (None, None) => (0.5, 0.5),
-        };
+        let near: Vec<Near> = self.cars.iter().map(Near::of).collect();
         let things: Vec<Near> = others
             .iter()
-            .map(|(at, thing)| Near {
-                at: *at,
-                heading_rad: thing.heading_rad,
-                half_m: of_others(thing),
-                speed_m_s: thing.speed_m_s,
-            })
+            .map(|(at, thing)| Near::other(*at, thing))
             .collect();
         for index in 0..self.cars.len() {
             let Some(car) = self.cars.get_mut(index) else {
@@ -423,14 +432,7 @@ impl Traffic {
             match parks.filter(|parks| matches!(parks.stage, Stage::Backs(share) if share >= 1.0)) {
                 Some(parks) => {
                     let car = self.cars.remove(index);
-                    if let Some(slot) = self
-                        .lanes
-                        .get_mut(&car.home.0)
-                        .and_then(|list| list.get_mut(car.home.1))
-                        .and_then(|lane| lane.slots.get_mut(car.home.2))
-                    {
-                        slot.out = false;
-                    }
+                    self.frees_place_of(&car);
                     self.watch.parked += 1;
                     stood.push(Stood { car, parks });
                 }
@@ -541,6 +543,7 @@ impl PlayServer {
                 color: car_paint(car.id),
                 entity: car.entity,
                 body: car.body,
+                left: Some(car.energy),
             };
             let made = self.car_rules;
             let stands = self
@@ -602,7 +605,9 @@ impl PlayServer {
             let Some(car) = self.traffic.cars.get(index) else {
                 continue;
             };
-            if !car.may_park() || car.looked_on == Some(car.lanes_driven) {
+            // Whoever has to charge the car looks all along the street for a post.
+            let has_to_charge = car.kind.is_electric() && self.traffic.refuel.is_low(car.energy);
+            if !car.may_park() || (car.looked_on == Some(car.lanes_driven) && !has_to_charge) {
                 continue;
             }
             let here = (car.tile, car.lane);
@@ -619,8 +624,10 @@ impl PlayServer {
                 continue;
             }
             let seed = car.id ^ PARKS_SALT;
-            let parks = SeededRng::new(seed).fork(car.lanes_driven).next_f64() < share;
-            let found = parks.then(|| self.place_ahead(car, lane, here)).flatten();
+            let parks =
+                has_to_charge || SeededRng::new(seed).fork(car.lanes_driven).next_f64() < share;
+            let looks = || self.place_ahead(car, lane, here, has_to_charge);
+            let found = parks.then(looks).flatten();
             let lanes_driven = car.lanes_driven;
             if let Some(car) = self.traffic.cars.get_mut(index) {
                 car.looked_on = Some(lanes_driven);
@@ -630,8 +637,14 @@ impl PlayServer {
     }
 
     /// The first free place at the kerb ahead of a car on its lane, if there is one it has room
-    /// to back into.
-    fn place_ahead(&self, car: &TrafficCar, lane: &Lane, here: (TileId, usize)) -> Option<Parks> {
+    /// to back into. One who `has_to_charge` takes only a place by a charging post.
+    fn place_ahead(
+        &self,
+        car: &TrafficCar,
+        lane: &Lane,
+        here: (TileId, usize),
+        has_to_charge: bool,
+    ) -> Option<Parks> {
         let gone_m = lane.gone_m(car.driver.along_m);
         let aside_m = parked_out_m(lane.road_wide_m()) - lane.side_m;
         let long_m = (aside_m * BACKS_IN_ALONG).max(ALONG_LEAST_M);
@@ -692,6 +705,12 @@ impl PlayServer {
                     .bus_stops
                     .iter()
                     .all(|stop_m| (stop_m - at_m).abs() > 14.0);
+            let reach_m = self.garage.electric.cable_reach_m;
+            let is_free = is_free
+                && (!has_to_charge
+                    || self
+                        .nearest_charger(Geodetic::from_ecef(at))
+                        .is_some_and(|(_, away_m)| away_m <= reach_m));
             is_free.then_some(Parks {
                 key,
                 place,
@@ -729,7 +748,7 @@ impl PlayServer {
         else {
             return false;
         };
-        let Some(car) = self.kerb.gives(key) else {
+        let Some(car) = self.kerb.gives(key, context.world) else {
             return false;
         };
         let shape = self.traffic_shapes().of_car(car.id);
@@ -800,6 +819,8 @@ impl Traffic {
         car.place = moved_aside(at, heading_rad, aside_m);
         car.aside_m = aside_m;
         car.driver.speed_m_s = 0.0;
+        let begins = self.refuel.begins_with(car.id);
+        car.energy = parked.left.unwrap_or(begins);
         // Nobody looks for a place who has just left one.
         car.looked_on = Some(0);
         car.parks = Some(Parks {
