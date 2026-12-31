@@ -11,6 +11,7 @@ mod list;
 mod pad;
 mod rig;
 mod rumble;
+mod tilt;
 mod touch;
 mod words;
 
@@ -29,6 +30,7 @@ pub(crate) use rig::{Learner, Learns};
 pub use rig::{Lever, Part, Rig, Rigs};
 pub(crate) use rumble::Rumbler;
 use std::collections::BTreeMap;
+use tilt::Tilt;
 use touch::Touches;
 
 /// How fast a stick held right over to a side turns someone on foot who steers with that
@@ -335,6 +337,20 @@ impl Way {
     }
 }
 
+/// What is known of what the player holds, for the settings to show.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct InHand {
+    /// The make of the gamepad in use, or of the one that was plugged in last.
+    pub(crate) make: Option<u32>,
+    /// How far the stick that moves is from its middle, and the one that looks around, as
+    /// shares of all the way, once a gamepad was used.
+    pub(crate) away: Option<(f32, f32)>,
+    /// Whether the device can say how it is tilted.
+    pub(crate) can_tilt: bool,
+    /// How far its right side is below its left, in degrees, while it says so.
+    pub(crate) lean_deg: Option<f32>,
+}
+
 /// Reads gamepads and touch screens as keys and [`Steering`].
 #[derive(Debug, Default)]
 pub struct Devices {
@@ -343,6 +359,8 @@ pub struct Devices {
     /// Where the axes of steering wheels and flight sticks are.
     levers: Levers,
     touches: Touches,
+    /// How the screen is tilted.
+    tilt: Tilt,
     board: Board,
     /// Where a keyboard or a mouse is in an open list.
     marker: Marker,
@@ -376,6 +394,17 @@ impl Devices {
         self.using
     }
 
+    /// What is known of what the player holds. `can_tilt` is whether the platform can say how
+    /// it is tilted.
+    pub(crate) fn in_hand(&self, can_tilt: bool) -> InHand {
+        InHand {
+            make: self.pad.make(),
+            away: self.pad.away(),
+            can_tilt,
+            lean_deg: self.tilt.lean_deg(),
+        }
+    }
+
     /// Takes a frame's input. Returns it with the presses of gamepads and
     /// touch screens added as keys, and what their sticks ask for.
     pub(crate) fn read(
@@ -386,8 +415,8 @@ impl Devices {
         settings: &Settings,
         (raw_keys, raw_buttons): (bool, bool),
     ) -> (Vec<InputEvent>, Steering) {
-        self.pad.hold_as(settings);
-        self.left_handed = settings.left_handed;
+        self.pad.hold_as(&settings.pads);
+        self.left_handed = settings.touch.left_handed;
         let turn = f64::from(settings.look_percent) / 100.0;
         let tilt = if settings.inverted { -turn } else { turn };
         let mut out = Vec::with_capacity(input.len());
@@ -410,10 +439,16 @@ impl Devices {
                     axis,
                     value,
                 } => {
+                    self.pad.is_of(gamepad, make, &settings.pads);
                     self.levers.moved((gamepad, make, axis), value);
                     out.push(*event);
                 }
+                InputEvent::DeviceCame { gamepad, make } => {
+                    self.pad.is_of(gamepad, make, &settings.pads);
+                }
                 InputEvent::DeviceGone { gamepad } => self.levers.gone(gamepad),
+                InputEvent::Tilted { up } => self.tilt.turned(up),
+                InputEvent::TiltRefused => self.tilt.forget(),
                 // The pedals of a wheel are no triggers, nor are they sticks.
                 InputEvent::GamepadButton {
                     gamepad,
@@ -434,8 +469,8 @@ impl Devices {
                         out.push(*event);
                         continue;
                     }
-                    self.pad.button(gamepad, button, pressed);
-                    let button = settings.buttons.meant(button);
+                    self.pad.button(gamepad, button, pressed, &settings.pads);
+                    let button = settings.pads.of(self.pad.make()).buttons.meant(button);
                     if let (Some(spelling), Device::Gamepad, true) =
                         (moment.spelling, using, pressed)
                     {
@@ -447,7 +482,7 @@ impl Devices {
                     axis,
                     value,
                 } => {
-                    if self.pad.axis(gamepad, axis, value) {
+                    if self.pad.axis(gamepad, axis, value, &settings.pads) {
                         self.using = Device::Gamepad;
                     }
                 }
@@ -459,7 +494,7 @@ impl Devices {
                         spelt.extend(self.board.touch((x, y), screen, spelling));
                     }
                     self.touches
-                        .touch(id, phase, (x, y), moment, settings.left_handed);
+                        .touch(id, phase, (x, y), moment, settings.touch.left_handed);
                 }
                 other => {
                     match other {
@@ -529,18 +564,33 @@ impl Devices {
         if let Some(scale) = pinch {
             out.push(InputEvent::Pinch { scale });
         }
+        self.tilt.follow(seconds);
+        // A thumb on the stick has the last word.
+        let steers =
+            self.using == Device::Touch && moment.spelling.is_none() && !self.touches.has_stick();
+        self.tilt
+            .steer(moment, &settings.touch, steers, &mut wanted, &mut steering);
         steering.forward = (steering.forward + dragged.forward).clamp(-1.0, 1.0);
         steering.right = (steering.right + dragged.right).clamp(-1.0, 1.0);
-        steering.turn_rad += dragged.turn_rad;
-        steering.tilt_rad += dragged.tilt_rad;
+        let touch_turn = f64::from(settings.touch.look_percent) / 100.0;
+        let touch_tilt = if settings.touch.inverted {
+            -touch_turn
+        } else {
+            touch_turn
+        };
+        steering.turn_rad += dragged.turn_rad * touch_turn;
+        steering.tilt_rad += dragged.tilt_rad * touch_tilt;
         steering.pulled = dragged.pulled;
         if settings.sides_turn && on_foot {
             // As the keys do, a stick held to a side turns whoever has only the one.
-            steering.turn_rad += f64::from(steering.right) * SIDES_TURN_RAD_S * seconds;
+            let percent = match self.using {
+                Device::Gamepad => settings.pads.of(self.pad.make()).look_percent,
+                _ => settings.touch.look_percent,
+            };
+            let turn = f64::from(percent) / 100.0;
+            steering.turn_rad += f64::from(steering.right) * turn * SIDES_TURN_RAD_S * seconds;
             steering.right = 0.0;
         }
-        steering.turn_rad *= turn;
-        steering.tilt_rad *= tilt;
         self.press(wanted, &mut out);
         // A tap that began and ended within the frame is still a press.
         for key in self.touches.take_taps().into_iter().chain(spelt) {
@@ -669,7 +719,7 @@ impl Devices {
                 let on = settings.keys.key_for(key);
                 (on != key).then(|| on.words().to_owned())
             }
-            Device::Gamepad => pad::name_of(key, &moment, settings),
+            Device::Gamepad => pad::name_of(key, &moment, settings.pads.of(self.pad.make())),
             Device::Touch => touch::name_of(key, &moment),
         };
         let verb = (self.using == Device::Touch).then_some("Tap");
@@ -700,7 +750,7 @@ impl Devices {
         };
         match self.using {
             Device::Keyboard => Some(settings.keys.key_for(key).words().to_owned()),
-            Device::Gamepad => pad::name_of(key, &moment, settings),
+            Device::Gamepad => pad::name_of(key, &moment, settings.pads.of(self.pad.make())),
             Device::Touch => touch::name_of(key, &moment),
         }
     }
@@ -914,12 +964,10 @@ mod tests {
     #[test]
     fn a_gamepad_does_what_its_owner_put_on_it() {
         let mut devices = Devices::default();
-        let mut settings = Settings {
-            sticks_swapped: true,
-            stick_rest_percent: 50,
-            ..Settings::default()
-        };
-        settings
+        let mut settings = Settings::default();
+        let every = &mut settings.pads.every;
+        (every.swapped, every.look_rest_percent) = (true, 50);
+        every
             .buttons
             .bind(GamepadButton::RightTrigger, GamepadButton::South);
         let aside = Aside::default();
@@ -946,11 +994,11 @@ mod tests {
         let pedals = pad::name_of(
             Key::W,
             &Moment::of(Some(&driving), Viewport::default(), &aside),
-            &settings,
+            &settings.pads.every,
         );
         assert_eq!(pedals.as_deref(), Some("A and LT"));
         // Buttons put back while one is held leave nothing held.
-        settings.buttons.reset();
+        settings.pads.every.buttons.reset();
         let input = [button(GamepadButton::South, false)];
         let (_, steering) = frame(&mut devices, &settings, &driving, &input);
         assert_eq!(steering.forward, 0.0);
@@ -1453,6 +1501,83 @@ mod tests {
     }
 
     #[test]
+    fn each_gamepad_answers_as_it_was_set_and_from_its_first_press() {
+        use crate::settings::Curve;
+        let mut settings = Settings::default();
+        settings.pads.set_own(7, true);
+        let own = settings.pads.of_mut(Some(7));
+        own.steer = Curve::Finer;
+        (own.move_rest_percent, own.full_percent) = (20, 80);
+        own.buttons.bind(GamepadButton::West, GamepadButton::East);
+        let aside = Aside::default();
+        let driving = status(PlayerActivity::Driving, "", &[]);
+        let moment = Moment::of(Some(&driving), Viewport::default(), &aside);
+        let from = |gamepad, value| InputEvent::GamepadAxis {
+            gamepad,
+            axis: GamepadAxis::LeftStickX,
+            value,
+        };
+        let mut devices = Devices::default();
+        let came = InputEvent::DeviceCame {
+            gamepad: 1,
+            make: 7,
+        };
+        let mut read =
+            |input: &[InputEvent]| devices.read(input, &moment, 0.02, &settings, (false, false));
+        let (keys, _) = read(&[
+            came,
+            InputEvent::GamepadButton {
+                gamepad: 1,
+                button: GamepadButton::East,
+                pressed: true,
+            },
+        ]);
+        assert_eq!(keys, [key(Key::E, true)]);
+        let mut right = |gamepad, value| read(&[from(gamepad, value)]).1.right;
+        assert!((right(1, 0.5) - 0.25).abs() < 1e-6);
+        assert_eq!(right(1, 0.8), 1.0);
+        assert_eq!(right(1, 0.18), 0.0);
+        // Another one is held as every other is.
+        let usual = right(0, 0.5);
+        assert!((usual - 0.35 / 0.85).abs() < 1e-6, "{usual}");
+        assert_eq!(devices.in_hand(false).make, None);
+        assert_eq!(devices.in_hand(false).away, Some((0.5, 0.0)));
+    }
+
+    #[test]
+    fn a_phone_that_is_tilted_steers_until_a_thumb_does() {
+        use crate::settings::{Tilting, TouchProfile};
+        let settings = Settings {
+            touch: TouchProfile {
+                tilting: Tilting::Ground,
+                ..TouchProfile::default()
+            },
+            ..Settings::default()
+        };
+        let aside = Aside::default();
+        let driving = status(PlayerActivity::Driving, "", &[]);
+        let moment = Moment::of(Some(&driving), Viewport::default(), &aside);
+        let mut devices = Devices::new(true);
+        let mut right = |input: &[InputEvent]| {
+            let read = devices.read(input, &moment, 0.2, &settings, (false, false));
+            read.1.right
+        };
+        // Its right side is well down.
+        let leant = InputEvent::Tilted {
+            up: [-0.7, 0.5, 0.5],
+        };
+        assert_eq!(right(&[leant]), 1.0);
+        let thumb = [
+            touch(1, TouchPhase::Started, 100.0, 600.0),
+            touch(1, TouchPhase::Moved, 20.0, 600.0),
+        ];
+        assert_eq!(right(&thumb), -1.0);
+        assert_eq!(right(&[touch(1, TouchPhase::Ended, 20.0, 600.0)]), 1.0);
+        assert_eq!(right(&[key(Key::W, true)]), 0.0);
+        assert_eq!(right(&[InputEvent::TiltRefused, thumb[0]]), 0.0);
+    }
+
+    #[test]
     fn looking_is_as_fast_as_the_player_likes_and_the_other_way_up() {
         let settings = Settings {
             look_percent: 50,
@@ -1464,6 +1589,41 @@ mod tests {
         let moved = InputEvent::PointerMoved { dx: 10.0, dy: 4.0 };
         let (out, _) = Devices::default().read(&[moved], &moment, 0.02, &settings, (false, false));
         assert_eq!(out, [InputEvent::PointerMoved { dx: 5.0, dy: -2.0 }]);
+        // That was the mouse. A gamepad and a finger have their own.
+        let mut settings = Settings::default();
+        settings.pads.every.look_percent = 50;
+        settings.pads.every.inverted = true;
+        settings.touch.look_percent = 200;
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let moment = Moment::of(Some(&walking), Viewport::default(), &aside);
+        let looked = |settings: &Settings, input: &[InputEvent]| {
+            let mut devices = Devices::default();
+            let (_, steering) = devices.read(input, &moment, 0.1, settings, (false, false));
+            (steering.turn_rad, steering.tilt_rad)
+        };
+        let usual = Settings::default();
+        for (input, turn, tilt) in [
+            (
+                [
+                    axis(GamepadAxis::RightStickX, 0.7),
+                    axis(GamepadAxis::RightStickY, 0.7),
+                ],
+                0.5,
+                -0.5,
+            ),
+            (
+                [
+                    touch(1, TouchPhase::Started, 900.0, 200.0),
+                    touch(1, TouchPhase::Moved, 930.0, 180.0),
+                ],
+                2.0,
+                2.0,
+            ),
+        ] {
+            let ((x, y), (was_x, was_y)) = (looked(&settings, &input), looked(&usual, &input));
+            assert!(was_x > 0.0 && was_y > 0.0);
+            assert!((x - was_x * turn).abs() < 1e-9 && (y - was_y * tilt).abs() < 1e-9);
+        }
     }
 
     #[test]

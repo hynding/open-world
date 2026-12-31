@@ -2,11 +2,11 @@
 //! triggers ask for.
 
 use super::{Moment, Steering, Way};
-use crate::settings::{ButtonMap, Settings, button_name};
+use crate::settings::{Curve, PadProfile, Pads, button_name};
 use ow_port_platform::{GamepadAxis, GamepadButton, Key};
 
-/// How far a trigger may be pulled and still be at rest, of 1.
-const TRIGGER_REST: f32 = 0.06;
+/// How far a trigger is pulled at least by somebody who takes the gamepad up, in percent.
+const TRIGGER_MEANT_PERCENT: u32 = 15;
 /// How far a stick or a trigger goes before it counts as pressed, of 1.
 const PRESSED_FROM: f32 = 0.4;
 /// How fast the view turns with the stick held right over, in radians per
@@ -66,13 +66,13 @@ fn key_for(button: GamepadButton, way: Way) -> Option<Key> {
 }
 
 /// What a gamepad's owner calls what stands for a key just now.
-pub(super) fn name_of(key: Key, moment: &Moment<'_>, settings: &Settings) -> Option<String> {
-    let name = |usual: GamepadButton| button_name(settings.buttons.button_for(usual)).to_owned();
+pub(super) fn name_of(key: Key, moment: &Moment<'_>, held: &PadProfile) -> Option<String> {
+    let name = |usual: GamepadButton| button_name(held.buttons.button_for(usual)).to_owned();
     let pedals = [GamepadButton::RightTrigger, GamepadButton::LeftTrigger];
     let way = Way::of(moment.activity?);
     match key {
         Key::W | Key::S if matches!(way, Way::Wheels | Way::Plane) => {
-            let as_usual = pedals.map(|usual| settings.buttons.meant(usual)) == pedals;
+            let as_usual = pedals.map(|usual| held.buttons.meant(usual)) == pedals;
             return Some(if as_usual {
                 "the triggers".to_owned()
             } else {
@@ -80,7 +80,7 @@ pub(super) fn name_of(key: Key, moment: &Moment<'_>, settings: &Settings) -> Opt
             });
         }
         Key::W | Key::A | Key::S | Key::D => {
-            let stick = if settings.sticks_swapped {
+            let stick = if held.swapped {
                 "the right stick"
             } else {
                 "the left stick"
@@ -111,14 +111,14 @@ struct Down {
 /// The gamepad in use.
 #[derive(Debug, Default)]
 pub(super) struct Pad {
-    /// What each button does for this player.
-    buttons: ButtonMap,
-    /// How far a stick may lie from its middle and still be at rest, of 1.
-    rest: f32,
-    /// Whether the right stick moves and the left one looks around.
-    swapped: bool,
+    /// How this player holds it.
+    held: PadProfile,
     /// Which gamepad it is, counted from 0.
     number: u8,
+    /// The makes of those that said what they are, by their numbers.
+    makes: Vec<(u8, u32)>,
+    /// Whether anything was done with a gamepad yet.
+    is_used: bool,
     /// The buttons that are down. Each stays what it was pressed as until it is let go,
     /// whatever was changed meanwhile.
     down: Vec<Down>,
@@ -133,33 +133,101 @@ pub(super) struct Pad {
     list: String,
 }
 
-/// A stick's place with its rest taken out: nothing within it, and the full
-/// 1 at the rim.
-fn from_rest((x, y): (f32, f32), rest: f32) -> (f32, f32) {
+/// A percentage as a share.
+fn share(percent: u32) -> f32 {
+    percent as f32 / 100.0
+}
+
+/// A stick's place with its rest taken out: nothing within it, and the full 1 from `full`
+/// on, all three as shares of the way to its rim.
+fn from_rest((x, y): (f32, f32), rest: f32, full: f32) -> (f32, f32) {
     let far = x.hypot(y);
     if far <= rest {
         return (0.0, 0.0);
     }
-    let share = ((far - rest) / (1.0 - rest)).min(1.0) / far;
+    let share = ((far - rest) / (full - rest).max(0.05)).min(1.0) / far;
     (x * share, y * share)
+}
+
+/// A stick's place as it answers, the same way over but for how far.
+fn curved((x, y): (f32, f32), curve: Curve) -> (f32, f32) {
+    let far = x.hypot(y);
+    if far <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let share = curve.of(far) / far;
+    (x * share, y * share)
+}
+
+/// How far an axis may be from its rest without anybody having moved it, as a share of all
+/// the way.
+fn rest_of(held: &PadProfile, axis: GamepadAxis) -> f32 {
+    let (moves, looks) = (held.move_rest_percent, held.look_rest_percent);
+    let (left, right) = if held.swapped {
+        (looks, moves)
+    } else {
+        (moves, looks)
+    };
+    share(match axis {
+        GamepadAxis::LeftStickX | GamepadAxis::LeftStickY => left,
+        GamepadAxis::RightStickX | GamepadAxis::RightStickY => right,
+        // Barely touched it is not taken up yet.
+        GamepadAxis::LeftTrigger | GamepadAxis::RightTrigger => {
+            held.trigger_rest_percent.max(TRIGGER_MEANT_PERCENT)
+        }
+    })
 }
 
 impl Pad {
     /// Takes in how this player holds it.
-    pub(super) fn hold_as(&mut self, settings: &Settings) {
-        if self.buttons != settings.buttons {
-            self.buttons.clone_from(&settings.buttons);
+    pub(super) fn hold_as(&mut self, pads: &Pads) {
+        let held = pads.of(self.make());
+        if self.held != *held {
+            self.held.clone_from(held);
         }
-        self.rest = (settings.stick_rest_percent as f32 / 100.0).clamp(0.01, 0.9);
-        self.swapped = settings.sticks_swapped;
+    }
+
+    /// Takes in what make a gamepad is. Zero is what a device is called that does not say.
+    pub(super) fn is_of(&mut self, number: u8, make: u32, pads: &Pads) {
+        let known = self.makes.contains(&(number, make));
+        if known || make == 0 {
+            return;
+        }
+        self.makes.retain(|(known, _)| *known != number);
+        self.makes.push((number, make));
+        if !self.is_used {
+            // The one that was plugged in last is the one that will be used.
+            self.number = number;
+        }
+        self.hold_as(pads);
+    }
+
+    fn make_of(&self, number: u8) -> Option<u32> {
+        let known = self.makes.iter().find(|(known, _)| *known == number);
+        known.map(|(_, make)| *make)
+    }
+
+    /// The make of the gamepad in use, once it is known.
+    pub(super) fn make(&self) -> Option<u32> {
+        self.make_of(self.number)
+    }
+
+    /// How far the stick that moves is from its middle, and the one that looks around, as
+    /// shares of all the way. `None` until a gamepad was used.
+    pub(super) fn away(&self) -> Option<(f32, f32)> {
+        let far = |(x, y): (f32, f32)| x.hypot(y).min(1.0);
+        let (moves, looks) = self.sticks();
+        self.is_used.then(|| (far(moves), far(looks)))
     }
 
     /// Everything on a gamepad other than the one in use is dropped when
     /// that is taken up.
-    fn take_up(&mut self, number: u8) {
+    fn take_up(&mut self, number: u8, pads: &Pads) {
+        self.is_used = true;
         if number != self.number {
             self.let_go();
             self.number = number;
+            self.hold_as(pads);
         }
     }
 
@@ -171,13 +239,13 @@ impl Pad {
         self.sprinting = false;
     }
 
-    pub(super) fn button(&mut self, number: u8, button: GamepadButton, pressed: bool) {
+    pub(super) fn button(&mut self, number: u8, button: GamepadButton, pressed: bool, pads: &Pads) {
         if pressed {
-            self.take_up(number);
+            self.take_up(number, pads);
             if !self.down.iter().any(|held| held.button == button) {
                 self.down.push(Down {
                     button,
-                    meant: self.buttons.meant(button),
+                    meant: self.held.buttons.meant(button),
                     key: None,
                 });
             }
@@ -188,15 +256,15 @@ impl Pad {
 
     /// Takes a stick or a trigger's new place. Returns whether it is away
     /// from its rest, which is what tells a player from a worn stick.
-    pub(super) fn axis(&mut self, number: u8, axis: GamepadAxis, value: f32) -> bool {
+    pub(super) fn axis(&mut self, number: u8, axis: GamepadAxis, value: f32, pads: &Pads) -> bool {
         let value = if value.is_finite() {
             value.clamp(-1.0, 1.0)
         } else {
             0.0
         };
-        let moved = value.abs() > self.rest;
+        let moved = value.abs() > rest_of(pads.of(self.make_of(number)), axis);
         if moved {
-            self.take_up(number);
+            self.take_up(number, pads);
         } else if number != self.number {
             return false;
         }
@@ -216,9 +284,9 @@ impl Pad {
         };
         if let Some(trigger) = trigger {
             if value > PRESSED_FROM {
-                self.button(number, trigger, true);
+                self.button(number, trigger, true, pads);
             } else if value < PRESSED_FROM * 0.5 {
-                self.button(number, trigger, false);
+                self.button(number, trigger, false, pads);
             }
         }
         moved
@@ -234,12 +302,18 @@ impl Pad {
 
     /// Where the stick that moves is, right and up, -1 to 1.
     pub(super) fn moves(&self) -> (f32, f32) {
-        from_rest(self.sticks().0, self.rest)
+        self.moved(self.sticks().0)
+    }
+
+    /// A place of the stick that moves, with its rest taken out.
+    fn moved(&self, at: (f32, f32)) -> (f32, f32) {
+        let held = &self.held;
+        from_rest(at, share(held.move_rest_percent), share(held.full_percent))
     }
 
     /// Where the stick that moves is, and the one that looks around.
     fn sticks(&self) -> ((f32, f32), (f32, f32)) {
-        if self.swapped {
+        if self.held.swapped {
             (self.right, self.left)
         } else {
             (self.left, self.right)
@@ -249,12 +323,12 @@ impl Pad {
     /// How far what is usually a trigger is pulled, 0 to 1. Some gamepads only say that
     /// it is pressed, and so does any other button that does its work.
     fn pulled(&self, usual: GamepadButton) -> f32 {
-        let axis = match self.buttons.button_for(usual) {
+        let axis = match self.held.buttons.button_for(usual) {
             GamepadButton::LeftTrigger => self.triggers.0,
             GamepadButton::RightTrigger => self.triggers.1,
             _ => 0.0,
         };
-        if axis > TRIGGER_REST {
+        if axis > share(self.held.trigger_rest_percent) {
             axis
         } else {
             f32::from(u8::from(self.down.iter().any(|held| held.meant == usual)))
@@ -337,19 +411,32 @@ impl Pad {
         let mut keys: Vec<Key> = self.down.iter().filter_map(|held| held.key?).collect();
 
         let (moves, looks) = self.sticks();
-        let (x, y) = from_rest(moves, self.rest);
-        let (look_x, look_y) = from_rest(looks, self.rest);
-        // Finer near the middle.
-        let look = |value: f32| f64::from(value * value.abs());
+        let held = &self.held;
+        let (x, y) = self.moved(moves);
+        let (look_x, look_y) = from_rest(
+            looks,
+            share(held.look_rest_percent),
+            share(held.full_percent),
+        );
+        // Each way by itself, so that a view turned to the side stays level.
+        let turn = f64::from(held.look_percent) / 100.0;
+        let tilt = if held.inverted { -turn } else { turn };
+        let look = |value: f32| f64::from(held.look.of(value));
+        // Whoever walks goes the way the stick points, and wheels are only turned.
+        let (right, forward) = match way {
+            Some(Way::Wheels) => (held.steer.of(x), y),
+            Some(Way::Plane | Way::Hover) => (held.fly.of(x), held.fly.of(y)),
+            _ => curved((x, y), held.walk),
+        };
         let (brake, throttle) = (
             self.pulled(GamepadButton::LeftTrigger),
             self.pulled(GamepadButton::RightTrigger),
         );
         let mut steering = Steering {
-            forward: y,
-            right: x,
-            turn_rad: look(look_x) * TURN_RAD_S * seconds,
-            tilt_rad: look(look_y) * TURN_RAD_S * TILT_SHARE * seconds,
+            forward,
+            right,
+            turn_rad: look(look_x) * turn * TURN_RAD_S * seconds,
+            tilt_rad: look(look_y) * tilt * TURN_RAD_S * TILT_SHARE * seconds,
             ..Steering::default()
         };
         match way {

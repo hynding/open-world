@@ -48,6 +48,9 @@ pub struct PlatformCapabilities {
     pub local_files: bool,
     /// A touch screen is the main input.
     pub touch: bool,
+    /// The device is held in the hands and may be able to say how it is tilted. Whether it
+    /// does is only known once it is asked, with [`PlatformPort::watch_tilt`].
+    pub tilt: bool,
     /// The application runs inside a browser tab.
     pub browser: bool,
 }
@@ -132,6 +135,10 @@ pub trait PlatformPort: Send {
     /// Hides the pointer and reports its movement without limit, for looking
     /// around, or releases it again.
     fn set_pointer_captured(&mut self, captured: bool);
+    /// Has the device say how it is tilted from now on, as [`InputEvent::Tilted`], or no
+    /// longer. A browser may first have to ask the player, which it does at their next touch.
+    /// Where [`PlatformCapabilities::tilt`] is false it is refused or does nothing.
+    fn watch_tilt(&mut self, watched: bool);
     /// Shakes the gamepads. Those that overlap add up. Does nothing where there is no
     /// gamepad or it has no motors.
     fn rumble(&mut self, rumble: Rumble);

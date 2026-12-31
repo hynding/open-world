@@ -380,11 +380,31 @@ pub enum InputEvent {
         /// The new value, -1 to 1. Some axes rest at an end.
         value: f32,
     },
+    /// A gamepad or another game device was plugged in, or was there at the start. It comes
+    /// before anything else that is said of it.
+    DeviceCame {
+        /// Which device, counted as gamepads are.
+        gamepad: u8,
+        /// A number that is the same for every device of one make and model, and 0 for one
+        /// that does not say what it is.
+        make: u32,
+    },
     /// A gamepad or another game device was unplugged.
     DeviceGone {
         /// Which one, counted from 0.
         gamepad: u8,
     },
+    /// The device that is played on was turned in the player's hands. It is only told after
+    /// [`watch_tilt`](crate::PlatformPort::watch_tilt).
+    Tilted {
+        /// Which way is up in the world, of length 1, in the axes of the screen as it is
+        /// seen: to its right, to its top, and out of it toward the player.
+        up: [f32; 3],
+    },
+    /// The device will not say how it is tilted, though the game asked: the player or their
+    /// browser refused it, or it has nothing to feel it with. It is told once, and the
+    /// platform has stopped watching.
+    TiltRefused,
     /// A captured pointer was let go by the device and not by the game: a browser does
     /// that whenever it likes, and always for Escape, which it then keeps to itself.
     PointerFreed {

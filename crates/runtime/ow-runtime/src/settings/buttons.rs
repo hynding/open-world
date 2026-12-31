@@ -121,14 +121,15 @@ impl ButtonMap {
         self.moved.clear();
     }
 
-    /// Writes a line for each button whose work is done by another than usual.
-    pub(super) fn write(&self, text: &mut String) {
+    /// Writes a line that begins with `before` for each button whose work is done by another
+    /// than usual.
+    pub(super) fn write(&self, before: &str, text: &mut String) {
         for (_, name, _, usual) in BUTTONS {
             let button = self.button_for(usual);
             if let Some((_, on, ..)) = BUTTONS.iter().find(|(.., known)| *known == button)
                 && button != usual
             {
-                let _ = writeln!(text, "button {name} {on}");
+                let _ = writeln!(text, "{before}button {name} {on}");
             }
         }
     }
@@ -164,7 +165,7 @@ mod tests {
             assert_eq!(map.meant(map.button_for(usual)), usual);
         }
         let mut text = String::new();
-        map.write(&mut text);
+        map.write("", &mut text);
         let mut read = ButtonMap::default();
         for line in text.lines() {
             read.read(line.strip_prefix("button ").unwrap());
