@@ -89,10 +89,13 @@ use crate::earth::{
 use crate::garbage_truck_mesh::reached_m;
 use crate::play::building::Site;
 use crate::play::lamps::shown_by;
-use crate::play::round_of_tile;
 use crate::play::runs::RunsAsk;
 use crate::play::sound::{FixedSound, FromMods, Hearing, Ride, SoundScene, Underfoot};
-use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
+use crate::play::{
+    CameraRoom, Hud, MapShape, MapSign, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode,
+    WorldSound,
+};
+use crate::play::{is_marker, round_of_tile};
 use crate::sea::swell_trains;
 use crate::telescope_mesh::LOOKS_FROM_M;
 use crate::voyages::SeaRoute;
@@ -127,6 +130,9 @@ use ow_world::{DeviceReport, Governor, QualitySettings, QualityTier, Resolution}
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+/// How far round from the way somebody on a drop tower faces the view of them is, in radians:
+/// from outside and beside them, with the tower at one side and the coast at the other.
+const BESIDE_MAST_RAD: f64 = 1.9;
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
 const BONNET: (f32, f32) = (0.3, 0.33);
@@ -798,6 +804,15 @@ impl Play {
         }
         marks
     }
+}
+
+/// The markers that stand where a player is asked to go, as signs for the small map.
+fn goals_on_map(snapshot: &Snapshot) -> impl Iterator<Item = MapSign> + '_ {
+    let markers = (snapshot.entities.iter()).filter(|entity| is_marker(&entity.appearance));
+    markers.map(|entity| MapSign {
+        at: Geodetic::from_ecef(entity.transform.translation),
+        shape: MapShape::Goal,
+    })
 }
 
 /// A frame that takes this long, in seconds, is a slow one, and the most times as many tiles as
@@ -1640,7 +1655,12 @@ impl EarthViewer {
         if play.photo.is_none() && !is_choosing {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
             let ahead = LocalFrame::at(place).direction_to_local(ahead);
-            let vehicle = (ahead.x.atan2(-ahead.z), f64::from(status.speed_m_s));
+            let mut heading_rad = ahead.x.atan2(-ahead.z);
+            // On a drop tower the mast is right behind them.
+            if status.activity == PlayerActivity::OnTrain && self.landmarks.at_drop(at) {
+                heading_rad += BESIDE_MAST_RAD;
+            }
+            let vehicle = (heading_rad, f64::from(status.speed_m_s));
             play.controls
                 .chase(status.activity, vehicle, context.elapsed_seconds);
         }
@@ -2096,11 +2116,13 @@ impl EarthViewer {
             let area = play.hud.map_mut().reach(place);
             let roads = self.built.iter().flat_map(|built| built.roads_around(area));
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
+            let mut signs = friends::map_signs(&friends);
+            signs.extend(goals_on_map(context.snapshot));
             play.hud.map_mut().draw(
                 place,
                 heading_rad,
                 roads,
-                (&cars, &friends::map_signs(&friends)),
+                (&cars, &signs),
                 way,
                 |latitude, longitude| {
                     ground_m(latitude, longitude).is_some_and(|height| height < MAP_WATER_BELOW_M)

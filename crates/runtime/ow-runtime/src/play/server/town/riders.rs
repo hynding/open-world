@@ -139,6 +139,18 @@ impl Person {
         self.show(world);
     }
 
+    /// Turns toward a place by at most so much, in radians.
+    pub(super) fn turn_toward(&mut self, to: Geodetic, most_rad: f64, world: &mut World) {
+        let goal = self.frame.to_local(to.to_ecef());
+        let at = self.frame.to_local(self.place.to_ecef());
+        let (east, north) = (goal.x - at.x, at.z - goal.z);
+        if hypot(east, north) > THERE_M {
+            let off_rad = ow_math::wrap_angle(east.atan2(north) - self.heading_rad);
+            self.heading_rad += off_rad.clamp(-most_rad, most_rad);
+            self.show(world);
+        }
+    }
+
     /// Puts their feet on the ground where they are.
     pub(super) fn stand_on(&mut self, ground: &GroundTiles) {
         let at = self.place;

@@ -2,6 +2,7 @@
 //! wants a ride. They walk up to the car once it stands by them, get in, name a place, and
 //! pay when they are there, with something on top for a quick ride without a scratch.
 
+use super::missions::WorkTold;
 use super::work::{roughly, way};
 use super::{Composure, Panel, Person, Town, apart, given, offset, on_the_street};
 use crate::ServerContext;
@@ -168,12 +169,57 @@ impl PlayServer {
         player.said = Some((words, seconds + TOLD_FOR_S));
     }
 
-    /// Where a player at the wheel has to go for their work, if they have any.
-    pub(in crate::play::server) fn way_to_go(
+    /// What a player has to do for the work they have taken on, if they have any and are on
+    /// nothing else that they are told about in that place.
+    pub(in crate::play::server) fn work_told(
         &self,
         peer: PeerId,
         player: &Player,
+        seconds: f64,
+    ) -> Option<WorkTold> {
+        let is_free = self.on_mission(player).is_none()
+            && !player.jobs.is_told_ending(seconds)
+            && player.runner.current_step().is_none();
+        if !is_free {
+            return None;
+        }
+        if player.shift.is_none() {
+            return self.round_told(peer, player);
+        }
+        let (text, at) = match (self.fare_prompt(player), player.driving) {
+            (Some(text), _) => (text, self.fare_at(player)),
+            (None, Some(_)) => ("Drive about until somebody wants a ride.".to_owned(), None),
+            (None, None) => ("Get into a car to drive people.".to_owned(), None),
+        };
+        Some(WorkTold {
+            title: "Driving people for money".to_owned(),
+            text,
+            at,
+        })
+    }
+
+    /// Where somebody waits for a player who drives people, or wants to go with them.
+    fn fare_at(&self, player: &Player) -> Option<Geodetic> {
+        let fare = player.shift.as_ref()?.fare.as_ref()?;
+        if let Some(ride) = &fare.ride {
+            return Some(ride.place);
+        }
+        let person = self.town.people.iter().find(|p| p.id == fare.id)?;
+        // Once they walk up to the car there is nothing left to look for.
+        (way(player.place, person.place).0 >= WALKS_UP_WITHIN_M).then_some(person.place)
+    }
+
+    /// The way a player has to go for their work who is told about something else in the place
+    /// for that.
+    pub(in crate::play::server) fn way_besides(
+        &self,
+        peer: PeerId,
+        player: &Player,
+        seconds: f64,
     ) -> Option<String> {
+        if self.work_told(peer, player, seconds).is_some() {
+            return None;
+        }
         self.fare_prompt(player)
             .or_else(|| self.round_prompt(peer, player))
     }

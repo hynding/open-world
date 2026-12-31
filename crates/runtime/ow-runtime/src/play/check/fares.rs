@@ -108,6 +108,13 @@ pub fn check_fares(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FaresRe
         session.run("waiting for somebody who wants a ride", 0.5)?;
         waited_s += 0.5;
     };
+    session.run("being told", 0.1)?;
+    let told = session.status();
+    let is_told = told.scenario_text.starts_with("Pick up ")
+        || told.scenario_text.starts_with("Stop here to let ");
+    expect(is_told, || {
+        format!("where they wait is not told: {:?}", told.scenario_text)
+    })?;
     drive_to(&mut session, "driving to them", waits_at)?;
     let mut got_in_s = 0.0;
     let goes_to = loop {

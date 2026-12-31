@@ -237,6 +237,16 @@ fn shape_of_look(look: &Look) -> PrimitiveShape {
     }
 }
 
+/// What an item looks like as it lies about.
+pub(super) fn lying_look(item: &Item) -> Appearance {
+    let look = item.look.unwrap_or(PARCEL);
+    Appearance::Primitive {
+        shape: shape_of_look(&look),
+        size: Vec3::from_array(look.size_m),
+        color: color_of_look(&look),
+    }
+}
+
 /// Where something of `look` lies on ground at a place, facing a compass
 /// direction in radians and tilted up to its right by so many.
 fn lies_at(place: Geodetic, (heading_rad, tilt_rad): (f64, f64), look: &Look) -> Transform {
@@ -310,15 +320,7 @@ impl Equipment {
         world: &mut World,
     ) -> Entity {
         let look = item.look.unwrap_or(PARCEL);
-        let (entity, _) = spawn_replicated(
-            world,
-            lies_at(place, turned, &look),
-            Appearance::Primitive {
-                shape: shape_of_look(&look),
-                size: Vec3::from_array(look.size_m),
-                color: color_of_look(&look),
-            },
-        );
+        let (entity, _) = spawn_replicated(world, lies_at(place, turned, &look), lying_look(item));
         self.lying.push(Lying {
             item: item.id.clone(),
             count,

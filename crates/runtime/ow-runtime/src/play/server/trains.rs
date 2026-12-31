@@ -164,6 +164,11 @@ impl Trains {
     }
 }
 
+/// How long after a ride has set off, and how long before it stands again, whoever is on it is
+/// told that they can get off, in seconds.
+const TOLD_AT_FIRST_S: f64 = 8.0;
+const TOLD_AT_LAST_S: f64 = 12.0;
+
 /// What a kind of ride is called in what players are told.
 struct Words {
     /// What it is called, if not what its landmark is.
@@ -173,6 +178,8 @@ struct Words {
     stands: &'static str,
     /// That it is back or stops, before the time that takes.
     comes: &'static str,
+    /// That it sets off, before the time until then.
+    leaves: &'static str,
     /// That there is no seat free.
     taken: &'static str,
 }
@@ -185,6 +192,7 @@ impl Words {
                 stops: "the train is back",
                 stands: "the train is back in the station",
                 comes: "The train is back",
+                leaves: "The train leaves",
                 taken: "This car is full",
             },
             Ride::Carousel(_) => Self {
@@ -192,13 +200,15 @@ impl Words {
                 stops: "the carousel stops",
                 stands: "the carousel stops",
                 comes: "The carousel stops",
+                leaves: "The carousel starts",
                 taken: "Someone is riding this one",
             },
             Ride::Drop(_) => Self {
-                name: None,
+                name: Some("drop tower"),
                 stops: "the seats are down",
                 stands: "the seats are down",
                 comes: "The seats are down",
+                leaves: "The seats go up",
                 taken: "The seats on this side are taken",
             },
         }
@@ -271,11 +281,27 @@ impl PlayServer {
     pub(super) fn train_prompt(&self, player: &Player, seconds: f64) -> Option<String> {
         if let Some(berth) = player.berth {
             let running = self.trains.running.get(berth.ride)?;
-            let words = Words::of(running.ride()?);
-            return Some(match (running.run.stands(), berth.leaving) {
-                (true, _) => "Press E to get off".to_owned(),
-                (false, false) => format!("Press E to get off when {}", words.stops),
-                (false, true) => format!("You get off when {}", words.stands),
+            let ride = running.ride()?;
+            let words = Words::of(ride);
+            let back_s = ride.back_in_s(seconds);
+            if running.run.stands() {
+                let leaves_s = ride.leaves_in_s(seconds).ceil();
+                let is_due = self.trains.powered && !running.broken && !berth.leaving;
+                return Some(if is_due {
+                    format!("{} in {leaves_s:.0} s. Press E to get off", words.leaves)
+                } else {
+                    "Press E to get off".to_owned()
+                });
+            }
+            // Between those moments there is more to see than words.
+            let is_told = ride.gone_for_s(seconds) < TOLD_AT_FIRST_S || back_s < TOLD_AT_LAST_S;
+            if !is_told && !berth.leaving {
+                return Some(String::new());
+            }
+            return Some(if berth.leaving {
+                format!("You get off when {}", words.stands)
+            } else {
+                format!("Press E to get off when {}", words.stops)
             });
         }
         if !may_board(player) {

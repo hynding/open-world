@@ -39,6 +39,15 @@ fn is_followed(activity: PlayerActivity) -> bool {
     )
 }
 
+/// Whether the player sits on something that turns the view with it, and has only to be shown
+/// the way ahead once they sit down.
+fn is_taken_round(activity: PlayerActivity) -> bool {
+    matches!(
+        activity,
+        PlayerActivity::OnTrain | PlayerActivity::OnCarousel
+    )
+}
+
 /// Keeps the view behind a vehicle.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct Chase {
@@ -66,7 +75,8 @@ impl Chase {
         (heading_rad, speed_m_s): (f64, f64),
         elapsed_s: f64,
     ) {
-        if !is_followed(activity) {
+        let is_taken_round = is_taken_round(activity);
+        if !is_followed(activity) && !is_taken_round {
             *self = Self::default();
             return;
         }
@@ -78,14 +88,15 @@ impl Chase {
         let was_rad = self.was_rad.replace(heading_rad);
         self.comes_round |= was_rad.is_none();
         let off_rad = wrap_angle(heading_rad - rig.heading_rad);
-        if rig.kind == CameraKind::FirstPerson {
+        if rig.kind == CameraKind::FirstPerson && !is_taken_round {
             // Their head turns with the seat, and they look ahead once they sit down.
             let turned_rad = was_rad.map_or(off_rad, |was_rad| wrap_angle(heading_rad - was_rad));
             rig.look(turned_rad, 0.0);
             self.comes_round = false;
             return;
         }
-        let is_left_alone = self.alone_s >= LEFT_ALONE_S && speed_m_s.abs() >= STANDS_M_S;
+        let is_left_alone =
+            !is_taken_round && self.alone_s >= LEFT_ALONE_S && speed_m_s.abs() >= STANDS_M_S;
         if !self.comes_round && !is_left_alone {
             return;
         }
@@ -141,6 +152,21 @@ mod tests {
         chase.looked();
         assert!(off_after(&mut chase, &mut rig, (1.5, 9.0), 1.5) > 0.9);
         assert!(off_after(&mut chase, &mut rig, (1.5, 9.0), 3.0) < 0.05);
+    }
+
+    #[test]
+    fn whoever_sits_down_on_a_ride_is_shown_the_way_ahead_once() {
+        let (mut chase, mut rig) = (Chase::default(), CameraRig::new(3.0));
+        let mut rides = |rig: &mut CameraRig, heading_rad| {
+            for _ in 0..180 {
+                chase.follow(rig, PlayerActivity::OnTrain, (heading_rad, 9.0), FRAME_S);
+            }
+        };
+        rides(&mut rig, 0.0);
+        assert!(wrap_angle(rig.heading_rad).abs() < 0.06);
+        // The ride itself turns the view from there on.
+        rides(&mut rig, 1.0);
+        assert!(wrap_angle(rig.heading_rad).abs() < 0.06);
     }
 
     #[test]

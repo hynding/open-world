@@ -78,6 +78,8 @@ pub struct Thing {
     /// About how high what it lies on is, in metres above the ellipsoid;
     /// `None` for the ground.
     pub deck_m: Option<f64>,
+    /// The item it looks like as it lies there; `None` for something small that glitters.
+    pub like: Option<String>,
 }
 
 /// Where a mission goes on.
@@ -439,9 +441,10 @@ impl Scenario {
             .map(|id| format!("nothing leads to {id:?}"))
     }
 
-    /// The items the mission asks about, gives or takes, each once.
+    /// The items the mission asks about, gives, takes or has something look like, each once.
     pub fn items_named(&self) -> BTreeSet<&str> {
         let mut named = BTreeSet::new();
+        named.extend(self.plot.things.iter().filter_map(|it| it.like.as_deref()));
         let mut effects: Vec<&[Effect]> = Vec::new();
         for step in &self.steps {
             effects.push(&step.effects);

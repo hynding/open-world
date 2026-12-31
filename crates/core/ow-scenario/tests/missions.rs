@@ -243,3 +243,29 @@ fn mistakes_in_a_mission_are_told() {
     assert!(Scenario::from_player(RING).unwrap_err().contains("mission"));
     assert_eq!(ring().steps[1].goal, Goal::Take(0));
 }
+
+#[test]
+fn a_step_that_the_time_ends_tells_how_long_there_is() {
+    let mut runner = Runner::new(ring());
+    runner.know(known(None));
+    assert_eq!(runner.left_s(), None);
+    runner.resume(Some(1), 0.0, 0.0);
+    assert!(runner.told(34.0, -118.0).ends_with("1:00 left"));
+    for _ in 0..21 {
+        runner.observe(&tick(34.0));
+    }
+    assert_eq!(runner.left_s(), Some(49.5));
+    assert!(runner.told(34.0, -118.0).ends_with("0:50 left"));
+}
+
+#[test]
+fn a_thing_may_look_like_an_item() {
+    let text = RING.replace("34.002 -118 |", "34.002 -118 like first-aid-kit on 12.5 |");
+    let scenario = Scenario::parse(&text).unwrap();
+    let thing = &scenario.plot.things[0];
+    assert_eq!(thing.like.as_deref(), Some("first-aid-kit"));
+    assert_eq!(thing.deck_m, Some(12.5));
+    assert!(scenario.items_named().contains("first-aid-kit"));
+    assert_eq!(Scenario::parse(&scenario.to_text()).unwrap(), scenario);
+    assert!(Scenario::parse(&RING.replace("34.002 -118 |", "34.002 -118 like |")).is_err());
+}

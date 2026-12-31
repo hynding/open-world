@@ -24,7 +24,7 @@ mod replay;
 pub mod runs;
 mod server;
 pub(crate) mod treads;
-pub(crate) use server::{road_marks, round_of_tile};
+pub(crate) use server::{is_marker, road_marks, round_of_tile};
 pub mod sound;
 mod voice;
 

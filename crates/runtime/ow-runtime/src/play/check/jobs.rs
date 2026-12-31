@@ -122,7 +122,7 @@ fn brings_orders(session: &mut Session) -> Result<(usize, i64), String> {
     let out = (SHOP_EAST_M, DOOR_NORTH_M - 3.0);
     walk_to(session, "walking out of the shop", out, 0.4, 15.0)?;
     session.run("standing before the shop", 0.3)?;
-    let told = session.status().prompt;
+    let told = session.status().scenario_text;
     expect(told.starts_with("Order for "), || {
         format!("the way to the first door is not told: {told:?}")
     })?;

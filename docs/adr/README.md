@@ -486,3 +486,6 @@ core crate, and any exception to the engineering standards.
 | [0990](0990-the-view-comes-round-behind-a-vehicle.md) | The view comes round behind a vehicle, and over the shoulder in a small room |
 | [0991](0991-ordinary-mishaps-do-not-end-an-outing.md) | Ordinary mishaps do not end an outing: walls, bills, beach take-offs, warnings |
 | [0992](0992-no-garage-over-a-front-door.md) | No garage over a front door |
+| [1030](1030-work-is-told-where-a-mission-is.md) | Work is told where a mission is, and shown on the small map |
+| [1031](1031-people-of-a-mission-turn-to-the-player.md) | The people of a mission look at the player, walk briskly and are kept apart from failures |
+| [1032](1032-rides-say-when-they-leave.md) | Rides say when they leave, and are seen from where they look best |

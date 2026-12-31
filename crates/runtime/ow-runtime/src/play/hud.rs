@@ -201,6 +201,8 @@ pub enum MapShape {
     Friend,
     /// A place marked for the group: a square on its corner.
     Mark,
+    /// Where the player is asked to go: a ring.
+    Goal,
 }
 
 /// Something the small map shows also where it is beyond its edge: there it stands at the
@@ -220,6 +222,15 @@ const SIGN_RIM_PX: f32 = 9.0;
 /// The colours of friends and of marked places on the small map.
 const FRIEND: [u8; 4] = [40, 190, 90, 255];
 const MARKED: [u8; 4] = [255, 214, 40, 255];
+/// The colour of where the player is asked to go: that of the marker that stands there.
+const GOAL: [u8; 4] = [255, 110, 10, 255];
+/// How far inside the rim the middle of the letter for north is, half as wide and half as high
+/// as it is, and how thick its lines are, in the map's pixels.
+const LETTER_IN_PX: f32 = 9.0;
+const LETTER_PX: (f32, f32) = (3.5, 5.0);
+const LETTER_LINE_PX: f32 = 2.4;
+/// What is behind it.
+const RIM_SHADE: [u8; 4] = [16, 18, 22, 255];
 
 /// A small round map, drawn with the player's heading at the top.
 pub struct Minimap {
@@ -459,7 +470,7 @@ impl Minimap {
         self.line((c - 5.0, c + 6.0), (c, c + 2.5), 2.4, PLAYER);
         self.line((c + 5.0, c + 6.0), (c, c + 2.5), 2.4, PLAYER);
 
-        // A rim, with a tick where north is.
+        // A rim, with a letter where north is.
         let rim = half as f32 - 2.0;
         let steps = (self.side * 4) as i32;
         for step in 0..steps {
@@ -471,12 +482,20 @@ impl Minimap {
             );
         }
         let north = (-(sin as f32), -(cos as f32));
-        self.line(
-            (c + north.0 * (rim - 9.0), c + north.1 * (rim - 9.0)),
-            (c + north.0 * rim, c + north.1 * rim),
-            3.5,
-            palette.north,
+        let (x, y) = (
+            c + north.0 * (rim - LETTER_IN_PX),
+            c + north.1 * (rim - LETTER_IN_PX),
         );
+        let (wide, high) = LETTER_PX;
+        // Dark round it, to be read over a bright road.
+        for (width, color) in [
+            (LETTER_LINE_PX + 3.0, RIM_SHADE),
+            (LETTER_LINE_PX, palette.north),
+        ] {
+            self.line((x - wide, y + high), (x - wide, y - high), width, color);
+            self.line((x - wide, y - high), (x + wide, y + high), width, color);
+            self.line((x + wide, y + high), (x + wide, y - high), width, color);
+        }
 
         for sign in signs {
             let (x, y) = pixel(sign.at.latitude_rad, sign.at.longitude_rad);
@@ -488,6 +507,10 @@ impl Minimap {
                     let (color, out) = match sign.shape {
                         MapShape::Friend => (FRIEND, (dx as f32).hypot(dy as f32).round() as i32),
                         MapShape::Mark => (MARKED, dx.abs() + dy.abs()),
+                        MapShape::Goal => {
+                            let out = (dx as f32).hypot(dy as f32).round() as i32;
+                            (if out < 2 { RIM } else { GOAL }, out)
+                        }
                     };
                     if out <= SIGN_REACH_PX {
                         let edge = out == SIGN_REACH_PX;
@@ -927,20 +950,29 @@ impl Hud {
             let Some((width_px, line_px)) = text_of(placed, Anchor::TopCenter) else {
                 continue;
             };
+            // Going under what is at the left may bring it beside something else at the right.
+            let room_to_px = |y: f32| {
+                let beside = right
+                    .iter()
+                    .filter(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px);
+                beside
+                    .map(|[left_px, ..]| left_px - BESIDE_MAP_PX - width_px)
+                    .fold(f32::INFINITY, f32::min)
+                    .max(MARGIN_PX)
+            };
             let y = placed.offset_px[1];
-            let room_to_px = right
-                .iter()
-                .filter(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px)
-                .map(|[left_px, ..]| left_px - BESIDE_MAP_PX - width_px)
-                .fold(f32::INFINITY, f32::min)
-                .max(MARGIN_PX);
-            placed.offset_px[0] = placed.offset_px[0].min(room_to_px - wide_px * 0.5);
+            let fits_px = |y: f32| room_to_px(y) - wide_px * 0.5;
+            let usual_px = placed.offset_px[0];
+            placed.offset_px[0] = usual_px.min(fits_px(y));
             let from_px = wide_px * 0.5 + placed.offset_px[0];
             for [right_px, top_px, bottom_px] in &left {
                 let y = &mut placed.offset_px[1];
                 if from_px < right_px + BESIDE_MAP_PX && *y < *bottom_px && *y + line_px > *top_px {
                     *y = bottom_px + BESIDE_MAP_PX;
                 }
+            }
+            if placed.offset_px[1] > y {
+                placed.offset_px[0] = usual_px.min(fits_px(placed.offset_px[1]));
             }
         }
     }
@@ -1654,6 +1686,24 @@ mod tests {
     }
 
     #[test]
+    fn north_is_a_letter_and_the_next_place_to_go_to_a_ring() {
+        let place = Geodetic::from_degrees(34.0, -118.5, 0.0);
+        let goal = [MapSign {
+            at: Geodetic::from_degrees(34.0, -118.499, 0.0), // 92 m
+            shape: MapShape::Goal,
+        }];
+        let count = |signs: &[MapSign], color: [u8; 4]| {
+            let mut map = Minimap::new(160, 200.0);
+            map.draw(place, 0.0, [].into_iter(), (&[], signs), &[], |_, _| false);
+            let all = (0..160).flat_map(|y| (0..160).map(move |x| (x, y)));
+            all.filter(|(x, y)| map.pixel(*x, *y) == color).count()
+        };
+        assert!(count(&goal, GOAL) > 20);
+        assert_eq!(count(&[], GOAL), 0);
+        assert!(count(&[], Palette::USUAL.north) > 30);
+    }
+
+    #[test]
     fn the_map_turns_with_the_heading_and_shows_roads_water_and_marks() {
         let center = Geodetic::from_degrees(34.0, -118.5, 0.0);
         // 0.001 degrees of latitude is about 111 m.
@@ -2231,6 +2281,26 @@ mod tests {
         };
         assert_eq!(radio_at_px(1280.0), 56.0);
         assert!(radio_at_px(480.0) >= 50.0 + 16.0 * LINE_SHARE);
+        // What is told goes under the task, and there makes way for the radio.
+        let mut widgets = [
+            line(Anchor::TopLeft, 14.0, 42.0, &"a long task ".repeat(8)),
+            line(
+                Anchor::TopRight,
+                -14.0,
+                64.0,
+                "Radio: off   (, and . turn the dial)",
+            ),
+            Hud::told("Driving. Go and brake with W and S, steer with A and D.".to_owned()),
+        ];
+        Hud::clear_task(&mut widgets, 1280.0);
+        let radio_from_px = 1280.0 - 14.0 - text_width_px(&"x".repeat(36), 16.0);
+        let told_px = text_width_px(&"x".repeat(55), TEXT_PX);
+        let [x, y] = widgets[2].offset_px;
+        assert!(y > 42.0 + 16.0, "{y}");
+        assert!(
+            (widgets[1].offset_px[1] - y).abs() > 16.0 || 640.0 + x + told_px < radio_from_px,
+            "{x}"
+        );
     }
 
     #[test]
