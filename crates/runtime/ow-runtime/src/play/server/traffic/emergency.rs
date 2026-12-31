@@ -59,7 +59,7 @@ const PAST_BY_M: f64 = 6.0;
 /// How far from the middle of a road the station beside it is at most, in metres, and how
 /// far along the roads one is from where it is wanted at least.
 const BESIDE_STATION_M: f64 = 45.0;
-const LEAST_FROM_STATION_M: f64 = 60.0;
+pub(super) const LEAST_FROM_STATION_M: f64 = 60.0;
 /// More than any station is away, in metres.
 const TOO_FAR_M: f64 = 1.0e6;
 
@@ -87,7 +87,7 @@ impl Service {
     }
 
     /// How large its cars are: width, height and length, in metres.
-    fn size_m(self, car: Vec3) -> Vec3 {
+    pub(super) fn size_m(self, car: Vec3) -> Vec3 {
         match self {
             Self::Ambulance => AMBULANCE_SIZE_M,
             Self::Police | Self::Cab => car,
@@ -264,7 +264,7 @@ impl Lane {
 }
 
 /// Where along a lane's road whoever has gone so many metres along the lane is.
-fn along_m_of(lane: &Lane, gone_m: f64) -> f64 {
+pub(super) fn along_m_of(lane: &Lane, gone_m: f64) -> f64 {
     if lane.forward {
         gone_m
     } else {
@@ -503,6 +503,21 @@ impl Traffic {
         self.stations = stations.map(|(name, at)| (name, at.to_ecef())).collect();
     }
 
+    /// Whether fire engines and ambulances stand before their stations.
+    pub(in crate::play::server) fn has_standing_crews(&self) -> bool {
+        self.emergency.stands >= 0.5
+    }
+
+    /// How far from every player anything may appear in the road, in metres.
+    pub(in crate::play::server) fn out_of_sight_m(&self) -> f64 {
+        self.emergency.out_of_sight_m
+    }
+
+    /// Whether the roads near the players are there.
+    pub(in crate::play::server) fn has_roads(&self) -> bool {
+        !self.lanes.is_empty()
+    }
+
     /// The station of ambulances and fire engines that is nearest to a place: what it is
     /// called and where it is, Earth-centred.
     pub(in crate::play::server) fn station_for(&self, to: Geodetic) -> Option<(&str, DVec3)> {
@@ -572,6 +587,19 @@ impl Traffic {
             .then(|| self.station_for(Geodetic::from_ecef(to)))
             .flatten()
             .map(|(_, at)| at);
+        // One that stands before the station is seen to drive out from there.
+        if let Some(mut car) = station.and_then(|at| {
+            self.drives_out((id, service, at), (goal, &ways), shapes, world, physics)
+        }) {
+            car.errand = Some(Errand {
+                ways,
+                goal: (goal, gone_m),
+                stage: Stage::Coming,
+                stood_s: 0.0,
+            });
+            self.cars.push(car);
+            return Some(id);
+        }
         // The nearest lane that is far enough, and where on it; or that of a station.
         let (key, along_m, place, heading_rad) = ways
             .iter()

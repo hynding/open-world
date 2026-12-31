@@ -15,10 +15,8 @@ frame itself.
 - What there is to run into in a tile whose doors changed is cut into pieces of at most 700
   triangles, one body with several colliders. Making each ready is a step of a job, so that a
   page does other things in between. A tile that comes for the first time is still one mesh.
-- The buildings of a tile are drawn anew in steps too, where only front doors, and what goes with
-  them, have changed. The tile keeps its old look until then.
-- A wall or a window that breaks is still drawn in the same frame: a blow has to be seen to land,
-  and a door has time, as nobody walks in before the server has worked the walls over.
+- The buildings of a tile are drawn anew in steps too, by the job that draws broken walls (0931).
+  The tile keeps its old look until then. That job goes before tiles that are still to come.
 - Where the task port runs jobs at once, all is done at once as before, and runs are repeated
   the same.
 

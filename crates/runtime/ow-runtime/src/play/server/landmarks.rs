@@ -29,7 +29,7 @@ use ow_port_task::{TaskId, TaskOutput};
 use ow_port_telemetry::Severity;
 use ow_session::PrimitiveShape;
 use ow_sound::NoiseKind;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// How near a player must come for a landmark to be made solid, and how
@@ -133,6 +133,8 @@ struct Standing {
     placed: PlacedLandmark,
     foot: DVec3,
     kept: Kept,
+    /// How far over the ground its foot is, in metres.
+    raised_m: f64,
     /// The pieces that are gone.
     lost: BTreeSet<u32>,
     groups: Vec<Group>,
@@ -147,9 +149,34 @@ struct Standing {
     /// How far over the ground its foot belongs, in metres, while the ground
     /// there is not known yet.
     awaits_ground: Option<f64>,
+    /// For a thing of a place that a player put up, the number of the place and its own
+    /// there.
+    put: Option<(u32, u32)>,
 }
 
 impl Standing {
+    fn new(
+        placed: PlacedLandmark,
+        awaits_ground: Option<f64>,
+        kept: Kept,
+        put: Option<(u32, u32)>,
+    ) -> Self {
+        Self {
+            awaits_ground,
+            foot: placed.foot.to_ecef(),
+            placed,
+            kept,
+            raised_m: awaits_ground.unwrap_or(0.0),
+            lost: BTreeSet::new(),
+            groups: Vec::new(),
+            works: None,
+            tried: false,
+            making: None,
+            minded_s: None,
+            put,
+        }
+    }
+
     /// Puts bodies where a job says there are any.
     fn put_up(&mut self, made: Made, physics: &mut dyn PhysicsPort) {
         self.works = made.works;
@@ -211,6 +238,9 @@ pub(super) struct Landmarks {
     /// The feet of those that have become known, by their numbers among the
     /// added, in metres above the ellipsoid, until somebody asks.
     feet: Vec<(u32, f64)>,
+    /// The same for those of places that players put up, by the number of the place and
+    /// theirs there.
+    put_feet: Vec<((u32, u32), f64)>,
 }
 
 impl Landmarks {
@@ -223,22 +253,12 @@ impl Landmarks {
         Self {
             added_from: landmarks.len(),
             feet: Vec::new(),
+            put_feet: Vec::new(),
             standing: all
                 .into_iter()
                 .zip(raised)
                 .zip(kept)
-                .map(|((placed, awaits_ground), kept)| Standing {
-                    awaits_ground,
-                    foot: placed.foot.to_ecef(),
-                    placed,
-                    kept,
-                    lost: BTreeSet::new(),
-                    groups: Vec::new(),
-                    works: None,
-                    tried: false,
-                    making: None,
-                    minded_s: None,
-                })
+                .map(|((placed, raised_m), kept)| Standing::new(placed, raised_m, kept, None))
                 .collect(),
             against: BTreeSet::new(),
             read: None,
@@ -253,6 +273,55 @@ impl Landmarks {
         std::mem::take(&mut self.feet)
     }
 
+    /// The same for things of places that players put up, by the number of the place and
+    /// theirs there.
+    pub(super) fn take_put_feet(&mut self) -> Vec<((u32, u32), f64)> {
+        std::mem::take(&mut self.put_feet)
+    }
+
+    /// Has what a mod `added` stand as the place of a number, instead of what stood as that
+    /// before. What is the same as it was stays as it is. Returns the feet of that, as
+    /// [`Self::take_put_feet`] would.
+    pub(super) fn put_up(
+        &mut self,
+        number: u32,
+        added: Vec<Added>,
+        physics: &mut dyn PhysicsPort,
+    ) -> BTreeMap<u32, f64> {
+        let is_it = |it: &mut Standing| it.put.is_some_and(|(place, _)| place == number);
+        let mut before: Vec<Standing> = self.standing.extract_if(.., is_it).collect();
+        self.put_feet.retain(|((place, _), _)| *place != number);
+        // Cars are against landmarks by their place in the list.
+        self.against.clear();
+        self.read = None;
+        let mut feet = BTreeMap::new();
+        for (thing, it) in (0..).zip(added) {
+            let level = |it: &PlacedLandmark| (it.foot.latitude_rad, it.foot.longitude_rad);
+            let same = before.iter().position(|was| {
+                level(&was.placed) == level(&it.placed)
+                    && was.placed.facing_rad == it.placed.facing_rad
+                    && was.raised_m == it.raised_m
+                    && was.placed.model == it.placed.model
+            });
+            let kept = Kept::of_put_up(it.placed.foot, number, thing);
+            let mut standing = match same {
+                Some(at) => before.swap_remove(at),
+                None => Standing::new(it.placed, Some(it.raised_m), kept, None),
+            };
+            standing.kept = kept;
+            standing.put = Some((number, thing));
+            standing.raised_m = it.raised_m;
+            if standing.awaits_ground.is_none() {
+                feet.insert(thing, standing.placed.foot.height_m);
+            }
+            self.standing.push(standing);
+        }
+        for mut gone in before {
+            gone.let_go(physics);
+        }
+        feet
+    }
+
     /// Finds the ground under those near `players` that wait for it.
     fn settle(&mut self, players: &[Geodetic], ground: &GroundTiles) {
         let from = self.added_from;
@@ -260,20 +329,16 @@ impl Landmarks {
             let Some(raised_m) = standing.awaits_ground else {
                 continue;
             };
-            let foot = standing.placed.foot;
-            let (latitude, longitude) = (foot.latitude_rad, foot.longitude_rad);
-            let is_near = players.iter().any(|at| {
-                let level = Geodetic::new(latitude, longitude, at.height_m);
-                level.to_ecef().distance(at.to_ecef()) < SOLID_WITHIN_M
-            });
-            if !is_near || !ground.is_ready_at(latitude, longitude) {
-                continue;
-            }
-            if let Some(ground_m) = ground.surface_m(latitude, longitude, f64::MAX / 4.0) {
+            if let Some(ground_m) = ground_near(standing.placed.foot, players, ground) {
+                let foot_m = ground_m + raised_m;
                 standing.awaits_ground = None;
-                standing.placed.foot.height_m = ground_m + raised_m;
+                standing.placed.foot.height_m = foot_m;
                 standing.foot = standing.placed.foot.to_ecef();
-                self.feet.push((number as u32, ground_m + raised_m));
+                match standing.put {
+                    Some(put) => self.put_feet.push((put, foot_m)),
+                    // Those of mods come before those of places.
+                    None => self.feet.push((number as u32, foot_m)),
+                }
             }
         }
     }
@@ -307,6 +372,24 @@ impl Landmarks {
             .filter(|standing| !standing.lost.is_empty())
             .count();
     }
+}
+
+/// How high the ground is under a place, in metres above the ellipsoid, once it is known and
+/// one of `players` is near.
+pub(super) fn ground_near(
+    foot: Geodetic,
+    players: &[Geodetic],
+    ground: &GroundTiles,
+) -> Option<f64> {
+    let (latitude, longitude) = (foot.latitude_rad, foot.longitude_rad);
+    let is_near = players.iter().any(|at| {
+        let level = Geodetic::new(latitude, longitude, at.height_m);
+        level.to_ecef().distance(at.to_ecef()) < SOLID_WITHIN_M
+    });
+    if !is_near || !ground.is_ready_at(latitude, longitude) {
+        return None;
+    }
+    ground.surface_m(latitude, longitude, f64::MAX / 4.0)
 }
 
 /// How much of a piece there is for each metre of its length, in kilograms,
@@ -471,6 +554,18 @@ impl PlayServer {
             self.mend_landmark(index, context);
         }
         context.world.insert_resource(self.landmarks.watch);
+    }
+
+    /// Puts all of the place of a number back as it was built.
+    pub(super) fn mend_place(&mut self, number: u32, context: &mut ServerContext<'_>) {
+        let broken: Vec<usize> = (self.landmarks.standing.iter().enumerate())
+            .filter(|(_, it)| it.put.is_some_and(|(place, _)| place == number))
+            .filter(|(_, it)| it.kept.recorded(&self.damage.book).next().is_some())
+            .map(|(index, _)| index)
+            .collect();
+        for index in broken {
+            self.mend_landmark(index, context);
+        }
     }
 
     /// Puts all of a landmark back as it was built.

@@ -71,6 +71,8 @@ pub enum Pressed {
     Closed,
     /// They were closed for the player's challenges, or for their runs of the one they are in.
     Challenges,
+    /// They were closed to open the player's places.
+    Places,
     /// They were closed for the player's friends.
     Friends,
     /// They were closed for the player's pictures and films.
@@ -290,7 +292,7 @@ impl Menu {
                 page("Things to do", Page::Todo),
                 press("Friends", Key::Y),
                 page("Settings", Page::Main),
-                page("Your look, pictures, saving and leaving", Page::More),
+                page("Building, your look, pictures and saving", Page::More),
             ]),
             (Page::Game, false) => {
                 ways.extend([
@@ -320,6 +322,7 @@ impl Menu {
                 }
                 if at.plays {
                     ways.push(out("Pictures and films", Pressed::Studio));
+                    ways.push(out("Build a place", Pressed::Places));
                 }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
@@ -1194,19 +1197,20 @@ mod tests {
                 "4 Saved games",
                 "5 Step out of the world",
                 "6 Pictures and films",
-                "7 Leave the game",
+                "7 Build a place",
+                "8 Leave the game",
                 "0 Back"
             ]
         );
-        let left = press(&mut menu, &mut settings, &[Key::Digit7]);
+        let left = press(&mut menu, &mut settings, &[Key::Digit8]);
         assert_eq!(left, Pressed::Leave);
         let closed = press(&mut menu, &mut settings, &[Key::Escape, Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
         // Whoever plays in a page closes the page.
         let mut menu = open(DoorStands::Shut, true);
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let nothing = press(&mut menu, &mut settings, &[Key::Digit5, Key::Digit6]);
-        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 7));
+        let nothing = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit7]);
+        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 8));
         // Opened by themselves the settings close at once.
         let closed = press(&mut Menu::new(), &mut settings, &[Key::Escape]);
         assert_eq!(closed, Pressed::Closed);

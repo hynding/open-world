@@ -18,6 +18,8 @@ const METER_M: (f64, f64) = (0.5, 7.0);
 /// too long, in seconds.
 const GRACE_MIN: f64 = 0.3;
 const TOO_LONG_S: f64 = 25.0;
+/// How long an officer takes at most to come and write a ticket after that, in seconds.
+const COMES_IN_S: f64 = 40.0;
 /// What the player starts with, and what an hour and a ticket cost, in dollars.
 const PURSE: f64 = 100.0;
 const HOUR: f64 = 2.0;
@@ -90,6 +92,11 @@ pub fn check_meters(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<MeterR
         format!("nobody says that the car stands at a meter: {told:?}")
     })?;
     session.run("doing nothing about it", TOO_LONG_S)?;
+    let on_the_way: MeterWatch = resource(&session);
+    expect(on_the_way.officers == 1 && on_the_way.tickets == 0, || {
+        format!("an officer should be on the way to the car: {on_the_way:?}")
+    })?;
+    session.run("the officer writing a ticket", COMES_IN_S)?;
     use_once(&mut session)?;
     let unpaid: MeterWatch = resource(&session);
     let left = session.status().money_cents;
@@ -99,6 +106,7 @@ pub fn check_meters(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<MeterR
                 paid: 0,
                 tickets: 1,
                 settled: 1,
+                officers: 1,
             }
             && left == 6_500,
         || format!("whoever did not pay should pay one ticket: {unpaid:?}, {left} cents left"),
@@ -115,7 +123,7 @@ pub fn check_meters(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<MeterR
         format!("the meter takes no money: {offered:?}")
     })?;
     use_once(&mut session)?;
-    session.run("leaving the car there", TOO_LONG_S)?;
+    session.run("leaving the car there", TOO_LONG_S + COMES_IN_S)?;
     let paid: MeterWatch = resource(&session);
     let left_paid = session.status().money_cents;
     expect(
@@ -123,6 +131,7 @@ pub fn check_meters(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<MeterR
             paid: 1,
             tickets: 0,
             settled: 0,
+            officers: 0,
         } && left_paid == 9_800,
         || format!("whoever paid should have no ticket: {paid:?}, {left_paid} cents left"),
     )?;

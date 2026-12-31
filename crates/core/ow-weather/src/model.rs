@@ -5,7 +5,7 @@
 //! seeded by the day's number, so the plan for a day never depends on
 //! which days were asked about before it. The weather of a moment is the
 //! span it falls in, eased in from the span before over
-//! [`TRANSITION_HOURS`], with the daily cycle of temperature and sea
+//! [`TRANSITION_HOURS`], or [`RAIN_HOURS`] where it begins or ends to rain, with the daily cycle of temperature and sea
 //! breeze and a gust laid on top.
 
 use ow_math::SeededRng;
@@ -13,7 +13,8 @@ use ow_rules::rule_struct;
 use ow_sky::WorldTime;
 
 use crate::calendar::{civil_date, days_in_month};
-use crate::{Climate, FarRain, LandWind, LowCloud, Month, Weather, WeatherKind};
+use crate::state::blown_dust;
+use crate::{Climate, Horizon, LandWind, LowCloud, Month, Weather, WeatherKind};
 
 /// The number of seconds in an hour.
 const SECONDS_PER_HOUR: f64 = 3_600.0;
@@ -23,6 +24,8 @@ const SECONDS_PER_DAY: f64 = 86_400.0;
 const DEGREES_PER_HOUR: f64 = 15.0;
 /// How long one kind of weather takes to give way to the next, in hours.
 const TRANSITION_HOURS: f64 = 1.5;
+/// The same where rain begins, whose edge is seen coming, and where it ends, in hours.
+const RAIN_HOURS: (f64, f64) = (0.4, 0.8);
 /// Rain comes in spells: the number of days in one spell.
 const SPELL_DAYS: i64 = 3;
 /// The chance that a day inside a wet spell has rain.
@@ -82,6 +85,8 @@ const FOG_TOP_SHARE: f64 = 0.45;
 /// How far one sees within low cloud and under it, in metres.
 const WITHIN_CLOUD_M: f64 = 220.0;
 const UNDER_CLOUD_M: f64 = 8_000.0;
+/// How far one sees through as much dust as the wind can carry, in metres.
+const WITHIN_DUST_M: f64 = 2_500.0;
 /// How much warmer the air is over the deck than under it, in degrees
 /// Celsius, how much cooler low cloud keeps the ground, and how much more
 /// humid it makes the air as a share.
@@ -547,9 +552,18 @@ impl WeatherModel {
             self.plan(day - 1).last().copied()
         };
         let into = hour - now.start_hour;
+        let takes = |before: Span| {
+            if now.kind.is_wet() {
+                RAIN_HOURS.0
+            } else if before.kind.is_wet() {
+                RAIN_HOURS.1
+            } else {
+                TRANSITION_HOURS
+            }
+        };
         match before {
-            Some(before) if into < TRANSITION_HOURS => {
-                let t = into / TRANSITION_HOURS;
+            Some(before) if into < takes(before) => {
+                let t = into / takes(before);
                 let eased = t * t * (3.0 - 2.0 * t);
                 let kind = if eased < 0.5 { before.kind } else { now.kind };
                 (
@@ -737,6 +751,9 @@ impl WeatherModel {
                 .clamp(0.05, 1.0)
         };
 
+        let gust_m_s = steady * (1.0 + conditions.gustiness);
+        let wetness = self.wetness(local - site.late_s);
+        let dust = blown_dust(gust_m_s, wetness, humidity);
         Weather {
             kind,
             cloud_cover: 1.0
@@ -748,27 +765,33 @@ impl WeatherModel {
                 let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
                 let open = conditions.visibility_m;
                 let under = mix(open.ln(), open.min(UNDER_CLOUD_M).ln(), overhead);
-                mix(under, open.min(WITHIN_CLOUD_M).ln(), within).exp()
+                let covered = mix(under, open.min(WITHIN_CLOUD_M).ln(), within);
+                mix(covered, covered.min(WITHIN_DUST_M.ln()), dust).exp()
             },
             wind_east_m_s: steady_east * gust,
             wind_north_m_s: steady_north * gust,
-            gust_m_s: steady * (1.0 + conditions.gustiness),
+            gust_m_s,
             temperature_c,
             humidity,
-            wetness: self.wetness(local - site.late_s),
+            wetness,
             lightning_per_min: conditions.lightning_per_min,
             sea_c: month.sea_c,
             low_cloud,
             land: LandWind::NONE,
-            far_rain: FarRain::NONE,
+            horizon: Horizon::NONE,
         }
     }
 
-    /// The rain at a moment where changes of the weather come so many seconds late, in
-    /// millimetres per hour.
-    pub(crate) fn rain_mm_h(&self, time: WorldTime, late_s: f64) -> f64 {
-        let conditions = self.conditions_at(self.local_seconds(time) - late_s).0;
-        conditions.rain_mm_h * self.rules.rain_scale.max(0.0)
+    /// The rain on its way to a place at a moment, and that which has passed it. [`Self::at`]
+    /// leaves it out, for it takes as long as a dozen of those to work out and changes slowly.
+    pub fn horizon(&self, time: WorldTime, site: Site) -> Horizon {
+        let here = self.local_seconds(time) - site.late_s;
+        let slower = self.rules.place_scale.clamp(0.0, 1.0) / self.climate.fronts_m_s.max(1.0);
+        let rain = self.rules.rain_scale.max(0.0);
+        Horizon::along(self.climate.fronts_from_rad, |toward_m| {
+            let there = self.conditions_at(here + toward_m * slower).0;
+            (there.rain_mm_h * rain, there.lightning_per_min)
+        })
     }
 
     /// How wet the ground is at a local time, 0 to 1: the rain of the
@@ -1183,6 +1206,48 @@ mod tests {
             },
         );
         assert_eq!(site(&even, VALLEY, 0.0), Site::default());
+    }
+
+    #[test]
+    fn rain_is_seen_on_its_way_half_an_hour_before_it_falls() {
+        let a = model(11);
+        let pier = site(&a, PIER, 2.0);
+        let mut seen = 0;
+        for minute in 0..(60 * 24 * 60) {
+            let now = local(2024, 1, 1, 0.0).plus_seconds(f64::from(minute) * 60.0);
+            let later = now.plus_seconds(1_800.0);
+            let (falls, will_fall) = (a.at(now, pier), a.at(later, pier));
+            if falls.rain_mm_h > 0.0 || will_fall.rain_mm_h < 2.0 {
+                continue;
+            }
+            seen += 1;
+            let horizon = a.horizon(now, pier);
+            // Half an hour at 11 m/s, toward where fronts come from.
+            let away_m = 19_800.0;
+            let (sin, cos) = horizon.from_rad.sin_cos();
+            let there = horizon.rain_mm_h(sin * away_m, cos * away_m);
+            assert!((there - will_fall.rain_mm_h).abs() < 1.5, "{there}");
+            assert_eq!(horizon.rain_mm_h(0.0, 0.0), 0.0);
+        }
+        assert!(seen > 20, "{seen}");
+        let same = held(WeatherKind::Storm).horizon(local(2024, 1, 1, 9.0), pier);
+        assert!(same.rain_mm_h(30_000.0, 0.0) > 13.0);
+        assert!((same.rain_mm_h(30_000.0, 0.0) - same.rain_mm_h(0.0, 0.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_strong_santa_ana_fills_the_air_with_dust() {
+        let rules = WeatherRules {
+            fixed: f64::from(WeatherKind::SantaAna.number()),
+            wind_scale: 1.3,
+            ..WeatherRules::default()
+        };
+        let gale = WeatherModel::new(Climate::santa_monica(), 7, rules);
+        let now = gale.at(local(2024, 11, 10, 10.0), Site::default());
+        assert!(now.dust() > 0.8, "{}", now.dust());
+        assert!(now.visibility_m < 5_000.0);
+        let breeze = held(WeatherKind::Clear).at(local(2024, 7, 10, 15.0), Site::default());
+        assert_eq!(breeze.dust(), 0.0);
     }
 
     #[test]

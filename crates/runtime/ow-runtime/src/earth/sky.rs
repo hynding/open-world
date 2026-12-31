@@ -4,7 +4,7 @@ use crate::ClientPorts;
 use crate::earth::deep::under_water;
 use crate::earth::shade::CloudShade;
 use ow_math::{DVec3, Transform, Vec3, smoothstep};
-use ow_port_render::{EnvironmentDesc, LightDesc, LightHandle, LightKind};
+use ow_port_render::{EnvironmentDesc, LightDesc, LightHandle, LightKind, Shimmer};
 use ow_port_telemetry::Severity;
 use ow_sky::{SkyLight, WorldTime, sky_light};
 use ow_weather::Weather;
@@ -47,6 +47,17 @@ const SKY_IN_SHADE: f64 = 0.2;
 const FLASH: [f32; 3] = [0.80, 0.86, 1.0];
 const FLASH_PALES: f32 = 0.75;
 const FLASH_LUX_AT_EV0: f32 = 0.55;
+/// The colour of dust in the air against the light on it, and the share of the colour of the
+/// haze and of the sky that it takes when there is as much of it as there can be.
+const DUST: [f32; 3] = [0.86, 0.70, 0.50];
+const DUST_IN_HAZE: f32 = 0.8;
+const DUST_IN_SKY: f32 = 0.45;
+/// Between which heights of the eye over the ground the air above that no longer wavers for it,
+/// in metres.
+const WAVERS_TO_M: (f64, f64) = (12.0, 90.0);
+/// How far from the sea, in metres, distant ground begins to show the sky when it is hot: water
+/// stays cool.
+const MIRRORS_FROM_SEA_M: (f64, f64) = (250.0, 700.0);
 /// The dimmest sunlight that is drawn casting shadows, in lux.
 const SHADOWS_FROM_LUX: f32 = 400.0;
 /// The dimmest moonlight that is drawn casting shadows, in lux.
@@ -84,6 +95,13 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
             color[2] + (level * 1.03 - color[2]) * t,
         ]
     };
+    let dust = weather.dust() as f32;
+    let dusty = |color: [f32; 3], takes: f32| {
+        let level = color[0].max(color[1]).max(color[2]);
+        std::array::from_fn(|channel| {
+            color[channel] + (level * DUST[channel] - color[channel]) * dust * takes
+        })
+    };
     let thrown_back_lux = light.thrown_back_lux();
     let from_sky_lux = light.ambient_lux - thrown_back_lux;
     // What a deck takes out of the beam still comes down, from everywhere alike.
@@ -96,8 +114,8 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
         ambient_lux: from_sky_lux * ((1.0 - CLOUD_STOPS_SKY * cloud) * through) as f32
             + thrown_back_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32
             + spread_lux as f32,
-        sky_color: grey(light.sky_color),
-        haze_color: grey(light.haze_color),
+        sky_color: dusty(grey(light.sky_color), DUST_IN_SKY),
+        haze_color: dusty(grey(light.haze_color), DUST_IN_HAZE),
         haze_half_distance_m: Some(
             light
                 .haze_half_distance_m
@@ -107,6 +125,27 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
             + (EYE_ADAPTS * (1.0 - CLOUD_STOPS_SKY * cloud).log2()) as f32,
         ..light
     }
+}
+
+/// How the air wavers over hot ground for an eye so many metres over the ground and so far
+/// from the sea, in metres, with the sun so far up in radians.
+pub(super) fn shimmer(
+    weather: &Weather,
+    (over_m, coast_m): (f64, f64),
+    sun_rad: f64,
+    up: DVec3,
+    seconds: f64,
+) -> Option<Shimmer> {
+    let wavers = weather.wavers(sun_rad)
+        * smoothstep(WAVERS_TO_M.1, WAVERS_TO_M.0, over_m)
+        * f64::from(u8::from(coast_m > 0.0));
+    (wavers > 0.02).then(|| Shimmer {
+        wavers: wavers as f32,
+        mirrors: (wavers * smoothstep(MIRRORS_FROM_SEA_M.0, MIRRORS_FROM_SEA_M.1, coast_m)) as f32,
+        up: up.as_vec3(),
+        // What is left of an hour is enough for air, and exact in 32 bits.
+        seconds: seconds.rem_euclid(3_600.0) as f32,
+    })
 }
 
 /// The light while lightning lights up so much of the sky, 0 to 1: the
@@ -141,6 +180,7 @@ pub struct SkyLayer {
     toward: Option<DVec3>,
     low_over: f64,
     flash: f32,
+    shimmer: Option<Shimmer>,
     sun: Option<LightHandle>,
     shadows_to_m: f64,
     reported_failure: bool,
@@ -164,6 +204,7 @@ impl SkyLayer {
             toward: None,
             low_over: 0.0,
             flash: 0.0,
+            shimmer: None,
             sun: None,
             shadows_to_m: 0.0,
             reported_failure: false,
@@ -198,6 +239,11 @@ impl SkyLayer {
     /// none to 1.
     pub(super) fn set_flash(&mut self, flash: f32) {
         self.flash = flash.clamp(0.0, 1.0);
+    }
+
+    /// Sets how the air wavers over hot ground, if it does.
+    pub(super) fn set_shimmer(&mut self, shimmer: Option<Shimmer>) {
+        self.shimmer = shimmer;
     }
 
     /// The unit vector towards the light of the last update, the sun or the
@@ -328,6 +374,7 @@ impl SkyLayer {
             ambient_lux: light.ambient_lux,
             fog_color: light.haze_color,
             fog_half_distance_m: light.haze_half_distance_m,
+            shimmer: self.shimmer,
         });
         light
     }
@@ -391,6 +438,33 @@ mod tests {
             let whole = |light: SkyLight| light.sun_lux + light.ambient_lux;
             assert!(whole(under(more)) < whole(under(less)), "{less}");
         }
+    }
+
+    #[test]
+    fn dust_browns_the_haze_and_hot_ground_makes_the_air_waver_near_it() {
+        let eye = Geodetic::from_degrees(34.0, -118.4, 100.0).to_ecef();
+        let clear = sky_light(WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0), eye);
+        let gale = Weather {
+            gust_m_s: 24.0,
+            humidity: 0.2,
+            temperature_c: 34.0,
+            ..Weather::fair()
+        };
+        let dusty = under_weather(clear, &gale).haze_color;
+        let plain = under_weather(clear, &Weather::fair()).haze_color;
+        assert!(dusty[0] - dusty[2] > plain[0] - plain[2] + 0.2);
+        let up = eye.normalize_or(DVec3::Y);
+        let over = |over_m, coast_m| shimmer(&gale, (over_m, coast_m), 1.0, up, 5_000.0);
+        let near = over(2.0, 5_000.0).unwrap();
+        assert!(near.wavers > 0.7 && near.mirrors > 0.7);
+        assert_eq!(near.seconds, 1_400.0);
+        assert_eq!(over(2.0, 100.0).unwrap().mirrors, 0.0);
+        assert_eq!(over(300.0, 5_000.0), None);
+        assert_eq!(over(2.0, -3_000.0), None);
+        assert_eq!(
+            shimmer(&Weather::fair(), (2.0, 5_000.0), 1.0, up, 0.0),
+            None
+        );
     }
 
     #[test]

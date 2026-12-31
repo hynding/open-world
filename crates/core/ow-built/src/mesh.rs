@@ -20,6 +20,7 @@ use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::species::Habit;
 use crate::tree::add_near_tree;
 use crate::trim::add_balconies;
+use crate::wings::add_wings;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
@@ -456,6 +457,12 @@ impl Site {
         let local = self.frame.to_local(
             Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, height_m).to_ecef(),
         );
+        (local.x, -local.z, local.y)
+    }
+
+    /// Metres east and north of the site, and metres above it, of an Earth-centred position.
+    pub(crate) fn within(&self, at: DVec3) -> (f64, f64, f64) {
+        let local = self.frame.to_local(at);
         (local.x, -local.z, local.y)
     }
 
@@ -1548,8 +1555,21 @@ fn add_buildings<'a>(
             add_shop_steps(mesh, building, place);
         }
         add_shopfronts(mesh, building, &places, lost);
+        add_wings(mesh, from_index, building, lost, sees && is_among);
         add_bays(mesh, from_index, building, lost, sees);
     }
+}
+
+/// The mesh of one building of a tile alone, with the wall sections knocked out that
+/// `lost_walls` names.
+pub(crate) fn building_mesh(tile: &BuiltTile, index: u32, lost_walls: u64) -> BuiltMesh {
+    let mut mesh = BuiltMesh::new(tile);
+    let index = index as usize;
+    let lost: Broken<'_, '_> = (&|_| lost_walls, &|_| &[]);
+    let what = (&BTreeSet::new(), true, false);
+    add_buildings(&mut mesh, tile, index..index + 1, lost, what, &|_, _| true);
+    mesh.bare_from_here();
+    mesh
 }
 
 /// The mesh of the buildings in a tile as they look to someone among them: as
@@ -1841,7 +1861,8 @@ pub fn trees_mesh_as(
 
 /// The mesh of the trees in a tile as they look to someone among them: as
 /// [`trees_mesh_as`], but with leaves in clumps, tiers and fronds. It has
-/// some ten times as many vertices.
+/// some ten times as many vertices. What of them would be inside of the tile's buildings is
+/// left out.
 ///
 /// Its texture coordinates are those of [`leaf_picture`](crate::leaf_picture).
 pub fn trees_look_as(
@@ -1849,7 +1870,12 @@ pub fn trees_look_as(
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
 ) -> BuiltMesh {
-    let mut mesh = trees_grown_as(tile, look, day_of_year, add_near_tree);
+    let walls = crate::prune::Solid::of(&tile.buildings);
+    let mut mesh = trees_grown_as(tile, look, day_of_year, |mesh, tree, burning, day| {
+        let from = (mesh.positions.len(), mesh.indices.len());
+        add_near_tree(mesh, tree, burning, day);
+        walls.prune(mesh, tree, from);
+    });
     mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
     mesh
 }
@@ -1858,7 +1884,7 @@ fn trees_grown_as(
     tile: &BuiltTile,
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
-    grow: fn(&mut BuiltMesh, &Tree, bool, f64),
+    grow: impl Fn(&mut BuiltMesh, &Tree, bool, f64),
 ) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, tree) in tile.trees.iter().enumerate() {

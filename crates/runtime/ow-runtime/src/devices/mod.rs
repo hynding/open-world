@@ -56,6 +56,8 @@ pub enum Spelling {
     Saying,
     /// The name of something the player makes.
     Naming,
+    /// Something that somebody of the player's own says.
+    Telling,
 }
 
 /// What sticks and drags ask for in one frame, beside any keys.
@@ -97,6 +99,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) races: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
+    /// Whether they are building a place, at a camera of its own.
+    pub(crate) building: bool,
     /// Whether somebody can step into the world or out of it.
     pub(crate) door: DoorStands,
     /// What the player is spelling out, if they are.
@@ -135,6 +139,8 @@ pub(crate) struct Aside {
     pub(crate) dressing: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
+    /// The player is building a place, at a camera of its own. The world goes on meanwhile.
+    pub(crate) building: bool,
     /// Whether somebody can step into the world or out of it.
     pub(crate) door: DoorStands,
     /// Who is not to be drawn.
@@ -185,7 +191,7 @@ impl<'a> Moment<'a> {
         viewport: Viewport,
         aside: &'a Aside,
     ) -> Self {
-        if aside.is_away() || aside.watching {
+        if aside.is_away() || aside.watching || aside.building {
             // A camera goes about like someone on foot, whatever the player is
             // in, and nothing else is offered.
             return Self {
@@ -198,6 +204,7 @@ impl<'a> Moment<'a> {
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
                 making: false,
+                building: aside.building && aside.list.is_empty(),
                 door: DoorStands::Shut,
                 spelling: aside.spelling,
                 text_scale: 1.0,
@@ -214,6 +221,7 @@ impl<'a> Moment<'a> {
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
+            building: false,
             door: aside.door,
             spelling: aside.spelling,
             text_scale: 1.0,
@@ -390,7 +398,7 @@ impl Devices {
         if moment.spelling.is_none() {
             self.board.rest();
         }
-        let on_foot = !(moment.picturing || moment.watching)
+        let on_foot = !(moment.picturing || moment.watching || moment.building)
             && moment
                 .activity
                 .is_some_and(|activity| Way::of(activity) == Way::OnFoot);

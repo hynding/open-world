@@ -319,6 +319,11 @@ impl PlayControls {
         self.typed_for(Spelling::Naming)
     }
 
+    /// What is being typed for somebody of the player's own to say, while it is.
+    pub fn telling(&self) -> Option<&str> {
+        self.typed_for(Spelling::Telling)
+    }
+
     fn typed_for(&self, spelling: Spelling) -> Option<&str> {
         self.typing.as_deref().filter(|_| self.spells == spelling)
     }
@@ -393,13 +398,13 @@ impl PlayControls {
                 match self.spells {
                     Spelling::Finding => self.asked = text,
                     Spelling::Saying => self.said = text.filter(|text| !text.trim().is_empty()),
-                    Spelling::Naming => self.named = text,
+                    Spelling::Naming | Spelling::Telling => self.named = text,
                 }
             }
             Key::Escape => {
                 self.typing = None;
                 // Whoever leaves a name as it was goes on where it is asked for.
-                if self.spells == Spelling::Naming {
+                if matches!(self.spells, Spelling::Naming | Spelling::Telling) {
                     self.named = Some(String::new());
                 }
             }
@@ -410,7 +415,7 @@ impl PlayControls {
                     self.spells = Spelling::Finding;
                     *text = text.chars().take(MAX_SEARCH_CHARS).collect();
                 }
-                Spelling::Naming => {}
+                Spelling::Naming | Spelling::Telling => {}
             },
             Key::Backspace => {
                 text.pop();
@@ -422,6 +427,7 @@ impl PlayControls {
                             Spelling::Finding => MAX_SEARCH_CHARS,
                             Spelling::Saying => ow_session::MAX_CHAT_CHARS,
                             Spelling::Naming => ow_scenario::MAX_TITLE_CHARS,
+                            Spelling::Telling => ow_mods::LONGEST_LINE,
                         }
                 {
                     text.push(letter);

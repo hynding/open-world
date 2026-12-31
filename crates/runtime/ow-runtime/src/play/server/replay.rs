@@ -11,7 +11,8 @@
 use super::PlayServer;
 use crate::play::course::{MARK_EVERY_TICKS, Mark};
 use crate::play::replay::{
-    Begin, Change, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
+    Begin, Change, DIGEST_EVERY_TICKS, Digest, Maker, PlaceChange, Recording, ReplayOutcome,
+    TickInputs,
 };
 use crate::{PlayerInputs, ServerContext};
 use ow_port_net::PeerId;
@@ -26,6 +27,7 @@ pub(super) struct Playback {
     marks: Vec<Mark>,
     begins: Vec<Begin>,
     changes: Vec<Change>,
+    places: Vec<PlaceChange>,
     recorded_with: Maker,
     /// How many ticks have been played.
     at: usize,
@@ -42,6 +44,14 @@ impl Playback {
         now.map(|(_, peer, text)| (*peer, text.clone())).collect()
     }
 
+    /// The places that were put up on the tick that is being played, by their numbers and as
+    /// mods, or that were taken down.
+    pub(super) fn places_now(&self) -> Vec<(u32, Option<String>)> {
+        let now = (self.places.iter()).filter(|(tick, ..)| *tick == self.at as u64);
+        now.map(|(_, number, text)| (*number, text.clone()))
+            .collect()
+    }
+
     /// The other laws of the world that were asked for on the tick that is being played.
     pub(super) fn changes_now(&self) -> Vec<Wanted> {
         let now = self
@@ -55,22 +65,18 @@ impl Playback {
 impl PlayServer {
     /// A session that plays a recording back: it starts as the recorded
     /// session did and takes its players and their controls from the
-    /// recording. `wheels` are the big wheels of the world, `courts` its
-    /// volleyball courts, `landmarks` its landmarks and `missions` what
-    /// people on its streets offer, none of which a recording holds, and `build` is what [`crate::play::PlayConfig::build`] is here.
+    /// recording. A recording does not hold the places of its world, such as
+    /// bus lines, hospitals and big wheels: `place_world` puts them into the
+    /// settings, and must be what recorded sessions get theirs from, or the
+    /// replay drifts. `build` is what [`crate::play::PlayConfig::build`] is
+    /// here.
     pub fn replaying(
         recording: &Recording,
         build: &str,
-        wheels: Vec<crate::PlacedWheel>,
-        courts: Vec<super::PlacedCourt>,
-        landmarks: Vec<crate::PlacedLandmark>,
-        missions: Vec<ow_scenario::Scenario>,
+        place_world: impl FnOnce(&mut crate::play::PlayConfig),
     ) -> Result<Self, String> {
         let mut config = recording.config()?;
-        config.wheels = wheels;
-        config.courts = courts;
-        config.landmarks = landmarks;
-        config.missions = missions;
+        place_world(&mut config);
         config.build = build.to_owned();
         let mut server = Self::new(config);
         server.playback = Some(Playback {
@@ -79,6 +85,7 @@ impl PlayServer {
             marks: recording.marks.clone(),
             begins: recording.begins.clone(),
             changes: recording.changes.clone(),
+            places: recording.places.clone(),
             recorded_with: recording.maker.clone(),
             at: 0,
         });
@@ -193,7 +200,9 @@ impl PlayServer {
                 }
                 recording.maker.physics = context.ports.physics.capabilities().adapter_name;
                 context.world.insert_resource(recording);
+                self.note_places_anew();
             }
+            self.note_put_up(context);
             let ticks = context
                 .world
                 .resource::<Recording>()
