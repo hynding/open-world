@@ -540,7 +540,9 @@ impl PlayServer {
                     || self
                         .players
                         .values()
-                        .any(|player| apart(player.place, house.door).0 < SHUT_BEYOND_M);
+                        .map(|player| player.place)
+                        .chain(self.town.officers_inside())
+                        .any(|at| apart(at, house.door).0 < SHUT_BEYOND_M);
                 let wanted = match house.way_in {
                     _ if !stays => None,
                     Some(WayIn::Up(steps, less_deep_m) | WayIn::Halls(steps, less_deep_m)) => {

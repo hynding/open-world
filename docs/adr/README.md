@@ -508,3 +508,5 @@ core crate, and any exception to the engineering standards.
 | [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |
 | [1060](1060-flats-on-every-storey.md) | Flats on every storey, off halls with stairs |
 | [1061](1061-a-lift-inside.md) | A lift between the halls of a building of flats |
+| [1120](1120-officers-feel-their-way-inside.md) | Officers feel their way inside buildings |
+| [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |

@@ -40,6 +40,8 @@ const DOOR_THICK_M: f64 = 0.05;
 const GOES_ASIDE: f64 = 0.96;
 /// How near the doors somebody has to stand to call the lift, in metres.
 const CALLS_WITHIN_M: f64 = 1.5;
+/// How near the place before the doors an officer who looks for somebody has them open, in metres.
+const OFFICERS_CALL_WITHIN_M: f64 = 2.2;
 /// How far up and down somebody is on another storey, in metres.
 const STOREY_APART_M: f64 = 1.4;
 /// How far to either side of the middle of the doorway, and before and behind it, somebody keeps
@@ -50,6 +52,10 @@ const BEHIND_DOOR_M: f64 = 0.6;
 const WITHIN_BLOCK_M: f64 = 16.0;
 /// How far over the roof somebody is put down, in metres.
 const PUT_DOWN_M: f64 = 0.02;
+/// How far from where the lift ends on a roof somebody is on that roof, over it and up or down,
+/// in metres.
+const ROOF_WITHIN_M: f64 = 35.0;
+const ROOF_LEVEL_M: f64 = 4.0;
 /// How long a player is told that the lift does not go, in seconds.
 const SAID_FOR_S: f64 = 4.0;
 /// What players are told.
@@ -317,6 +323,66 @@ impl Blocks {
         self.asked.clear();
     }
 
+    /// The doors of lifts that stand shut.
+    pub(super) fn shut_doors(&self) -> Vec<BodyId> {
+        let lifts = self.known.values().map(|block| &block.lift);
+        let doors = lifts.flat_map(|lift| lift.doors.iter().flatten());
+        doors.filter_map(|leaf| leaf.body).collect()
+    }
+
+    /// Where to look for somebody who was seen at a place: before the doors of the lift for one
+    /// in its cabin.
+    pub(super) fn out_of_lift(&self, at: Geodetic) -> Geodetic {
+        let mut blocks = self.known.values();
+        let hall = blocks.find_map(|block| {
+            let storey = block.cabin_of(at)?;
+            Some(block.inside.storeys.get(storey)?.before_lift)
+        });
+        hall.map_or(at, Geodetic::from_ecef)
+    }
+
+    /// Has the doors of a lift open for an officer who stands before them and looks for somebody,
+    /// or who is in it. It has to be on their storey, or it stays where it is.
+    pub(super) fn opens_lift_for(&mut self, at: Geodetic, is_looking: bool) {
+        for block in self.known.values_mut() {
+            let is_in = block.cabin_of(at) == Some(block.lift.at);
+            let (lift, storeys) = (&mut block.lift, &block.inside.storeys);
+            let is_by = storeys.get(lift.at).is_some_and(|storey| {
+                let (away_m, up_m) = apart(at, Geodetic::from_ecef(storey.before_lift));
+                away_m < OFFICERS_CALL_WITHIN_M && up_m.abs() < STOREY_APART_M
+            });
+            let here = Stop::Storey(lift.at);
+            if (is_by && is_looking || is_in)
+                && lift.ride.is_none()
+                && lift.open <= 0.0
+                && !lift.called.contains(&here)
+            {
+                lift.called.push_front(here);
+            }
+        }
+    }
+
+    /// Where somebody waits for the lift who has to ride to a roof or from one to get from one
+    /// place to another, and where it lets them out.
+    pub(super) fn roof_ride(&self, from: Geodetic, to: Geodetic) -> Option<(Geodetic, Geodetic)> {
+        self.known.values().find_map(|block| {
+            let (roof, _) = block.roof?;
+            let top = block.inside.storeys.last()?;
+            let is_on = |at: Geodetic| {
+                let (away_m, up_m) = apart(at, roof);
+                at.height_m > top.ceiling_m - PUT_DOWN_M
+                    && away_m < ROOF_WITHIN_M
+                    && up_m.abs() < ROOF_LEVEL_M
+            };
+            let hall = Geodetic::from_ecef(top.before_lift);
+            match (is_on(from), is_on(to)) {
+                (false, true) => Some((hall, roof)),
+                (true, false) => Some((roof, hall)),
+                _ => None,
+            }
+        })
+    }
+
     /// Whether a place is inside one of them.
     pub(in crate::play::server) fn holds(&self, at: Geodetic) -> bool {
         self.known.values().any(|block| block.holds(at))
@@ -360,8 +426,9 @@ impl PlayServer {
         };
         let inside = block.open.iter().find(|(open, _)| *open == flat);
         inside.is_some_and(|(_, inside)| {
-            let mut players = self.players.values();
-            players.any(|player| is_within(inside, player.place))
+            let players = self.players.values().map(|player| player.place);
+            let mut places = players.chain(self.town.officers_inside());
+            places.any(|at| is_within(inside, at))
         })
     }
 
@@ -552,7 +619,27 @@ impl PlayServer {
             .filter(|(_, player)| is_on_foot(player) && block.cabin_of(player.place) == Some(from))
             .map(|(peer, _)| *peer)
             .collect();
+        let left = storeys
+            .get(from)
+            .map(|it| Geodetic::from_ecef(it.before_lift));
+        let lets_out = match to {
+            Stop::Storey(to) => storeys
+                .get(to)
+                .map(|it| Geodetic::from_ecef(it.before_lift)),
+            Stop::Roof => block.roof.map(|(roof, _)| roof),
+        };
+        // Officers who got in with them.
+        if let Some(lets_out) = lets_out {
+            for officer in &mut self.town.officers {
+                if officer.entity.is_some() && block.cabin_of(officer.place) == Some(from) {
+                    officer.is_let_out(lets_out);
+                }
+            }
+        }
         for peer in &in_it {
+            if let Some((left, lets_out)) = left.zip(lets_out) {
+                self.town.lift_is_watched(*peer, left, lets_out);
+            }
             let Some(player) = self.players.get_mut(peer) else {
                 continue;
             };

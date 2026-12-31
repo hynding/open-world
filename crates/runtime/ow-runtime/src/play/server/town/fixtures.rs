@@ -51,6 +51,8 @@ const GARAGE_REACH_M: f64 = 1.9;
 const REACH_M: f64 = 1.25;
 /// How much nearer what somebody looks at counts than what is at their back, in metres.
 const LOOKS_AT_M: f64 = 0.6;
+/// How near a door somebody opens it who goes through the rooms, in metres.
+const OFFICERS_OPEN_M: f64 = 1.1;
 /// How far up and down somebody reaches, in metres: not to the floor above.
 const REACH_UP_M: f64 = 1.2;
 /// How long water runs before the tap is shut again, in seconds.
@@ -278,6 +280,25 @@ enum Which {
 }
 
 impl Fixtures {
+    /// Opens the doors between rooms that stand shut before somebody at a place. Returns
+    /// whether there was one.
+    pub(super) fn opens_for(&mut self, at: Geodetic) -> bool {
+        let at = at.to_ecef();
+        let houses = self.houses.values_mut();
+        let mut is_opened = false;
+        for leaf in houses.flat_map(|house| &mut house.doors) {
+            if leaf.wanted < 0.5
+                && leaf
+                    .away_m(at)
+                    .is_some_and(|away_m| away_m < OFFICERS_OPEN_M)
+            {
+                leaf.wanted = 1.0;
+                is_opened = true;
+            }
+        }
+        is_opened
+    }
+
     /// What somebody who stands and looks so could open, run or, where the night passes, lie down on, and how far from it
     /// they are, in metres.
     fn near(
