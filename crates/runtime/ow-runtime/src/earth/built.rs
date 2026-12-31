@@ -22,15 +22,16 @@ use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, ComingDown,
     DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, HouseDoor,
     KerbBins, Label, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road,
-    RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind,
-    Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
-    add_house_numbers, add_porches, add_shop_names, add_stock, add_street_signs, barriers_mesh_as,
-    begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh, dock_piles, door_of,
-    door_steps, escalators, fittings, frontages, gardens_look_alike, hall_looks, has_wings_down,
-    hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen, is_large, is_of_a_line,
-    kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings,
-    standing_parts, street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh,
-    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    RoadMark, Roof, SLAB_M, SpeedSign, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares,
+    WayKind, Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models,
+    add_fittings, add_house_numbers, add_porches, add_shop_names, add_speed_signs, add_stock,
+    add_street_signs, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
+    cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings, frontages,
+    gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
+    is_fallen, is_large, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas,
+    paved_ways, shop_awnings, speed_signs, standing_parts, street_lights, street_lights_meshes,
+    street_signs, street_tables, streets_mesh, trees_look_as, trees_mesh_as, trunk_of,
+    trunk_tapers, wings_down,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -287,7 +288,7 @@ pub(crate) struct DrawnBuilt {
     /// The numbers of those drawn with all there is to them, in order.
     modelled: Vec<u32>,
     /// The signs with the names of its streets.
-    street_names: Arc<Vec<StreetSign>>,
+    street_names: Arc<RoadSigns>,
     /// The tile with nothing but its barriers, poles and wires.
     lines: BuiltTile,
     /// The numbers of all of these that are down.
@@ -1446,7 +1447,7 @@ struct MadeLook {
     buildings: BuiltMesh,
     /// The buildings in the end, in pieces.
     pieces: Vec<BuiltMesh>,
-    street_names: Arc<Vec<StreetSign>>,
+    street_names: Arc<RoadSigns>,
     /// What else there is to it when something has broken since, or been mended.
     fresh: Option<Fresh>,
 }
@@ -1705,6 +1706,13 @@ fn wares_of(kind: u8) -> Wares {
     }
 }
 
+/// What is written on posts along the streets of a tile.
+#[derive(Debug, Default)]
+struct RoadSigns {
+    names: Vec<StreetSign>,
+    speeds: Vec<SpeedSign>,
+}
+
 /// What is only drawn on the buildings of a tile from near by, a step each.
 const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
     |look, tile| {
@@ -1717,7 +1725,10 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
         add_porches(&mut look.buildings, tile, &lost);
         clear_ruins(&mut look.buildings, from, tile, &lost);
     },
-    |look, _| add_street_signs(&mut look.buildings, &look.street_names),
+    |look, _| {
+        add_street_signs(&mut look.buildings, &look.street_names.names);
+        add_speed_signs(&mut look.buildings, &look.street_names.speeds);
+    },
     |look, tile| {
         if let Some((_, hedges)) = &mut look.plants {
             *hedges = hedges_mesh(tile, look.day);
@@ -1862,7 +1873,7 @@ struct Making {
     lights: Vec<StreetLight>,
     marks: Vec<RoadMark>,
     things: Vec<Fitting>,
-    street_names: Vec<StreetSign>,
+    street_names: RoadSigns,
     buildings: BuiltMesh,
     meshes: Vec<(Part, BuiltMesh)>,
     doors: Vec<HouseDoor>,
@@ -1906,7 +1917,10 @@ const LOOKING: [Act<Making>; 2] = [
     },
     |making| {
         making.things = street_things(&making.tile, &making.marks);
-        making.street_names = street_signs(&making.tile);
+        making.street_names = RoadSigns {
+            names: street_signs(&making.tile),
+            speeds: speed_signs(&making.tile, &making.lights),
+        };
     },
 ];
 
@@ -2063,7 +2077,7 @@ fn begin(
         lights: Vec::new(),
         marks: Vec::new(),
         things: Vec::new(),
-        street_names: Vec::new(),
+        street_names: RoadSigns::default(),
         buildings,
         meshes: Vec::new(),
         doors: Vec::new(),
