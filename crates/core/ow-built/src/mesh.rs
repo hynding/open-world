@@ -321,6 +321,10 @@ impl BuiltMesh {
             return;
         };
         let middle = at([0.0; 3]);
+        let count = model.positions.len();
+        self.positions.reserve(count);
+        self.normals.reserve(count);
+        self.colors.reserve(count);
         let sides = model.positions.iter().zip(&model.normals);
         for ((place, normal), color) in sides.zip(&model.colors) {
             let _ = self.vertex(at(*place), at(*normal) - middle, *color);

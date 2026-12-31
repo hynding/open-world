@@ -8,7 +8,9 @@ use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
 use crate::earth::small::Host;
-use crate::earth::split_mesh::{Halving, data_of, in_pieces, in_pieces_about, rough_m};
+use crate::earth::split_mesh::{
+    Cutting, Packing, ReadyPiece, ReadySurfaces, in_pieces, in_pieces_about,
+};
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
@@ -21,25 +23,25 @@ use crate::steps::{self, Act, Rest, Step};
 use ow_built::InnerWall;
 use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, ComingDown,
-    DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, HouseDoor,
-    KerbBins, Label, Machine, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M,
-    Road, RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares,
-    WayKind, Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models,
-    add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock, add_street_signs,
-    balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
-    cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings, frontages,
-    gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
-    is_fallen, is_large, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas,
-    paved_ways, shop_awnings, standing_parts, street_lights, street_lights_meshes, street_signs,
-    street_tables, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, Frontages, GeoPoint,
+    HouseDoor, KerbBins, Label, Machine, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place,
+    ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook,
+    TreeSpecies, Wares, WayKind, Wings, add_buildings_part, add_displays, add_entrances,
+    add_fitting_models, add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock,
+    add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
+    cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings, gardens_look_alike,
+    hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
+    is_large, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
+    shop_awnings, standing_parts, street_lights, street_lights_meshes, street_signs, street_tables,
+    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
-    Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, Relief,
-    RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
+    Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, MeshPacker,
+    Relief, RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_props::Prop;
@@ -1222,21 +1224,17 @@ impl BuiltContent {
         &mut self,
         render: &mut dyn RenderPort,
         part: Part,
-        mesh: BuiltMesh,
+        piece: ReadyPiece,
         drawn: &mut DrawnBuilt,
     ) -> Result<(), RenderError> {
-        if mesh.is_empty() {
-            return Ok(());
-        }
         let lit_material = match part {
             Part::Buildings => Some(self.lit_material(render)?),
             _ => None,
         };
         let material = self.material(render, part)?;
-        let (center, within_m) = (mesh.center, rough_m(drawn.lines.id.level));
-        let mesh = data_of(mesh);
-        let bytes = mesh.packed_bytes(within_m);
-        let handle = render.create_rough_mesh(mesh, within_m)?;
+        let ReadyPiece { center, mesh } = piece;
+        let bytes = mesh.bytes();
+        let handle = render.create_ready_mesh(mesh)?;
         let mut place = |material: MaterialHandle| {
             render.spawn_instance(InstanceDesc {
                 mesh: handle,
@@ -1273,8 +1271,8 @@ impl BuiltContent {
         Ok(())
     }
 
-    /// Makes one part of a tile again from `mesh`. The tile keeps its
-    /// old part if the new one cannot be made.
+    /// Makes one part of a tile again from `mesh`, which is made ready here and now. The tile
+    /// keeps its old part if the new one cannot be made.
     fn redraw_part(
         &mut self,
         render: &mut dyn RenderPort,
@@ -1283,15 +1281,29 @@ impl BuiltContent {
         drawn: &mut DrawnBuilt,
         shown: bool,
     ) -> Result<(), RenderError> {
-        self.redraw_pieces(render, which, in_pieces(mesh), drawn, shown)
+        self.redraw_here(render, which, in_pieces(mesh), drawn, shown)
     }
 
     /// The same from the pieces of a mesh.
-    fn redraw_pieces(
+    fn redraw_here(
         &mut self,
         render: &mut dyn RenderPort,
         which: Part,
         pieces: Vec<BuiltMesh>,
+        drawn: &mut DrawnBuilt,
+        shown: bool,
+    ) -> Result<(), RenderError> {
+        let packing = Packing::of(render.mesh_packer(), drawn.lines.id.level);
+        let pieces = pieces.into_iter().filter_map(|piece| packing.ready(piece));
+        self.redraw_pieces(render, which, pieces.collect(), drawn, shown)
+    }
+
+    /// The same from pieces that are ready.
+    fn redraw_pieces(
+        &mut self,
+        render: &mut dyn RenderPort,
+        which: Part,
+        pieces: Vec<ReadyPiece>,
         drawn: &mut DrawnBuilt,
         shown: bool,
     ) -> Result<(), RenderError> {
@@ -1391,22 +1403,18 @@ impl BuiltContent {
         if look.was != drawn.breached {
             return Ok(Vec::new());
         }
-        if let Some((trees, hedges)) = look.plants {
+        if look.is_replanted {
             if look.day != drawn.day || look.felled != drawn.felled {
                 return Ok(Vec::new());
             }
             drawn.near = look.near;
-            self.redraw_part(render, Part::Trees, trees, drawn, shown)?;
-            self.redraw_part(render, Part::Hedges, hedges, drawn, shown)?;
         }
-        self.redraw_part(render, Part::Shade, look.shade, drawn, shown)?;
-        self.redraw_pieces(render, Part::Buildings, look.pieces, drawn, shown)?;
+        for (part, pieces) in look.ready {
+            self.redraw_pieces(render, part, pieces, drawn, shown)?;
+        }
         let Some(fresh) = look.fresh else {
             return Ok(Vec::new());
         };
-        if let Some(boards) = fresh.boards {
-            self.redraw_part(render, Part::Boards, boards, drawn, shown)?;
-        }
         drawn.home_rooms = fresh.home_rooms;
         drawn.machines = fresh.machines;
         drawn.ruins = fresh.ruins;
@@ -1444,8 +1452,8 @@ impl BuiltContent {
             self.redraw_part(render, Part::Shade, shade, drawn, shown)?;
         }
         let mesh = buildings_of(&tile, &breached, drawn.near);
-        let pieces = in_pieces_about(mesh, open_homes(&tile, &breached));
-        self.redraw_pieces(render, Part::Buildings, pieces, drawn, shown)?;
+        let pieces = in_pieces_about(mesh, &open_homes(&tile, &breached));
+        self.redraw_here(render, Part::Buildings, pieces, drawn, shown)?;
         if breached.has_ruins() || drawn.breached.has_ruins() {
             let boards = boards_of(&tile, &breached);
             self.redraw_part(render, Part::Boards, boards, drawn, shown)?;
@@ -1468,10 +1476,11 @@ struct MadeLook {
     breached: Breached,
     /// The trees and the hedges, when they look otherwise than before.
     plants: Option<(BuiltMesh, BuiltMesh)>,
+    is_replanted: bool,
     shade: BuiltMesh,
     buildings: BuiltMesh,
-    /// The buildings in the end, in pieces.
-    pieces: Vec<BuiltMesh>,
+    /// All its surfaces in the end, in pieces that are ready for the renderer.
+    ready: ReadySurfaces<Part>,
     street_names: Arc<Vec<StreetSign>>,
     /// What else there is to it when something has broken since, or been mended.
     fresh: Option<Fresh>,
@@ -1489,7 +1498,7 @@ struct Fresh {
 
 impl DrawnBuilt {
     /// How to make one look of the tile, as it is damaged now.
-    fn look(&self, id: TileId, near: bool) -> Rest<MadeLook> {
+    fn look(&self, id: TileId, near: bool, packer: MeshPacker) -> Rest<MadeLook> {
         let (trees, buildings) = (Arc::clone(&self.trees), Arc::clone(&self.buildings));
         let (places, roads) = (Arc::clone(&self.places), Arc::clone(&self.roads));
         let (standing, areas) = (Arc::clone(&self.standing), Arc::clone(&self.areas));
@@ -1512,11 +1521,12 @@ impl DrawnBuilt {
                 plants: trees.map(|trees| (trees, BuiltMesh::new(&tile))),
                 shade: BuiltMesh::new(&tile),
                 buildings: BuiltMesh::new(&tile),
-                pieces: Vec::new(),
+                is_replanted,
+                ready: Vec::new(),
                 street_names,
                 fresh: has_changed.then(Fresh::default),
             };
-            look.build(tile, 0)
+            look.build(tile, 0, packer)
         })
     }
 }
@@ -1605,15 +1615,24 @@ impl DrawnBuilt {
     }
 
     /// How to draw the tile's posts again with some things drawn with all there is to them.
-    fn models_look(&self, id: TileId, modelled: Vec<u32>) -> Rest<MadeModels> {
+    fn models_look(&self, id: TileId, modelled: Vec<u32>, packer: MeshPacker) -> Rest<MadeModels> {
         let (lights, fittings) = (Arc::clone(&self.lights), Arc::clone(&self.fittings));
         let (down, out) = (self.lights_down.clone(), self.lamps_out.clone());
         Box::new(move || {
             let meshes = lights_of(id, (&lights, &fittings), (&down, &out), &modelled);
-            Step::Done(MadeModels {
-                modelled,
-                down,
-                meshes,
+            // The lamps stay as they are.
+            let changed = meshes
+                .into_iter()
+                .filter(|(part, _)| matches!(part, Part::Posts | Part::Models));
+            let cut = changed
+                .map(|(part, mesh)| (part, Cutting::of(mesh, Vec::new())))
+                .collect();
+            Packing::of(packer, id.level).ready_all(cut, |ready| {
+                Step::Done(MadeModels {
+                    modelled,
+                    down,
+                    ready,
+                })
             })
         })
     }
@@ -1624,7 +1643,8 @@ struct MadeModels {
     modelled: Vec<u32>,
     /// What was down when it was made.
     down: Vec<u32>,
-    meshes: [(Part, BuiltMesh); 4],
+    /// The surfaces that change with it.
+    ready: ReadySurfaces<Part>,
 }
 
 impl DrawnBuilt {
@@ -1672,7 +1692,13 @@ impl DrawnBuilt {
     }
 
     /// How to make the goods of some shops.
-    fn goods_for(&self, id: TileId, part: Part, shown: &ShownGoods) -> Rest<BuiltMesh> {
+    fn goods_for(
+        &self,
+        id: TileId,
+        part: Part,
+        shown: &ShownGoods,
+        packer: MeshPacker,
+    ) -> Rest<Vec<ReadyPiece>> {
         let (buildings, shown) = (Arc::clone(&self.buildings), shown.clone());
         let places: Vec<Place> = self
             .places
@@ -1681,27 +1707,87 @@ impl DrawnBuilt {
             .cloned()
             .collect();
         Box::new(move || {
-            let tile = tile_of(id, buildings.to_vec(), &places, &[], &[], &[]);
-            let lost = |index| shown.breached.lost(index);
-            let sells = |place: &Place| {
-                let is_near = shown.near.binary_search(&place.building).is_ok();
-                (wares_of(place.kind), is_near)
-            };
-            let mut mesh = BuiltMesh::new(&tile);
-            if part == Part::Stock {
-                add_stock(&mut mesh, &tile, &lost, &sells);
-                // What stands in the rooms of the halls.
-                for place in tile.places.iter().filter(|place| place.hall().is_some()) {
-                    if let Some(inside) = hall_looks(&tile, place.building, &lost) {
-                        mesh.append(inside);
-                    }
+            // The shops of a building come together, in the order of the first of each.
+            let mut left: Vec<(u32, Vec<Place>)> = Vec::new();
+            for place in &places {
+                match left
+                    .iter_mut()
+                    .find(|(building, _)| *building == place.building)
+                {
+                    Some((_, places)) => places.push(*place),
+                    None => left.push((place.building, vec![*place])),
                 }
-            } else {
-                add_displays(&mut mesh, &tile, &lost, &sells);
-                add_shop_names(&mut mesh, &tile, &lost, &name_of);
             }
-            Step::Done(mesh)
+            let tile = tile_of(id, buildings.to_vec(), &[], &[], &[], &[]);
+            let making = MakingGoods {
+                mesh: BuiltMesh::new(&tile),
+                tile,
+                part,
+                shown,
+            };
+            let left: Vec<Vec<Place>> = left.into_iter().map(|(_, places)| places).collect();
+            making.fill(left.into_iter(), move |mesh| {
+                let cut = vec![(part, Cutting::of(mesh, Vec::new()))];
+                Packing::of(packer, id.level).ready_all(cut, |ready| {
+                    Step::Done(ready.into_iter().flat_map(|(_, pieces)| pieces).collect())
+                })
+            })
         })
+    }
+}
+
+/// The goods of the shops of a tile while they are being made.
+struct MakingGoods {
+    /// The tile with the shops of one building at a time.
+    tile: BuiltTile,
+    part: Part,
+    shown: ShownGoods,
+    mesh: BuiltMesh,
+}
+
+impl MakingGoods {
+    /// Adds the goods of the shops of each building in `left`, a step for each, and goes on
+    /// with `next`.
+    fn fill<T: 'static>(
+        mut self,
+        mut left: std::vec::IntoIter<Vec<Place>>,
+        next: impl FnOnce(BuiltMesh) -> Step<T> + Send + 'static,
+    ) -> Step<T> {
+        Step::more(move || {
+            let Some(places) = left.next() else {
+                return next(self.mesh);
+            };
+            self.tile.places = places;
+            self.add();
+            self.fill(left, next)
+        })
+    }
+
+    /// Adds the goods of the shops that the tile has now, and what stands in its halls.
+    fn add(&mut self) {
+        let Self {
+            tile,
+            part,
+            shown,
+            mesh,
+        } = self;
+        let lost = |index| shown.breached.lost(index);
+        let sells = |place: &Place| {
+            let is_near = shown.near.binary_search(&place.building).is_ok();
+            (wares_of(place.kind), is_near)
+        };
+        if *part == Part::Stock {
+            add_stock(mesh, tile, &lost, &sells);
+            // What stands in the rooms of the halls.
+            for place in tile.places.iter().filter(|place| place.hall().is_some()) {
+                if let Some(inside) = hall_looks(tile, place.building, &lost) {
+                    mesh.append(inside);
+                }
+            }
+        } else {
+            add_displays(mesh, tile, &lost, &sells);
+            add_shop_names(mesh, tile, &lost, &name_of);
+        }
     }
 }
 
@@ -1762,15 +1848,29 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
 impl MadeLook {
     /// Adds the buildings from part `part` on, a step each, and what is
     /// drawn on them only from near by.
-    fn build(mut self, tile: BuiltTile, part: usize) -> Step<Self> {
+    fn build(mut self, tile: BuiltTile, part: usize, packer: MeshPacker) -> Step<Self> {
         if part >= BUILDING_PARTS + NEAR_BY.len() || (part >= BUILDING_PARTS && !self.near) {
             return Step::more(move || {
                 self.freshen(&tile);
                 Step::more(move || {
-                    let nothing = BuiltMesh::new(&tile);
-                    let whole = std::mem::replace(&mut self.buildings, nothing);
+                    let nothing = || BuiltMesh::new(&tile);
+                    let whole = |mesh| Cutting::of(mesh, Vec::new());
+                    let mut cut = Vec::new();
+                    if let Some((trees, hedges)) = self.plants.take() {
+                        cut.push((Part::Trees, whole(trees)));
+                        cut.push((Part::Hedges, whole(hedges)));
+                    }
+                    let shade = std::mem::replace(&mut self.shade, nothing());
+                    cut.push((Part::Shade, whole(shade)));
+                    let buildings = std::mem::replace(&mut self.buildings, nothing());
                     let homes = open_homes(&tile, &self.breached);
-                    self.cut(Halving::about(whole, homes))
+                    cut.push((Part::Buildings, Cutting::of(buildings, homes)));
+                    let boards = self.fresh.as_mut().and_then(|fresh| fresh.boards.take());
+                    cut.extend(boards.map(|boards| (Part::Boards, whole(boards))));
+                    Packing::of(packer, tile.id.level).ready_all(cut, move |ready| {
+                        self.ready = ready;
+                        Step::Done(self)
+                    })
                 })
             });
         }
@@ -1786,19 +1886,7 @@ impl MadeLook {
                 let (mesh, broken) = (&mut self.buildings, |index| breached.broken(index));
                 add_buildings_part(mesh, &tile, part, &lost, &broken, self.near);
             }
-            self.build(tile, part + 1)
-        })
-    }
-
-    /// Goes on cutting the buildings up, one cut a step: a cut takes long enough for one frame,
-    /// and so does handing the pieces to the renderer.
-    fn cut(mut self, mut halving: Halving) -> Step<Self> {
-        Step::more(move || {
-            if !halving.step() {
-                return self.cut(halving);
-            }
-            self.pieces = halving.into_pieces();
-            Step::Done(self)
+            self.build(tile, part + 1, packer)
         })
     }
 }
@@ -1834,8 +1922,10 @@ impl MadeLook {
 pub(crate) struct MadeBuilt {
     /// The tile as it will be held, with no parts yet.
     drawn: DrawnBuilt,
-    /// The meshes of its parts.
+    /// The meshes of its parts, until they are ready for the renderer.
     meshes: Vec<(Part, BuiltMesh)>,
+    /// The same once they are.
+    ready: ReadySurfaces<Part>,
     low_m: f64,
     high_m: f64,
 }
@@ -1928,19 +2018,19 @@ impl Making {
 /// What takes time about a built tile, in the order it is done. Each should
 /// take a few milliseconds at most, since a page cannot stop one halfway. First
 /// what stands in its streets is found, which its meshes are made of.
-const LOOKING: [Act<Making>; 2] = [
+const LOOKING: [Act<Making>; 3] = [
     |making| {
         making.lights = street_lights(&making.tile);
         making.marks = road_marks(&making.tile);
     },
     |making| {
         making.things = street_things(&making.tile, &making.marks);
-        making.street_names = street_signs(&making.tile);
     },
+    |making| making.street_names = street_signs(&making.tile),
 ];
 
 /// Then its meshes are made, here or by an errand.
-const DRAWING: [Act<Making>; 3 + BUILDING_PARTS] = [
+const DRAWING: [Act<Making>; 5 + BUILDING_PARTS] = [
     Making::build::<0>,
     Making::build::<1>,
     Making::build::<2>,
@@ -1962,6 +2052,8 @@ const DRAWING: [Act<Making>; 3 + BUILDING_PARTS] = [
             making.damaged.day,
         );
         making.meshes.push((Part::Trees, mesh));
+    },
+    |making| {
         let things = (making.lights.as_slice(), making.things.as_slice());
         let lamps = lights_of(
             making.id,
@@ -1972,6 +2064,8 @@ const DRAWING: [Act<Making>; 3 + BUILDING_PARTS] = [
         // Nothing is drawn with all there is to it before the eye is there.
         let plain = lamps.into_iter().filter(|(part, _)| *part != Part::Models);
         making.meshes.extend(plain);
+    },
+    |making| {
         let boards = boards_of(&making.tile, &making.damaged.breached);
         making.meshes.push((Part::Boards, boards));
     },
@@ -2274,7 +2368,9 @@ fn made_of(making: Making) -> MadeBuilt {
         file_bytes,
         ..
     } = making;
-    let meshes = meshes_of(buildings, meshes);
+    let meshes = std::iter::once((Part::Buildings, buildings))
+        .chain(meshes)
+        .collect();
     let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
     let Found {
         signs,
@@ -2334,6 +2430,7 @@ fn made_of(making: Making) -> MadeBuilt {
             goods: Default::default(),
         },
         meshes,
+        ready: Vec::new(),
         low_m: f64::from(low),
         high_m: f64::from(high),
     }
@@ -2364,6 +2461,17 @@ impl TileContent for BuiltContent {
         Ok(())
     }
 
+    fn pack(id: TileId, mut made: MadeBuilt, packer: MeshPacker) -> Step<MadeBuilt> {
+        let meshes = std::mem::take(&mut made.meshes).into_iter();
+        let cut = meshes
+            .map(|(part, mesh)| (part, Cutting::of(mesh, Vec::new())))
+            .collect();
+        Packing::of(packer, id.level).ready_all(cut, move |ready| {
+            made.ready = ready;
+            Step::Done(made)
+        })
+    }
+
     fn is_ready(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) -> bool {
         // All three are asked for at once.
         let all = [
@@ -2386,12 +2494,15 @@ impl TileContent for BuiltContent {
         let render = ports.render.as_mut();
         let MadeBuilt {
             mut drawn,
-            meshes,
+            meshes: _,
+            ready,
             low_m,
             high_m,
         } = made;
-        for (part, mesh) in meshes {
-            if let Err(error) = self.add_part(render, part, mesh, &mut drawn) {
+        let pieces = (ready.into_iter())
+            .flat_map(|(part, pieces)| pieces.into_iter().map(move |piece| (part, piece)));
+        for (part, piece) in pieces {
+            if let Err(error) = self.add_part(render, part, piece, &mut drawn) {
                 self.release(render, &drawn);
                 return Err(error.to_string());
             }
@@ -2423,6 +2534,26 @@ impl TileContent for BuiltContent {
             part.release(render);
         }
     }
+}
+
+/// How many buildings have the paving before them found in one step.
+const PAVED_AT_ONCE: usize = 48;
+
+/// Finds the paving before the buildings of a tile from one of them on, some in each step.
+fn pave_frontages(
+    tile: BuiltTile,
+    frontages: Frontages,
+    from: usize,
+    mut paved: Vec<PavedWay>,
+) -> Step<Vec<PavedWay>> {
+    if from >= tile.buildings.len() {
+        return Step::Done(paved);
+    }
+    Step::more(move || {
+        let to = from + PAVED_AT_ONCE;
+        frontages.pave(&tile, from..to, &mut paved);
+        pave_frontages(tile, frontages, to, paved)
+    })
 }
 
 /// What stands near a place, as the tiles being drawn have it.
@@ -2718,8 +2849,8 @@ impl BuiltLayer {
             let Some((part, _)) = GOODS_M.get(which).filter(|_| id == wanted) else {
                 return;
             };
-            if let Some((mesh, goods)) = made.take() {
-                let _ = content.redraw_part(ports.render.as_mut(), *part, mesh, drawn, shown);
+            if let Some((pieces, goods)) = made.take() {
+                let _ = content.redraw_pieces(ports.render.as_mut(), *part, pieces, drawn, shown);
                 if let Some(drawn) = drawn.goods.get_mut(which) {
                     *drawn = goods;
                 }
@@ -2732,6 +2863,7 @@ impl BuiltLayer {
     pub fn models_near(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox, eye: DVec3) {
         if self.modelling.is_none() {
             let place = Geodetic::from_ecef(eye);
+            let packer = ports.render.mesh_packer();
             let found = self.tiles.held().find_map(|(id, drawn, shown)| {
                 let modelled = if shown && away_m(id, place) < MODELS_M[2] {
                     drawn.models_for(place)?
@@ -2740,7 +2872,7 @@ impl BuiltLayer {
                 } else {
                     Vec::new()
                 };
-                Some((id, drawn.models_look(id, modelled)))
+                Some((id, drawn.models_look(id, modelled, packer)))
             });
             self.modelling = found
                 .map(|(id, make)| (id, steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, make)));
@@ -2763,10 +2895,8 @@ impl BuiltLayer {
                 return;
             };
             drawn.modelled = made.modelled;
-            for (part, mesh) in made.meshes {
-                if matches!(part, Part::Posts | Part::Models) {
-                    let _ = content.redraw_part(ports.render.as_mut(), part, mesh, drawn, shown);
-                }
+            for (part, pieces) in made.ready {
+                let _ = content.redraw_pieces(ports.render.as_mut(), part, pieces, drawn, shown);
             }
         });
     }
@@ -2778,6 +2908,7 @@ impl BuiltLayer {
         eye: DVec3,
     ) -> Option<(TileId, usize, ShownGoods, TaskId)> {
         let place = Geodetic::from_ecef(eye);
+        let packer = ports.render.mesh_packer();
         let (id, which, goods, make) = self
             .tiles
             .held()
@@ -2796,7 +2927,8 @@ impl BuiltLayer {
                         } else {
                             ShownGoods::default()
                         };
-                        let make = (goods != *now).then(|| drawn.goods_for(id, *part, &goods))?;
+                        let make =
+                            (goods != *now).then(|| drawn.goods_for(id, *part, &goods, packer))?;
                         Some((id, which, goods, make))
                     })
             })?;
@@ -2823,7 +2955,7 @@ impl BuiltLayer {
                     .cmp(&has_broken(b.1))
                     .then(a.3.total_cmp(&b.3))
             })?;
-        let make = drawn.look(id, near);
+        let make = drawn.look(id, near, ports.render.mesh_packer());
         let priority = if drawn.wanted.is_some() {
             CHANGED_PRIORITY
         } else {
@@ -3110,13 +3242,7 @@ impl BuiltLayer {
 
     /// The level of the tile being drawn at a place.
     pub(crate) fn level_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<u8> {
-        self.tiles
-            .held()
-            .filter(|(id, _, shown)| {
-                *shown && TileId::containing(id.level, latitude_rad, longitude_rad) == *id
-            })
-            .map(|(id, _, _)| id.level)
-            .max()
+        self.tiles.finest_shown_at(latitude_rad, longitude_rad)
     }
 
     /// Gives `take` the buildings and roads of the tiles being drawn that
@@ -3189,35 +3315,37 @@ impl BuiltLayer {
         })
     }
 
-    /// What is laid along the ground of a tile that is held: the drives and paths of its
-    /// houses, or its car parks, or its runways.
-    pub(crate) fn ways_in(&self, tile: TileId, kind: WayKind) -> Vec<PavedWay> {
-        let held = self.tiles.held().find(|(id, _, _)| *id == tile);
-        let Some((id, drawn, _)) = held else {
-            return Vec::new();
-        };
+    /// How to find the drives and paths, or the other paving of one kind, of a tile that is
+    /// held. `None` when it has none.
+    pub(crate) fn ways_in(&self, tile: TileId, kind: WayKind) -> Option<Rest<Vec<PavedWay>>> {
+        let drawn = self.tiles.get(tile)?;
         let is_by_a_house = matches!(kind, WayKind::ToADoor | WayKind::Frontage);
         if !is_by_a_house && drawn.areas.is_empty() {
-            return Vec::new();
+            return None;
         }
-        let (buildings, places) = (&drawn.buildings, &drawn.places);
-        let mut tile = tile_of(
-            id,
-            buildings.to_vec(),
-            places,
-            &drawn.roads,
-            &drawn.standing,
-            &drawn.areas,
-        );
-        if kind == WayKind::ToADoor {
-            return paved_ways(&tile);
-        }
-        if kind == WayKind::Frontage {
-            let beside = self.beside(id).flat_map(|(_, drawn)| drawn.roads.iter());
-            return frontages(&tile, &beside.collect::<Vec<_>>());
-        }
-        tile.trees = drawn.trees.to_vec();
-        paved_areas(&tile, kind)
+        let (buildings, places) = (Arc::clone(&drawn.buildings), Arc::clone(&drawn.places));
+        let (roads, standing) = (Arc::clone(&drawn.roads), Arc::clone(&drawn.standing));
+        let (areas, trees) = (Arc::clone(&drawn.areas), Arc::clone(&drawn.trees));
+        let beside = self.beside(tile).filter(|_| kind == WayKind::Frontage);
+        let beside: Vec<Arc<Vec<Road>>> =
+            beside.map(|(_, drawn)| Arc::clone(&drawn.roads)).collect();
+        Some(Box::new(move || {
+            let mut tile = tile_of(tile, buildings.to_vec(), &places, &roads, &standing, &areas);
+            match kind {
+                WayKind::ToADoor => Step::more(move || Step::Done(paved_ways(&tile))),
+                WayKind::Frontage => {
+                    let beside: Vec<&Road> = beside.iter().flat_map(|roads| roads.iter()).collect();
+                    match Frontages::of(&tile, &beside) {
+                        Some(frontages) => pave_frontages(tile, frontages, 0, Vec::new()),
+                        None => Step::Done(Vec::new()),
+                    }
+                }
+                _ => {
+                    tile.trees = trees.to_vec();
+                    Step::more(move || Step::Done(paved_areas(&tile, kind)))
+                }
+            }
+        }))
     }
 
     /// The cemeteries of a tile that is held, if it has any.
@@ -3603,6 +3731,7 @@ mod tests {
     use super::*;
     use ow_built::{GeoPoint, TreeSpecies};
     use ow_destruction::{Condition, ObjectKey};
+    use ow_port_render::ReadyMesh;
 
     #[test]
     fn wet_streets_are_darker_and_shine_more() {
@@ -3686,6 +3815,7 @@ mod tests {
         problems: &mut ProblemLog,
     ) -> Result<Built<DrawnBuilt>, String> {
         let made = content.maker(ports, id, false)(bytes).finish()?;
+        let made = BuiltContent::pack(id, made, ports.render.mesh_packer()).finish();
         content.place(ports, id, made, problems)
     }
 
@@ -3906,8 +4036,16 @@ mod tests {
         );
         assert_eq!(drawn.shops_for(off(50.0), (32.0, 12.0), &near), none);
         for (part, _) in GOODS_M {
-            assert!(!drawn.goods_for(id, part, &near)().finish().is_empty());
-            assert!(drawn.goods_for(id, part, &none)().finish().is_empty());
+            assert!(
+                !drawn.goods_for(id, part, &near, ReadyMesh::plain)()
+                    .finish()
+                    .is_empty()
+            );
+            assert!(
+                drawn.goods_for(id, part, &none, ReadyMesh::plain)()
+                    .finish()
+                    .is_empty()
+            );
         }
         // Only what breaks in the shop itself has them made anew.
         drawn.breached = walls(&[(0, 1)]);
@@ -3934,11 +4072,11 @@ mod tests {
         let plain = meshes(&drawn);
         assert!(!drawn.near);
         // A look made before a tree fell is not drawn.
-        let late = drawn.look(id, true)().finish();
+        let late = drawn.look(id, true, ReadyMesh::plain)().finish();
         drawn.felled.push((0, TreeLook::Stump));
         assert!(content.place_look(render, &mut drawn, true, late).is_ok());
         assert!(!drawn.near && meshes(&drawn) == plain);
-        let look = drawn.look(id, true)().finish();
+        let look = drawn.look(id, true, ReadyMesh::plain)().finish();
         assert!(content.place_look(render, &mut drawn, true, look).is_ok());
         assert!(drawn.near && meshes(&drawn) != plain);
         assert_eq!(meshes(&drawn).len(), plain.len());
@@ -3991,18 +4129,25 @@ mod tests {
         assert_eq!(drawn.models_for(eye(50.0)), Some(numbers[..3].to_vec()));
         assert_eq!(drawn.models_for(eye(600.0)), Some(Vec::new()));
         // Each is drawn once: with the posts, or by itself.
-        let count = |made: &MadeModels, which: Part| {
-            let mesh = made.meshes.iter().find(|(part, _)| *part == which);
-            mesh.map_or(0, |(_, mesh)| mesh.triangle_count())
+        let counted = |made: MadeModels| {
+            let triangles = |pieces: Vec<ReadyPiece>| -> usize {
+                let pieces = pieces.into_iter().map(|piece| piece.mesh.into_plain());
+                pieces.map(|mesh| mesh.unwrap().0.triangle_count()).sum()
+            };
+            let surfaces = made.ready.into_iter();
+            BTreeMap::from_iter(surfaces.map(|(part, it)| (format!("{part:?}"), triangles(it))))
         };
-        let some = drawn.models_look(id, numbers[..2].to_vec())().finish();
-        let none = drawn.models_look(id, Vec::new())().finish();
+        let count = |made: &BTreeMap<String, usize>, which: Part| made[&format!("{which:?}")];
+        let some =
+            counted(drawn.models_look(id, numbers[..2].to_vec(), ReadyMesh::plain)().finish());
+        let none = counted(drawn.models_look(id, Vec::new(), ReadyMesh::plain)().finish());
         assert_eq!(count(&none, Part::Models), 0);
         assert_eq!(count(&none, Part::Posts), 2 * count(&some, Part::Posts));
         assert!(count(&some, Part::Models) > 1_000);
         // One that has come down is not drawn at all.
         drawn.lights_down = vec![numbers[0]];
-        let fallen = drawn.models_look(id, numbers[..2].to_vec())().finish();
+        let fallen =
+            counted(drawn.models_look(id, numbers[..2].to_vec(), ReadyMesh::plain)().finish());
         assert_eq!(count(&fallen, Part::Models) * 2, count(&some, Part::Models));
     }
 
@@ -4262,7 +4407,7 @@ mod tests {
         drawn.wanted = Some(breached.clone());
 
         let was = drawn.trees.len();
-        let look = drawn.look(id, false)().finish();
+        let look = drawn.look(id, false, ReadyMesh::plain)().finish();
         let render = ports.render.as_mut();
         let coming = content.place_look(render, &mut drawn, true, look).unwrap();
         assert_eq!(coming.len(), 1);
@@ -4271,7 +4416,7 @@ mod tests {
         assert_eq!(drawn.standing_buildings().len(), wings.all().len() - 1);
 
         // A look that was begun before something else broke is not drawn over it.
-        let stale = drawn.look(id, false)().finish();
+        let stale = drawn.look(id, false, ReadyMesh::plain)().finish();
         drawn.breached = Breached::default();
         let coming = content.place_look(render, &mut drawn, true, stale).unwrap();
         assert!(coming.is_empty() && drawn.breached == Breached::default());

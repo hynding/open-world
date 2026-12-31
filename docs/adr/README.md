@@ -510,4 +510,6 @@ core crate, and any exception to the engineering standards.
 | [1050](1050-the-camera-keeps-out-of-balconies-and-new-houses.md) | The camera keeps out of balconies and of what was just built |
 | [1060](1060-flats-on-every-storey.md) | Flats on every storey, off halls with stairs |
 | [1061](1061-a-lift-inside.md) | A lift between the halls of a building of flats |
+| [1070](1070-a-mesh-is-made-ready-beside-the-frame.md) | A mesh is made ready for the renderer beside the frame |
+| [1071](1071-what-is-worked-out-about-streets-goes-in-steps.md) | What is worked out about streets, doors and shops goes in small steps |
 | [1080](1080-caves-storms-and-work-on-cars-are-heard.md) | Caves, storms, great falls and work on cars are heard |

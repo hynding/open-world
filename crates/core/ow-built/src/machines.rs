@@ -106,7 +106,7 @@ mod tests {
         let of = |lost: u64| machines(&tile, &|_| lost, &|_| Wares::General);
         assert!(of(0).is_empty());
         for machine in of(OPEN) {
-            let inside = crate::home_inside(&tile, 0, OPEN).unwrap();
+            let inside = crate::home_inside(&tile, 0, OPEN, 0).unwrap();
             assert!(runs(machine.prop));
             assert!(machine.at.distance(inside.door) < 60.0, "{machine:?}");
         }

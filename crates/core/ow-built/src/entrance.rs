@@ -248,6 +248,10 @@ impl Streets {
         streets
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.stretches.is_empty()
+    }
+
     /// Streets in the same frame, with none in it.
     fn none(&self) -> Self {
         Self {

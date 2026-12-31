@@ -12,7 +12,7 @@ use crate::errands;
 use crate::steps::{self, Rest, Step};
 use ow_geo::TileId;
 use ow_port_geodata::{GeodataError, IndexResponse, TileAddress, TileRequestId, TileResponse};
-use ow_port_render::RenderPort;
+use ow_port_render::{MeshPacker, RenderPort};
 use ow_port_task::{TaskId, TaskOutput};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_world::{QualitySettings, TileStreamer, TilesetIndex, View};
@@ -169,6 +169,9 @@ pub(crate) trait TileContent {
     /// Adds what an errand brought to what was made here.
     fn join(made: &mut Self::Made, brought: &[u8]) -> Result<(), String>;
 
+    /// Makes the meshes of a whole tile ready for the renderer.
+    fn pack(id: TileId, made: Self::Made, packer: MeshPacker) -> Step<Self::Made>;
+
     /// Whether made tiles can be placed without waiting for something all of
     /// them need.
     fn is_ready(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) -> bool;
@@ -226,8 +229,21 @@ struct Held<D> {
 
 /// What is there of a tile that is made partly here and partly by an errand.
 struct Halves<M> {
+    priority: f32,
     made: Option<Result<M, String>>,
     brought: Option<Vec<u8>>,
+}
+
+/// Goes on to make a tile's meshes ready, unless it could not be made.
+fn packed<C: TileContent>(
+    id: TileId,
+    made: Result<C::Made, String>,
+    packer: MeshPacker,
+) -> Step<Result<C::Made, String>> {
+    match made {
+        Ok(made) => C::pack(id, made, packer).then(|made| Step::Done(Ok(made))),
+        Err(why) => Step::Done(Err(why)),
+    }
 }
 
 /// Streams one layer of tiles.
@@ -403,6 +419,15 @@ impl<C: TileContent> TileLayer<C> {
     /// The built tile with an address, shown or not.
     pub(crate) fn get(&self, id: TileId) -> Option<&C::Drawn> {
         self.held.get(&id).map(|held| &held.drawn)
+    }
+
+    /// The finest level of a tile being drawn at a place.
+    pub(crate) fn finest_shown_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<u8> {
+        let finest = self.finest_level_held()?;
+        (0..=finest).rev().find(|level| {
+            let id = TileId::containing(*level, latitude_rad, longitude_rad);
+            self.held.get(&id).is_some_and(|held| held.shown)
+        })
     }
 
     /// Whether the finest tile the tileset has at a place is built, or it has none there.
@@ -593,13 +618,22 @@ impl<C: TileContent> TileLayer<C> {
                 let errand = errands::send(task, &ports.codec, priority, name, input);
                 self.fetching.insert(errand, id);
                 let nothing = Halves {
+                    priority,
                     made: None,
                     brought: None,
                 };
                 self.halves.insert(id, nothing);
             }
             let make = self.content.maker(ports, id, errand_sent);
-            let rest: Rest<Result<C::Made, String>> = Box::new(move || make(&bytes));
+            let packer = ports.render.mesh_packer();
+            let rest: Rest<Result<C::Made, String>> = Box::new(move || {
+                let made = make(&bytes);
+                if errand_sent {
+                    made
+                } else {
+                    made.then(move |made| packed::<C>(id, made, packer))
+                }
+            });
             let job = steps::spawn(ports.task.as_mut(), priority, rest);
             self.making.insert(job, id);
         }
@@ -624,15 +658,20 @@ impl<C: TileContent> TileLayer<C> {
         let whole = |_: &TileId, halves: &mut Halves<C::Made>| {
             halves.made.is_some() && halves.brought.is_some()
         };
+        let packer = ports.render.mesh_packer();
         for (id, halves) in self.halves.extract_if(whole) {
             let (Some(made), Some(brought)) = (halves.made, halves.brought) else {
                 continue;
             };
-            let made = made.and_then(|mut made| {
-                C::join(&mut made, &brought)?;
-                Ok(made)
+            let rest: Rest<Result<C::Made, String>> = Box::new(move || {
+                let made = made.and_then(|mut made| {
+                    C::join(&mut made, &brought)?;
+                    Ok(made)
+                });
+                Step::more(move || packed::<C>(id, made, packer))
             });
-            self.made.push_back((id, made));
+            let job = steps::spawn(ports.task.as_mut(), halves.priority, rest);
+            self.making.insert(job, id);
         }
     }
 
@@ -782,6 +821,9 @@ mod tests {
         }
         fn join(_: &mut (), _: &[u8]) -> Result<(), String> {
             Ok(())
+        }
+        fn pack(_: TileId, (): (), _: MeshPacker) -> Step<()> {
+            Step::Done(())
         }
         fn is_ready(&mut self, _: &mut ClientPorts, _: &mut TileInbox) -> bool {
             true

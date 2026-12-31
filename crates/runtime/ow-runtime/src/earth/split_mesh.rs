@@ -1,8 +1,9 @@
 //! A large mesh of a tile in pieces that a renderer packs more tightly.
 
+use crate::steps::Step;
 use ow_built::BuiltMesh;
 use ow_math::{DVec3, Vec3};
-use ow_port_render::{MeshData, MeshPacking};
+use ow_port_render::{MeshData, MeshPacker, MeshPacking, ReadyMesh};
 
 /// The most vertices a piece has: as many as short indices reach.
 const MOST_VERTICES: usize = MeshPacking::MOST_FOR_SHORT_INDICES;
@@ -12,80 +13,100 @@ const MOST_HALVINGS: u32 = 6;
 /// The mesh as it is when it has few enough vertices for short indices, or else in halves by
 /// where its triangles are, until every piece has. All keep the centre of the whole.
 pub(crate) fn in_pieces(mesh: BuiltMesh) -> Vec<BuiltMesh> {
-    in_pieces_about(mesh, Vec::new())
+    in_pieces_about(mesh, &[])
 }
 
-/// The same, with what stands about some places in pieces of their own, as
-/// [`Halving::about`] makes them.
-pub(crate) fn in_pieces_about(mesh: BuiltMesh, places: Vec<(DVec3, f64)>) -> Vec<BuiltMesh> {
-    let mut halving = Halving::about(mesh, places);
-    while !halving.step() {}
-    halving.into_pieces()
+/// The same, with what stands about some places in pieces of their own: each is a point in
+/// Earth-centred metres and how far about it, in metres. A renderer places the corners of a
+/// piece by shares of the box around it, so in the mesh of a whole tile they move by some
+/// millimetres. That shows on small things a step away, such as a picture on a wall.
+pub(crate) fn in_pieces_about(mesh: BuiltMesh, places: &[Spot]) -> Vec<BuiltMesh> {
+    let mut cutting = Cutting::of(mesh, places.to_vec());
+    let mut pieces = Vec::new();
+    while !cutting.is_done() {
+        pieces.extend(cutting.go_on());
+    }
+    pieces
 }
 
-/// A mesh on its way to pieces, for work that has to stop between two frames.
-pub(crate) struct Halving {
-    /// Places whose surroundings are still to be cut out of `whole`, the last first: each is a
-    /// point in Earth-centred metres and how far about it, in metres.
-    places: Vec<(DVec3, f64)>,
-    whole: Option<BuiltMesh>,
-    /// What may still be too large, the last first, and how many times each may be halved.
-    waiting: Vec<(BuiltMesh, u32)>,
-    pieces: Vec<BuiltMesh>,
+/// A place in Earth-centred metres, and how far about it, in metres.
+pub(crate) type Spot = (DVec3, f64);
+
+/// A mesh that is being cut in pieces, a little at a time: a large one takes some milliseconds
+/// for each time it is halved.
+pub(crate) struct Cutting(Vec<(BuiltMesh, Cut)>);
+
+/// What is to be done next to a part of a mesh that is being cut.
+enum Cut {
+    /// Taking out what stands about these places.
+    About(std::vec::IntoIter<Spot>),
+    /// Halving, so many times at the most.
+    Halve(u32),
+    /// Taking out one of the halves and then the other, by which triangles are in the second.
+    Take(Vec<bool>, Half, u32),
 }
 
-impl Halving {
-    /// The same, with what stands about some places in pieces of their own: each is a point in
-    /// Earth-centred metres and how far about it, in metres. A renderer places the corners of a
-    /// piece by shares of the box around it, so in the mesh of a whole tile they move by some
-    /// millimetres. That shows on small things a step away, such as a picture on a wall.
-    pub(crate) fn about(mesh: BuiltMesh, mut places: Vec<(DVec3, f64)>) -> Self {
-        places.reverse();
-        Self {
-            places,
-            whole: Some(mesh),
-            waiting: Vec::new(),
-            pieces: Vec::new(),
-        }
+#[derive(Clone, Copy, PartialEq)]
+enum Half {
+    First,
+    Second,
+}
+
+impl Cutting {
+    /// Begins to cut a mesh, with what stands about some places in pieces of their own.
+    pub(crate) fn of(mesh: BuiltMesh, places: Vec<Spot>) -> Self {
+        Self(vec![(mesh, Cut::About(places.into_iter()))])
     }
 
-    /// Cuts out one place or halves one mesh at the most. Returns whether all is done.
-    pub(crate) fn step(&mut self) -> bool {
-        if let Some(whole) = self.whole.take() {
-            let Some((place, reach_m)) = self.places.pop() else {
-                self.waiting.insert(0, (whole, MOST_HALVINGS));
-                return self.step();
-            };
-            let (within, beyond) = cut_out(&whole, (place - whole.center).as_vec3(), reach_m);
-            if within.indices.is_empty() {
-                self.whole = Some(whole);
-            } else {
-                self.waiting.insert(0, (within, MOST_HALVINGS));
-                self.whole = Some(beyond);
+    /// Whether every piece has been given.
+    pub(crate) fn is_done(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Cuts once, and gives the next piece if that was all there was to it.
+    pub(crate) fn go_on(&mut self) -> Option<BuiltMesh> {
+        let (mesh, cut) = self.0.pop()?;
+        match cut {
+            Cut::About(mut places) => {
+                let Some(place) = places.next() else {
+                    return self.halve(mesh, MOST_HALVINGS);
+                };
+                let (within, beyond) = about(mesh, place);
+                self.0.push((beyond, Cut::About(places)));
+                self.0
+                    .extend(within.map(|within| (within, Cut::Halve(MOST_HALVINGS))));
+                None
             }
-            return false;
-        }
-        while let Some((mesh, times)) = self.waiting.pop() {
-            if mesh.positions.len() <= MOST_VERTICES || times == 0 {
-                self.pieces.push(mesh);
-                continue;
+            Cut::Halve(times) => self.halve(mesh, times),
+            Cut::Take(is_second, half, times) => {
+                let triangles = mesh.indices.as_chunks::<3>().0.iter().zip(&is_second);
+                let chosen =
+                    triangles.filter(|(_, is_second)| **is_second == (half == Half::Second));
+                let part = part_of(&mesh, chosen.map(|(one, _)| one));
+                if half == Half::First {
+                    self.0
+                        .push((mesh, Cut::Take(is_second, Half::Second, times)));
+                }
+                self.0.push((part, Cut::Halve(times - 1)));
+                None
             }
-            let [near, beyond] = halves(&mesh);
-            self.waiting.push((beyond, times - 1));
-            self.waiting.push((near, times - 1));
-            return false;
         }
-        true
     }
 
-    /// The pieces that are done, in the order [`in_pieces`] has them.
-    pub(crate) fn into_pieces(self) -> Vec<BuiltMesh> {
-        self.pieces
+    fn halve(&mut self, mesh: BuiltMesh, times: u32) -> Option<BuiltMesh> {
+        if mesh.positions.len() <= MOST_VERTICES || times == 0 {
+            return Some(mesh);
+        }
+        let is_second = second_half(&mesh);
+        self.0
+            .push((mesh, Cut::Take(is_second, Half::First, times)));
+        None
     }
 }
 
-/// The triangles of a mesh that are wholly within so many metres of a place in it, and the rest.
-fn cut_out(mesh: &BuiltMesh, place: Vec3, reach_m: f64) -> (BuiltMesh, BuiltMesh) {
+/// The part of a mesh about a place, if there is any, and the rest of it.
+fn about(mesh: BuiltMesh, (place, reach_m): Spot) -> (Option<BuiltMesh>, BuiltMesh) {
+    let place = (place - mesh.center).as_vec3();
     let near: Vec<bool> = mesh
         .positions
         .iter()
@@ -96,14 +117,16 @@ fn cut_out(mesh: &BuiltMesh, place: Vec3, reach_m: f64) -> (BuiltMesh, BuiltMesh
         let mut corners = triangle.iter();
         corners.all(|corner| near.get(*corner as usize) == Some(&true))
     };
-    (
-        part_of(mesh, triangles.iter().filter(|one| is_within(one))),
-        part_of(mesh, triangles.iter().filter(|one| !is_within(one))),
-    )
+    if !triangles.iter().any(is_within) {
+        return (None, mesh);
+    }
+    let within = part_of(&mesh, triangles.iter().filter(|one| is_within(one)));
+    let beyond = part_of(&mesh, triangles.iter().filter(|one| !is_within(one)));
+    (Some(within), beyond)
 }
 
-/// The two halves of a mesh by where its triangles are along its longest side.
-fn halves(mesh: &BuiltMesh) -> [BuiltMesh; 2] {
+/// Which triangles of a mesh are in its second half along the way it is longest.
+fn second_half(mesh: &BuiltMesh) -> Vec<bool> {
     let triangles = mesh.indices.as_chunks::<3>().0;
     let place = |index: u32| mesh.positions.get(index as usize).copied();
     // By the first corner: a triangle is small beside a tile.
@@ -122,12 +145,7 @@ fn halves(mesh: &BuiltMesh) -> [BuiltMesh; 2] {
     let mut sorted: Vec<f32> = along(axis).copied().collect();
     let half = sorted.len() / 2;
     let middle = *sorted.select_nth_unstable_by(half, f32::total_cmp).1;
-    let is_beyond: Vec<bool> = along(axis).map(|at| *at >= middle).collect();
-    [false, true].map(|beyond| {
-        let chosen = triangles.iter().zip(&is_beyond);
-        let chosen = chosen.filter(|(_, is_beyond)| **is_beyond == beyond);
-        part_of(mesh, chosen.map(|(one, _)| one))
-    })
+    along(axis).map(|at| *at >= middle).collect()
 }
 
 /// Some triangles of a mesh with the vertices they need.
@@ -178,6 +196,75 @@ pub(crate) fn data_of(mesh: BuiltMesh) -> MeshData {
         indices: mesh.indices,
     }
 }
+
+/// A piece of a mesh made ready for the renderer, with the place it is measured from in
+/// Earth-centred metres.
+pub(crate) struct ReadyPiece {
+    pub(crate) center: DVec3,
+    pub(crate) mesh: ReadyMesh,
+}
+
+/// How the meshes of a tile are made ready.
+#[derive(Clone, Copy)]
+pub(crate) struct Packing {
+    packer: MeshPacker,
+    within_m: f32,
+}
+
+impl Packing {
+    /// For the tiles of a level.
+    pub(crate) fn of(packer: MeshPacker, level: u8) -> Self {
+        Self {
+            packer,
+            within_m: rough_m(level),
+        }
+    }
+
+    /// Makes one piece ready, or `None` when there is nothing in it.
+    pub(crate) fn ready(self, piece: BuiltMesh) -> Option<ReadyPiece> {
+        (!piece.is_empty()).then(|| ReadyPiece {
+            center: piece.center,
+            mesh: (self.packer)(data_of(piece), self.within_m),
+        })
+    }
+
+    /// Cuts several surfaces in pieces and makes those ready, a step for each cut and each
+    /// piece, and goes on with `next`. Those of a surface with nothing in it are none.
+    pub(crate) fn ready_all<P: Copy + Send + 'static, T: 'static>(
+        self,
+        surfaces: Vec<(P, Cutting)>,
+        next: impl FnOnce(ReadySurfaces<P>) -> Step<T> + Send + 'static,
+    ) -> Step<T> {
+        let ready = surfaces.iter().map(|(which, _)| (*which, Vec::new()));
+        let ready = ready.collect();
+        let left: Vec<Cutting> = surfaces.into_iter().map(|(_, cutting)| cutting).collect();
+        self.cut_on(left.into_iter().enumerate(), None, ready, next)
+    }
+
+    fn cut_on<P: Send + 'static, T: 'static>(
+        self,
+        mut left: std::iter::Enumerate<std::vec::IntoIter<Cutting>>,
+        now: Option<(usize, Cutting)>,
+        mut ready: ReadySurfaces<P>,
+        next: impl FnOnce(ReadySurfaces<P>) -> Step<T> + Send + 'static,
+    ) -> Step<T> {
+        Step::more(move || {
+            let now = now.filter(|(_, cutting)| !cutting.is_done());
+            let Some((at, mut cutting)) = now.or_else(|| left.next()) else {
+                return next(ready);
+            };
+            if let Some(piece) = cutting.go_on()
+                && let Some((_, pieces)) = ready.get_mut(at)
+            {
+                pieces.extend(self.ready(piece));
+            }
+            self.cut_on(left, Some((at, cutting)), ready, next)
+        })
+    }
+}
+
+/// Surfaces whose pieces are ready.
+pub(crate) type ReadySurfaces<P> = Vec<(P, Vec<ReadyPiece>)>;
 
 #[cfg(test)]
 mod tests {
@@ -242,15 +329,17 @@ mod tests {
     }
 
     #[test]
-    fn a_very_large_mesh_is_halved_a_step_at_a_time() {
+    fn a_very_large_mesh_is_cut_a_step_at_a_time() {
         let whole = squares(60_000);
-        let mut halving = Halving::about(whole.clone(), Vec::new());
-        let mut steps = 1;
-        while !halving.step() {
+        let mut cutting = Cutting::of(whole.clone(), Vec::new());
+        let (mut steps, mut pieces) = (0, Vec::new());
+        while !cutting.is_done() {
+            pieces.extend(cutting.go_on());
             steps += 1;
         }
-        assert_eq!(steps, 4, "three halvings and a look at what is left");
-        assert!(halving.into_pieces() == in_pieces(whole));
+        // Three halvings of three steps each, and a look at each of the four pieces.
+        assert_eq!((steps, pieces.len()), (13, 4));
+        assert_eq!(corners(&pieces), corners(&[whole]));
     }
 
     #[test]
@@ -264,14 +353,14 @@ mod tests {
     fn what_is_about_a_place_has_a_piece_of_its_own() {
         let whole = squares(1_000);
         let place = whole.center + DVec3::new(0.0, 500.0, 0.0);
-        let pieces = in_pieces_about(whole.clone(), vec![(place, 10.0)]);
+        let pieces = in_pieces_about(whole.clone(), &[(place, 10.0)]);
         assert_eq!(pieces.len(), 2);
         // Ten squares on either side, of which the last reaches out.
         let near = pieces[0].indices.len() / 6;
         assert!((19..=21).contains(&near), "{near}");
         assert_eq!(corners(&pieces), corners(std::slice::from_ref(&whole)));
         let far = whole.center + DVec3::new(500.0, 0.0, 0.0);
-        assert!(in_pieces_about(whole.clone(), vec![(far, 10.0)]) == [whole]);
+        assert!(in_pieces_about(whole.clone(), &[(far, 10.0)]) == [whole]);
     }
 
     #[test]
