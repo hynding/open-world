@@ -20,16 +20,19 @@ use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Guise, GuiseAsk, Hello,
-    MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput,
+    LineReport, MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput,
     PlayerStatus, PutUp, Refusal, ReplicatedEntity, Roster, Snapshot, Speech, StandIn, Update,
-    Wanted, Welcome, WorldLaws, message_kind,
+    REPORTS_EVERY_S, Wanted, Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::{CarKind, CarRules, HitchRules, Hung};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 
 /// Where the number begins that a player's first look follows from.
 const LOOKS_SALT: u64 = 0xcbf2_9ce4_8422_2325;
+/// How many statuses are kept to be put together with the updates of their ticks.
+const STATUSES_KEPT: usize = 8;
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
 /// The most sounds of mods that are begun in one frame.
@@ -698,6 +701,11 @@ pub struct Client {
     /// How long nothing has come from the server, in seconds.
     unheard_s: f64,
     status: Option<PlayerStatus>,
+    /// The last statuses, the newest last, until the update of the same tick has
+    /// come too.
+    statuses: VecDeque<Arc<PlayerStatus>>,
+    /// How long ago the server was told what has been heard, in seconds.
+    reported_s: f64,
     damage: DamageBook,
     damage_news: u64,
     snapshots_received: u64,
@@ -759,6 +767,8 @@ impl Client {
             rejoining: false,
             unheard_s: 0.0,
             status: None,
+            statuses: VecDeque::new(),
+            reported_s: 0.0,
             damage: DamageBook::new(),
             damage_news: 0,
             snapshots_received: 0,
@@ -919,6 +929,7 @@ impl Client {
         self.craft_lead = CraftLead::new();
         self.breaking = DestructionRules::default();
         self.status = None;
+        self.statuses.clear();
         self.session.welcome = None;
         self.session.refusal = None;
         self.session.ended = None;
@@ -1076,6 +1087,10 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Status) => PlayerStatus::decode(&bytes)
                     .map(|status| {
+                        self.statuses.push_back(Arc::new(status.clone()));
+                        if self.statuses.len() > STATUSES_KEPT {
+                            self.statuses.pop_front();
+                        }
                         if self
                             .status
                             .as_ref()
@@ -1163,7 +1178,8 @@ impl Client {
                     | MessageKind::ChallengeAsk
                     | MessageKind::ModAsk
                     | MessageKind::PlaceAsk
-                    | MessageKind::GuiseAsk,
+                    | MessageKind::GuiseAsk
+                    | MessageKind::LineReport,
                 )
                 | None => Ok(()),
             };
@@ -1277,6 +1293,43 @@ impl Client {
         &self.damage
     }
 
+    /// The newest status whose tick an update has come from too, with where the
+    /// server had what the player moves in at that tick and how it was turned.
+    ///
+    /// What was answered and where the player was then are said in two messages,
+    /// and either may be late or lost.
+    fn told(&self) -> Option<(Arc<PlayerStatus>, DVec3, Quat)> {
+        let status = self
+            .statuses
+            .iter()
+            .filter(|status| self.view.has_heard(status.tick))
+            .max_by_key(|status| status.tick)?;
+        let (place_m, rotation) = self.view.told_by(status.follow?, status.tick)?;
+        Some((Arc::clone(status), place_m, rotation))
+    }
+
+    /// Tells the server now and then what has come from it, so that it sends no
+    /// more than the line carries.
+    fn report_line(&mut self, elapsed_seconds: f64) {
+        self.reported_s += elapsed_seconds;
+        if self.reported_s < REPORTS_EVERY_S
+            || self.view.updates() == 0
+            || !self.ports.net.capabilities().remote
+        {
+            return;
+        }
+        self.reported_s = 0.0;
+        let report = LineReport {
+            newest_tick: self.view.newest_tick(),
+            since_ms: (self.view.since_newest_s() * 1_000.0).min(1e9) as u32,
+            updates: self.view.updates(),
+        };
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::Unreliable, report.encode());
+    }
+
     /// Draws the car this client's own player drives over a slow link
     /// ahead of where the server last had it, by the controls it has not
     /// yet answered.
@@ -1287,17 +1340,21 @@ impl Client {
             .filter(|status| status.activity == PlayerActivity::Driving)
             .filter(|_| self.view.delay_seconds() > 0.0)
             .and_then(|status| {
-                let own = status.follow?;
-                let place_m = self.view.newest_place(own)?;
-                let rotation = self.view.newest_rotation(own)?;
-                Some((own, status.input_sequence, status.tick, place_m, rotation))
+                self.view.newest_place(status.follow?)?;
+                status.follow
             });
-        let Some((own, sequence, tick, place_m, rotation)) = led else {
+        let Some(own) = led else {
             self.car_lead.rest();
             return;
         };
-        if tick == self.view.newest_tick() {
-            let at_s = tick as f64 / self.view.tick_hz().max(1.0);
+        let told = self
+            .told()
+            .filter(|(status, ..)| status.follow == Some(own))
+            .map(|(status, place_m, rotation)| {
+                let at_s = status.tick as f64 / self.view.tick_hz().max(1.0);
+                (status.input_sequence, at_s, place_m, rotation)
+            });
+        if let Some((sequence, at_s, place_m, rotation)) = told {
             self.car_lead.heard(sequence, at_s, place_m, rotation);
         }
         let Some((place_m, rotation)) = self.car_lead.place(elapsed_seconds) else {
@@ -1325,14 +1382,16 @@ impl Client {
             .filter(|status| CraftLead::leads(status.activity))
             .and_then(|status| {
                 let own = status.follow?;
-                let place_m = self.view.newest_place(own)?;
-                let rotation = self.view.newest_rotation(own)?;
-                Some((own, status, place_m, rotation))
+                self.view.newest_place(own)?;
+                Some((own, status.activity))
             });
-        let Some((own, status, place_m, rotation)) = led else {
+        let Some((own, activity)) = led else {
             self.craft_lead.rest();
             return;
         };
+        let told = self
+            .told()
+            .filter(|(status, ..)| status.follow == Some(own) && status.activity == activity);
         let Some(entity) = self
             .snapshot
             .entities
@@ -1341,7 +1400,7 @@ impl Client {
         else {
             return;
         };
-        if status.tick == self.view.newest_tick() {
+        if let Some((status, place_m, rotation)) = &told {
             let wheels = match &entity.appearance {
                 Appearance::Figure {
                     kind: StandIn::Seaplane,
@@ -1363,8 +1422,8 @@ impl Client {
             self.craft_lead.heard(&CraftNews {
                 status,
                 at_s: status.tick as f64 / self.view.tick_hz().max(1.0),
-                place_m,
-                rotation,
+                place_m: *place_m,
+                rotation: *rotation,
                 wheels,
                 worn,
                 drawn_m: entity.transform.translation,
@@ -1428,23 +1487,23 @@ impl Client {
             .and_then(|status| {
                 let going = Going::of(status.activity)?;
                 let own = status.follow?;
-                let place_m = self.view.newest_place(own)?;
-                Some((own, going, status, place_m))
+                self.view.newest_place(own)?;
+                Some((own, going))
             });
-        let Some((own, going, status, place_m)) = led else {
+        let Some((own, going)) = led else {
             self.lead.rest();
             return;
         };
-        let (sequence, tick) = (status.input_sequence, status.tick);
         self.lead.goes(going);
-        // What was answered and where the player was then are said in
-        // two messages. They are taken in only as a pair from the same
-        // tick; when one of the two is late or lost, the lead carries on
-        // from the last pair.
-        if tick == self.view.newest_tick() {
+        // While what was answered is late or lost, the lead carries on from
+        // what was told last.
+        let told = self.told().filter(|(status, ..)| {
+            status.follow == Some(own) && Going::of(status.activity) == Some(going)
+        });
+        if let Some((status, place_m, _)) = told {
             self.lead.is_over_ground(f64::from(status.above_m));
             self.lead
-                .heard(sequence, place_m, f64::from(status.climb_m_s));
+                .heard(status.input_sequence, place_m, f64::from(status.climb_m_s));
         }
         let Some(entity) = self
             .snapshot
@@ -1549,6 +1608,7 @@ impl Client {
         let span = self.ports.telemetry.begin_span("client.receive");
         self.unheard_s += real_seconds.clamp(0.0, FRAME_COUNTS_S);
         self.receive();
+        self.report_line(real_seconds);
         self.ask_for_files(real_seconds);
         self.ask_laws();
         self.ask_look();

@@ -14,7 +14,7 @@
 //! entity, from which it draws the world a little in the past, moving
 //! smoothly between what it was told.
 
-use crate::{Appearance, Guise, NetId, ReplicatedEntity, Snapshot};
+use crate::{Appearance, Arrivals, Guise, NetId, ReplicatedEntity, Snapshot};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_rules::rule_struct;
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -31,8 +31,26 @@ const MIN_ENTRY_BYTES: usize = 1 + 1 + 12 + 8;
 const HEADER_BYTES: usize = 4 + 5 + 10 + 4 + 10 + 24 + 5 + 5;
 /// In how many updates a client is told to forget an entity.
 const FAREWELLS: u8 = 3;
-/// How many places of an entity a client keeps to move between.
-const SAMPLES_KEPT: usize = 4;
+/// How many places of an entity a client keeps to move between: enough for the
+/// longest it holds the world back.
+const SAMPLES_KEPT: usize = 16;
+/// How many ticks a client remembers having heard an update of.
+const TICKS_KEPT: usize = 16;
+/// The longest a client holds the world back so that late updates are in time,
+/// in seconds. What comes later still is not waited for.
+const HELD_BACK_MOST_S: f64 = 0.6;
+/// How quickly the moment that is drawn moves to where it should be, in seconds
+/// a second: back, when updates come too late, and forward, when there is no
+/// more need to wait so long. Slow enough that nobody sees things walk faster.
+const FALLS_BACK: f64 = 0.25;
+const CATCHES_UP: f64 = 0.08;
+/// An error in the moment drawn over which it is put right at once, in seconds.
+const JUMPS_OVER_S: f64 = 1.0;
+/// The time over which the server's pace is measured, and how often, in seconds.
+const PACE_OVER_S: f64 = 5.0;
+const PACE_EVERY_S: f64 = 0.5;
+/// A server within this share of its pace is taken to keep it.
+const KEEPS_PACE: f64 = 0.05;
 /// Nothing is led ahead of what was told when that would have it going
 /// faster than this, in metres per second: it has been put somewhere
 /// else, not moved there.
@@ -67,6 +85,9 @@ rule_struct! {
         keep_seconds: 5.0,
         /// The most a client is sent, in bytes per second.
         budget_bytes_s: 64000.0,
+        /// The least a client is sent, however little its line seems to take,
+        /// in bytes per second.
+        least_bytes_s: 4000.0,
     }
 }
 
@@ -600,11 +621,28 @@ pub struct ClientView {
     newest_tick: u64,
     tick_hz: f64,
     keep_ticks: u64,
-    /// Seconds since the newest update arrived.
+    /// Seconds since the newest tick was heard of.
     since_s: f64,
     /// The usual number of ticks between one update and the next.
     gap_ticks: f64,
     updates: u64,
+    /// This client's own time, in seconds.
+    now_s: f64,
+    /// When the newest tick was, in seconds, by a clock that goes as fast as the
+    /// server does.
+    newest_s: f64,
+    /// How fast the server goes, as a share of what it should.
+    pace: f64,
+    /// The newest tick at some moments of late, from which the pace is told.
+    paces: VecDeque<(f64, u64)>,
+    arrivals: Arrivals,
+    /// The ticks of the last updates.
+    ticks: VecDeque<u64>,
+    /// How long an update is taken to have been under way, by the two clocks,
+    /// and how long the world is held back besides, in seconds: both as they are
+    /// drawn with, on their way to what `arrivals` says. `None` until something
+    /// has come.
+    drawn_with: Option<(f64, f64)>,
 }
 
 impl Default for ClientView {
@@ -617,6 +655,13 @@ impl Default for ClientView {
             since_s: 0.0,
             gap_ticks: 1.0,
             updates: 0,
+            now_s: 0.0,
+            newest_s: 0.0,
+            pace: 1.0,
+            paces: VecDeque::new(),
+            arrivals: Arrivals::default(),
+            ticks: VecDeque::new(),
+            drawn_with: None,
         }
     }
 }
@@ -630,6 +675,24 @@ impl ClientView {
     /// How many updates have been taken in.
     pub fn updates(&self) -> u64 {
         self.updates
+    }
+
+    /// Whether an update of this tick has arrived lately.
+    pub fn has_heard(&self, tick: u64) -> bool {
+        self.ticks.contains(&tick)
+    }
+
+    /// Where an entity was by a tick, in Earth-centred metres, and how it was
+    /// turned: as the server said then, or before if it had not moved since.
+    pub fn told_by(&self, id: NetId, tick: u64) -> Option<(DVec3, Quat)> {
+        let samples = &self.held.get(&id)?.samples;
+        let sample = samples.iter().rev().find(|sample| sample.tick <= tick)?;
+        Some((sample.place_m, sample.rotation))
+    }
+
+    /// How long ago the newest tick was heard of, in seconds.
+    pub fn since_newest_s(&self) -> f64 {
+        self.since_s
     }
 
     /// Where an entity was when the server last spoke of it, in
@@ -664,18 +727,39 @@ impl ClientView {
     }
 
     /// How far in the past the world is drawn, in seconds: nothing
-    /// when updates come every tick, otherwise two of their gaps.
+    /// when updates come every tick, otherwise two of their gaps, or longer
+    /// when they arrive unevenly.
     pub fn delay_seconds(&self) -> f64 {
         if self.gap_ticks <= 1.5 {
             0.0
         } else {
-            2.0 * self.gap_ticks / self.tick_hz
+            self.drawn_with
+                .map_or(self.wanted_delay_s(), |(_, held_back_s)| held_back_s)
+                * self.pace
         }
+    }
+
+    /// Ticks the server makes in a second of this client's.
+    fn real_hz(&self) -> f64 {
+        self.tick_hz * self.pace
+    }
+
+    fn wanted_delay_s(&self) -> f64 {
+        let gap_s = self.gap_ticks / self.real_hz();
+        (gap_s * 1.5 + self.arrivals.spread_s())
+            .min(HELD_BACK_MOST_S)
+            .max(gap_s * 2.0)
     }
 
     /// Takes in one update. Updates may arrive in any order.
     pub fn apply(&mut self, update: &Update) {
         self.updates += 1;
+        if !self.ticks.contains(&update.tick) {
+            self.ticks.push_back(update.tick);
+            if self.ticks.len() > TICKS_KEPT {
+                self.ticks.pop_front();
+            }
+        }
         if update.tick_hz > 0.0 {
             self.tick_hz = f64::from(update.tick_hz);
         }
@@ -686,9 +770,14 @@ impl ClientView {
                 // A lost update doubles one gap; the usual gap moves slowly.
                 self.gap_ticks += (gap.min(self.gap_ticks * 2.0 + 1.0) - self.gap_ticks) * 0.1;
             }
+            if self.newest_tick > 0 {
+                self.newest_s += (update.tick - self.newest_tick) as f64 / self.real_hz();
+            }
             self.newest_tick = update.tick;
             self.since_s = 0.0;
         }
+        let before = (self.newest_tick - update.tick) as f64 / self.real_hz();
+        self.arrivals.came(self.now_s, self.newest_s - before);
         for entry in &update.entries {
             let sample = Sample {
                 tick: update.tick,
@@ -710,6 +799,16 @@ impl ClientView {
                 (None, None) => continue,
             };
             if update.tick < held.heard {
+                // It says nothing new of how it is, but shows the way it went.
+                let after = held
+                    .samples
+                    .partition_point(|held| held.tick < update.tick);
+                if after > 0 && held.samples.get(after).is_some_and(|s| s.tick != update.tick) {
+                    held.samples.insert(after, sample);
+                    if held.samples.len() > SAMPLES_KEPT {
+                        held.samples.pop_front();
+                    }
+                }
                 continue;
             }
             held.heard = update.tick;
@@ -746,7 +845,59 @@ impl ClientView {
 
     /// Moves the view's own time on by `seconds`.
     pub fn advance(&mut self, seconds: f64) {
-        self.since_s += seconds.max(0.0);
+        let seconds = seconds.max(0.0);
+        self.since_s += seconds;
+        self.now_s += seconds;
+        self.measure_pace();
+        let Some(way_s) = self.arrivals.soonest_s() else {
+            return;
+        };
+        let wanted = (way_s, self.wanted_delay_s());
+        let drawn = self.drawn_with.get_or_insert(wanted);
+        let nearer = |from: f64, to: f64| {
+            let by = to - from;
+            if by.abs() > JUMPS_OVER_S {
+                to
+            } else {
+                from + by.clamp(-CATCHES_UP * seconds, FALLS_BACK * seconds)
+            }
+        };
+        *drawn = (nearer(drawn.0, wanted.0), nearer(drawn.1, wanted.1));
+    }
+
+    /// Finds out how fast the server really goes: one with too much to do falls
+    /// behind, and is then not to be drawn as if it kept up.
+    fn measure_pace(&mut self) {
+        let last_s = self.paces.back().map(|(at_s, _)| *at_s);
+        // Just after something came, so that a line gone quiet is not taken for a
+        // server that stands still.
+        if self.newest_tick == 0
+            || self.since_s > PACE_EVERY_S * 0.2
+            || last_s.is_some_and(|last_s| self.now_s - last_s < PACE_EVERY_S)
+        {
+            return;
+        }
+        self.paces.push_back((self.now_s, self.newest_tick));
+        while self
+            .paces
+            .front()
+            .is_some_and(|(at_s, _)| self.now_s - at_s > PACE_OVER_S)
+        {
+            self.paces.pop_front();
+        }
+        let Some((from_s, from)) = self.paces.front().copied() else {
+            return;
+        };
+        if self.now_s - from_s < PACE_OVER_S * 0.4 {
+            return;
+        }
+        let ticks = self.newest_tick.saturating_sub(from) as f64;
+        let pace = (ticks / self.tick_hz / (self.now_s - from_s)).clamp(0.1, 4.0);
+        self.pace = if (pace - 1.0).abs() < KEEPS_PACE {
+            1.0
+        } else {
+            pace
+        };
     }
 
     /// The server's tick that everyone but the client's own player is
@@ -775,10 +926,17 @@ impl ClientView {
     }
 
     /// The tick the server is taken to have reached when what arrives now
-    /// was sent, from the newest update and the time since. If updates
+    /// was sent: from when updates arrive that are not held up on the way, so
+    /// that one that is late does not hold the world up. If updates
     /// stop, the world stops rather than running on.
     fn now_tick(&self) -> f64 {
-        self.newest_tick as f64 + (self.since_s * self.tick_hz).min(self.gap_ticks * 2.0)
+        let newest = self.newest_tick as f64;
+        let Some((way_s, held_back_s)) = self.drawn_with.filter(|_| self.gap_ticks > 1.5) else {
+            return newest + (self.since_s * self.tick_hz).min(self.gap_ticks * 2.0);
+        };
+        let since_s = self.now_s - way_s - self.newest_s;
+        let most = (held_back_s * self.real_hz()).max(self.gap_ticks * 2.0);
+        (newest + (since_s * self.real_hz()).min(most)).max(0.0)
     }
 
     /// The world to draw now. Everything is drawn a little in the past

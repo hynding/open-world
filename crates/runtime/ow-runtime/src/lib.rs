@@ -128,7 +128,7 @@ pub use saves::{
     AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SAVES_APART, SaveAtHand, SaveKeeper,
     SaveNews, SaveSlot, SaveWish, SavedGames, StoredGame, Unreadable, saved_games,
 };
-pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
+pub use server::{Eyes, Lines, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use settings::{
     ACTIONS, ButtonMap, Hands, KeyMap, Language, Menu, OwnWorld, Pressed, SETTINGS_NAME, Settings,

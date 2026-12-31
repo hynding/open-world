@@ -9,7 +9,7 @@
 
 use crate::play::{InTalk, SaidInTalk};
 use crate::voice_relay::{Speaker, VoiceRelay};
-use crate::{Eyes, Groups, HouseInvitation, KnownDevices, Secrets, VoiceRules};
+use crate::{Eyes, Groups, HouseInvitation, KnownDevices, Lines, Secrets, VoiceRules};
 use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
@@ -17,7 +17,7 @@ use ow_rules::rule_struct;
 use ow_session::{
     About, Across, Ban, BanList, Chat, GroupAsk, Handover, Hello, MessageKind, ModeratorList,
     PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Snapshot, Speech, SpeechAcross,
-    StartPlace, Welcome, clean_chat, clean_name, message_kind,
+    StartPlace, ViewRules, Welcome, clean_chat, clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -455,7 +455,7 @@ impl Lobby {
                 ..speech
             },
         };
-        self.let_hear(members, eyes, rules, net, &said, seconds);
+        self.let_hear(members, world, rules, net, &said, seconds);
         self.tell_neighbours(world, rules, said, seconds);
     }
 
@@ -463,13 +463,24 @@ impl Lobby {
     fn let_hear(
         &mut self,
         members: &Members,
-        eyes: &Eyes,
+        world: &World,
         rules: VoiceRules,
         net: &mut dyn NetPort,
         said: &Said,
         seconds: f64,
     ) {
+        let Some(eyes) = world.resource::<Eyes>() else {
+            return;
+        };
         let bytes = said.speech.encode();
+        // Only whoever loses things on the way is told them twice.
+        let once = Speech {
+            again: Vec::new(),
+            ..said.speech.clone()
+        }
+        .encode();
+        let lines = world.resource::<Lines>();
+        let view_rules = world.resource::<ViewRules>().copied().unwrap_or_default();
         let most = rules.speakers_at_once.max(0.0) as usize;
         for (peer, member) in &members.members {
             let own = Who::of(*peer, member);
@@ -483,7 +494,11 @@ impl Lobby {
                 && self.voices.hears(*peer, said.by, distance_m, most, seconds)
             {
                 // One lost is one lost: the next is 20 ms behind it.
-                let _ = net.send(*peer, Delivery::Unreliable, bytes.clone());
+                let twice = lines
+                    .and_then(|lines| lines.of(*peer))
+                    .is_some_and(|line| line.is_worth_repeating(seconds, &view_rules));
+                let said = if twice { &bytes } else { &once };
+                let _ = net.send(*peer, Delivery::Unreliable, said.clone());
             }
         }
     }
@@ -562,9 +577,7 @@ impl Lobby {
         seconds: f64,
     ) {
         let rules = world.resource::<VoiceRules>().copied().unwrap_or_default();
-        let (Some(eyes), Some(handovers)) =
-            (world.resource::<Eyes>(), world.resource::<Handovers>())
-        else {
+        let Some(handovers) = world.resource::<Handovers>() else {
             return;
         };
         // Whoever is not shown here yet has nobody to be heard from.
@@ -622,7 +635,7 @@ impl Lobby {
                 ..across.speech
             },
         };
-        self.let_hear(&listeners, eyes, rules, net, &said, seconds);
+        self.let_hear(&listeners, world, rules, net, &said, seconds);
     }
 
     /// Passes on what a member says to everyone who hears them.

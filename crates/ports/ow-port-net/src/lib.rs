@@ -78,6 +78,10 @@ pub struct NetCapabilities {
     pub adapter_name: String,
     /// The largest message in bytes.
     pub max_message_bytes: usize,
+    /// The largest unreliable message that goes in one piece, in bytes. A larger
+    /// one is lost as a whole when any of its pieces is, so whoever can say
+    /// something in several messages does better not to go over this.
+    pub whole_bytes: usize,
     /// Messages cross a real network, so they can be delayed or lost.
     pub remote: bool,
 }

@@ -4419,6 +4419,14 @@ impl PlayServer {
             })
             .unwrap_or_default();
         for (peer, player) in &self.players {
+            // Whose line is slow is told less often of both.
+            if context
+                .world
+                .resource::<crate::Lines>()
+                .is_some_and(|lines| !lines.is_due(*peer, context.clock.tick()))
+            {
+                continue;
+            }
             let breath_s =
                 self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
             let unit = player.driving.and_then(|index| self.cars.get(index));
@@ -4522,7 +4530,7 @@ impl PlayServer {
                     .find(|(from, _)| from == peer)
                     .map_or(0, |(_, sequence)| *sequence),
             };
-            // A status that is lost is replaced by the next tick's.
+            // A status that is lost is replaced by the next.
             let _ = context
                 .ports
                 .net
