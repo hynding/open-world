@@ -55,7 +55,8 @@ impl PlayServer {
             && player.character.mode == Mode::OnFoot
             && player.character.is_alive()
             && !player.composure.is_down();
-        if !on_foot || self.lift_rules.enabled < 0.5 {
+        // Those in the halls of a building of flats have another lift.
+        if !on_foot || self.lift_rules.enabled < 0.5 || self.blocks.holds(player.place) {
             return None;
         }
         let (here, height_m) = (player.place.to_ecef(), player.place.height_m);
@@ -80,19 +81,27 @@ impl PlayServer {
             .map(|(_, lift, is_up)| (lift, is_up))
     }
 
+    /// What somebody is told on a ride up or down that has been without power for so long, in
+    /// seconds, if it is.
+    pub(super) fn on_ride(&self, is_up: bool, dark_s: Option<f64>) -> &'static str {
+        match (dark_s, is_up) {
+            (Some(dark_s), _) if dark_s < self.lift_rules.standby_after_s => {
+                "The power has gone and the lift has stopped"
+            }
+            (Some(_), true) => "Going up slowly, on standby power",
+            (Some(_), false) => "Going down slowly, on standby power",
+            (None, true) => "Going up",
+            (None, false) => "Going down",
+        }
+    }
+
     /// What someone in a lift or before the door of one is told.
     pub(super) fn lift_prompt(&self, player: &super::Player) -> Option<String> {
         if let Some(ride) = player.hoist {
-            let words = match (ride.dark_s, ride.is_up) {
-                (Some(dark_s), _) if dark_s < self.lift_rules.standby_after_s => {
-                    "The power has gone and the lift has stopped"
-                }
-                (Some(_), true) => "Going up slowly, on standby power",
-                (Some(_), false) => "Going down slowly, on standby power",
-                (None, true) => "Going up",
-                (None, false) => "Going down",
-            };
-            return Some(words.to_owned());
+            return Some(self.on_ride(ride.is_up, ride.dark_s).to_owned());
+        }
+        if let Some(prompt) = self.block_lift_prompt(player) {
+            return Some(prompt);
         }
         let (lift, is_up) = self.lift_in_reach(player)?;
         if is_up && self.has_flat_bells(player) {
@@ -117,10 +126,14 @@ impl PlayServer {
         if player.hoist.is_some() {
             return true;
         }
-        let Some((lift, is_up)) = self.lift_in_reach(player) else {
+        if self.use_block_lift(peer) {
+            return true;
+        }
+        let player = self.players.get(&peer);
+        let Some((lift, is_up)) = player.and_then(|player| self.lift_in_reach(player)) else {
             return false;
         };
-        if is_up && self.has_flat_bells(player) {
+        if is_up && player.is_some_and(|player| self.has_flat_bells(player)) {
             return false;
         }
         self.board_lift(peer, lift, is_up);

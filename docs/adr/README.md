@@ -508,4 +508,6 @@ core crate, and any exception to the engineering standards.
 | [1041](1041-themes-groups-and-models-in-the-editor.md) | The editor's lists go from themes to groups to models |
 | [1042](1042-library-models-weigh-by-their-triangles.md) | What a place may hold is counted by weight, and a model of the library weighs by its triangles |
 | [1050](1050-the-camera-keeps-out-of-balconies-and-new-houses.md) | The camera keeps out of balconies and of what was just built |
+| [1060](1060-flats-on-every-storey.md) | Flats on every storey, off halls with stairs |
+| [1061](1061-a-lift-inside.md) | A lift between the halls of a building of flats |
 | [1080](1080-caves-storms-and-work-on-cars-are-heard.md) | Caves, storms, great falls and work on cars are heard |

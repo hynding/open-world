@@ -1137,6 +1137,16 @@ Your house is {} {} of here = Tu casa está a {} al {} de aquí
 ## Other people's homes
 Press {} at the door of these flats = Pulsa {} en la puerta de estos pisos
 The front door of a flat on the ground floor = La puerta de un piso de la planta baja
+Press {} at the door of flat {} = Pulsa {} en la puerta del piso {}
+The front door of flat {} = La puerta del piso {}
+The street door of these flats = El portal de estos pisos
+Press {} to call the lift = Pulsa {} para llamar al ascensor
+Press {} to choose a floor = Pulsa {} para elegir la planta
+The lift is on its way = El ascensor está en camino
+The lift waits: somebody is in the doorway = El ascensor espera: hay alguien en la puerta
+Which floor? = ¿A qué planta?
+Floor {} = Planta {}
+The roof = La azotea
 Ring the bell = Tocar el timbre
 Break the door open = Echar la puerta abajo
 You ring the bell = Tocas el timbre

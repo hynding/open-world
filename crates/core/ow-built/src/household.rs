@@ -2,6 +2,7 @@
 //! in bed, and how they get there from the front door without walking through the furniture.
 
 use crate::entrance::OpenDoors;
+use crate::flats::Block;
 use crate::glass::Walls;
 use crate::home::Home;
 use crate::interior::{Standing, standing};
@@ -75,6 +76,9 @@ pub struct HomeInside {
     pub high_m: f64,
     /// The places there are, those by the front door's floor first.
     pub spots: Vec<HomeSpot>,
+    /// From the hall before the door of a flat out into the street, by where people turn, in
+    /// Earth-centred metres. Nothing for a home with its door in the street.
+    pub way_out: Vec<DVec3>,
 }
 
 fn compass_rad(way: Plan) -> f64 {
@@ -147,7 +151,10 @@ impl Floor<'_> {
 
 /// What there is for people in a home of a tile whose record is `lost`. `None` for one that is
 /// shut, and for a building that is no home.
-pub fn home_inside(tile: &BuiltTile, building: u32, lost: u64) -> Option<HomeInside> {
+///
+/// In a building whose street door leads into a hall, `flat` is the number of the flat, and in all
+/// others 0.
+pub fn home_inside(tile: &BuiltTile, building: u32, lost: u64, flat: u8) -> Option<HomeInside> {
     let lost_walls = |_: u32| lost;
     let mut doors = OpenDoors::of(tile, &lost_walls);
     let house = tile.buildings.get(building as usize)?;
@@ -156,7 +163,11 @@ pub fn home_inside(tile: &BuiltTile, building: u32, lost: u64) -> Option<HomeIns
         return None;
     }
     let walls = Walls::of(house, &corners, is_reversed(house, &site), false);
-    let home = Home::of(&walls, &corners, &doorway)?;
+    let block = Block::of(&walls, &corners, &doorway);
+    let home = Home::behind(block.as_ref(), flat, || {
+        Home::of(&walls, &corners, &doorway)
+    })?;
+    let way_out = block.map_or_else(Vec::new, |block| block.way_out(&site, flat));
     let (door, inward) = home.door();
     let hub = (door.0 + inward.0 * HUB_IN_M, door.1 + inward.1 * HUB_IN_M);
     let floor_m = home.levels.first()?.floor_m;
@@ -261,6 +272,7 @@ pub fn home_inside(tile: &BuiltTile, building: u32, lost: u64) -> Option<HomeIns
             .collect(),
         high_m: ceiling_m - floor_m,
         spots,
+        way_out,
     })
 }
 
@@ -279,8 +291,8 @@ mod tests {
     #[test]
     fn people_of_a_home_have_places_they_can_walk_to() {
         let tile = street();
-        assert_eq!(home_inside(&tile, 0, 0), None, "it is shut");
-        let inside = home_inside(&tile, 0, OPEN).unwrap();
+        assert_eq!(home_inside(&tile, 0, 0, 0), None, "it is shut");
+        let inside = home_inside(&tile, 0, OPEN, 0).unwrap();
         let frame = LocalFrame::at(Geodetic::from_ecef(inside.door));
         let holds = |at: DVec3| {
             let local = frame.to_local(at);
@@ -313,12 +325,12 @@ mod tests {
         assert_eq!(door_steps(OPEN), Some(0));
         let rooms = home_rooms(&tile, &|_| OPEN);
         assert_eq!(rooms.len(), 1, "the flats over it are not open: {rooms:?}");
-        let inside = home_inside(&tile, 0, OPEN).unwrap();
+        let inside = home_inside(&tile, 0, OPEN, 0).unwrap();
         assert!(!inside.spots.is_empty());
         let at = Geodetic::from_ecef(inside.door);
         assert!((at.height_m - doors[0].step_m).abs() < 0.1, "{at:?}");
         // Nobody walks into an office so.
         tile.buildings[0].purpose = Purpose::Office;
-        assert!(flat_doors(&tile).is_empty() && home_inside(&tile, 0, OPEN).is_none());
+        assert!(flat_doors(&tile).is_empty() && home_inside(&tile, 0, OPEN, 0).is_none());
     }
 }

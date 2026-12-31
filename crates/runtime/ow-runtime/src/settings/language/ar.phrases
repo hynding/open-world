@@ -1046,6 +1046,16 @@ Your house is {} {} of here = بيتك على بعد {} إلى {} من هنا
 ## Other people's homes
 Press {} at the door of these flats = اضغط {} عند باب هذه الشقق
 The front door of a flat on the ground floor = باب شقة في الطابق الأرضي
+Press {} at the door of flat {} = اضغط {} عند باب الشقة {}
+The front door of flat {} = باب الشقة {}
+The street door of these flats = باب العمارة على الشارع
+Press {} to call the lift = اضغط {} لاستدعاء المصعد
+Press {} to choose a floor = اضغط {} لاختيار الطابق
+The lift is on its way = المصعد في الطريق
+The lift waits: somebody is in the doorway = المصعد ينتظر: يقف أحد عند الباب
+Which floor? = أي طابق؟
+Floor {} = الطابق {}
+The roof = السطح
 Ring the bell = اقرع الجرس
 Break the door open = اكسر الباب
 You ring the bell = تقرع الجرس

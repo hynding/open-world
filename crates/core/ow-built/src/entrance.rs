@@ -10,6 +10,7 @@ use crate::billboard::add_billboards;
 use crate::dressing::{add_dressing, has_strip};
 use crate::facade::is_house;
 use crate::fittings::FittingKind;
+use crate::flats::{MOST_OPEN_FLATS, open_flats};
 use crate::garage::{GarageIn, garage_up_m};
 use crate::hall::{HallIn, add_hall_doors, hall_doorway};
 use crate::mesh::{
@@ -751,6 +752,8 @@ pub(crate) struct Doorway {
     pub(crate) hall: Option<HallIn>,
     /// Whether it leads into one flat of several, all on one floor.
     pub(crate) is_flat: bool,
+    /// The numbers of the flats that stand open, or 0, if it leads into a hall with flats off it.
+    pub(crate) flats: Option<[u8; MOST_OPEN_FLATS]>,
     /// Its garage, if that is to be a room.
     pub(crate) garage: Option<GarageIn>,
 }
@@ -829,6 +832,7 @@ impl<'a> OpenDoors<'a> {
             aside_m: ASIDE_M,
             hall: None,
             is_flat: !doors.house,
+            flats: open_flats(lost).filter(|_| !doors.house),
             garage: garage_up_m(lost).and_then(|up_m| {
                 let (wall, middle_m, size_m) = doors.garage.as_ref().or(doors.alley.as_ref())?;
                 let hung = Hung {
