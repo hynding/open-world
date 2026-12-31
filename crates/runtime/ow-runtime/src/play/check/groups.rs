@@ -142,10 +142,6 @@ fn hear_a_guide(session: &mut Session) -> Result<(usize, f64, u32), String> {
         } else {
             0
         };
-        eprintln!(
-            "DBG {:.2} stops {} told {}",
-            watch.off_m, watch.stops, watch.told
-        );
         longest_s = longest_s.max(off_s);
         if watch.heard > 0 {
             break;
