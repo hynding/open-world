@@ -12,9 +12,11 @@
 //!
 //! Officers know where a player is while one of them sees them. Out of their sight, behind
 //! a building or far away, a player is looked for where they were seen last, and has got
-//! away after a while. Nobody is hurt or held for long. All of it is in the `conflict` and
+//! away after a while. Into a building they follow by its doors and stairs (see
+//! [`super::indoors`]). Nobody is hurt or held for long. All of it is in the `conflict` and
 //! `law` rules.
 
+use super::indoors::{PLACES_A_TICK, Rooms, faces};
 use super::knock::PUSHED_HIGH;
 use super::{Town, apart, offset};
 use crate::play::GroundTiles;
@@ -70,6 +72,10 @@ const FLEES_AGAIN_AFTER_S: f64 = 16.0;
 const TAKEN_IN_AFTER_S: f64 = 4.0;
 /// How near to where they look an officer has to come, in metres, on foot and in a car.
 const LOOKED_WITHIN_M: f64 = 2.5;
+/// The same inside a building, where a wall or a floor may be between.
+const INSIDE_WITHIN_M: f64 = 1.0;
+/// How far up or down an officer inside stops somebody, in metres.
+const STOPS_UP_M: f64 = 1.0;
 /// How long they try to come to one such place, in seconds.
 const LOOKS_FOR_S: f64 = 9.0;
 /// How high the eyes of an officer on foot are, and what one in a car sees over, in metres.
@@ -144,6 +150,8 @@ pub struct LawWatch {
     pub helicopters: Vec<Geodetic>,
     /// Whether an officer sees a player they look for.
     pub is_seen: bool,
+    /// How many times an officer has gone into a building after a player.
+    pub went_in: u32,
     /// How far the last officer to stop a player set out from them, in metres.
     pub last_set_out_m: f64,
     /// How long the last officer to stop a player took to arrive, in seconds.
@@ -153,27 +161,29 @@ pub struct LawWatch {
 /// An officer coming for a player.
 pub(in crate::play::server) struct Officer {
     /// Whom they are coming for.
-    peer: PeerId,
-    place: Geodetic,
+    pub(super) peer: PeerId,
+    pub(super) place: Geodetic,
     /// The compass direction they face, in radians.
-    heading_rad: f64,
+    pub(super) heading_rad: f64,
     /// Their figure, while they are on foot.
-    entity: Option<Entity>,
+    pub(super) entity: Option<Entity>,
     /// The number of the police car they came in.
     car: Option<u64>,
     /// How long the player has stood near that car, in seconds.
     beside_s: f64,
     /// How far from the player they set out, in metres.
-    set_out_m: f64,
+    pub(super) set_out_m: f64,
     /// How long they have been coming, in seconds.
     coming_s: f64,
     /// Once they have stopped the player: the seconds they stay.
-    stays_s: Option<f64>,
+    pub(super) stays_s: Option<f64>,
     /// Whether they take the player to the station then.
     takes_in: bool,
     /// Whether they see the player.
-    sees: bool,
+    pub(super) sees: bool,
     looks: Looks,
+    /// The way about the building they are in.
+    pub(super) rooms: Rooms,
     /// How long they have told the player to pull over, in seconds; less than nothing for a
     /// while after it was held against them.
     told_s: f64,
@@ -197,9 +207,21 @@ struct Looks {
 
 impl Looks {
     /// Where to look next for whoever was seen last at `last`.
-    fn place(&mut self, last: Geodetic, own: Geodetic, rules: &LawRules, dt: f64) -> Geodetic {
+    /// Who looks for somebody inside has to come to the same storey.
+    fn place(
+        &mut self,
+        last: Geodetic,
+        (own, is_inside): (Geodetic, bool),
+        rules: &LawRules,
+        dt: f64,
+    ) -> Geodetic {
         if !self.is_there {
-            self.is_there = apart(own, last).0 <= LOOKED_WITHIN_M;
+            let (away_m, up_m) = apart(own, last);
+            self.is_there = if is_inside {
+                away_m <= INSIDE_WITHIN_M && up_m.abs() < INSIDE_WITHIN_M
+            } else {
+                away_m <= LOOKED_WITHIN_M
+            };
             return last;
         }
         let (east, north) = looks_at(self.step, rules.search_within_m);
@@ -238,6 +260,7 @@ impl Officer {
             takes_in: false,
             sees: false,
             looks: Looks::default(),
+            rooms: Rooms::default(),
             told_s: 0.0,
         }
     }
@@ -258,9 +281,33 @@ impl Officer {
         Geodetic::new(at.latitude_rad, at.longitude_rad, at.height_m + up_m)
     }
 
+    /// Whether they have come to where the player was seen last and look round.
+    pub(super) fn is_looking(&self) -> bool {
+        self.looks.is_there && !self.sees
+    }
+
+    /// They can come no nearer to where the player was seen last.
+    pub(super) fn has_come_near(&mut self) {
+        self.looks.is_there = true;
+    }
+
+    /// Somebody has told them where the player is now.
+    pub(super) fn looks_anew(&mut self) {
+        self.looks = Looks::default();
+        self.rooms.looks_anew();
+    }
+
+    /// Has their figure stand where they are.
+    pub(super) fn draws(&self, world: &mut World) {
+        let figure = self.entity;
+        if let Some(transform) = figure.and_then(|entity| world.get_mut::<Transform>(entity)) {
+            *transform = PlayServer::person_transform(self.place, self.heading_rad);
+        }
+    }
+
     /// Runs towards `target` for `dt` seconds, over the ground and round what is built. One
     /// whom nothing gets any nearer goes through it in the end.
-    fn runs(
+    pub(super) fn runs(
         &mut self,
         target: Geodetic,
         speed_m_s: f64,
@@ -326,12 +373,7 @@ impl Officer {
             self.place = place;
             self.heading_rad = heading_rad;
         }
-        if let Some(transform) = self
-            .entity
-            .and_then(|entity| world.get_mut::<Transform>(entity))
-        {
-            *transform = PlayServer::person_transform(self.place, self.heading_rad);
-        }
+        self.draws(world);
     }
 }
 
@@ -393,7 +435,7 @@ impl Town {
     /// A place on a road about `from_m` metres from `player`, for an
     /// officer to set out from; straight behind where the player faces
     /// when no road is known.
-    fn officer_start(&self, player: Geodetic, facing_rad: f64, from_m: f64) -> Geodetic {
+    pub(super) fn officer_start(&self, player: Geodetic, facing_rad: f64, from_m: f64) -> Geodetic {
         let on_a_road = self
             .stretches
             .values()
@@ -917,10 +959,11 @@ impl PlayServer {
         let last = self.town.last_seen.get(&officer.peer);
         let last = last.copied().unwrap_or(place);
         let target = if officer.sees {
-            officer.looks = Looks::default();
+            officer.looks_anew();
             place
         } else {
-            officer.looks.place(last, officer.place, &rules, dt)
+            let own = (officer.place, officer.rooms.is_target_in);
+            officer.looks.place(last, own, &rules, dt)
         };
         if officer.entity.is_none() {
             if self.officer_drives(officer, (target, driving_m_s), dt, context) {
@@ -934,7 +977,10 @@ impl PlayServer {
         if driving_m_s.is_some() {
             self.car_takes_over(officer, target, context);
         }
-        if officer.entity.is_some() {
+        // Through the rooms of the building they lost the player in, and then round it.
+        let looks_through = officer.is_looking() && officer.rooms.is_in && !officer.rooms.is_done;
+        let to = (!looks_through).then_some(target);
+        if officer.entity.is_some() && !self.goes_inside(officer, to, dt, context) {
             officer.runs(
                 target,
                 rules.officer_m_s,
@@ -944,9 +990,11 @@ impl PlayServer {
                 context.world,
             );
         }
-        let apart_m = apart(officer.place, place).0;
-        // Nobody is stopped through a wall.
-        if officer.sees {
+        let (apart_m, up_m) = apart(officer.place, place);
+        let is_inside = officer.rooms.is_in || officer.rooms.is_target_in;
+        let is_level = !is_inside || up_m.abs() < STOPS_UP_M;
+        // Nobody is stopped through a wall, or a floor.
+        if officer.sees && is_level {
             apart_m
         } else {
             apart_m.max(rules.reach_m + 1.0)
@@ -1068,6 +1116,7 @@ impl PlayServer {
             context.world.insert_resource(SeenFrom(sees));
         }
         self.reinforce(context);
+        self.town.room_places = PLACES_A_TICK;
         // Those who are done, and those whose player has gone.
         let mut officers = std::mem::take(&mut self.town.officers);
         let mut taken_in = Vec::new();
@@ -1092,6 +1141,9 @@ impl PlayServer {
         }
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         self.town.last_seen.retain(|peer, _| peers.contains(peer));
+        let sought = &self.town.last_seen;
+        let looked = &mut self.town.rooms_looked;
+        looked.retain(|peer, _| sought.contains_key(peer));
         let is_night = !peers.is_empty() && self.is_dark(context);
         for peer in peers {
             self.search_for(peer, is_night, &mut officers, dt, context);
@@ -1144,13 +1196,23 @@ impl PlayServer {
             let turn = context.clock.tick().0 + officer.set_out_m.to_bits();
             if turn.is_multiple_of(SEES_EVERY_TICKS) {
                 officer.sees = apart(officer.place, now.0).0 <= within_m
+                    && (!officer.rooms.is_in || faces(officer.place, officer.heading_rad, now.0))
                     && self.sees(officer.eyes(), player, physics);
             }
             is_seen |= officer.sees;
         }
-        if is_seen {
+        let is_heard = !is_seen
+            && officers
+                .iter()
+                .any(|officer| is_after(officer) && self.hears_steps(officer, peer));
+        if is_seen || is_heard {
             self.town.last_seen.insert(peer, now.0);
         }
+        if is_heard {
+            let after = officers.iter_mut().filter(|officer| is_after(officer));
+            after.for_each(Officer::looks_anew);
+        }
+        self.notes_looked(peer, officers, is_seen || is_heard);
         let mut nearest: Option<(f64, usize)> = None;
         let mut is_there = false;
         for (index, officer) in officers.iter_mut().enumerate() {

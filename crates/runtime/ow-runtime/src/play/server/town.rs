@@ -29,6 +29,7 @@ pub(super) mod guises;
 mod halls;
 mod homes;
 mod households;
+mod indoors;
 mod knock;
 mod law;
 mod lookout;
@@ -685,6 +686,10 @@ pub(super) struct Town {
     officers: Vec<law::Officer>,
     /// Where the police saw each player last whom they look for.
     last_seen: BTreeMap<PeerId, Geodetic>,
+    /// Where officers inside a building have looked for each player since.
+    rooms_looked: BTreeMap<PeerId, Vec<Geodetic>>,
+    /// How many more places officers may feel for in this tick.
+    room_places: u32,
     /// How each player who is at the wheel drives, for the police on patrol.
     driven: BTreeMap<PeerId, patrol::Driven>,
     /// Their helicopters.
@@ -911,6 +916,8 @@ impl Town {
             driven_on_s: BTreeMap::new(),
             officers: Vec::new(),
             last_seen: BTreeMap::new(),
+            rooms_looked: BTreeMap::new(),
+            room_places: 0,
             driven: BTreeMap::new(),
             eyes: Vec::new(),
             law_watch: LawWatch::default(),

@@ -527,3 +527,5 @@ core crate, and any exception to the engineering standards.
 | [1115](1115-what-falls-strikes-its-neighbours.md) | A large building that falls breaks the walls beside it |
 | [1116](1116-crews-with-ropes.md) | Half of those stuck on a cliff are fetched by a crew with ropes |
 | [1117](1117-typed-arabic.md) | Whoever plays in Arabic types its letters, by where the keys are |
+| [1120](1120-officers-feel-their-way-inside.md) | Officers feel their way inside buildings |
+| [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |
