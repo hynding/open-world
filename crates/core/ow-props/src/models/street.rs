@@ -423,6 +423,44 @@ pub(crate) fn stop_sign(it: &mut Solid, color: Color) {
     }
 }
 
+pub(crate) fn give_way_sign(it: &mut Solid, color: Color) {
+    it.block(at(0.0, 1.3, 0.0), at(0.055, 2.6, 0.055), STEEL);
+    // Three sides with their corners cut, on the point.
+    let outline = |radius: f32| -> Vec<(f32, f32)> {
+        (0..6_u8)
+            .map(|corner| {
+                let side = f32::from(corner / 2);
+                let cut = if corner.is_multiple_of(2) { -0.1 } else { 0.1 };
+                let (sin, cos) =
+                    ((side - 0.25) / 3.0 * TAU + TAU / 12.0 + TAU / 3.0 + cut).sin_cos();
+                (radius * cos, radius * sin)
+            })
+            .collect()
+    };
+    let middle = at(0.0, 2.5, -0.034);
+    it.plate(middle, &outline(0.522), 0.006, (STEEL, STEEL));
+    for (out, radius, color) in [
+        (0.004, 0.518, WHITE),
+        (0.006, 0.498, color),
+        (0.008, 0.28, WHITE),
+    ] {
+        it.plate(
+            middle - Vec3::Z * out,
+            &outline(radius),
+            0.004,
+            (color, color),
+        );
+    }
+    for y in [2.36, 2.68] {
+        it.turned(
+            (at(0.0, y, -0.044), -Vec3::Z),
+            &[(0.0, 0.014), (0.01, 0.01)],
+            6,
+            STEEL,
+        );
+    }
+}
+
 pub(crate) fn bus_stop(it: &mut Solid, color: Color) {
     foot(it, Vec3::ZERO, 0.09, STEEL);
     it.bar(at(0.0, 0.01, 0.0), at(0.0, 2.72, 0.0), 0.03, 10, STEEL);

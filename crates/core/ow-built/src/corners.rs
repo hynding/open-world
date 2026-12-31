@@ -292,6 +292,18 @@ impl Corners {
 pub(crate) fn corners(tile: &BuiltTile, roads: &[Option<Laid>], way: &InTheWay) -> Corners {
     let mut found = Corners::default();
     for (node, arms) in arms_of(tile, roads) {
+        let is_round = |arm: &Arm| {
+            let road = tile.roads.get(arm.road);
+            road.is_some_and(|road| road.round.is_some())
+        };
+        if arms.iter().any(is_round) {
+            // A roundabout has its own pavement up to those of the streets.
+            for arm in &arms {
+                let end = |side: f64| (arm.road, arm.along_m, side);
+                found.done.extend([1.0, -1.0].map(end));
+            }
+            continue;
+        }
         for (index, a) in arms.iter().enumerate() {
             let goes_on = |b: &Arm| a.way.0 * b.way.0 + a.way.1 * b.way.1 < STRAIGHT_ON;
             if arms

@@ -27,7 +27,7 @@ use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials, Changed,
     Changes, ComingDown, DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind,
     Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U, PavedArea,
-    PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, SpeedSign,
+    PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, SpeedSign,
     StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings,
     add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
     add_house_numbers, add_porches, add_shop_names, add_speed_signs, add_stock, add_street_signs,
@@ -35,8 +35,9 @@ use ow_built::{
     cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings, gardens_look_alike,
     hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
     is_large, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
-    shop_awnings, speed_signs, standing_parts, street_lights, street_lights_meshes, street_signs,
-    street_tables, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    potholes, shop_awnings, speed_signs, standing_parts, street_lights, street_lights_meshes,
+    street_signs, street_tables, streets_mesh, trees_look_as, trees_mesh_as, trunk_of,
+    trunk_tapers, wings_down,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -320,6 +321,8 @@ pub(crate) struct DrawnBuilt {
     roads_extent: Option<GeoRect>,
     /// The same of each of them alone, in their order.
     road_extents: Vec<Option<GeoRect>>,
+    /// The holes in the streets.
+    potholes: Vec<Pothole>,
     /// The least rectangle that holds every corner of its buildings, when there are any.
     buildings_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
@@ -2061,6 +2064,7 @@ struct Found {
     facades: Vec<Facade>,
     bins: Vec<KerbBins>,
     escalators: Vec<Escalator>,
+    potholes: Vec<Pothole>,
 }
 
 impl Making {
@@ -2137,7 +2141,7 @@ const DRAWING: [Act<Making>; 5 + BUILDING_PARTS] = [
 ];
 
 /// Last comes what there is about its shops and houses.
-const FINDING: [Act<Making>; 7] = [
+const FINDING: [Act<Making>; 8] = [
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
@@ -2167,6 +2171,7 @@ const FINDING: [Act<Making>; 7] = [
         making.found.facades = facades.collect();
     },
     |making| making.found.bins = kerb_bins_before(&making.tile, &making.doors),
+    |making| making.found.potholes = potholes(&making.tile),
 ];
 
 /// What a shop or a hall is called.
@@ -2455,6 +2460,7 @@ fn made_of(making: Making) -> MadeBuilt {
         facades,
         bins,
         escalators,
+        potholes,
     } = found;
     MadeBuilt {
         drawn: DrawnBuilt {
@@ -2486,6 +2492,7 @@ fn made_of(making: Making) -> MadeBuilt {
             lamps_out,
             labels: tile.labels,
             roads_extent: extent_of(tile.roads.iter().flat_map(points_of)),
+            potholes,
             road_extents: (tile.roads.iter())
                 .map(|road| extent_of(points_of(road)))
                 .collect(),
@@ -3766,19 +3773,32 @@ impl BuiltLayer {
             .flat_map(|(_, drawn, _)| drawn.roads.iter())
     }
 
-    /// The stop signs that stand near a place, as far as they are drawn: where each is and the
-    /// compass direction it faces, in radians.
-    pub fn stop_signs_near(
+    /// The holes in those roads.
+    pub fn potholes_around(&self, area: GeoRect) -> impl Iterator<Item = &Pothole> {
+        self.tiles
+            .held()
+            .filter(move |(_, drawn, shown)| {
+                let extent = drawn.roads_extent;
+                *shown && extent.is_some_and(|extent| extent.intersects(&area))
+            })
+            .flat_map(|(_, drawn, _)| drawn.potholes.iter())
+    }
+
+    /// The stop signs and the give way signs that stand near a place, as far as they are drawn:
+    /// where each is, the compass direction it faces, in radians, and whether it says to give
+    /// way.
+    pub fn signs_before_junctions(
         &self,
         near: Geodetic,
         within_m: f64,
-    ) -> impl Iterator<Item = (Geodetic, f64)> {
+    ) -> impl Iterator<Item = (Geodetic, f64, bool)> {
         self.tiles
             .held()
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| {
                 let stands = |sign: &&Fitting| {
-                    sign.kind == FittingKind::StopSign && !drawn.lights_down.contains(&sign.number)
+                    matches!(sign.kind, FittingKind::StopSign | FittingKind::GiveWaySign)
+                        && !drawn.lights_down.contains(&sign.number)
                 };
                 drawn.fittings.iter().filter(stands)
             })
@@ -3786,9 +3806,10 @@ impl BuiltLayer {
                 let (latitude, longitude) = (sign.point.latitude_deg, sign.point.longitude_deg);
                 let height_m = f64::from(sign.base_m);
                 let place = Geodetic::from_degrees(latitude, longitude, height_m);
-                (place, sign.heading_rad)
+                let gives_way = sign.kind == FittingKind::GiveWaySign;
+                (place, sign.heading_rad, gives_way)
             })
-            .filter(move |(place, _)| flat_distance_m(*place, near) < within_m)
+            .filter(move |(place, _, _)| flat_distance_m(*place, near) < within_m)
     }
 
     /// The machines within so many metres of a place in Earth-centred metres that hum or tick, on

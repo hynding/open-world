@@ -14,6 +14,11 @@ const PAVED_ABOUT_M: f64 = 4.0;
 /// How far a point is from the line between two others, all in metres east
 /// and north.
 fn from_line_m(point: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
+    beside_line(point, from, to).0
+}
+
+/// The same, with how far along the line it is there, as a share of it.
+pub(crate) fn beside_line(point: (f64, f64), from: (f64, f64), to: (f64, f64)) -> (f64, f64) {
     let way = (to.0 - from.0, to.1 - from.1);
     let length2 = way.0 * way.0 + way.1 * way.1;
     let off = (point.0 - from.0, point.1 - from.1);
@@ -22,7 +27,7 @@ fn from_line_m(point: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
     } else {
         0.0
     };
-    hypot(off.0 - way.0 * along, off.1 - way.1 * along)
+    (hypot(off.0 - way.0 * along, off.1 - way.1 * along), along)
 }
 
 /// Turns places on the map into metres east and north of one of them, near
@@ -84,16 +89,18 @@ pub(crate) fn is_road_at<'a>(roads: impl IntoIterator<Item = &'a Road>, flat: &F
 pub(crate) fn laid_at_m<'a>(roads: impl IntoIterator<Item = &'a Road>, flat: &Flat) -> f64 {
     let mut highest_m = 0.0_f64;
     for road in roads {
-        let points = road.points.windows(2);
-        let away_m = points.fold(f64::INFINITY, |nearest_m, pair| match pair {
-            [from, to] => nearest_m.min(from_line_m(
-                (0.0, 0.0),
-                flat.of(from.point),
-                flat.of(to.point),
-            )),
-            _ => nearest_m,
-        });
-        highest_m = highest_m.max(laid_over_m(road, away_m).unwrap_or(0.0));
+        let mut nearest = (f64::INFINITY, 0.0, 0);
+        for (stretch, pair) in road.points.windows(2).enumerate() {
+            let [from, to] = pair else { continue };
+            let (away_m, share) = beside_line((0.0, 0.0), flat.of(from.point), flat.of(to.point));
+            if away_m < nearest.0 {
+                nearest = (away_m, share, stretch);
+            }
+        }
+        let (away_m, share, stretch) = nearest;
+        if let Some(over_m) = laid_over_m(road, away_m) {
+            highest_m = highest_m.max(over_m + road.crown_m(stretch, share, away_m));
+        }
     }
     highest_m
 }

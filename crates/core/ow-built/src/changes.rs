@@ -846,6 +846,7 @@ impl Changed {
                 heading_rad: added.facing_rad,
                 climb: 0.0,
                 rises: 0.0,
+                crown_m: 0.0,
                 charges,
             })
     }

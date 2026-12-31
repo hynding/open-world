@@ -7,10 +7,12 @@
 use crate::bike_lane::{GREEN, GREEN_M, bicycle, bicycles_at, bike_lane_m};
 use crate::bridge::add_drawn_bridges;
 use crate::corners::{Corners, add_corners, corners};
+use crate::holes::{add_holes, potholes_of};
 use crate::lights::within_of_stretch;
 use crate::mesh::{
     BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, road_color, roads_mesh, variation,
 };
+use crate::rings::add_rings;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, Road, RoadKind, Roof};
 use crate::verge::{add_pits, add_verge, verge_beside_m};
 use crate::worn::{gutters, seed_of, worn};
@@ -83,6 +85,9 @@ const SQUARE_M: f64 = 24.0;
 const WORN_CLEAR_M: f64 = 2.0;
 /// The thickness of a stop line, in metres.
 const STOP_LINE_M: f64 = 0.35;
+/// How wide a triangle is that is painted where cars give way, how long, and how far it is from
+/// the next, in metres.
+const TOOTH_M: (f64, f64, f64) = (0.45, 0.65, 0.3);
 /// How far before the stop line the bars of a crossing begin and end, in
 /// metres.
 const BARS_M: (f64, f64) = (0.6, 2.4);
@@ -136,6 +141,9 @@ pub struct RoadMark {
     /// Whether there are bars for people to cross on, between the stop line
     /// and the road across.
     pub crossing: bool,
+    /// Whether cars only give way there, as before a roundabout: a row of triangles is painted
+    /// instead of a line, and the sign is another one.
+    pub gives_way: bool,
 }
 
 /// What a strip along a road keeps off beside every other road.
@@ -617,6 +625,10 @@ pub(crate) struct LaidPoint {
     pub(crate) height_m: f64,
     /// How much the surface rises to the left, as metres up for each metre across.
     pub(crate) lean: f64,
+    /// How much it falls from its middle to its edges besides, in the same way, and how far
+    /// those are from the middle, in metres.
+    pub(crate) crown: f64,
+    pub(crate) half_m: f64,
 }
 
 impl LaidPoint {
@@ -626,7 +638,8 @@ impl LaidPoint {
             self.at.0 + self.left.0 * left_m,
             self.at.1 + self.left.1 * left_m,
         );
-        (at, self.height_m + self.lean * left_m)
+        let crown_m = self.crown * (self.half_m - left_m.abs()).max(0.0);
+        (at, self.height_m + self.lean * left_m + crown_m)
     }
 }
 
@@ -656,6 +669,8 @@ impl Laid {
                 left: (0.0, 0.0),
                 height_m: f64::from(point.height_m),
                 lean: f64::from(road.leans.get(index).copied().unwrap_or(0.0)),
+                crown: f64::from(road.crowns.get(index).copied().unwrap_or(0.0)),
+                half_m: f64::from(road.width_m) * 0.5,
             });
         }
         let ways: Vec<Plan> = points
@@ -709,7 +724,14 @@ impl Laid {
             left: (mix(a.left.0, b.left.0), mix(a.left.1, b.left.1)),
             height_m: mix(a.height_m, b.height_m),
             lean: mix(a.lean, b.lean),
+            crown: mix(a.crown, b.crown),
+            half_m: a.half_m,
         })
+    }
+
+    /// Whether it is higher in its middle than the plane through its edges.
+    fn is_crowned(&self) -> bool {
+        self.points.iter().any(|point| point.crown > 0.0)
     }
 
     /// The middle of a strip a way along the road, and how high the surface is there.
@@ -1073,6 +1095,10 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
     let (way, roads, corners) = streets_of(tile, &frame);
     add_corners(mesh, &world, up, (&corners.round, &roads), ROAD_LIFT_M);
     add_bicycles(mesh, &world, up, tile, (&way, &roads));
+    add_teeth(mesh, &world, up, tile, (&roads, marks));
+    add_rings(mesh, &world, up, (tile, &frame), (&way, &roads));
+    let holes = potholes_of(tile, &frame, &roads, &way);
+    add_holes(mesh, &world, up, &roads, &holes);
     for (own, (road, laid)) in tile.roads.iter().zip(&roads).enumerate() {
         if let Some(laid) = laid {
             add_verge(mesh, &world, up, (own, road, laid), &way);
@@ -1083,7 +1109,10 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
         lay_strip(mesh, &world, up, strip, laid, piece);
     };
     for (own, (road, laid)) in tile.roads.iter().zip(&roads).enumerate() {
-        let Some(laid) = laid else { continue };
+        // What a roundabout has is laid already.
+        let Some(laid) = laid.as_ref().filter(|_| road.round.is_none()) else {
+            continue;
+        };
         let half_m = f64::from(road.width_m) * 0.5;
         if let Some(rank) = rank(road.kind) {
             let surface = Strip::slab(half_m, -half_m, 0.0, road_color(road.kind));
@@ -1161,13 +1190,74 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
                 }
             }
         }
-        for mark in marks.iter().filter(|mark| mark.road == own) {
+        for mark in marks
+            .iter()
+            .filter(|mark| mark.road == own && !mark.gives_way)
+        {
             for (strip, piece) in at_junction(mark, road.goes_one_way(), half_m, laid.length_m()) {
                 let middle = laid.beside(&strip, (piece.0 + piece.1) * 0.5);
                 if middle.is_some_and(|at| way.clear(at, own, strip.clear_m)) {
                     lay(&strip, laid, piece);
                 }
             }
+        }
+    }
+}
+
+/// Paints the triangles before a place where cars give way, with their points to whoever comes.
+fn add_teeth(
+    mesh: &mut BuiltMesh,
+    world: &dyn Fn(Plan, f64) -> DVec3,
+    up: DVec3,
+    tile: &BuiltTile,
+    (roads, marks): (&[Option<Laid>], &[RoadMark]),
+) {
+    let color = linear(WHITE, 1.0);
+    for mark in marks.iter().filter(|mark| mark.gives_way) {
+        let (Some(road), Some(Some(laid))) = (tile.roads.get(mark.road), roads.get(mark.road))
+        else {
+            continue;
+        };
+        let (one_way, length_m) = (road.goes_one_way(), laid.length_m());
+        if (one_way && !mark.at_end) || (mark.back_m + TOOTH_M.1) * 2.0 > length_m {
+            continue;
+        }
+        let half_m = f64::from(road.width_m) * 0.5 - TOOTH_M.2;
+        let from_m = if one_way || half_m * 2.0 < TWO_WAY_FROM_M {
+            -half_m
+        } else {
+            TOOTH_M.2
+        };
+        let along_m = |back_m: f64| {
+            if mark.at_end {
+                length_m - back_m
+            } else {
+                back_m
+            }
+        };
+        // To the right of whoever comes.
+        let side = if mark.at_end { -1.0 } else { 1.0 };
+        let every_m = TOOTH_M.0 + TOOTH_M.2;
+        let count = ((half_m - from_m + TOOTH_M.2) / every_m).floor().max(0.0) as u32;
+        let (Some(line), Some(points)) = (
+            laid.at(along_m(mark.back_m)),
+            laid.at(along_m(mark.back_m + TOOTH_M.1)),
+        ) else {
+            continue;
+        };
+        for tooth in 0..count {
+            let near_m = from_m + f64::from(tooth) * every_m;
+            let mut corner = |on: &LaidPoint, out_m: f64| {
+                let (at, height_m) = on.beside(out_m * side);
+                mesh.vertex(world(at, height_m + ROAD_LIFT_M + PAINT_LIFT_M), up, color)
+            };
+            let [a, b, c] = [
+                corner(&line, near_m),
+                corner(&line, near_m + TOOTH_M.0),
+                corner(&points, near_m + TOOTH_M.0 * 0.5),
+            ];
+            // Seen from above it runs the same way round at both ends of a road.
+            mesh.join([a, c, b]);
         }
     }
 }
@@ -1298,6 +1388,18 @@ pub(crate) fn lay_strip(
     laid: &Laid,
     piece: (f64, f64),
 ) {
+    if strip.from_m * strip.to_m < 0.0 && laid.is_crowned() {
+        // Two halves that meet on the ridge.
+        for (from_m, to_m) in [(strip.from_m, 0.0), (0.0, strip.to_m)] {
+            let half = Strip {
+                from_m,
+                to_m,
+                ..*strip
+            };
+            lay_strip(mesh, world, up, &half, laid, piece);
+        }
+        return;
+    }
     let color = linear(strip.color, 1.0);
     let between = laid
         .points
@@ -1529,6 +1631,7 @@ mod tests {
             at_end: true,
             back_m: 5.0,
             crossing: true,
+            gives_way: false,
         };
         let painted = painted(&tile, &[mark]);
         let green = of(GREEN, &painted);
@@ -1706,6 +1809,7 @@ mod tests {
             at_end,
             back_m: 8.0,
             crossing,
+            gives_way: false,
         };
         let line = of(WHITE, &painted(&tile, &[mark(true, false)]));
         assert_eq!(line.len(), 2, "{line:?}");

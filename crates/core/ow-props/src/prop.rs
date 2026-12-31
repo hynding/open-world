@@ -702,6 +702,8 @@ props! {
     Dumpster "dumpster" (1.98, 1.29, 1.17) pavement::dumpster;
     /// A small house on a post with books anybody may take.
     BookHouse "book-house" (0.609, 1.7, 0.46) pavement::book_house;
+    /// A sign to give way on its post: a triangle that stands on its point.
+    GiveWaySign "give-way-sign" (0.824, 2.976, 0.075) street::give_way_sign;
 }
 
 impl Prop {

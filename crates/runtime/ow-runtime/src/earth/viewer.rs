@@ -19,7 +19,7 @@ use crate::earth::crawlers::{self, Crawlers};
 use crate::earth::curtains::Curtains;
 use crate::earth::deep;
 use crate::earth::docks::DockLayer;
-use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal};
+use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal, somebody_comes};
 use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
@@ -1772,8 +1772,11 @@ impl EarthViewer {
             let signs: Vec<Signal> = self
                 .built
                 .iter()
-                .flat_map(|built| built.stop_signs_near(place, LOOKS_M))
-                .map(|(place, faces_rad)| Signal {
+                .flat_map(|built| built.signs_before_junctions(place, LOOKS_M))
+                .filter(|(sign, faces_rad, gives_way)| {
+                    !gives_way || somebody_comes(*sign, *faces_rad, &others)
+                })
+                .map(|(place, faces_rad, _)| Signal {
                     place,
                     faces_rad,
                     lamp: Lamp::Red,
@@ -1789,8 +1792,8 @@ impl EarthViewer {
         let signs: Vec<Geodetic> = built
             .filter(|_| status.speed_m_s.abs() < clear_view::SIGNS_UP_TO_M_S)
             .into_iter()
-            .flat_map(|built| built.stop_signs_near(place, clear_view::LOOKS_M))
-            .map(|(foot, _)| foot)
+            .flat_map(|built| built.signs_before_junctions(place, clear_view::LOOKS_M))
+            .map(|(foot, _, _)| foot)
             .collect();
         let things = &context.snapshot.entities;
         let wall_m = |from, to| built.and_then(|built| built.wall_between(from, to));
@@ -4565,6 +4568,12 @@ impl ClientModule for EarthViewer {
                     let near = GeoRect::around(place, runoff::SEEN_M);
                     let built = self.built.iter();
                     built.flat_map(move |built| built.roads_around(near))
+                },
+                || {
+                    let near = GeoRect::around(place, runoff::SEEN_M);
+                    let built = self.built.iter();
+                    let holes = built.flat_map(move |built| built.potholes_around(near));
+                    holes.copied().collect()
                 },
             );
             context
