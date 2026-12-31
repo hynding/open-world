@@ -280,6 +280,10 @@ const LOOSE_ROOM_M: f64 = 2.2;
 /// How many ways round a place, and at which shares of the room it needs, a pool is looked for.
 const POOL_WAYS: u32 = 16;
 const POOL_REACHES: [f64; 3] = [0.0, 0.5, 1.0];
+/// Ground that rises by more than this over so far is too steep to park a car on, both in
+/// metres: 17 degrees, which is steeper than any street here.
+const STEEP_RISE_M: f64 = 1.2;
+const STEEP_OVER_M: f64 = 4.0;
 /// How far from the side of a car a loose object is put at least, in metres.
 const LOOSE_FROM_CAR_M: f64 = 0.3;
 /// How far from the lines of a volleyball court both are, in metres, and how
@@ -2850,6 +2854,23 @@ impl PlayServer {
             && self.ground.basin_at(latitude_rad, longitude_rad).is_none()
     }
 
+    /// Whether the ground at a place falls away so much that a parked car would not stay, as far
+    /// as is known.
+    fn is_steep(&self, place: Geodetic) -> bool {
+        let frame = LocalFrame::at(place);
+        let ground_m = |east: f64, north: f64| {
+            let at = Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)));
+            self.ground.height_m(at.latitude_rad, at.longitude_rad)
+        };
+        let half_m = STEEP_OVER_M / 2.0;
+        let rises_m = |one: Option<f64>, other: Option<f64>| Some(one? - other?);
+        let eastward = rises_m(ground_m(half_m, 0.0), ground_m(-half_m, 0.0));
+        let northward = rises_m(ground_m(0.0, half_m), ground_m(0.0, -half_m));
+        eastward
+            .zip(northward)
+            .is_some_and(|(east_m, north_m)| ow_math::hypot(east_m, north_m) > STEEP_RISE_M)
+    }
+
     /// Whether a pool, a pond or a fountain reaches within `room_m` metres of a place.
     fn is_by_a_pool(&self, place: Geodetic, room_m: f64) -> bool {
         let frame = LocalFrame::at(place);
@@ -3001,8 +3022,9 @@ impl PlayServer {
         else {
             return;
         };
-        // Out at sea there is nowhere to put them.
-        if kept.is_none() && self.config.deck_m.is_none() && !self.is_dry(car_at) {
+        // Out at sea there is nowhere to put them, and from a steep hillside they would roll.
+        let is_unfit = !self.is_dry(car_at) || self.is_steep(car_at);
+        if kept.is_none() && self.config.deck_m.is_none() && is_unfit {
             self.world_spawned = true;
             return;
         }
