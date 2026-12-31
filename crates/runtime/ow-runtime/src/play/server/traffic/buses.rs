@@ -171,7 +171,7 @@ impl TrafficCar {
             || self.is_riderless()
             || self.at_stop()
             || self.is_at_errand()
-            || (self.is_at_the_pumps() && self.driver.speed_m_s < 0.1)
+            || (self.is_off_the_lanes() && self.driver.speed_m_s < 0.1)
     }
 
     /// The next of the `stops` a bus is to stand at on the lane it is on, and how far

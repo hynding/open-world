@@ -513,7 +513,7 @@ impl Junctions {
     /// Notes where the cars are. `dark` is whether the lights are out.
     pub(super) fn of(cars: &[TrafficCar], lanes: &BTreeMap<TileId, Vec<Lane>>, dark: bool) -> Self {
         let mut found = Self::default();
-        for car in cars.iter().filter(|car| !car.is_at_the_pumps()) {
+        for car in cars.iter().filter(|car| !car.is_off_the_lanes()) {
             if car.turn.is_some() {
                 if let Some(stop) = car.came_by {
                     found.let_go(&stop.run(dark), car.id);

@@ -9,6 +9,7 @@
 
 mod aim;
 mod asking;
+mod bay_doors;
 mod block;
 
 mod brawl;
@@ -62,6 +63,7 @@ pub(super) use aim::{Arrival, Target};
 pub use asking::AskingWatch;
 pub(super) use asking::{AskPage, Whom};
 pub(crate) use asking::{InTalk, OWN_WORDS, SaidInTalk};
+pub use bay_doors::BayWatch;
 pub(super) use brawl::Fighter;
 pub use brawl::StrikeWatch;
 pub use buskers::StreetWatch;

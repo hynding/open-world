@@ -529,3 +529,5 @@ core crate, and any exception to the engineering standards.
 | [1117](1117-typed-arabic.md) | Whoever plays in Arabic types its letters, by where the keys are |
 | [1120](1120-officers-feel-their-way-inside.md) | Officers feel their way inside buildings |
 | [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |
+| [1190](1190-fire-stations-with-bays.md) | Fire stations are halls with two bays |
+| [1191](1191-back-into-the-bay.md) | Engines drive out of their bay and back into it in reverse |

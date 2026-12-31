@@ -758,6 +758,8 @@ pub(crate) struct Doorway {
     pub(crate) is_flat: bool,
     /// The numbers of the flats that stand open, or 0, if it leads into a hall with flats off it.
     pub(crate) flats: Option<[u8; MOST_OPEN_FLATS]>,
+    /// The doorways of the two bays beside it, if it is that of a fire station with room for them.
+    pub(crate) bays: Option<[Hole; 2]>,
     /// Its garage, if that is to be a room.
     pub(crate) garage: Option<GarageIn>,
 }
@@ -835,6 +837,7 @@ impl<'a> OpenDoors<'a> {
             deep_m: home_deep_m(lost),
             aside_m: ASIDE_M,
             hall: None,
+            bays: None,
             is_flat: !doors.house,
             flats: open_flats(lost).filter(|_| !doors.house),
             garage: garage_up_m(lost).and_then(|up_m| {

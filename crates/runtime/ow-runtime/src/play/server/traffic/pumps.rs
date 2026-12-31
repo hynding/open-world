@@ -35,11 +35,11 @@ const LANES_WITHIN_M: f64 = 45.0;
 const TRIED_EVERY_M: f64 = 3.0;
 const FROM_ENDS_M: f64 = 3.0;
 /// How far a car goes on straight at the ends of a way, as a share of the distance between.
-const SWEEPS: [f64; 4] = [0.42, 0.3, 0.55, 0.7];
+pub(super) const SWEEPS: [f64; 4] = [0.42, 0.3, 0.55, 0.7];
 /// The tightest a car turns, in metres, how wide a turn is as good as any wider one, and how
 /// long a way may be, in metres.
-const TIGHTEST_M: f64 = 4.8;
-const WIDE_ENOUGH_M: f64 = 9.0;
+pub(super) const TIGHTEST_M: f64 = 4.8;
+pub(super) const WIDE_ENOUGH_M: f64 = 9.0;
 const LONGEST_M: f64 = 60.0;
 /// How much shorter a way has to be to make up for a turn one metre tighter, in metres.
 const TURNS_WEIGH_M: f64 = 6.0;
@@ -188,7 +188,7 @@ pub(super) struct Visit {
 }
 
 /// Where a place is in the metres of a frame, east and north.
-fn plan(frame: &LocalFrame, at: DVec3) -> (f64, f64) {
+pub(super) fn plan(frame: &LocalFrame, at: DVec3) -> (f64, f64) {
     let local = frame.to_local(at);
     (local.x, -local.z)
 }
@@ -208,7 +208,7 @@ fn worth(curve: &Curve) -> Option<f64> {
 
 impl Lane {
     /// The pose of a car so far from the start of the lane, in the metres of a frame.
-    fn pose_at(&self, gone_m: f64, frame: &LocalFrame) -> Option<Pose> {
+    pub(super) fn pose_at(&self, gone_m: f64, frame: &LocalFrame) -> Option<Pose> {
         let along_m = self.along_of(gone_m);
         let (at, heading_rad) = self.place(along_m, 0.0)?;
         Some(Pose {
@@ -219,7 +219,7 @@ impl Lane {
 
     /// How far along the line of the road a place so far from the start of the lane is, in
     /// metres.
-    fn along_of(&self, gone_m: f64) -> f64 {
+    pub(super) fn along_of(&self, gone_m: f64) -> f64 {
         if self.forward {
             gone_m
         } else {
@@ -1041,7 +1041,7 @@ impl Visit {
 
 impl TrafficCar {
     /// Puts the car on a lane, so far from its start, as one that comes round a corner is.
-    fn joins(&mut self, key: LaneKey, lane: &Lane, gone_m: f64, speed_m_s: f64) {
+    pub(super) fn joins(&mut self, key: LaneKey, lane: &Lane, gone_m: f64, speed_m_s: f64) {
         self.from = Some((self.tile, self.lane));
         (self.tile, self.lane) = key;
         self.lanes_driven += 1;

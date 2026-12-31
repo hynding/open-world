@@ -702,6 +702,10 @@ props! {
     Dumpster "dumpster" (1.98, 1.29, 1.17) pavement::dumpster;
     /// A small house on a post with books anybody may take.
     BookHouse "book-house" (0.609, 1.7, 0.46) pavement::book_house;
+    /// The wide door of a fire station in five sections, one of them of glass.
+    StationDoor "station-door" (3.8, 3.6, 0.08) public::station_door;
+    /// A rack with the coats, trousers, boots and helmets of a fire crew.
+    TurnoutRack "turnout-rack" (2.0, 2.0, 0.5) public::turnout_rack;
 }
 
 impl Prop {
