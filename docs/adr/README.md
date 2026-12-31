@@ -558,3 +558,5 @@ core crate, and any exception to the engineering standards.
 | [1222](1222-car-alarms-are-stopped.md) | A car alarm stops when somebody stops it |
 | [1224](1224-hot-air-over-fires.md) | The air trembles over fires |
 | [1225](1225-solar-panels-on-roofs.md) | Some houses have solar panels |
+| [1230](1230-nobody-reaches-through-a-deck.md) | Nobody reaches through a deck to what stands under it |
+| [1231](1231-a-screen-has-what-a-prompt-asks-for.md) | A screen has a button for every letter a prompt asks for |

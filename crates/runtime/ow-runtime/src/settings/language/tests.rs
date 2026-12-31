@@ -868,6 +868,7 @@ fn the_games_on_the_pier_are_told() {
             "Giant bear: you need 300 tickets. You have 12 tickets",
             "Oso gigante: necesitas 300 boletos. Tienes 12 boletos",
         ),
+        ("Prizes. You have 1 ticket", "Premios. Tienes 1 boleto"),
         ("8 Giant bear: 300 tickets", "8 Oso gigante: 300 boletos"),
         ("0 Close", "0 Cerrar"),
     ] {
