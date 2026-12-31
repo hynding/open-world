@@ -122,8 +122,7 @@ fn the_last_minute_is_kept_as_it_was_seen_and_survives_being_written() {
 #[test]
 fn what_was_heard_is_kept_with_a_moment_and_one_from_before_that_is_read_still() {
     let take = played(100.0).keep().unwrap();
-    let mut bytes = take.encode();
-    let read = Take::decode(&bytes).unwrap();
+    let read = Take::decode(&take.encode()).unwrap();
     let began_s = 100.0 - 1.0 / 60.0 - take.seconds;
     for take in [&take, &read] {
         let heard: Vec<Noise> = take.noises(-1.0, 100.0).collect();
@@ -139,17 +138,14 @@ fn what_was_heard_is_kept_with_a_moment_and_one_from_before_that_is_read_still()
         let told: usize = steps.map(|it| take.noises(it[0], it[1]).count()).sum();
         assert_eq!(told, 12);
     }
-    // One without any ends with the word that there are none, which the first version has not.
-    let silent = Take {
-        noises: Vec::new(),
-        ..take
-    };
-    bytes = silent.encode();
-    assert_eq!((bytes.pop(), bytes[4]), (Some(0), 2));
-    bytes[4] = 1;
-    let old = Take::decode(&bytes).unwrap();
-    assert_eq!(old.tracks.len(), silent.tracks.len());
-    assert!(old.noises.is_empty());
+    // The first version says nothing of what was heard, and the second does.
+    for (version, heard) in [(1, 0), (2, 12)] {
+        let bytes = take.encode_as(version);
+        assert_eq!(u64::from(bytes[4]), version);
+        let old = Take::decode(&bytes).unwrap();
+        assert_eq!(old.tracks.len(), take.tracks.len());
+        assert_eq!(old.noises(-1.0, 100.0).count(), heard);
+    }
 }
 
 #[test]

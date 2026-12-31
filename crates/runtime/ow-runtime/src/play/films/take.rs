@@ -174,11 +174,17 @@ impl Take {
 
     /// The moment as bytes.
     pub(crate) fn encode(&self) -> Vec<u8> {
+        self.encode_as(TAKE_FORMAT_VERSION)
+    }
+
+    /// The moment as the build that wrote a version of the format did, without what that did
+    /// not know of yet.
+    pub(super) fn encode_as(&self, version: u64) -> Vec<u8> {
         let mut w = ByteWriter::new();
         for byte in TAKE_MAGIC {
             w.u8(byte);
         }
-        w.varint(TAKE_FORMAT_VERSION);
+        w.varint(version);
         let steps = |seconds: f64| (seconds.max(0.0) * STEPS_PER_S).round() as u64;
         w.varint(steps(self.seconds));
         for part in [self.origin.x, self.origin.y, self.origin.z] {
@@ -192,7 +198,9 @@ impl Take {
             w.f64(scene.world_s);
             w.f64(scene.sea_s);
             write_weather(&mut w, &scene.weather);
-            write_horizon(&mut w, &scene.weather.horizon);
+            if version >= HORIZON_SINCE_VERSION {
+                write_horizon(&mut w, &scene.weather.horizon);
+            }
         }
         w.varint(self.tracks.len() as u64);
         for track in &self.tracks {
@@ -222,6 +230,9 @@ impl Take {
                 }
                 w.u32(turned_small(note.rotation));
             }
+        }
+        if version == OLDEST_VERSION {
+            return w.into_bytes();
         }
         // Those heard at one time are written together, as they are sent.
         let together: Vec<&[(f64, Noise)]> = self
