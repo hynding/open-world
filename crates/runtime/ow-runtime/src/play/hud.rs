@@ -892,7 +892,11 @@ impl Hud {
         let mut left: Vec<[f32; 3]> = widgets
             .iter()
             .filter_map(|placed| {
-                let (width_px, line_px) = text_of(placed, Anchor::TopLeft)?;
+                let is_bar = placed.anchor == Anchor::TopLeft
+                    && matches!(placed.widget, Widget::Progress { .. });
+                // The bar of a task has its words over it.
+                let bar = is_bar.then_some((BAR_WIDE_PX, size_of_bar_px(1.0)));
+                let (width_px, line_px) = text_of(placed, Anchor::TopLeft).or(bar)?;
                 let [x, y] = placed.offset_px;
                 Some([x + width_px, y, y + line_px])
             })
@@ -1943,11 +1947,13 @@ mod tests {
         assert!(prompt_lines("").is_empty());
         assert_eq!(prompt_lines("Press E to drive"), ["Press E to drive"]);
         assert_eq!(
-            prompt_lines("You knocked someone down. Fine: $75.00. Someone has called the police."),
+            prompt_lines(
+                "You knocked someone down. Fine: $75.00. Once more, and the police will come."
+            ),
             [
                 "You knocked someone down.",
                 "Fine: $75.00.",
-                "Someone has called the police."
+                "Once more, and the police will come."
             ]
         );
     }

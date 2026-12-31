@@ -567,7 +567,8 @@ impl PlayServer {
                     "play",
                     "someone called the police about a player, who was warned",
                 );
-                " Someone has called the police."
+                // Nobody comes for this one, so nobody is waited for.
+                " Once more, and the police will come."
             }
             Some(Standing::Sought(1)) => {
                 self.town.law_watch.searches += 1;

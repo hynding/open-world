@@ -241,7 +241,7 @@ pub fn say(person: &Identity, topic: &Topic<'_>) -> String {
         }
         Topic::Sold { item } => {
             if warm > 0.5 {
-                format!("One {item}. Thank you, enjoy!")
+                format!("{item}. Thank you, enjoy!")
             } else {
                 format!("{item}. There you go.")
             }

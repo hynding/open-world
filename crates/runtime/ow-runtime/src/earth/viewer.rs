@@ -218,9 +218,8 @@ const ARRIVED_WITHIN_M: f64 = 12.0;
 const SET_DOWN_BEYOND_M: f64 = 60.0;
 /// How little they go from one frame to the next once they are there, in metres.
 const SET_DOWN_WITHIN_M: f64 = 1.0;
-/// How long a line about the search stays up once there is no way to
-/// show, in frames.
-const NOTICE_FRAMES: u32 = 300;
+/// How long something the player is told stays up, in seconds.
+const NOTICE_S: f64 = 6.0;
 /// How a list tells players to choose, and what those with only a screen are told instead.
 const BY_NUMBER: &str = "Choose by number";
 const TAP_ONE: &str = "Tap one to choose it";
@@ -383,8 +382,8 @@ pub struct EarthViewer {
     roam: Roam,
     /// The names and borders of the world.
     atlas: AtlasLayer,
-    /// What to say about the pins when nobody plays, and for how many frames.
-    pins_said: (String, u32),
+    /// What to say about the pins when nobody plays, and for how many more seconds.
+    pins_said: (String, f64),
     /// True until the first view has loaded or the player moves: the
     /// camera keeps returning to its starting height, so that a start at
     /// street level is not left hanging where coarse early terrain pushed it.
@@ -620,8 +619,8 @@ struct Play {
     guide_drawn: Option<(MeshHandle, InstanceHandle)>,
     guide_materials: [Option<MaterialHandle>; 2],
     /// Something to say about the search when there is no way to show,
-    /// and for how many more frames.
-    notice: (String, u32),
+    /// and for how many more seconds.
+    notice: (String, f64),
     /// How many things the host has had to tell that were taken in.
     notices_seen: u64,
     /// The money the player was last seen to have, so a change can be logged.
@@ -665,7 +664,7 @@ impl Play {
             guide_age: 0,
             guide_drawn: None,
             guide_materials: [None; 2],
-            notice: (String::new(), 0),
+            notice: (String::new(), 0.0),
             notices_seen: 0,
             talk: (0, 0.0),
             session_told: (false, 0, None),
@@ -677,7 +676,7 @@ impl Play {
 
     /// Shows the way to a place from the next frame on.
     fn lead_to(&mut self, name: String, target: Geodetic) {
-        self.notice = (String::new(), 0);
+        self.notice = (String::new(), 0.0);
         self.guide = Some(Guide {
             name,
             target,
@@ -854,7 +853,7 @@ impl EarthViewer {
             pins: Pins::default(),
             roam: Roam::new(config.start_time, config.style),
             atlas: AtlasLayer::new(&config.state),
-            pins_said: (String::new(), 0),
+            pins_said: (String::new(), 0.0),
             holding_start_height: true,
             settled_at: None,
             tile_memory_bytes: 0,
@@ -1188,8 +1187,8 @@ impl EarthViewer {
         // What people said stays as they said it.
         let said = widgets.len();
         // An open list is read without names written across it.
-        let list_open =
-            self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
+        let list_open = self.menu.is_some()
+            || self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
         // Nor are the names of the town seen through the walls of a room.
         // Nor through the sea.
         let in_room =
@@ -1294,7 +1293,7 @@ impl EarthViewer {
         }
         if self.play.is_none() {
             // While someone plays it is among what they are told.
-            let words = if self.pins_said.1 > 0 {
+            let words = if self.pins_said.1 > 0.0 {
                 self.pins_said.0.clone()
             } else if self.map_on {
                 self.pins.measure()
@@ -1616,6 +1615,13 @@ impl EarthViewer {
             let ahead = LocalFrame::at(place).direction_to_local(ahead);
             play.controls.face(ahead.x.atan2(-ahead.z));
         }
+        if play.photo.is_none() && !is_choosing {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let ahead = LocalFrame::at(place).direction_to_local(ahead);
+            let vehicle = (ahead.x.atan2(-ahead.z), f64::from(status.speed_m_s));
+            play.controls
+                .chase(status.activity, vehicle, context.elapsed_seconds);
+        }
         if context.settings.drive_help && status.activity == PlayerActivity::Driving {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
             let ahead = LocalFrame::at(place).direction_to_local(ahead);
@@ -1853,7 +1859,7 @@ impl EarthViewer {
         if let Some(name) = self.friends.take_way()
             && let Some((name, target, _)) = friends.iter().find(|friend| friend.0 == name)
         {
-            play.notice = (String::new(), 0);
+            play.notice = (String::new(), 0.0);
             play.guide = Some(Guide {
                 name: name.clone(),
                 target: *target,
@@ -1879,7 +1885,7 @@ impl EarthViewer {
             let labels = self.built.iter().flat_map(BuiltLayer::labels);
             let signs = self.built.iter().flat_map(BuiltLayer::signs);
             let found = find(&query, labels, signs.chain(&pins), place);
-            play.notice = (String::new(), 0);
+            play.notice = (String::new(), 0.0);
             match found {
                 Some((name, target)) => {
                     play.guide = Some(Guide {
@@ -1898,7 +1904,7 @@ impl EarthViewer {
                     if !query.trim().is_empty() {
                         play.notice = (
                             format!("Nothing called \"{}\" is near here", query.trim()),
-                            NOTICE_FRAMES,
+                            NOTICE_S,
                         );
                     }
                 }
@@ -1907,7 +1913,7 @@ impl EarthViewer {
         play.guide_age += 1;
         if let Some(guide) = &play.guide {
             if flat_distance_m(place, guide.target) <= ARRIVED_WITHIN_M {
-                play.notice = (format!("You have arrived at {}", guide.name), NOTICE_FRAMES);
+                play.notice = (format!("You have arrived at {}", guide.name), NOTICE_S);
                 context.ports.telemetry.log(
                     Severity::Info,
                     "earth_viewer",
@@ -1943,11 +1949,11 @@ impl EarthViewer {
         }
         if context.session.notice_count != play.notices_seen {
             play.notices_seen = context.session.notice_count;
-            play.notice = (context.session.notice.clone(), NOTICE_FRAMES);
+            play.notice = (context.session.notice.clone(), NOTICE_S);
         }
-        if play.notice.1 > 0 {
-            play.notice.1 -= 1;
-            if play.notice.1 == 0 {
+        if play.notice.1 > 0.0 {
+            play.notice.1 -= context.real_seconds.max(0.0);
+            if play.notice.1 <= 0.0 {
                 play.notice.0.clear();
             }
         }
@@ -2955,7 +2961,7 @@ impl EarthViewer {
         let looks_rad = play.controls.rig().heading_rad;
         let seen = (looks_rad, menu_open, self.map_on, play.photo.is_some());
         if self.welcome.step(context, seen) {
-            play.notice = (KNOWS_THE_WAY.to_owned(), NOTICE_FRAMES);
+            play.notice = (KNOWS_THE_WAY.to_owned(), NOTICE_S);
         }
         if let Some(guide) = &play.guide
             && self.welcome.is_past(&guide.name, context)
@@ -3117,13 +3123,13 @@ impl EarthViewer {
     /// Tells the player something for a moment.
     fn tell(&mut self, words: String) {
         if let Some(play) = &mut self.play {
-            play.notice = (words, NOTICE_FRAMES);
+            play.notice = (words, NOTICE_S);
         }
     }
 
     /// Puts pins in the map and takes them out.
     fn step_pins(&mut self, context: &mut ClientContext<'_>, busy: bool) {
-        self.pins_said.1 = self.pins_said.1.saturating_sub(1);
+        self.pins_said.1 = (self.pins_said.1 - context.real_seconds.max(0.0)).max(0.0);
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             self.terrain
                 .as_ref()?
@@ -3163,8 +3169,8 @@ impl EarthViewer {
             .telemetry
             .log(Severity::Info, "earth_viewer", &format!("map: {words}"));
         match &mut self.play {
-            Some(play) => play.notice = (words, NOTICE_FRAMES),
-            None => self.pins_said = (words, NOTICE_FRAMES),
+            Some(play) => play.notice = (words, NOTICE_S),
+            None => self.pins_said = (words, NOTICE_S),
         }
     }
 
@@ -3231,7 +3237,7 @@ impl EarthViewer {
             Some(name) => format!("{STEPPED_IN}. {MENU}: {name}"),
             None => STEPPED_IN.to_owned(),
         };
-        play.notice = (words, NOTICE_FRAMES);
+        play.notice = (words, NOTICE_S);
         play.notices_seen = context.session.notice_count;
         play.talk.0 = context.session.chat_count;
         self.play = Some(play);
@@ -3466,7 +3472,7 @@ impl ClientModule for EarthViewer {
             let heading_rad = self.camera.pose().heading_rad;
             self.begin_play(context, heading_rad);
             if let Some(play) = &mut self.play {
-                play.notice = (context.session.notice.clone(), NOTICE_FRAMES);
+                play.notice = (context.session.notice.clone(), NOTICE_S);
             }
         }
         self.step_welcome(context);
@@ -3604,13 +3610,13 @@ impl ClientModule for EarthViewer {
                 && play.photo.is_none();
             play.controls.free_pointer(free);
             if self.hints.is_past(&play.notice.0, context.status) {
-                play.notice = (String::new(), 0);
+                play.notice = (String::new(), 0.0);
             }
             let is_shown_how = self.welcome.is_guiding(context)
                 && context
                     .status
-                    .is_some_and(|status| status.activity == PlayerActivity::OnFoot);
-            let quiet = play.notice.1 > 0 || play.guide.is_some() || points || is_shown_how;
+                    .is_some_and(|status| self.welcome.shows_how(context, status.activity));
+            let quiet = play.notice.1 > 0.0 || play.guide.is_some() || points || is_shown_how;
             let wide_px = context.viewport.width_px as f32 / context.viewport.scale_factor.max(0.1);
             let interpreter = &self.interpreter;
             self.hints.step(context, quiet, &|line| {
