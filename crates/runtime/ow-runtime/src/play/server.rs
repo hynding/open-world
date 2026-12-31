@@ -277,6 +277,9 @@ const CAR_ROOM_M: f64 = 2.6;
 /// from the walls of buildings that is, in metres.
 const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
 const LOOSE_ROOM_M: f64 = 2.2;
+/// How many ways round a place, and at which shares of the room it needs, a pool is looked for.
+const POOL_WAYS: u32 = 16;
+const POOL_REACHES: [f64; 3] = [0.0, 0.5, 1.0];
 /// How far from the side of a car a loose object is put at least, in metres.
 const LOOSE_FROM_CAR_M: f64 = 0.3;
 /// How far from the lines of a volleyball court both are, in metres, and how
@@ -2817,6 +2820,7 @@ impl PlayServer {
         let is_clear = |(ahead_m, right_m): (f64, f64)| {
             let place = spot(ahead_m, right_m);
             self.is_dry(place)
+                && !self.is_by_a_pool(place, room_m)
                 && !self
                     .ground
                     .built_tiles()
@@ -2844,6 +2848,23 @@ impl PlayServer {
         let ground_m = self.ground.height_m(latitude_rad, longitude_rad);
         ground_m.is_none_or(|ground_m| ground_m > dry_m)
             && self.ground.basin_at(latitude_rad, longitude_rad).is_none()
+    }
+
+    /// Whether a pool, a pond or a fountain reaches within `room_m` metres of a place.
+    fn is_by_a_pool(&self, place: Geodetic, room_m: f64) -> bool {
+        let frame = LocalFrame::at(place);
+        (0..POOL_WAYS)
+            .flat_map(|way| {
+                let angle = f64::from(way) / f64::from(POOL_WAYS) * std::f64::consts::TAU;
+                POOL_REACHES.map(|share| (angle, room_m * share))
+            })
+            .any(|(angle, off_m)| {
+                let to = DVec3::new(off_m * angle.sin(), 0.0, off_m * angle.cos());
+                let at = Geodetic::from_ecef(frame.to_world(to));
+                self.ground
+                    .basin_at(at.latitude_rad, at.longitude_rad)
+                    .is_some()
+            })
     }
 
     /// How far ahead and to the right the car and the loose objects are moved
