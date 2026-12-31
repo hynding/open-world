@@ -679,6 +679,7 @@ pub fn build_basin_mesh(tile: &TerrainTile) -> Option<BasinMesh> {
 mod tests {
     use super::*;
     use crate::build_mesh;
+    use crate::cut::reach;
 
     /// A tile of level ground 20 m high with a pool 10 m by 5 m, whose west side is so
     /// far from the west edge of the tile, in metres.
@@ -738,13 +739,44 @@ mod tests {
     #[test]
     fn the_ground_has_an_opening_as_large_as_the_pool_and_its_rim() {
         let tile = with_pool(100.0, BasinKind::Pool);
-        let bare = tile.clone().with_basins(Vec::new());
-        let up = tile.id().bounds().center().to_ecef().normalize_or(DVec3::Z);
-        let area = |tile: &TerrainTile| {
+        // Pieces of the ground lie a little over each other, so their areas do not add up: count
+        // the places without any ground instead.
+        let open_m2 = |tile: &TerrainTile| {
+            const STEP_M: f64 = 0.083;
             let mesh = build_mesh(tile, 0.0, 1.0);
-            area_m2(&mesh.positions, &mesh.indices, up)
+            let site = Site::of(tile.id());
+            let places: Vec<At> = mesh
+                .uvs
+                .iter()
+                .map(|[u, v]| site.at(f64::from(*u), 1.0 - f64::from(*v)))
+                .collect();
+            let [west, south, east, north] = reach(&tile.basins()[0].opening(&site));
+            let (west, south) = (west.max(0.0) - 1.0, south.max(0.0) - 1.0);
+            let columns = ((east + 1.0 - west) / STEP_M) as usize;
+            let rows = ((north + 1.0 - south) / STEP_M) as usize;
+            let mut is_open = vec![true; columns * rows];
+            for triangle in mesh.indices.as_chunks::<3>().0 {
+                let corners = triangle.map(|index| places[index as usize]);
+                let [left, low, right, high] = reach(&corners);
+                if left > east + 1.0 || right < west || low > north + 1.0 || high < south {
+                    continue;
+                }
+                for (number, is_open) in is_open.iter_mut().enumerate() {
+                    let at = (
+                        west + (number % columns) as f64 * STEP_M,
+                        south + (number / columns) as f64 * STEP_M,
+                    );
+                    let [a, b, c] = corners;
+                    let is_in = [(a, b), (b, c), (c, a)]
+                        .iter()
+                        .all(|(a, b)| signed_area_m2(&[*a, *b, at]) >= 0.0);
+                    // What is beyond the tile is a neighbour's.
+                    *is_open &= !is_in && at.0 >= 0.0 && at.1 >= 0.0;
+                }
+            }
+            is_open.iter().filter(|is_open| **is_open).count() as f64 * STEP_M * STEP_M
         };
-        let opening = area(&bare) - area(&tile);
+        let opening = open_m2(&tile);
         let wanted = (10.0 + 2.0 * RIM_WIDE_M) * (5.0 + 2.0 * RIM_WIDE_M);
         assert!(
             (opening - wanted).abs() < wanted * 0.02,
@@ -752,7 +784,7 @@ mod tests {
         );
         // The neighbour a pool reaches into has only that part of it cut out.
         let over_the_edge = with_pool(-4.0, BasinKind::Pond);
-        let opening = area(&bare) - area(&over_the_edge);
+        let opening = open_m2(&over_the_edge);
         assert!((opening - 30.0).abs() < 1.0, "{opening}");
         assert!(build_basin_mesh(&over_the_edge).is_none());
     }
