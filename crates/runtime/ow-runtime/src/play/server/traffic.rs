@@ -902,6 +902,13 @@ fn way_past_m(in_lane_m: f64, side: f64, reach_m: f64) -> f64 {
         .clamp(-ROUND_MOST_M, ROUND_MOST_M)
 }
 
+/// What a driver has been held up for, in seconds, who sets out from `aside_m` metres right of
+/// the middle of the lane to `wanted_m`: it is less than nothing for as long as the way there
+/// takes, so that they are there before their patience is tried.
+fn held_from_s(aside_m: f64, wanted_m: f64) -> f64 {
+    -(wanted_m - aside_m).abs() / ACROSS_M_S
+}
+
 /// How far a car left standing is taken to reach to each side, in metres, so
 /// that a car `half_wide_m` to each side of its middle that finds it out of its
 /// way does not touch it.
@@ -1023,6 +1030,12 @@ impl TrafficCar {
     /// held up by anything else that is standing, such as a person, waits a
     /// while first. Both pull back in beyond it.
     fn go_round(&mut self, seen: &Standing, keeps_m: f64, dt: f64, watch: &mut TrafficWatch) {
+        // Where the driver goes to pass it on a side.
+        let to = |side: f64| {
+            seen.round.map_or(keeps_m, |(_, in_lane, reach)| {
+                way_past_m(in_lane, side, reach)
+            })
+        };
         if (self.held_s >= PATIENCE_S || seen.parked_ahead)
             && !self.rounding
             && self.passing.is_none()
@@ -1048,18 +1061,16 @@ impl TrafficCar {
                 self.rounding = true;
                 self.round_side = side;
                 watch.waited += u32::from(self.held_s >= PATIENCE_S);
-                self.held_s = 0.0;
+                self.held_s = held_from_s(self.aside_m, to(side));
             }
         }
         if self.rounding && self.held_s >= PATIENCE_S {
             // Held up again on the way round: the other side is tried.
             self.round_side = -self.round_side;
-            self.held_s = 0.0;
+            self.held_s = held_from_s(self.aside_m, to(self.round_side));
         }
         if self.rounding {
-            let wanted = seen.round.map_or(keeps_m, |(_, in_lane, reach)| {
-                way_past_m(in_lane, self.round_side, reach)
-            });
+            let wanted = to(self.round_side);
             self.move_across(wanted, seen.beside, dt);
             if seen.round.is_none() && self.aside_m == keeps_m {
                 self.rounding = false;
@@ -3521,6 +3532,18 @@ impl PlayServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_driver_gets_to_one_side_before_the_other_is_tried() {
+        // From one side to the other takes longer than anybody's patience lasts.
+        let across_s = 2.0 * ROUND_MOST_M / ACROSS_M_S;
+        assert!(across_s > PATIENCE_S);
+        for (from_m, to_m) in [(-ROUND_MOST_M, ROUND_MOST_M), (ROUND_MOST_M, -ROUND_MOST_M)] {
+            let there_s = held_from_s(from_m, to_m) + across_s;
+            assert!(there_s.abs() < 1e-9, "{there_s}");
+        }
+        assert_eq!(held_from_s(1.5, 1.5), 0.0);
+    }
 
     #[test]
     fn a_bus_does_not_move_sideways_onto_whoever_is_beside_it() {
