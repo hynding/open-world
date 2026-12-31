@@ -12,6 +12,7 @@ mod rails;
 mod roadside;
 mod ruin;
 mod steps;
+mod surprises;
 mod weather;
 
 use crate::Recipe;
@@ -166,6 +167,10 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Pour => roadside::pour(),
         Jack => roadside::jack(),
         Charger => roadside::charger(),
+        PrizeBell => fair::prize_bell(),
+        GameBlip => fair::game_blip(),
+        GameLost => fair::game_lost(),
+        BalloonPop => fair::balloon_pop(),
         PutDown => roadside::put_down(),
         Compressor => roadside::compressor(),
         Clockwork => roadside::clockwork(),
@@ -187,6 +192,9 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Shout => life::shout(),
         Ribbit => life::ribbit(),
         BatChirps => life::bat_chirps(),
+        Chant => surprises::chant(),
+        Sputter => surprises::sputter(),
+        Bees => surprises::bees(),
 
         Tick => fair::tick(),
         Open => fair::open(),

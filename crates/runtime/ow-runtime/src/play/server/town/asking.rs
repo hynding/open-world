@@ -476,22 +476,26 @@ impl PlayServer {
     fn happenings(&self, from: Geodetic, seconds: f64) -> Vec<(Happening, Option<(f64, f64)>)> {
         let mut found: Vec<(Happening, Option<(f64, f64)>)> = Vec::new();
         let kind_of = |kind: StageKind| match kind {
-            StageKind::Guitar => Happening::Guitar,
-            StageKind::Stall => Happening::Market,
-            StageKind::Concert => Happening::Band,
-            StageKind::Film => Happening::Film,
-            StageKind::IceCream => Happening::IceCream,
-            StageKind::Sight(off_m) => match seen_from(off_m) {
+            StageKind::Guitar => Some(Happening::Guitar),
+            StageKind::Stall => Some(Happening::Market),
+            StageKind::Concert => Some(Happening::Band),
+            StageKind::Film => Some(Happening::Film),
+            StageKind::IceCream => Some(Happening::IceCream),
+            // Nobody has to be told of that.
+            StageKind::Gate => None,
+            StageKind::Sight(off_m) => Some(match seen_from(off_m) {
                 Seen::Fire => Happening::Fire,
                 Seen::Water => Happening::Water,
                 Seen::Hurt => Happening::Hurt,
                 _ => Happening::Helpers,
-            },
+            }),
         };
         let sights = self.sights(&[from.to_ecef()]);
         let on = self.town.concerts_on();
         let stages = sights.into_iter().chain(on);
-        found.extend(stages.map(|stage| (kind_of(stage.kind), Some(way(from, stage.at)))));
+        found.extend(
+            stages.filter_map(|stage| Some((kind_of(stage.kind)?, Some(way(from, stage.at))))),
+        );
         let stalls = self
             .town
             .shops
@@ -504,6 +508,8 @@ impl PlayServer {
         for (is_so, what) in [
             (!self.power.is_on(), Happening::PowerOut),
             (self.has_parade(seconds), Happening::Parade),
+            (self.has_march(seconds), Happening::March),
+            (self.has_air_show(seconds), Happening::AirShow),
             (self.has_fireworks(seconds), Happening::Fireworks),
         ] {
             found.extend(is_so.then_some((what, None)));
@@ -1174,6 +1180,7 @@ mod tests {
     fn everything_said() -> Vec<String> {
         let mut rng = ow_math::SeededRng::new(9);
         let mut lines: Vec<String> = Vec::new();
+        lines.extend(super::super::parties::everything_said_of_company());
         let hurts = Impression {
             is_hurt: true,
             ..Impression::default()

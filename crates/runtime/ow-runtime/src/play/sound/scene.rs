@@ -415,6 +415,9 @@ pub struct SoundScene<'a> {
     /// The airliners that are heard: the number of each, what it is, and where the sound
     /// that arrives now was made, in Earth-centred metres.
     pub airliners: &'a [(u64, AirSort, DVec3)],
+    /// The aeroplanes of an air show that are heard: which, and where the sound that arrives
+    /// now was made, in Earth-centred metres.
+    pub show_planes: &'a [(u64, DVec3)],
     /// Where flocks of pigeons went up since the frame before, in Earth-centred metres.
     pub flocks_up: &'a [DVec3],
     /// Where crabs took fright and ran since the frame before, in Earth-centred metres.

@@ -24,6 +24,8 @@
 //! [`BuriedRules`] and [`buried_near`] say what lies in them that somebody lost.
 //! [`SlideRules`] say when rain brings steep banks down on the roads.
 //!
+//! [`SinkholeRules`] say when a road falls into a hollow under it.
+//!
 //! [`StructureRules`] and [`overborne`] say when a building without some of its walls falls.
 //!
 //! [`FellingRules`] say how a tree comes down to an axe.
@@ -49,6 +51,7 @@ mod material;
 mod mending;
 mod quake;
 mod sandcastle;
+mod sinkhole;
 mod slide;
 mod structure;
 
@@ -76,5 +79,6 @@ pub use quake::{
     Quake, QuakeRules, aftershocks, peak_velocity_m_s, shaking_seconds, share_failing,
 };
 pub use sandcastle::{CASTLE_PARTS, CastlePart, SandcastleRules, castle_part};
+pub use sinkhole::{SINKHOLE_CORNERS, SinkholeRules, sinkhole_edge};
 pub use slide::SlideRules;
 pub use structure::{StructureRules, overborne};

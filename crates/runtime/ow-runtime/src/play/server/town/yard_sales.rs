@@ -83,7 +83,7 @@ impl YardSale {
 }
 
 /// Where a sale could be beside the path from a door to the street: on either side of it.
-fn beside_path(door: Geodetic, gate: Geodetic) -> Option<[Pitch; 2]> {
+pub(super) fn beside_path(door: Geodetic, gate: Geodetic) -> Option<[Pitch; 2]> {
     let frame = LocalFrame::at(gate);
     let to_door = frame.to_local(door.to_ecef());
     let (east, north) = (to_door.x, -to_door.z);
@@ -211,7 +211,11 @@ impl Town {
     }
 
     /// The place on the ground, if there is room at it for a sale and for those who come.
-    fn has_room_for_sale(&self, (at, faces_rad): Pitch, ground: &GroundTiles) -> Option<Pitch> {
+    pub(super) fn has_room_for_sale(
+        &self,
+        (at, faces_rad): Pitch,
+        ground: &GroundTiles,
+    ) -> Option<Pitch> {
         let height =
             |at: Geodetic| ground.surface_m(at.latitude_rad, at.longitude_rad, at.height_m);
         let under = Geodetic {

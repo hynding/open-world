@@ -129,12 +129,24 @@ pub enum NoiseKind {
     RoomDoor,
     /// An officer shouted at somebody.
     Shout,
+    /// People who march called out together.
+    Chant,
+    /// The engine of an aeroplane missed.
+    Sputter,
+    /// A bell was rung for a prize.
+    PrizeBell,
+    /// Something was touched on the screen of a game.
+    GameBlip,
+    /// A ball or a life was lost there.
+    GameLost,
+    /// A balloon burst.
+    BalloonPop,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 42] = [
+    const PLAIN: [(Self, Recipe); 48] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -177,6 +189,12 @@ impl NoiseKind {
         (Self::LiftAlarm, Recipe::LiftAlarm),
         (Self::RoomDoor, Recipe::RoomDoor),
         (Self::Shout, Recipe::Shout),
+        (Self::Chant, Recipe::Chant),
+        (Self::Sputter, Recipe::Sputter),
+        (Self::PrizeBell, Recipe::PrizeBell),
+        (Self::GameBlip, Recipe::GameBlip),
+        (Self::GameLost, Recipe::GameLost),
+        (Self::BalloonPop, Recipe::BalloonPop),
     ];
 
     fn numbers(self) -> [u8; 3] {

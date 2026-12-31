@@ -1,8 +1,8 @@
 //! The names of the models.
 
 use crate::models::{
-    balls, dress, fixtures, food, gear, home, house, living, pantry, pavement, play, public, rooms,
-    sand, shelf, street, tools, trade, wear, workshop, yard,
+    balls, dress, fixtures, food, gear, home, house, living, pantry, pavement, pier, play, public,
+    rooms, sand, shelf, street, tools, trade, wear, workshop, yard,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -702,6 +702,40 @@ props! {
     Dumpster "dumpster" (1.98, 1.29, 1.17) pavement::dumpster;
     /// A small house on a post with books anybody may take.
     BookHouse "book-house" (0.609, 1.7, 0.46) pavement::book_house;
+    /// A milk bottle of wood to throw balls at.
+    MilkBottle "milk-bottle" (0.112, 0.25, 0.112) pier::milk_bottle;
+    /// A ring of rope to throw.
+    RopeRing "rope-ring" (0.176, 0.024, 0.176) pier::rope_ring;
+    /// A balloon filled with air.
+    ToyBalloon "toy-balloon" (0.24, 0.276, 0.24) pier::toy_balloon;
+    /// A dart with its point away from the hand.
+    Dart "dart" (0.03, 0.03, 0.155) pier::dart;
+    /// A gopher that looks out of a hole.
+    Gopher "gopher" (0.134, 0.192, 0.15) pier::gopher;
+    /// A mallet with a soft head.
+    SoftMallet "soft-mallet" (0.14, 0.103, 0.44) pier::soft_mallet;
+    /// The claw of a crane for toys on its rod.
+    CraneClaw "crane-claw" (0.15, 0.8, 0.13) pier::crane_claw;
+    /// A dolphin of plush.
+    PlushDolphin "plush-dolphin" (0.18, 0.18, 0.4) pier::plush_dolphin;
+    /// An octopus of plush.
+    PlushOctopus "plush-octopus" (0.29, 0.24, 0.29) pier::plush_octopus;
+    /// A stall of a fair, open in front, with prizes on its walls.
+    FairStall "fair-stall" (3.0, 2.79, 3.77) pier::fair_stall;
+    /// A shelf for bottles to throw balls at.
+    BottleShelf "bottle-shelf" (2.3, 2.45, 0.665) pier::bottle_shelf;
+    /// A table with rows of bottles to throw rings over.
+    BottleTable "bottle-table" (1.6, 1.02, 1.4) pier::bottle_table;
+    /// A board for balloons to throw darts at.
+    DartBoard "dart-board" (2.22, 2.4, 0.09) pier::dart_board;
+    /// A lane to roll balls up, with a board of cups.
+    BallLane "ball-lane" (0.9, 2.41, 3.04) pier::ball_lane;
+    /// The case of a claw for toys.
+    ClawCase "claw-case" (0.98, 2.36, 1.09) pier::claw_case;
+    /// A lawn with nine holes for gophers.
+    GopherGarden "gopher-garden" (1.0, 2.155, 1.04) pier::gopher_garden;
+    /// The cabinet of a video game with a dark screen.
+    GameCabinet "game-cabinet" (0.75, 1.85, 0.74) pier::game_cabinet;
 }
 
 impl Prop {

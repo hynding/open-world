@@ -6,7 +6,7 @@
 //! the server makes it solid, so both are given the same list, and both
 //! leave out of the tiles the blocks it stands in place of.
 
-use crate::PlacedWheel;
+use crate::{GameSpot, PlacedWheel};
 use ow_assembly::{Assembly, Piece, Ride};
 use ow_built::{BuiltTile, GeoPoint};
 use ow_destruction::{DamageBook, Material, ObjectKey, ObjectKind};
@@ -183,6 +183,8 @@ pub struct LandmarkModel {
     /// The numbers of the pieces that are only seen until what is shown in
     /// their place has come: the solids inside a model from a file.
     pub unseen: BTreeSet<u32>,
+    /// The games that can be played on it, and where prizes are given for tickets.
+    pub games: Vec<GameSpot>,
 }
 
 /// What a flag looks like.

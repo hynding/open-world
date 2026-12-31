@@ -199,6 +199,7 @@ impl Traffic {
             }
             Ride::GarbageTruck => None,
             Ride::IceCreamTruck => self.customer_ahead(car, lane),
+            Ride::Car => self.gate_ahead(car, lane),
             _ => car.stop_ahead(lane, &lane.bus_stops),
         }
     }

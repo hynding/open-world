@@ -248,7 +248,8 @@ impl PlayServer {
         let rules = &self.households.rules;
         let hours = self.local_hours(seconds);
         let (day, hour) = ((hours / 24.0).floor() as i64, hours.rem_euclid(24.0));
-        let all = rules.lives_in(number_of(door, flat)).into_iter();
+        let family = self.town.life.who_now(number_of(door, flat), day);
+        let all = rules.lives_in(family).into_iter();
         all.filter(|who| rules.is_in(*who, day, hour))
             // Whoever is still out in the street after running from their home is not in it.
             .filter(|who| !self.town.people.iter().any(|person| person.id == *who))
@@ -358,7 +359,7 @@ impl PlayServer {
             ),
             is_in_rain: player.weather.rain_mm_h >= RAIN_FROM_MM_H,
         };
-        let person = ow_agents::identity(who);
+        let person = self.town.life.person(who, self.town.today);
         let welcome = self.households.rules.answers(&person.traits, &caller, hour);
         let said = format!("{}: {}", given(&person), welcome.words());
         self.noise.make(NoiseKind::Says, door.to_ecef(), 0.0);
@@ -431,7 +432,7 @@ impl PlayServer {
         let gives = home.gives;
         let hears = home.who.first().map(|(who, _)| *who);
         if is_first && let Some(who) = hears {
-            let person = ow_agents::identity(who);
+            let person = self.town.life.person(who, self.town.today);
             self.raise_alarm(key, peer, Offence::BreakIn, seconds);
             self.noise.make(NoiseKind::Says, house.door.to_ecef(), 0.0);
             return Some(says_as(&person, WHO_IS_THAT));

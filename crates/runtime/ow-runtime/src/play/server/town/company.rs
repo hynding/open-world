@@ -16,7 +16,7 @@ use crate::play::GroundTiles;
 use crate::play::server::craft::Craft;
 use crate::play::server::{PlayServer, Player};
 use crate::spawn_replicated;
-use ow_agents::{Composure, Deed, Identity, Stance, Walker, identity};
+use ow_agents::{Composure, Deed, Identity, Stance, Walker};
 use ow_character::Mode;
 use ow_entity::Entity;
 use ow_entity::World;
@@ -402,7 +402,7 @@ impl Town {
             let stretch = self.stretches.get(&tile)?.get(number)?;
             Some((tile, number, along_m, forward, stretch))
         });
-        let who = identity(id);
+        let who = self.life.person(id, self.today);
         let mut walker = Walker {
             along_m: 0.0,
             forward: true,
@@ -454,6 +454,7 @@ impl Town {
             ends_met: 0,
             at_stop: None,
             rest: None,
+            party: None,
             rested_at: None,
             music: None,
             poses: ow_scenario::Pose::Stands,

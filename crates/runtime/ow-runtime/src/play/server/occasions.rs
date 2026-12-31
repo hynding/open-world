@@ -14,7 +14,7 @@ use super::town::festive::beside;
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
-use ow_agents::{BeachRules, FindRules, Holiday, HolidayRules};
+use ow_agents::{BeachRules, Cause, FindRules, Holiday, HolidayRules, MarchRules};
 use ow_character::Mode;
 use ow_entity::{Entity, World};
 use ow_geo::Geodetic;
@@ -27,9 +27,9 @@ use ow_session::{Appearance, Dents, StandIn};
 const LOOK_EVERY_TICKS: u64 = 30;
 /// How near a player something is put out, how near it may be to somebody who would see that,
 /// and how far off it is taken away, in metres.
-const APPEAR_WITHIN_M: f64 = 170.0;
-const SEEN_WITHIN_M: f64 = 60.0;
-const VANISH_BEYOND_M: f64 = 230.0;
+pub(super) const APPEAR_WITHIN_M: f64 = 170.0;
+pub(super) const SEEN_WITHIN_M: f64 = 60.0;
+pub(super) const VANISH_BEYOND_M: f64 = 230.0;
 /// How long what somebody says is shown, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
 /// The farthest a player may be above or under something and still reach it, in metres.
@@ -65,6 +65,13 @@ pub struct OccasionWatch {
     pub marching: Vec<Geodetic>,
     /// How many stand and watch it.
     pub watching: usize,
+    /// What those who go there want, if it is no parade.
+    pub march_for: Option<Cause>,
+    /// How many times a player has asked one of them what it is about, and has gone with them
+    /// for long enough to be thanked.
+    pub march_asked: u32,
+    /// The same of those who were thanked.
+    pub marched_along: u32,
     /// The wallets that lie in the street, and whose they are.
     pub wallets: Vec<(Geodetic, u64)>,
     /// Where those are whose wallets players have with them.
@@ -82,6 +89,7 @@ pub(super) struct Occasions {
     pub(super) holiday: HolidayRules,
     pub(super) beach: BeachRules,
     pub(super) finds: FindRules,
+    pub(super) march: MarchRules,
     ticks: u64,
     held: beach::Held,
     treats: treats::Treats,
@@ -92,13 +100,14 @@ pub(super) struct Occasions {
 
 impl Occasions {
     pub(super) fn new(
-        (holiday, beach, finds): (HolidayRules, BeachRules, FindRules),
+        (holiday, beach, finds, march): (HolidayRules, BeachRules, FindRules, MarchRules),
         seed: u64,
     ) -> Self {
         Self {
             holiday,
             beach,
             finds,
+            march,
             ticks: 0,
             held: beach::Held::default(),
             treats: treats::Treats::default(),
@@ -110,15 +119,15 @@ impl Occasions {
 }
 
 /// A figure that goes where it is told.
-struct Figure {
-    entity: Entity,
+pub(super) struct Figure {
+    pub(super) entity: Entity,
     kind: StandIn,
-    place: Geodetic,
-    heading_rad: f64,
+    pub(super) place: Geodetic,
+    pub(super) heading_rad: f64,
 }
 
 impl Figure {
-    fn new(
+    pub(super) fn new(
         world: &mut World,
         (kind, size, color): (StandIn, Vec3, [f32; 4]),
         (place, heading_rad): (Geodetic, f64),
@@ -140,7 +149,13 @@ impl Figure {
     }
 
     /// Puts it on the ground at a place whose height is about right, unless it is there.
-    fn goes(&mut self, at: Geodetic, heading_rad: f64, ground: &GroundTiles, world: &mut World) {
+    pub(super) fn goes(
+        &mut self,
+        at: Geodetic,
+        heading_rad: f64,
+        ground: &GroundTiles,
+        world: &mut World,
+    ) {
         let near_m = self.place.height_m;
         let height_m = ground
             .surface_m(at.latitude_rad, at.longitude_rad, near_m)
@@ -155,8 +170,19 @@ impl Figure {
         }
     }
 
+    /// Puts it at a place as high as that is, turned as given.
+    pub(super) fn is_at(&mut self, at: Geodetic, heading_rad: f64, world: &mut World) {
+        if (at, heading_rad) == (self.place, self.heading_rad) {
+            return;
+        }
+        (self.place, self.heading_rad) = (at, heading_rad);
+        if let Some(transform) = world.get_mut::<Transform>(self.entity) {
+            *transform = PlayServer::person_transform(at, heading_rad);
+        }
+    }
+
     /// Has it hold itself in another way.
-    fn becomes(&mut self, kind: StandIn, world: &mut World) {
+    pub(super) fn becomes(&mut self, kind: StandIn, world: &mut World) {
         if self.kind == kind {
             return;
         }
@@ -170,7 +196,7 @@ impl Figure {
 }
 
 /// A place so far to the right and ahead of another that faces a way, at its height, in metres.
-fn from_there(at: Geodetic, faces_rad: f64, (right_m, ahead_m): (f64, f64)) -> Geodetic {
+pub(super) fn from_there(at: Geodetic, faces_rad: f64, (right_m, ahead_m): (f64, f64)) -> Geodetic {
     let (sin, cos) = faces_rad.sin_cos();
     beside(
         at,
@@ -180,13 +206,13 @@ fn from_there(at: Geodetic, faces_rad: f64, (right_m, ahead_m): (f64, f64)) -> G
 }
 
 /// How far the nearest of some players is from a place, in metres.
-fn nearest_m(players: &[DVec3], at: DVec3) -> f64 {
+pub(super) fn nearest_m(players: &[DVec3], at: DVec3) -> f64 {
     let away = players.iter().map(|player| player.distance(at));
     away.fold(f64::MAX, f64::min)
 }
 
 /// Whether a place is within reach.
-fn is_in_reach(player: &Player, at: Geodetic, reach_m: f64) -> bool {
+pub(super) fn is_in_reach(player: &Player, at: Geodetic, reach_m: f64) -> bool {
     let (away_m, up_m) = super::town::apart(player.place, at);
     away_m < reach_m && up_m.abs() < LEVEL_WITHIN_M
 }
@@ -208,6 +234,8 @@ enum Offer {
     GiveWallet,
     /// Read the tag of a dog.
     TakeDog,
+    /// Ask somebody who marches what it is about.
+    AskMarch(Cause),
 }
 
 impl PlayServer {
@@ -223,7 +251,7 @@ impl PlayServer {
         }
         self.beach_goes_on(context);
         self.treats_go_on(context);
-        self.parade_goes_on(context);
+        self.parade_goes_on(dt, context);
         self.finds_go_on(dt, context);
         self.note_occasions(context);
     }
@@ -257,6 +285,7 @@ impl PlayServer {
             return None;
         }
         self.find_offer(peer, player)
+            .or_else(|| self.march_offer(player))
             .or_else(|| self.beach_offer(peer, player))
             .or_else(|| self.treat_offer(peer, player))
     }
@@ -272,6 +301,7 @@ impl PlayServer {
             Offer::TakeWallet => "Press E to pick up the wallet".to_owned(),
             Offer::GiveWallet => self.wallet_prompt(peer)?,
             Offer::TakeDog => "Press E to read the tag on the dog's collar".to_owned(),
+            Offer::AskMarch(_) => "Press E to ask what the march is about".to_owned(),
         })
     }
 
@@ -292,13 +322,22 @@ impl PlayServer {
             Offer::TakeWallet => self.take_wallet(peer, context),
             Offer::GiveWallet => self.give_wallet(peer),
             Offer::TakeDog => self.take_dog(peer),
+            Offer::AskMarch(cause) => {
+                self.occasions.watch.march_asked += 1;
+                cause.words().to_owned()
+            }
         };
         self.tell_of_occasion(peer, said, context);
         true
     }
 
     /// Says something to a player, and to the log.
-    fn tell_of_occasion(&mut self, peer: PeerId, said: String, context: &mut ServerContext<'_>) {
+    pub(super) fn tell_of_occasion(
+        &mut self,
+        peer: PeerId,
+        said: String,
+        context: &mut ServerContext<'_>,
+    ) {
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         context
             .ports
@@ -310,7 +349,7 @@ impl PlayServer {
     }
 
     /// Writes down where something begins that is put out for one of these days.
-    fn log_occasion(what: &str, at: Geodetic, context: &mut ServerContext<'_>) {
+    pub(super) fn log_occasion(what: &str, at: Geodetic, context: &mut ServerContext<'_>) {
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -329,8 +368,14 @@ impl PlayServer {
         self.occasions.watch.trick_or_treaters = self.occasions.treats.places().collect();
         self.occasions.watch.marching = self.occasions.parade.places().collect();
         self.occasions.watch.watching = self.occasions.parade.watching();
+        self.occasions.watch.march_for = self.occasions.parade.cause();
         self.note_finds();
         context.world.insert_resource(self.occasions.watch.clone());
+    }
+
+    /// Whether people march through the streets at a moment.
+    pub(super) fn has_march(&self, seconds: f64) -> bool {
+        matches!(self.procession(seconds), Some(parade::Procession::March(_)))
     }
 
     /// Whether it is the evening on which children go from door to door.

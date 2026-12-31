@@ -801,3 +801,86 @@ fn building_a_place_is_in_every_book() {
     }
     assert!(missing.is_empty(), "{missing:#?}");
 }
+
+#[test]
+fn what_nobody_planned_is_told() {
+    for (text, said) in [
+        (
+            "Noor left the trail and did not come back. Look about 150 m to the north-east, and listen.",
+            "Noor dejó el sendero y no ha vuelto. Busca a unos 150 m al noreste y escucha.",
+        ),
+        (
+            "Noor! I was so worried. Take this for your trouble: $40.00.",
+            "¡Noor! Qué preocupación. Toma esto por la molestia: $40.00.",
+        ),
+        (
+            "An aeroplane is in trouble! It comes down in the water, 120 m to the west.",
+            "¡Un avión está en apuros! Baja en el agua, a 120 m al oeste.",
+        ),
+        (
+            "The road cracks and sags, 24 m to the south. Keep away!",
+            "La calzada se agrieta y se hunde, a 24 m al sur. ¡No te acerques!",
+        ),
+        (
+            "The pilot is in the water, 80 m to the south.",
+            "Hay un piloto en el agua, a 80 m al sur.",
+        ),
+        (
+            "Somebody calls for help, to the east.",
+            "Alguien pide ayuda, al este.",
+        ),
+        (
+            "Press E to ask the pilot if they are hurt",
+            "Pulsa E para preguntar si hay heridas",
+        ),
+        ("The road has fallen in!", "¡La calzada se ha hundido!"),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}
+
+#[test]
+fn the_games_on_the_pier_are_told() {
+    for (line, said) in [
+        (
+            "Milk bottles. Press E to play for $5.00",
+            "Botellas de leche. Pulsa E para jugar por $5.00",
+        ),
+        (
+            "Balls left: 2. Bottles down: 4. Press Q to throw",
+            "Bolas restantes: 2. Botellas derribadas: 4. Pulsa Q para lanzar",
+        ),
+        (
+            "[####-----|----]. Press Q to let go at the line",
+            "[####-----|----]. Pulsa Q para soltar en la línea",
+        ),
+        (
+            "[####-----------]. Press Q to let go: more power reaches farther",
+            "[####-----------]. Pulsa Q para soltar: con más fuerza llega más lejos",
+        ),
+        (
+            "Points: 7. The best here: 12. Press Q to play again for $1.00. Press E to leave",
+            "Puntos: 7. El récord aquí: 12. Pulsa Q para volver a jugar por $1.00. Pulsa E para dejarlo",
+        ),
+        (
+            "Walk to choose a hole. Press Q to strike, or 1 to 9 for a hole",
+            "Camina para elegir un agujero. Pulsa Q para golpear, o de 1 a 9 para un agujero",
+        ),
+        (
+            "You won. Toy robot: yours",
+            "Has ganado. Robot de juguete: ahora es tuyo",
+        ),
+        (
+            "Giant bear: you need 300 tickets. You have 12 tickets",
+            "Oso gigante: necesitas 300 boletos. Tienes 12 boletos",
+        ),
+        ("8 Giant bear: 300 tickets", "8 Oso gigante: 300 boletos"),
+        ("0 Close", "0 Cerrar"),
+    ] {
+        assert_eq!(spanish(line), said);
+    }
+    for kind in ow_games::PierGameKind::ALL {
+        let name = kind.name();
+        assert_ne!(spanish(name), name);
+    }
+}

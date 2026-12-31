@@ -46,6 +46,10 @@ pub enum Happening {
     PowerOut,
     /// A parade goes through the streets.
     Parade,
+    /// People march through the streets for something.
+    March,
+    /// Aeroplanes fly figures over the beach.
+    AirShow,
     /// There are fireworks.
     Fireworks,
     /// A band plays.
@@ -258,6 +262,8 @@ fn happening_line(what: Happening) -> &'static str {
         Happening::Helpers => "I saw flashing lights.",
         Happening::PowerOut => "The power is out. Nothing works.",
         Happening::Parade => "There is a parade today!",
+        Happening::March => "People are marching through the streets today.",
+        Happening::AirShow => "There is an air show at the beach. Look up!",
         Happening::Fireworks => "There are fireworks. Look at the sky!",
         Happening::Band => "A band is playing.",
         Happening::Film => "They are shooting a film.",

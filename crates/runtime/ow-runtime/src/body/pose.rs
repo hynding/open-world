@@ -558,7 +558,7 @@ impl Pose {
             StandIn::Strumming => stands.strumming(0.0),
             StandIn::Dancing => Self::dancing(0.0),
             StandIn::Drumming => stands.drumming(0.0),
-            StandIn::BearingFlag => stands.holding(true),
+            StandIn::BearingFlag | StandIn::Placard => stands.holding(true),
             StandIn::Gowned => stands.holding(false),
             StandIn::Filming => Self::filming(),
             StandIn::Climbing => Self::climbing(0.0),

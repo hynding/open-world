@@ -300,6 +300,14 @@ pub enum Recipe {
     Jack,
     /// An electric car being charged, for a little over a second.
     Charger,
+    /// The bell that is rung for whoever wins at a fair.
+    PrizeBell,
+    /// A video game: something was touched.
+    GameBlip,
+    /// The same: something was lost.
+    GameLost,
+    /// A balloon bursts.
+    BalloonPop,
     /// Something put down where it is to stand.
     PutDown,
     /// The hum of a refrigerator or of the coolers in a shop.
@@ -342,6 +350,12 @@ pub enum Recipe {
     Ribbit,
     /// Bats that hunt over a lamp.
     BatChirps,
+    /// People who march call out together, once.
+    Chant,
+    /// The engine of a light aeroplane that misses and quits.
+    Sputter,
+    /// Hundreds of bees about where they hang.
+    Bees,
 
     /// A choice made.
     Tick,
@@ -376,7 +390,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 163] = [
+        const PLAIN: [Recipe; 170] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -515,6 +529,10 @@ impl Recipe {
             Pour,
             Jack,
             Charger,
+            PrizeBell,
+            GameBlip,
+            GameLost,
+            BalloonPop,
             PutDown,
             Compressor,
             Clockwork,
@@ -536,6 +554,9 @@ impl Recipe {
             Shout,
             Ribbit,
             BatChirps,
+            Chant,
+            Sputter,
+            Bees,
             Tick,
             Open,
             Coins,
@@ -621,6 +642,7 @@ impl Recipe {
                 | CrossingBell
                 | BrakeSqueal
                 | Washer
+                | Bees
         )
     }
 
@@ -777,6 +799,10 @@ impl Recipe {
             Pour => 66.0,
             Jack => 72.0,
             Charger => 52.0,
+            PrizeBell => 72.0,
+            GameBlip => 58.0,
+            GameLost => 60.0,
+            BalloonPop => 88.0,
             PutDown => 62.0,
             Compressor => 50.0,
             Clockwork => 46.0,
@@ -799,6 +825,9 @@ impl Recipe {
             Shout => 92.0,
             Ribbit => 76.0,
             BatChirps => 66.0,
+            Chant => 98.0,
+            Sputter => 104.0,
+            Bees => 58.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1108,10 +1137,17 @@ impl Recipe {
             Pour => like((1.0, 1.4), (220.0, 1_500.0), (0.0, 0.5)),
             Jack => like((0.6, 1.4), (500.0, 2_200.0), (0.0, 0.5)),
             Charger => like((1.0, 1.4), (200.0, 1_100.0), (0.0, 0.3)),
+            PrizeBell => like((0.8, 3.0), (1_200.0, 4_500.0), (0.0, 0.4)),
+            GameBlip => like((0.04, 0.25), (600.0, 2_500.0), (0.0, 0.4)),
+            GameLost => like((0.3, 1.2), (200.0, 1_200.0), (0.0, 0.3)),
+            BalloonPop => like((0.03, 0.4), (500.0, 4_000.0), (0.0, 1.0)),
             PutDown => like((0.15, 0.6), (130.0, 800.0), (0.0, 0.4)),
             Compressor => like((2.0, 10.0), (110.0, 600.0), (0.0, 0.3)),
             Clockwork => like((1.9, 2.1), (800.0, 3_500.0), (0.0, 0.6)),
             Arcade => like((4.0, 15.0), (500.0, 2_500.0), (0.0, 0.3)),
+            Chant => like((1.5, 2.6), (350.0, 1_800.0), (0.0, 0.3)),
+            Sputter => like((1.0, 1.8), (180.0, 1_300.0), (0.0, 0.5)),
+            Bees => like((3.0, 8.0), (220.0, 1_200.0), (0.0, 0.3)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
             Coins => like((0.2, 1.2), (2_500.0, 9_000.0), (0.0, 0.4)),
@@ -1191,6 +1227,9 @@ impl Recipe {
             Shout => "an officer shouting",
             Mudflow => "mud running",
             Help => "someone calls for help",
+            Chant => "people chanting",
+            Sputter => "an engine sputtering",
+            Bees => "bees humming",
             PoliceRadio => "a police radio",
             DoorBell => "a doorbell",
             Buzz => "a phone buzzing",
@@ -1202,6 +1241,8 @@ impl Recipe {
             GreatFall => "a large building coming down",
             Groan => "steel groaning",
             Burst => "a tyre bursting",
+            PrizeBell => "a bell for a prize",
+            BalloonPop => "a balloon bursting",
             Cranking => "an engine that will not start",
             Fire => "fire crackling",
             Quake => "the ground rumbling",
@@ -1323,6 +1364,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 157 + 28);
+        assert_eq!(Recipe::all().count(), 164 + 28);
     }
 }

@@ -5,6 +5,7 @@ use crate::airliners::AirRoute;
 use crate::body::Fineness;
 use crate::dates::moment_text;
 use crate::earth::aim::{Aim, Around, Thrower};
+use crate::earth::air_show::{AirShowLayer, ShowSite};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::bay::{self, BayLife};
@@ -16,6 +17,7 @@ use crate::earth::burials::BurialLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::crawlers::{self, Crawlers};
+use crate::earth::cross::Cross;
 use crate::earth::curtains::Curtains;
 use crate::earth::deep;
 use crate::earth::docks::DockLayer;
@@ -72,6 +74,7 @@ use crate::earth::sprinklers::{Morning, running};
 use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
 use crate::earth::studio::{Ask, Studio};
+use crate::earth::surprises::SurpriseLayer;
 use crate::earth::swash::SwashLayer;
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
@@ -323,6 +326,8 @@ pub struct EarthViewerConfig {
     pub newcomers: Newcomers,
     /// Where fireworks are let off from on the nights that have them, such as a barge.
     pub fireworks_from: Option<Geodetic>,
+    /// Where aeroplanes show figures over the sea on the days that have an air show.
+    pub air_show_at: Option<ShowSite>,
     /// The ways airliners take over the world.
     pub air_routes: Vec<AirRoute>,
     /// The ways boats take over the sea. When playing, the server must be given the same ones.
@@ -356,6 +361,7 @@ impl EarthViewerConfig {
             beach_kept_clear: Vec::new(),
             newcomers: Newcomers::default(),
             fireworks_from: None,
+            air_show_at: None,
             air_routes: Vec::new(),
             sea_routes: Vec::new(),
         }
@@ -466,10 +472,16 @@ pub struct EarthViewer {
     wisps: Wisps,
     bolts: Bolts,
     airliners: AirlinerLayer,
+    air_show: AirShowLayer,
+    /// Bees, smoke and holes in the ground.
+    surprises: SurpriseLayer,
     voyages: VoyageLayer,
     /// The dark edge of what is seen through a telescope, and whether the player looks
     /// through one.
     scope: (ScopeEdge, bool),
+    /// The cross of whoever takes aim at a stall, and whether the player plays a game: then
+    /// whether they take aim.
+    cross: (Cross, Option<bool>),
     /// How far the player's eyes are shut in sleep, 0 to 1.
     eyes_shut: f64,
     flags: FlagLayer,
@@ -955,8 +967,11 @@ impl EarthViewer {
             wisps: Wisps::default(),
             bolts: Bolts::default(),
             airliners: AirlinerLayer::default(),
+            air_show: AirShowLayer::default(),
+            surprises: SurpriseLayer::default(),
             voyages: VoyageLayer::default(),
             scope: (ScopeEdge::default(), false),
+            cross: (Cross::default(), None),
             eyes_shut: 0.0,
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             kites: KiteLayer::default(),
@@ -1844,7 +1859,7 @@ impl EarthViewer {
         );
         let feet = followed.transform.translation;
         play.plans.draw(context.ports, feet, status.planned);
-        let (mut eye, mut heading_rad, pitch_rad) =
+        let (mut eye, mut heading_rad, mut pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &room);
         if status.looks_through && !self.scope.1 {
@@ -1862,6 +1877,25 @@ impl EarthViewer {
             eye = Geodetic::from_ecef(LocalFrame::at(place).to_world(ahead));
             eye.height_m = place.height_m + up_m;
         }
+        if let Some(near) = status.close_up {
+            if self.cross.1.is_none() {
+                let away_m = play.controls.rig().distance_m;
+                let (heading_rad, pitch_rad) = (near.heading_rad, near.pitch_rad);
+                play.controls
+                    .aim_at(f64::from(heading_rad), f64::from(pitch_rad), away_m);
+            }
+            eye = Geodetic::from_ecef(followed.transform.translation + near.to_eye_m.as_dvec3());
+            (heading_rad, pitch_rad) = if near.aims {
+                (
+                    play.controls.rig().heading_rad,
+                    play.controls.rig().pitch_rad,
+                )
+            } else {
+                (f64::from(near.heading_rad), f64::from(near.pitch_rad))
+            };
+            context.leave_out(followed.id);
+        }
+        self.cross.1 = status.close_up.map(|near| near.aims);
         if status.shaking_m_s > 0.0 && !context.settings.steady {
             // The view moves with the ground: up and down by about what
             // ground moving this fast travels, and a little from side
@@ -2294,6 +2328,7 @@ impl EarthViewer {
             fixed: &self.config.fixed_sounds,
             fireworks_from: self.config.fireworks_from,
             airliners: self.airliners.heard(),
+            show_planes: self.air_show.heard(),
             flocks_up: self.pigeons.rose(),
             crabs_off: &crabs_off,
             small_calls: &small_calls,
@@ -2879,6 +2914,26 @@ impl EarthViewer {
             .ports
             .telemetry
             .gauge("sky.airliners", self.airliners.count() as f64);
+        let wind = weather.map_or((0.0, 0.0), |weather| {
+            (weather.wind_east_m_s, weather.wind_north_m_s)
+        });
+        let is_on = context.status.is_some_and(|status| status.has_air_show);
+        let site = self
+            .config
+            .air_show_at
+            .filter(|_| is_on && self.under_sea_m.is_none());
+        self.air_show
+            .update(context.ports, site, eye, seconds, (trails, wind));
+        self.surprises.update(
+            context.ports,
+            context.snapshot,
+            eye,
+            (seconds, wind),
+            trails,
+        );
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("sky.air_show", self.air_show.count() as f64);
+        telemetry.gauge("wildlife.bees", self.surprises.bees() as f64);
     }
 
     /// Shows the boats that are out at sea.
@@ -3540,6 +3595,7 @@ impl EarthViewer {
         self.studio.leave();
         self.set_map(false);
         self.scope.1 = false;
+        self.cross.1 = None;
         self.camera.set_near_cap(None);
         self.camera.set_lens(None);
         self.holding_start_height = false;
@@ -3974,7 +4030,12 @@ impl ClientModule for EarthViewer {
         self.step_season(context);
         self.inbox.collect(context.ports, context.elapsed_seconds);
         self.pace = pace_after(self.pace, context.elapsed_seconds);
+        let openings = self.surprises.openings(context.snapshot);
+        if let Some(built) = &mut self.built {
+            built.set_openings(&openings);
+        }
         if let Some(terrain) = &mut self.terrain {
+            terrain.set_openings(&openings);
             terrain.set_pace(self.pace);
             // Whoever is in the world sees it as it is.
             let style = self.roam.style();
@@ -4738,6 +4799,10 @@ impl ClientModule for EarthViewer {
         let mut desc = self.camera.camera_desc(ground, exposure_ev100);
         desc.focus = self.studio.focus().or_else(|| self.photo_focus(context));
         self.studio.copy_frame(context);
+        let aims = self.cross.1 == Some(true) && self.play.is_some();
+        self.cross
+            .0
+            .update(context.ports, aims.then_some(desc.transform));
         let through = self.scope.1 && self.play.is_some();
         self.scope
             .0

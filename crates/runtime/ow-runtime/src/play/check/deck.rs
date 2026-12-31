@@ -4,11 +4,13 @@
 //! the sand. Someone who starts there without a word about the deck is put
 //! under it. Someone whose start names the deck's height is put on top,
 //! with their car, and is on top again when the session is saved and
-//! carried on from the save.
+//! carried on from the save. A friend who joins them there starts beside them, not under them.
 
-use super::{Coast, DECK_M, LAND_M, Session, expect};
+use super::together::{Table, table_on};
+use super::{Coast, DECK_M, LAND_M, Session, expect, lock};
+use crate::{HouseInvitation, Secrets};
 use ow_port_physics::PhysicsPort;
-use ow_session::{PlayerActivity, SaveGame};
+use ow_session::{PlayerActivity, SaveGame, invitation_of};
 
 /// How far a height may be from what it should be, in metres.
 const HEIGHT_SLACK_M: f64 = 0.3;
@@ -33,6 +35,9 @@ pub struct DeckReport {
     /// How high they stood in the session carried on from the save, in
     /// metres above the ellipsoid.
     pub again_m: f64,
+    /// How high a friend who joined them by their invitation stood, in metres above the
+    /// ellipsoid.
+    pub friend_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -44,6 +49,42 @@ fn saved(session: &Session) -> Result<SaveGame, String> {
         .and_then(|server| server.world().resource::<SaveGame>())
         .cloned()
         .ok_or_else(|| "the session keeps no save".to_owned())
+}
+
+/// How near a friend somebody who joins them on a deck is put, in metres.
+const BESIDE_M: f64 = 3.0;
+
+/// Has somebody start on a deck and a friend join them by their invitation. Gives how high the
+/// friend stands, in metres above the ellipsoid, and how many frames it took.
+fn friend_joins(physics: Box<dyn PhysicsPort>, coast: &Coast) -> Result<(f64, u32), String> {
+    let mut table = table_on(coast, physics, |config| config.deck_m = Some(DECK_M))?;
+    let world = table.server.world_mut();
+    world.insert_resource(Secrets(
+        (1..=8_u128).map(|number| number * 0x9e37_79b9).collect(),
+    ));
+    world.insert_resource(HouseInvitation(invitation_of(7)));
+    let invitation = |table: &Table| table.seats[0].client.session().group.invitation.clone();
+    table.sit_as("Ada", 22);
+    table.until("Ada standing on the deck", 30.0, |table| {
+        table.everyone_sees(0) && !invitation(table).is_empty()
+    })?;
+    table.run(1.0);
+    let hers = invitation(&table);
+    table.sit_as("Bo", 23);
+    table.seats[1].client.set_invitation(&hers);
+    table.until("Bo standing near by", 30.0, |table| table.everyone_sees(1))?;
+    table.run(1.0);
+    let place = |seat: usize| {
+        lock(&table.seats[seat].shared)
+            .followed
+            .ok_or("somebody is nowhere")
+    };
+    let apart_m = place(0)?.to_ecef().distance(place(1)?.to_ecef());
+    let height_m = place(1)?.height_m;
+    expect(apart_m < BESIDE_M, || {
+        format!("a friend who joins starts {apart_m:.1} m away, at {height_m:.1} m")
+    })?;
+    Ok((height_m, table.frames))
 }
 
 /// Starts under and on a deck on `physics`, saves and loads, and reports
@@ -105,11 +146,20 @@ pub fn check_deck(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DeckRepo
         .ok_or("the second save does not say how high the car is")?;
     near("their car, carried on,", car_m, want_m)?;
 
+    let mut friend_m = LAND_M;
+    if solid {
+        let (height_m, took) = friend_joins(physics(), &coast()?)?;
+        near("a friend who joins them", height_m, want_m)?;
+        friend_m = height_m;
+        frames += took;
+    }
+
     Ok(DeckReport {
         under_m,
         on_m,
         low_m,
         again_m,
+        friend_m,
         frames,
     })
 }

@@ -14,7 +14,7 @@
 pub(super) mod crew;
 mod helper;
 mod ropes;
-mod spots;
+pub(super) mod spots;
 
 use self::crew::{Crew, HELD_UP_M, Kind, bearing_rad, raised};
 use self::spots::{Shore, aside, direction_words};
@@ -152,6 +152,35 @@ pub(super) struct Fetched {
     pub(super) from: Geodetic,
 }
 
+/// How somebody came to need a crew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Plight {
+    /// They can get neither up nor down a cliff.
+    OnACliff,
+    /// The sea carries them out.
+    Adrift,
+    /// Their aeroplane has gone under.
+    OutOfAPlane,
+    /// They have lost their way and hurt a foot.
+    Lost,
+}
+
+impl Plight {
+    fn is_sea(self) -> bool {
+        matches!(self, Self::Adrift | Self::OutOfAPlane)
+    }
+
+    /// What players around are told, up to how far off it is.
+    fn words(self) -> &'static str {
+        match self {
+            Self::OnACliff => "Someone is stuck on the cliff",
+            Self::Adrift => "Someone is being carried out to sea",
+            Self::OutOfAPlane => "The pilot is in the water",
+            Self::Lost => "The lost hiker has called for a crew",
+        }
+    }
+}
+
 /// Somebody of the town who is stuck, or was.
 struct Stranded {
     entity: Entity,
@@ -162,6 +191,7 @@ struct Stranded {
     /// Where they got stuck.
     stuck_at: Geodetic,
     held: Option<helper::Hold>,
+    plight: Plight,
 }
 
 /// Who needs to be fetched.
@@ -313,12 +343,12 @@ impl PlayServer {
             if let Some(near) = near.get(rng.index(near.len().max(1))).copied() {
                 if asked == Some(GetStuck::OnACliff) || (asked.is_none() && slips) {
                     if let Some(at) = self.cliff_near(near, &mut rng) {
-                        self.gets_stuck(near, at, false, context);
+                        self.gets_stuck(None, near, at, Plight::OnACliff, context);
                     }
                 } else if (asked.is_some() || drifts)
                     && let Some((at, _)) = self.far_out_near(near, &mut rng)
                 {
-                    self.gets_stuck(near, at, true, context);
+                    self.gets_stuck(None, near, at, Plight::Adrift, context);
                 }
             }
         }
@@ -347,18 +377,22 @@ impl PlayServer {
         }
     }
 
-    /// Has somebody be stuck at a place.
-    fn gets_stuck(
+    /// Has somebody need a crew at a place: whoever has a number, or somebody.
+    pub(super) fn gets_stuck(
         &mut self,
+        who: Option<u64>,
         near: Geodetic,
         at: Geodetic,
-        is_sea: bool,
+        plight: Plight,
         context: &mut ServerContext<'_>,
     ) {
         let tick = context.clock.tick().0;
-        let id = SeededRng::new(self.config.weather_seed ^ STUCK_SALT)
-            .fork(tick)
-            .next_u64();
+        let is_sea = plight.is_sea();
+        let id = who.unwrap_or_else(|| {
+            SeededRng::new(self.config.weather_seed ^ STUCK_SALT)
+                .fork(tick)
+                .next_u64()
+        });
         let look = self.town.looks_of(id);
         // Facing the slope they hold on to.
         let heading_rad = self.uphill_rad(at);
@@ -373,6 +407,7 @@ impl PlayServer {
                 heading_rad,
                 stuck_at: at,
                 held: None,
+                plight,
             }),
             is_sea,
             asked: true,
@@ -384,11 +419,7 @@ impl PlayServer {
             crew: None,
             to: None,
         });
-        let what = if is_sea {
-            "Someone is being carried out to sea"
-        } else {
-            "Someone is stuck on the cliff"
-        };
+        let what = plight.words();
         self.tell_around(at, context, |player| {
             let to = direction_words(bearing_rad(player.place, at));
             format!("{what}, {:.0} m to the {to}.", apart(player.place, at).0)
@@ -548,7 +579,7 @@ impl PlayServer {
 
     /// Tells players near a place of what goes on there. Whoever sits in something with an
     /// empty tank has that to read first.
-    fn tell_around(
+    pub(super) fn tell_around(
         &mut self,
         at: Geodetic,
         context: &ServerContext<'_>,
@@ -570,7 +601,7 @@ impl PlayServer {
         }
     }
 
-    fn tell_player(&mut self, peer: PeerId, words: &str, context: &ServerContext<'_>) {
+    pub(super) fn tell_player(&mut self, peer: PeerId, words: &str, context: &ServerContext<'_>) {
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         if let Some(player) = self.players.get_mut(&peer) {
             player.said = Some((words.to_owned(), until_s));
@@ -1149,11 +1180,14 @@ impl PlayServer {
             let swims = self.stands_or_swims(&mut someone.place, context);
             kind = Some(if swims {
                 StandIn::Struggling
+            } else if someone.plight == Plight::Lost {
+                StandIn::Sitting
             } else {
                 StandIn::Climbing
             });
         }
-        if kind == Some(StandIn::Climbing) && someone.held.is_none() && crew_is_far {
+        let calls = matches!(kind, Some(StandIn::Climbing | StandIn::Sitting));
+        if calls && !has_them && someone.held.is_none() && crew_is_far {
             let turn = context.clock.tick().0 + someone.id % CALLS_EVERY_TICKS;
             if turn.is_multiple_of(CALLS_EVERY_TICKS) {
                 self.noise
