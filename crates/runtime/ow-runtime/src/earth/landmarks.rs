@@ -20,6 +20,7 @@ use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
 };
 use ow_port_telemetry::Severity;
+use ow_props::Prop;
 use ow_session::{Appearance, Dents, NetId, ReplicatedEntity, StandIn};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -591,6 +592,30 @@ impl LandmarkLayer {
         lamps.retain(|(away_m, _)| *away_m < within_m);
         lamps.sort_by(|a, b| a.0.total_cmp(&b.0));
         lamps.into_iter().take(most).map(|(_, at)| at).collect()
+    }
+
+    /// The models of the library within so many metres of a place in Earth-centred metres that
+    /// mods and players have put down and that are whole: what each is and its middle, in
+    /// Earth-centred metres.
+    pub(crate) fn library_models_near(&self, ear: DVec3, within_m: f64) -> Vec<(Prop, DVec3)> {
+        let mut found = Vec::new();
+        for index in self.mods_from..self.landmarks.len() {
+            let (landmark, lost) = (&self.landmarks[index], &self.lost[index]);
+            let away_m = landmark.foot.to_ecef().distance(ear);
+            if away_m > within_m + MODEL_REACH_M || self.waits(index) {
+                continue;
+            }
+            for (number, piece) in (0..).zip(landmark.model.pieces()) {
+                let PieceShape::Prop(prop) = piece.shape else {
+                    continue;
+                };
+                let at = landmark.place(piece.center, Quat::IDENTITY).translation;
+                if !lost.contains(&number) && at.distance(ear) < within_m {
+                    found.push((prop, at));
+                }
+            }
+        }
+        found
     }
 
     /// Takes over what is broken of them. `change` counts the changes of the

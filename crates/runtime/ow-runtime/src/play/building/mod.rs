@@ -224,6 +224,9 @@ pub(crate) struct Builder {
     /// How long the player has played, in seconds, and when something may be asked for again.
     now_s: f64,
     asks_from_s: f64,
+    /// Whether something was put down since that was last asked, or taken up or away, if
+    /// either.
+    touched: Option<bool>,
 }
 
 fn count(many: usize, one: &str, more: &str) -> String {
@@ -699,6 +702,12 @@ impl Builder {
         put.is_some_and(|put| matches!(put.content, Content::Person { .. }))
     }
 
+    /// Whether something was put down since this was last asked, or taken up or away; `None`
+    /// for neither.
+    pub(crate) fn take_touched(&mut self) -> Option<bool> {
+        self.touched.take()
+    }
+
     /// Puts down what is held where it is aimed, or takes in hand what is aimed at.
     fn put_or_take(&mut self, store: Store<'_>) -> Result<(), String> {
         let Some(work) = &mut self.work else {
@@ -715,6 +724,7 @@ impl Builder {
                 is_somewhere: true,
             });
             work.is_moved = true;
+            self.touched = Some(false);
             return Ok(());
         };
         if !held.is_somewhere {
@@ -734,6 +744,7 @@ impl Builder {
         if held.from.is_none() && matches!(held.put.content, Content::Thing(_)) {
             work.held = Some(held);
         }
+        self.touched = Some(true);
         self.changed(store);
         Ok(())
     }
@@ -872,6 +883,7 @@ impl Builder {
         };
         if let Some(number) = number {
             work.layout.take_away(number);
+            self.touched = Some(false);
             self.changed(store);
         }
         Vec::new()
@@ -897,6 +909,7 @@ impl Builder {
             };
             return vec![Deed::Tell(words.to_owned())];
         }
+        self.touched = Some(false);
         self.changed(store);
         Vec::new()
     }

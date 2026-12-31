@@ -141,6 +141,7 @@ pub(crate) mod weather;
 mod wildlife;
 mod window_cleaners;
 mod wishes;
+mod workings;
 mod yards;
 
 pub use adrift::AdriftWatch;

@@ -980,6 +980,12 @@ impl Traffic {
             .map(|on_m| (on_m - 0.4).max(0.0))
     }
 
+    /// Where the cars stand that petrol runs into, in Earth-centred metres.
+    pub(in crate::play::server) fn filling_up(&self) -> impl Iterator<Item = DVec3> {
+        let cars = self.cars.iter().filter(|car| car.is_filling_up());
+        cars.map(|car| car.place.to_ecef())
+    }
+
     /// Notes that a driver has plugged a car in at the kerb.
     pub(in crate::play::server) fn plugged_in(&mut self) {
         self.pump_watch.plugged_in += 1;
@@ -1027,6 +1033,11 @@ impl TrafficCar {
         self.driver.along_m = lane.along_of(gone_m);
         self.driver.forward = lane.forward;
         self.driver.speed_m_s = speed_m_s;
+    }
+
+    /// Whether petrol runs into its tank.
+    fn is_filling_up(&self) -> bool {
+        self.stands_at_a_pump() && !self.beside.is_empty()
     }
 
     /// Has the driver stand by the car with the hose in it.

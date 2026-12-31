@@ -21,16 +21,16 @@ use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, ComingDown,
     DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, HouseDoor,
-    KerbBins, Label, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road,
-    RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind,
-    Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
-    add_house_numbers, add_porches, add_shop_names, add_stock, add_street_signs, barriers_mesh_as,
-    begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh, dock_piles, door_of,
-    door_steps, escalators, fittings, frontages, gardens_look_alike, hall_looks, has_wings_down,
-    hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen, is_large, is_of_a_line,
-    kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways, shop_awnings,
-    standing_parts, street_lights, street_lights_meshes, street_signs, street_tables, streets_mesh,
-    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    KerbBins, Label, Machine, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M,
+    Road, RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, TreeSpecies, Wares,
+    WayKind, Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models,
+    add_fittings, add_house_numbers, add_porches, add_shop_names, add_stock, add_street_signs,
+    barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
+    dock_piles, door_of, door_steps, escalators, fittings, frontages, gardens_look_alike,
+    hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
+    is_large, is_of_a_line, kerb_bins_before, lit_billboards, lost_piles, paved_areas, paved_ways,
+    shop_awnings, standing_parts, street_lights, street_lights_meshes, street_signs, street_tables,
+    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -41,6 +41,7 @@ use ow_port_render::{
     RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
+use ow_props::Prop;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use ow_world::{QualitySettings, View};
 use std::collections::{BTreeMap, BTreeSet};
@@ -320,6 +321,8 @@ pub(crate) struct DrawnBuilt {
     rooms: Vec<Room>,
     /// Those of the houses whose doors stand open.
     home_rooms: Vec<Room>,
+    /// The machines that hum in its shops, its halls and those houses.
+    machines: Vec<Machine>,
     /// The fronts of its houses.
     fronts: Vec<HouseFront>,
     /// The walls their front doors are in.
@@ -917,6 +920,13 @@ fn home_rooms(tile: &BuiltTile, breached: &Breached) -> Vec<Room> {
     found
 }
 
+/// The machines that hum in a tile's shops, its halls and the houses that are open.
+fn machines_of(tile: &BuiltTile, breached: &Breached) -> Vec<Machine> {
+    ow_built::machines(tile, &|index| breached.lost(index), &|place| {
+        wares_of(place.kind)
+    })
+}
+
 /// Whether there is room for a front yard before a house, and not another's wall.
 fn has_a_yard(front: &HouseFront, buildings: &[Building]) -> bool {
     let frame = LocalFrame::at(front.door);
@@ -1384,6 +1394,7 @@ impl BuiltContent {
             self.redraw_part(render, Part::Boards, boards, drawn, shown)?;
         }
         drawn.home_rooms = fresh.home_rooms;
+        drawn.machines = fresh.machines;
         drawn.ruins = fresh.ruins;
         drawn.breached = look.breached;
         drawn.wanted = drawn.wanted.take().filter(|it| *it != drawn.breached);
@@ -1413,6 +1424,7 @@ impl BuiltContent {
             &drawn.areas,
         );
         drawn.home_rooms = home_rooms(&tile, &breached);
+        drawn.machines = machines_of(&tile, &breached);
         if drawn.near {
             let shade = cornice_shade_mesh(&tile, &|index| breached.lost(index));
             self.redraw_part(render, Part::Shade, shade, drawn, shown)?;
@@ -1456,6 +1468,7 @@ struct MadeLook {
 struct Fresh {
     boards: Option<BuiltMesh>,
     home_rooms: Vec<Room>,
+    machines: Vec<Machine>,
     ruins: Ruins,
     coming: Vec<ComingDown>,
 }
@@ -1778,6 +1791,7 @@ impl MadeLook {
         };
         let (was, now) = (&self.was, &self.breached);
         fresh.home_rooms = home_rooms(tile, now);
+        fresh.machines = machines_of(tile, now);
         fresh.ruins = Ruins::of(&tile.buildings, now);
         if fresh.ruins.standing.is_some() || was.has_ruins() {
             fresh.boards = Some(boards_of(tile, now));
@@ -1868,6 +1882,7 @@ struct Found {
     awnings: Vec<Awning>,
     rooms: Vec<Room>,
     home_rooms: Vec<Room>,
+    machines: Vec<Machine>,
     fronts: Vec<HouseFront>,
     facades: Vec<Facade>,
     bins: Vec<KerbBins>,
@@ -1939,7 +1954,7 @@ const DRAWING: [Act<Making>; 3 + BUILDING_PARTS] = [
 ];
 
 /// Last comes what there is about its shops and houses.
-const FINDING: [Act<Making>; 5] = [
+const FINDING: [Act<Making>; 6] = [
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
@@ -1956,6 +1971,7 @@ const FINDING: [Act<Making>; 5] = [
         found.escalators = escalators(tile);
     },
     |making| making.doors = house_doors(&making.tile),
+    |making| making.found.machines = machines_of(&making.tile, &making.damaged.breached),
     |making| {
         let (tile, doors) = (&making.tile, making.doors.as_slice());
         making.found.home_rooms = home_rooms(tile, &making.damaged.breached);
@@ -2240,6 +2256,7 @@ fn made_of(making: Making) -> MadeBuilt {
         awnings,
         rooms,
         home_rooms,
+        machines,
         fronts,
         facades,
         bins,
@@ -2282,6 +2299,7 @@ fn made_of(making: Making) -> MadeBuilt {
             awnings,
             rooms,
             home_rooms,
+            machines,
             fronts,
             facades,
             bins,
@@ -3422,6 +3440,35 @@ impl BuiltLayer {
                 (place, sign.heading_rad)
             })
             .filter(move |(place, _)| flat_distance_m(*place, near) < within_m)
+    }
+
+    /// The machines within so many metres of a place in Earth-centred metres that hum or tick, on
+    /// the street and in the rooms that are drawn: what each is and its middle, in
+    /// Earth-centred metres.
+    pub(crate) fn machines_near(&self, at: DVec3, within_m: f64) -> Vec<(Prop, DVec3)> {
+        let mut near: Vec<(Prop, DVec3)> = Vec::new();
+        for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
+            near.extend(drawn.machines.iter().map(|it| (it.prop, it.at)));
+            for fitting in drawn.fittings.iter() {
+                let prop = match fitting.kind {
+                    FittingKind::VendingMachine => Prop::VendingMachine,
+                    FittingKind::UtilityBox => Prop::UtilityBox,
+                    FittingKind::StreetClock => Prop::StreetClock,
+                    _ => continue,
+                };
+                if drawn.lights_down.contains(&fitting.number) {
+                    continue;
+                }
+                let up_m = f64::from(prop.size_m().y) * 0.5;
+                let (latitude, longitude) =
+                    (fitting.point.latitude_deg, fitting.point.longitude_deg);
+                let height_m = f64::from(fitting.base_m) + up_m;
+                let place = Geodetic::from_degrees(latitude, longitude, height_m);
+                near.push((prop, place.to_ecef()));
+            }
+            near.retain(|(_, place)| place.distance(at) < within_m);
+        }
+        near
     }
 
     /// The benches, litter bins and picnic tables within so many metres of a place in

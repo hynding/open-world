@@ -178,6 +178,9 @@ pub(super) struct Mixer {
     /// How what goes on was last asked for, for tests.
     #[cfg(test)]
     pub(super) held: Vec<PlayDesc>,
+    /// How loud what goes on arrives, in decibels, for tests.
+    #[cfg(test)]
+    pub(super) arrived: Vec<(Recipe, f32)>,
 }
 
 impl Mixer {
@@ -257,6 +260,8 @@ impl Mixer {
             played: Vec::new(),
             #[cfg(test)]
             held: Vec::new(),
+            #[cfg(test)]
+            arrived: Vec::new(),
         }
     }
 
@@ -365,6 +370,12 @@ impl Mixer {
         self.receivers.stations()
     }
 
+    /// How loud what goes on arrives, in decibels.
+    #[cfg(test)]
+    pub(super) fn levels(&self) -> Vec<(Recipe, f32)> {
+        self.arrived.clone()
+    }
+
     /// How many sounds were heard and are still being made.
     #[cfg(test)]
     pub(super) fn still_made(&self) -> usize {
@@ -439,7 +450,7 @@ impl Mixer {
         if away_m > AT_HAND_M {
             let between = match around.shut {
                 Shut::Out if around.is_behind_wall(place) => Some(BEHIND_WALL),
-                Shut::Out => None,
+                Shut::Out => around.rock_takes(place),
                 Shut::House if around.is_behind_wall(place) => Some(THROUGH_HOUSE),
                 Shut::House => None,
                 Shut::Vehicle => Some(THROUGH_WINDOWS),
@@ -511,6 +522,14 @@ impl Mixer {
             .into_iter()
             .map(|(key, sounding)| (key, sounding, Self::arrives(&sounding, ear, around)))
             .collect();
+
+        #[cfg(test)]
+        {
+            let going = going.iter();
+            self.arrived = going
+                .map(|((_, recipe), _, arrives)| (*recipe, arrives.level_db))
+                .collect();
+        }
 
         let on_air: Vec<(Playing, Arrives)> = std::mem::take(&mut self.receivers.wanted)
             .into_iter()

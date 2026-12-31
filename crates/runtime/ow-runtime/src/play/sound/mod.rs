@@ -35,6 +35,14 @@ use ow_sound::{EarRules, NoiseKind, Recipe};
 /// metres.
 const OWN_WITHIN_M: f64 = 2.5;
 
+/// What goes on longer than its sound is long: it is said anew before that ends.
+const GO_ON: [NoiseKind; 4] = [
+    NoiseKind::Winch,
+    NoiseKind::Pump,
+    NoiseKind::Pours,
+    NoiseKind::Charges,
+];
+
 /// How a player wants to hear the world.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Hearing {
@@ -227,6 +235,15 @@ impl WorldSound {
         self.mixer.exactly_once(own::interface(Recipe::Shutter));
     }
 
+    /// The player puts something down where they build, or takes something away there.
+    pub fn builds(&mut self, puts_down: bool) {
+        self.mixer.exactly_once(own::interface(if puts_down {
+            Recipe::PutDown
+        } else {
+            Recipe::Rustle
+        }));
+    }
+
     /// Lines to show: the station just tuned to, and for a player who asked
     /// for it what was heard of late.
     pub fn captions(&self) -> Vec<String> {
@@ -257,7 +274,7 @@ impl WorldSound {
                 let mut sounding = Sounding::at(voicing.recipe, noise.at);
                 sounding.level_db = voicing.level_db;
                 sounding.pitch = voicing.pitch * voice;
-                if noise.kind == NoiseKind::Winch {
+                if GO_ON.contains(&noise.kind) {
                     // Each goes on where the one before ends.
                     self.mixer.exactly_once(sounding);
                 } else {

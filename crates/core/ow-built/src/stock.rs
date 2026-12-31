@@ -4,15 +4,17 @@
 //! cupboard under each. They only show: nobody runs into them.
 
 use crate::display::{Block, FRAME_OUT_M, Sells, WOOD, add_frame, add_goods, side_by_side};
-use crate::mesh::{BuiltMesh, SHOP_GLASS, WALL_THICKNESS_M, linear, local_corners};
+use crate::machines::Machine;
+use crate::mesh::{BuiltMesh, SHOP_GLASS, Site, WALL_THICKNESS_M, linear, local_corners};
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::room::{ASIDE_M, Behind, DEEP_M};
 use crate::ruin::is_fallen;
-use crate::shopfront::{FRAME_M, Front, HEIGHT_M, each_front_over};
-use crate::tile::BuiltTile;
-use crate::wares::{Counter, Stand};
+use crate::shopfront::{FRAME_M, Front, HEIGHT_M, Layout, each_front_over};
+use crate::tile::{Building, BuiltTile, Place};
+use crate::wares::{Counter, Stand, Wares};
 use ow_math::polygon::signed_area_m2;
 use ow_math::{SeededRng, hypot};
+use ow_props::Prop;
 
 /// A building lower than this above its floor has no room for a stand, in metres. Those too low
 /// for a window to the street have goods inside all the same.
@@ -71,6 +73,72 @@ fn stands(room: &[Plan], behind: Behind) -> Vec<(Plan, Plan, f64)> {
     found
 }
 
+/// The shop window a room lies behind, and where stands have room in it, as from [`stands`].
+fn stands_in<'a>(
+    building: &Building,
+    site: &'a Site,
+    layout: &Layout,
+) -> (Front<'a>, Vec<(Plan, Plan, f64)>) {
+    let mut corners = local_corners(building, site);
+    if signed_area_m2(&corners) < 0.0 {
+        corners.reverse();
+    }
+    let street = layout.front(site);
+    let behind = Behind {
+        door: street.middle,
+        inward: (-street.out.0, -street.out.1),
+        deep_m: DEEP_M,
+        aside_m: ASIDE_M,
+    };
+    let found = stands(&behind.outline(&corners), behind);
+    (street, found)
+}
+
+/// The coolers along the walls of the shops of a tile.
+pub(crate) fn coolers(
+    tile: &BuiltTile,
+    lost_walls: &dyn Fn(u32) -> u64,
+    sells: &dyn Fn(&Place) -> Wares,
+) -> Vec<Machine> {
+    let mut found = Vec::new();
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return found;
+    }
+    each_front_over(
+        LEAST_HIGH_M,
+        tile,
+        lost_walls,
+        |number, site, places, fronts| {
+            let ([place], [(_, layout)]) = (places, fronts) else {
+                return;
+            };
+            let walls_lost = lost_walls(number) & ((1 << SHOP_GLASS) - 1);
+            let is_shut = walls_lost != 0 || is_fallen(lost_walls(number));
+            let wares = sells(place);
+            let building = tile.buildings.get(number as usize);
+            let Some(building) = building.filter(|_| !is_shut && wares == Wares::Groceries) else {
+                return;
+            };
+            let (street, stands) = stands_in(building, site, layout);
+            for (number, (at, along, _)) in stands.into_iter().enumerate() {
+                let stand = wares.stand(number, place.seed);
+                if !stand.is_some_and(Stand::has_coolers) {
+                    continue;
+                }
+                let size = Prop::DrinksCooler.size_m();
+                let out_m = WALL_THICKNESS_M + f64::from(size.z) * 0.5;
+                let (east, north) = (at.0 - along.1 * out_m, at.1 + along.0 * out_m);
+                let up_m = street.floor_m + f64::from(size.y) * 0.5;
+                found.push(Machine {
+                    prop: Prop::DrinksCooler,
+                    at: site.world(east, north, up_m),
+                });
+            }
+        },
+    );
+    found
+}
+
 /// Adds the stands with goods along the walls of the shops in a tile that have a room of
 /// their own. Whoever is near sees models of what is sold and the rest see boxes of the same
 /// colours; a shop with a wall knocked in has none left.
@@ -99,20 +167,9 @@ pub fn add_stock(
             else {
                 return;
             };
-            let mut corners = local_corners(building, site);
-            if signed_area_m2(&corners) < 0.0 {
-                corners.reverse();
-            }
-            let street = layout.front(site);
-            let behind = Behind {
-                door: street.middle,
-                inward: (-street.out.0, -street.out.1),
-                deep_m: DEEP_M,
-                aside_m: ASIDE_M,
-            };
+            let (street, stands) = stands_in(building, site, layout);
             let mut rng = SeededRng::new(u64::from(place.seed) ^ STOCK_SEED);
             let (wares, is_near) = sells(place);
-            let stands = stands(&behind.outline(&corners), behind);
             for (number, (at, along, wide)) in stands.into_iter().enumerate() {
                 let inward = (-along.1, along.0);
                 let middle = (
@@ -164,7 +221,6 @@ pub fn add_stock(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wares::Wares;
 
     const DOOR: Behind = Behind {
         door: (6.0, 0.0),

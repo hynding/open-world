@@ -389,6 +389,13 @@ impl Wares {
     }
 }
 
+impl Stand {
+    /// Whether it is one of coolers, which hum.
+    pub(crate) fn has_coolers(self) -> bool {
+        matches!(self, Self::Pieces(_, wares) if wares.iter().any(|ware| ware.prop == Prop::DrinksCooler))
+    }
+}
+
 /// How far from the wall goods begin, and how deep they may be, in metres: in a window and
 /// inside. What is deeper is drawn flatter.
 const WINDOW_M: (f64, f64) = (0.07, 0.19);

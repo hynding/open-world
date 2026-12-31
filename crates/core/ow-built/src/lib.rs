@@ -46,6 +46,7 @@ mod ladder;
 mod leaves;
 mod lettering;
 mod lights;
+mod machines;
 mod mesh;
 mod mural;
 mod nearby;
@@ -130,6 +131,7 @@ pub use lights::{
     POST_RADIUS_M, STREET_LIGHTS_FROM_LEVEL, StreetLight, StreetLightMeshes, street_lights,
     street_lights_meshes,
 };
+pub use machines::{Machine, machines};
 pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
