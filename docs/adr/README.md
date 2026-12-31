@@ -531,3 +531,4 @@ core crate, and any exception to the engineering standards.
 | [1121](1121-hiding-from-officers-inside.md) | A player can hide from officers inside, and get out |
 | [1140](1140-what-nobody-planned.md) | A lost walker, a march, bees, an aeroplane in trouble and an air show |
 | [1141](1141-the-ground-opens-while-the-world-runs.md) | The ground opens while the world runs |
+| [1142](1142-nobody-is-forgotten-while-the-line-is-down.md) | A client forgets nobody because its line was down |
