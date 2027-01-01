@@ -118,7 +118,7 @@ use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, Label, LabelKind, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
-use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope, white_share};
+use ow_ocean::{SeaRules, SwellTrain, TideBefore, TideRules, mean_square_slope, white_share};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
     Focus, InstanceDesc, InstanceHandle, MAX_PLUMES, MaterialDesc, MaterialHandle, MeshHandle,
@@ -450,6 +450,8 @@ pub struct EarthViewer {
     sea_seconds: f64,
     /// Where the tide has the sea, in metres above the ellipsoid.
     sea_level_m: f64,
+    /// What the tide did in the day before.
+    tide_before: RefCell<TideBefore>,
     /// How wet the land is, 0 to 1, for the water in the creeks.
     wet: f64,
     flora: FloraLayer,
@@ -959,6 +961,7 @@ impl EarthViewer {
             sky: SkyLayer::new(config.start_time, config.time_rate),
             sea_seconds: 0.0,
             sea_level_m: 0.0,
+            tide_before: RefCell::default(),
             wet: 0.0,
             flora: FloraLayer::new(config.climate.clone())
                 .keeping_clear(config.beach_kept_clear.clone()),
@@ -3132,7 +3135,8 @@ impl EarthViewer {
     /// when it has drawn back.
     fn flood_m(&self) -> f64 {
         let day = self.sky.time().julian_day();
-        TideRules::default().beyond_m(self.sea_level_m, day)
+        let mut before = self.tide_before.borrow_mut();
+        before.beyond_m(&TideRules::default(), self.sea_level_m, day)
     }
 
     /// Has the scene drawn with as many of the screen's dots as the device can.
@@ -4575,7 +4579,8 @@ impl ClientModule for EarthViewer {
                 .update(context.ports, context.snapshot, eye, now, &drawn_m);
             if let Some(waves) = self.swash.at_sea() {
                 let day = self.sky.time().julian_day();
-                let high_m = TideRules::default().highest_before_m(day);
+                let mut before = self.tide_before.borrow_mut();
+                let high_m = before.highest_m(&TideRules::default(), day);
                 let now = (sea.seconds, high_m.max(self.sea_level_m));
                 self.wrack.update(context.ports, eye, now, &waves, &drawn_m);
             }

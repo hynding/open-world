@@ -326,6 +326,8 @@ pub(crate) struct DrawnBuilt {
     potholes: Vec<Pothole>,
     /// The least rectangle that holds every corner of its buildings, when there are any.
     buildings_extent: Option<GeoRect>,
+    /// The same for each of them.
+    building_extents: Vec<Option<GeoRect>>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
     /// Those of its shops that are being fitted out to open soon: a place in the doorway of each,
@@ -451,6 +453,8 @@ fn flat_top_under(
 /// How far a sloping roof goes out past its walls, how thick it is there, and in what steps along
 /// a line one is looked for, in metres. A line too long for that many steps takes longer ones.
 const OVERHANGS_M: f64 = 0.45;
+/// More than anything hangs out over a street from the building it is part of, in metres.
+const HANGS_OUT_M: f64 = 20.0;
 const EAVES_THICK_M: f64 = 0.3;
 const ROOF_STEP_M: f64 = 0.15;
 const MOST_ROOF_STEPS: f64 = 200.0;
@@ -528,7 +532,11 @@ impl<'a> Slopes<'a> {
 /// How far from `from` towards `to` the first wall or roof of a building
 /// is, in metres, when the line meets one. Of a deck only its slab counts:
 /// it is open underneath.
-fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<f64> {
+fn wall_between<'a>(
+    buildings: impl IntoIterator<Item = &'a Building>,
+    from: Geodetic,
+    to: Geodetic,
+) -> Option<f64> {
     let flat = Flat::around(from);
     let (east, north) = flat.of(GeoPoint {
         longitude_deg: to.longitude_rad.to_degrees(),
@@ -1691,6 +1699,19 @@ impl DrawnBuilt {
         self.ruins.standing.as_deref().unwrap_or(&self.buildings)
     }
 
+    /// Those of them that may touch an area, and perhaps others.
+    fn standing_near(&self, area: GeoRect) -> impl Iterator<Item = &Building> {
+        let has_ruins = self.ruins.standing.is_some();
+        let extents = self.building_extents.iter();
+        // What has come down is made anew, in an order of its own.
+        let extents = extents.copied().chain(std::iter::repeat(None));
+        (self.standing_buildings().iter().zip(extents))
+            .filter(move |(_, extent)| {
+                has_ruins || extent.is_none_or(|extent| extent.intersects(&area))
+            })
+            .map(|(building, _)| building)
+    }
+
     /// Whether the building at a place in the tile's list stands.
     fn stands(&self, building: u32) -> bool {
         !is_fallen(self.breached.lost(building))
@@ -2660,6 +2681,9 @@ fn made_of(making: Making) -> MadeBuilt {
             day,
             day_checked: day,
             buildings_extent: extent_of(tile.buildings.iter().flat_map(corners_of)),
+            building_extents: (tile.buildings.iter())
+                .map(|building| extent_of(corners_of(building)))
+                .collect(),
             buildings: Arc::new(tile.buildings),
             places: Arc::new(tile.places),
             standing: Arc::new(tile.standing),
@@ -3603,9 +3627,12 @@ impl BuiltLayer {
             east_rad: from.longitude_rad.max(to.longitude_rad),
             north_rad: from.latitude_rad.max(to.latitude_rad),
         };
+        // As far as anything hangs over the walls it is on.
+        let near = between.expanded(HANGS_OUT_M / ow_geo::WGS84_A_M / from.latitude_rad.cos());
+        let reaches = |extent: &Option<GeoRect>| extent.is_some_and(|it| it.intersects(&near));
         self.tiles
             .held()
-            .filter(|(_, _, shown)| *shown)
+            .filter(|(_, drawn, shown)| *shown && reaches(&drawn.buildings_extent))
             .flat_map(|(_, drawn, _)| {
                 let met = drawn.awnings.met(start, end).filter_map(|(share, it)| {
                     // What a look begins in is not in its way.
@@ -3629,7 +3656,7 @@ impl BuiltLayer {
                     drawn
                         .buildings_extent
                         .filter(|extent| extent.intersects(&between))
-                        .and_then(|_| wall_between(drawn.standing_buildings(), from, to)),
+                        .and_then(|_| wall_between(drawn.standing_near(near), from, to)),
                 )
             })
             .min_by(f64::total_cmp)
