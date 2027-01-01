@@ -633,6 +633,11 @@ core crate, and any exception to the engineering standards.
 | [1462](1462-players-tell-of-other-players.md) | Players tell of other players |
 | [1463](1463-watching-instead-of-playing.md) | Players watch instead of playing |
 | [1464](1464-places-where-nobody-can-be-harmed.md) | Places where nobody can be harmed |
+| [1470](1470-adapters-own-the-clock-of-what-is-measured.md) | What the parts of a frame take is gathered in the core and timed by the adapter |
+| [1471](1471-versions-are-held-against-each-other-by-turns.md) | Two versions are held against each other on one machine, by turns |
+| [1472](1472-a-long-run-is-judged-by-its-lows.md) | A run of hours is judged by its lowest values |
+| [1473](1473-a-report-of-a-stop-stays-with-the-player.md) | The report of a stop stays on the player's computer |
+| [1474](1474-detail-drops-on-battery.md) | Detail drops while a battery is run down |
 | [1480](1480-a-mod-changes-another-in-its-text.md) | A mod changes another in its text, before anybody is told of either |
 | [1481](1481-events-and-panels-of-mods.md) | Events and panels are lines of a mod, and what comes of them is its script's |
 | [1482](1482-a-bundle-is-a-zip-that-packs-nothing.md) | A bundle is a ZIP archive that packs nothing |

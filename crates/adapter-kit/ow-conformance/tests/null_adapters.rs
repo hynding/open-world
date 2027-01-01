@@ -133,6 +133,13 @@ fn null_voice() {
 }
 
 #[test]
+fn a_device_that_does_nothing() {
+    conformance::check_device(&mut ow_null::NullDevice::new())
+        .into_result()
+        .unwrap();
+}
+
+#[test]
 fn files_in_memory() {
     conformance::check_files(&mut ow_null::MemoryFiles::default())
         .into_result()

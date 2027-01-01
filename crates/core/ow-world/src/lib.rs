@@ -12,6 +12,7 @@ mod index;
 mod quality;
 mod region;
 mod resolution;
+mod saver;
 mod streamer;
 mod view;
 
@@ -20,5 +21,6 @@ pub use index::{TilesetIndex, TilesetIndexError};
 pub use quality::{DeviceReport, QualitySettings, QualityTier};
 pub use region::TileRegion;
 pub use resolution::Resolution;
+pub use saver::Saver;
 pub use streamer::{StreamUpdate, StreamerStats, TileStreamer};
 pub use view::View;

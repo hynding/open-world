@@ -12,6 +12,7 @@
 mod animation;
 mod audio;
 mod codec;
+mod device;
 mod dialogue;
 mod files;
 mod geodata;
@@ -34,6 +35,7 @@ mod voice;
 pub use animation::NullAnimation;
 pub use audio::NullAudio;
 pub use codec::NullCodec;
+pub use device::NullDevice;
 pub use dialogue::{NullDialogue, ScriptedDialogue};
 pub use files::MemoryFiles;
 pub use geodata::NullGeodata;

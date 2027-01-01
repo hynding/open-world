@@ -27,7 +27,7 @@ pub use physics::check_physics;
 pub use render::check_render;
 pub use report::{CheckResult, Report};
 pub use system::{
-    ScriptSamples, check_dialogue, check_files, check_nav, check_platform, check_script,
-    check_script_runs, check_task, check_telemetry,
+    ScriptSamples, check_device, check_dialogue, check_files, check_nav, check_platform,
+    check_script, check_script_runs, check_task, check_telemetry,
 };
 pub use voice::{check_echo, check_microphone, check_narrator, check_voice_codec};
