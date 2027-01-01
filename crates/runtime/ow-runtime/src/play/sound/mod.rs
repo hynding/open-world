@@ -12,6 +12,7 @@ mod air;
 mod brought;
 mod camps;
 mod filmed;
+mod gatherings;
 mod mixer;
 mod others;
 mod outings;
@@ -44,7 +45,8 @@ use ow_sound::{EarRules, NoiseKind, Recipe};
 const OWN_WITHIN_M: f64 = 2.5;
 
 /// What goes on longer than its sound is long: it is said anew before that ends.
-const GO_ON: [NoiseKind; 6] = [
+const GO_ON: [NoiseKind; 7] = [
+    NoiseKind::Saws,
     NoiseKind::Winch,
     NoiseKind::Pump,
     NoiseKind::Pours,
@@ -128,6 +130,7 @@ pub struct WorldSound {
     others: others::Others,
     outings: outings::Outings,
     camps: camps::Camps,
+    gatherings: gatherings::Gatherings,
     air: air::Air,
     radios: radio::Radios,
     music: score::Music,
@@ -147,6 +150,7 @@ impl WorldSound {
             others: others::Others::default(),
             outings: outings::Outings::default(),
             camps: camps::Camps::default(),
+            gatherings: gatherings::Gatherings::default(),
             air: air::Air::default(),
             radios: radio::Radios::default(),
             music: score::Music::default(),
@@ -169,6 +173,7 @@ impl WorldSound {
         self.own = own::Own::default();
         self.others = others::Others::default();
         self.outings = outings::Outings::default();
+        self.gatherings = gatherings::Gatherings::default();
         self.air = air::Air::default();
         self.mixer.cut();
     }
@@ -260,6 +265,7 @@ impl WorldSound {
             let has_music = self.radios.has_the_street();
             self.outings.sound(scene, has_music, &mut self.mixer);
             self.camps.sound(scene, &mut self.mixer);
+            self.gatherings.sound(scene, &mut self.mixer);
             squares::sound(scene, &mut self.mixer);
             if self.hearing.score && scene.film.is_none() {
                 let gives_way = has_music || self.mixer.has_other_music(scene.ear.translation);

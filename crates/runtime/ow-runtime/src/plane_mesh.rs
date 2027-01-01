@@ -2,6 +2,7 @@
 
 use crate::apart::Marks;
 use crate::car_mesh::{GLASS, push_face, push_post};
+use crate::loft::{Oval, oval, places_along, push_loft, smoothed};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
@@ -94,6 +95,20 @@ fn push_hull(mesh: &mut MeshData, cuts: &[Cut], middle: Vec3, [top, side, foot]:
     }
 }
 
+/// Adds a body with rounded edges through `cuts`, `square` of which is 1 for ovals and less for
+/// boxes, painted by how far up it is, from -1 to 1.
+fn push_round(mesh: &mut MeshData, cuts: &[Cut], square: f32, paint: impl Fn(f32) -> [f32; 4]) {
+    let ovals: Vec<Oval> = cuts
+        .iter()
+        .map(|(z, half, low, high)| {
+            let (tall, up) = ((high - low) * 0.5, (high + low) * 0.5);
+            oval(*z, (*half, tall), up)
+        })
+        .collect();
+    let ovals = smoothed(&ovals, places_along(&ovals, 3, 2.0));
+    push_loft(mesh, &ovals, (0.0, square), |_, (_, up)| paint(up));
+}
+
 /// Adds a flat wing between two edges, each from its leading to its trailing corner,
 /// `thick` metres thick across `up`.
 pub(crate) fn push_wing(
@@ -143,8 +158,13 @@ pub(crate) fn push_plane(
     } else {
         [0.45, 0.06, 0.05, 1.0]
     };
-    push_hull(mesh, &BODY, Vec3::ZERO, [color, trim, shade(color, 0.85)]);
-    push_hull(mesh, &CABIN, Vec3::ZERO, [GLASS, GLASS, GLASS]);
+    let under = shade(color, 0.85);
+    push_round(mesh, &BODY, 0.66, |up| match up {
+        up if up < -0.45 => under,
+        up if up < 0.25 => trim,
+        _ => color,
+    });
+    push_round(mesh, &CABIN, 0.5, |_| GLASS);
     // The posts of the cabin.
     for side in [-1.0, 1.0] {
         for (z, half) in [(-1.35, 0.47), (-0.4, 0.475), (0.35, 0.465)] {

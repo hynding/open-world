@@ -763,6 +763,12 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         for told in self.wildlife.hold_ground(dt, &watchers, seconds) {
             let words = match told {
+                Told::Calls(species, at) => {
+                    if let Some(kind) = rivals::voice_of(species) {
+                        self.noise.make(kind, at, 0.0);
+                    }
+                    continue;
+                }
                 Told::Strays(species, away_m) => format!(
                     "a {} strays to the ground of a neighbour {away_m:.0} m off",
                     species.name()

@@ -8,6 +8,7 @@
 use super::{Around, CarUnit, PlayServer};
 use crate::ServerContext;
 use crate::play::ground::GroundTiles;
+use ow_destruction::impact_energy_j;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Vec3};
 use ow_nature::{AfloatRules, Loose, Moves, NatureRules, Water};
@@ -35,6 +36,10 @@ const WIND_LIFTS_SHARE: f64 = 0.25;
 const STILL_M_S: f64 = 0.05;
 /// How much more of a car has to be under water than before for a splash, 0 to 1.
 const SPLASH_SHARE: f64 = 0.12;
+
+/// Something loose that falls into the water faster than this splashes, in metres per second: what
+/// is slower only bobs there.
+const PLUNGES_FROM_M_S: f64 = 1.3;
 
 /// What is known of the things in the water, kept as a resource of the server's world for
 /// checks and tools to read.
@@ -218,6 +223,18 @@ impl CarUnit {
     }
 }
 
+/// Where something loose that has just come to the water went in and how hard, in joules, if it
+/// fell fast enough to be heard.
+fn plunge(body: BodyId, loose: &Loose, physics: &dyn PhysicsPort) -> Option<(DVec3, f64)> {
+    let state = physics.body_state(body).ok()?;
+    let at = state.transform.translation;
+    let falls_m_s = -state
+        .linear_velocity
+        .as_dvec3()
+        .dot(at.normalize_or(DVec3::Y));
+    (falls_m_s > PLUNGES_FROM_M_S).then(|| (at, impact_energy_j(loose.mass_kg, falls_m_s)))
+}
+
 impl PlayServer {
     /// One tick of everything loose that the water or the wind has hold of.
     pub(super) fn step_adrift(&mut self, dt: f64, context: &mut ServerContext<'_>) {
@@ -238,14 +255,29 @@ impl PlayServer {
             dt,
         };
         let mut watch = AdriftWatch::default();
-        for prop in &self.props {
+        let mut plunges: Vec<(DVec3, f64)> = Vec::new();
+        for prop in &mut self.props {
             if let Some(loose) = &prop.loose {
-                watch.things += usize::from(here.push(prop.body, loose, true, physics) > 0.0);
+                let was = std::mem::replace(
+                    &mut prop.is_wet,
+                    here.push(prop.body, loose, true, physics) > 0.0,
+                );
+                watch.things += usize::from(prop.is_wet);
+                if prop.is_wet && !was {
+                    plunges.extend(plunge(prop.body, loose, physics));
+                }
             }
         }
-        watch.pieces = self
-            .damage
-            .drift(|body, loose| here.push(body, loose, true, physics) > 0.0);
+        watch.pieces = self.damage.drift(|body, loose, was| {
+            let is_wet = here.push(body, loose, true, physics) > 0.0;
+            if is_wet && !was {
+                plunges.extend(plunge(body, loose, physics));
+            }
+            is_wet
+        });
+        for (at, energy_j) in plunges {
+            self.noise.make(NoiseKind::Splash, at, energy_j);
+        }
         for unit in &mut self.cars {
             if unit.gone {
                 continue;
