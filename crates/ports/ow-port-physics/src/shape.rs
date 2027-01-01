@@ -73,7 +73,9 @@ pub enum Shape {
         /// Radius in metres.
         radius_m: f32,
     },
-    /// A triangle mesh, for static geometry such as buildings.
+    /// A triangle mesh, for static geometry such as buildings. The front of a triangle is the
+    /// side from which its corners go round against the clock. It carries what lies on its
+    /// front; what comes at its back may go through. Rays and sweeps meet both sides.
     TriangleMesh {
         /// Vertex positions in metres.
         vertices: Vec<[f32; 3]>,
@@ -185,5 +187,11 @@ impl Surfaces {
     pub fn restitution(&self, usual: f32) -> f32 {
         let usual = usual.clamp(0.0, 1.0);
         usual + (1.0 - usual) * self.bounce
+    }
+
+    /// The friction, or the restitution, where two surfaces touch: halfway between theirs.
+    /// Engines differ in what they do of themselves, and an adapter asks for this.
+    pub fn between(one: f32, other: f32) -> f32 {
+        f32::midpoint(one, other)
     }
 }

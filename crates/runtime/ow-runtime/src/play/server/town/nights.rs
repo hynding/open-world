@@ -1,6 +1,7 @@
 //! Nights out: people who stand and talk before the bars while those are open late, and more
 //! of them about on the streets near by. What goes on inside is with the tables of a bar.
 
+use super::StreetTurns;
 use super::buskers::{Music, Stage, StageKind, is_in_building, is_on_road, number_of};
 use super::{APPEAR_WITHIN_M, INDOORS_BEYOND_M, Town, is_by_a_car};
 use crate::play::GroundTiles;
@@ -93,14 +94,14 @@ impl Town {
     /// any have.
     pub(super) fn set_bars_out(
         &mut self,
-        (local_hours, outdoor_share): (f64, f64),
+        (local_hours, turns): (f64, &StreetTurns),
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
         world: &mut World,
     ) -> Option<(usize, Geodetic)> {
         let rules = self.nights.rules;
-        let busy = rules.busy(local_hours, outdoor_share);
+        let busy = rules.busy(local_hours, turns.most_outdoors());
         self.nights.busy = busy;
         let night = rules.night(local_hours);
         let hour = local_hours.rem_euclid(24.0);
@@ -121,6 +122,8 @@ impl Town {
                 self.nights.met.remove(&shop);
                 continue;
             }
+            // It may rain on one bar and not on another.
+            let busy = rules.busy(local_hours, turns.at(door).outdoors);
             if busy <= 0.0 || !unit.shop.is_open(hour, &self.economy) {
                 // Whoever stands there as they open sees them come one by one.
                 self.nights.met.insert(shop, 0);

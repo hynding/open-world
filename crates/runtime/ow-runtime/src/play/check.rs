@@ -87,6 +87,7 @@ mod fares;
 mod fence;
 mod fetch;
 mod film;
+mod finds_together;
 mod fire;
 mod fishing;
 mod fixtures;
@@ -317,6 +318,7 @@ pub use fence::{
 };
 pub use fetch::{FetchReport, check_fetch};
 pub use film::{FilmReport, check_film};
+pub use finds_together::{FindsTogetherReport, check_finds_together};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use fixtures::{FixturesReport, check_fixtures};

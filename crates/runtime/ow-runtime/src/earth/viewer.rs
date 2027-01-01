@@ -1344,6 +1344,10 @@ impl EarthViewer {
                 Vec::new()
             };
             let mut notice = session.standing();
+            if self.credits_aside && session.is_only_slow() {
+                // On a phone it would lie over the open list.
+                notice.clear();
+            }
             if notice.is_empty() && CUT_OFF_TOLD_S.contains(&self.cut_off_s) {
                 notice.push_str(CUT_OFF);
             }
@@ -1516,7 +1520,7 @@ impl EarthViewer {
             // What is being typed to say stands where the way does.
             let guidance = match (play.controls.saying(), play.controls.naming()) {
                 (None, None) if play.controls.writing().is_some() => {
-                    format!("Words: {}_", play.controls.writing().unwrap_or_default())
+                    self.maker.asks(play.controls.writing().unwrap_or_default())
                 }
                 (Some(_), _) => String::new(),
                 (None, Some(name)) => format!("Name: {name}_"),
@@ -4650,8 +4654,13 @@ impl ClientModule for EarthViewer {
                     .map_or(0, |status| status.panel.len());
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
-            Hud::fit_lines(&mut own, wide_px);
+            Hud::fit_lines(&mut own, (wide_px, high_px));
             Hud::clear_bars(&mut own, wide_px, text_scale);
+            let is_spelling =
+                (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
+            if is_spelling && !context.on_screen.is_empty() {
+                Hud::leave_to_board(&mut own);
+            }
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
             } else {
@@ -4659,6 +4668,7 @@ impl ClientModule for EarthViewer {
                 let buttons = taken_by(context.on_screen, mirrored);
                 Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
             }
+            Hud::clear_talk(&mut own, wide_px);
             Hud::clear_task(&mut own, wide_px);
             // On a touch screen it goes by the hand, for the buttons are in the way.
             let turned_round = if context.on_screen.is_empty() {

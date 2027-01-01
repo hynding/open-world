@@ -266,6 +266,14 @@ impl Workshop {
         self.draft.is_some() || self.desk.is_some()
     }
 
+    /// What the player is asked while they type something for what they make.
+    pub(crate) fn question(&self) -> &'static str {
+        self.desk
+            .as_ref()
+            .and_then(Desk::question)
+            .unwrap_or("What is it called?")
+    }
+
     /// Whether what the player does is followed, for a mission to be made of it.
     pub(crate) fn is_following(&self) -> bool {
         self.trace.is_some()
@@ -624,7 +632,7 @@ impl Workshop {
                 };
                 offer(
                     match draft.vehicle() {
-                        Some(vehicle) => format!("Vehicle: {}", vehicle.word()),
+                        Some(vehicle) => format!("Vehicle: {}", vehicle.name()),
                         None => "Vehicle: none".to_owned(),
                     },
                     Act::Vehicle,

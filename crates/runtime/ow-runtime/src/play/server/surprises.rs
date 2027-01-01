@@ -26,6 +26,7 @@ use ow_geo::Geodetic;
 use ow_math::SeededRng;
 use ow_port_net::PeerId;
 use ow_traffic::SignalFaultRules;
+use ow_weather::Weather;
 use ow_wildlife::{BeeMood, BeeRules};
 
 /// How often it is looked whether something is to happen, in ticks.
@@ -275,9 +276,9 @@ impl PlayServer {
         context.world.insert_resource(self.surprises.watch.clone());
     }
 
-    /// Whether aeroplanes show figures over the sea after so many seconds of play.
-    pub(super) fn has_air_show(&self, seconds: f64) -> bool {
-        let weather = &self.weather;
+    /// Whether aeroplanes show figures over the sea after so many seconds of play, in such
+    /// weather.
+    pub(super) fn has_air_show(&self, seconds: f64, weather: &Weather) -> bool {
         let wind_m_s = weather.wind_east_m_s.hypot(weather.wind_north_m_s);
         self.surprises.rules.air_show.is_on(
             self.local_hours(seconds),

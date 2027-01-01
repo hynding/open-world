@@ -40,6 +40,7 @@ use super::PlayServer;
 use super::parts::{Shed, fixings_of};
 use super::struck::Oncoming;
 use super::turns::Turns;
+use super::weather::Skies;
 use crate::car_mesh::drawn_size;
 use crate::dates::clock_text;
 use crate::play::GroundTiles;
@@ -81,7 +82,6 @@ use ow_vehicles::{
     BOX_TRUCK_PAINTS, Build, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS,
     VAN_PAINTS,
 };
-use ow_weather::Weather;
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
 pub use pumps::RefuelWatch;
@@ -2067,7 +2067,7 @@ impl Traffic {
         world: &mut World,
         physics: &mut dyn PhysicsPort,
         in_the_way: &[InTheWay],
-        weather: &Weather,
+        skies: &Skies,
         shape: CarShape,
         seconds: f64,
         people: &dyn Fn() -> Vec<DVec3>,
@@ -2797,6 +2797,7 @@ impl Traffic {
                     })
             };
             let mut ahead = ahead.map(|(found, _)| found);
+            let weather = skies.at(car.place.to_ecef());
             let usual = lane.class.speed_m_s()
                 * weather_speed_factor(
                     weather.wetness,
@@ -3276,8 +3277,9 @@ impl PlayServer {
         self.step_fallen_riders(dt, context);
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
-        let (air_c, rain_mm_h) = (self.weather.temperature_c, self.weather.rain_mm_h);
-        let are_out = self.traffic.ice_cream().are_out(hour, air_c, rain_mm_h);
+        let skies = self.skies();
+        let vans = self.traffic.ice_cream();
+        let are_out = skies.any(|sky| vans.are_out(hour, sky.temperature_c, sky.rain_mm_h));
         let (waiting, buying) = (self.who_waits(), self.who_buys());
         self.traffic.see_who_waits(are_out, waiting, buying);
         self.traffic.set_school_run(self.is_school_run(seconds));
@@ -3491,7 +3493,6 @@ impl PlayServer {
                 heading_rad: held.is_car().then(|| ahead.x.atan2(-ahead.z)),
             }
         }));
-        let weather = self.weather;
         let town = &self.town;
         let people = || town.people_at().collect::<Vec<DVec3>>();
         let turned_in = self.traffic.pump_watch.turned_in;
@@ -3505,7 +3506,7 @@ impl PlayServer {
             context.world,
             physics,
             &in_the_way,
-            &weather,
+            &skies,
             shapes.car,
             seconds,
             &people,

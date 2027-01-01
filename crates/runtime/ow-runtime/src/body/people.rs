@@ -748,7 +748,7 @@ fn standing(
         StandIn::Person => walks,
         StandIn::Guarding => walks.guarding(),
         StandIn::Strumming => walks.strumming(turns_rad),
-        StandIn::Dancing => Pose::dancing(turns_rad),
+        StandIn::Dancing => Pose::dancing(turns_rad + manner.beat_rad()),
         StandIn::Drumming => walks.drumming(turns_rad),
         StandIn::BearingFlag | StandIn::Placard => walks.holding(true),
         StandIn::Gowned => walks.holding(false),

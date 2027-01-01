@@ -340,7 +340,16 @@ impl PlayServer {
             "The police have stopped the driver who ran from them.".to_owned()
         });
         if let Some(peer) = thanked {
+            self.surprises.watch.getaways_by_players += 1;
+            // Whoever rode along with them had their share in it, and is given as much.
+            let along: Vec<PeerId> = (self.players.iter())
+                .filter(|(_, player)| self.driver_of(player) == Some(peer))
+                .map(|(peer, _)| *peer)
+                .collect();
             self.is_thanked(peer, context);
+            for friend in along {
+                self.is_thanked(friend, context);
+            }
         }
     }
 
@@ -350,7 +359,6 @@ impl PlayServer {
             return;
         };
         player.inventory.money_cents += cents;
-        self.surprises.watch.getaways_by_players += 1;
         let said = format!(
             "You stopped the driver who ran from the police. They give you {}.",
             ow_inventory::money_text(cents)

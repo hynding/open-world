@@ -9,6 +9,9 @@ use ow_rules::rule_struct;
 const LEAN_PER_S: f64 = 4.0;
 /// Below this speed the brakes hold the bike still, in metres per second.
 const HOLD_SPEED_M_S: f64 = 0.2;
+/// How fast a rider with the feet on the ground pushes a bike back that stands, in metres per
+/// second.
+const WALKS_BACK_M_S: f64 = 0.9;
 /// How fast the ground may fall away under the wheels of a dirt bike and its springs still
 /// follow it down, in metres per second.
 const DIRT_SPRINGS_FOLLOW_M_S: f64 = 0.8;
@@ -487,6 +490,8 @@ pub struct BikeControls {
     pub brake: f64,
     /// Steer right (positive) or left, -1 to 1.
     pub steer: f64,
+    /// How hard the rider pushes it back with their feet once it stands, 0 to 1.
+    pub back: f64,
 }
 
 /// A motorcycle being ridden.
@@ -560,6 +565,7 @@ impl Bike {
         };
         let throttle = unit(controls.throttle);
         let brake = unit(controls.brake);
+        let back = unit(controls.back);
         let steer = if controls.steer.is_finite() {
             controls.steer.clamp(-1.0, 1.0)
         } else {
@@ -602,6 +608,16 @@ impl Bike {
             let velocity = self.velocity();
             east += velocity.x * dt;
             south += velocity.z * dt;
+            if back > 0.0 && self.speed_m_s == 0.0 {
+                // Out from before a wall, which no bike rides back from by itself. It goes no
+                // speed of its own by that.
+                let walked_m = WALKS_BACK_M_S * back * dt;
+                let bars = rules.tightest_turn_per_m(0.0, gravity);
+                self.heading_rad = ow_math::wrap_angle(self.heading_rad - steer * bars * walked_m);
+                let (sin, cos) = self.heading_rad.sin_cos();
+                east -= sin * walked_m;
+                south += cos * walked_m;
+            }
         }
         (east, south)
     }
@@ -629,7 +645,30 @@ mod tests {
         throttle: 1.0,
         brake: 0.0,
         steer: 0.0,
+        back: 0.0,
     };
+
+    #[test]
+    fn whoever_stands_before_a_wall_pushes_the_bike_back_and_round() {
+        let mut bike = Bike::new(0.0);
+        bike.speed_m_s = 6.0;
+        let back = BikeControls {
+            brake: 1.0,
+            back: 1.0,
+            ..BikeControls::default()
+        };
+        let (_, south) = ride(&mut bike, 0.5, back, 0.0);
+        assert!(south < -1.0, "it brakes first: {south}");
+        let (_, south) = ride(&mut bike, 3.0, back, 0.0);
+        assert!((1.5..3.0).contains(&south), "{south} m back");
+        assert_eq!(bike.speed_m_s, 0.0);
+        // With the bars to the right its nose comes round to the left.
+        ride(&mut bike, 2.0, BikeControls { steer: 1.0, ..back }, 0.0);
+        assert!(bike.heading_rad < -0.3, "{}", bike.heading_rad);
+        // Brakes alone hold it.
+        let held = BikeControls { back: 0.0, ..back };
+        assert_eq!(ride(&mut bike, 2.0, held, 0.0), (0.0, 0.0));
+    }
 
     #[test]
     fn it_reaches_100_km_h_in_a_few_seconds_and_tops_out() {
@@ -775,6 +814,7 @@ mod tests {
             throttle: 0.0,
             brake: 1.0,
             steer: 0.0,
+            back: 0.0,
         };
         let (_, south) = ride(&mut bike, 6.0, stop, 0.0);
         assert_eq!(bike.speed_m_s, 0.0);
@@ -798,6 +838,7 @@ mod tests {
             throttle: 0.3,
             brake: 0.0,
             steer: 1.0,
+            back: 0.0,
         };
         ride(&mut bike, 2.0, right, 0.0);
         assert!(bike.heading_rad > 0.5, "{}", bike.heading_rad);
@@ -847,6 +888,7 @@ mod tests {
             throttle: 0.0,
             brake: 1.0,
             steer: 0.0,
+            back: 0.0,
         };
         assert!(after(&moon, 0.0, GO) < after(&earth, 0.0, GO) * 0.25);
         assert!(after(&moon, 20.0, stop) < after(&earth, 20.0, stop) * 0.2);

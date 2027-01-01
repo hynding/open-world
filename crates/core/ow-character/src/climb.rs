@@ -7,8 +7,10 @@ use crate::CharacterRules;
 use crate::motor::{Character, Mode, Surroundings, flat};
 use ow_math::DVec3;
 
-/// How far behind its face the top of something is looked for, in metres.
-const LOOKED_FOR_M: [f64; 6] = [0.05, 0.12, 0.2, 0.3, 0.42, 0.55];
+/// How far behind its face the top of something is looked for, in metres. The first is less
+/// than the thickness of a fence of boards: at its very edge it was up to an engine's
+/// rounding whether the top was there.
+const LOOKED_FOR_M: [f64; 6] = [0.045, 0.12, 0.2, 0.3, 0.42, 0.55];
 /// How far onto what is climbed someone comes to stand, in metres.
 const STANDS_IN_M: f64 = 0.42;
 /// How squarely someone has to go at what they climb, as the cosine of the
