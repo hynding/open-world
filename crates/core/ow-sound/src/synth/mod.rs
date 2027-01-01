@@ -1,10 +1,12 @@
 //! How each sound is made.
 
 mod blows;
+mod crowds;
 mod errands;
 mod fair;
 mod festival;
 mod indoors;
+mod landings;
 mod life;
 mod machines;
 mod moves;
@@ -12,10 +14,12 @@ mod outdoors;
 mod places;
 mod playground;
 mod rails;
+mod rivals;
 mod roadside;
 mod ruin;
 mod steps;
 mod surprises;
+mod timber;
 mod town;
 mod weather;
 
@@ -247,6 +251,23 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         SandalSlap => steps::sandal_slap(),
         BarePat => steps::bare_pat(),
         SoleSqueak => steps::sole_squeak(),
+        FlapMotor => landings::flap_motor(),
+        WheelsLock => landings::wheels_lock(),
+        TyreChirp => landings::tyre_chirp(),
+        SpringsLand => landings::springs_land(),
+        TreeCreaks => timber::tree_creaks(),
+        CrownLands => timber::crown_lands(),
+        ChainSaw => timber::chain_saw(),
+        AirHorn => crowds::air_horn(),
+        Cowbells => crowds::cowbells(),
+        Cameras => crowds::cameras(),
+        ArmMotor => crowds::arm_motor(),
+        Blower => crowds::blower(),
+        VaneSqueak => crowds::vane_squeak(),
+        Yowl => rivals::yowl(),
+        Chitter => rivals::chitter(),
+        Growl => rivals::growl(),
+        Clucks => rivals::clucks(),
 
         Tick => fair::tick(),
         Open => fair::open(),

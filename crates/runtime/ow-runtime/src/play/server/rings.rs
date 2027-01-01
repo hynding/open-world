@@ -507,8 +507,9 @@ impl PlayServer {
         let local_hours = self.local_hours(context.clock.simulated_seconds());
         let day = (local_hours / 24.0).floor() as i64;
         let rules = self.rings.rules;
-        let is_open = (rules.from_hour..rules.until_hour).contains(&local_hours.rem_euclid(24.0))
-            && self.weather.rain_mm_h < RAINED_OFF_MM_H;
+        let is_day = (rules.from_hour..rules.until_hour).contains(&local_hours.rem_euclid(24.0));
+        let skies = self.skies();
+        let is_open = |at: Geodetic| is_day && skies.at(at.to_ecef()).rain_mm_h < RAINED_OFF_MM_H;
         let watchers = self.watchers();
         let away_m = |at: Geodetic| {
             let at = at.to_ecef();
@@ -568,6 +569,7 @@ impl PlayServer {
         let person_m = self.person_size();
         let seed = self.config.weather_seed ^ RINGS_SALT;
         for (index, row) in &mut self.rings.out {
+            let is_open = is_open(row.foot);
             let rests = row.visitor.as_ref().is_some_and(|one| one.on.is_none());
             if !is_open
                 && rests

@@ -10,7 +10,7 @@ use crate::hall::Hall;
 use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, street_lights_in, within_of_stretch};
 use crate::mesh::door_of;
 use crate::street_room::StreetRoom;
-use crate::tile::{BuiltTile, GeoPoint, RoadKind};
+use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{hypot, shorter_2d};
 use std::sync::Arc;
@@ -20,6 +20,10 @@ pub const PARKED_CAR_M: (f64, f64) = (4.6, 1.9);
 /// How far past the edge of the road the middle of a parked car is, in
 /// metres: its side is at the edge, so that traffic has the road.
 const BESIDE_ROAD_M: f64 = 1.05;
+/// How wide a road for more than its residents is at least for a truck to stand on it, and how
+/// far in from its edge the middle of the truck is, in metres.
+const LOADS_ON_FROM_M: f64 = 6.5;
+const TRUCK_HALF_WIDE_M: f64 = 1.3;
 /// The spacing of the places, in metres.
 pub(crate) const EVERY_M: f64 = 6.5;
 /// How much of each end of a road is left clear, in metres, so that drivers
@@ -147,6 +151,17 @@ impl ParkingRoom {
     /// The road with the number `beside`, which it is parked on, may come
     /// nearer than others, as it does where it bends.
     fn fits(&self, at: (f64, f64), heading_rad: f64, beside: Option<usize>) -> bool {
+        self.has_room(at, heading_rad, beside, true)
+    }
+
+    /// The same, for what stands on that road if it is not `off_road`.
+    fn has_room(
+        &self,
+        at: (f64, f64),
+        heading_rad: f64,
+        beside: Option<usize>,
+        off_road: bool,
+    ) -> bool {
         [-0.5, 0.0, 0.5].into_iter().all(|share| {
             let end_m = share * PARKED_CAR_M.0;
             let spot = (
@@ -155,7 +170,8 @@ impl ParkingRoom {
             );
             self.clear
                 .with_room(spot, beside, CLEAR_OF_ROADS_M, CLEAR_OF_TREES_M)
-                && (beside.is_none()
+                && (!off_road
+                    || beside.is_none()
                     || self
                         .clear
                         .with_room(spot, None, CLEAR_OF_BEND_M, CLEAR_OF_TREES_M))
@@ -234,6 +250,31 @@ pub fn parking_places_near(
     places
 }
 
+/// Where a truck can stand for a while to be unloaded, at most `within_m` metres from a point: at
+/// the kerbs of the streets people live in, as [`parking_places_near`] has them, and in the
+/// outer lane of a busier road, whose drivers go round it.
+pub fn loading_places_near(
+    tile: &BuiltTile,
+    room: &ParkingRoom,
+    point: GeoPoint,
+    within_m: f64,
+) -> Vec<ParkingPlace> {
+    let mut places = parking_places_near(tile, room, point, within_m);
+    let near = local(&room.frame, point);
+    let is_near = |_: (usize, bool), _: u32, _: f64, at: (f64, f64)| {
+        shorter_2d(at.0 - near.0, at.1 - near.1, within_m)
+    };
+    let in_lane = |road: &Road| {
+        let has_room = matches!(road.kind, RoadKind::Major | RoadKind::Minor)
+            && f64::from(road.width_m) >= LOADS_ON_FROM_M;
+        has_room.then(|| f64::from(road.width_m) * 0.5 - TRUCK_HALF_WIDE_M)
+    };
+    places_along(tile, room, (&in_lane, false), is_near, |place, _| {
+        places.push(place);
+    });
+    places
+}
+
 /// How far from the middle of a road `width_m` metres wide the middle of a car parked at its
 /// kerb is, in metres.
 pub fn parked_out_m(width_m: f64) -> f64 {
@@ -249,6 +290,25 @@ fn kerb_places(
     tile: &BuiltTile,
     room: &ParkingRoom,
     wanted: impl Fn((usize, bool), u32, f64, (f64, f64)) -> bool,
+    found: impl FnMut(ParkingPlace, f64),
+) {
+    let at_kerb = |road: &Road| {
+        (road.kind == RoadKind::Residential).then(|| parked_out_m(f64::from(road.width_m)))
+    };
+    places_along(tile, room, (&at_kerb, true), wanted, found);
+}
+
+/// How far from the middle of a road something stands, in metres, if it stands by it at all.
+type OutOf<'a> = &'a dyn Fn(&Road) -> Option<f64>;
+
+/// The same for the roads that `out_of` has a distance for: how far from the middle of the road
+/// the middle of whatever stands there is, in metres. `off_road` is whether that is beside the
+/// road and not on it.
+fn places_along(
+    tile: &BuiltTile,
+    room: &ParkingRoom,
+    (out_of, off_road): (OutOf<'_>, bool),
+    wanted: impl Fn((usize, bool), u32, f64, (f64, f64)) -> bool,
     mut found: impl FnMut(ParkingPlace, f64),
 ) {
     if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
@@ -256,9 +316,9 @@ fn kerb_places(
     }
     let mut number = 0;
     for (road_number, road) in tile.roads.iter().enumerate() {
-        if road.kind != RoadKind::Residential {
+        let Some(out_m) = out_of(road) else {
             continue;
-        }
+        };
         let line: Vec<((f64, f64), f64)> = road
             .points
             .iter()
@@ -269,7 +329,6 @@ fn kerb_places(
             _ => 0.0,
         };
         let length_m: f64 = line.windows(2).map(stretch_m).sum();
-        let out_m = parked_out_m(f64::from(road.width_m));
         let mut next_m = CLEAR_OF_ENDS_M + PARKED_CAR_M.0 * 0.5;
         let last_m = length_m - next_m;
         let mut passed_m = 0.0;
@@ -294,7 +353,7 @@ fn kerb_places(
                     number += 1;
                     let heading_rad = faces.0.atan2(faces.1);
                     if !wanted((road_number, side > 0.0), this, next_m, at)
-                        || !room.fits(at, heading_rad, Some(road_number))
+                        || !room.has_room(at, heading_rad, Some(road_number), off_road)
                     {
                         continue;
                     }
@@ -324,7 +383,7 @@ fn kerb_places(
 mod tests {
     use super::*;
     use crate::lights::tests::street;
-    use crate::{Road, RoadPoint, Tree, TreeSpecies, street_lights};
+    use crate::{RoadPoint, Tree, TreeSpecies, street_lights};
 
     /// How far north of the middle of the test street a place is, in metres.
     fn north_m(place: &ParkingPlace) -> f64 {
@@ -347,6 +406,31 @@ mod tests {
             hypot(a.0 - b.0, a.1 - b.1) < 20.0
         });
         assert!(near.len() > 4 && near.iter().eq(of_all), "{}", near.len());
+    }
+
+    #[test]
+    fn trucks_are_unloaded_in_the_outer_lane_of_a_busy_road() {
+        let mut tile = street();
+        let point = places_of(&tile)[10].point;
+        let near =
+            |tile: &BuiltTile| loading_places_near(tile, &ParkingRoom::new(tile), point, 25.0);
+        let at_kerb = near(&tile);
+        let room = ParkingRoom::new(&tile);
+        assert_eq!(at_kerb, parking_places_near(&tile, &room, point, 25.0));
+        for road in &mut tile.roads {
+            road.kind = RoadKind::Major;
+        }
+        let half_m = f64::from(tile.roads[0].width_m) * 0.5;
+        let on_road = near(&tile);
+        assert!(on_road.len() > 3, "{}", on_road.len());
+        for place in &on_road {
+            let out_m = north_m(place).abs();
+            assert!((out_m - half_m + TRUCK_HALF_WIDE_M).abs() < 0.1, "{out_m}");
+        }
+        for road in &mut tile.roads {
+            road.kind = RoadKind::Motorway;
+        }
+        assert!(near(&tile).is_empty());
     }
 
     #[test]

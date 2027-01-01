@@ -265,9 +265,9 @@ impl PlayServer {
     fn runners_come_and_go(&mut self, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
-        let is_open = (HOURS.0..HOURS.1).contains(&hour)
-            && self.weather.rain_mm_h < RAINED_OFF_MM_H
-            && self.laps.rules.enabled >= 0.5;
+        let is_open = (HOURS.0..HOURS.1).contains(&hour) && self.laps.rules.enabled >= 0.5;
+        let skies = self.skies();
+        let is_dry = |oval: &Oval| skies.at(oval.middle.to_ecef()).rain_mm_h < RAINED_OFF_MM_H;
         let turn = (hour / RUN_FOR_H).floor() as i64;
         let players: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
         let nearest_m = |oval: &Oval| {
@@ -282,7 +282,7 @@ impl PlayServer {
             let oval = self.laps.oval(one.tile, one.index);
             let stays = is_open
                 && one.turn == turn
-                && oval.is_some_and(|oval| nearest_m(oval) < OUT_WITHIN_M * 1.5);
+                && oval.is_some_and(|oval| is_dry(oval) && nearest_m(oval) < OUT_WITHIN_M * 1.5);
             if !stays {
                 for (_, entity) in &one.runners {
                     context.world.despawn(*entity);
@@ -293,8 +293,9 @@ impl PlayServer {
         let next = self
             .laps
             .all()
-            .filter(|(tile, index, _)| {
+            .filter(|(tile, index, oval)| {
                 is_open
+                    && is_dry(oval)
                     && out.len() < MOST_TRACKS
                     && !out
                         .iter()

@@ -5,11 +5,13 @@
 //! it, lets both down again and lands. Another lands with the wheels up: the jet slides on
 //! its belly and is wrecked, and they get out.
 
+use super::strike::heard;
 use super::traversal::{drawn_as, walk_to};
 use super::{Coast, Moment, Session, expect};
 use crate::play::{Yard, YardKind};
 use ow_port_physics::PhysicsPort;
 use ow_session::{FlownRigging, PlayerActivity, StandIn};
+use ow_sound::NoiseKind;
 
 /// Where the jet waits, in metres east and north of the start, and which way it faces, in
 /// radians clockwise from north.
@@ -290,6 +292,9 @@ pub fn check_jet(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<JetReport
     let still = session.until("braking", 90.0, |m| m.speed_m_s < 0.5)?;
     expect(still.activity == Flying && still.health > 0.99, || {
         format!("the landing did not go well: {still:?}")
+    })?;
+    expect(heard(&session, NoiseKind::TyreChirp) > 0, || {
+        "nothing is heard of the wheels on the runway".to_owned()
     })?;
     let landed_at_m_s = down.speed_m_s;
     session.set(|input| (input.forward, input.use_presses) = (0.0, input.use_presses + 1));

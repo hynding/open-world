@@ -14,7 +14,7 @@ use ow_built::{BuiltMesh, BuiltTile};
 use ow_geo::TileId;
 use ow_math::DVec3;
 use ow_port_codec::CodecPort;
-use ow_port_physics::{ShapeMaker, ShapePacker};
+use ow_port_physics::{Shape, ShapeMaker, ShapePacker};
 use ow_port_render::{MeshData, MeshPacker, MeshSender, ReadyMesh, TextureData, TextureFormat};
 use ow_port_task::{Errand, TaskId, TaskPort};
 use ow_sound::Recipe;
@@ -38,6 +38,8 @@ pub(crate) const TOWN: &str = "town";
 /// Work out what there is to run into in a terrain tile and in a built one.
 pub(crate) const SOLID_GROUND: &str = "solid ground";
 pub(crate) const SOLID_TOWN: &str = "solid town";
+/// Makes a mesh ready to run into.
+pub(crate) const SOLID_THING: &str = "solid thing";
 
 /// How urgent pictures and sounds are. Nothing is drawn before the first are
 /// there, and the second take little and are heard at once.
@@ -72,6 +74,7 @@ pub fn run_errand(name: &str, input: &[u8], tools: &Tools<'_>) -> Option<Vec<u8>
         TOWN => crate::earth::town_errand(input, tools.meshes.as_ref()),
         SOLID_GROUND => crate::play::solid_errand::<TerrainTile>(input, tools.shapes.as_ref()?),
         SOLID_TOWN => crate::play::solid_errand::<BuiltTile>(input, tools.shapes.as_ref()?),
+        SOLID_THING => solid_thing(input, tools.shapes.as_ref()?),
         GLOBE_CLOUDS => crate::earth::cloud_strip(input),
         _ => draw(name),
     }
@@ -117,6 +120,29 @@ pub(crate) fn send_solid(task: &mut dyn TaskPort, name: &'static str, input: Vec
             run: Box::new(|_| Vec::new()),
         },
     )
+}
+
+/// What the errand [`SOLID_THING`] goes by, for a shape that is a mesh.
+pub(crate) fn solid_thing_input(shape: &Shape) -> Option<Vec<u8>> {
+    let Shape::TriangleMesh { vertices, indices } = shape else {
+        return None;
+    };
+    let mesh = MeshData {
+        positions: vertices.clone(),
+        indices: indices.clone(),
+        ..MeshData::default()
+    };
+    let mut writer = ByteWriter::new();
+    put_mesh(&mut writer, DVec3::ZERO, &mesh);
+    Some(writer.into_bytes())
+}
+
+fn solid_thing(input: &[u8], (make_ready, packer): &Shapes) -> Option<Vec<u8>> {
+    let (_, mesh) = mesh(&mut ByteReader::new(input)).ok()?;
+    (packer.pack)(&make_ready(Shape::TriangleMesh {
+        vertices: mesh.positions,
+        indices: mesh.indices,
+    }))
 }
 
 /// What came of an errand that [`send`] sent off: nothing at all if it failed.

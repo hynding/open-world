@@ -7,6 +7,7 @@ use super::{
     STICK_REST_PERCENT, Settings, TEXT_PERCENT, TILT_FULL_DEG, TRIGGER_REST_PERCENT, Tilting,
     Units, VIEW_DEG, VOLUME_PERCENT, after, button_name, percent,
 };
+use crate::deeds::Deeds;
 use crate::devices::{InHand, Learner, Learns, Rig, Rigs};
 use crate::doable::Doable;
 use crate::{DoorStands, SaveSlot, SaveWish, Spelling, StoredGame};
@@ -14,6 +15,8 @@ use ow_port_audio::Outlet;
 use ow_port_platform::{GamepadButton, InputEvent, Key};
 use ow_session::Guise;
 
+/// What the line to the report of the last stop says.
+const STOPPED: &str = "The game stopped by itself last time";
 /// How many keys are on a page of them.
 const KEYS_A_PAGE: usize = 5;
 /// How many things that can be done are on a page.
@@ -36,6 +39,10 @@ enum Page {
     Welcome,
     /// So many pages into what there is to do.
     Todo(usize),
+    /// What the player has done so far.
+    Deeds,
+    /// What they can still come to.
+    Milestones,
     /// How the player looks, by the page of what there is to choose.
     Look(usize),
     /// What the player can do just now, from a number on.
@@ -69,6 +76,10 @@ enum Page {
     Touch,
     /// The buttons of a gamepad, from a number on.
     Buttons(usize),
+    /// How fast the game is, and its battery.
+    Speed,
+    /// What is to become of the report of the last stop.
+    Report,
     /// Waiting for the button for an action, by its place in [`BUTTONS`].
     Button(usize),
 }
@@ -104,6 +115,10 @@ pub enum Pressed {
     LeaveOut,
     /// They were closed to be led to one of the things there are to do, by its place.
     Outing(usize),
+    /// They were closed to have the speed written down.
+    WriteSpeed,
+    /// They were closed to keep the report of the last stop in a file, or to throw it away.
+    Report(bool),
     /// They were closed to leave the game.
     Leave,
 }
@@ -120,7 +135,7 @@ pub(crate) enum Stands {
 
 /// How many outings are on the first page of what there is to do, beside its other lines, and how
 /// many on each page after it.
-pub(crate) const OUTINGS_FIRST: usize = 5;
+pub(crate) const OUTINGS_FIRST: usize = 3;
 const OUTINGS_AFTER: usize = 8;
 
 /// Which outings are on a page, from and up to.
@@ -167,6 +182,8 @@ pub(crate) struct Whereabouts {
     pub(crate) saved: Vec<(StoredGame, String)>,
     /// What there is to do.
     pub(crate) todo: Todo,
+    /// Whether there is a report of why the game stopped by itself the last time.
+    pub(crate) reported: bool,
 }
 
 /// What a line of the way to everything does.
@@ -268,6 +285,16 @@ impl Menu {
         }
     }
 
+    /// The way to the pins, or in its place the one to the report of a stop until the player
+    /// has kept it or thrown it away: a page has nine lines, and the map leads to the pins too.
+    fn pins_or_report(reported: bool, pins: (String, Way)) -> (String, Way) {
+        if reported {
+            (STOPPED.to_owned(), Way::Page(Page::Report))
+        } else {
+            pins
+        }
+    }
+
     /// The lines of the way to everything, with what each does.
     fn ways(&self) -> Vec<(String, Way)> {
         let at = &self.whereabouts;
@@ -303,7 +330,14 @@ impl Menu {
                     ways.push(page("Saved games", Page::Saves));
                 }
                 ways.push(page("Settings: text, sound, controls", Page::Main));
+                if at.reported {
+                    ways.push(page(STOPPED, Page::Report));
+                }
             }
+            (Page::Report, _) => ways.extend([
+                out("Keep the report in a file", Pressed::Report(true)),
+                out("Throw the report away", Pressed::Report(false)),
+            ]),
             (Page::Todo(turned), _) => {
                 match at.todo.steps {
                     _ if turned > 0 => {}
@@ -317,6 +351,11 @@ impl Menu {
                 }
                 if turned == 0 {
                     ways.push(press("Challenges and missions", Key::U));
+                    ways.push(page("What you have done", Page::Deeds));
+                    if at.plays {
+                        // Its messages have a page of it.
+                        ways.push(press("What is on in town, on your phone", Key::N));
+                    }
                 }
                 let (from, to) = outings_of(turned);
                 let outings = at.todo.outings.iter().enumerate();
@@ -354,7 +393,10 @@ impl Menu {
                     ways.push(page("Saved games", Page::Saves));
                 }
                 ways.push(press("Season and weather", Key::Y));
-                ways.push(press("Pins and heights", Key::P));
+                ways.push(Self::pins_or_report(
+                    at.reported,
+                    press("Pins and heights", Key::P),
+                ));
                 ways.push(page("Settings", Page::Main));
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
@@ -372,7 +414,10 @@ impl Menu {
                 if at.plays {
                     ways.push(out("Pictures and films", Pressed::Studio));
                     ways.push(out("Build a place", Pressed::Places));
-                    ways.push(out("Pins and heights", Pressed::Pins));
+                    let pins = out("Pins and heights", Pressed::Pins);
+                    ways.push(Self::pins_or_report(at.reported, pins));
+                } else if at.reported {
+                    ways.push(page(STOPPED, Page::Report));
                 }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
@@ -425,10 +470,15 @@ impl Menu {
             Page::Save(_) => Some(Page::Saves),
             Page::Saves if self.whereabouts.plays => Some(Page::More),
             Page::Todo(turned) if turned > 0 => Some(Page::Todo(turned - 1)),
+            Page::Deeds => Some(Page::Todo(0)),
+            Page::Milestones => Some(Page::Deeds),
             Page::Here(_) | Page::More | Page::Main | Page::Saves | Page::Todo(_) => {
                 Some(self.root)
             }
             Page::Look(_) => Some(Page::More),
+            Page::Report if self.root == Page::Game && self.whereabouts.plays => Some(Page::More),
+            Page::Report => Some(self.root),
+            Page::Speed => Some(Page::Screen),
             Page::Mouse | Page::Gamepad | Page::Touch | Page::Help | Page::Rigs => {
                 Some(Page::Controls)
             }
@@ -517,6 +567,11 @@ impl Menu {
                 },
                 self.ways().into_iter().map(|(words, _)| words).collect(),
             ),
+            Page::Report => (
+                STOPPED,
+                "It says where and why, and nothing of you. Nobody is sent it",
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
             Page::Here(from) => {
                 let (shown, goes_on) = self.doable(from);
                 let mut lines = vec![
@@ -581,6 +636,16 @@ impl Menu {
                     format!("Language: {}", settings.language.name()),
                     format!("Colours easy to tell apart: {}", on(settings.easy_colors)),
                     format!("No flashing lights: {}", on(settings.calm_lights)),
+                    "More for the screen".to_owned(),
+                ],
+            ),
+            Page::Speed => (
+                "Settings: more for the screen",
+                "Choose a line again for its next value",
+                vec![
+                    format!("Show how fast the game is: {}", on(settings.shows_speed)),
+                    format!("Less detail on battery: {}", on(settings.spares_battery)),
+                    "Write the speed to a file".to_owned(),
                     format!(
                         "Corners round what you can use: {}",
                         settings.framing.words()
@@ -793,6 +858,28 @@ impl Menu {
                     .chain(["More keys".to_owned(), "Put every key back".to_owned()])
                     .collect(),
             ),
+            Page::Deeds => {
+                let deeds = &settings.deeds;
+                let mut lines = vec![
+                    "What you have done".to_owned(),
+                    format!("Challenges finished: {}", deeds.challenges),
+                ];
+                lines.extend(deeds.lines());
+                let (reached, all) = (deeds.reached(), Deeds::MILESTONES);
+                lines.push(format!("1 Milestones: {reached} of {all}"));
+                lines.push("0 Back".to_owned());
+                return lines;
+            }
+            Page::Milestones => {
+                let (reached, all) = (settings.deeds.reached(), Deeds::MILESTONES);
+                let mut lines = vec![
+                    "Milestones".to_owned(),
+                    format!("Reached: {reached} of {all}"),
+                ];
+                lines.extend(settings.deeds.goals());
+                lines.push("0 Back".to_owned());
+                return lines;
+            }
             Page::Told(from) => {
                 let mut lines = vec![
                     "What you were told".to_owned(),
@@ -960,6 +1047,7 @@ impl Menu {
             | Page::Game
             | Page::More
             | Page::Saves
+            | Page::Report
             | Page::Save(_) => {
                 return match self.ways().get(number - 1) {
                     Some((_, Way::Out(pressed))) => *pressed,
@@ -991,6 +1079,7 @@ impl Menu {
             (Page::Main, 9) => return Pressed::Spell(Spelling::Saying),
             (Page::Help, 5) => return Pressed::Challenges,
             (Page::Help, 7) => return Pressed::Friends,
+            (Page::Speed, 3) => return Pressed::WriteSpeed,
             _ => self.choose(number, settings),
         }
         Pressed::Open
@@ -1084,13 +1173,14 @@ impl Menu {
             (Page::Main, 3) => self.page = Page::Controls,
             (Page::Main, 4) => self.page = Page::Keys(0),
             (Page::Main, 5) => {
-                // How they look and how far they came with their first steps is not something
-                // to be put right.
+                // How they look, how far they came with their first steps and what they have
+                // done is not something to be put right.
                 *settings = Settings {
                     look: settings.look,
                     character: settings.character.take(),
                     books: settings.books.clone(),
                     first_steps: std::mem::take(&mut settings.first_steps),
+                    deeds: std::mem::take(&mut settings.deeds),
                     ..Settings::default()
                 };
                 "Everything is as it was at first".clone_into(&mut self.said);
@@ -1099,6 +1189,7 @@ impl Menu {
                 settings.narration_percent = after(&NARRATOR_PERCENT, settings.narration_percent);
             }
             (Page::Main, 7) => self.page = Page::Told(0),
+            (Page::Deeds, 1) => self.page = Page::Milestones,
             (Page::Look(page), number) => {
                 let (look, characters) = (self.look(settings), self.characters(settings));
                 match look::choose(page, number, &look, characters) {
@@ -1126,7 +1217,10 @@ impl Menu {
             (Page::Screen, 6) => settings.language = settings.language.next(),
             (Page::Screen, 7) => settings.easy_colors = !settings.easy_colors,
             (Page::Screen, 8) => settings.calm_lights = !settings.calm_lights,
-            (Page::Screen, 9) => settings.framing = settings.framing.next(),
+            (Page::Screen, 9) => self.page = Page::Speed,
+            (Page::Speed, 1) => settings.shows_speed = !settings.shows_speed,
+            (Page::Speed, 4) => settings.framing = settings.framing.next(),
+            (Page::Speed, 2) => settings.spares_battery = !settings.spares_battery,
             (Page::Sound, 1) => louder(&mut volumes.effects),
             (Page::Sound, 2) => louder(&mut volumes.ambience),
             (Page::Sound, 3) => louder(&mut volumes.music),
@@ -1469,6 +1563,60 @@ mod tests {
             names: vec![(Key::M, "M".to_owned())],
             saved: Vec::new(),
             todo: Todo::default(),
+            reported: false,
+        }
+    }
+
+    #[test]
+    fn the_speed_is_shown_and_written_down() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        press(&mut menu, &mut settings, &[Key::Digit1, Key::Digit9]);
+        assert_eq!(menu.lines(&settings)[2], "1 Show how fast the game is: off");
+        press(&mut menu, &mut settings, &[Key::Digit1, Key::Digit2]);
+        assert!(settings.shows_speed && !settings.spares_battery);
+        let pressed = press(&mut menu, &mut settings, &[Key::Digit3]);
+        assert_eq!(pressed, Pressed::WriteSpeed);
+        press(&mut menu, &mut settings, &[Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[0], "Settings: screen");
+    }
+
+    #[test]
+    fn a_report_of_a_stop_is_kept_or_thrown_away() {
+        for plays in [true, false] {
+            let mut settings = Settings::default();
+            let door = if plays {
+                DoorStands::Inside
+            } else {
+                DoorStands::Outside
+            };
+            let mut at = whereabouts(plays, door, true);
+            let mut menu = Menu::new().at_game(at.clone());
+            let without = [menu.lines(&settings), {
+                press(&mut menu, &mut settings, &[Key::Digit9]);
+                menu.lines(&settings)
+            }];
+            assert!(!without.concat().iter().any(|line| line.contains(STOPPED)));
+            at.reported = true;
+            let mut menu = Menu::new().at_game(at);
+            let is_there = |menu: &Menu| {
+                let lines = menu.lines(&Settings::default());
+                let line = lines.iter().find(|line| line.ends_with(STOPPED));
+                line.map(|line| line.as_bytes()[0] - b'0')
+            };
+            if is_there(&menu).is_none() {
+                press(&mut menu, &mut settings, &[Key::Digit9]);
+            }
+            let number = is_there(&menu).unwrap();
+            let key = [Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4]
+                .into_iter()
+                .chain([Key::Digit5, Key::Digit6, Key::Digit7, Key::Digit8])
+                .nth(usize::from(number) - 1);
+            press(&mut menu, &mut settings, &[key.unwrap()]);
+            assert_eq!(menu.lines(&settings)[0], STOPPED);
+            let kept = press(&mut menu.clone(), &mut settings, &[Key::Digit1]);
+            assert_eq!(kept, Pressed::Report(true));
+            let gone = press(&mut menu, &mut settings, &[Key::Digit2]);
+            assert_eq!(gone, Pressed::Report(false));
         }
     }
 
@@ -1713,8 +1861,10 @@ mod tests {
         press(&mut menu, &mut settings, &[Key::Digit6]);
         let lines = menu.lines(&settings);
         assert_eq!(lines[2], "1 Take the first steps");
-        assert_eq!(lines[4], "3 Outing 0: 210 m");
-        let led = press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(lines[4], "3 What you have done");
+        assert_eq!(lines[5], "4 What is on in town, on your phone");
+        assert_eq!(lines[6], "5 Outing 0: 210 m");
+        let led = press(&mut menu, &mut settings, &[Key::Digit6]);
         assert_eq!(led, Pressed::Outing(1));
         // While first steps are taken there are the most lines, which still fit.
         let mut menu = open(Stands::On);
@@ -1722,18 +1872,43 @@ mod tests {
         assert_eq!(menu.lines(&settings).len(), 12);
         // The others are on pages of their own, and 0 goes back a page.
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        assert_eq!(menu.lines(&settings)[2], "1 Outing 5: 210 m");
+        assert_eq!(menu.lines(&settings)[2], "1 Outing 3: 210 m");
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let last = press(&mut menu, &mut settings, &[Key::Digit2]);
+        let last = press(&mut menu, &mut settings, &[Key::Digit4]);
         assert_eq!(last, Pressed::Outing(14));
         press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
         let left_out = press(&mut menu, &mut settings, &[Key::Digit1]);
         assert_eq!(left_out, Pressed::LeaveOut);
         let challenges = press(&mut menu, &mut settings, &[Key::Digit3]);
         assert_eq!(challenges, Pressed::Press(Key::U));
+        let mut menu = open(Stands::Off);
+        let phone = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit4]);
+        assert_eq!(phone, Pressed::Press(Key::N));
         // How far somebody came stays when everything is set back.
         settings.first_steps.begin();
+        settings.deeds.on_foot_m = 6_000;
         press(&mut Menu::new(), &mut settings, &[Key::Digit5]);
         assert!(settings.first_steps.is_on());
+        assert_eq!(settings.deeds.on_foot_m, 6_000);
+    }
+
+    #[test]
+    fn what_was_done_is_read_in_the_menu() {
+        let mut settings = Settings::default();
+        settings.deeds.on_foot_m = 6_300;
+        settings.deeds.played_s = 7_500;
+        let mut menu = Menu::new().at_game(whereabouts(true, DoorStands::Inside, false));
+        press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit3]);
+        let lines = menu.lines(&settings);
+        assert_eq!((lines[0].as_str(), lines.len()), ("What you have done", 12));
+        assert_eq!(lines[2], "Played: 2 h 5 min");
+        assert_eq!(lines[3], "On foot: 6.3 km");
+        assert_eq!(lines[10], "1 Milestones: 1 of 27");
+        press(&mut menu, &mut settings, &[Key::Digit1]);
+        let lines = menu.lines(&settings);
+        assert_eq!((lines[0].as_str(), lines.len()), ("Milestones", 12));
+        assert_eq!(lines[2], "Go 42 km on foot: 15%");
+        press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[0], "Things to do");
     }
 }

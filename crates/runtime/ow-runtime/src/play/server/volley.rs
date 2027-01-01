@@ -533,9 +533,8 @@ impl PlayServer {
     ) {
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
-        let open = self.courts.rules.enabled >= 0.5
-            && (HOURS.0..HOURS.1).contains(&hour)
-            && self.weather.rain_mm_h < RAINED_OFF_MM_H;
+        let open = self.courts.rules.enabled >= 0.5 && (HOURS.0..HOURS.1).contains(&hour);
+        let skies = self.skies();
         let person = self.person_appearance();
         let mut news = News {
             told: Vec::new(),
@@ -546,6 +545,8 @@ impl PlayServer {
             },
         };
         for index in 0..self.courts.courts.len() {
+            let middle = (self.courts.courts.get(index)).map(|court| court.placed.middle.to_ecef());
+            let open = open && middle.is_some_and(|at| skies.at(at).rain_mm_h < RAINED_OFF_MM_H);
             self.show_or_clear(index, open, &person, context);
             self.play_court(index, inputs, dt, &person, context, &mut news);
         }

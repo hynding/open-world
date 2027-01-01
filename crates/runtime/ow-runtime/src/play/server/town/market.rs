@@ -6,6 +6,7 @@
 
 use super::booths::Booths;
 use super::buskers::{Music, Stage, StageKind, is_in_one, is_looked_at, number_of};
+use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, POPULATE_EVERY_TICKS, Person,
     Premises, ShopUnit, Stretch, Town, VANISH_BEYOND_M, apart, offset,
@@ -175,14 +176,21 @@ fn is_driven(roads: &[&Stretch], at: Geodetic) -> bool {
 }
 
 impl Town {
+    /// Whether a stall of a market, held now or not, has its place within so many metres.
+    pub(in crate::play::server) fn has_market_at(&self, at: Geodetic, within_m: f64) -> bool {
+        let mut stalls = (self.markets.iter())
+            .filter_map(|market| self.shops.get(market.stalls.clone()))
+            .flatten();
+        stalls.any(|stall| is_within(at, stall.counter, within_m))
+    }
+
     /// Puts the stalls out in the markets near `players` that are to be held,
     /// and takes them in after it. Nobody sees either happen. Returns how
     /// many stalls were put out and where, if any were. None is put where one of `stages` or
     /// its crowd is. At a festival they sell its food, and some places are left to booths.
     pub(super) fn set_markets_out(
         &mut self,
-        is_held: bool,
-        festival: Option<Festival>,
+        turns: &StreetTurns,
         stages: &[Stage],
         players: &[DVec3],
         physics: &mut dyn PhysicsPort,
@@ -194,6 +202,9 @@ impl Town {
                 continue;
             };
             let stalls = market.stalls.clone();
+            let first = self.shops.get(stalls.start).map(|unit| unit.counter);
+            let turn = first.map(|at| *turns.at(at.to_ecef())).unwrap_or_default();
+            let (is_held, festival) = (turn.has_market, turn.festival.map(|held| held.festival));
             let near_m = self
                 .shops
                 .get(stalls.clone())
@@ -223,7 +234,6 @@ impl Town {
                 market.seen = (near_m < APPEAR_WITHIN_M).then_some(is_held);
             }
             if puts_out {
-                let first = self.shops.get(stalls.start).map(|unit| unit.counter);
                 put_out = first.map(|at| (stalls.len(), at));
                 self.stock_for(index, festival);
                 let solid = self.put_stalls_out(stalls, (stages, festival), physics, world);

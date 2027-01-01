@@ -252,6 +252,7 @@ pub(crate) fn bike_controls(input: &PlayerInput) -> BikeControls {
         throttle: f64::from(input.forward.max(0.0)),
         brake: f64::from((-input.forward).max(0.0)).max(key(input.jump)),
         steer: f64::from(input.right),
+        back: f64::from((-input.forward).max(0.0)),
     }
 }
 

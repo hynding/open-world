@@ -13,6 +13,7 @@
 use super::PlayServer;
 use super::breach::Moving;
 use super::damage::Damage;
+use crate::errands;
 use crate::landmarks::Kept;
 use crate::mods::Added;
 use crate::pieces::pieces_mesh;
@@ -24,8 +25,10 @@ use ow_destruction::{
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
-use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
-use ow_port_task::{TaskId, TaskOutput};
+use ow_port_physics::{
+    BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker, ShapePacker,
+};
+use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::Severity;
 use ow_session::PrimitiveShape;
 use ow_sound::NoiseKind;
@@ -135,6 +138,60 @@ struct Made {
     works: Option<Arc<Works>>,
 }
 
+/// A landmark whose shapes helpers of a page make ready, apart from the frames.
+struct Shaping {
+    /// Each shape is as it was until it is ready. One that is never sent back is made ready
+    /// when its body is.
+    made: Made,
+    /// What is under way, and the place of its shape among them: an errand first, and then the
+    /// job that reads what it brought.
+    jobs: Vec<(TaskId, usize)>,
+}
+
+impl Shaping {
+    /// Sends off every shape of a landmark.
+    fn begin(made: Made, task: &mut dyn TaskPort) -> Self {
+        let inputs = made.shapes.iter().enumerate();
+        let inputs =
+            inputs.filter_map(|(at, (_, shape))| Some((at, errands::solid_thing_input(shape)?)));
+        let jobs = inputs
+            .map(|(at, input)| (errands::send_solid(task, errands::SOLID_THING, input), at))
+            .collect();
+        Self { made, jobs }
+    }
+
+    /// Takes what came of a job, if it is one of these. Gives it back if not.
+    fn take(
+        &mut self,
+        (job, output): (TaskId, TaskOutput),
+        packer: Option<&ShapePacker>,
+        task: &mut dyn TaskPort,
+    ) -> Option<(TaskId, TaskOutput)> {
+        let Some(place) = self.jobs.iter().position(|(id, _)| *id == job) else {
+            return Some((job, output));
+        };
+        let (_, at) = self.jobs.swap_remove(place);
+        match output.downcast::<Vec<u8>>() {
+            Ok(brought) => {
+                if let Some(packer) = packer.copied() {
+                    let read = move || -> TaskOutput { Box::new((packer.unpack)(&brought)) };
+                    self.jobs
+                        .push((task.spawn(MAKING_PRIORITY, Box::new(read)), at));
+                }
+            }
+            Err(output) => {
+                let ready = output.downcast::<Option<Shape>>().ok();
+                if let Some(ready) = ready.and_then(|ready| *ready)
+                    && let Some((_, shape)) = self.made.shapes.get_mut(at)
+                {
+                    *shape = ready;
+                }
+            }
+        }
+        None
+    }
+}
+
 /// One landmark and its bodies, while it has them.
 struct Standing {
     placed: PlacedLandmark,
@@ -150,6 +207,8 @@ struct Standing {
     tried: bool,
     /// The job that is working its shapes out.
     making: Option<TaskId>,
+    /// What came of it while helpers are making the shapes ready.
+    shaping: Option<Shaping>,
     /// When somebody was last near it while it was broken, in seconds of
     /// play.
     minded_s: Option<f64>,
@@ -179,6 +238,7 @@ impl Standing {
             works: None,
             tried: false,
             making: None,
+            shaping: None,
             minded_s: None,
             put,
         }
@@ -220,6 +280,7 @@ impl Standing {
     fn let_go(&mut self, physics: &mut dyn PhysicsPort) {
         self.tried = false;
         self.making = None;
+        self.shaping = None;
         self.works = None;
         for group in self.groups.drain(..) {
             if let Some(body) = group.body {
@@ -527,16 +588,31 @@ impl PlayServer {
     ) {
         let now_s = context.clock.simulated_seconds();
         let physics = context.ports.physics.as_mut();
-        for (job, output) in finished {
-            let made_for = self
-                .landmarks
-                .standing
-                .iter_mut()
-                .find(|standing| standing.making == Some(job));
-            if let Some(standing) = made_for {
-                standing.making = None;
-                if let Ok(made) = output.downcast::<Made>() {
-                    standing.put_up(*made, physics);
+        let task = context.ports.task.as_mut();
+        let packer = (physics.shape_packer()).filter(|_| task.runs_errands_apart());
+        for done in finished {
+            let mut left = Some(done);
+            for standing in &mut self.landmarks.standing {
+                let Some((job, output)) = left.take() else {
+                    break;
+                };
+                if standing.making == Some(job) {
+                    standing.making = None;
+                    if let Ok(made) = output.downcast::<Made>() {
+                        standing.shaping = Some(if packer.is_some() {
+                            Shaping::begin(*made, task)
+                        } else {
+                            let jobs = Vec::new();
+                            Shaping { made: *made, jobs }
+                        });
+                    }
+                } else if let Some(shaping) = &mut standing.shaping {
+                    left = shaping.take((job, output), packer.as_ref(), task);
+                } else {
+                    left = Some((job, output));
+                }
+                if let Some(shaping) = standing.shaping.take_if(|it| it.jobs.is_empty()) {
+                    standing.put_up(shaping.made, physics);
                 }
             }
         }
@@ -565,6 +641,12 @@ impl PlayServer {
                 standing.tried = true;
                 let make_ready = solid.then(|| physics.shape_maker());
                 if beside && nearest_m > AT_ONCE_WITHIN_M {
+                    // Where helpers do that, it is left as it is here.
+                    let as_it_is = || Arc::new(|shape| shape) as ShapeMaker;
+                    let make_ready = make_ready.map(|make_ready| match packer {
+                        Some(_) => as_it_is(),
+                        None => make_ready,
+                    });
                     let model = Arc::clone(&standing.placed.model);
                     standing.making = Some(context.ports.task.spawn(
                         MAKING_PRIORITY,

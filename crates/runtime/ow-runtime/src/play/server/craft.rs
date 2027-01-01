@@ -35,6 +35,7 @@ use crate::play::lead::{
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Character, Mode, Rope, Surroundings, heading_vector};
 use ow_flight::{Canopy, Flyer, Freefall, HelicopterMake, Jetpack, PlaneMake, heading_of};
+use ow_games::StuntKind;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::GearKind;
 use ow_math::{DQuat, DVec3, Transform, Vec3};
@@ -44,7 +45,7 @@ use ow_port_telemetry::Severity;
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, PlayerActivity, PlayerInput, RideKind, StandIn};
 use ow_terrain::Ground;
-use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Paddleboard, Parts, Sub, Windsurfer};
+use ow_vehicles::{Bike, Boat, Dinghy, Held, JetSki, Paddleboard, Parts, Sub, Windsurfer};
 
 /// A player is offered to shut a jetpack off no higher above what is under them than this, in
 /// metres.
@@ -330,6 +331,15 @@ fn ray(around: &Around<'_>, from: DVec3, direction: DVec3, reach_m: f64) -> Opti
 /// How fast someone goes sideways through the air when they are on their way
 /// somewhere and not just falling, in metres per second.
 const TRACKS_FROM_M_S: f64 = 8.0;
+/// Whoever is in an aircraft lower than this is not offered to jump out of it, in metres.
+const JUMPS_FROM_M: f32 = 60.0;
+/// How fast a rider goes who is told how to lift the front wheel until they have done it, in
+/// metres per second: only while they get going, so that nobody is told for the whole way.
+const TELLS_WHEELIE_M_S: std::ops::Range<f64> = 4.0..11.0;
+/// From and up to which share of its working speed a pilot is told that the rotor of a
+/// helicopter on the ground is still getting there.
+const SPINS_FROM: f64 = 0.01;
+const SPUN_UP: f64 = 0.9;
 
 /// A wingsuit opened by someone falling. Its nose goes along their way through
 /// the air if they have one, as after a jump from an aeroplane; else the way
@@ -411,12 +421,21 @@ impl PlayServer {
                         "The tank is empty: come down. Press E to jump out".to_owned()
                     } else if rigging::wants_wheels(&unit.craft, player.above_m) {
                         "Your wheels are up. Press G to lower them before you land".to_owned()
-                    } else if let Some(words) = self.sling_prompt(physics, player) {
+                    } else if let Some(words) = rigging::sink_prompt(&unit.craft, player.above_m) {
                         words.to_owned()
+                    } else if let Some(words) = rigging::lever_prompt(&unit.craft, player.above_m) {
+                        words.to_owned()
+                    } else if let Some(words) = self.sling_prompt(physics, player) {
+                        words
                     } else if let Craft::Helicopter { .. } = unit.craft
-                        && let Some(words) = self.buckets.prompt(unit.entity)
+                        && let Some(words) = self
+                            .buckets
+                            .prompt(unit.entity, player.above_m >= JUMPS_FROM_M)
                     {
                         words.to_owned()
+                    } else if player.above_m < JUMPS_FROM_M {
+                        // So low no parachute opens in time, and nobody should be tempted.
+                        String::new()
                     } else {
                         "Press E to jump out".to_owned()
                     }
@@ -478,7 +497,44 @@ impl PlayServer {
                 }
                 Craft::Skateboard(_) if slow => "Press E to step off".to_owned(),
                 Craft::Skates(_) if slow => "Press E to take them off".to_owned(),
+                Craft::Plane { .. } | Craft::Helicopter { .. }
+                    if let Some((build, parts)) = unit.wear.worn()
+                        && parts.that_are(Held::Off).next().is_some()
+                        && let Some(words) = in_words(build, parts) =>
+                {
+                    if slow {
+                        format!(
+                            "{words}. It may not fly. Press E to {}",
+                            unit.craft.left_by()
+                        )
+                    } else {
+                        format!("{words}. It may not fly")
+                    }
+                }
+                Craft::Helicopter {
+                    ref machine,
+                    wrecked: false,
+                    ..
+                } if (SPINS_FROM..SPUN_UP).contains(&machine.rotor_share) => {
+                    format!(
+                        "The rotor is getting up to speed: {:.0}%. Hold Space to take off",
+                        machine.rotor_share * 100.0
+                    )
+                }
+                _ if let Some(words) = rigging::lever_prompt(&unit.craft, player.above_m) => {
+                    if slow {
+                        format!("{words}, E to {}", unit.craft.left_by())
+                    } else {
+                        words.to_owned()
+                    }
+                }
                 _ if slow => format!("Press E to {}", unit.craft.left_by()),
+                Craft::Bike(_) | Craft::DirtBike(_)
+                    if TELLS_WHEELIE_M_S.contains(&unit.craft.velocity().length())
+                        && player.stunts.bests.of(StuntKind::Wheelie).is_none() =>
+                {
+                    "Hold W and C to lift the front wheel".to_owned()
+                }
                 _ => String::new(),
             });
         }
@@ -554,9 +610,9 @@ impl PlayServer {
     }
 
     /// Whether a player holds on to something, or stands right at a tree to climb, a flower,
-    /// something to play on, an iron cover or a tent. An aircraft is got into from several
-    /// metres away, and what is at hand comes before one that is no nearer than a car would
-    /// have to be.
+    /// something to play on, an iron cover, a tent or a booth with a game. An aircraft is got
+    /// into from several metres away, and what is at hand comes before one that is no nearer
+    /// than a car would have to be.
     fn is_at_something(&self, player: &Player) -> bool {
         player.character.mode == Mode::Climbing
             || self.stands_at_a_tree(player)
@@ -564,6 +620,36 @@ impl PlayServer {
             || self.stands_at_a_plaything(player)
             || self.cover_under(player).is_some()
             || self.stands_by_a_tent(player)
+            || self.is_at_booth(player)
+    }
+
+    /// Room for an aircraft, unless it is where a street market is held: on a street for
+    /// people on foot nothing else is in its way, and its wings would lie over the stalls.
+    fn off_markets(&self, room: Room, clear_m: f64) -> Room {
+        match room {
+            Room::At(at) if self.town.has_market_at(at, clear_m) => Room::Nowhere,
+            room => room,
+        }
+    }
+
+    /// Takes away the aircraft that were parked where a market turned out to be, unless
+    /// somebody has used them: where markets are is known only some time after the streets are.
+    pub(super) fn take_aircraft_off_markets(&mut self, context: &mut ServerContext<'_>) {
+        for index in (0..self.crafts.len()).rev() {
+            let in_the_way = self.crafts.get(index).is_some_and(|unit| {
+                let clear_m = match unit.craft {
+                    Craft::Plane { .. } => PLANE_ROOM_M,
+                    Craft::Helicopter { .. } => HELICOPTER_ROOM_M,
+                    _ => return false,
+                };
+                unit.rider.is_none()
+                    && unit.used_s.is_none()
+                    && self.town.has_market_at(unit.place, clear_m)
+            });
+            if in_the_way {
+                self.send_off_craft(index, context);
+            }
+        }
     }
 
     /// Puts out the aeroplane, the motorcycle, the bicycle, the boat and
@@ -600,7 +686,8 @@ impl PlayServer {
                 .0
                 .is_multiple_of(ROOM_LOOKED_FOR_EVERY_TICKS)
             {
-                let room = self.room_near(at, HELICOPTER_ROOM_M);
+                let room =
+                    self.off_markets(self.room_near(at, HELICOPTER_ROOM_M), HELICOPTER_ROOM_M);
                 self.craft_spawned[5] = room != Room::Unknown;
                 if let Room::At(ground) = room
                     && ground.height_m > sea + 0.5
@@ -637,6 +724,7 @@ impl PlayServer {
                 } else {
                     self.room_near(at, PLANE_ROOM_M)
                 };
+                let room = self.off_markets(room, PLANE_ROOM_M);
                 self.craft_spawned[0] = room != Room::Unknown;
                 // Not in the sea.
                 if let Room::At(ground) = room

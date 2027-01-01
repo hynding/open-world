@@ -263,6 +263,16 @@ impl PropKind {
         Self::HeavyHelicopter,
     ];
 
+    /// What it is called in words that players read.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::JetSki => "jet ski",
+            Self::DirtBike => "dirt bike",
+            Self::HeavyHelicopter => "heavy helicopter",
+            _ => self.word(),
+        }
+    }
+
     /// The kind's name as a scenario file writes it.
     pub fn word(self) -> &'static str {
         match self {

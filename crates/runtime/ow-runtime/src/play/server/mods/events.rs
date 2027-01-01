@@ -77,8 +77,8 @@ pub(super) struct Raised {
 /// What the world was like when it was last looked at: each of these, and for each player.
 #[derive(Debug, Clone, Default)]
 pub(super) struct WorldSeen {
-    world: Option<[bool; 5]>,
-    players: BTreeMap<PeerId, (f64, bool, PlayerActivity)>,
+    world: Option<[bool; 4]>,
+    players: BTreeMap<PeerId, (f64, bool, PlayerActivity, bool)>,
 }
 
 impl Events {
@@ -243,14 +243,15 @@ impl PlayServer {
                 // Drawn whatever comes of it, so that one event does not change the chances
                 // of another.
                 let is_drawn = self.mods.random.next_f64() < event.chance;
-                let is_weather =
-                    event.weather.is_empty() || self.weather.kind.words() == event.weather;
-                let is_time = event.is_hour(self.hour(seconds)) && is_weather;
+                let is_weather = |it: &Player| {
+                    event.weather.is_empty() || it.below.kind.words() == event.weather
+                };
+                let is_time = event.is_hour(self.hour(seconds));
                 let is_seen = || {
                     let players = present.iter().filter_map(|peer| self.players.get(peer));
                     players
                         .into_iter()
-                        .any(|it| self.is_near(index, &event, it))
+                        .any(|it| is_weather(it) && self.is_near(index, &event, it))
                 };
                 if is_drawn && is_time && is_seen() {
                     // It is an event of this mod, and one that goes on is left alone.
@@ -358,14 +359,12 @@ impl PlayServer {
             self.quakes.shaking_m_s() > FELT_M_S,
             self.surges.rise_m() > FLOOD_M,
             !self.power.is_on(),
-            self.weather.rain_mm_h > RAIN_MM_H,
         ];
-        let words: [[&str; 2]; 5] = [
+        let words: [[&str; 2]; 4] = [
             ["fire-out", "fire"],
             ["", "quake"],
             ["flood-over", "flood"],
             ["power-on", "power-off"],
-            ["rain-over", "rain"],
         ];
         let before = self.mods.seen.world.replace(now).unwrap_or(now);
         let world: Vec<&str> = (now.into_iter().zip(before).zip(words))
@@ -384,6 +383,7 @@ impl PlayServer {
                 player.character.health / full,
                 player.character.is_alive(),
                 self.activity(player),
+                player.below.rain_mm_h > RAIN_MM_H,
             );
             let mut told = world.clone();
             if let Some(was) = self.mods.seen.players.insert(*peer, now) {
@@ -394,6 +394,9 @@ impl PlayServer {
                 }
                 if was.2 != now.2 {
                     told.push("activity");
+                }
+                if was.3 != now.3 {
+                    told.push(if now.3 { "rain" } else { "rain-over" });
                 }
             }
             for what in told {

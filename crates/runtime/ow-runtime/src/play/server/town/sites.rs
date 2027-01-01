@@ -17,8 +17,9 @@ use ow_session::{Appearance, Dents, StandIn};
 use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 
-/// What they wear, as linear red, green, blue and alpha.
-const WEARS: [[f32; 4]; 3] = [
+/// What they wear, as linear red, green, blue and alpha. Whoever wears one of these is drawn in
+/// a hard hat, trousers and boots.
+pub(crate) const BUILDER_COLORS: [[f32; 4]; 3] = [
     [0.8, 0.42, 0.02, 1.0],
     [0.55, 0.7, 0.04, 1.0],
     [0.16, 0.2, 0.3, 1.0],
@@ -199,7 +200,8 @@ impl PlayServer {
     fn builders_come_and_go(&mut self, context: &mut ServerContext<'_>) {
         let hours = self.local_hours(context.clock.simulated_seconds());
         let rules = self.town.turnover.rebuild;
-        let works = rules.at_work(hours, self.weather.rain_mm_h);
+        let skies = self.skies();
+        let works_at = |at: Geodetic| rules.at_work(hours, skies.at(at.to_ecef()).rain_mm_h);
         let watchers = self.watchers();
         let near_m = |at: Geodetic| {
             let at = at.to_ecef();
@@ -223,7 +225,9 @@ impl PlayServer {
             .filter(|(key, crew)| {
                 let away_m = near_m(crew.middle);
                 let is_as_was = (sites.get(*key)).is_some_and(|(_, it)| it.stage == crew.stage);
-                !is_as_was || away_m > VANISH_BEYOND_M || (!works && away_m > INDOORS_BEYOND_M)
+                !is_as_was
+                    || away_m > VANISH_BEYOND_M
+                    || (away_m > INDOORS_BEYOND_M && !works_at(crew.middle))
             })
             .map(|(key, _)| *key)
             .collect();
@@ -240,6 +244,7 @@ impl PlayServer {
                 continue;
             }
             let first_seen = !crews.seen.contains_key(key);
+            let works = works_at(*middle);
             seen.insert(*key, works);
             let comes = works && (first_seen || away_m > INDOORS_BEYOND_M);
             if !comes
@@ -260,7 +265,7 @@ impl PlayServer {
                                 .surface_m(at.latitude_rad, at.longitude_rad, at.height_m);
                         at.height_m = on.unwrap_or(at.height_m);
                     }
-                    let color = WEARS[rng.index(WEARS.len())];
+                    let color = BUILDER_COLORS[rng.index(BUILDER_COLORS.len())];
                     let place = Self::person_transform(at, post.heading_rad);
                     Hand {
                         entity: spawn_replicated(context.world, place, look(size, color, false)).0,

@@ -332,6 +332,7 @@ fn every_line_of_the_settings_is_in_every_book() {
     }
     ways.push(vec![Key::Digit3, Key::Digit4, Key::Digit7]);
     ways.push(vec![Key::Digit3, Key::Digit4, Key::Digit8]);
+    ways.push(vec![Key::Digit1, Key::Digit9]);
     // Every curve and every use of tilting.
     for more in 0..4 {
         let sticks = [Key::Digit3, Key::Digit4, Key::Digit3].into_iter();
@@ -694,6 +695,59 @@ fn the_first_hour_is_in_every_book() {
 }
 
 #[test]
+fn whoever_stands_by_a_quarrel_reads_what_to_press_after_what_is_said() {
+    for line in ow_agents::Quarrel::all_lines() {
+        let told = format!("Ana: {line} Press E to step in between them");
+        let said = spanish(&told);
+        assert!(
+            said.ends_with("Pulsa E para ponerte entre los dos"),
+            "{said}"
+        );
+        let line = line.trim_end_matches('.');
+        assert!(!said.contains(line), "{told} is {said}");
+    }
+}
+
+#[test]
+fn what_was_done_is_in_every_book() {
+    use crate::settings::{Menu, Settings};
+    use ow_port_platform::Key;
+    let mut settings = Settings::default();
+    settings.deeds.on_foot_m = 300_000;
+    let mut menu = Menu::new().at_game(crate::settings::Whereabouts {
+        plays: true,
+        ..Default::default()
+    });
+    menu.press(Key::Digit6, &mut settings);
+    menu.press(Key::Digit3, &mut settings);
+    let mut lines = menu.lines(&settings);
+    menu.press(Key::Digit1, &mut settings);
+    lines.extend(menu.lines(&settings));
+    let goals = settings.deeds.goals().into_iter();
+    lines.extend(goals.map(|goal| {
+        let words = goal.split(": ").next().unwrap_or_default().to_owned();
+        format!("Milestone: {words}")
+    }));
+    settings.deeds.challenges = 2;
+    lines.extend(settings.deeds.goals());
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in &lines {
+            let said = language.line(line);
+            for part in line.split(": ") {
+                let words = part
+                    .trim_start_matches(|it: char| it.is_ascii_digit() || it == ' ' || it == '.');
+                let is_word = words.len() > 5
+                    && !words.contains('$')
+                    && !words.starts_with("h ")
+                    && words.contains(' ');
+                assert!(!is_word || !said.contains(words), "{line} is {said}");
+            }
+            assert!(said != *line, "{language:?}: {line}");
+        }
+    }
+}
+
+#[test]
 fn lines_axes_and_the_dogs_ball_are_told() {
     for (text, said) in [
         (
@@ -1018,6 +1072,70 @@ fn the_lists_of_the_globe_the_wheel_and_the_end_of_a_life_are_in_every_book() {
                     "{language:?}: {line} is said {said}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn what_is_on_in_town_is_in_every_book() {
+    let mut lines = crate::play::whats_on_told();
+    lines.extend(
+        [
+            "4 Messages, and what is on in town",
+            "2 What is on in town",
+            "People in the street tell you the way once it is on.",
+        ]
+        .map(str::to_owned),
+    );
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in &lines {
+            assert_ne!(language.line(line), *line, "{language:?}");
+        }
+    }
+    assert_eq!(
+        spanish("Street market: Saturday at 08:00"),
+        "Mercado callejero: el sábado a las 08:00"
+    );
+    assert_eq!(
+        spanish("Lantern Festival: 20 February"),
+        "Festival de los Farolillos: 20 febrero"
+    );
+}
+
+#[test]
+fn a_pilot_is_told_what_to_do_in_every_book() {
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in [
+            "Press F for flaps before you take off",
+            "Press F for flaps before you take off, E to get out",
+            "Press G to fold the wheels away",
+            "Press F twice to take the flaps in",
+            "Press F to take the flaps in",
+            "Press F for more flaps, to land slower",
+            "Let go of A and D to level the wings",
+            "You sink too fast to land. Hold Space to lift the nose",
+            "Press F to let the water bucket down",
+            "Hold W and C to lift the front wheel",
+            "Missing: right wing tip. It may not fly",
+            "Missing: right wing tip. It may not fly. Press E to get out",
+            "An axe clears the fallen tree, or wait for the crew",
+            "The line has parted: fly more gently with a load",
+            "To lift the car go 12 m to the left",
+            "To lift the car go 7 m ahead",
+            "To lift what lies there go 3 m back",
+            "To lift what lies there come 2 m lower",
+            "To lift the car come 5 m lower",
+            "The rotor is getting up to speed: 40%. Hold Space to take off",
+        ] {
+            let said = language.line(line);
+            assert_ne!(said, line);
+            let has_english = [
+                "lift", "ahead", "back", "wheels", "parted", "bucket", "wing", "may not",
+                "rotor is",
+            ]
+            .iter()
+            .any(|word| said.contains(word));
+            assert!(!has_english, "{said}");
         }
     }
 }

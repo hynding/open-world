@@ -28,11 +28,13 @@ pub enum Wares {
     Tools,
     /// Books, toys, things for a home and whatever else is sold.
     General,
+    /// Bottles and glasses on shelves behind a bar.
+    Drinks,
 }
 
 impl Wares {
     /// Every kind.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Clothes,
         Self::Groceries,
         Self::Bakery,
@@ -40,6 +42,7 @@ impl Wares {
         Self::Sport,
         Self::Tools,
         Self::General,
+        Self::Drinks,
     ];
 
     /// What they look like from across the street.
@@ -49,7 +52,7 @@ impl Wares {
             Self::Groceries => Goods::Fruit,
             Self::Bakery | Self::Kitchen => Goods::Food,
             Self::Sport => Goods::Boards,
-            Self::Tools | Self::General => Goods::Shelves,
+            Self::Tools | Self::General | Self::Drinks => Goods::Shelves,
         }
     }
 }
@@ -93,6 +96,9 @@ pub(crate) enum Stand {
 
 const METAL: [[u8; 3]; 4] = [[196, 58, 52], [44, 78, 122], [206, 202, 194], [48, 48, 54]];
 const WOODS: [[u8; 3]; 3] = [[146, 108, 70], [104, 70, 44], [178, 142, 98]];
+const STEEL: [[u8; 3]; 2] = [[190, 192, 196], [150, 156, 162]];
+const DARK: [[u8; 3]; 1] = [[44, 46, 52]];
+const PALE: [[u8; 3]; 2] = [[236, 234, 230], [224, 206, 204]];
 const LEAF: [[u8; 3]; 2] = [[96, 146, 62], [122, 168, 76]];
 const PAPER: [[u8; 3]; 3] = [[236, 230, 216], [214, 200, 172], [222, 150, 158]];
 const ORANGE: [[u8; 3]; 1] = [[222, 118, 32]];
@@ -260,6 +266,15 @@ const TABLEWARE: [Ware; 11] = [
 const BOTTLES: [Ware; 3] = [
     ware(Prop::WineRack),
     ware(Prop::Vase),
+    ware(Prop::WineBottle),
+];
+const BEHIND_THE_BAR: [Ware; 7] = [
+    ware(Prop::WineBottle),
+    tinted(Prop::JuiceBottle, &FRUIT),
+    ware(Prop::WineGlasses),
+    tinted(Prop::Champagne, &METAL),
+    ware(Prop::OliveOil),
+    tinted(Prop::BeerGlass, &YELLOW),
     ware(Prop::WineBottle),
 ];
 const BOARDS: [Ware; 1] = [ware(Prop::BoardRack)];
@@ -442,6 +457,37 @@ const TREASURES: [Ware; 7] = [
     tinted(Prop::Hourglass, &WOODS),
 ];
 
+const SHOE_WALLS: [Ware; 2] = [
+    ware(Prop::TrainersWall),
+    tinted(Prop::HandbagShelves, &WOODS),
+];
+const WORN_ONCE: [Ware; 2] = [
+    tinted(Prop::HandbagShelves, &WOODS),
+    tinted(Prop::WigHeads, &WOODS),
+];
+const LOOSE: [Ware; 1] = [tinted(Prop::LooseGoodsBins, &WOODS)];
+const SERVED: [Ware; 2] = [ware(Prop::SauceStand), tinted(Prop::TrayStand, &WOODS)];
+const PASSED_ON: [Ware; 1] = [tinted(Prop::HeatLampPass, &STEEL)];
+const ON_WHEELS: [Ware; 2] = [
+    tinted(Prop::BicycleWall, &WOODS),
+    tinted(Prop::SportsRack, &STEEL),
+];
+const COLOURS: [Ware; 2] = [
+    ware(Prop::ColourCards),
+    tinted(Prop::WallpaperRolls, &WOODS),
+];
+const KEYS: [Ware; 2] = [
+    tinted(Prop::KeyCutter, &STEEL),
+    tinted(Prop::WallOfGardenTools, &WOODS),
+];
+const SMALL_ANIMALS: [Ware; 2] = [tinted(Prop::HamsterCage, &METAL), ware(Prop::PetBowls)];
+const GUITAR_WALLS: [Ware; 1] = [tinted(Prop::GuitarWall, &WOODS)];
+const TELEVISIONS: [Ware; 1] = [tinted(Prop::TelevisionWall, &DARK)];
+const POLISH: [Ware; 2] = [
+    tinted(Prop::PolishRack, &PALE),
+    tinted(Prop::GreetingCards, &STEEL),
+];
+
 /// How many stands of a shop that sells one thing come first in every such shop. Which of the
 /// others follow is the shop's own.
 const ALWAYS: usize = 2;
@@ -472,6 +518,8 @@ impl Wares {
                 Stand::Pieces(0.0, &DRESSED),
                 Stand::Pieces(0.0, &SHOE_STANDS),
                 Stand::Shelves(0.62, &WORN),
+                Stand::Pieces(0.0, &SHOE_WALLS),
+                Stand::Pieces(0.0, &WORN_ONCE),
             ],
             Self::Groceries => &[
                 Stand::Shelves(0.42, &PACKETS),
@@ -480,6 +528,7 @@ impl Wares {
                 Stand::Shelves(0.42, &DRINKS),
                 Stand::Pieces(0.0, &COLD),
                 Stand::Shelves(0.36, &FOR_THE_HOUSE),
+                Stand::Pieces(0.0, &LOOSE),
             ],
             Self::Bakery => &[
                 Stand::Shelves(0.36, &BAKES),
@@ -491,18 +540,28 @@ impl Wares {
             Self::Kitchen => &[
                 Stand::Shelves(0.62, &BOTTLES),
                 Stand::Shelves(0.42, &TABLEWARE),
+                Stand::Pieces(0.0, &SERVED),
+                Stand::Pieces(0.0, &PASSED_ON),
             ],
             Self::Sport => &[
                 Stand::Pieces(0.0, &BOARDS),
                 Stand::Shelves(0.42, &SPORTS),
                 Stand::Shelves(0.92, &LONG_SPORTS),
                 Stand::Pieces(0.0, &OUTDOORS),
+                Stand::Pieces(0.0, &ON_WHEELS),
             ],
             Self::Tools => &[
                 Stand::Pieces(0.9, &TOOL_BOARDS),
                 Stand::Shelves(0.46, &SMALL_TOOLS),
                 Stand::Pieces(0.0, &REELS),
                 Stand::Pieces(0.0, &FOR_YARDS),
+                Stand::Pieces(0.0, &COLOURS),
+                Stand::Pieces(0.0, &KEYS),
+            ],
+            Self::Drinks => &[
+                Stand::Shelves(0.46, &BEHIND_THE_BAR),
+                Stand::Shelves(0.62, &BOTTLES),
+                Stand::Shelves(0.62, &TABLEWARE),
             ],
             Self::General => &[
                 Stand::Shelves(0.37, &BOOKS),
@@ -522,6 +581,10 @@ impl Wares {
                 Stand::Shelves(0.46, &TREASURES),
                 Stand::Pieces(0.0, &LOUD),
                 Stand::Pieces(0.0, &JEWELS),
+                Stand::Pieces(0.0, &GUITAR_WALLS),
+                Stand::Shelves(0.62, &SMALL_ANIMALS),
+                Stand::Pieces(0.0, &TELEVISIONS),
+                Stand::Pieces(0.0, &POLISH),
             ],
         }
     }
@@ -538,6 +601,7 @@ impl Wares {
                 Stand::Shelves(0.46, &SPORTS),
             ],
             Self::Tools => &[Stand::Shelves(0.46, &SMALL_TOOLS)],
+            Self::Drinks => &[Stand::Shelves(0.46, &BEHIND_THE_BAR)],
             Self::General => &[
                 Stand::Shelves(0.46, &BOOKS),
                 Stand::Shelves(0.46, &DEVICES),

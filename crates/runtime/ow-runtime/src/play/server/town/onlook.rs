@@ -25,6 +25,8 @@ const FROM_FIRE_M: u8 = 15;
 const FROM_WATER_M: u8 = 9;
 const FROM_HURT_M: u8 = 6;
 const FROM_HELPERS_M: u8 = 8;
+/// The same for two who quarrel.
+pub(super) const FROM_QUARREL_M: u8 = 4;
 /// Fires nearer each other than this, in metres, are looked at as one.
 const ONE_FIRE_M: f64 = 30.0;
 /// The most fires that are looked at at once.
@@ -45,6 +47,7 @@ pub(super) fn seen_from(off_m: u8) -> Seen {
         FROM_FIRE_M => Seen::Fire,
         FROM_WATER_M => Seen::Water,
         FROM_HURT_M => Seen::Hurt,
+        FROM_QUARREL_M => Seen::Quarrel,
         _ => Seen::Helpers,
     }
 }
@@ -88,6 +91,7 @@ impl PlayServer {
             let at = at.to_ecef();
             players.iter().any(|eye| eye.distance(at) < SEEN_WITHIN_M)
         };
+        sights.extend(self.town.quarrels_to_see());
         sights.retain(|sight| near(sight.at));
         let windows = self.traffic.windows_that_sell();
         sights.extend(windows.map(|(id, at, faces_rad)| Stage {

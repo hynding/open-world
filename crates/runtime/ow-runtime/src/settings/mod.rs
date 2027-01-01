@@ -28,6 +28,7 @@ pub use touch::{Tilting, TouchProfile};
 pub use units::Units;
 pub use world::{Fate, OwnWorld};
 
+use crate::deeds::Deeds;
 use crate::devices::{Rig, Rigs};
 use crate::first_steps::FirstSteps;
 use crate::play::runs::Race;
@@ -136,6 +137,8 @@ pub struct Settings {
     pub hints_seen: BTreeSet<String>,
     /// How far they have come with their first steps.
     pub first_steps: FirstSteps,
+    /// What they have done so far.
+    pub deeds: Deeds,
     /// Someone who walks against a wall climbs it without being told to.
     pub climbs: bool,
     /// How the player looks, once they have chosen.
@@ -160,6 +163,10 @@ pub struct Settings {
     pub keys: KeyMap,
     /// The steering wheel and the flight stick the game was shown.
     pub rigs: Rigs,
+    /// How fast each part of the game is, is shown while it is played.
+    pub shows_speed: bool,
+    /// Everything is drawn a little coarser while the device runs down its battery.
+    pub spares_battery: bool,
 }
 
 impl Default for Settings {
@@ -187,6 +194,7 @@ impl Default for Settings {
             hints: true,
             hints_seen: BTreeSet::new(),
             first_steps: FirstSteps::default(),
+            deeds: Deeds::default(),
             climbs: false,
             look: None,
             character: None,
@@ -198,6 +206,8 @@ impl Default for Settings {
             narration_percent: 0,
             keys: KeyMap::default(),
             rigs: Rigs::default(),
+            shows_speed: false,
+            spares_battery: true,
         }
     }
 }
@@ -284,6 +294,8 @@ impl Settings {
             ("climbs", bit(self.climbs)),
             ("mouse_looks", bit(self.mouse_looks)),
             ("hints", bit(self.hints)),
+            ("shows_speed", bit(self.shows_speed)),
+            ("spares_battery", bit(self.spares_battery)),
             ("pace_percent", self.pace_percent),
             ("narration_percent", self.narration_percent),
             ("captions", bit(self.hearing.captions)),
@@ -312,6 +324,7 @@ impl Settings {
             let _ = writeln!(text, "hint_seen {word}");
         }
         self.first_steps.write(&mut text);
+        self.deeds.write(&mut text);
         self.keys.write(&mut text);
         self.touch.write(&mut text);
         self.pads.write(&mut text);
@@ -350,7 +363,7 @@ impl Settings {
                 }
                 continue;
             }
-            if self.first_steps.read(name, value) {
+            if self.first_steps.read(name, value) || self.deeds.read(name, value) {
                 continue;
             }
             if name == "language" {
@@ -412,6 +425,8 @@ impl Settings {
                 "climbs" => self.climbs = on,
                 "mouse_looks" => self.mouse_looks = on,
                 "hints" => self.hints = on,
+                "shows_speed" => self.shows_speed = on,
+                "spares_battery" => self.spares_battery = on,
                 "pace_percent" => self.pace_percent = number.clamp(50, 100),
                 "narration_percent" => {
                     let (_, fastest) = NARRATION_PERCENT;
@@ -531,6 +546,8 @@ mod tests {
             race: Race::Last,
             mouse_looks: false,
             hints: false,
+            shows_speed: true,
+            spares_battery: false,
             hints_seen: ["driving", "on_foot"].map(str::to_owned).into(),
             narration_percent: 150,
             ..Settings::default()

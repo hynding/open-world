@@ -150,6 +150,8 @@ pub struct Around {
     /// What stands outdoors near by and makes a sound of its own: what it is and its middle, in
     /// Earth-centred metres.
     pub things: Vec<(Prop, DVec3)>,
+    /// The grills in gardens near by that somebody cooks on now, in Earth-centred metres.
+    pub grills: Vec<DVec3>,
     /// The docks near by.
     pub harbor: Harbor,
     /// The nearest place of a rip current near by, in Earth-centred metres, and how strong it is,
@@ -190,6 +192,7 @@ impl Default for Around {
             fitted_out: Vec::new(),
             works: Vec::new(),
             things: Vec::new(),
+            grills: Vec::new(),
             harbor: Harbor::default(),
             rip: None,
             trees: Vec::new(),

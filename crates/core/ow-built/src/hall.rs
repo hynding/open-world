@@ -23,6 +23,8 @@ use ow_math::polygon::holds_point;
 use ow_math::{DVec3, SeededRng, hypot};
 use ow_props::Prop;
 
+mod rarer;
+
 /// A place, or a way, in metres east and north, or to the right of a door and in from it.
 type Plan = (f64, f64);
 
@@ -49,6 +51,8 @@ const FROM_CORNER_M: f64 = 0.35;
 const FROM_WINDOW_M: f64 = 0.3;
 /// The most things in one room.
 const MOST_PIECES: usize = 84;
+/// How wide the way is that is left to every side of a large thing, in metres.
+const WALK_BY_M: f64 = 1.2;
 /// Where the desk by the door is: how far to the right and in, in metres, and how far behind
 /// its middle whoever works there stands, and before it whoever asks.
 const DESK_AT_M: Plan = (2.4, 3.4);
@@ -602,6 +606,42 @@ impl Room<'_> {
         }
     }
 
+    /// Puts some of what only some halls of a kind have against the walls, at least so far in
+    /// from the door.
+    fn rarer(&mut self, hall: Hall, from_m: f64) {
+        let things = rarer::rarer(hall);
+        let first = self.rng.index(things.len().max(1));
+        let those = things.iter().cycle().skip(first);
+        for (prop, colors) in those.take(things.len().min(rarer::IN_A_ROOM)) {
+            self.line_walls(*prop, colors, (0.5, from_m), 1);
+        }
+    }
+
+    /// Puts one large thing beside the way through the middle of a hall that has room to walk
+    /// round it.
+    fn large_piece(&mut self, hall: Hall) {
+        const SHARES: [f64; 3] = [0.6, 0.7, 0.5];
+        let things = rarer::large(hall);
+        let ((left_m, right_m), deep_m) = self.reach();
+        let first = self.rng.index(things.len().max(1));
+        for (prop, colors) in things.iter().cycle().skip(first).take(things.len()) {
+            let (wide_m, long_m) = (f64::from(prop.size_m().x), f64::from(prop.size_m().z));
+            let aside_m = wide_m * 0.5 + WALK_BY_M;
+            let has_way_round = right_m.min(-left_m) > wide_m + 2.0 * WALK_BY_M
+                && deep_m > long_m + 4.0 * WALK_BY_M;
+            let color = self.pick(colors);
+            let is_put = has_way_round
+                && SHARES.into_iter().any(|share| {
+                    [aside_m, -aside_m]
+                        .into_iter()
+                        .any(|right_m| self.put(*prop, color, (right_m, deep_m * share), false))
+                });
+            if is_put {
+                return;
+            }
+        }
+    }
+
     fn desk(&mut self) {
         let color = self.pick(&WOOD);
         let (right_m, in_m) = DESK_AT_M;
@@ -634,6 +674,7 @@ impl Room<'_> {
                 self.rows(desks, (1.7, 2.3), (from_m, far_m), 0.6);
                 self.line_walls(Prop::PottedPlant, &[PLANT], (3.0, 0.5), 4);
                 self.line_walls(Prop::FilingCabinet, &METAL, (0.5, 3.0), 4);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 5] = [
                     (Prop::Photocopier, &CLEAN),
                     (Prop::WaterCooler, &CLOTH),
@@ -673,6 +714,7 @@ impl Room<'_> {
                 self.line_walls(Prop::CashMachine, &CLOTH, (0.7, 0.3), 2);
                 self.line_walls(Prop::FilingCabinet, &METAL, (0.5, in_m), 3);
                 self.line_walls(Prop::PierPicture, &PAPER, (3.0, 0.5), 3);
+                self.rarer(hall, 3.0);
                 self.one_each(&[(Prop::Safe, &DARK), (Prop::PaperShredder, &METAL)], in_m);
                 let more: [(Prop, &[[u8; 3]]); 3] = [
                     (Prop::GrandfatherClock, &WOOD),
@@ -693,6 +735,7 @@ impl Room<'_> {
                 self.line_walls(Prop::PottedPlant, &[PLANT], (2.4, 0.3), 2);
                 self.line_walls(Prop::DripStand, &CLOTH, (1.0, deep_m * 0.4), 3);
                 self.line_walls(Prop::MedicalTrolley, &CLEAN, (0.8, 2.0), 2);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 6] = [
                     (Prop::Wheelchair, &CLOTH),
                     (Prop::HospitalScales, &METAL),
@@ -724,6 +767,7 @@ impl Room<'_> {
                 self.put(Prop::Font, [186, 180, 168], (-2.1, before_m), false);
                 self.line_walls(Prop::CandleRack, &RED, (1.2, 1.0), 2);
                 self.line_walls(Prop::NoticeBoard, &WOOD, (1.6, 0.2), 1);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 3] = [
                     (Prop::ChurchOrgan, &WOOD),
                     (Prop::HymnBoard, &WOOD),
@@ -755,6 +799,7 @@ impl Room<'_> {
                     in_m += 2.2;
                 }
                 self.line_walls(Prop::WingChair, &CLOTH, (1.0, 1.0), 3);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 5] = [
                     (Prop::Bust, &BRONZE),
                     (Prop::WorldMap, &[[66, 104, 132]]),
@@ -777,6 +822,7 @@ impl Room<'_> {
                 if has_door {
                     self.desk();
                 }
+                self.large_piece(hall);
                 self.line_walls(Prop::Painting, &CLOTH, (2.2, 0.3), 24);
                 let benches = (Prop::WaitingBench, &[[52, 50, 48]][..], true);
                 self.rows(benches, (4.0, 3.6), (from_m, far_m - 1.0), 1.0);
@@ -790,6 +836,7 @@ impl Room<'_> {
                     };
                     self.put(made, color, (right_m, deep_m * in_m + 0.9), false);
                 }
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 6] = [
                     (Prop::DinosaurSkull, &BRONZE),
                     (Prop::SuitOfArmor, &METAL),
@@ -828,6 +875,7 @@ impl Room<'_> {
                 self.line_walls(Prop::Mirror, &[[84, 86, 90]], (1.3, deep_m * 0.4), 8);
                 let end_m = far_m - 1.0;
                 let half_m = from_m + (end_m - from_m) * 0.5;
+                self.large_piece(hall);
                 let runs = (Prop::Treadmill, &[[58, 62, 70]][..], false);
                 self.rows(runs, (1.2, 2.6), (from_m, half_m), 0.8);
                 // Behind them they ride, row and lift.
@@ -837,6 +885,7 @@ impl Room<'_> {
                 self.rows(lifts, (2.4, 6.0), (half_m + 3.2, end_m), 0.8);
                 self.rows(runs, (1.2, 2.6), (half_m + 0.3, end_m), 0.8);
                 self.line_walls(Prop::Lockers, &METAL, (1.25, 0.5), 3);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 5] = [
                     (Prop::PunchingBag, &RED),
                     (Prop::GymBalls, &CLOTH),
@@ -901,6 +950,7 @@ impl Room<'_> {
                 self.line_walls(Prop::LuggageTrolley, &CLOTH, (1.2, 0.5), 2);
                 self.line_walls(Prop::FloorLamp, &PAPER, (2.0, 1.0), 4);
                 self.line_walls(Prop::WingChair, &CLOTH, (1.6, 1.0), 2);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 6] = [
                     (Prop::KeyCabinet, &WOOD),
                     (Prop::GrandfatherClock, &WOOD),
@@ -928,6 +978,7 @@ impl Room<'_> {
                 self.rows(desks, (1.15, 1.35), (first_m, deep_m - 3.2), 0.45);
                 self.line_walls(Prop::Bookcase, &WOOD, (1.3, 0.4), 4);
                 self.line_walls(Prop::Lockers, &CLOTH, (1.25, 0.4), 3);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 5] = [
                     (Prop::WorldMap, &[[66, 104, 132]]),
                     (Prop::NoticeBoard, &WOOD),
@@ -977,6 +1028,7 @@ impl Room<'_> {
                 self.line_walls(Prop::WashBasin, &CLOTH, (0.9, 2.0), 2);
                 self.line_walls(Prop::ShapesPicture, &PAPER, (2.0, 0.3), 3);
                 self.line_walls(Prop::TowelRack, &CLOTH, (1.0, 0.6), 1);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 3] = [
                     (Prop::SunMirror, &BRONZE),
                     (Prop::CoffeeStation, &PALE_WOOD),
@@ -1001,6 +1053,7 @@ impl Room<'_> {
                 self.line_walls(Prop::Lockers, &METAL, (1.3, 1.0), 4);
                 self.line_walls(Prop::OpenShelves, &METAL, (1.2, 1.0), 2);
                 self.line_walls(Prop::NoticeBoard, &WOOD, (1.7, 0.4), 2);
+                self.rarer(hall, 1.0);
                 let more: [(Prop, &[[u8; 3]]); 6] = [
                     (Prop::FireExtinguisher, &RED),
                     (Prop::WorldMap, &[[66, 104, 132]]),

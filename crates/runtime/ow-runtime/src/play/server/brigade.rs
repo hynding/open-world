@@ -11,7 +11,7 @@ use super::medics::{CREW_RUNS_M_S, CREW_WALKS_M_S, Medic, from_here, gets_out_at
 use super::town::apart;
 use super::traffic::Service;
 use crate::ServerContext;
-use ow_destruction::{BrigadeRules, Material, ObjectKind};
+use ow_destruction::{BrigadeRules, ObjectKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_port_telemetry::Severity;
 use ow_session::StandIn;
@@ -24,8 +24,7 @@ const STANDS_OFF_M: f64 = 7.0;
 /// How far from the middle of a fallen tree they kneel to saw it, in metres, and how often and
 /// how hard that is heard, in seconds and joules.
 const SAWS_FROM_M: f64 = 1.1;
-const SAWS_EVERY_S: f64 = 1.2;
-const SAWS_J: f64 = 60.0;
+const SAWS_EVERY_S: f64 = 1.0;
 /// How often it is looked for fires, in ticks.
 const EVERY_TICKS: u64 = 60;
 /// The numbers fire engines have, which no place on a lane is likely to have.
@@ -383,8 +382,8 @@ impl PlayServer {
                 firefighter.hosed_s += dt;
                 if (before_s / SAWS_EVERY_S).floor() < (firefighter.hosed_s / SAWS_EVERY_S).floor()
                 {
-                    let with = NoiseKind::Struck(Material::Steel, Material::Wood);
-                    self.noise.make(with, fire.place.to_ecef(), SAWS_J);
+                    // Two who saw at one tree share the saw.
+                    self.noise.make(NoiseKind::Saws, fire.place.to_ecef(), 0.0);
                 }
                 // Each does half of it.
                 if self.saws_tree(dt * 0.5, context) {

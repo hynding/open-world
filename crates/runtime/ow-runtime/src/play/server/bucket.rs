@@ -91,13 +91,14 @@ impl Buckets {
     }
 
     /// What a pilot is told of the bucket of a flying helicopter, or nothing where there
-    /// are none.
-    pub(super) fn prompt(&self, helicopter: Entity) -> Option<&'static str> {
+    /// are none. Low down, where no parachute opens in time, jumping out is not offered.
+    pub(super) fn prompt(&self, helicopter: Entity, jumps: bool) -> Option<&'static str> {
         if self.rules.enabled < 0.5 {
             return None;
         }
         let bucket = self.hanging.iter().find(|one| one.under == helicopter);
         Some(match bucket {
+            None if !jumps => "Press F to let the water bucket down",
             None => "Press F to let the water bucket down, E to jump out",
             Some(bucket) if bucket.full > EMPTY_SHARE => "Press R to let the water go",
             Some(_) => "Dip the bucket in water. Press F to wind it in",
@@ -147,6 +148,15 @@ impl PlayServer {
         let hangs = |one: &Bucket| one.under == helicopter;
         if let Some(index) = self.buckets.hanging.iter().position(hangs) {
             self.buckets.hanging.remove(index).take_away(context);
+            return true;
+        }
+        let mut crafts = self.crafts.iter();
+        let flown = crafts.find(|unit| unit.entity == helicopter);
+        if flown.is_some_and(|unit| self.has_somebody_on_line(unit.net_id)) {
+            let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((super::sling::ON_LINE.to_owned(), until_s));
+            }
             return true;
         }
         let above_m = self
