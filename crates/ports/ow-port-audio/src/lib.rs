@@ -140,6 +140,17 @@ impl Default for Space {
     }
 }
 
+/// What the player listens with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Outlet {
+    /// Loudspeakers before them: a sound is louder from the one it is nearer to.
+    #[default]
+    Speakers,
+    /// Headphones: each ear is given what it would hear, so that a sound can also come from
+    /// behind or from above.
+    Headphones,
+}
+
 /// What went to the loudspeakers for a while.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Played {
@@ -184,6 +195,13 @@ pub trait AudioPort: Send {
         sample_rate_hz: u32,
         desc: PlayDesc,
     ) -> Result<VoiceHandle, AudioError>;
+    /// The same with two channels, for music: it is fed the sample of the left one and that of
+    /// the right one by turns. It has no position, whatever `desc` says.
+    fn open_wide_stream(
+        &mut self,
+        sample_rate_hz: u32,
+        desc: PlayDesc,
+    ) -> Result<VoiceHandle, AudioError>;
     /// Adds samples, from -1 to 1, to the end of what a stream has to play.
     fn feed_stream(&mut self, stream: VoiceHandle, samples: &[f32]) -> Result<(), AudioError>;
     /// How much a stream has been fed and not yet played, in seconds. An
@@ -195,6 +213,8 @@ pub trait AudioPort: Send {
     fn stop(&mut self, voice: VoiceHandle, fade_out_seconds: f32) -> Result<(), AudioError>;
     /// Sets where the listener is and which way they face.
     fn set_listener(&mut self, transform: Transform, velocity: Vec3);
+    /// Sets what the listener listens with, for every sound that has a position.
+    fn set_outlet(&mut self, outlet: Outlet);
     /// Sets what the listener is surrounded by, for sounds with an echo.
     fn set_space(&mut self, space: Space);
     /// Sets the volume of one mixing group as a linear gain.

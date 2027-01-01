@@ -59,9 +59,9 @@ enum Stage {
     Back,
 }
 
-struct Search {
-    friend: Figure,
-    hiker: Figure,
+pub(super) struct Search {
+    pub(super) friend: Figure,
+    pub(super) hiker: Figure,
     /// The number of the walker, whom their name and looks go by.
     id: u64,
     stage: Stage,
@@ -72,7 +72,7 @@ struct Search {
 /// The search there is, if any.
 #[derive(Default)]
 pub(super) struct Searches {
-    now: Option<Search>,
+    pub(super) now: Option<Search>,
     due: Due,
 }
 

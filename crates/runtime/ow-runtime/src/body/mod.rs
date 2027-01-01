@@ -13,6 +13,7 @@ mod manner;
 mod mesh;
 mod people;
 mod pose;
+mod shoes;
 mod worn;
 
 pub(crate) use coarse::Fineness;

@@ -39,6 +39,7 @@ mod skunk;
 mod snake;
 mod species;
 mod squirrel;
+mod territory;
 
 pub use bay::{Afloat, BayKind, opens_m};
 pub use bees::{BEES_SHOWN, BeeDeed, BeeMood, BeeRules, Swarm, bee};
@@ -68,3 +69,4 @@ pub use skunk::SkunkRules;
 pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use species::{Habitat, Species, WildlifeRules};
 pub use squirrel::{Squirrel, squirrel, squirrel_hides_s, squirrel_shy_m, squirrels_are_out};
+pub use territory::{Stand, TerritoryRules};

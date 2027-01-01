@@ -26,7 +26,7 @@ const OPERATION_BUDGET: u64 = 200_000;
 const ASK_EVERY_TICKS: u64 = 6;
 /// How long something the script said stays in front of the player, in
 /// seconds.
-const SAID_FOR_S: f64 = 8.0;
+pub(super) const SAID_FOR_S: f64 = 8.0;
 /// The longest line a script may say or log, in characters.
 const LONGEST_LINE: usize = 200;
 /// The most values a script may keep for one player.
@@ -395,6 +395,42 @@ impl Host<'_> {
             "kept_for_all" => {
                 let wanted = text(arguments, 0)?;
                 loaded.kept_for_all.get(&wanted).cloned().unwrap_or(Unit)
+            }
+            _ => return self.call_for_events(function, arguments, (index, who)),
+        }))
+    }
+
+    /// The functions of a mod about its events and its panels.
+    fn call_for_events(
+        &mut self,
+        function: &str,
+        arguments: &[ScriptValue],
+        (index, who): (usize, u64),
+    ) -> Result<Option<ScriptValue>, String> {
+        use ScriptValue::{Bool, Unit};
+        let peer = self.peer.ok_or("there is no player yet");
+        let server = &mut *self.server;
+        Ok(Some(match function {
+            "begin_event" => Bool(server.begin_event(index, &text(arguments, 0)?, self.seconds)?),
+            "end_event" => Bool(server.end_event(index, &text(arguments, 0)?)?),
+            "going_on" => Bool(server.is_event_on(index, &text(arguments, 0)?)?),
+            "raise" => {
+                let value = keepable(arguments)?;
+                Bool(server.raise(index, peer?, one_line(arguments)?, value))
+            }
+            "show_panel" => Bool(server.show_panel(index, peer?, &text(arguments, 0)?)?),
+            "close_panel" => {
+                server.close_panel(index, peer?);
+                Unit
+            }
+            "set_words" => {
+                let [panel, part, words] = [0, 1, 2].map(|at| text(arguments, at));
+                server.set_words((index, who), (&panel?, &part?, &words?))?;
+                Unit
+            }
+            "show_board" => {
+                server.show_board(index, peer?, &text(arguments, 0)?);
+                Unit
             }
             _ => return Ok(None),
         }))

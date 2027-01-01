@@ -5,6 +5,7 @@
 //! rules, and not by the physics of the world above. What is seen of the drains is there only
 //! while somebody is in them.
 
+use super::offered::{COVER_M, Sight};
 use super::playground::{AtPlay, On};
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
@@ -44,6 +45,8 @@ const TAKEN_AWAY_M: f64 = 4.0;
 const WAYS: u32 = 24;
 /// How long somebody reads what they have found, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
+/// What is said of a cover that cannot be lifted.
+const HEAVY: &str = "Something heavy stands on the cover.";
 /// How many degrees of latitude are a metre, about, for a first look at what is near.
 const DEGREES_A_M: f64 = 1.0 / 110_000.0;
 const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -277,7 +280,7 @@ impl PlayServer {
     }
 
     /// The iron cover a player stands on: its tile and its place among the covers there.
-    fn cover_under(&self, player: &Player) -> Option<(TileId, usize)> {
+    pub(super) fn cover_under(&self, player: &Player) -> Option<(TileId, usize)> {
         if !self.can_lift_cover(player) {
             return None;
         }
@@ -314,9 +317,15 @@ impl PlayServer {
         nearest.map(|(_, cover)| cover)
     }
 
-    /// Whether a player stands on an iron cover they could lift.
-    pub(super) fn stands_on_a_cover(&self, player: &Player) -> bool {
-        self.cover_under(player).is_some()
+    /// The cover a player could lift.
+    pub(super) fn cover_sight(&self, player: &Player) -> Option<Sight> {
+        let (tile, index) = self.cover_under(player)?;
+        let mut works = self.ground.built_worked();
+        let (_, work) = works.find(|(other, _)| other.id == tile)?;
+        let cover = work.manholes.0.get(index)?;
+        let (latitude_deg, longitude_deg) = (cover.point.latitude_deg, cover.point.longitude_deg);
+        let foot = Geodetic::from_degrees(latitude_deg, longitude_deg, cover.height_m);
+        Some(Sight::spot(foot, 0.0, COVER_M))
     }
 
     /// What the use control would do on an iron cover, or below.
@@ -431,7 +440,13 @@ impl PlayServer {
         let (Some(top), Some(player)) = (top.map(|it| it.top), self.players.get(&peer)) else {
             return false;
         };
-        if is_flooded || self.is_under_something(top, player, physics) {
+        if is_flooded {
+            return true;
+        }
+        if self.is_under_something(top, player, physics) {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((HEAVY.to_owned(), seconds + TOLD_FOR_S));
+            }
             return true;
         }
         let below = Below {
@@ -519,8 +534,7 @@ impl PlayServer {
         };
         if self.is_under_something(top, player, context.ports.physics.as_ref()) {
             if let Some(player) = self.players.get_mut(&peer) {
-                let said = "Something heavy stands on the cover.".to_owned();
-                player.said = Some((said, seconds + TOLD_FOR_S));
+                player.said = Some((HEAVY.to_owned(), seconds + TOLD_FOR_S));
             }
             return;
         }

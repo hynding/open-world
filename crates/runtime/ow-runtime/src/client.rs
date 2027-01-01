@@ -292,7 +292,7 @@ const GOOD_FOR_S: f64 = 30.0;
 
 /// The least time between two messages with the player's controls, in seconds:
 /// a little under a tick of the usual server.
-const INPUTS_EVERY_S: f64 = 1.0 / 62.0;
+pub(crate) const INPUTS_EVERY_S: f64 = 1.0 / 62.0;
 
 /// When controls were last sent over a line.
 #[derive(Debug, Clone, Copy, Default)]
@@ -903,6 +903,8 @@ pub struct Client {
     identity: Option<(String, u64)>,
     /// The invitation it comes with, or empty.
     invitation: String,
+    /// Whether the player only wants to watch others.
+    only_watches: bool,
     /// Whether the server this client is connected to was moved to.
     handed: bool,
     /// Whether a new connection to the same server has yet to come about.
@@ -977,6 +979,7 @@ impl Client {
             running_s: 0.0,
             identity: None,
             invitation: String::new(),
+            only_watches: false,
             handed: false,
             rejoining: false,
             unheard_s: 0.0,
@@ -1024,6 +1027,11 @@ impl Client {
     /// empty one for none.
     pub fn set_invitation(&mut self, invitation: &str) {
         invitation.clone_into(&mut self.invitation);
+    }
+
+    /// Has the player come to the server only to watch others play, or to play.
+    pub fn set_only_watches(&mut self, only_watches: bool) {
+        self.only_watches = only_watches;
     }
 
     /// Sets what a friend needs to come to this server: an address, or a page's, with
@@ -1185,6 +1193,7 @@ impl Client {
             token: *token,
             handed: self.handed,
             invitation: self.invitation.clone(),
+            watches: self.only_watches,
         };
         let _ = self
             .ports
@@ -1482,6 +1491,16 @@ impl Client {
     /// How the player looks: as they chose, or else always the same for their name. Whoever
     /// plays by themselves has none, and goes by the one that a player gets who gives none.
     pub(crate) fn own_look(&self) -> Guise {
+        // Whoever died goes on as somebody else.
+        let somebody = self.status.as_ref().map_or(0, |status| status.somebody);
+        if somebody != 0 {
+            return crate::play::look_of(somebody);
+        }
+        self.chosen_look()
+    }
+
+    /// How the player chose to look, or looks without having chosen.
+    fn chosen_look(&self) -> Guise {
         let own = self.settings.look.unwrap_or_else(|| {
             // By their name, which others may know. The number of the device is theirs alone.
             let name = self
@@ -1543,7 +1562,7 @@ impl Client {
     /// Asks to look so, where that has not been asked for yet.
     fn ask_look(&mut self) {
         let is_in = self.session.welcome.is_some() || self.status.is_some();
-        let wanted = self.own_look();
+        let wanted = self.chosen_look();
         if is_in && self.look_asked != Some(wanted) {
             let ask = GuiseAsk {
                 guise: Some(wanted),
@@ -1600,6 +1619,7 @@ impl Client {
             newest_tick: self.view.newest_tick(),
             since_ms: (self.view.since_newest_s() * 1_000.0).min(1e9) as u32,
             updates: self.view.updates(),
+            checks: self.view.checks(),
         };
         let _ = self
             .ports
@@ -1616,6 +1636,8 @@ impl Client {
             .as_ref()
             .filter(|status| status.activity == PlayerActivity::Driving)
             .filter(|_| self.view.delay_seconds() > 0.0)
+            // What others do is not led by what is pressed here.
+            .filter(|status| status.watches.is_empty())
             .and_then(|status| {
                 self.view.newest_place(status.follow?)?;
                 status.follow
@@ -1683,6 +1705,13 @@ impl Client {
                     kind: StandIn::Seaplane,
                     ..
                 } => Wheels::Floats,
+                Appearance::Figure {
+                    kind: StandIn::Jet, ..
+                } => Wheels::Folding,
+                Appearance::Figure {
+                    kind: StandIn::HeavyHelicopter | StandIn::HeavyHelicopterRunning,
+                    ..
+                } => Wheels::Heavy,
                 Appearance::Figure {
                     kind: StandIn::Horse,
                     ..
@@ -1761,6 +1790,8 @@ impl Client {
             .status
             .as_ref()
             .filter(|_| self.view.delay_seconds() > 0.0)
+            // What others do is not led by what is pressed here.
+            .filter(|status| status.watches.is_empty())
             .and_then(|status| {
                 let going = Going::of(status.activity)?;
                 let own = status.follow?;
@@ -2308,7 +2339,12 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                     })
                 }
                 Appearance::Figure {
-                    kind: kind @ (StandIn::Plane | StandIn::Seaplane | StandIn::Helicopter),
+                    kind:
+                        kind @ (StandIn::Plane
+                        | StandIn::Seaplane
+                        | StandIn::Helicopter
+                        | StandIn::Jet
+                        | StandIn::HeavyHelicopter),
                     size,
                     ground_drop,
                     ..
@@ -2384,9 +2420,21 @@ fn held_at(ahead: &SeenCar, behind: &SeenCar) -> Option<DVec3> {
     })
 }
 
-/// How long what a car has behind it on its hitch is, in metres, or 0 with nothing there.
+/// How much farther back a craft larger than most is seen from, in metres.
+const LARGE_CRAFT_M: f64 = 9.0;
+
+/// How much farther back the camera has to be to see all that somebody drives, in metres: as
+/// far as what a car has behind it on its hitch is long, and more for a large craft.
 pub(crate) fn towed_m(entities: &[ReplicatedEntity], own: NetId) -> f64 {
     let own_car = entities.iter().find(|entity| entity.id == own);
+    if let Some(Appearance::Figure { kind, .. }) = own_car.map(|entity| &entity.appearance)
+        && matches!(
+            kind,
+            StandIn::Jet | StandIn::HeavyHelicopter | StandIn::HeavyHelicopterRunning
+        )
+    {
+        return LARGE_CRAFT_M;
+    }
     let Some(ahead) = own_car.and_then(car_in) else {
         return 0.0;
     };

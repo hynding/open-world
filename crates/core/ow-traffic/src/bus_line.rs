@@ -52,6 +52,11 @@ impl BusLine {
         })
     }
 
+    /// The way it takes, from its first end to its last, in Earth-centred metres.
+    pub fn way(&self) -> &[DVec3] {
+        &self.way
+    }
+
     /// How long the line is, in metres.
     pub fn length_m(&self) -> f64 {
         self.gone_m.last().copied().unwrap_or(0.0)

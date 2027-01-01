@@ -16,6 +16,10 @@
 //! entity, from which it draws the world a little in the past, moving
 //! smoothly between what it was told.
 
+use crate::agreement::{
+    Agreement, Asked, Check, Checks, PART_SUM_BYTES, PARTS_AT_ONCE, PartSum, Sums, entity_sum,
+    look_sum, part_of,
+};
 use crate::{Appearance, Arrivals, Guise, NetId, ReplicatedEntity, Snapshot};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_rules::rule_struct;
@@ -23,14 +27,15 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::collections::{BTreeMap, VecDeque};
 
 /// The version of the update wire format.
-pub const UPDATE_FORMAT_VERSION: u32 = 2;
+pub const UPDATE_FORMAT_VERSION: u32 = 3;
 /// The four bytes an update begins with.
 pub const UPDATE_MAGIC: [u8; 4] = *b"OWUP";
 
 /// The fewest bytes an entry takes on the wire.
 const MIN_ENTRY_BYTES: usize = 1 + 1 + 12 + 8;
 /// The bytes an update takes before its first entry, at most.
-const HEADER_BYTES: usize = 4 + 5 + 10 + 4 + 10 + 24 + 5 + 5;
+const HEADER_BYTES: usize =
+    4 + 5 + 10 + 4 + 10 + 24 + 5 + 5 + 1 + PARTS_AT_ONCE as usize * PART_SUM_BYTES;
 /// In how many updates a client is told to forget an entity.
 const FAREWELLS: u8 = 3;
 /// How many places of an entity a client keeps to move between: enough for the
@@ -83,8 +88,12 @@ rule_struct! {
         /// of a wide screen is about twice as much.
         unseen_rad: 0.0005,
         /// Every entity a client holds is sent again in full at least
-        /// this often, in seconds.
+        /// this often, in seconds, unless the client has said since that
+        /// it holds the same as the server.
         refresh_seconds: 1.0,
+        /// How many sixteenths of what a client holds are compared with
+        /// each update, up to 8. With 0 nothing is.
+        compared: 2.0,
         /// A client forgets an entity it has not heard of for this
         /// long, in seconds.
         keep_seconds: 5.0,
@@ -151,6 +160,9 @@ pub struct Update {
     pub entries: Vec<Entry>,
     /// Entities this client should forget now.
     pub gone: Vec<NetId>,
+    /// Checksums of parts of what the client holds once it has taken in
+    /// everything of this tick.
+    pub sums: Vec<PartSum>,
 }
 
 fn pack(v: f32) -> u16 {
@@ -208,6 +220,16 @@ impl Entry {
         })
     }
 
+    /// The checksum of it for whoever reads it, when it looks as `look` says. Both ends work
+    /// it out from what is on the wire, where some of it is rounded.
+    fn sum(&self, origin_m: DVec3, look: u64) -> u64 {
+        let rounded = |v: f32| unpack(pack(v));
+        let [x, y, z, w] = self.rotation.to_array().map(rounded);
+        let rotation = Quat::from_xyzw(x, y, z, w).normalize();
+        let place_m = origin_m + self.offset_m.as_dvec3();
+        entity_sum(self.id, place_m, rotation, look)
+    }
+
     fn wire_bytes(&self) -> usize {
         let mut w = ByteWriter::new();
         self.write(&mut w);
@@ -236,6 +258,10 @@ impl Update {
         w.varint(self.gone.len() as u64);
         for id in &self.gone {
             w.varint(id.0);
+        }
+        w.u8(self.sums.len().min(usize::from(PARTS_AT_ONCE)) as u8);
+        for sum in self.sums.iter().take(usize::from(PARTS_AT_ONCE)) {
+            sum.write(&mut w);
         }
         w.into_bytes()
     }
@@ -268,6 +294,14 @@ impl Update {
         for _ in 0..count {
             gone.push(NetId(r.varint()?));
         }
+        let count = r.u8()?;
+        if count > PARTS_AT_ONCE {
+            return Err(WireError::UnknownTag(count));
+        }
+        let mut sums = Vec::with_capacity(usize::from(count));
+        for _ in 0..count {
+            sums.push(PartSum::read(&mut r)?);
+        }
         Ok(Self {
             tick,
             tick_hz,
@@ -275,6 +309,7 @@ impl Update {
             origin_m,
             entries,
             gone,
+            sums,
         })
     }
 }
@@ -324,6 +359,13 @@ struct Sent {
     refresh_at: u64,
     /// The tick it was last sent at all.
     told: u64,
+    /// The tick it was last sent in full.
+    shown: u64,
+    /// The last tick of which the client has said that it holds it as it was sent.
+    held: u64,
+    /// The checksums of how it was sent, and of how it looked.
+    sum: u64,
+    look: u64,
     /// Whether it had moved when it was last sent. Where it comes to
     /// rest is sent twice, in case the first is lost.
     moving: bool,
@@ -348,6 +390,9 @@ pub struct PeerView {
     /// more updates it will be told: a farewell is said several times
     /// in case one is lost.
     farewells: BTreeMap<NetId, u8>,
+    /// The checksums of all that was sent.
+    sums: Sums,
+    asked: Asked,
 }
 
 struct Due<'a> {
@@ -451,7 +496,7 @@ impl PeerView {
             // is new to the client again.
             let held = known
                 .map(|(_, sent)| sent)
-                .filter(|sent| tick.saturating_sub(sent.told) < keep_ticks);
+                .filter(|sent| tick.saturating_sub(sent.told.max(sent.held)) < keep_ticks);
             match held {
                 None => due.push(Due {
                     entity,
@@ -505,7 +550,9 @@ impl PeerView {
 
         gone.extend(sent.map(|(id, _)| *id));
         for id in &gone {
-            self.sent.remove(id);
+            if let Some(sent) = self.sent.remove(id) {
+                self.sums.replace(*id, Some(sent.sum), None);
+            }
             self.farewells.insert(*id, FAREWELLS);
         }
         let gone: Vec<NetId> = self.farewells.keys().copied().collect();
@@ -524,6 +571,7 @@ impl PeerView {
             origin_m,
             entries: Vec::new(),
             gone,
+            sums: Vec::new(),
         };
         let room = max_bytes.saturating_sub(HEADER_BYTES + gone.len() * 10);
         let mut updates = vec![blank(gone)];
@@ -551,6 +599,18 @@ impl PeerView {
             }
             used += bytes;
             let before = self.sent.get(&entry.id);
+            let look = match (&entry.look, before) {
+                (Some((scale, appearance, guise)), before) => before
+                    .filter(|_| !due.fresh)
+                    .map_or_else(|| look_sum(*scale, appearance, *guise), |sent| sent.look),
+                (None, Some(sent)) => sent.look,
+                (None, None) => 0,
+            };
+            let sum = entry.sum(origin_m, look);
+            self.sums
+                .replace(entry.id, before.map(|sent| sent.sum), Some(sum));
+            let shown = before.filter(|_| !due.full).map_or(tick, |sent| sent.shown);
+            let held = before.filter(|_| !due.fresh).map_or(0, |sent| sent.held);
             let moving = before.is_some_and(|sent| sent.transform != due.entity.transform);
             let refresh_at = match before {
                 Some(sent) if !due.full => sent.refresh_at,
@@ -565,6 +625,10 @@ impl PeerView {
                     guise: due.entity.guise,
                     refresh_at,
                     told: tick,
+                    shown,
+                    held,
+                    sum,
+                    look,
                     moving,
                     again: due.fresh && self.own == Some(entry.id),
                 },
@@ -573,7 +637,38 @@ impl PeerView {
                 update.entries.push(entry);
             }
         }
+        let parts = self.asked.ask(tick, rules.compared.max(0.0) as u8);
+        if let Some(update) = updates.last_mut() {
+            let sums = parts.into_iter().map(|part| self.sums.of(part));
+            update.sums = sums.collect();
+        }
         updates
+    }
+
+    /// Takes in what the client says of its last checks, at `tick`. What it holds as it was
+    /// sent is not sent in full again for a while, and what it does not hold so is at once.
+    pub fn heard(&mut self, checks: &Checks, tick: u64, rules: &ViewRules, tick_hz: f64) {
+        let refresh_at = tick + (rules.refresh_seconds * tick_hz).max(1.0) as u64;
+        for (asked_at, part, same) in self.asked.answers(checks) {
+            for (id, sent) in &mut self.sent {
+                // What was shown after that is not part of it.
+                if part_of(*id) != usize::from(part) || sent.shown > asked_at {
+                    continue;
+                }
+                if same {
+                    sent.held = sent.held.max(asked_at);
+                    sent.refresh_at = sent.refresh_at.max(refresh_at);
+                } else {
+                    sent.refresh_at = 0;
+                }
+            }
+        }
+    }
+
+    /// How often this client has said that it holds what was sent, and how often that it does
+    /// not.
+    pub fn agreement(&self) -> Agreement {
+        self.asked.agreement()
     }
 }
 
@@ -589,6 +684,9 @@ struct Held {
     appearance: Appearance,
     guise: Option<Guise>,
     samples: VecDeque<Sample>,
+    /// The checksums of how it was last told to be, and of how it looks.
+    sum: u64,
+    look: u64,
     /// The tick of the last update that spoke of it.
     heard: u64,
     /// How many ticks went by since then in which nothing came at all.
@@ -661,6 +759,13 @@ pub struct ClientView {
     /// drawn with, on their way to what `arrivals` says. `None` until something
     /// has come.
     drawn_with: Option<(f64, f64)>,
+    /// The checksums of all that is held.
+    sums: Sums,
+    /// The newest checksums the server has sent and the tick they are of: compared when something
+    /// of a later tick comes, for then all of that tick has come that will.
+    asked: Option<(u64, Vec<PartSum>)>,
+    checks: Checks,
+    agreement: Agreement,
 }
 
 impl Default for ClientView {
@@ -680,6 +785,10 @@ impl Default for ClientView {
             arrivals: Arrivals::default(),
             ticks: VecDeque::new(),
             drawn_with: None,
+            sums: Sums::default(),
+            asked: None,
+            checks: Checks::default(),
+            agreement: Agreement::default(),
         }
     }
 }
@@ -706,6 +815,44 @@ impl ClientView {
         let samples = &self.held.get(&id)?.samples;
         let sample = samples.iter().rev().find(|sample| sample.tick <= tick)?;
         Some((sample.place_m, sample.rotation))
+    }
+
+    /// What came of the last checks of whether it holds what the server says it should, for
+    /// the next report.
+    pub fn checks(&self) -> Checks {
+        self.checks
+    }
+
+    /// How many of all those checks came out the same, and how many did not.
+    pub fn agreement(&self) -> Agreement {
+        self.agreement
+    }
+
+    /// Compares what is held with the checksums that wait for it, before anything of `tick` is
+    /// taken in.
+    fn compare(&mut self, tick: u64) {
+        let Some((asked_at, asked)) = self.asked.take_if(|(asked_at, _)| *asked_at < tick) else {
+            return;
+        };
+        let mut check = Check {
+            tick: asked_at,
+            same: 0,
+        };
+        for (bit, sum) in asked.iter().enumerate() {
+            if self.sums.of(sum.part) != *sum {
+                self.agreement.different += 1;
+                continue;
+            }
+            self.agreement.same += 1;
+            check.same |= 1 << bit;
+            // All of it is as it was then, which is as good as having heard of it.
+            for (id, held) in &mut self.held {
+                if part_of(*id) == usize::from(sum.part) && held.heard < asked_at {
+                    (held.heard, held.silent_ticks) = (asked_at, 0);
+                }
+            }
+        }
+        self.checks.push(check);
     }
 
     /// How long ago the newest tick was heard of, in seconds.
@@ -767,6 +914,7 @@ impl ClientView {
     /// Takes in one update. Updates may arrive in any order.
     pub fn apply(&mut self, update: &Update) {
         self.updates += 1;
+        self.compare(update.tick);
         if !self.ticks.contains(&update.tick) {
             self.ticks.push_back(update.tick);
             if self.ticks.len() > TICKS_KEPT {
@@ -777,6 +925,9 @@ impl ClientView {
             self.tick_hz = f64::from(update.tick_hz);
         }
         self.keep_ticks = update.keep_ticks.max(1);
+        if update.tick >= self.newest_tick && !update.sums.is_empty() {
+            self.asked = Some((update.tick, update.sums.clone()));
+        }
         if update.tick > self.newest_tick {
             let gap_ticks = update.tick - self.newest_tick;
             if gap_ticks as f64 > LINE_DOWN_S * self.tick_hz {
@@ -811,6 +962,8 @@ impl ClientView {
                         appearance: appearance.clone(),
                         guise: *guise,
                         samples: VecDeque::new(),
+                        sum: 0,
+                        look: 0,
                         heard: update.tick,
                         silent_ticks: 0,
                     })
@@ -837,6 +990,7 @@ impl ClientView {
             (held.heard, held.silent_ticks) = (update.tick, 0);
             if let Some((scale, appearance, guise)) = &entry.look {
                 (held.scale, held.guise) = (*scale, *guise);
+                held.look = look_sum(*scale, appearance, *guise);
                 if held.appearance != *appearance {
                     held.appearance = appearance.clone();
                 }
@@ -851,19 +1005,29 @@ impl ClientView {
                     held.samples.pop_front();
                 }
             }
+            let sum = entity_sum(entry.id, sample.place_m, sample.rotation, held.look);
+            self.sums.replace(entry.id, Some(held.sum), Some(sum));
+            held.sum = sum;
         }
         for id in &update.gone {
             if self
                 .held
                 .get(id)
                 .is_some_and(|held| held.heard <= update.tick)
+                && let Some(held) = self.held.remove(id)
             {
-                self.held.remove(id);
+                self.sums.replace(*id, Some(held.sum), None);
             }
         }
         let (newest, keep) = (self.newest_tick, self.keep_ticks);
-        self.held
-            .retain(|_, held| newest.saturating_sub(held.heard + held.silent_ticks) <= keep);
+        let sums = &mut self.sums;
+        self.held.retain(|id, held| {
+            let stays = newest.saturating_sub(held.heard + held.silent_ticks) <= keep;
+            if !stays {
+                sums.replace(*id, Some(held.sum), None);
+            }
+            stays
+        });
     }
 
     /// Moves the view's own time on by `seconds`.
@@ -1059,6 +1223,7 @@ mod tests {
                 },
             ],
             gone: vec![NetId(5), NetId(6)],
+            sums: vec![Sums::default().of(3)],
         };
         let bytes = update.encode();
         assert_eq!(Update::decode(&bytes).unwrap(), update);
@@ -1413,6 +1578,7 @@ mod tests {
                         look: Some((Vec3::ONE, thing(1, 0.0).appearance, None)),
                     }],
                     gone: Vec::new(),
+                    sums: Vec::new(),
                 });
             }
             view.advance(1.0 / HZ);
@@ -1474,6 +1640,7 @@ mod tests {
                     look: Some((Vec3::ONE, thing(1, 0.0).appearance, None)),
                 }],
                 gone: Vec::new(),
+                sums: Vec::new(),
             });
         }
         view.advance(0.05);
@@ -1482,5 +1649,72 @@ mod tests {
             .translation
             .x;
         assert!((east - 900.0).abs() < 1e-6, "{east}");
+    }
+
+    /// Runs a server and a client for some seconds with things that come, go, move and change,
+    /// where `is_lost` says which updates do not arrive, and gives the bytes sent in the last
+    /// half with what both say of their agreement.
+    fn together(
+        seconds: u64,
+        rules: &ViewRules,
+        is_lost: impl Fn(u64) -> bool,
+    ) -> (usize, Agreement, Agreement) {
+        let (mut view, mut client) = (PeerView::new(), ClientView::new());
+        let (mut bytes, mut number) = (0, 0);
+        let ticks = seconds * HZ as u64;
+        for tick in 1..=ticks {
+            client.advance(1.0 / HZ);
+            if tick % 3 != 0 {
+                continue;
+            }
+            let mut things: Vec<ReplicatedEntity> = (1..=120)
+                .filter(|id| (tick / 400 + id) % 5 != 0)
+                .map(|id| thing(id, id as f64))
+                .collect();
+            for thing in things.iter_mut().filter(|thing| thing.id.0 % 4 == 0) {
+                thing.transform.translation.y = (tick as f64 * 0.05).sin();
+                thing.transform.rotation = Quat::from_rotation_y(tick as f32 * 0.01);
+            }
+            for thing in things.iter_mut().filter(|thing| thing.id.0 % 7 == 0) {
+                thing.transform.scale = Vec3::ONE * (1.0 + (tick / 150 % 3) as f32);
+            }
+            let snapshot = world(tick, things);
+            for update in view.updates(&snapshot, Some(DVec3::ZERO), rules, HZ, 1_100) {
+                let sent = update.encode();
+                if tick > ticks / 2 {
+                    bytes += sent.len();
+                }
+                number += 1;
+                if !is_lost(number) {
+                    client.apply(&Update::decode(&sent).unwrap());
+                }
+            }
+            if tick % 12 == 0 {
+                view.heard(&client.checks(), tick, rules, HZ);
+            }
+        }
+        (bytes, view.agreement(), client.agreement())
+    }
+
+    #[test]
+    fn what_a_client_holds_as_it_was_sent_is_not_sent_again() {
+        let before = ViewRules {
+            compared: 0.0,
+            ..remote()
+        };
+        let (all, none, _) = together(20, &before, |_| false);
+        let (less, server, client) = together(20, &remote(), |_| false);
+        assert_eq!((none.same, none.different), (0, 0));
+        assert_eq!((server.different, client.different), (0, 0));
+        assert!(server.same > 700, "{server:?}");
+        assert!(less * 10 < all * 8, "{less} bytes instead of {all}");
+    }
+
+    #[test]
+    fn what_was_lost_is_found_by_its_checksum_and_mended() {
+        let (_, server, client) = together(30, &remote(), |number| number % 9 == 0);
+        assert!(client.different > 10, "{client:?}");
+        assert!(client.same > client.different, "{client:?}");
+        assert!(server.row < 8, "{server:?}");
     }
 }

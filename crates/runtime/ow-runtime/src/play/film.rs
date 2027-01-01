@@ -167,6 +167,7 @@ mod tests {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         }
     }
 

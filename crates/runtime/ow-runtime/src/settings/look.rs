@@ -21,7 +21,8 @@ pub(super) const PAGES: [&[(Feature, &str)]; 3] = [
         (Feature::Print, "On it"),
         (Feature::Bottom, "Below"),
         (Feature::BottomColor, "Its colour"),
-        (Feature::Shoes, "Shoes"),
+        (Feature::Footwear, "Shoes"),
+        (Feature::Shoes, "Shoe colour"),
         (Feature::Bag, "Bag"),
     ],
     &[
@@ -167,9 +168,9 @@ mod tests {
     fn the_pages_lead_on_and_somebody_else_is_another() {
         let look = Guise::invented(5);
         assert_eq!(choose(0, 9, &look, NONE), Chosen::Page(1));
-        assert_eq!(choose(1, 8, &look, NONE), Chosen::Page(2));
+        assert_eq!(choose(1, 9, &look, NONE), Chosen::Page(2));
         assert_eq!(choose(2, 5, &look, NONE), Chosen::Page(0));
-        assert_eq!(choose(1, 9, &look, NONE), Chosen::Nothing);
+        assert_eq!(choose(1, 10, &look, NONE), Chosen::Nothing);
         let Chosen::Look(other) = choose(2, 4, &look, NONE) else {
             panic!("nobody else");
         };

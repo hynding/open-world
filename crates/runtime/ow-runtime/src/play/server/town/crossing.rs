@@ -8,6 +8,7 @@
 //! round where they stand.
 
 use super::super::traffic::{Dark, Stop};
+use super::super::turns::Turns;
 use super::Person;
 use ow_agents::{Crossing, Oncoming};
 use ow_geo::Geodetic;
@@ -88,6 +89,8 @@ pub(super) struct Streets<'a> {
     /// Every car on the road: where it is, the compass direction it goes
     /// in radians, and how fast in metres per second.
     pub(super) cars: &'a [(Geodetic, f64, f64)],
+    /// Whose turn it is to walk on.
+    pub(super) turns: &'a Turns,
 }
 
 impl Streets<'_> {
@@ -170,7 +173,7 @@ impl Person {
         let cars: Vec<Oncoming> = streets
             .cars
             .iter()
-            .filter(|(at, _, _)| super::apart(self.place, *at).0 < LOOKS_WITHIN_M)
+            .filter(|(at, _, _)| super::is_within(self.place, *at, LOOKS_WITHIN_M))
             .map(|(at, heading_rad, speed_m_s)| {
                 let local = self.frame.to_local(at.to_ecef());
                 Oncoming {

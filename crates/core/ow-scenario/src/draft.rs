@@ -87,11 +87,13 @@ fn pace_m_s(kind: PropKind) -> f64 {
         PropKind::Windsurfer => 6.0,
         PropKind::DirtBike => 10.0,
         PropKind::Kayak => 2.2,
+        PropKind::Jet => 110.0,
+        PropKind::HeavyHelicopter => 40.0,
     }
 }
 
 /// What a player is told to do to get into a vehicle.
-fn getting_in(kind: PropKind) -> &'static str {
+pub(crate) fn getting_in(kind: PropKind) -> &'static str {
     match kind {
         PropKind::Car => "Get in the car.",
         PropKind::Motorcycle => "Get on the motorcycle.",
@@ -106,11 +108,13 @@ fn getting_in(kind: PropKind) -> &'static str {
         PropKind::Windsurfer => "Get on the windsurfing board.",
         PropKind::DirtBike => "Get on the dirt bike.",
         PropKind::Kayak => "Get in the kayak.",
+        PropKind::Jet => "Get in the jet.",
+        PropKind::HeavyHelicopter => "Get in the heavy helicopter.",
     }
 }
 
 /// The short name of a challenge that goes by a title: small letters, digits and dashes.
-fn id_of(title: &str) -> String {
+pub(crate) fn id_of(title: &str) -> String {
     let mut id = String::new();
     for letter in title.chars() {
         if letter.is_ascii_alphanumeric() {

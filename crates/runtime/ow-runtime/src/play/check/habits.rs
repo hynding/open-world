@@ -1,5 +1,5 @@
 //! What animals do of their own accord: pelicans plunge for fish, coyotes run after rabbits
-//! that get away, and cats are about in town by day.
+//! that get away, and cats are about in town by day and hold their ground against one another.
 
 use super::strike::resource;
 use super::{Coast, Session};
@@ -80,4 +80,21 @@ fn there_are_cats_in_town_by_day() {
     let is_out = |wanted: Species| out.animals.iter().any(|(species, ..)| *species == wanted);
     assert!(is_out(Species::Cat), "{out:?}");
     assert!(!is_out(Species::Raccoon) && !is_out(Species::Skunk));
+}
+
+#[test]
+fn cats_run_off_a_cat_that_strays() {
+    let mut session = morning(
+        Coast::with_many_houses().unwrap(),
+        (0.0, 190.0),
+        &[("territory.strays_every_s", 2.0)],
+    );
+    wait_for(&mut session, "rival", |watch| watch.driven_off >= 1);
+    // On its own ground each does as it likes.
+    let session = morning(
+        Coast::with_many_houses().unwrap(),
+        (0.0, 190.0),
+        &[("territory.enabled", 0.0)],
+    );
+    assert_eq!(resource::<WildlifeWatch>(&session).driven_off, 0);
 }

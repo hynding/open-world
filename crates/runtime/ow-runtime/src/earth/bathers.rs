@@ -53,6 +53,8 @@ const STEEPEST: f64 = 0.14;
 const FULLEST: f64 = 0.55;
 /// How few come on a working day, as a share of those at the weekend.
 const WORKING_DAY: f64 = 0.6;
+/// And how few on one while there is no school for weeks.
+const HOLIDAY: f64 = 0.92;
 /// People come between the first two hours of the day and leave between the last two.
 const COME: (f64, f64) = (8.5, 12.0);
 const LEAVE: (f64, f64) = (16.5, 19.5);
@@ -137,7 +139,13 @@ impl BeachDay {
         // The first day was a Thursday: the third and the fourth are the weekend.
         let is_weekend = matches!(self.day.rem_euclid(7), 2 | 3);
         let there = ramp(self.hour, COME).min(1.0 - ramp(self.hour, LEAVE));
-        let days = if is_weekend { 1.0 } else { WORKING_DAY };
+        let days = if is_weekend {
+            1.0
+        } else if ow_traffic::is_school_holiday(ow_agents::month_and_day(self.day)) {
+            HOLIDAY
+        } else {
+            WORKING_DAY
+        };
         let stay = 1.0 - ramp(self.flood_m.abs(), DRIVEN_OFF_M);
         FULLEST * there * ramp(self.air_c, WARM_C) * days * stay
     }

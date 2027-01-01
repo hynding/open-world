@@ -733,7 +733,7 @@ impl Town {
     /// about do so out of sight.
     pub(super) fn set_tours(&mut self, on: bool) {
         if on && !self.tours_are_on && self.has_looked_for_tours {
-            let slots = self.stretches.values_mut().flatten();
+            let slots = self.stretches.tiles_mut().flat_map(|(_, list)| list);
             for slot in slots.flat_map(|stretch| &mut stretch.slots) {
                 slot.has_left |= slot.walk.is_some();
             }

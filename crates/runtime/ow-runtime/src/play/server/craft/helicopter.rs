@@ -11,7 +11,9 @@ use crate::play::server::Around;
 use crate::play::server::parts::Wear;
 use crate::play::server::weather::wind_of;
 use ow_character::Surroundings;
-use ow_flight::{Helicopter, HelicopterControls, HelicopterReport, HelicopterRules};
+use ow_flight::{
+    Helicopter, HelicopterControls, HelicopterMake, HelicopterReport, HelicopterRules,
+};
 use ow_math::{DVec3, Vec3};
 use ow_port_physics::Shape;
 use ow_session::{Appearance, StandIn};
@@ -28,8 +30,16 @@ const ROTOR_THICK_M: f32 = 0.1;
 /// something, as a speed in metres per second.
 const ROTOR_STRUCK_M_S: f64 = 9.0;
 
+/// Half the height of what is swept for the cabin of a heavy one, in metres, half its length
+/// as a share of the whole helicopter's, and how much what it meets may face up or down to be a
+/// wall.
+const CABIN_HALF_TALL_M: f32 = 0.8;
+const CABIN_HALF_SHARE: f32 = 0.24;
+const WALL_LEANS: f32 = 0.7;
+
 /// How a helicopter came out of its flight in this tick, before it met anything.
 struct Flown {
+    make: HelicopterMake,
     /// Where it was, in its local frame, in metres.
     from: DVec3,
     report: HelicopterReport,
@@ -50,6 +60,7 @@ pub(super) fn step(
 ) -> Option<Placed> {
     let Craft::Helicopter {
         machine,
+        make,
         on_ground,
         wrecked,
     } = craft
@@ -72,7 +83,10 @@ pub(super) fn step(
         height_m,
         ..
     } = tick;
-    let rules = gear.helicopter;
+    let make = *make;
+    let mut rules = gear.helicopter_of(make);
+    // What hangs under it is lifted with it.
+    rules.mass_kg += tick.slung_kg;
     let from = DVec3::new(0.0, height_m, 0.0);
     machine.flyer.position = from;
     let under = surface(around, 0.0, 0.0, height_m + 2.0);
@@ -101,6 +115,7 @@ pub(super) fn step(
     }
     *on_ground = report.on_ground;
     let flown = Flown {
+        make,
         from,
         report,
         was_flying,
@@ -119,7 +134,7 @@ pub(super) fn step(
     }
     let turns = machine.rotor_share > ROTOR_TURNS_SHARE;
     if let Some(Appearance::Figure { kind, .. }) = look {
-        let wanted = running(turns);
+        let wanted = running(make, turns);
         if *kind != wanted {
             *kind = wanted;
         }
@@ -146,17 +161,24 @@ fn meet(
     wear: &mut Wear,
     toll: &mut Toll,
 ) -> Option<(String, f64)> {
-    let (around, rules) = (tick.around, &tick.gear.helicopter);
+    let (around, rules) = (tick.around, &tick.gear.helicopter_of(flown.make));
     let (from, report) = (flown.from, &flown.report);
     let motion = machine.flyer.position - from;
     let feet = from - DVec3::new(0.0, rules.gear_height_m, 0.0);
     let speed = machine.flyer.velocity.length();
     let heading_rad = machine.flyer.heading_rad;
     let mut broken = None;
-    if let Some(met) = against_walls_but(around, feet, motion, tick.light) {
+    let stopped = against_walls_but(around, feet, motion, tick.light)
+        .map(|met| met.moved)
+        .or_else(|| {
+            let strikes = flown.make == HelicopterMake::Heavy
+                && cabin_strikes(tick, rules, from, heading_rad, motion);
+            strikes.then_some(DVec3::ZERO)
+        });
+    if let Some(moved) = stopped {
         let towards = in_own_axes(heading_rad, machine.flyer.velocity);
         toll.blows.push((towards, tick.crash(speed)));
-        machine.flyer.position = from + met.moved;
+        machine.flyer.position = from + moved;
         machine.flyer.velocity = DVec3::new(0.0, machine.flyer.velocity.y.min(0.0), 0.0);
         if speed > PLANE_BUMP_M_S {
             broken = Some((format!("hit a wall at {speed:.0} m/s"), speed));
@@ -193,12 +215,42 @@ fn meet(
 }
 
 /// The figure of a helicopter whose rotor turns, or stands still.
-pub(super) fn running(turns: bool) -> StandIn {
-    if turns {
-        StandIn::HelicopterRunning
-    } else {
-        StandIn::Helicopter
+pub(in crate::play::server) fn running(make: HelicopterMake, turns: bool) -> StandIn {
+    match (make, turns) {
+        (HelicopterMake::Light, true) => StandIn::HelicopterRunning,
+        (HelicopterMake::Light, false) => StandIn::Helicopter,
+        (HelicopterMake::Heavy, true) => StandIn::HeavyHelicopterRunning,
+        (HelicopterMake::Heavy, false) => StandIn::HeavyHelicopter,
     }
+}
+
+/// Whether the cabin of a heavy helicopter, which is much wider and longer than a person,
+/// meets something solid as it moves by `motion`.
+fn cabin_strikes(
+    tick: &Tick<'_>,
+    rules: &HelicopterRules,
+    from: DVec3,
+    heading_rad: f64,
+    motion: DVec3,
+) -> bool {
+    if motion.length() < tick.dt {
+        return false;
+    }
+    let cabin = Shape::Cuboid {
+        half_extents_m: Vec3::new(
+            rules.width_m as f32 * 0.45,
+            CABIN_HALF_TALL_M,
+            rules.length_m as f32 * CABIN_HALF_SHARE,
+        ),
+    };
+    let rotation = Hull::rotation(&tick.around.frame, heading_rad);
+    tick.around
+        .sweep_shape(&cabin, from, rotation, motion)
+        .is_some_and(|(met, body)| {
+            !tick.light.contains(&body)
+                && motion.dot(met.normal.as_dvec3()) < 0.0
+                && met.normal.y.abs() < WALL_LEANS
+        })
 }
 
 /// Whether the rotor of a helicopter at `from` meets something solid as it

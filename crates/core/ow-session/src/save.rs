@@ -7,8 +7,8 @@ use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{
     KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_PLAYERS, read_bearing, read_dog,
-    read_marks, read_pets, read_players, read_stunts, write_bearing, write_marks, write_pets,
-    write_players, write_stunts,
+    read_fate, read_marks, read_pets, read_players, read_stunts, write_bearing, write_fate,
+    write_marks, write_pets, write_players, write_stunts,
 };
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
@@ -20,7 +20,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 17;
+pub const SAVE_FORMAT_VERSION: u32 = 18;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -32,6 +32,10 @@ pub const MAX_OTHER_CARS: usize = 128;
 const LEAST_CAR_BYTES: usize = 37;
 /// The least bytes one kind of belonging takes.
 const LEAST_STACK_BYTES: usize = 2;
+/// The most lives a save says have ended, the last ones.
+pub const MAX_ENDED_LIVES: usize = 1_024;
+/// The bytes the number of a life takes.
+const LIFE_BYTES: usize = 4;
 /// The least bytes the name of one thing in use takes.
 const LEAST_NAME_BYTES: usize = 1;
 
@@ -143,6 +147,11 @@ pub struct SaveGame {
     /// The orders they take round and the shops they own. None in a save from before those were
     /// kept.
     pub work: KeptWork,
+    /// The number of the life it is of among those kept in one place, from 1. 0 in a save from
+    /// before lives were told apart.
+    pub life: u32,
+    /// The lives that have ended for good, of which no save is gone back to.
+    pub ended_lives: Vec<u32>,
 }
 
 /// Why a save could not be read.
@@ -253,6 +262,17 @@ impl SaveGame {
         write_stunts(&mut to, &self.stunts);
         for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
             write_stunts(&mut to, &player.stunts);
+        }
+        write_fate(&mut to, &self.bearing);
+        for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
+            write_fate(&mut to, &player.bearing);
+        }
+        to.u32(self.life);
+        let over = self.ended_lives.len().saturating_sub(MAX_ENDED_LIVES);
+        let ended = self.ended_lives.get(over..).unwrap_or_default();
+        to.varint(ended.len() as u64);
+        for life in ended {
+            to.u32(*life);
         }
         to.into_bytes()
     }
@@ -432,6 +452,21 @@ impl SaveGame {
                 player.stunts = read_stunts(&mut from)?.ok_or(CANNOT_BE)?;
             }
         }
+        let (mut life, mut ended_lives) = (0, Vec::new());
+        if version >= 18 {
+            read_fate(&mut from, &mut bearing)?;
+            for player in &mut players {
+                read_fate(&mut from, &mut player.bearing)?;
+            }
+            life = from.u32()?;
+            let count = from.count(LIFE_BYTES)?;
+            if count > MAX_ENDED_LIVES {
+                return Err(SaveError::BadValue("more lives than are told apart"));
+            }
+            for _ in 0..count {
+                ended_lives.push(from.u32()?);
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -471,6 +506,8 @@ impl SaveGame {
             pets,
             marks,
             work,
+            life,
+            ended_lives,
             stunts,
         })
     }
@@ -647,6 +684,8 @@ mod tests {
             is_a_servers: false,
             bearing: KeptBearing::default(),
             stunts: crate::KeptStunts::default(),
+            life: 0,
+            ended_lives: Vec::new(),
             players: Vec::new(),
             pets: Vec::new(),
             marks: Vec::new(),
@@ -777,6 +816,8 @@ mod tests {
             bearing: KeptBearing {
                 hurt: [0.0, 0.25, 0.0, 1.0],
                 heat: 0.0,
+                somebody: 912,
+                is_over: true,
             },
             money_cents: -20,
             belongings: save.belongings.clone(),
@@ -789,6 +830,7 @@ mod tests {
             work: crate::trade::example(),
             last_here_s: 1_707_110_000.0,
         }];
+        (save.life, save.ended_lives) = (3, vec![1, 2]);
         save
     }
 
@@ -817,11 +859,19 @@ mod tests {
             spoil(&mut odd);
             assert!(SaveGame::decode(&odd.encode()).is_err(), "{odd:?}");
         }
-        // One of version 16 says nothing of stunts, of the player or of anybody else.
+        // One of version 17 knows of nobody who died, neither the player nor anybody else.
         let mut before = save.clone();
+        before.players[0].bearing.somebody = 0;
+        before.players[0].bearing.is_over = false;
+        (before.life, before.ended_lives) = (0, Vec::new());
+        let mut bytes = before.encode();
+        bytes.truncate(bytes.len() - FATE_BYTES * 2 - LIVES_BYTES);
+        bytes[4..8].copy_from_slice(&17_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
+        // One of version 16 says nothing of stunts either.
         before.players[0].stunts = crate::KeptStunts::default();
         let mut bytes = before.encode();
-        bytes.truncate(bytes.len() - STUNT_BYTES * 2);
+        bytes.truncate(bytes.len() - (STUNT_BYTES + FATE_BYTES) * 2 - LIVES_BYTES);
         bytes[4..8].copy_from_slice(&16_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
         // One of version 15 knows of one dog, and has no look, name or trust of it.
@@ -832,13 +882,13 @@ mod tests {
         let without = without.encode();
         let count_at = (8..).find(|at| bytes[*at] != without[*at]).unwrap();
         bytes.drain(count_at + 1..count_at + 8);
-        bytes.truncate(bytes.len() - STUNT_BYTES * 2);
+        bytes.truncate(bytes.len() - (STUNT_BYTES + FATE_BYTES) * 2 - LIVES_BYTES);
         bytes[4..8].copy_from_slice(&15_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // One of version 13 says nothing of anybody's work.
         let before = sample();
         let mut bytes = before.encode();
-        bytes.truncate(bytes.len() - WORK_BYTES - STUNT_BYTES);
+        bytes.truncate(bytes.len() - WORK_BYTES - STUNT_BYTES - FATE_BYTES - LIVES_BYTES);
         bytes[4..8].copy_from_slice(&13_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // Without all that, it is one of version 12.
@@ -877,9 +927,14 @@ mod tests {
     const WORK_BYTES: usize = 2;
     /// The bytes that nobody else, no pets and nothing known of what is broken take, which came
     /// with version 13, and all that has come since.
-    const LASTING_BYTES: usize = 1 + 5 * 4 + 1 + 1 + 1 + WORK_BYTES + STUNT_BYTES;
+    const LASTING_BYTES: usize =
+        1 + 5 * 4 + 1 + 1 + 1 + WORK_BYTES + STUNT_BYTES + FATE_BYTES + LIVES_BYTES;
     /// The bytes the best stunts of one player take, which came with version 17.
     const STUNT_BYTES: usize = crate::KEPT_STUNTS * 4;
+    /// The bytes what has become of one player takes, and the number of a life with none that
+    /// ended, which both came with version 18.
+    const FATE_BYTES: usize = 9;
+    const LIVES_BYTES: usize = 4 + 1;
     /// What nothing built leaves, which came with version 12: how many structures there are.
     const BUILT_BYTES: usize = 1;
     /// The bytes no missions take, which came with version 11, and all that has come since.

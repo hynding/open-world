@@ -5,9 +5,11 @@ use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M, S
 use crate::body::{Body, Fineness, Looks, Mount, People};
 use crate::breaker_mesh::breaker_mesh;
 use crate::carried::{placed_on, torch_light};
+use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
 use crate::helicopter_mesh::{hub, rotor_mesh};
 use crate::horse_mesh::{LegPart, horse_legs, horse_stride_m};
 use crate::primitives::figure_mesh_of;
+use crate::rigging_mesh::{self, Out, RigPart, rig_parts};
 use crate::sail_mesh::{mast_foot, rig_mesh};
 use crate::seats::sits_on;
 use crate::wind_board_mesh::{board_mast_foot, board_rig_mesh, board_rig_turned};
@@ -23,7 +25,8 @@ use ow_port_render::{
 };
 use ow_props::{Broken, Prop, Solid};
 use ow_session::{
-    Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
+    Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Rigged, Snapshot,
+    StandIn,
 };
 use ow_vehicles::boom_rad;
 use std::collections::{BTreeMap, HashMap};
@@ -45,6 +48,8 @@ const WALKED_M: f64 = 1.5;
 /// How far a helicopter's rotor turns in one tick, in radians: about 400
 /// turns a minute at 60 ticks a second.
 const ROTOR_TURN_RAD: f64 = 0.7;
+/// The same for a heavy one, about 250 turns a minute.
+const HEAVY_ROTOR_TURN_RAD: f64 = 0.44;
 
 /// How long the gait of a horse takes to follow its speed, in seconds, and the fastest it
 /// is taken to go, in metres per second: what is further on has been put there.
@@ -68,6 +73,8 @@ struct Drawn {
     speed_m_s: f32,
     /// How an animal other than a horse holds itself.
     motion: Motion,
+    /// How far out the flaps and the wheels of an aeroplane are, if it is one.
+    out: Option<Out>,
     /// Where the renderer was last told it is.
     transform: Transform,
 }
@@ -98,6 +105,11 @@ enum Shape {
     Breaker([u8; 3]),
     /// The rotor of a helicopter, by the bits of its width.
     Rotor(u32),
+    /// The same of a heavy one.
+    HeavyRotor(u32),
+    /// A flap or a leg of an aeroplane, by the bits of its colour and of how far the ground is
+    /// below its balance point.
+    Rigging(RigPart, [u32; 4], u32),
     /// The mast and the sail of a dinghy, by the bits of its length.
     Rig(u32),
     /// The mast and the sail of a windsurfing board, by the bits of its colour, and whether
@@ -185,6 +197,9 @@ fn is_polished(kind: StandIn) -> bool {
             | StandIn::Seaplane
             | StandIn::Helicopter
             | StandIn::HelicopterRunning
+            | StandIn::HeavyHelicopter
+            | StandIn::HeavyHelicopterRunning
+            | StandIn::Jet
             | StandIn::Boat
             | StandIn::JetSki
             | StandIn::Paddleboard
@@ -396,6 +411,10 @@ impl Presenter {
                 breaker_mesh([r, g, b, 1.0])
             }
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
+            (Shape::HeavyRotor(width), _) => heavy_rotor_mesh(f32::from_bits(width)),
+            (Shape::Rigging(part, paint, drop), _) => {
+                part.mesh(paint.map(f32::from_bits), f32::from_bits(drop))
+            }
             (Shape::Chessmen(squares, last), _) => crate::chess_mesh::chessmen_mesh(&squares, last),
             (Shape::Screen(cells, size), _) => {
                 crate::screen_mesh::screen_mesh(&cells, size.map(f32::from_bits))
@@ -522,7 +541,12 @@ impl Presenter {
                         key,
                         looks: looks.map(|looks| looks.under_umbrella(umbrella)),
                         fineness: looks.map_or(Fineness::Whole, |_| fineness),
-                        dents: *dents,
+                        // What moves is drawn apart.
+                        dents: if rigging_mesh::is_rigged(*kind) {
+                            rigging_mesh::without(*kind, *dents)
+                        } else {
+                            *dents
+                        },
                     },
                     Vec3::ONE,
                     if is_polished(*kind) {
@@ -628,16 +652,33 @@ impl Presenter {
                 .map(|(part, at)| (Shape::Beast(part, coat), at))
                 .collect();
         }
+        if let Some(out) = drawn.out {
+            let drop = ground_drop.to_bits();
+            return rig_parts(*kind, *size, *dents, out)
+                .into_iter()
+                .map(|(part, at)| (Shape::Rigging(part, coat, drop), at))
+                .collect();
+        }
+        let turned_rad = (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);
+        let heavy = Shape::HeavyRotor(size.x.to_bits());
+        // It is larger, and its blades go as fast at their tips.
+        let heavy_rad = (tick as f64 * HEAVY_ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);
         let part = match kind {
             // Its rotor has come off.
-            StandIn::Helicopter | StandIn::HelicopterRunning
+            StandIn::Helicopter
+            | StandIn::HelicopterRunning
+            | StandIn::HeavyHelicopter
+            | StandIn::HeavyHelicopterRunning
                 if dents.parts().is_off(ow_vehicles::helicopter_part::ROTOR) =>
             {
                 None
             }
             StandIn::Helicopter => Some((rotor, turned(hub(*size, *ground_drop), 0.0))),
+            StandIn::HeavyHelicopter => Some((heavy, turned(hub(*size, *ground_drop), 0.0))),
+            StandIn::HeavyHelicopterRunning => {
+                Some((heavy, turned(hub(*size, *ground_drop), heavy_rad)))
+            }
             StandIn::HelicopterRunning => {
-                let turned_rad = (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);
                 Some((rotor, turned(hub(*size, *ground_drop), turned_rad)))
             }
             StandIn::Dinghy => Some((
@@ -897,6 +938,9 @@ impl Presenter {
                 let was = Self::posed(drawn, &drawn.transform);
                 drawn.strides_on(&transform, self.since_s, self.eye);
                 drawn.transform = transform;
+                if let (Some(out), Some(rigged)) = (drawn.out, rigged_of(&entity.appearance)) {
+                    drawn.out = Some(out.moved(rigged, self.since_s as f32));
+                }
                 let posed = Self::posed(drawn, &transform);
                 if was != posed {
                     render.set_instance_transform(drawn.instance, posed)?;
@@ -905,6 +949,14 @@ impl Presenter {
                 self.move_parts(entity.id, &posed, snapshot.tick, render)?;
                 continue;
             }
+            // Flaps and wheels move on from where they were.
+            let out = rigged_of(&entity.appearance).map(|rigged| {
+                let was = self.drawn.get(&entity.id).and_then(|drawn| drawn.out);
+                was.map_or_else(
+                    || Out::at_rest(rigged),
+                    |was| was.moved(rigged, self.since_s as f32),
+                )
+            });
             self.remove(entity.id, render)?;
             let mesh = self.mesh(shape, &entity.appearance, render)?;
             let material = self.material(color, render)?;
@@ -924,6 +976,7 @@ impl Presenter {
                     strides: 0.0,
                     speed_m_s: 0.0,
                     motion: Motion::new(entity.id),
+                    out,
                     transform,
                 },
             );
@@ -931,6 +984,16 @@ impl Presenter {
             self.move_parts(entity.id, &transform, snapshot.tick, render)?;
         }
         Ok(())
+    }
+}
+
+/// How the levers of an aeroplane are, if it is one whose flaps and wheels are seen to move.
+fn rigged_of(appearance: &Appearance) -> Option<Rigged> {
+    match appearance {
+        Appearance::Figure { kind, dents, .. } if rigging_mesh::is_rigged(*kind) => {
+            Some(dents.rigged())
+        }
+        _ => None,
     }
 }
 

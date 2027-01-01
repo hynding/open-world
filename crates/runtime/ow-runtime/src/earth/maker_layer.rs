@@ -1,16 +1,16 @@
 //! The player's challenges over the world: the list to make and choose them in, the places of
 //! the one they are laying out, and the files they pass on.
 
-use crate::play::making::{Around, Deed, FILE_ENDING, Here, Workshop, is_aloft};
+use crate::play::making::{Around, Deed, FILE_ENDING, Here, MarkKind, Seen, Workshop, is_aloft};
 use crate::{ClientContext, Presenter, Spelling};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::Delivery;
 use ow_port_platform::{InputEvent, Key};
 use ow_port_telemetry::Severity;
 use ow_scenario::{Activity, DraftPlace, PropKind};
 use ow_session::{
-    Appearance, ChallengeNews, NetId, PlayerActivity, PlayerStatus, PrimitiveShape,
+    Appearance, ChallengeNews, Dents, NetId, PlayerActivity, PlayerStatus, PrimitiveShape,
     ReplicatedEntity, Snapshot, StandIn,
 };
 
@@ -20,6 +20,23 @@ const MARK_SIZE_M: (f32, f32) = (14.0, 0.5);
 /// The colours of the start line and of the places after it, as linear red, green and blue.
 const START_COLOR: [f32; 4] = [0.05, 0.75, 0.2, 1.0];
 const PLACE_COLOR: [f32; 4] = [0.05, 0.4, 1.0, 1.0];
+/// How near the player is to a start or a place for it to lie on the ground, in metres, so that
+/// they see what they do there, and how tall and how wide it then is.
+const UNDERFOOT_M: f64 = 5.0;
+const UNDERFOOT_SIZE_M: (f32, f32) = (0.12, 1.4);
+/// The same for somebody, something to pick up and a vehicle of a mission. Each has a height
+/// and a width of its own too, in metres, for whoever does not tell the colours apart.
+const PERSON_COLOR: [f32; 4] = [1.0, 0.35, 0.05, 1.0];
+const THING_COLOR: [f32; 4] = [1.0, 0.8, 0.05, 1.0];
+const VEHICLE_COLOR: [f32; 4] = [0.6, 0.15, 0.9, 1.0];
+const PERSON_SIZE_M: (f32, f32) = (1.75, 0.46);
+const THING_SIZE_M: (f32, f32) = (0.35, 0.35);
+const VEHICLE_SIZE_M: (f32, f32) = (1.6, 2.4);
+/// What a player is told that they can do by somebody, before the name.
+const TALK_TO: &str = "Press E to talk to ";
+/// How many degrees the day moves in an hour.
+const DEG_IN_HOUR: f64 = 15.0;
+const SECONDS_IN_HOUR: f64 = 3_600.0;
 /// From what length on, in metres, something on two wheels is a bicycle and a motorcycle, and
 /// not a scooter or a board.
 const BICYCLE_FROM_M: f32 = 1.5;
@@ -32,6 +49,9 @@ pub(super) struct MakerLayer {
     /// Whether the keys were for this in this frame.
     has_keys: bool,
     here: Option<Here>,
+    /// Whom the player was last beside, and whether a list is open since, which is then a talk
+    /// with them.
+    beside: Option<(String, bool)>,
 }
 
 impl Default for MakerLayer {
@@ -41,7 +61,19 @@ impl Default for MakerLayer {
             marks: Presenter::new(),
             has_keys: false,
             here: None,
+            beside: None,
         }
+    }
+}
+
+/// How a mark is shown: its height and its width in metres, and its colour.
+fn look_of(kind: MarkKind) -> ((f32, f32), [f32; 4]) {
+    match kind {
+        MarkKind::Start => (MARK_SIZE_M, START_COLOR),
+        MarkKind::Place => (MARK_SIZE_M, PLACE_COLOR),
+        MarkKind::Person => (PERSON_SIZE_M, PERSON_COLOR),
+        MarkKind::Thing => (THING_SIZE_M, THING_COLOR),
+        MarkKind::Vehicle => (VEHICLE_SIZE_M, VEHICLE_COLOR),
     }
 }
 
@@ -53,7 +85,12 @@ fn vehicle_of(activity: PlayerActivity, followed: &Appearance) -> Option<PropKin
     match (activity, kind) {
         (PlayerActivity::Driving, _) => Some(PropKind::Car),
         (PlayerActivity::Flying, StandIn::Seaplane) => Some(PropKind::Seaplane),
+        (PlayerActivity::Flying, StandIn::Jet) => Some(PropKind::Jet),
         (PlayerActivity::Flying, _) => Some(PropKind::Aeroplane),
+        (
+            PlayerActivity::Helicopter,
+            StandIn::HeavyHelicopterRunning | StandIn::HeavyHelicopter,
+        ) => Some(PropKind::HeavyHelicopter),
         (PlayerActivity::Helicopter, _) => Some(PropKind::Helicopter),
         (PlayerActivity::Boating, _) => Some(PropKind::Boat),
         (PlayerActivity::Sailing, _) => Some(PropKind::Dinghy),
@@ -125,11 +162,37 @@ fn here(status: &PlayerStatus, snapshot: &Snapshot, looks_deg: f64) -> Option<He
     })
 }
 
-fn around<'a>(context: &'a ClientContext<'_>, here: Option<Here>) -> Around<'a> {
+/// How the world is around the player, who talks to somebody or not.
+fn seen<'a>(
+    context: &ClientContext<'_>,
+    here: Option<Here>,
+    talks_to: Option<&'a str>,
+) -> Option<Seen<'a>> {
+    let status = context.status?;
+    let longitude_deg = here?.place.longitude_deg;
+    let hour = status.world_seconds / SECONDS_IN_HOUR + longitude_deg / DEG_IN_HOUR;
+    Some(Seen {
+        at_s: context.elapsed_seconds,
+        weather: status.weather.kind,
+        hour: hour.rem_euclid(24.0),
+        power_on: status.power_on,
+        shaking_m_s: f64::from(status.shaking_m_s),
+        sea_m: f64::from(status.sea_level_m),
+        talks_to,
+    })
+}
+
+fn around<'a>(
+    context: &'a ClientContext<'_>,
+    here: Option<Here>,
+    beside: Option<&'a (String, bool)>,
+) -> Around<'a> {
+    let talks_to = beside.filter(|(_, talks)| *talks);
     let is_shared = context.ports.net.capabilities().remote;
     let welcome = context.session.welcome.as_ref();
     Around {
         here,
+        seen: seen(context, here, talks_to.map(|(name, _)| name.as_str())),
         is_shared,
         has_files: context.has_files(),
         shared: &context.session.challenges,
@@ -193,17 +256,36 @@ impl MakerLayer {
             return (None, None);
         };
         self.here = here(status, context.snapshot, looks_deg);
+        // Whoever a list is opened beside is talked to.
+        if let Some(name) = status.prompt.strip_prefix(TALK_TO) {
+            self.beside = Some((name.to_owned(), false));
+        } else if let Some((_, talks)) = &mut self.beside {
+            let is_up = !status.panel.is_empty();
+            if *talks && !is_up || !*talks && !is_up && status.prompt.is_empty() {
+                self.beside = None;
+            } else {
+                *talks = is_up;
+            }
+        }
         // The store is lent out for as long as something is kept in it.
         let mut store = context.take_runs_store();
-        let mut tell = self
-            .workshop
-            .follow(&around(context, self.here), store.as_deref_mut());
+        let mut tell = self.workshop.follow(
+            &around(context, self.here, self.beside.as_ref()),
+            store.as_deref_mut(),
+        );
         let mut texts = Vec::new();
         for news in context.challenge_news {
             match news {
                 ChallengeNews::Copy(text) => texts.push(text.clone()),
                 ChallengeNews::Said(words) => tell = Some(words.clone()),
                 ChallengeNews::Board(_) => {}
+                ChallengeNews::MissionOn(id) => self.workshop.is_on(Some(id)),
+                ChallengeNews::MissionOver { ending, seconds } => {
+                    let (has_ended, seconds) = (ending.is_some(), f64::from(*seconds));
+                    let told =
+                        (self.workshop).mission_over(has_ended, seconds, store.as_deref_mut());
+                    tell = told.or(tell);
+                }
             }
         }
         for file in context.taken_files() {
@@ -221,7 +303,7 @@ impl MakerLayer {
                 let InputEvent::Key { key, pressed: true } = event else {
                     continue;
                 };
-                let around = around(context, self.here);
+                let around = around(context, self.here, self.beside.as_ref());
                 deeds.extend(self.workshop.press(*key, &around, store.as_deref_mut()));
                 if !self.workshop.is_open() {
                     break;
@@ -252,7 +334,11 @@ impl MakerLayer {
             );
         }
         if self.workshop.is_open() {
-            context.show_list(&self.workshop.lines(&around(context, self.here)));
+            context.show_list(&self.workshop.lines(&around(
+                context,
+                self.here,
+                self.beside.as_ref(),
+            )));
         }
         if self.workshop.is_making() {
             context.show_making();
@@ -290,6 +376,7 @@ impl MakerLayer {
                     tell = Some(words.unwrap_or_else(|problem| problem)).filter(|w| !w.is_empty());
                 }
                 Deed::Name => spelling = Some(Spelling::Naming),
+                Deed::Write => spelling = Some(Spelling::Writing),
                 Deed::Tell(words) => tell = Some(words),
             }
         }
@@ -299,15 +386,16 @@ impl MakerLayer {
     /// Takes the name the player typed for the challenge they are making.
     pub(super) fn named(&mut self, name: &str, context: &mut ClientContext<'_>) {
         let mut store = context.take_runs_store();
-        self.workshop.named(name, store.as_deref_mut());
+        (self.workshop).named(name, self.here.as_ref(), store.as_deref_mut());
         context.give_back_runs_store(store);
     }
 
     /// The list, when it is open.
     pub(super) fn list(&self, context: &ClientContext<'_>) -> Option<Vec<String>> {
-        self.workshop
-            .is_open()
-            .then(|| self.workshop.lines(&around(context, self.here)))
+        self.workshop.is_open().then(|| {
+            self.workshop
+                .lines(&around(context, self.here, self.beside.as_ref()))
+        })
     }
 
     /// Stands something at every place that is laid out, as seen from `eye` after `elapsed_s`
@@ -324,32 +412,50 @@ impl MakerLayer {
             return;
         }
         let near_m = self.here.and_then(|here| here.place.height_m);
-        let marks = places.iter().enumerate().map(|(number, place)| {
-            let (latitude, longitude) = (
-                place.latitude_deg.to_radians(),
-                place.longitude_deg.to_radians(),
-            );
-            let foot_m = place
+        let stands = self.here.map(|here| {
+            let (latitude, longitude) = (here.place.latitude_deg, here.place.longitude_deg);
+            let height_m = here.place.height_m.unwrap_or(0.0);
+            Geodetic::new(latitude.to_radians(), longitude.to_radians(), height_m).to_ecef()
+        });
+        let marks = places.iter().enumerate().map(|(number, mark)| {
+            let (latitude, longitude) = (mark.at_deg.0.to_radians(), mark.at_deg.1.to_radians());
+            let foot_m = mark
                 .height_m
                 .or_else(|| ground_m(latitude, longitude))
                 .or(near_m)
                 .unwrap_or(0.0);
-            let (tall, wide) = MARK_SIZE_M;
-            let middle = Geodetic::new(latitude, longitude, foot_m + f64::from(tall) * 0.5);
-            let frame = LocalFrame::at(middle);
+            let (mut looks, color) = look_of(mark.kind);
+            let foot = Geodetic::new(latitude, longitude, foot_m);
+            let is_tall = matches!(mark.kind, MarkKind::Start | MarkKind::Place);
+            if is_tall && stands.is_some_and(|at| at.distance(foot.to_ecef()) < UNDERFOOT_M) {
+                looks = UNDERFOOT_SIZE_M;
+            }
+            let (tall, wide) = looks;
+            let (up_m, appearance) = if mark.kind == MarkKind::Person {
+                let size = Vec3::new(wide, tall, wide * 0.6);
+                let appearance = Appearance::Figure {
+                    kind: StandIn::Person,
+                    size,
+                    color,
+                    ground_drop: 0.0,
+                    dents: Dents::NONE,
+                };
+                (0.0, appearance)
+            } else {
+                let appearance = Appearance::Primitive {
+                    shape: PrimitiveShape::Sphere,
+                    size: Vec3::new(wide, tall, wide),
+                    color,
+                };
+                (f64::from(tall) * 0.5, appearance)
+            };
+            let frame = LocalFrame::at(Geodetic::new(latitude, longitude, foot_m + up_m));
+            let turned = Quat::from_rotation_y(-(mark.heading_deg.to_radians() as f32));
             ReplicatedEntity {
                 id: NetId(number as u64 + 1),
                 transform: Transform::from_translation(frame.origin)
-                    .with_rotation(frame.orientation().as_quat()),
-                appearance: Appearance::Primitive {
-                    shape: PrimitiveShape::Sphere,
-                    size: Vec3::new(wide, tall, wide),
-                    color: if number == 0 {
-                        START_COLOR
-                    } else {
-                        PLACE_COLOR
-                    },
-                },
+                    .with_rotation(frame.orientation().as_quat() * turned),
+                appearance,
                 guise: None,
             }
         });

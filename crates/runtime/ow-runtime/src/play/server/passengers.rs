@@ -11,7 +11,7 @@ use super::town::{Panel, on_foot};
 use super::{Air, CAR_REACH_M, EXIT_SPEED_M_S, PlayServer, Player, PlayerInputs};
 use crate::ServerContext;
 use ow_character::{Character, Mode, heading_vector};
-use ow_flight::Freefall;
+use ow_flight::{Freefall, HelicopterMake, PlaneMake};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_net::PeerId;
@@ -26,6 +26,8 @@ const GETS_ABOARD_WITHIN_M: f64 = 6.0;
 /// How far to the side of it they stand when they get off, in metres.
 const OFF_ASIDE_M: f64 = 1.3;
 const OUT_OF_AIRCRAFT_M: f64 = 3.0;
+/// How far ahead of the middle of a jet they step down, a little behind its pilot, in metres.
+const JET_DOOR_AHEAD_M: f64 = 3.0;
 /// How far under an aircraft they are when they jump, in metres.
 const JUMPS_BELOW_M: f64 = 2.5;
 /// How long somebody handed over by another server waits for whoever drives them, in seconds.
@@ -92,6 +94,14 @@ impl PlayServer {
             place: unit.place,
             speed_m_s: unit.craft.velocity().length(),
             room: match unit.craft {
+                Craft::Helicopter {
+                    make: HelicopterMake::Heavy,
+                    ..
+                } => 11,
+                Craft::Plane {
+                    make: PlaneMake::Jet,
+                    ..
+                } => 7,
                 Craft::Boat(_) | Craft::Helicopter { .. } => 3,
                 Craft::Bike(_)
                 | Craft::DirtBike(_)
@@ -368,6 +378,12 @@ impl PlayServer {
                 }
                 Craft::Sub(sub) if !is_slow || !sub.surfaced => return,
                 _ if !is_slow => return,
+                Craft::Plane {
+                    make: PlaneMake::Jet,
+                    ..
+                } => {
+                    at(right * -OUT_OF_AIRCRAFT_M + heading_vector(heading_rad) * JET_DOOR_AHEAD_M)
+                }
                 Craft::Plane { .. } | Craft::Helicopter { .. } => at(right * OUT_OF_AIRCRAFT_M),
                 Craft::Boat(_) if unit.solid.is_some() => {
                     let stands = beside_the_helm(&self.gear).as_dvec3();

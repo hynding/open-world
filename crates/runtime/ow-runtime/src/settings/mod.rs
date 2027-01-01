@@ -5,6 +5,7 @@
 //! can be read and mended by hand, and lines that mean nothing are passed over.
 
 mod buttons;
+mod ease;
 mod keys;
 mod language;
 mod look;
@@ -16,20 +17,22 @@ mod world;
 
 pub use buttons::ButtonMap;
 pub(crate) use buttons::{BUTTONS, button_name};
+pub use ease::{Framing, Steadiness};
 pub use keys::{ACTIONS, KeyMap};
 pub(crate) use language::Interpreter;
 pub use language::{Language, Phrasebooks};
 pub use menu::{Menu, Pressed};
 pub(crate) use menu::{OUTINGS_FIRST, Stands, Todo, Whereabouts};
-pub use pads::{Curve, PadProfile, Pads};
+pub use pads::{Curve, PadHand, PadProfile, Pads};
 pub use touch::{Tilting, TouchProfile};
 pub use units::Units;
-pub use world::OwnWorld;
+pub use world::{Fate, OwnWorld};
 
 use crate::devices::{Rig, Rigs};
 use crate::first_steps::FirstSteps;
 use crate::play::runs::Race;
 use crate::play::sound::Hearing;
+use ow_port_audio::Outlet;
 use ow_port_platform::Viewport;
 use ow_port_storage::StoragePort;
 use ow_port_voice::NARRATION_PERCENT;
@@ -96,8 +99,10 @@ pub struct Settings {
     pub easy_colors: bool,
     /// Lights that flash glow instead, and there are no fireworks to be seen.
     pub calm_lights: bool,
-    /// Keeps the camera still when the ground shakes.
-    pub steady: bool,
+    /// How still the view is kept.
+    pub steady: Steadiness,
+    /// When corners are drawn round what can be used.
+    pub framing: Framing,
     /// How much is seen from top to bottom, in degrees.
     pub view_deg: u32,
     /// The language the game is read in.
@@ -164,7 +169,8 @@ impl Default for Settings {
             contrast: false,
             easy_colors: false,
             calm_lights: false,
-            steady: false,
+            steady: Steadiness::Moves,
+            framing: Framing::Learning,
             view_deg: 55,
             language: Language::English,
             books: Phrasebooks::default(),
@@ -264,7 +270,8 @@ impl Settings {
             ("contrast", bit(self.contrast)),
             ("easy_colors", bit(self.easy_colors)),
             ("calm_lights", bit(self.calm_lights)),
-            ("steady_camera", bit(self.steady)),
+            ("steady_camera", self.steady as u32),
+            ("outlines", self.framing as u32),
             ("view_degrees", self.view_deg),
             ("imperial_units", bit(self.units == Units::Imperial)),
             ("look_percent", self.look_percent),
@@ -282,6 +289,8 @@ impl Settings {
             ("captions", bit(self.hearing.captions)),
             ("mono", bit(self.hearing.mono)),
             ("night_sound", bit(self.is_night())),
+            ("headphones", bit(self.hearing.outlet == Outlet::Headphones)),
+            ("score", bit(self.hearing.score)),
             ("effects_percent", percent(volumes.effects)),
             ("ambience_percent", percent(volumes.ambience)),
             ("music_percent", percent(volumes.music)),
@@ -375,7 +384,10 @@ impl Settings {
                 "contrast" => self.contrast = on,
                 "easy_colors" => self.easy_colors = on,
                 "calm_lights" => self.calm_lights = on,
-                "steady_camera" => self.steady = on,
+                "steady_camera" => {
+                    self.steady = Steadiness::numbered(number).unwrap_or(self.steady);
+                }
+                "outlines" => self.framing = Framing::numbered(number).unwrap_or(self.framing),
                 "view_degrees" => self.view_deg = number.clamp(40, 100),
                 "imperial_units" => {
                     self.units = if on { Units::Imperial } else { Units::Metric };
@@ -408,6 +420,9 @@ impl Settings {
                 "captions" => self.hearing.captions = on,
                 "mono" => self.hearing.mono = on,
                 "night_sound" => self.set_night(on),
+                "headphones" if on => self.hearing.outlet = Outlet::Headphones,
+                "headphones" => self.hearing.outlet = Outlet::Speakers,
+                "score" => self.hearing.score = on,
                 "effects_percent" => self.hearing.volumes.effects = gain,
                 "ambience_percent" => self.hearing.volumes.ambience = gain,
                 "music_percent" => self.hearing.volumes.music = gain,
@@ -523,6 +538,8 @@ mod tests {
         settings.set_night(true);
         settings.hearing.captions = true;
         settings.hearing.volumes.music = 0.2;
+        settings.hearing.outlet = Outlet::Headphones;
+        settings.hearing.score = false;
         settings.keys.bind(Key::E, Key::J);
         settings.pads.every = PadProfile {
             rumble: false,

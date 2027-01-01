@@ -4,8 +4,9 @@
 use crate::play::lead::PADDLED_SHARE;
 use ow_character::GrappleRules;
 use ow_flight::{
-    CanopyRules, FlightControls, FloatRules, FreefallRules, HelicopterControls, HelicopterRules,
-    JetpackRules, PlaneRules, Wing, WingsuitRules,
+    Aeroplanes, CanopyRules, FlapRules, FlightControls, FloatRules, FreefallRules,
+    HeavyHelicopterRules, HelicopterControls, HelicopterMake, HelicopterRules, JetRules,
+    JetpackRules, PlaneMake, PlaneRules, Rigging, Wing, WingsuitRules,
 };
 use ow_nature::NatureRules;
 use ow_rules::{RuleError, RuleSet};
@@ -29,7 +30,10 @@ pub(crate) struct GearRules {
     pub(crate) grapple: GrappleRules,
     pub(crate) plane: PlaneRules,
     pub(crate) floats: FloatRules,
+    pub(crate) jet: JetRules,
+    pub(crate) flaps: FlapRules,
     pub(crate) helicopter: HelicopterRules,
+    pub(crate) heavy_helicopter: HeavyHelicopterRules,
     pub(crate) boat: BoatRules,
     pub(crate) dinghy: DinghyRules,
     pub(crate) jet_ski: JetSkiRules,
@@ -66,7 +70,10 @@ impl GearRules {
                 grapple: GrappleRules::arcade(),
                 plane: PlaneRules::arcade(),
                 floats: FloatRules::default(),
+                jet: JetRules::arcade(),
+                flaps: FlapRules::default(),
                 helicopter: HelicopterRules::arcade(),
+                heavy_helicopter: HeavyHelicopterRules::arcade(),
                 boat: BoatRules::arcade(),
                 dinghy: DinghyRules::arcade(),
                 jet_ski: JetSkiRules::arcade(),
@@ -96,7 +103,10 @@ impl GearRules {
                 grapple: GrappleRules::realistic(),
                 plane: PlaneRules::realistic(),
                 floats: FloatRules::default(),
+                jet: JetRules::realistic(),
+                flaps: FlapRules::default(),
                 helicopter: HelicopterRules::realistic(),
+                heavy_helicopter: HeavyHelicopterRules::realistic(),
                 boat: BoatRules::realistic(),
                 dinghy: DinghyRules::realistic(),
                 jet_ski: JetSkiRules::realistic(),
@@ -131,6 +141,8 @@ impl GearRules {
         let breathes = nature.air_share().min(1.0);
         here.plane.thrust_n *= breathes;
         here.plane.power_w *= breathes;
+        here.jet.thrust_n *= breathes;
+        here.jet.power_w *= breathes;
         here.dinghy.sail_m2 *= nature.air_share();
         here.windsurfer.sail_m2 *= nature.air_share();
         here
@@ -141,12 +153,47 @@ impl GearRules {
         weather.grip() * self.nature.grip
     }
 
-    /// The rules of an aeroplane on wheels, or of one on floats.
-    pub(crate) fn plane_on(&self, floats: bool) -> PlaneRules {
-        if floats {
-            self.floats.under(&self.plane)
-        } else {
-            self.plane
+    /// The rules of every aeroplane.
+    fn aeroplanes(&self) -> Aeroplanes {
+        Aeroplanes {
+            light: self.plane,
+            floats: self.floats,
+            jet: self.jet,
+            flaps: self.flaps,
+        }
+    }
+
+    /// The rules of an aeroplane of this make.
+    pub(crate) fn plane_of(&self, make: PlaneMake) -> PlaneRules {
+        self.aeroplanes().of(make)
+    }
+
+    /// How high the balance point of one that is rigged so is over what it stands on, in metres.
+    pub(crate) fn stands_m(&self, make: PlaneMake, rigging: &Rigging) -> f64 {
+        self.aeroplanes().stands_m(make, rigging)
+    }
+
+    /// Lets the flaps, the wheels and the engines of an aeroplane move on for `dt` seconds.
+    pub(crate) fn rig(
+        &self,
+        rigging: &mut Rigging,
+        make: PlaneMake,
+        (airspeed_m_s, throttle): (f64, f64),
+        dt: f64,
+    ) {
+        rigging.step(dt, make, (&self.flaps, &self.jet), airspeed_m_s, throttle);
+    }
+
+    /// Its wing as it is rigged, in the water or out of it.
+    pub(crate) fn wing_of(&self, make: PlaneMake, rigging: &Rigging, in_water: bool) -> Wing {
+        self.aeroplanes().wing(make, rigging, in_water)
+    }
+
+    /// The rules of a helicopter of this make.
+    pub(crate) fn helicopter_of(&self, make: HelicopterMake) -> HelicopterRules {
+        match make {
+            HelicopterMake::Light => self.helicopter,
+            HelicopterMake::Heavy => self.heavy_helicopter.moving(),
         }
     }
 
@@ -191,6 +238,19 @@ impl GearRules {
                 plane.pitch_rate_rad_s *= left.steering;
                 plane.drag_at_zero_lift *= left.drag;
             }
+            Build::Jet => {
+                let jet = &mut worn.jet;
+                jet.wing_area_m2 *= left.lift;
+                jet.thrust_n *= left.power;
+                jet.power_w *= left.power;
+                jet.pitch_rate_rad_s *= left.steering;
+                jet.drag_at_zero_lift *= left.drag;
+            }
+            Build::HeavyHelicopter => {
+                let helicopter = &mut worn.heavy_helicopter;
+                helicopter.power_w *= left.power;
+                helicopter.turn_rate_rad_s *= left.steering.max(left.rolls * SPINS_TIMES);
+            }
             Build::Helicopter => {
                 let helicopter = &mut worn.helicopter;
                 helicopter.power_w *= left.power;
@@ -228,7 +288,10 @@ impl GearRules {
         self.grapple.apply(rules)?;
         self.plane.apply(rules)?;
         self.floats.apply(rules)?;
+        self.jet.apply(rules)?;
+        self.flaps.apply(rules)?;
         self.helicopter.apply(rules)?;
+        self.heavy_helicopter.apply(rules)?;
         self.boat.apply(rules)?;
         self.dinghy.apply(rules)?;
         self.jet_ski.apply(rules)?;
@@ -260,7 +323,10 @@ impl GearRules {
             self.stunts.rule_set(),
             self.plane.rule_set(),
             self.floats.rule_set(),
+            self.jet.rule_set(),
+            self.flaps.rule_set(),
             self.helicopter.rule_set(),
+            self.heavy_helicopter.rule_set(),
             self.boat.rule_set(),
             self.dinghy.rule_set(),
             self.jet_ski.rule_set(),

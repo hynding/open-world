@@ -4,14 +4,15 @@
 use super::mixer::{Mixer, Sounding};
 use super::others::{
     beeps, begins, board, diesel, dips_every_m, engine, has_a_diesel, hoof_beat, hoof_beat_m,
-    motor, motorcycle, slide,
+    motor, motorcycle, slide, turbofan,
 };
-use super::scene::{SoundScene, Underfoot};
+use super::scene::SoundScene;
+use super::steps::{SPLASHES_FROM, step, worn_by};
 use super::worn::worn;
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
 use ow_math::{DVec3, Vec3};
 use ow_port_audio::AudioBus;
-use ow_session::{Appearance, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn};
+use ow_session::{Appearance, Footwear, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
 use ow_vehicles::{CarKind, has_flat_tyres};
@@ -21,6 +22,10 @@ use ow_vehicles::{CarKind, has_flat_tyres};
 /// it.
 const IN_CAR_DB: f32 = -8.0;
 const IN_PLANE_DB: f32 = -18.0;
+/// The same in a jet, whose engines are far behind.
+const IN_JET_DB: f32 = -22.0;
+/// The same for the pump that moves its wheels.
+const GEAR_DB: f32 = -8.0;
 /// The same of the beeps of a truck that backs, which come from its far end.
 const BEHIND_CAB_DB: f32 = -20.0;
 /// The slowest a car's engine turns, in turns a minute, and the share of its
@@ -38,8 +43,6 @@ const LOW_DB: f32 = -9.0;
 /// How often a diver breathes out, and for how long, in seconds.
 const BREATHES_EVERY_S: f64 = 4.6;
 const BREATHES_FOR_S: f64 = 1.3;
-/// Ground wetter than this splashes underfoot, 0 to 1.
-const SPLASHES_FROM: f64 = 0.55;
 /// A car that loses speed faster than this slides, in metres per second
 /// squared, if it goes at least so fast, in metres per second.
 const SLIDES_FROM_M_S2: f64 = 6.5;
@@ -103,20 +106,6 @@ pub(super) fn tyres(speed_m_s: f32, wetness: f64, ground: Ground) -> Option<Soun
     let louder_db = with_speed(recipe, speed_m_s, 30.0);
     let pitch = (speed_m_s / recipe.made_at()).powf(0.25).clamp(0.6, 1.5);
     Some(Sounding::here(recipe).louder(louder_db).pitched(pitch))
-}
-
-fn step_on(underfoot: Underfoot, wetness: f64, is_in_creek: bool) -> Recipe {
-    match underfoot {
-        Underfoot::Sand | Underfoot::Grass | Underfoot::Rock if is_in_creek => Recipe::StepWet,
-        Underfoot::Boards => Recipe::StepBoards,
-        Underfoot::Sand => Recipe::StepSand,
-        Underfoot::Paving | Underfoot::Grass if wetness > SPLASHES_FROM => Recipe::StepWet,
-        Underfoot::Paving => Recipe::StepPaving,
-        Underfoot::Grass => Recipe::StepGrass,
-        // The rain does not come in to a cave.
-        Underfoot::Rock => Recipe::StepStone,
-        Underfoot::Floor => Recipe::StepFloor,
-    }
 }
 
 pub(super) fn interface(recipe: Recipe) -> Sounding {
@@ -189,11 +178,6 @@ impl Own {
     fn what_changed(&self, before: &PlayerStatus, scene: &SoundScene<'_>, mixer: &mut Mixer) {
         let status = scene.status;
         if status.footsteps != before.footsteps {
-            let recipe = step_on(
-                scene.around.underfoot,
-                status.weather.wetness,
-                scene.around.creek.is_some_and(|creek| creek.is_in),
-            );
             let run_db = if status.speed_m_s > RUNS_FROM_M_S {
                 RUNNING_DB
             } else {
@@ -203,7 +187,12 @@ impl Own {
                 .was
                 .is_some_and(|was| matches!(was, StandIn::Crouching | StandIn::InCover));
             let low_db = if is_low { LOW_DB } else { 0.0 };
-            mixer.once(Sounding::here(recipe).louder(run_db + low_db));
+            let footwear = own_figure(scene).map_or(Footwear::Trainers, |own| worn_by(own.0));
+            let is_in_creek = scene.around.creek.is_some_and(|creek| creek.is_in);
+            let on = (scene.around.underfoot, status.weather.wetness, is_in_creek);
+            for part in step(footwear, on, status.footsteps) {
+                mixer.once(part.louder(run_db + low_db));
+            }
         }
         if status.landings != before.landings {
             mixer.once(Sounding::here(Recipe::Land));
@@ -341,6 +330,21 @@ impl Own {
                 }
                 air_db = Some(-4.0);
             }
+            PlayerActivity::Flying if rides_a(scene, |kind, _| kind == StandIn::Jet) => {
+                let rigging = status.rigging;
+                let runs = rigging.map_or(1.0, |rigging| rigging.runs);
+                hold("own engine", turbofan(runs).louder(IN_JET_DB));
+                // The pump that folds the wheels away or lets them down.
+                if rigging.is_some_and(|it| (0.01..0.99).contains(&it.wheels_out)) {
+                    hold(
+                        "own gear",
+                        Sounding::here(Recipe::Hydraulics).louder(GEAR_DB),
+                    );
+                }
+                // Wheels and flaps that hang out stand in the wind.
+                let out = rigging.map_or(0.0, |it| it.wheels_out.max(it.flaps_out * 0.6));
+                air_db = Some(-14.0 + 6.0 * out);
+            }
             PlayerActivity::Flying => {
                 let recipe = Recipe::Propeller;
                 let pitch = 0.75 + 0.35 * (through_air / 50.0).min(1.0);
@@ -351,10 +355,12 @@ impl Own {
                 air_db = Some(-12.0);
             }
             PlayerActivity::Helicopter => {
-                hold(
-                    "own engine",
-                    Sounding::here(Recipe::Rotor).louder(IN_PLANE_DB),
-                );
+                let recipe = if rides_a(scene, is_heavy_helicopter) {
+                    Recipe::HeavyRotor
+                } else {
+                    Recipe::Rotor
+                };
+                hold("own engine", Sounding::here(recipe).louder(IN_PLANE_DB));
                 air_db = Some(-12.0);
             }
             PlayerActivity::Boating => {
@@ -489,6 +495,14 @@ fn own_figure<'a>(scene: &SoundScene<'a>) -> Option<(&'a ReplicatedEntity, Stand
         Appearance::Figure { kind, size, .. } => Some((entity, *kind, *size)),
         _ => None,
     }
+}
+
+/// Whether that is a heavy helicopter.
+fn is_heavy_helicopter(kind: StandIn, _: Vec3) -> bool {
+    matches!(
+        kind,
+        StandIn::HeavyHelicopter | StandIn::HeavyHelicopterRunning
+    )
 }
 
 /// Whether what the player is drawn as, which is what they ride, is of a kind and a size

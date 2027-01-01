@@ -10,7 +10,8 @@
 use super::super::traffic::OpenBus;
 use super::buskers::{is_in_building, is_on_road};
 use super::drivers::RoundCar;
-use super::{Person, Stretch, Town, apart, offset};
+use super::streets::StreetMap;
+use super::{Person, Town, apart, apart_within, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use ow_agents::{Composure, Walker};
@@ -19,7 +20,6 @@ use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform, hypot};
 use ow_port_physics::PhysicsPort;
 use ow_session::Appearance;
-use std::collections::BTreeMap;
 
 /// One in this many of the people on the streets takes the bus.
 const RIDERS_ONE_IN: u64 = 3;
@@ -173,15 +173,18 @@ impl Person {
     }
 }
 
+/// No path is farther from the middle of its road than this, in metres.
+const WIDEST_SIDE_M: f64 = 60.0;
+
 /// The path beside a road nearest a place and no farther from it than
 /// `within_m` metres: which it is, and how far along it and which way to walk.
 pub(super) fn nearest_path(
-    stretches: &BTreeMap<TileId, Vec<Stretch>>,
+    stretches: &StreetMap,
     at: DVec3,
     within_m: f64,
 ) -> Option<(TileId, usize, f64, bool)> {
     let mut best: Option<(f64, (TileId, usize, f64, bool))> = None;
-    for (tile, list) in stretches {
+    for (tile, list) in stretches.tiles_near(at, within_m + WIDEST_SIDE_M) {
         for (number, stretch) in list.iter().enumerate() {
             let local = stretch.frame.to_local(at);
             let (east, north) = (local.x, -local.z);
@@ -268,7 +271,9 @@ impl Town {
                 Some(AtStop::Waiting(waited_s)) => {
                     let door = open
                         .iter()
-                        .map(|bus| (apart(person.place, bus.door), bus))
+                        .filter_map(|bus| {
+                            Some((apart_within(person.place, bus.door, DOOR_WITHIN_M)?, bus))
+                        })
                         .filter(|((away_m, up_m), _)| {
                             *away_m < DOOR_WITHIN_M && up_m.abs() < DOOR_WITHIN_M
                         })
@@ -320,8 +325,9 @@ impl Town {
                     }
                     let within_m = WAIT_WITHIN_M + WAIT_APART_M * (person.id % WAIT_PLACES) as f64;
                     let stop = stops.iter().find(|stop| {
-                        let (away_m, up_m) = apart(here, **stop);
-                        away_m < within_m && up_m.abs() < DOOR_WITHIN_M
+                        apart_within(here, **stop, within_m).is_some_and(|(away_m, up_m)| {
+                            away_m < within_m && up_m.abs() < DOOR_WITHIN_M
+                        })
                     });
                     if let Some(stop) = stop.filter(|_| person.done_with.is_none()) {
                         person.at_stop = Some(AtStop::Waiting(0.0));
@@ -331,7 +337,9 @@ impl Town {
                     } else if person.done_with.is_none() {
                         let near = tram_stops
                             .iter()
-                            .map(|stop| (apart(here, *stop), stop))
+                            .filter_map(|stop| {
+                                Some((apart_within(here, *stop, SEES_TRAMS_WITHIN_M)?, stop))
+                            })
                             .filter(|((away_m, up_m), _)| {
                                 *away_m < SEES_TRAMS_WITHIN_M && up_m.abs() < DOOR_WITHIN_M
                             })

@@ -95,6 +95,7 @@ pub fn tide_m(days: f64) -> f64 {
     let node = (125.044_5 - 0.052_953_77 * days).to_radians();
     // The hour angle of the sun at Greenwich: 0 at noon there.
     let hour = 360.0 * days.rem_euclid(1.0);
+    let (node_sin, node_cos) = (node.sin(), node.cos());
     PARTS
         .iter()
         .map(|part| {
@@ -103,10 +104,10 @@ pub fn tide_m(days: f64) -> f64 {
             // how far ahead, in degrees.
             let (times, ahead) = match part.node {
                 Node::None => (1.0, 0.0),
-                Node::M2 => (1.0 - 0.037 * node.cos(), -2.1 * node.sin()),
-                Node::K1 => (1.006 + 0.115 * node.cos(), -8.9 * node.sin()),
-                Node::K2 => (1.024 + 0.286 * node.cos(), -17.7 * node.sin()),
-                Node::O1 => (1.009 + 0.187 * node.cos(), 10.8 * node.sin()),
+                Node::M2 => (1.0 - 0.037 * node_cos, -2.1 * node_sin),
+                Node::K1 => (1.006 + 0.115 * node_cos, -8.9 * node_sin),
+                Node::K2 => (1.024 + 0.286 * node_cos, -17.7 * node_sin),
+                Node::O1 => (1.009 + 0.187 * node_cos, 10.8 * node_sin),
             };
             let angle = hours * hour
                 + moons * moon
@@ -164,19 +165,22 @@ impl TideRules {
     /// The highest the sea stood in the day before a Julian day, in metres over the zero of
     /// the ground's heights: within a centimetre or two, as it is looked at every half hour.
     pub fn highest_before_m(&self, julian_day: f64) -> f64 {
-        self.levels_before_m(julian_day).fold(f64::MIN, f64::max)
+        self.range_before_m(julian_day).1
+    }
+
+    /// The lowest and the highest it stood in that day.
+    fn range_before_m(&self, julian_day: f64) -> (f64, f64) {
+        self.levels_before_m(julian_day)
+            .fold((f64::MAX, f64::MIN), |(low, high), level| {
+                (low.min(level), high.max(level))
+            })
     }
 
     /// How far the sea stands above or below everything the tide did in the day before a
     /// Julian day, in metres: 0 within it, more than 0 when a surge or a tsunami has it higher,
     /// and less than 0 when it has drawn back. `level_m` is where it stands now.
     pub fn beyond_m(&self, level_m: f64, julian_day: f64) -> f64 {
-        let (low, high) = self
-            .levels_before_m(julian_day)
-            .fold((f64::MAX, f64::MIN), |(low, high), level| {
-                (low.min(level), high.max(level))
-            });
-        (level_m - high).max(0.0) + (level_m - low).min(0.0)
+        beyond_m(self.range_before_m(julian_day), level_m)
     }
 
     /// Where the sea stood every half hour of the day before a Julian day, in metres.
@@ -185,6 +189,45 @@ impl TideRules {
         const HALF_HOURS: u32 = 50;
         (0..=HALF_HOURS)
             .map(move |before| self.level_at_julian_day_m(julian_day - f64::from(before) / 48.0))
+    }
+}
+
+/// How far a level lies above or below a range.
+fn beyond_m((low, high): (f64, f64), level_m: f64) -> f64 {
+    (level_m - high).max(0.0) + (level_m - low).min(0.0)
+}
+
+/// How long what the tide did in a day is kept for, in days: a minute.
+const KEPT_DAYS: f64 = 1.0 / 1_440.0;
+
+/// What the tide did in the day before, for whoever asks many times a second. It is worked out
+/// anew once a minute of the world's time; in between it is right to a few millimetres.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TideBefore(Option<(TideRules, f64, (f64, f64))>);
+
+impl TideBefore {
+    fn range_m(&mut self, rules: &TideRules, julian_day: f64) -> (f64, f64) {
+        let range = match self.0 {
+            Some((of, day, range)) if of == *rules && (julian_day - day).abs() < KEPT_DAYS => range,
+            _ => {
+                let range = rules.range_before_m(julian_day);
+                self.0 = Some((*rules, julian_day, range));
+                range
+            }
+        };
+        // It may be rising or falling beyond all it did before.
+        let now = rules.level_at_julian_day_m(julian_day);
+        (range.0.min(now), range.1.max(now))
+    }
+
+    /// The same as [`TideRules::highest_before_m`].
+    pub fn highest_m(&mut self, rules: &TideRules, julian_day: f64) -> f64 {
+        self.range_m(rules, julian_day).1
+    }
+
+    /// The same as [`TideRules::beyond_m`].
+    pub fn beyond_m(&mut self, rules: &TideRules, level_m: f64, julian_day: f64) -> f64 {
+        beyond_m(self.range_m(rules, julian_day), level_m)
     }
 }
 
@@ -245,6 +288,25 @@ mod tests {
         assert_eq!(rules.level_m(8_000.3), rules.mean_m);
         rules.enabled = 0.0;
         assert_eq!(rules.level_m(8_000.3), 0.0);
+    }
+
+    #[test]
+    fn what_is_kept_of_a_day_is_as_if_it_were_worked_out_anew() {
+        let (rules, mut kept) = (TideRules::default(), TideBefore::default());
+        for second in 0..5_000 {
+            let day = 2_460_300.25 + f64::from(second) * 7.0 / 86_400.0;
+            let apart = kept.highest_m(&rules, day) - rules.highest_before_m(day);
+            assert!(apart.abs() < 3.0e-3, "{apart}");
+            let level_m = rules.level_at_julian_day_m(day);
+            assert_eq!(kept.beyond_m(&rules, level_m, day), 0.0);
+            let surge = kept.beyond_m(&rules, 9.0, day) - rules.beyond_m(9.0, day);
+            assert!(surge.abs() < 3.0e-3, "{surge}");
+        }
+        let still = TideRules {
+            enabled: 0.0,
+            ..rules
+        };
+        assert_eq!(kept.highest_m(&still, 2_460_300.25), 0.0);
     }
 
     #[test]

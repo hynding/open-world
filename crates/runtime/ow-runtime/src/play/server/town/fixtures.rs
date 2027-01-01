@@ -11,6 +11,7 @@ use super::property::door_of_home;
 use super::sleep::Bed;
 use super::{REACH_HEIGHT_M, apart};
 use crate::dates::clock_text;
+use crate::play::server::offered::{BED_M, Sight, TAP_M};
 use crate::play::server::{CAR_REACH_M, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
@@ -111,7 +112,7 @@ pub(super) struct Leaf {
     /// How far open it stands and is to stand, 0 to 1.
     pub(super) open: f64,
     pub(super) wanted: f64,
-    entity: Entity,
+    pub(super) entity: Entity,
     body: Option<BodyId>,
 }
 
@@ -195,6 +196,11 @@ impl Leaf {
             REACH_M
         };
         (away_m <= reach_m && up_m.abs() <= REACH_UP_M).then_some(away_m)
+    }
+
+    /// Whether a place is on its inner side.
+    pub(super) fn is_behind(&self, at: DVec3) -> bool {
+        self.off_foot(at).2 < 0.0
     }
 
     /// Whether somebody on foot stands where it is while it is as far open as it is to be.
@@ -514,6 +520,7 @@ impl PlayServer {
             self.drives_home(context);
         }
         self.step_bays(dt, context);
+        self.step_shutters(dt, context);
         let seconds = context.clock.simulated_seconds();
         let on_foot = self.on_foot();
         for house in self.fixtures.houses.values_mut() {
@@ -580,8 +587,7 @@ impl PlayServer {
             if self.fixtures.houses.contains_key(&key) {
                 continue;
             }
-            let mut tiles = self.ground.built_tiles();
-            let tile = tiles.find(|tile| tile.id == key.0.0);
+            let tile = self.ground.built_tile(key.0.0);
             let Some(parts) = tile.and_then(|tile| home_parts(tile, key.0.1, record, key.1)) else {
                 continue;
             };
@@ -846,6 +852,27 @@ impl PlayServer {
             }
         };
         Some(words.to_owned())
+    }
+
+    /// The door, the tap or the bed those words are about.
+    pub(in crate::play::server) fn fixture_sight(&self, player: &Player) -> Option<Sight> {
+        if let Some(sight) = self.bay_sight(player) {
+            return Some(sight);
+        }
+        let (key, which) = self.fixture_near(player)?;
+        let house = self.fixtures.houses.get(&key)?;
+        Some(match which {
+            Which::Garage => Sight::Entity(house.garage.as_ref()?.entity),
+            Which::Door(index) => Sight::Entity(house.doors.get(index)?.entity),
+            Which::Tap(index) => {
+                let Spot { at, heading_rad } = house.taps.get(index)?.part.spout;
+                Sight::spot(Geodetic::from_ecef(at), heading_rad, TAP_M)
+            }
+            Which::Bed => {
+                let (bed, _) = house.bed?;
+                Sight::spot(Geodetic::from_ecef(bed.at), bed.heading_rad, BED_M)
+            }
+        })
     }
 
     /// The use control by a door, a tap or the bed of a house. Returns whether the press was

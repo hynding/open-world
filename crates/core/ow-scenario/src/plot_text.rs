@@ -3,9 +3,10 @@
 use crate::parse::{at_end, deck, deck_words, goal, goal_words, number, positive, spot};
 use crate::plot::LEAVE;
 use crate::{
-    Answer, Effect, Ending, Failure, Member, Need, Next, Plot, Pose, Scenario, Step, Talk, Thing,
-    Way,
+    Answer, Effect, Ending, Failure, Happening, Member, Need, Next, Plot, Pose, Scenario, Step,
+    Talk, Thing, Way, When,
 };
+use ow_weather::WeatherKind;
 
 /// What `then`, `do` and `need` lines belong to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +14,7 @@ enum Last {
     Step(usize),
     Answer(usize, usize),
     Way(usize, usize),
+    When(usize),
     End(usize),
 }
 
@@ -25,6 +27,8 @@ pub(crate) struct PlotReader {
     stage: Option<(String, usize)>,
     /// Where things lead, by name, and the line that says so.
     leads: Vec<(Last, String, usize)>,
+    /// The stage the mission is taken up at, and the line that says so.
+    taken_up: Option<(String, usize)>,
 }
 
 /// A name in a mission: small letters, digits and dashes.
@@ -81,7 +85,51 @@ pub(crate) fn thing(plot: &Plot, word: Option<&str>) -> Result<usize, String> {
         .ok_or_else(|| format!("there is no `thing {word}` line before this"))
 }
 
+/// The word for weather that is what it would be without the mission.
+const ANY_WEATHER: &str = "any";
+
+/// What is done that takes the whole of its line, if it is that.
+fn whole_line_effect(rest: &str) -> Result<Option<Effect>, String> {
+    let (kind, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let rest = rest.trim();
+    Ok(Some(match kind {
+        "tell" if rest.is_empty() => return Err("it does not say what is told".to_owned()),
+        "tell" => Effect::Tell(rest.to_owned()),
+        "weather" if rest == ANY_WEATHER => Effect::Weather(None),
+        "weather" => Effect::Weather(Some(
+            WeatherKind::from_words(rest)
+                .ok_or_else(|| format!("there is no weather called {rest:?}"))?,
+        )),
+        _ => return Ok(None),
+    }))
+}
+
+/// Something that happens around the player, and how strong it is where it can be told.
+fn happening(words: &mut std::str::SplitWhitespace<'_>) -> Result<Happening, String> {
+    let word = words.next().ok_or("it does not say what happens")?;
+    let kind = Happening::ALL
+        .into_iter()
+        .find(|kind| kind.word() == word)
+        .ok_or_else(|| format!("nothing is known of a {word:?} that happens"))?;
+    if kind.size().is_none() {
+        return Ok(kind);
+    }
+    let Some(size) = words.next() else {
+        return Ok(kind);
+    };
+    let size = positive(Some(size), "how strong it is")?;
+    let (least, most, _) = kind.sizes();
+    if (least..=most).contains(&size) {
+        Ok(kind.of_size(size))
+    } else {
+        Err(format!("a {word} is from {least} to {most}"))
+    }
+}
+
 fn effect(plot: &Plot, rest: &str) -> Result<Effect, String> {
+    if let Some(effect) = whole_line_effect(rest)? {
+        return Ok(effect);
+    }
     let mut words = rest.split_whitespace();
     let kind = words.next().ok_or("it does not say what is done")?;
     let effect = match kind {
@@ -108,6 +156,14 @@ fn effect(plot: &Plot, rest: &str) -> Result<Effect, String> {
         "thank" => Effect::Thank(member(plot, words.next())?),
         "wrong" => Effect::Wrong(member(plot, words.next())?),
         "mark" => Effect::Mark(name(words.next(), "the word to note it under")?),
+        "hour" => {
+            let hour = number(words.next(), "the hour of the day")?;
+            if !(0.0..24.0).contains(&hour) {
+                return Err("an hour is from 0 to 24".to_owned());
+            }
+            Effect::Hour(hour)
+        }
+        "event" => Effect::Happen(happening(&mut words)?),
         other => return Err(format!("nothing is known of doing {other:?}")),
     };
     at_end(&mut words)?;
@@ -202,6 +258,12 @@ impl PlotReader {
                 });
             }
             "hail" => rest.clone_into(&mut self.plot.hail),
+            "from" => {
+                let mut words = rest.split_whitespace();
+                let stage = name(words.next(), "the stage it is taken up at")?;
+                at_end(&mut words)?;
+                self.taken_up = Some((stage, line));
+            }
             "stage" => {
                 if self.stage.is_some() {
                     return Err("two stages begin at one step".to_owned());
@@ -256,12 +318,29 @@ impl PlotReader {
                 self.leads.push((last, to, line));
                 self.last = Some(last);
             }
+            "when" => {
+                if !steps.is_empty() {
+                    return Err("a `when` stands before the first step".to_owned());
+                }
+                let (goal, function) = goal(rest, &self.plot)?;
+                if matches!(goal, crate::Goal::Talk(_) | crate::Goal::Script) {
+                    return Err("a `when` cannot be a talk or ask a script".to_owned());
+                }
+                self.last = Some(Last::When(self.plot.whens.len()));
+                self.plot.whens.push(When {
+                    goal,
+                    function,
+                    needs: Vec::new(),
+                    effects: Vec::new(),
+                    next: None,
+                });
+            }
             "then" => {
                 let mut words = rest.split_whitespace();
                 let to = name(words.next(), "where it leads")?;
                 at_end(&mut words)?;
                 match self.last {
-                    Some(last @ (Last::Step(_) | Last::Answer(..)))
+                    Some(last @ (Last::Step(_) | Last::Answer(..) | Last::When(_)))
                         if !self.leads.iter().any(|(other, ..)| *other == last) =>
                     {
                         self.leads.push((last, to, line));
@@ -281,6 +360,9 @@ impl PlotReader {
                         .get_mut(step)
                         .and_then(|step| step.ways.get_mut(way))
                         .map(|way| &mut way.effects),
+                    Some(Last::When(when)) => {
+                        (self.plot.whens.get_mut(when)).map(|when| &mut when.effects)
+                    }
                     Some(Last::End(ending)) => {
                         (self.plot.endings.get_mut(ending)).map(|ending| &mut ending.effects)
                     }
@@ -292,15 +374,18 @@ impl PlotReader {
             }
             "need" => {
                 let need = need(rest)?;
-                let answer = match self.last {
+                let needs = match self.last {
                     Some(Last::Answer(step, answer)) => steps
                         .get_mut(step)
-                        .and_then(|step| step.talk.as_mut()?.answers.get_mut(answer)),
+                        .and_then(|step| step.talk.as_mut()?.answers.get_mut(answer))
+                        .map(|answer| &mut answer.needs),
+                    Some(Last::When(when)) => {
+                        (self.plot.whens.get_mut(when)).map(|when| &mut when.needs)
+                    }
                     _ => None,
                 };
-                answer
-                    .ok_or("only an answer needs something")?
-                    .needs
+                needs
+                    .ok_or("only an answer or a `when` needs something")?
                     .push(need);
             }
             "end" | "fail" => {
@@ -336,8 +421,8 @@ impl PlotReader {
 
     /// Finds what every name leads to, now that all are known. Fails with the
     /// line and the reason.
-    pub(crate) fn finish(self, steps: &mut [Step]) -> Result<Plot, (usize, String)> {
-        if let Some((stage, line)) = self.stage {
+    pub(crate) fn finish(mut self, steps: &mut [Step]) -> Result<Plot, (usize, String)> {
+        if let Some((stage, line)) = self.stage.take() {
             return Err((line, format!("no step begins the stage {stage:?}")));
         }
         let mut names: Vec<(&str, Next)> = vec![(LEAVE, Next::Leave)];
@@ -360,6 +445,14 @@ impl PlotReader {
                 return Err((0, format!("two stages or endings are called {name:?}")));
             }
         }
+        let taken_up = match &self.taken_up {
+            Some((stage, line)) => match names.iter().find(|(name, _)| name == stage) {
+                Some((_, Next::Step(step))) => Some(*step),
+                _ => return Err((*line, format!("no stage is called {stage:?}"))),
+            },
+            None => None,
+        };
+        let mut led: Vec<(usize, Next)> = Vec::new();
         for (last, to, line) in &self.leads {
             let next = names.iter().find(|(name, _)| name == to);
             let Some((_, next)) = next.copied() else {
@@ -384,7 +477,14 @@ impl PlotReader {
                         way.next = next;
                     }
                 }
+                Last::When(when) => led.push((when, next)),
                 Last::End(_) => {}
+            }
+        }
+        self.plot.taken_up = taken_up;
+        for (when, next) in led {
+            if let Some(when) = self.plot.whens.get_mut(when) {
+                when.next = Some(next);
             }
         }
         Ok(self.plot)
@@ -426,6 +526,16 @@ impl Scenario {
             Effect::Thank(member) => format!("thank {}", who(member)),
             Effect::Wrong(member) => format!("wrong {}", who(member)),
             Effect::Mark(word) => format!("mark {word}"),
+            Effect::Tell(line) => format!("tell {line}"),
+            Effect::Weather(kind) => {
+                format!("weather {}", kind.map_or(ANY_WEATHER, WeatherKind::words))
+            }
+            Effect::Hour(hour) => format!("hour {hour}"),
+            Effect::Happen(happening) => {
+                let size = happening.size();
+                let size = size.map_or(String::new(), |size| format!(" {size}"));
+                format!("event {}{size}", happening.word())
+            }
         }
     }
 
@@ -463,6 +573,18 @@ impl Scenario {
         if !self.plot.hail.is_empty() {
             text.push_str(&format!("hail {}\n", self.plot.hail));
         }
+        if let Some(step) = self.plot.taken_up {
+            text.push_str(&format!("from {}\n", self.next_words(Next::Step(step))));
+        }
+        for when in &self.plot.whens {
+            let goal = goal_words(when.goal, &when.function, &self.plot);
+            text.push_str(&format!("when {goal}\n"));
+            needs_text(&when.needs, text);
+            self.effects_text(&when.effects, text);
+            if let Some(next) = when.next {
+                text.push_str(&format!("then {}\n", self.next_words(next)));
+            }
+        }
     }
 
     /// The lines of a step.
@@ -485,15 +607,7 @@ impl Scenario {
             }
             for answer in &talk.answers {
                 text.push_str(&format!("answer {}\n", answer.text));
-                for need in &answer.needs {
-                    let words = match need {
-                        Need::Money(cents) => format!("money {cents}"),
-                        Need::Item(item, count) => format!("item {item} {count}"),
-                        Need::Mark(word) => format!("mark {word}"),
-                        Need::NoMark(word) => format!("no {word}"),
-                    };
-                    text.push_str(&format!("need {words}\n"));
-                }
+                needs_text(&answer.needs, text);
                 self.effects_text(&answer.effects, text);
                 if let Some(next) = answer.next {
                     text.push_str(&format!("then {}\n", self.next_words(next)));
@@ -519,6 +633,19 @@ impl Scenario {
             text.push_str(&format!("end {} | {}\n", ending.id, ending.text));
             self.effects_text(&ending.effects, text);
         }
+    }
+}
+
+/// The lines of what something needs.
+fn needs_text(needs: &[Need], text: &mut String) {
+    for need in needs {
+        let words = match need {
+            Need::Money(cents) => format!("money {cents}"),
+            Need::Item(item, count) => format!("item {item} {count}"),
+            Need::Mark(word) => format!("mark {word}"),
+            Need::NoMark(word) => format!("no {word}"),
+        };
+        text.push_str(&format!("need {words}\n"));
     }
 }
 

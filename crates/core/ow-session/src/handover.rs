@@ -167,11 +167,15 @@ pub enum RideKind {
     DirtBike,
     /// A kayak.
     Kayak,
+    /// A jet.
+    Jet,
+    /// A heavy helicopter.
+    HeavyHelicopter,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
@@ -188,6 +192,8 @@ impl RideKind {
         Self::Windsurfer,
         Self::DirtBike,
         Self::Kayak,
+        Self::Jet,
+        Self::HeavyHelicopter,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -209,6 +215,8 @@ impl RideKind {
             Self::Windsurfer => 14,
             Self::DirtBike => 15,
             Self::Kayak => 16,
+            Self::Jet => 17,
+            Self::HeavyHelicopter => 18,
         }
     }
 
@@ -248,7 +256,10 @@ impl RideKind {
     /// True for what flies, and so can be told from what stands on the
     /// ground.
     pub fn flies(self) -> bool {
-        matches!(self, Self::Aeroplane | Self::Helicopter | Self::Seaplane)
+        matches!(
+            self,
+            Self::Aeroplane | Self::Helicopter | Self::Seaplane | Self::Jet | Self::HeavyHelicopter
+        )
     }
 }
 
@@ -275,7 +286,8 @@ pub struct HandedRide {
     pub on_ground: bool,
     /// How full its tank is, from 0 to 1. Full for what has none.
     pub fuel: f32,
-    /// Which coat a horse has, by its number. 0 for anything else.
+    /// Which coat a horse has, by its number, or how the flaps and the wheels of an aeroplane
+    /// are set: [`Rigged::to_byte`](crate::Rigged::to_byte). 0 for anything else.
     pub look: u8,
     /// The share of its strength it has left, 0 to 1.
     pub health: f32,
@@ -290,7 +302,7 @@ const MIN_HANDED_HEIGHT_M: f64 = -12_000.0;
 const MAX_HANDED_HEIGHT_M: f64 = 30_000.0;
 
 /// The fastest a handed car may be said to go, in metres per second.
-const MAX_HANDED_SPEED_M_S: f32 = 150.0;
+const MAX_HANDED_SPEED_M_S: f32 = 340.0;
 
 /// A player, as one server passes them to another.
 #[derive(Debug, Clone, PartialEq)]

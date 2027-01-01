@@ -114,8 +114,7 @@ impl PlayServer {
     fn guarded_door(&self, key: BuildingKey, seconds: f64) -> Option<Doorway> {
         let rules = &self.bells.rules;
         let number = u64::from(key.1) ^ u64::from(key.0.x) << 24 ^ u64::from(key.0.y) << 44;
-        let mut tiles = self.ground.built_tiles();
-        let tile = tiles.find(|tile| tile.id == key.0)?;
+        let tile = self.ground.built_tile(key.0)?;
         let mut places = tile.places.iter();
         if let Some(place) = places.find(|place| place.building == key.1) {
             let is_shut = !self.trades_at(key.0, place.seed, self.hour(seconds));
@@ -150,8 +149,7 @@ impl PlayServer {
 
     /// How high over the floor of its doorway the box of a building's alarm hangs, in metres.
     fn bell_over_m(&self, key: BuildingKey, door: Geodetic) -> f64 {
-        let mut tiles = self.ground.built_tiles();
-        let tile = tiles.find(|tile| tile.id == key.0);
+        let tile = self.ground.built_tile(key.0);
         let top_m = tile
             .filter(|tile| {
                 let mut places = tile.places.iter();

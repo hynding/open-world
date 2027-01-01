@@ -48,6 +48,21 @@ pub fn check_storage(port: &mut dyn StoragePort) -> Report {
         Ok(())
     });
 
+    report.check(
+        "the room there is can be, and only where there is any to fill",
+        || {
+            let Some(space) = port.space() else {
+                return Ok(());
+            };
+            ensure(capabilities.writable, || {
+                "a read-only store tells of room".to_owned()
+            })?;
+            ensure(space.left_bytes <= space.total_bytes, || {
+                format!("more is left than there is: {space:?}")
+            })
+        },
+    );
+
     if capabilities.writable {
         report.check("a written blob reads back whole and in ranges", || {
             let payload: Vec<u8> = (0..=255u8).cycle().take(1000).collect();

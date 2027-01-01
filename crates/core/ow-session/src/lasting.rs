@@ -58,6 +58,10 @@ pub struct KeptBearing {
     pub hurt: [f32; REGIONS],
     /// How much attention of the law they have drawn, in the units of the `law` rules.
     pub heat: f32,
+    /// The number of the person they go on as since they died, or 0 for who they were at first.
+    pub somebody: u64,
+    /// Whether their life has ended for good.
+    pub is_over: bool,
 }
 
 impl KeptBearing {
@@ -171,6 +175,22 @@ pub(crate) fn write_bearing(to: &mut ByteWriter, bearing: &KeptBearing) {
         to.f32(hurt);
     }
     to.f32(bearing.heat);
+}
+
+/// Writes what has become of a player.
+pub(crate) fn write_fate(to: &mut ByteWriter, bearing: &KeptBearing) {
+    to.u64(bearing.somebody);
+    to.bool(bearing.is_over);
+}
+
+/// Reads what has become of a player.
+pub(crate) fn read_fate(
+    from: &mut ByteReader<'_>,
+    bearing: &mut KeptBearing,
+) -> Result<(), WireError> {
+    bearing.somebody = from.u64()?;
+    bearing.is_over = from.bool()?;
+    Ok(())
 }
 
 /// Reads how a player is: `None` inside when nobody can be so.

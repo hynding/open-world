@@ -48,7 +48,11 @@ impl Going<'_> {
         let gear = tick.gear;
         let moving = match self.wheels {
             // A horse goes by its own rules.
-            Wheels::Motorcycle | Wheels::Floats | Wheels::Hooves => gear.bike,
+            Wheels::Motorcycle
+            | Wheels::Floats
+            | Wheels::Folding
+            | Wheels::Heavy
+            | Wheels::Hooves => gear.bike,
             Wheels::DirtBike => gear.dirt_bike.moving(),
             Wheels::Scooter => gear.scooter.moving(bike.speed_m_s),
             Wheels::Skateboard => gear.skateboard.moving(bike.speed_m_s),

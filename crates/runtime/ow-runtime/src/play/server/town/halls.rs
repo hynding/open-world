@@ -12,6 +12,7 @@ use super::{
     KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, guises, identity,
     on_the_street,
 };
+use crate::play::server::offered::{PERSON_M, Sight};
 use crate::play::server::quake::on_map;
 use crate::play::server::{BellKind, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
@@ -254,6 +255,12 @@ impl Halls {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, key, open)| (key, open))
+    }
+
+    /// Whoever works at the desk nearest a place.
+    pub(in crate::play::server) fn desk_sight(&self, place: Geodetic) -> Option<Sight> {
+        let (stands, faces_rad, _) = self.near(place)?.1.desk?;
+        Some(Sight::spot(stands, faces_rad, PERSON_M))
     }
 
     /// The seats of the halls near the players.

@@ -210,10 +210,18 @@ impl RoadClass {
     }
 }
 
+/// How high the morning's rush and the traffic of midday stand over the night's, as shares,
+/// while there is school and while there is none for weeks.
+const SCHOOL_BUMPS: (f64, f64) = (0.75, 0.5);
+const HOLIDAY_BUMPS: (f64, f64) = (0.52, 0.6);
+
 /// The share of the cars a road can hold that are on it at an hour of
 /// the local day, 0 to 1: a few at night, peaks at the morning and
 /// evening rush, and steady traffic between them.
-pub fn share_on_road(hour: f64) -> f64 {
+///
+/// While schools have holidays there is less of a rush in the morning, and more goes on in the
+/// middle of the day.
+pub fn share_on_road(hour: f64, is_school_holiday: bool) -> f64 {
     let hour = hour.rem_euclid(24.0);
     let bump = |centre: f64, width: f64, height: f64| {
         // The day wraps, so an evening peak still tails off after midnight.
@@ -221,7 +229,13 @@ pub fn share_on_road(hour: f64) -> f64 {
         let x = away.min(24.0 - away) / width;
         height * (-x * x).exp()
     };
-    (0.05 + bump(8.0, 1.3, 0.75) + bump(13.0, 3.2, 0.5) + bump(17.5, 1.8, 0.85)).clamp(0.0, 1.0)
+    let (morning, midday) = if is_school_holiday {
+        HOLIDAY_BUMPS
+    } else {
+        SCHOOL_BUMPS
+    };
+    (0.05 + bump(8.0, 1.3, morning) + bump(13.0, 3.2, midday) + bump(17.5, 1.8, 0.85))
+        .clamp(0.0, 1.0)
 }
 
 /// The share of grip, 0 to 1, below which drivers are at their slowest
@@ -258,12 +272,15 @@ mod tests {
 
     #[test]
     fn the_rush_hours_are_busier_than_midday_and_the_night_is_quiet() {
-        assert!(share_on_road(8.0) > share_on_road(11.0));
-        assert!(share_on_road(17.5) > share_on_road(13.0));
-        assert!(share_on_road(3.0) < 0.1);
-        assert!(share_on_road(13.0) > 0.4);
+        assert!(share_on_road(8.0, false) > share_on_road(11.0, false));
+        assert!(share_on_road(17.5, false) > share_on_road(13.0, false));
+        assert!(share_on_road(3.0, false) < 0.1);
+        assert!(share_on_road(13.0, false) > 0.4);
         // The day wraps without a jump.
-        assert!((share_on_road(23.999) - share_on_road(0.0)).abs() < 0.01);
+        // Without school the morning is calmer and midday busier.
+        assert!(share_on_road(8.0, true) < share_on_road(8.0, false) - 0.1);
+        assert!(share_on_road(13.0, true) > share_on_road(13.0, false) + 0.05);
+        assert!((share_on_road(23.999, false) - share_on_road(0.0, false)).abs() < 0.01);
     }
 
     #[test]

@@ -34,6 +34,30 @@ pub enum Feel {
     Arcade,
 }
 
+/// What becomes of whoever nobody has helped in time in a world of one's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fate {
+    /// What the world was set up with: they wake in a hospital, unless it says otherwise.
+    #[default]
+    AsMade,
+    /// They go on as somebody else.
+    Somebody,
+    /// Their life is over for good.
+    ForGood,
+}
+
+impl Fate {
+    const ALL: [Self; 3] = [Self::AsMade, Self::Somebody, Self::ForGood];
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::AsMade => "you wake in a hospital",
+            Self::Somebody => "you go on as somebody else",
+            Self::ForGood => "it is over for good",
+        }
+    }
+}
+
 /// What a player wants a world of their own to be like. Whatever is at 100 percent, and a
 /// bounce of 0, is left as the world was set up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +76,8 @@ pub struct OwnWorld {
     pub strength_percent: u32,
     /// How hard the wind blows, as percent of the usual.
     pub wind_percent: u32,
+    /// What becomes of whoever nobody has helped in time.
+    pub fate: Fate,
 }
 
 impl Default for OwnWorld {
@@ -64,6 +90,7 @@ impl Default for OwnWorld {
             bounce_percent: 0,
             strength_percent: 100,
             wind_percent: 100,
+            fate: Fate::AsMade,
         }
     }
 }
@@ -129,6 +156,8 @@ impl OwnWorld {
         set(bears, "destruction.strength_scale", strength);
         let blows = self.wind_percent != usual.wind_percent;
         set(blows, "weather.wind_scale", share(self.wind_percent));
+        let dies = self.fate != Fate::AsMade;
+        set(dies, "emergency.death", f64::from(self.fate as u32));
         Wanted {
             arcade: match self.feel {
                 Feel::AsMade => None,
@@ -160,8 +189,29 @@ impl OwnWorld {
             format!("Bounce: {}%", self.bounce_percent),
             format!("Strength of walls and trees: {}%", self.strength_percent),
             format!("Wind: {}%", self.wind_percent),
+            "Death, and putting it all back".to_owned(),
+        ]
+    }
+
+    /// The choices on the page after that, in order.
+    pub(super) fn more_lines(&self) -> Vec<String> {
+        vec![
+            format!("If nobody helps you in time: {}", self.fate.words()),
             "Put it all back".to_owned(),
         ]
+    }
+
+    /// Takes the next value of a choice of that page by its number, from 1.
+    pub(super) fn choose_more(&mut self, number: usize) {
+        match number {
+            1 => {
+                let next = Fate::ALL.iter().position(|fate| *fate == self.fate);
+                let next = next.map_or(0, |at| (at + 1) % Fate::ALL.len());
+                self.fate = Fate::ALL.get(next).copied().unwrap_or_default();
+            }
+            2 => *self = Self::default(),
+            _ => {}
+        }
     }
 
     /// Takes the next value of a choice by its number, from 1.
@@ -188,7 +238,6 @@ impl OwnWorld {
             6 => self.bounce_percent = after(&BOUNCE_PERCENT, self.bounce_percent),
             7 => self.strength_percent = after(&STRENGTH_PERCENT, self.strength_percent),
             8 => self.wind_percent = after(&WIND_PERCENT, self.wind_percent),
-            9 => *self = Self::default(),
             _ => {}
         }
     }
@@ -208,6 +257,7 @@ impl OwnWorld {
             ("world_bounce_percent", self.bounce_percent),
             ("world_strength_percent", self.strength_percent),
             ("world_wind_percent", self.wind_percent),
+            ("world_fate", self.fate as u32),
         ] {
             let _ = writeln!(text, "{name} {value}");
         }
@@ -228,6 +278,11 @@ impl OwnWorld {
             "world_grip_percent" => self.grip_percent = number.clamp(2, 100),
             "world_bounce_percent" => self.bounce_percent = number.min(95),
             "world_strength_percent" => self.strength_percent = number.clamp(1, 10_000),
+            "world_fate" => {
+                let fate = usize::try_from(number).ok();
+                let fate = fate.and_then(|at| Fate::ALL.get(at));
+                self.fate = fate.copied().unwrap_or_default();
+            }
             "world_wind_percent" => self.wind_percent = number.min(1_000),
             _ => {}
         }
@@ -273,6 +328,8 @@ mod tests {
         for number in 1..=8 {
             world.choose(number);
         }
+        world.choose_more(1);
+        assert!(world.wanted().rules.contains("emergency.death 1"));
         let mut text = String::new();
         world.write(&mut text);
         let mut again = OwnWorld::default();
@@ -281,7 +338,7 @@ mod tests {
             again.read(name, value.parse().unwrap());
         }
         assert_eq!(again, world);
-        world.choose(9);
+        world.choose_more(2);
         assert_eq!(world, OwnWorld::default());
         assert_eq!(world.lines().len(), 9);
     }

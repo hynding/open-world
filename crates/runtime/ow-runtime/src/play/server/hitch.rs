@@ -5,6 +5,7 @@
 //! tick, until somebody lets go of it, one of the two is gone, or they are torn apart.
 
 use super::kerb::PlaceKey;
+use super::offered::Sight;
 use super::{CAR_REACH_M, CarUnit, EXIT_SPEED_M_S, PlayServer, Player, Prop};
 use crate::ServerContext;
 use ow_geo::{Geodetic, LocalFrame};
@@ -300,6 +301,15 @@ impl PlayServer {
             Offer::LetGo(..) => "Press E to let the car down",
             Offer::NoCar => "Back a car up to this trailer to pull it",
         })
+    }
+
+    /// The trailer or the car those words are about.
+    pub(super) fn hitch_sight(&self, player: &Player) -> Option<Sight> {
+        match self.offer_on_foot(player)? {
+            Offer::LetGo(net_id, _) => Some(Sight::Net(net_id)),
+            Offer::Take(_, Behind::Car(index), _) => Some(Sight::Net(self.cars.get(index)?.net_id)),
+            Offer::Take(..) | Offer::NoCar => None,
+        }
     }
 
     fn kind_of(&self, behind: Behind) -> Option<CarKind> {

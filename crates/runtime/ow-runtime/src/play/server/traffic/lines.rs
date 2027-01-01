@@ -7,6 +7,7 @@ use super::{
     JOIN_WITHIN_M, Lane, PutOut, Ride, SHORTEST_LANE_M, Shapes, Traffic, TrafficCar, put_out,
 };
 use crate::bus_sign::bus_paint;
+use crate::play::near_tiles::NearTiles;
 use crate::play::server::{PlayServer, Player};
 use ow_built::BuiltTile;
 use ow_character::Mode;
@@ -331,7 +332,9 @@ impl Traffic {
 
     /// The bus stop somebody at a place waits at: its lane, and how far along it, in metres.
     fn stop_by(&self, at: DVec3) -> Option<(LaneKey, f64)> {
-        self.lanes.iter().find_map(|(tile, list)| {
+        let near = NearTiles::new(Geodetic::from_ecef(at), WAITS_BESIDE_M + WAITS_ALONG_M);
+        let mut tiles = self.lanes.iter().filter(|(tile, _)| near.has(**tile));
+        tiles.find_map(|(tile, list)| {
             list.iter().enumerate().find_map(|(number, lane)| {
                 if lane.bus_stops.is_empty()
                     || lane.start.distance(at) > lane.length_m + WAITS_BESIDE_M * 2.0 + 500.0

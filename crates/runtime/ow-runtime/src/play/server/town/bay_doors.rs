@@ -7,6 +7,7 @@
 use super::fixtures::{Leaf, Swing, hang};
 use super::halls::HallKey;
 use crate::ServerContext;
+use crate::play::server::offered::Sight;
 use crate::play::server::quake::on_map;
 use crate::play::server::traffic::BayKey;
 use crate::play::server::{PlayServer, Player};
@@ -122,8 +123,7 @@ impl PlayServer {
             if self.fixtures.bays.stations.contains_key(&key) || !is_near(entrance, HUNG_WITHIN_M) {
                 continue;
             }
-            let mut tiles = self.ground.built_tiles();
-            let tile = tiles.find(|tile| tile.id == key.0);
+            let tile = self.ground.built_tile(key.0);
             let Some(bays) = tile.and_then(|tile| station_bays(tile, key.1, &|_| 0)) else {
                 continue;
             };
@@ -202,6 +202,13 @@ impl PlayServer {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
         self.is_nearest(player, away_m).then_some(key)
+    }
+
+    /// The door of a station a player could open or shut.
+    pub(in crate::play::server) fn bay_sight(&self, player: &Player) -> Option<Sight> {
+        let (key, side) = self.bay_near(player)?;
+        let leaf = self.fixtures.bays.stations.get(&key)?.leaves.get(side)?;
+        Some(Sight::Entity(leaf.entity))
     }
 
     /// What the use control would do with the door of a bay.

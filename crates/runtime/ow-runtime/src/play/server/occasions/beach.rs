@@ -13,6 +13,7 @@ use super::{
 use crate::ServerContext;
 use crate::occasion_mesh::clean_up_solids;
 use crate::occasion_mesh::{LITTER_M, TENT_M, WEDDING_M, chairs, wedding_solids};
+use crate::play::server::offered::Sight;
 use ow_agents::{Beat, BeatStop};
 use ow_entity::World;
 use ow_geo::Geodetic;
@@ -627,6 +628,18 @@ impl PlayServer {
                     (is_new && is_near).then_some(Offer::Wish(*cell))
                 }
             })
+    }
+
+    /// One of two who marry.
+    pub(in crate::play::server) fn couple_sight(&self, cell: (i64, i64)) -> Option<Sight> {
+        let site = self.occasions.held.sites.get(&cell)?;
+        Some(Sight::Entity(site.couple.first()?.entity))
+    }
+
+    /// A piece of litter.
+    pub(in crate::play::server) fn litter_sight(&self, (cell, number): LitterAt) -> Option<Sight> {
+        let site = self.occasions.held.sites.get(&cell)?;
+        Some(Sight::Entity(site.litter.get(&number)?.entity))
     }
 
     pub(super) fn hand_in_prompt(&self, peer: PeerId) -> String {

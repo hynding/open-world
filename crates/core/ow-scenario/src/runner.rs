@@ -1,7 +1,7 @@
 //! Following a player through a scenario.
 
 use crate::timing::minutes;
-use crate::{Effect, Goal, Need, Next, Outcome, Scenario, Talk};
+use crate::{Effect, Goal, Leaves, Need, Next, Outcome, Scenario, Talk};
 use ow_games::StuntKind;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,7 +120,7 @@ pub struct Known {
 }
 
 /// Where a mission goes on from after something went wrong, or another day.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Checkpoint {
     /// The step, counted from 0.
     pub step: usize,
@@ -128,6 +128,47 @@ pub struct Checkpoint {
     pub marks: BTreeSet<String>,
     /// Which of its things had been picked up.
     pub taken: BTreeSet<usize>,
+    /// Which of what comes about once had come about.
+    pub come_about: BTreeSet<usize>,
+    /// How long it had been on, in seconds.
+    pub on_for_s: f64,
+}
+
+/// What something that came about and how long a mission was on are kept under among the words
+/// that were noted. No word of a mission has a colon.
+const KEPT_WHEN: &str = "when:";
+const KEPT_FOR: &str = "for:";
+
+impl Checkpoint {
+    /// What was noted by then in words to keep, with what came about and how long it was on.
+    pub fn kept_words(&self) -> Vec<String> {
+        let whens = (self.come_about.iter()).map(|when| format!("{KEPT_WHEN}{when}"));
+        let on_for = (self.on_for_s > 0.0).then(|| format!("{KEPT_FOR}{:.1}", self.on_for_s));
+        (self.marks.iter().cloned())
+            .chain(whens)
+            .chain(on_for)
+            .collect()
+    }
+
+    /// The checkpoint at a step of which these words and these things were kept.
+    pub fn from_kept(step: usize, words: Vec<String>, taken: BTreeSet<usize>) -> Self {
+        let mut checkpoint = Self {
+            step,
+            taken,
+            ..Self::default()
+        };
+        for word in words {
+            if let Some(when) = word.strip_prefix(KEPT_WHEN) {
+                checkpoint.come_about.extend(when.parse::<usize>());
+            } else if let Some(on_for) = word.strip_prefix(KEPT_FOR) {
+                let on_for_s = on_for.parse().ok().filter(|s: &f64| s.is_finite());
+                checkpoint.on_for_s = on_for_s.unwrap_or(0.0).max(0.0);
+            } else {
+                checkpoint.marks.insert(word);
+            }
+        }
+        checkpoint
+    }
 }
 
 /// A scenario in progress.
@@ -156,6 +197,11 @@ pub struct Runner {
     marks: BTreeSet<String>,
     taken: BTreeSet<usize>,
     checkpoint: Checkpoint,
+    /// How far each thing that comes about once is done, and which have come about.
+    whens: Vec<f64>,
+    come_about: BTreeSet<usize>,
+    /// What was done before the stage a mission was taken up at, if that is not its first.
+    caught_up: Vec<Effect>,
     /// How the mission ended, once it has.
     ending: Option<usize>,
     known: Known,
@@ -195,9 +241,10 @@ fn far(metres: f64) -> String {
 }
 
 impl Runner {
-    /// Starts a scenario at its first step.
+    /// Starts a scenario at its first step, or a mission at the one it says it is taken up at.
     pub fn new(scenario: Scenario) -> Self {
-        Self {
+        let taken_up = scenario.plot.taken_up;
+        let mut runner = Self {
             scenario,
             step: 0,
             progress: 0.0,
@@ -214,7 +261,51 @@ impl Runner {
             ending: None,
             known: Known::default(),
             friends: Vec::new(),
+            whens: Vec::new(),
+            come_about: BTreeSet::new(),
+            caught_up: Vec::new(),
+        };
+        if let Some(step) = taken_up {
+            runner.catch_up(step);
         }
+        runner
+    }
+
+    /// Puts a mission at a step as if everything on the shortest way there had been done.
+    fn catch_up(&mut self, step: usize) {
+        let Some(route) = self.scenario.route_to(step) else {
+            return;
+        };
+        let mut checkpoint = Checkpoint {
+            step,
+            ..Checkpoint::default()
+        };
+        for (step, leaves) in &route {
+            let step = self.scenario.steps.get(*step);
+            match (leaves, step.map(|step| step.goal)) {
+                (Leaves::Done, Some(Goal::Take(thing))) => {
+                    checkpoint.taken.insert(thing);
+                }
+                (Leaves::When(when), _) => {
+                    checkpoint.come_about.insert(*when);
+                }
+                _ => {}
+            }
+        }
+        self.caught_up = self.scenario.done_on(&route);
+        checkpoint
+            .marks
+            .extend(self.caught_up.iter().filter_map(|effect| match effect {
+                Effect::Mark(word) => Some(word.clone()),
+                _ => None,
+            }));
+        self.go_on_from(checkpoint);
+    }
+
+    /// What had been done before the stage the mission was taken up at, for its world to be as
+    /// it is then. Empty for one that was taken up at its beginning.
+    pub fn caught_up(&self) -> &[Effect] {
+        &self.caught_up
     }
 
     /// Takes up a mission at a checkpoint. One that is not in it is taken for
@@ -236,6 +327,8 @@ impl Runner {
             step: self.step,
             marks: self.marks.clone(),
             taken: self.taken.clone(),
+            come_about: self.come_about.clone(),
+            on_for_s: self.clock_s,
         }
     }
 
@@ -336,11 +429,7 @@ impl Runner {
                 let steps = &self.scenario.steps;
                 is_kept |= steps.get(step).is_some_and(|step| step.stage.is_some());
                 if is_kept {
-                    self.checkpoint = Checkpoint {
-                        step,
-                        marks: self.marks.clone(),
-                        taken: self.taken.clone(),
-                    };
+                    self.checkpoint = self.now();
                 }
             }
             Next::End(ending) => {
@@ -366,6 +455,9 @@ impl Runner {
         self.step = self.checkpoint.step;
         self.marks.clone_from(&self.checkpoint.marks);
         self.taken.clone_from(&self.checkpoint.taken);
+        self.come_about.clone_from(&self.checkpoint.come_about);
+        self.clock_s = self.checkpoint.on_for_s;
+        self.whens.clear();
         self.progress = 0.0;
         self.ways.clear();
         self.ending = None;
@@ -411,8 +503,8 @@ impl Runner {
         self.progress
     }
 
-    /// How long this attempt has taken, in seconds. Zero before the first
-    /// step is done, and always in a scenario that is not timed.
+    /// How long this attempt has taken, in seconds: zero before the first step is done. Of a
+    /// mission, how long it has been on. Always zero in any other scenario that is not timed.
     pub fn clock_s(&self) -> f64 {
         self.clock_s
     }
@@ -653,6 +745,13 @@ impl Runner {
                 return events;
             }
         }
+        if self.scenario.is_mission() && self.current_step().is_some() {
+            self.clock_s += dt;
+            events.extend(self.bring_about((seen, was)));
+            if self.current_step().is_none() || self.failure.is_some() && !events.is_empty() {
+                return events;
+            }
+        }
         let Some(step) = self.scenario.steps.get(self.step) else {
             return events;
         };
@@ -676,6 +775,53 @@ impl Runner {
                 self.ended_for_s = 0.0;
                 self.failure = None;
                 events.push(ScenarioEvent::Finished(self.outcome));
+            }
+        }
+        events
+    }
+
+    /// Has what comes about once in a mission, whatever step the player is at, do so.
+    fn bring_about(&mut self, seen: (&Observation, Activity)) -> Vec<ScenarioEvent> {
+        let mut events = Vec::new();
+        self.whens.resize(self.scenario.plot.whens.len(), 0.0);
+        for index in 0..self.scenario.plot.whens.len() {
+            if self.come_about.contains(&index) {
+                continue;
+            }
+            let (Some(when), Some(done)) =
+                (self.scenario.plot.whens.get(index), self.whens.get(index))
+            else {
+                continue;
+            };
+            let mut done = *done;
+            let is_done = match when.goal {
+                // By the clock, which goes back with the player when something goes wrong.
+                Goal::Wait(seconds) => self.clock_s >= seconds,
+                goal => self.is_done((goal, &when.function), &mut done, seen),
+            };
+            let may = when.needs.iter().all(|need| self.has(need, &self.known));
+            let (next, effects) = (when.next, when.effects.clone());
+            if let Some(slot) = self.whens.get_mut(index) {
+                *slot = done;
+            }
+            if !is_done || !may {
+                continue;
+            }
+            self.come_about.insert(index);
+            match next {
+                // The rest waits for the next tick: they may be somewhere else by then.
+                Some(next) => {
+                    events.extend(self.go_on(Some(next), effects));
+                    break;
+                }
+                None => {
+                    self.marks
+                        .extend(effects.iter().filter_map(|effect| match effect {
+                            Effect::Mark(word) => Some(word.clone()),
+                            _ => None,
+                        }));
+                    events.extend(effects.into_iter().map(ScenarioEvent::Does));
+                }
             }
         }
         events

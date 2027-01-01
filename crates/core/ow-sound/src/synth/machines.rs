@@ -217,6 +217,65 @@ pub(super) fn rotor(rpm: f32) -> Tape {
         .driven(0.4)
 }
 
+pub(super) fn heavy_rotor(rpm: f32) -> Tape {
+    // Four broad blades go by, each with a thump felt more than heard, and two turbines howl
+    // over them. All of it goes round a whole number of times.
+    let passes_hz = rpm / 60.0 * 4.0;
+    let whole = (2.4 * passes_hz).round();
+    let seconds = whole / passes_hz;
+    let thump = |t: f32| {
+        let after = (t * passes_hz).fract();
+        (-after * 5.0).exp() * (1.0 - (-after * 40.0).exp())
+    };
+    let beat = Tape::of(seconds, |t| {
+        (1..=18)
+            .map(|over| {
+                let over = over as f32;
+                (TAU * passes_hz * over * t + over * over * 0.5).sin() / over.powf(0.6)
+            })
+            .sum::<f32>()
+    });
+    let thud = Tape::noise(seconds + 0.3, 147)
+        .low(150.0)
+        .seamless(0.3)
+        .shaped(thump);
+    let rush = Tape::noise(seconds + 0.3, 148)
+        .band(560.0, 0.6)
+        .seamless(0.3)
+        .shaped(|t| 0.35 + 0.65 * thump(t));
+    let whole_hz = |hz: f32| (hz * seconds).round() / seconds;
+    let (low, high) = (whole_hz(1_480.0), whole_hz(1_510.0));
+    let turbines = Tape::of(seconds, |t| (TAU * low * t).sin() + (TAU * high * t).sin());
+    beat.with(&thud, 1.3)
+        .with(&rush, 5.0)
+        .with(&turbines, 0.16)
+        .driven(0.4)
+}
+
+pub(super) fn turbofan() -> Tape {
+    // The fan sings in front, a little out of step with the other engine's, and the air
+    // behind roars low and tears.
+    let seconds = 4.0;
+    let roar = Tape::noise(seconds + 0.5, 158)
+        .low(900.0)
+        .with(&Tape::noise(seconds + 0.5, 159).low(160.0), 2.0)
+        .with(&Tape::noise(seconds + 0.5, 160).band(2_000.0, 0.7), 0.35)
+        .seamless(0.5);
+    let fans = Tape::of(seconds, |t| {
+        [
+            (880.0, 1.0),
+            (884.5, 0.9),
+            (1_760.0, 0.5),
+            (1_769.0, 0.45),
+            (2_640.0, 0.2),
+        ]
+        .iter()
+        .map(|(hz, loud)| (TAU * hz * t).sin() * loud)
+        .sum::<f32>()
+    });
+    roar.with(&fans, 0.07)
+}
+
 pub(super) fn jet() -> Tape {
     let seconds = 3.0;
     let roar = Tape::noise(seconds + 0.4, 151)

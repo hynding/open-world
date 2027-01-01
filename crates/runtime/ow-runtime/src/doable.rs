@@ -48,6 +48,7 @@ const ON_FOOT: &[Doing] = &[
     ("Push", &[Key::Q], Use::Press),
     HOOK,
     ("Wings and packs", &[Key::F], Use::Press),
+    ("Wheel of what you can hold", &[Key::Tab], Use::Press),
 ];
 
 /// What can be done whatever else is.
@@ -155,10 +156,17 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Lean forward", &[Key::ShiftLeft], Use::Hold),
             ],
         ),
-        PlayerActivity::Boating
-        | PlayerActivity::JetSkiing
-        | PlayerActivity::Paddling
-        | PlayerActivity::Kayaking => (
+        PlayerActivity::Boating => (
+            "On the water",
+            &[
+                ("Go and go back", AHEAD, Use::Hold),
+                ("Steer", SIDES, Use::Hold),
+                ("Trim the bow up", UP, Use::Hold),
+                ("Trim the bow down", DOWN, Use::Hold),
+                ("Get off", USE, Use::Press),
+            ],
+        ),
+        PlayerActivity::JetSkiing | PlayerActivity::Paddling | PlayerActivity::Kayaking => (
             "On the water",
             &[
                 ("Go and go back", AHEAD, Use::Hold),
@@ -188,6 +196,8 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Turn", SIDES, Use::Hold),
                 ("Nose up", UP, Use::Hold),
                 ("Nose down", DOWN, Use::Hold),
+                ("Flaps out and in", &[Key::F], Use::Press),
+                ("Fold the wheels or lower them", &[Key::G], Use::Press),
                 GET_OUT,
             ],
         ),
@@ -198,6 +208,8 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Descend", DOWN, Use::Hold),
                 ("Forward and back", AHEAD, Use::Hold),
                 ("Turn", SIDES, Use::Hold),
+                ("Water bucket down and in", &[Key::F], Use::Press),
+                ("Lift what is below or let it go", &[Key::G], Use::Press),
                 GET_OUT,
             ],
         ),

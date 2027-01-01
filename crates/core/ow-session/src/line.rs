@@ -7,8 +7,8 @@
 //! later and later, or not at all, it sends less, and when the line is clear
 //! again it tries a little more. This is the same over any transport.
 
-use crate::ViewRules;
 use crate::lobby::{begin, open};
+use crate::{Checks, ViewRules};
 use ow_wire::WireError;
 use std::collections::VecDeque;
 
@@ -72,6 +72,8 @@ pub struct LineReport {
     pub since_ms: u32,
     /// How many updates have arrived since the client joined.
     pub updates: u64,
+    /// Whether the client held what the server said it should, the last times it was asked.
+    pub checks: Checks,
 }
 
 impl LineReport {
@@ -81,16 +83,19 @@ impl LineReport {
         w.varint(self.newest_tick);
         w.varint(u64::from(self.since_ms));
         w.varint(self.updates);
+        self.checks.write(self.newest_tick, &mut w);
         w.into_bytes()
     }
 
     /// Decodes the message, rejecting anything malformed.
     pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
         let mut r = open(bytes, LINE_REPORT_MAGIC)?;
+        let newest_tick = r.varint()?;
         Ok(Self {
-            newest_tick: r.varint()?,
+            newest_tick,
             since_ms: u32::try_from(r.varint()?).unwrap_or(u32::MAX),
             updates: r.varint()?,
+            checks: Checks::read(newest_tick, &mut r)?,
         })
     }
 }
@@ -384,6 +389,7 @@ mod tests {
                     newest_tick: newest,
                     since_ms: ((now_s - newest_s) * 1000.0) as u32,
                     updates: came,
+                    checks: Checks::default(),
                 };
                 reports.push_back((now_s + 0.05, report));
             }
@@ -398,6 +404,7 @@ mod tests {
             newest_tick: 70_000,
             since_ms: 41,
             updates: 900,
+            checks: Checks::default(),
         };
         let bytes = report.encode();
         assert!(bytes.len() < 16);
@@ -471,6 +478,7 @@ mod tests {
                 newest_tick: tick - 6,
                 since_ms: 0,
                 updates: 300 + step,
+                checks: Checks::default(),
             };
             pace.heard(&report, tick, HZ, &rules);
         }

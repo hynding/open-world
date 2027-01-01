@@ -26,19 +26,19 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials, Changed,
-    Changes, ComingDown, DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind,
-    Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U, PavedArea,
-    PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, SpeedSign,
-    StreetLight, StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings,
-    add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
+    Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, Escalator, FLAGPOLE_M, Fitting,
+    FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U,
+    PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
+    SpeedSign, StreetLight, StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind,
+    Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
     add_house_numbers, add_porches, add_shop_names, add_shop_notices, add_speed_signs, add_stock,
     add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
-    cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings_in,
+    cornice_shade_mesh, dock_piles, dock_things, door_of, door_steps, escalators, fittings_in,
     gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
-    is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, paved_areas,
-    paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts, street_lights_in,
-    street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
-    trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, parasols,
+    paved_areas, paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts,
+    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
+    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{InnerWall, Stage};
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
@@ -286,6 +286,8 @@ pub(crate) struct DrawnBuilt {
     /// landing places among it.
     standing: Arc<Vec<ow_built::Standing>>,
     areas: Arc<Vec<PavedArea>>,
+    /// What stands on its floating docks.
+    afloat: Arc<[DockThing]>,
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
@@ -327,12 +329,14 @@ pub(crate) struct DrawnBuilt {
     potholes: Vec<Pothole>,
     /// The least rectangle that holds every corner of its buildings, when there are any.
     buildings_extent: Option<GeoRect>,
+    /// The same for each of them.
+    building_extents: Vec<Option<GeoRect>>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
     /// Those of its shops that are being fitted out to open soon: a place in the doorway of each,
     /// in Earth-centred metres.
     fitted_out: Vec<DVec3>,
-    /// The awnings over its shops, and its balconies.
+    /// The awnings over its shops, its balconies, and the parasols over its tables.
     awnings: Awnings,
     /// The rooms of its shops.
     rooms: Vec<Room>,
@@ -452,6 +456,8 @@ fn flat_top_under(
 /// How far a sloping roof goes out past its walls, how thick it is there, and in what steps along
 /// a line one is looked for, in metres. A line too long for that many steps takes longer ones.
 const OVERHANGS_M: f64 = 0.45;
+/// More than anything hangs out over a street from the building it is part of, in metres.
+const HANGS_OUT_M: f64 = 20.0;
 const EAVES_THICK_M: f64 = 0.3;
 const ROOF_STEP_M: f64 = 0.15;
 const MOST_ROOF_STEPS: f64 = 200.0;
@@ -529,7 +535,11 @@ impl<'a> Slopes<'a> {
 /// How far from `from` towards `to` the first wall or roof of a building
 /// is, in metres, when the line meets one. Of a deck only its slab counts:
 /// it is open underneath.
-fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<f64> {
+fn wall_between<'a>(
+    buildings: impl IntoIterator<Item = &'a Building>,
+    from: Geodetic,
+    to: Geodetic,
+) -> Option<f64> {
     let flat = Flat::around(from);
     let (east, north) = flat.of(GeoPoint {
         longitude_deg: to.longitude_rad.to_degrees(),
@@ -1692,6 +1702,19 @@ impl DrawnBuilt {
         self.ruins.standing.as_deref().unwrap_or(&self.buildings)
     }
 
+    /// Those of them that may touch an area, and perhaps others.
+    fn standing_near(&self, area: GeoRect) -> impl Iterator<Item = &Building> {
+        let has_ruins = self.ruins.standing.is_some();
+        let extents = self.building_extents.iter();
+        // What has come down is made anew, in an order of its own.
+        let extents = extents.copied().chain(std::iter::repeat(None));
+        (self.standing_buildings().iter().zip(extents))
+            .filter(move |(_, extent)| {
+                has_ruins || extent.is_none_or(|extent| extent.intersects(&area))
+            })
+            .map(|(building, _)| building)
+    }
+
     /// Whether the building at a place in the tile's list stands.
     fn stands(&self, building: u32) -> bool {
         !is_fallen(self.breached.lost(building))
@@ -1958,7 +1981,7 @@ pub(crate) fn street_things(
     };
     let tables = street_tables_in(tile, &things, &serves, room);
     things.extend(tables);
-    tile.changed.change_things(&mut things);
+    tile.change_things(&mut things);
     things
 }
 
@@ -2294,6 +2317,7 @@ const FINDING: [Act<Making>; 8] = [
     |making| {
         let mut awnings = shop_awnings(&making.tile);
         awnings.extend(balconies(&making.tile));
+        awnings.extend(parasols(&making.things));
         making.found.awnings = Awnings::new(awnings);
     },
     |making| making.doors = house_doors(&making.tile),
@@ -2653,6 +2677,7 @@ fn made_of(making: Making) -> MadeBuilt {
     MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),
+            afloat: dock_things(&tile).into(),
             changed: tile.changed,
             ruins: Ruins::of(&tile.buildings, &breached),
             wanted: None,
@@ -2661,6 +2686,9 @@ fn made_of(making: Making) -> MadeBuilt {
             day,
             day_checked: day,
             buildings_extent: extent_of(tile.buildings.iter().flat_map(corners_of)),
+            building_extents: (tile.buildings.iter())
+                .map(|building| extent_of(corners_of(building)))
+                .collect(),
             buildings: Arc::new(tile.buildings),
             places: Arc::new(tile.places),
             standing: Arc::new(tile.standing),
@@ -3594,6 +3622,16 @@ impl BuiltLayer {
             .max_by(f64::total_cmp)
     }
 
+    /// Whether a floating dock that is being drawn is over the water at a latitude and
+    /// longitude, in radians.
+    pub(crate) fn has_dock_over(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        self.tiles.held().any(|(id, drawn, shown)| {
+            shown
+                && id.bounds().contains(latitude_rad, longitude_rad)
+                && ow_built::is_under_dock(&drawn.areas, latitude_rad, longitude_rad)
+        })
+    }
+
     /// How far from one place towards another the first wall, roof or awning
     /// of the buildings being drawn is, in metres, when one is in the way.
     pub fn wall_between(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
@@ -3604,9 +3642,12 @@ impl BuiltLayer {
             east_rad: from.longitude_rad.max(to.longitude_rad),
             north_rad: from.latitude_rad.max(to.latitude_rad),
         };
+        // As far as anything hangs over the walls it is on.
+        let near = between.expanded(HANGS_OUT_M / ow_geo::WGS84_A_M / from.latitude_rad.cos());
+        let reaches = |extent: &Option<GeoRect>| extent.is_some_and(|it| it.intersects(&near));
         self.tiles
             .held()
-            .filter(|(_, _, shown)| *shown)
+            .filter(|(_, drawn, shown)| *shown && reaches(&drawn.buildings_extent))
             .flat_map(|(_, drawn, _)| {
                 let met = drawn.awnings.met(start, end).filter_map(|(share, it)| {
                     // What a look begins in is not in its way.
@@ -3630,7 +3671,7 @@ impl BuiltLayer {
                     drawn
                         .buildings_extent
                         .filter(|extent| extent.intersects(&between))
-                        .and_then(|_| wall_between(drawn.standing_buildings(), from, to)),
+                        .and_then(|_| wall_between(drawn.standing_near(near), from, to)),
                 )
             })
             .min_by(f64::total_cmp)
@@ -3704,6 +3745,13 @@ impl BuiltLayer {
     pub(crate) fn areas_of(&self, tile: TileId) -> Option<&[PavedArea]> {
         let held = self.tiles.held().find(|(id, _, _)| *id == tile);
         held.map(|(_, drawn, _)| drawn.areas.as_slice())
+    }
+
+    /// What stands on the floating docks of a tile that is held, and the numbers of what is down
+    /// there.
+    pub(crate) fn afloat_in(&self, tile: TileId) -> Option<(&Arc<[DockThing]>, &[u32])> {
+        let (_, drawn, _) = self.tiles.held().find(|(id, _, _)| *id == tile)?;
+        Some((&drawn.afloat, &drawn.lights_down))
     }
 
     /// The numbers of the boats of a tile that have been taken off their berths, in order.
@@ -3882,6 +3930,27 @@ impl BuiltLayer {
             }
         }
         near
+    }
+
+    /// The garden grills that stand in the tiles held near an eye, in metres, by where they
+    /// stand.
+    pub(crate) fn grills_near(&self, eye: DVec3, within_m: f64) -> Vec<Geodetic> {
+        let held = self.tiles.held().filter(|(_, _, shown)| *shown);
+        held.flat_map(|(_, drawn, _)| {
+            let grills = drawn.fittings.iter().filter(|thing| {
+                thing.kind == FittingKind::Outdoor(ow_built::OutdoorKind::KettleGrill)
+                    && !drawn.lights_down.contains(&thing.number)
+            });
+            grills.map(|thing| {
+                Geodetic::from_degrees(
+                    thing.point.latitude_deg,
+                    thing.point.longitude_deg,
+                    f64::from(thing.base_m),
+                )
+            })
+        })
+        .filter(|foot| foot.to_ecef().distance(eye) < within_m)
+        .collect()
     }
 
     /// The trees on fire in the tiles being drawn.
@@ -5062,15 +5131,19 @@ mod tests {
         pass(&mut layer);
         // From above on the first tree, and from beside it on the second.
         let down = frame.up * -1.0;
-        let own = layer.own_along(frame.origin, down, 100.0).unwrap();
+        let own = layer.own_along(frame.origin, down, (100.0, 0.0)).unwrap();
         assert!((own.far_m - 12.0).abs() < 0.5, "{}", own.far_m);
         assert_eq!(
             own.without.content,
             ow_mods::Content::Without(TakenKind::Tree)
         );
-        assert!(layer.own_along(frame.origin, frame.up, 100.0).is_none());
+        assert!(
+            layer
+                .own_along(frame.origin, frame.up, (100.0, 0.0))
+                .is_none()
+        );
         let beside = frame.origin + frame.up * -14.0 + frame.east * 3.0;
-        let second = layer.own_along(beside, frame.east, 100.0).unwrap();
+        let second = layer.own_along(beside, frame.east, (100.0, 0.0)).unwrap();
         assert!(second.without.at_deg.1 > own.without.at_deg.1);
 
         let mut added: Added = crate::play::building::added_of(&own.put.unwrap()).unwrap();
@@ -5087,12 +5160,12 @@ mod tests {
         pass(&mut layer);
         assert!(layer.has_added(&added));
         assert_eq!(layer.renewals_of(id), 1);
-        assert!(layer.own_along(frame.origin, down, 100.0).is_none());
+        assert!(layer.own_along(frame.origin, down, (100.0, 0.0)).is_none());
         // What was put down is not the map's.
         let over = frame.origin - frame.east * 18.5;
-        assert!(layer.own_along(over, down, 100.0).is_none());
+        assert!(layer.own_along(over, down, (100.0, 0.0)).is_none());
         layer.change(Changes::default());
         pass(&mut layer);
-        assert!(layer.own_along(frame.origin, down, 100.0).is_some());
+        assert!(layer.own_along(frame.origin, down, (100.0, 0.0)).is_some());
     }
 }

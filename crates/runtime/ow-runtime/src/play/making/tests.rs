@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::Language;
 use ow_null::MemoryStorage;
 use ow_session::Finish;
 
@@ -10,6 +11,7 @@ struct Player {
     shared: Vec<SharedChallenge>,
     attempt: Option<AttemptStatus>,
     is_shared: bool,
+    at_s: f64,
 }
 
 fn on_foot(north_m: f64) -> Here {
@@ -26,6 +28,30 @@ fn on_foot(north_m: f64) -> Here {
     }
 }
 
+/// Every line of the maker is in both books, but for what a player typed.
+fn known(line: &str) {
+    const TYPED: [&str; 10] = [
+        "",
+        "Ann",
+        "Dash",
+        "Pier dash",
+        "The parcel",
+        "You kept it",
+        "No, sorry",
+        "Can you fetch my parcel?",
+        "Will you fetch my parcel?",
+        "kayak",
+    ];
+    let words = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
+    for language in [Language::Spanish, Language::Arabic] {
+        let said = language.line(line);
+        assert!(
+            said != line || TYPED.contains(&words),
+            "{language:?}: {line}"
+        );
+    }
+}
+
 impl Player {
     fn new() -> Self {
         Self {
@@ -35,6 +61,7 @@ impl Player {
             shared: Vec::new(),
             attempt: None,
             is_shared: false,
+            at_s: 0.0,
         }
     }
 
@@ -42,6 +69,15 @@ impl Player {
     fn with<T>(&mut self, work: impl FnOnce(&mut Workshop, &Around<'_>, Store<'_>) -> T) -> T {
         let around = Around {
             here: Some(self.here),
+            seen: Some(Seen {
+                at_s: self.at_s,
+                weather: WeatherKind::Clear,
+                hour: 17.0,
+                power_on: true,
+                shaking_m_s: 0.0,
+                sea_m: 0.0,
+                talks_to: None,
+            }),
             is_shared: self.is_shared,
             has_files: true,
             shared: &self.shared,
@@ -55,6 +91,7 @@ impl Player {
         let from_m = (self.here.place.latitude_deg - 34.01) * M_PER_DEG;
         for step in 1..=20 {
             self.here = on_foot(from_m + (north_m - from_m) * f64::from(step) / 20.0);
+            self.at_s += 1.0;
             self.with(|workshop, around, store| workshop.follow(around, store));
         }
     }
@@ -62,17 +99,26 @@ impl Player {
     fn lines(&mut self) -> Vec<String> {
         let lines = self.with(|workshop, around, _| workshop.lines(around));
         assert!(lines.len() <= 10, "too many for a phone: {lines:?}");
+        for line in &lines {
+            known(line);
+        }
         lines
     }
 
     /// Chooses the line that says this.
     fn choose(&mut self, words: &str) -> Vec<Deed> {
         let lines = self.lines();
-        let line = lines.iter().find(|line| line.contains(words));
+        let line = lines.iter().skip(2).find(|line| line.contains(words));
         let line = line.unwrap_or_else(|| panic!("no {words:?} in {lines:?}"));
         let number = line.chars().next().unwrap();
         let key = crate::play::key_of(number).unwrap();
-        self.with(|workshop, around, store| workshop.press(key, around, store))
+        let deeds = self.with(|workshop, around, store| workshop.press(key, around, store));
+        for deed in &deeds {
+            if let Deed::Tell(told) = deed {
+                known(told);
+            }
+        }
+        deeds
     }
 
     fn put(&mut self, words: &str) -> String {
@@ -175,7 +221,7 @@ fn what_was_made_is_there_another_day() {
     player.lay_out();
     player.choose("Vehicle, size");
     assert_eq!(player.choose("Name:"), vec![Deed::Name]);
-    player.with(|workshop, _, store| workshop.named("pier dash", store));
+    player.with(|workshop, _, store| workshop.named("pier dash", None, store));
     player.choose("Vehicle, size");
     player.choose("Time for gold");
     player.choose("More time");
@@ -184,15 +230,12 @@ fn what_was_made_is_there_another_day() {
     player.with(|workshop, around, store| workshop.press(Key::Digit0, around, store));
     player.with(|workshop, around, store| workshop.press(Key::Digit0, around, store));
     let told = player.choose("stop making it");
-    assert_eq!(
-        told,
-        vec![Deed::Tell("Pier dash is with your challenges".to_owned())]
-    );
+    assert_eq!(told, vec![Deed::Tell("Pier dash is with yours".to_owned())]);
 
     player.workshop = Workshop::default();
     player.walk_to(0.0);
     player.workshop.open();
-    player.choose("Your challenges: 1");
+    player.choose("Yours: 1");
     player.choose("Pier dash");
     assert_eq!(player.lines()[1], "1 place, 100 m, on foot");
     let play = player.choose("Play it");
@@ -204,7 +247,7 @@ fn what_was_made_is_there_another_day() {
     // Their time goes with it, and the medals stay as they were.
     assert_eq!(player.finish("pier-dash", 19.0), None);
     player.workshop.open();
-    player.choose("Your challenges");
+    player.choose("Yours: ");
     player.choose("Pier dash");
     player.choose("Change it");
     assert!(player.lines()[1].contains("Your best: 19.0 s"));
@@ -219,16 +262,11 @@ fn what_was_made_is_there_another_day() {
     player.choose("stop making it");
 
     player.workshop.open();
-    player.choose("Your challenges");
+    player.choose("Yours: ");
     player.choose("Pier dash");
     player.choose("Throw it away");
     player.choose("Yes");
-    assert!(
-        !player
-            .lines()
-            .iter()
-            .any(|line| line.contains("Your challenges"))
-    );
+    assert!(!player.lines().iter().any(|line| line.contains("Yours: ")));
     player.workshop = Workshop::default();
     player.walk_to(30.0);
     assert!(player.workshop.shelf.as_ref().unwrap().scenarios.is_empty());
@@ -249,10 +287,7 @@ fn files_of_others_are_taken_in_once() {
     assert_eq!(take(&mut player, &text), "You have it already");
     // Another of the same name goes beside it.
     let other = text.replace("limit ", "limit 1");
-    assert_eq!(
-        take(&mut player, &other),
-        "My challenge 2 is with your challenges"
-    );
+    assert_eq!(take(&mut player, &other), "My challenge 2 is with yours");
     assert_eq!(
         take(&mut player, "scenario a\n"),
         "The challenge has no time limit, or one of over two hours"
@@ -264,7 +299,7 @@ fn files_of_others_are_taken_in_once() {
     player.workshop.open();
     player.choose("stop making it");
     player.workshop.open();
-    player.choose("Your challenges: 2");
+    player.choose("Yours: 2");
     player.choose("My challenge 2");
     player.choose("Share it");
     // Whoever made it has not finished it, and neither has this player.
@@ -297,6 +332,8 @@ fn what_others_share_is_found_page_by_page() {
             by: "Bo".to_owned(),
             own: number == 9,
             places: 3,
+            people: 0,
+            endings: 0,
             length_m: 240.0,
             vehicle: Some(PropKind::Car),
             best: (number == 1).then(|| (31.5, "Cy".to_owned())),
@@ -346,4 +383,192 @@ fn whoever_falls_begins_in_the_sky() {
     };
     let start = Scenario::from_player(text).unwrap().start.unwrap();
     assert_eq!((start.aloft_m, start.deck_m), (Some(900.0), None));
+}
+
+impl Player {
+    /// Chooses one line after another.
+    fn choose_all(&mut self, lines: &[&str]) {
+        for words in lines {
+            let deeds = self.choose(words);
+            assert!(deeds.is_empty(), "{words}: {deeds:?}");
+        }
+    }
+
+    fn back(&mut self, times: usize) {
+        for _ in 0..times {
+            self.with(|workshop, around, store| workshop.press(Key::Digit0, around, store));
+        }
+    }
+
+    /// Chooses a line after which something is typed, and types it.
+    fn write(&mut self, choice: &str, text: &str) {
+        let deeds = self.choose(choice);
+        assert!(matches!(deeds[..], [Deed::Write | Deed::Name]), "{deeds:?}");
+        assert!(!self.workshop.is_open());
+        self.with(|workshop, around, store| workshop.named(text, around.here.as_ref(), store));
+    }
+
+    /// Tries what is being made, and comes to an ending of it or not.
+    fn tries(&mut self, has_ended: bool) -> (Scenario, Option<String>) {
+        let deeds = self.choose("Try it");
+        let [Deed::Ask(ChallengeAsk::Begin(text))] = deeds.as_slice() else {
+            panic!("{deeds:?} {:?}", self.lines());
+        };
+        let scenario = Scenario::from_player(text).unwrap();
+        self.workshop.is_on(Some(&scenario.id));
+        let told = self.with(|workshop, _, store| workshop.mission_over(has_ended, 40.0, store));
+        self.workshop.open();
+        (scenario, told)
+    }
+}
+
+/// Ann asks for a parcel up the road, in the rain.
+fn a_parcel_to_fetch(player: &mut Player) {
+    player.workshop.open();
+    player.choose_all(&["Make a mission from here", "Scenes: 0", "Add a scene"]);
+    player.choose("Talk to somebody");
+    player.write("Put somebody new", "ann");
+    assert_eq!(player.lines()[0], "Scene 1 of 1");
+    assert_eq!(player.lines()[1], "Talk to Ann.");
+    player.choose("What is said");
+    player.write("Add a line", "can you fetch my parcel?");
+    player.choose("2 Can you fetch");
+    player.write("Say it otherwise", "will you fetch my parcel?");
+    player.back(2);
+    player.choose("Answers: 2");
+    player.write("Add an answer", "no, sorry");
+    player.choose_all(&["Then comes", "They walk away from it"]);
+    player.back(3);
+    player.walk_to(60.0);
+    player.choose_all(&[
+        "Add a scene",
+        "Pick something up",
+        "Put something new",
+        "Parcel",
+    ]);
+    assert_eq!(player.lines()[1], "Pick up the parcel.");
+    player.choose_all(&["What happens then: 0", "Something else happens", "Money"]);
+    player.choose_all(&["They get some", "Some more"]);
+    assert_eq!(player.lines()[0], "They get $40.00");
+    player.back(4);
+    player.choose_all(&["Weather and events: 0", "Something more happens"]);
+    player.choose_all(&[
+        "The weather or the hour",
+        "The weather changes",
+        "More",
+        "rain",
+    ]);
+    player.choose_all(&["When: After 1:00", "Some less"]);
+    player.back(2);
+    assert!(player.lines()[2].starts_with("1 After 0:45: The weather: rain"));
+    player.back(1);
+}
+
+#[test]
+fn a_mission_is_made_tried_and_shared() {
+    let mut player = Player::new();
+    player.is_shared = true;
+    a_parcel_to_fetch(&mut player);
+    assert_eq!(player.lines()[1], "It hangs together. Try it");
+    let kinds: Vec<MarkKind> = player.workshop.shown().iter().map(|it| it.kind).collect();
+    assert_eq!(kinds, [MarkKind::Start, MarkKind::Person, MarkKind::Thing]);
+
+    // Whoever breaks it off has not shown that it can be done.
+    assert_eq!(player.tries(false).1, None);
+    player.choose_all(&["Name, start", "Share it"]);
+    assert_eq!(player.lines().len(), 3);
+    player.back(1);
+    player.back(1);
+    let (scenario, told) = player.tries(true);
+    assert!(told.unwrap().contains("You can share it"));
+    assert_eq!((scenario.steps.len(), scenario.plot.whens.len()), (2, 1));
+    assert_eq!(scenario.plot.cast[0].name, "Ann");
+
+    player.choose_all(&["Name, start"]);
+    player.write("Name:", "the parcel");
+    player.choose("Share it");
+    let shared = player.choose("With everybody");
+    let [Deed::Ask(ChallengeAsk::Share(text))] = shared.as_slice() else {
+        panic!("{shared:?}");
+    };
+    let shared = Scenario::from_player(text).unwrap();
+    assert_eq!(
+        (shared.title.as_str(), shared.tried_s),
+        ("The parcel", Some(40.0))
+    );
+
+    // What is changed has to be tried again.
+    player.workshop.open();
+    player.back(1);
+    player.choose("How it ends: 1");
+    player.write("Add an ending", "you kept it");
+    player.back(1);
+    assert!(player.lines()[1].starts_with("Nothing leads to ending 2"));
+    assert!(
+        player.choose("Try it").is_empty(),
+        "nobody comes to that end"
+    );
+    player.choose("Keep it and stop");
+
+    // Another day it is there as it was left, and is no more played than tried.
+    player.workshop = Workshop::default();
+    player.walk_to(0.0);
+    player.workshop.open();
+    player.choose_all(&["Yours: 1", "The parcel"]);
+    assert_eq!(player.lines()[1], "A mission. Scenes: 2, people: 1");
+    assert!(player.lines()[2].ends_with("Change it"));
+    player.choose_all(&["Change it", "How it ends: 2", "You kept it", "Take it out"]);
+    player.back(1);
+    assert_eq!(player.lines()[1], "It hangs together. Try it");
+}
+
+#[test]
+fn every_sheet_of_a_mission_has_room_on_a_phone() {
+    let mut player = Player::new();
+    a_parcel_to_fetch(&mut player);
+    player.choose("Keep it and stop");
+    let mission = player.workshop.shelf.as_ref().unwrap().scenarios[0].clone();
+    // Every line of every sheet, as far down as new ones come.
+    let mut seen = std::collections::BTreeSet::new();
+    let mut ways = vec![Vec::<usize>::new()];
+    while let Some(way) = ways.pop() {
+        player.workshop = Workshop::default();
+        player.with(|workshop, _, _| {
+            let draft = MissionDraft::of(&mission).unwrap();
+            workshop.work_on(draft, None);
+        });
+        for number in &way {
+            let key = crate::play::key_of(char::from_digit(*number as u32, 10).unwrap()).unwrap();
+            player.with(|workshop, around, _| workshop.press(key, around, None));
+        }
+        if !player.workshop.is_open() {
+            continue;
+        }
+        let lines = player.lines();
+        assert!(!lines[0].is_empty(), "{way:?}: {lines:?}");
+        if seen.insert(lines.clone()) && way.len() < 5 {
+            let choices = 1..=lines.len() - 3;
+            ways.extend(choices.map(|number| [&way[..], &[number]].concat()));
+        }
+    }
+    assert!(seen.len() > 150, "{} sheets", seen.len());
+}
+
+#[test]
+fn what_somebody_did_becomes_a_mission() {
+    let mut player = Player::new();
+    player.workshop.open();
+    let told = player.choose("what you do from now on");
+    assert!(matches!(told.as_slice(), [Deed::Tell(_)]));
+    assert!(player.workshop.is_following() && !player.workshop.is_open());
+    player.walk_to(100.0);
+    for _ in 0..12 {
+        player.walk_to(100.0);
+    }
+    player.workshop.open();
+    player.choose("Make a mission of what you did");
+    assert_eq!(player.lines()[0], "My mission");
+    assert!(!player.workshop.is_following());
+    player.choose("Scenes: 1");
+    player.choose("Scene 1: Go where the marker is.");
 }

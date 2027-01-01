@@ -238,6 +238,31 @@ impl Scenario {
     ///
     /// The lines of a mission are told of at [`Plot`].
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
+        let scenario = Self::unfinished(text)?;
+        match scenario.problem() {
+            Some(reason) => Err(ScenarioError { line: 0, reason }),
+            None => Ok(scenario),
+        }
+    }
+
+    /// What is wrong with the scenario as a whole, if anything.
+    fn problem(&self) -> Option<String> {
+        if let Some(problem) = self.timing.problem() {
+            return Some(problem);
+        }
+        if self.timing.is_timed() && self.steps.len() < 2 {
+            return Some(
+                "a timed scenario needs a step that brings the player to the start \
+                 and at least one after it"
+                    .to_owned(),
+            );
+        }
+        self.plot_problem()
+    }
+
+    /// Reads a scenario like [`Scenario::parse`], but one that need not be finished: every line
+    /// reads, and what leads nowhere or is never come to is let be.
+    pub fn unfinished(text: &str) -> Result<Self, ScenarioError> {
         let mut id = None;
         let mut title = None;
         let mut author = String::new();
@@ -356,18 +381,7 @@ impl Scenario {
                 ),
             });
         }
-        let whole = |reason: String| ScenarioError { line: 0, reason };
-        if let Some(problem) = timing.problem() {
-            return Err(whole(problem));
-        }
-        if timing.is_timed() && steps.len() < 2 {
-            return Err(whole(
-                "a timed scenario needs a step that brings the player to the start \
-                 and at least one after it"
-                    .to_owned(),
-            ));
-        }
-        let scenario = Self {
+        Ok(Self {
             title: title.unwrap_or_else(|| id.clone()),
             id,
             author,
@@ -379,11 +393,7 @@ impl Scenario {
             timing,
             props,
             plot,
-        };
-        match scenario.plot_problem() {
-            Some(problem) => Err(whole(problem)),
-            None => Ok(scenario),
-        }
+        })
     }
 
     /// The scenario as text that [`Scenario::parse`] reads back to the

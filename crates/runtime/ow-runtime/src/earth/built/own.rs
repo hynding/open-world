@@ -2,7 +2,10 @@
 
 use super::{BuiltLayer, DrawnBuilt, away_m, wall_between};
 use crate::play::building::{Own, boxes_of, meets, put_of, wall_box, without};
-use ow_built::{Added, Changed, GeoPoint, MapThing, STREET_LIGHTS_FROM_LEVEL, Shell, TakenKind};
+use ow_built::{
+    Added, Changed, DockThing, Fitting, GeoPoint, MapThing, STREET_LIGHTS_FROM_LEVEL, Shell,
+    TakenKind,
+};
 use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::DVec3;
 use std::sync::Arc;
@@ -76,7 +79,7 @@ impl Look {
 
 impl DrawnBuilt {
     /// What of the map's own in the tile a look meets first.
-    fn own_along(&self, look: &Look) -> Option<Own> {
+    fn own_along(&self, look: &Look, sea_m: f64) -> Option<Own> {
         let mut nearest: Option<Own> = None;
         let mut take = |own: Option<Own>| {
             if let Some(own) = own
@@ -120,7 +123,12 @@ impl DrawnBuilt {
                 take(look.thing(&added, light.point));
             }
         }
-        for thing in self.fittings.iter().filter(|thing| of_map(thing.number)) {
+        let afloat = self.afloat.iter().map(|DockThing { thing, .. }| Fitting {
+            base_m: thing.base_m + sea_m as f32,
+            ..*thing
+        });
+        let things = self.fittings.iter().copied().chain(afloat);
+        for thing in things.filter(|thing| of_map(thing.number)) {
             let kind = TakenKind::Fitting(thing.kind);
             if look.passes(thing.point, thing.base_m.into()) && kind.can_be_taken() {
                 let added = Added {
@@ -206,14 +214,20 @@ impl DrawnBuilt {
 
 impl BuiltLayer {
     /// What of the map's own a look from an eye along one metre of the way meets first within
-    /// `far_m` metres. What somebody put down is not the map's.
-    pub(crate) fn own_along(&self, eye: DVec3, along: DVec3, far_m: f64) -> Option<Own> {
+    /// `far_m` metres, with the sea `sea_m` metres above the ellipsoid. What somebody put down is
+    /// not the map's.
+    pub(crate) fn own_along(
+        &self,
+        eye: DVec3,
+        along: DVec3,
+        (far_m, sea_m): (f64, f64),
+    ) -> Option<Own> {
         let look = Look::new(eye, along, far_m);
         (self.tiles.held())
             .filter(|(id, _, shown)| {
                 *shown && id.level >= STREET_LIGHTS_FROM_LEVEL && away_m(*id, look.from) < far_m
             })
-            .filter_map(|(_, drawn, _)| drawn.own_along(&look))
+            .filter_map(|(_, drawn, _)| drawn.own_along(&look, sea_m))
             .min_by(|a, b| a.far_m.total_cmp(&b.far_m))
     }
 

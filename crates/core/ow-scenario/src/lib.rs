@@ -28,6 +28,9 @@
 //! [`Scenario::from_player`] reads one that came from a player a server has
 //! no reason to trust.
 //!
+//! A [`MissionDraft`] is a mission that is being made there, and a [`Trace`]
+//! what a player did in free play that one begins with.
+//!
 //! A mission is a scenario with a cast, talks, stages that lead to one
 //! another in more ways than one and several endings: see [`Plot`].
 //!
@@ -37,6 +40,7 @@
 
 mod builtin;
 mod draft;
+mod mission_draft;
 mod mission_rules;
 mod parse;
 mod plot;
@@ -47,17 +51,21 @@ mod timing;
 
 pub use builtin::{BUILT_IN, built_in};
 pub use draft::{Draft, DraftPlace, MAX_PLACES};
+pub use mission_draft::{MissionDraft, NEAR_M, Part, Refused, Spot, Trace, TraceSample};
 pub use mission_rules::MissionRules;
 pub use ow_games::StuntKind;
 pub use parse::ScenarioError;
 pub use plot::{
-    Answer, Effect, Ending, Failure, Leaves, MAX_TALK_CHARS, MAX_TALK_LINES, Member, Need, Next,
-    Plot, Pose, Talk, Thing, Way,
+    Answer, Effect, Ending, Failure, Happening, Leaves, MAX_TALK_CHARS, MAX_TALK_LINES, Member,
+    Need, Next, Plot, Pose, Reached, Talk, Thing, Way, When,
 };
 pub use runner::{
     Activity, Checkpoint, Known, KnownMember, Observation, Runner, ScenarioEvent, distance_m,
 };
-pub use sharing::{MAX_SHARED_BYTES, MAX_TITLE_CHARS};
+pub use sharing::{
+    MAX_ALL_EFFECTS, MAX_ANSWERS, MAX_CAST, MAX_ENDINGS, MAX_MISSION_STEPS, MAX_MISSION_VEHICLES,
+    MAX_NEEDS, MAX_SHARED_BYTES, MAX_THINGS, MAX_TITLE_CHARS, MAX_WAYS, MAX_WHENS,
+};
 pub use timing::{Medal, Outcome, Timing, minutes};
 
 use ow_rules::RuleSet;
@@ -225,11 +233,15 @@ pub enum PropKind {
     DirtBike,
     /// A kayak, in the water.
     Kayak,
+    /// A jet.
+    Jet,
+    /// A heavy helicopter.
+    HeavyHelicopter,
 }
 
 impl PropKind {
     /// Every kind.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::Car,
         Self::Motorcycle,
         Self::Bicycle,
@@ -243,6 +255,8 @@ impl PropKind {
         Self::Windsurfer,
         Self::DirtBike,
         Self::Kayak,
+        Self::Jet,
+        Self::HeavyHelicopter,
     ];
 
     /// The kind's name as a scenario file writes it.
@@ -261,6 +275,8 @@ impl PropKind {
             Self::Windsurfer => "windsurfer",
             Self::DirtBike => "dirt-bike",
             Self::Kayak => "kayak",
+            Self::Jet => "jet",
+            Self::HeavyHelicopter => "heavy-helicopter",
         }
     }
 

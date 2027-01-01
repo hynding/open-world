@@ -63,9 +63,45 @@ impl Curve {
     }
 }
 
+/// Which hands a gamepad is played with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PadHand {
+    /// Both.
+    #[default]
+    Both,
+    /// The left alone: its stick also turns and looks around.
+    Left,
+    /// The right alone.
+    Right,
+}
+
+impl PadHand {
+    const ALL: [Self; 3] = [Self::Both, Self::Left, Self::Right];
+
+    fn numbered(number: u32) -> Option<Self> {
+        Self::ALL.get(usize::try_from(number).ok()?).copied()
+    }
+
+    /// The next one, going round.
+    pub(super) fn next(self) -> Self {
+        Self::numbered(self as u32 + 1).unwrap_or_default()
+    }
+
+    /// What the settings call it.
+    pub(super) fn words(self) -> &'static str {
+        match self {
+            Self::Both => "both hands",
+            Self::Left => "the left hand alone",
+            Self::Right => "the right hand alone",
+        }
+    }
+}
+
 /// How a gamepad is held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PadProfile {
+    /// Which hands it is played with.
+    pub hand: PadHand,
     /// What each button does.
     pub buttons: ButtonMap,
     /// It shakes with what happens to the player.
@@ -99,6 +135,7 @@ pub struct PadProfile {
 impl Default for PadProfile {
     fn default() -> Self {
         Self {
+            hand: PadHand::Both,
             buttons: ButtonMap::default(),
             rumble: true,
             swapped: false,
@@ -120,6 +157,7 @@ impl PadProfile {
     /// Writes it as lines that each begin with `before`.
     fn write(&self, before: &str, text: &mut String) {
         for (name, value) in [
+            ("pad_hand", self.hand as u32),
             ("rumble", u32::from(self.rumble)),
             ("sticks_swapped", u32::from(self.swapped)),
             // First, for it is both where the other is not said.
@@ -151,6 +189,7 @@ impl PadProfile {
         let on = number != 0;
         let curve = |now: Curve| Curve::numbered(number).unwrap_or(now);
         match name {
+            "pad_hand" => self.hand = PadHand::numbered(number).unwrap_or(self.hand),
             "rumble" => self.rumble = on,
             "sticks_swapped" => self.swapped = on,
             "stick_rest_percent" => {

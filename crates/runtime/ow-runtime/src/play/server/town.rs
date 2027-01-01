@@ -48,14 +48,16 @@ mod onward;
 mod parties;
 mod patrol;
 mod property;
-mod race;
+pub(super) mod race;
 mod residents;
 mod riders;
 mod rounds;
 mod shelves;
+mod shutters;
 mod sites;
 mod sitters;
 mod sleep;
+mod streets;
 mod tables;
 mod tenancy;
 mod thieves;
@@ -64,6 +66,7 @@ mod trade;
 mod treats;
 mod trucks;
 mod visits;
+mod wheel;
 mod work;
 mod yard_sales;
 
@@ -103,6 +106,7 @@ pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
+pub use shutters::ShutterWatch;
 pub use sites::SiteWatch;
 pub use sleep::SleepWatch;
 pub(super) use sleep::{Asleep, Bed, Lived, sleep_prompt};
@@ -110,8 +114,10 @@ pub use tenancy::TurnoverWatch;
 pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
+pub(crate) use wheel::WHEEL_HEADING;
 pub(super) use work::Errand;
 
+use super::offered::{PERSON_M, Sight};
 use super::open_ground::from_side_m;
 use super::ragdoll::{Fall, Ragdoll};
 use super::traffic::{Stop, stops_of};
@@ -156,6 +162,7 @@ use parties::Party;
 use riders::{AtStop, Rider};
 pub(super) use shelves::NEXT_PAGE;
 use std::collections::{BTreeMap, BTreeSet};
+use streets::StreetMap;
 pub(super) use treats::{ICE_CREAM_M, ice_cream_color};
 pub(super) use trucks::CLEAR_OF_CARS_M;
 use trucks::FoodTruck;
@@ -294,6 +301,8 @@ pub(super) enum Panel {
         /// Whether what is chosen is put down rather than used.
         putting_down: bool,
     },
+    /// The wheel of what they can hold, and which page of it.
+    Wheel { page: usize },
     /// A talk with someone on the street, and what they last said.
     Talk { person: u64, said: String },
     /// Asking somebody of the town about this and that, and what they last said.
@@ -349,6 +358,9 @@ pub(super) enum Panel {
         page: super::phone::Page,
         said: String,
     },
+    /// A panel that the script of a mod shows: the mod, by its place among those there are, and
+    /// the panel among its own.
+    OfMod { index: usize, panel: usize },
 }
 
 /// What a player does at a counter.
@@ -390,8 +402,16 @@ struct ShopUnit {
     /// Where the keeper stands.
     counter: Geodetic,
     keeper: Identity,
-    /// The keeper and the counter, while the tile is here.
+    /// The way in from the door, in a building, as a compass direction in radians, and whether
+    /// there is room for a counter behind it.
+    inward_rad: f64,
+    has_room: bool,
+    /// What it is made of, while the tile is here: in a building its counter.
     entities: Vec<Entity>,
+    /// The keeper of a shop in a building, while they are at work there.
+    at_work: Option<Entity>,
+    /// Whether a shop in a building is there, be its keeper at work or not.
+    stands: bool,
     /// The last turn in which it was seen to whether someone plays outside,
     /// since a player came near.
     busked: Option<u64>,
@@ -424,6 +444,40 @@ impl ShopUnit {
     /// Whether it is in a building, rather than out in the street.
     fn is_indoors(&self) -> bool {
         self.premises == Premises::Room
+    }
+
+    /// Whether it is there.
+    fn is_set_up(&self) -> bool {
+        self.stands || !self.entities.is_empty()
+    }
+
+    /// What is told to whoever comes outside its hours.
+    fn closed_words(&self) -> String {
+        let (from, until) = self.shop.kind.opening_hours();
+        let name = &self.shop.name;
+        format!("{name} is closed. It is open from {from:.0} to {until:.0}.")
+    }
+
+    /// Takes away what it is made of and its keeper.
+    fn clear_out(&mut self, world: &mut World) {
+        for entity in self.entities.drain(..).chain(self.at_work.take()) {
+            world.despawn(entity);
+        }
+        self.stands = false;
+    }
+
+    /// Has somebody of this size, in metres, stand where the keeper does.
+    fn put_out_keeper(&self, world: &mut World, size: Vec3) -> Entity {
+        let facing_door = self.inward_rad + std::f64::consts::PI;
+        let looks = Appearance::Figure {
+            kind: StandIn::Person,
+            size,
+            color: KEEPER_COLOR,
+            ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
+        };
+        let at = PlayServer::person_transform(self.counter, facing_door);
+        spawn_replicated(world, at, looks).0
     }
 }
 
@@ -539,6 +593,8 @@ impl Stretch {
 
 struct Person {
     id: u64,
+    /// For how long they have waited for their turn to walk on, in seconds.
+    owed_s: f64,
     identity: Identity,
     tile: TileId,
     /// Which of the tile's stretches they walk, and which place on it is theirs.
@@ -625,6 +681,8 @@ struct Person {
 
 /// The shops and the people.
 pub(super) struct Town {
+    /// What hangs in the doorways of shops that are shut.
+    shutters: shutters::Shutters,
     pub(super) catalogue: Catalogue,
     pub(super) economy: EconomyRules,
     /// What errands pay.
@@ -688,7 +746,9 @@ pub(super) struct Town {
     /// How people run.
     running: RunRules,
     run_watch: RunWatch,
-    /// Whether there is a race now, and whether that has been asked before.
+    /// How far the morning of a race has come, whether there is a race now, and whether that
+    /// has been asked before.
+    race_morning: Option<ow_agents::RaceMorning>,
     race_is_on: bool,
     has_looked_for_races: bool,
     /// Where races can start.
@@ -785,7 +845,7 @@ pub(super) struct Town {
     /// Ticks counted for the watch kept for checks.
     watch_ticks: u64,
     /// The roads people walk, by tile.
-    stretches: BTreeMap<TileId, Vec<Stretch>>,
+    stretches: StreetMap,
     /// Ticks since the streets were last looked over.
     since_populated: u64,
     /// The tiles whose shops and roads are out.
@@ -838,11 +898,41 @@ pub(super) fn apart(from: Geodetic, to: Geodetic) -> (f64, f64) {
     )
 }
 
+/// The same where it is no farther over the ground than `within_m`, and nothing where it is.
+/// Of what is surely farther, going by latitude and longitude alone, it is not worked out, for
+/// that takes time and most of what is asked about is.
+pub(super) fn apart_within(from: Geodetic, to: Geodetic, within_m: f64) -> Option<(f64, f64)> {
+    /// Less than how far the Earth's middle is from any place on it.
+    const LEAST_RADIUS_M: f64 = 6.3e6;
+    let off_rad = (from.latitude_rad - to.latitude_rad).abs();
+    let along_rad = (from.longitude_rad - to.longitude_rad).abs();
+    let lat_rad = from.latitude_rad.abs().max(to.latitude_rad.abs());
+    // A cosine is never less than this. Round the other side it is not worth it.
+    let narrow = 1.0 - lat_rad * lat_rad * 0.5;
+    let is_far = off_rad < 0.1 && off_rad * LEAST_RADIUS_M > within_m
+        || along_rad < 0.1 && along_rad * LEAST_RADIUS_M * narrow > within_m;
+    if is_far {
+        return None;
+    }
+    Some(apart(from, to)).filter(|(flat_m, _)| *flat_m <= within_m)
+}
+
+/// Whether two places are nearer each other over the ground than this, in metres.
+pub(super) fn is_within(from: Geodetic, to: Geodetic, within_m: f64) -> bool {
+    apart_within(from, to, within_m).is_some_and(|(flat_m, _)| flat_m < within_m)
+}
+
+/// Whether what is at `to` is near enough for whoever walks at `from` to mind it.
+fn is_noticed(from: Geodetic, to: Geodetic) -> bool {
+    apart_within(from, to, NOTICE_M)
+        .is_some_and(|(away_m, up_m)| away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M)
+}
+
 /// Whether a place is in one of the cars that stand at `parked`, or right beside it.
 fn is_by_a_car(parked: &[Geodetic], at: Geodetic) -> bool {
     parked.iter().any(|car| {
-        let (away_m, up_m) = apart(at, *car);
-        away_m < CLEAR_OF_CAR_M && up_m.abs() < REACH_HEIGHT_M
+        apart_within(at, *car, CLEAR_OF_CAR_M)
+            .is_some_and(|(away_m, up_m)| away_m < CLEAR_OF_CAR_M && up_m.abs() < REACH_HEIGHT_M)
     })
 }
 
@@ -1005,6 +1095,7 @@ impl Town {
             called_out: Vec::new(),
             running,
             run_watch: RunWatch::default(),
+            race_morning: None,
             race_is_on: false,
             has_looked_for_races: false,
             arches: Vec::new(),
@@ -1055,7 +1146,7 @@ impl Town {
             fines_cents: 0,
             last_thrown_m: 0.0,
             watch_ticks: 0,
-            stretches: BTreeMap::new(),
+            stretches: StreetMap::default(),
             since_populated: POPULATE_EVERY_TICKS,
             settled: BTreeSet::new(),
             fallen: BTreeSet::new(),
@@ -1063,6 +1154,7 @@ impl Town {
             asked: BTreeMap::new(),
             asking_watch: AskingWatch::default(),
             halls: halls::Halls::new(HallRules::default()),
+            shutters: shutters::Shutters::default(),
         }
     }
 
@@ -1114,18 +1206,10 @@ impl Town {
         unit.door = door;
         unit.counter = counter;
         let facing_door = inward_rad + std::f64::consts::PI;
-        let (keeper, _) = spawn_replicated(
-            world,
-            PlayServer::person_transform(counter, facing_door),
-            Appearance::Figure {
-                kind: StandIn::Person,
-                size,
-                color: KEEPER_COLOR,
-                ground_drop: 0.0,
-                dents: ow_session::Dents::NONE,
-            },
-        );
-        unit.entities.push(keeper);
+        unit.inward_rad = inward_rad;
+        unit.has_room = room;
+        unit.stands = true;
+        unit.at_work = Some(unit.put_out_keeper(world, size));
         if room {
             let frame = LocalFrame::at(counter);
             let toward_door = (facing_door.sin(), facing_door.cos());
@@ -1320,7 +1404,8 @@ impl Town {
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min)
         };
-        let race_is_on = self.race_is_on;
+        let race = self.race_morning.filter(|race| race.waves_gone > 0);
+        let running = self.running;
         let tours_are_on = self.tours_are_on;
         let (day, groups) = (self.today as u64, self.groups);
         let mut guides = self.guides_at();
@@ -1328,7 +1413,7 @@ impl Town {
             if slot.walk.is_some() {
                 tours_are_on && slot.tour.is_some()
             } else if slot.races {
-                race_is_on
+                race.is_some_and(|race| running.is_out_in(slot.id, &race))
             } else {
                 slot.stays_in_below < share
             }
@@ -1371,7 +1456,7 @@ impl Town {
             stays
         });
         let mut parties: Vec<(u64, Party)> = Vec::new();
-        for (tile, list) in stretches.iter_mut() {
+        for (tile, list) in stretches.tiles_mut() {
             for (number, stretch) in list.iter_mut().enumerate() {
                 let short_m = stretch.short_m();
                 let on_wide_path = stretch.is_wide_path();
@@ -1403,7 +1488,8 @@ impl Town {
                     let runs = if tour.is_some() {
                         None
                     } else if slot.races {
-                        Some(self.running.race_pace_m_s(slot.id))
+                        let wave = race.map_or(0, |race| running.wave_of(slot.id, &race));
+                        Some(running.wave_pace_m_s(slot.id, wave))
                     } else {
                         // Whoever is on their way to a bus is not out for a run.
                         let is_out_for_it = on_wide_path || !riders::takes_buses(slot.id);
@@ -1447,6 +1533,7 @@ impl Town {
                         parties.push((slot.id, Party::of(group)));
                     }
                     self.people.push(Person {
+                        owed_s: 0.0,
                         id: slot.id,
                         identity: who,
                         tile: *tile,
@@ -1523,10 +1610,8 @@ impl Town {
                         && door_of(tile, place)
                             .is_some_and(|door| ground.is_down_at(key, door.point, SHOP_DEEP_M));
                 if is_down {
-                    for entity in unit.entities.drain(..) {
-                        world.despawn(entity);
-                    }
-                } else if unit.entities.is_empty() {
+                    unit.clear_out(world);
+                } else if !unit.is_set_up() {
                     Self::open_shop(unit, tile, place, world, size);
                 }
             }
@@ -1541,9 +1626,7 @@ impl Town {
             let mut places = tile.places.iter().filter(trades);
             let door = places.find_map(|place| Self::keeper_place(tile, place));
             if door.is_none_or(|(door, ..)| door != unit.door) {
-                for entity in unit.entities.drain(..) {
-                    world.despawn(entity);
-                }
+                unit.clear_out(world);
             }
             // Whoever had a shop here is not to be found any more, neither by those who look
             // for one of its kind nor by whoever stands at the counter.
@@ -1574,9 +1657,7 @@ impl Town {
         let gone: Vec<TileId> = self.settled.difference(&here).copied().collect();
         for unit in &mut self.shops {
             if gone.contains(&unit.tile) {
-                for entity in unit.entities.drain(..) {
-                    world.despawn(entity);
-                }
+                unit.clear_out(world);
             }
         }
         for market in &mut self.markets {
@@ -1645,7 +1726,11 @@ impl Town {
                             door: NOWHERE,
                             counter: NOWHERE,
                             keeper: identity(u64::from(place.seed) ^ KEEPER_SALT),
+                            inward_rad: 0.0,
+                            has_room: false,
                             entities: Vec::new(),
+                            at_work: None,
+                            stands: false,
                             busked: None,
                             premises: Premises::Room,
                             stage: Stage::Trading,
@@ -1655,7 +1740,7 @@ impl Town {
                 };
                 let unit = &mut self.shops[index];
                 unit.stage = place.letting.stage;
-                if unit.entities.is_empty() {
+                if !unit.is_set_up() {
                     Self::open_shop(unit, tile, place, world, size);
                 }
             }
@@ -1806,15 +1891,16 @@ impl Town {
             {
                 continue;
             }
+            let here = person.place.to_ecef();
+            let Some(dt) = streets.turns.take(person.id, here, dt, &mut person.owed_s) else {
+                continue;
+            };
             // Someone running does not wait for anyone.
             let fleeing = person.composure.is_fleeing();
             let others: Vec<(f64, f64)> = in_the_way
                 .iter()
                 .filter(|_| !fleeing && !person.runs)
-                .filter(|other| {
-                    let (away_m, up_m) = apart(person.place, **other);
-                    away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M
-                })
+                .filter(|other| is_noticed(person.place, **other))
                 .map(|other| {
                     let local = person.frame.to_local(other.to_ecef());
                     (local.x, -local.z)
@@ -1854,11 +1940,12 @@ impl Town {
             } else {
                 let is_shut_off = person.walker.place(&person.line).is_some_and(|at| {
                     self.boarded.iter().any(|board| {
-                        let (away_m, _) = apart(person.place, *board);
+                        if !is_within(person.place, *board, NOTICE_M) {
+                            return false;
+                        }
                         let up_m = board.height_m - person.place.height_m;
                         let local = person.frame.to_local(board.to_ecef());
-                        away_m < NOTICE_M
-                            && (UNDERFOOT_M..OVERHEAD_M).contains(&up_m)
+                        (UNDERFOOT_M..OVERHEAD_M).contains(&up_m)
                             && is_ahead(at, (local.x, -local.z))
                     })
                 });
@@ -1884,7 +1971,7 @@ impl Town {
             };
             let wet: Vec<(f64, f64)> = wet_places
                 .iter()
-                .filter(|at| apart(person.place, **at).0 < NOTICE_M + WET_M)
+                .filter(|at| is_within(person.place, **at, NOTICE_M + WET_M))
                 .map(|at| {
                     let local = person.frame.to_local(at.to_ecef());
                     (local.x, -local.z)
@@ -1896,7 +1983,7 @@ impl Town {
                 // Whoever runs goes round people and does not stop for them.
                 let people: Vec<(f64, f64)> = in_the_way
                     .iter()
-                    .filter(|at| apart(person.place, **at).0 < NOTICE_M + WET_M)
+                    .filter(|at| is_within(person.place, **at, NOTICE_M + WET_M))
                     .map(|at| {
                         let local = person.frame.to_local(at.to_ecef());
                         (local.x, -local.z)
@@ -1910,10 +1997,7 @@ impl Town {
             }
             let stand: Vec<(f64, f64)> = stand
                 .iter()
-                .filter(|at| {
-                    let (away_m, up_m) = apart(person.place, **at);
-                    away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M
-                })
+                .filter(|at| is_noticed(person.place, **at))
                 .map(|at| {
                     let local = person.frame.to_local(at.to_ecef());
                     (local.x, -local.z)
@@ -1967,9 +2051,9 @@ impl Town {
         self.shops
             .iter()
             .enumerate()
-            .filter(|(_, unit)| !unit.entities.is_empty())
-            .map(|(index, unit)| (index, apart(place, unit.counter)))
-            .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
+            .filter(|(_, unit)| unit.is_set_up())
+            .filter_map(|(index, unit)| Some((index, apart_within(place, unit.counter, reach_m)?)))
+            .filter(|(_, (_, up))| up.abs() <= REACH_HEIGHT_M)
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
             .map(|(index, _)| index)
     }
@@ -1980,13 +2064,19 @@ impl Town {
         self.people
             .iter()
             .filter(|person| person.hired.is_none() && !person.is_asleep())
-            .map(|person| (person, apart(place, person.place)))
-            .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
+            .filter_map(|person| Some((person, apart_within(place, person.place, reach_m)?)))
+            .filter(|(_, (_, up))| up.abs() <= REACH_HEIGHT_M)
             // Whoever plays comes before those who stand round them.
             .min_by(|(a, (a_m, _)), (b, (b_m, _))| {
                 b.plays().cmp(&a.plays()).then(a_m.total_cmp(b_m))
             })
             .map(|(person, _)| person)
+    }
+
+    /// Somebody of the town as a client is shown them.
+    pub(super) fn person_sight(&self, id: u64) -> Option<Sight> {
+        let person = self.people.iter().find(|person| person.id == id)?;
+        Some(Sight::Entity(person.entity))
     }
 
     /// What somebody says to a player who has such a panel open, and where they stand.
@@ -2012,7 +2102,7 @@ impl Town {
         let frame = LocalFrame::at(place);
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty())
+            .filter(|unit| unit.is_set_up())
             .map(|unit| {
                 let local = frame.to_local(unit.door.to_ecef());
                 (unit, local.x.atan2(-local.z), hypot(local.x, local.z))
@@ -2025,7 +2115,7 @@ impl Town {
     pub(super) fn shop_doors(&self) -> Vec<(String, Geodetic)> {
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty())
+            .filter(|unit| unit.is_set_up())
             .map(|unit| (unit.shop.name.clone(), unit.door))
             .collect()
     }
@@ -2034,7 +2124,7 @@ impl Town {
     pub(super) fn counters(&self) -> Vec<Geodetic> {
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty())
+            .filter(|unit| unit.is_set_up())
             .map(|unit| unit.counter)
             .collect()
     }
@@ -2044,7 +2134,7 @@ impl Town {
     fn open_shops(&self, hour: f64) -> usize {
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty() && unit.shop.is_open(hour, &self.economy))
+            .filter(|unit| unit.is_set_up() && unit.shop.is_open(hour, &self.economy))
             .count()
     }
 
@@ -2189,7 +2279,7 @@ impl PlayServer {
                 * self.town.groups.alone_share(&self.town.daily);
             self.town.sights = self.sights(&players);
             self.town.parked = self.car_spots().collect();
-            self.town.set_race(turn.has_race);
+            self.town.set_race(turn.race);
             let has_tours = self
                 .town
                 .groups
@@ -2452,6 +2542,7 @@ impl PlayServer {
             .chain(self.blasts.craters())
             .collect();
         self.town.boarded = self.boards();
+        let turns = self.turns(context.clock.tick().0);
         self.town.walk(
             dt,
             &self.ground,
@@ -2463,6 +2554,7 @@ impl PlayServer {
                 dark,
                 seconds: context.clock.simulated_seconds(),
                 cars: &cars,
+                turns: &turns,
             },
         );
         // With sitting down switched off there is no bench to sit on.
@@ -2530,9 +2622,15 @@ impl PlayServer {
                 _ => None,
             })
             .collect();
+        let answered: Vec<bool> = (0..ow_mods::MOST_MODS)
+            .map(|index| self.answers_on_panel(index))
+            .collect();
         for (peer, player) in &mut self.players {
             let near = match &player.panel {
-                Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
+                Panel::OfMod { index, .. } => answered.get(*index).copied().unwrap_or_default(),
+                Panel::Closed | Panel::Bag { .. } | Panel::Wheel { .. } | Panel::Phone { .. } => {
+                    true
+                }
                 Panel::Job => talking.contains(peer),
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
                 Panel::Friend { .. } => by_friend.contains(peer),
@@ -2760,8 +2858,12 @@ impl PlayServer {
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
             Panel::Till { .. } => self.choose_at_till(peer, line),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
+            Panel::Wheel { page } => self.choose_on_wheel(peer, page, line, context),
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
             Panel::Pet { pet, .. } => self.choose_for_pet(peer, pet, line, context),
+            Panel::OfMod { index, panel } => {
+                self.choose_on_mod_panel(peer, (index, panel), line, context);
+            }
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Ask { whom, page, .. } => {
                 self.choose_asking_of(peer, (whom, page), line, context);
@@ -3063,12 +3165,11 @@ impl PlayServer {
             return Some(if unit.shop.is_open(hour, &self.town.economy) {
                 format!("Press E to shop at {}", unit.shop.name)
             } else {
-                let (from, until) = unit.shop.kind.opening_hours();
-                format!(
-                    "{} is closed. It is open from {from:.0} to {until:.0}.",
-                    unit.shop.name
-                )
+                unit.closed_words()
             });
+        }
+        if let Some(prompt) = self.shutter_prompt(player.place) {
+            return Some(prompt);
         }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
         let prompt = at_feet.or_else(|| self.order_prompt(peer, player));
@@ -3083,10 +3184,42 @@ impl PlayServer {
             .or_else(|| self.house_prompt(player))
     }
 
+    /// What or whom those words are about.
+    pub(super) fn town_sight(&self, peer: PeerId, player: &Player, prompt: &str) -> Option<Sight> {
+        let keeper = self.town.keeper_near(player.place, KEEPER_REACH_M);
+        if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
+            return Some(Sight::spot(
+                self.town.shops.get(index)?.counter,
+                0.0,
+                PERSON_M,
+            ));
+        }
+        let is_said = |words: Option<String>| words.is_some_and(|words| words == prompt);
+        if is_said(self.shutter_prompt(player.place))
+            || is_said(self.bag_prompt(player))
+            || is_said(self.help_prompt(player))
+            || is_said(self.order_prompt(peer, player))
+        {
+            return None;
+        }
+        if is_said(self.hall_prompt(player)) {
+            return self.town.halls.desk_sight(player.place);
+        }
+        if is_said(self.sitter_prompt(player)) {
+            return self.sitter_sight(player);
+        }
+        match self.town.person_near(player.place, TALK_REACH_M) {
+            Some(person) => self.town.person_sight(person.id),
+            None if is_said(self.house_prompt(player)) => self.house_sight(player),
+            None => None,
+        }
+    }
+
     /// The lines of the panel a player has open: a heading, what was last
     /// said, then the choices.
-    pub(super) fn panel_lines(&self, player: &Player, seconds: f64) -> Vec<String> {
+    pub(super) fn panel_lines(&self, peer: PeerId, player: &Player, seconds: f64) -> Vec<String> {
         match &player.panel {
+            Panel::OfMod { index, panel } => self.mod_panel_lines(peer, (*index, *panel)),
             Panel::Closed => Vec::new(),
             Panel::Job => self.job_lines(player),
             Panel::Friend { friend, said, page } => self.friend_lines(player, *friend, said, *page),
@@ -3112,6 +3245,7 @@ impl PlayServer {
                 page,
                 putting_down,
             } => self.bag_lines(player, said, *page, *putting_down),
+            Panel::Wheel { page } => self.wheel_lines(player, *page),
             Panel::Talk { person, said } => {
                 let name = self
                     .town

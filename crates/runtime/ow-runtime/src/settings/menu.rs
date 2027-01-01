@@ -10,6 +10,7 @@ use super::{
 use crate::devices::{InHand, Learner, Learns, Rig, Rigs};
 use crate::doable::Doable;
 use crate::{DoorStands, SaveSlot, SaveWish, Spelling, StoredGame};
+use ow_port_audio::Outlet;
 use ow_port_platform::{GamepadButton, InputEvent, Key};
 use ow_session::Guise;
 
@@ -48,6 +49,8 @@ enum Page {
     Help,
     /// What a world of the player's own is like.
     World,
+    /// What becomes of them in it.
+    Fate,
     /// The keys, from a number on.
     Keys(usize),
     /// What the player was told, from a line on, the last first.
@@ -81,6 +84,8 @@ pub enum Pressed {
     Challenges,
     /// They were closed to open the player's places.
     Places,
+    /// They were closed for the pins in the map and the heights between them.
+    Pins,
     /// They were closed for the player's friends.
     Friends,
     /// They were closed for the player's pictures and films.
@@ -311,7 +316,7 @@ impl Menu {
                     ]),
                 }
                 if turned == 0 {
-                    ways.push(press("Challenges", Key::U));
+                    ways.push(press("Challenges and missions", Key::U));
                 }
                 let (from, to) = outings_of(turned);
                 let outings = at.todo.outings.iter().enumerate();
@@ -348,6 +353,8 @@ impl Menu {
                 if !at.saved.is_empty() {
                     ways.push(page("Saved games", Page::Saves));
                 }
+                ways.push(press("Season and weather", Key::Y));
+                ways.push(press("Pins and heights", Key::P));
                 ways.push(page("Settings", Page::Main));
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
@@ -365,6 +372,7 @@ impl Menu {
                 if at.plays {
                     ways.push(out("Pictures and films", Pressed::Studio));
                     ways.push(out("Build a place", Pressed::Places));
+                    ways.push(out("Pins and heights", Pressed::Pins));
                 }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
@@ -426,6 +434,7 @@ impl Menu {
             }
             Page::Sticks | Page::Buttons(_) => Some(Page::Gamepad),
             Page::World => Some(Page::Help),
+            Page::Fate => Some(Page::World),
             _ => Some(Page::Main),
         }
     }
@@ -560,7 +569,7 @@ impl Menu {
                     format!("Text size: {}%", settings.text_percent),
                     format!("Dark ground behind text: {}", on(settings.contrast)),
                     format!("View: {} degrees", settings.view_deg),
-                    format!("Camera stays still in earthquakes: {}", on(settings.steady)),
+                    format!("Steady view: {}", settings.steady.words()),
                     format!(
                         "Units: {}",
                         match settings.units {
@@ -572,6 +581,10 @@ impl Menu {
                     format!("Language: {}", settings.language.name()),
                     format!("Colours easy to tell apart: {}", on(settings.easy_colors)),
                     format!("No flashing lights: {}", on(settings.calm_lights)),
+                    format!(
+                        "Corners round what you can use: {}",
+                        settings.framing.words()
+                    ),
                 ],
             ),
             Page::Sound => (
@@ -585,6 +598,8 @@ impl Menu {
                     format!("Captions for sounds: {}", on(hearing.captions)),
                     format!("Everything in the middle: {}", on(hearing.mono)),
                     format!("Quiet for the night: {}", on(settings.is_night())),
+                    format!("Headphones: {}", on(hearing.outlet == Outlet::Headphones)),
+                    format!("Music that follows what happens: {}", on(hearing.score)),
                 ],
             ),
             Page::Controls => (
@@ -624,7 +639,7 @@ impl Menu {
                     format!("Walls are climbed without jumping: {}", on(settings.climbs)),
                     format!("Throws go to who is close by: {}", on(settings.aim_help)),
                     format!("Race against: {}", settings.race.words()),
-                    "Challenges".to_owned(),
+                    "Challenges and missions".to_owned(),
                     format!("Speed of a world of your own: {}%", settings.pace_percent),
                     "Friends".to_owned(),
                     "Physics of a world of your own".to_owned(),
@@ -635,6 +650,11 @@ impl Menu {
                 "Settings: physics",
                 "Holds in your own world, or one you moderate",
                 settings.world.lines(),
+            ),
+            Page::Fate => (
+                "Settings: life and death",
+                "Holds in your own world, or one you moderate",
+                settings.world.more_lines(),
             ),
             Page::Mouse => (
                 "Settings: mouse",
@@ -670,6 +690,7 @@ impl Menu {
                         }
                     ),
                     "Put all this back as it was at first".to_owned(),
+                    format!("Played with: {}", pad.hand.words()),
                 ],
             ),
             Page::Sticks => {
@@ -703,6 +724,10 @@ impl Menu {
                         format!("Tilting: {}", touch.tilt_curve.words()),
                     ]);
                 }
+                lines.push(format!(
+                    "One thumb does everything: {}",
+                    on(touch.one_thumb)
+                ));
                 ("Settings: touch screen", &hint, lines)
             }
             Page::Buttons(from) => (
@@ -1009,6 +1034,7 @@ impl Menu {
             (Page::Gamepad, 4) => pad.swapped = !pad.swapped,
             (Page::Gamepad, 5) => pad.look_percent = after(&LOOK_PERCENT, pad.look_percent),
             (Page::Gamepad, 6) => pad.inverted = !pad.inverted,
+            (Page::Gamepad, 9) => pad.hand = pad.hand.next(),
             (Page::Gamepad, 8) => {
                 *pad = PadProfile::default();
                 "Everything is as it was at first".clone_into(&mut self.said);
@@ -1042,6 +1068,9 @@ impl Menu {
                 touch.tilt_full_deg = after(&TILT_FULL_DEG, touch.tilt_full_deg);
             }
             6 if self.in_hand.can_tilt => touch.tilt_curve = touch.tilt_curve.next(),
+            number if number == if self.in_hand.can_tilt { 7 } else { 4 } => {
+                touch.one_thumb = !touch.one_thumb;
+            }
             _ => {}
         }
     }
@@ -1087,7 +1116,7 @@ impl Menu {
             }
             (Page::Screen, 2) => settings.contrast = !settings.contrast,
             (Page::Screen, 3) => settings.view_deg = after(&VIEW_DEG, settings.view_deg),
-            (Page::Screen, 4) => settings.steady = !settings.steady,
+            (Page::Screen, 4) => settings.steady = settings.steady.next(),
             (Page::Screen, 5) => {
                 settings.units = match settings.units {
                     Units::Metric => Units::Imperial,
@@ -1097,6 +1126,7 @@ impl Menu {
             (Page::Screen, 6) => settings.language = settings.language.next(),
             (Page::Screen, 7) => settings.easy_colors = !settings.easy_colors,
             (Page::Screen, 8) => settings.calm_lights = !settings.calm_lights,
+            (Page::Screen, 9) => settings.framing = settings.framing.next(),
             (Page::Sound, 1) => louder(&mut volumes.effects),
             (Page::Sound, 2) => louder(&mut volumes.ambience),
             (Page::Sound, 3) => louder(&mut volumes.music),
@@ -1104,6 +1134,13 @@ impl Menu {
             (Page::Sound, 5) => settings.hearing.captions = !settings.hearing.captions,
             (Page::Sound, 6) => settings.hearing.mono = !settings.hearing.mono,
             (Page::Sound, 7) => settings.set_night(!settings.is_night()),
+            (Page::Sound, 8) => {
+                settings.hearing.outlet = match settings.hearing.outlet {
+                    Outlet::Speakers => Outlet::Headphones,
+                    Outlet::Headphones => Outlet::Speakers,
+                };
+            }
+            (Page::Sound, 9) => settings.hearing.score = !settings.hearing.score,
             (Page::Controls, 1) => self.page = Page::Mouse,
             (Page::Controls, 2) => self.page = Page::Touch,
             (Page::Controls, 3) => settings.run_toggles = !settings.run_toggles,
@@ -1121,6 +1158,8 @@ impl Menu {
             (Page::Help, 4) => settings.race = settings.race.next(),
             (Page::Help, 6) => settings.pace_percent = after(&PACE_PERCENT, settings.pace_percent),
             (Page::Help, 8) => self.page = Page::World,
+            (Page::World, 9) => self.page = Page::Fate,
+            (Page::Fate, number) => settings.world.choose_more(number),
             (Page::World, number) => settings.world.choose(number),
             (Page::Help, 9) => {
                 settings.hints = !settings.hints;
@@ -1243,6 +1282,12 @@ mod tests {
         assert_eq!(settings.hearing.volumes.music, 0.0);
         press(&mut menu, &mut settings, &[Key::Digit3; 2]);
         assert_eq!(settings.hearing.volumes.music, 0.4);
+        press(&mut menu, &mut settings, &[Key::Digit8, Key::Digit9]);
+        assert_eq!(settings.hearing.outlet, Outlet::Headphones);
+        assert!(!settings.hearing.score);
+        assert_eq!(menu.lines(&settings)[9], "8 Headphones: on");
+        press(&mut menu, &mut settings, &[Key::Digit8]);
+        assert_eq!(settings.hearing.outlet, Outlet::Speakers);
         let closed = press(&mut menu, &mut settings, &[Key::Digit0, Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
     }
@@ -1347,8 +1392,8 @@ mod tests {
     fn tilting_is_offered_only_where_something_feels_it() {
         let (mut menu, mut settings) = (Menu::new(), Settings::default());
         press(&mut menu, &mut settings, &[Key::Digit3, Key::Digit2]);
-        assert_eq!(menu.lines(&settings).len(), 6);
-        press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(menu.lines(&settings).len(), 7);
+        press(&mut menu, &mut settings, &[Key::Digit5]);
         assert_eq!(settings, Settings::default());
         let mut in_hand = InHand {
             can_tilt: true,
@@ -1454,11 +1499,12 @@ mod tests {
                 "5 Step out of the world",
                 "6 Pictures and films",
                 "7 Build a place",
-                "8 Leave the game",
+                "8 Pins and heights",
+                "9 Leave the game",
                 "0 Back"
             ]
         );
-        let left = press(&mut menu, &mut settings, &[Key::Digit8]);
+        let left = press(&mut menu, &mut settings, &[Key::Digit9]);
         assert_eq!(left, Pressed::Leave);
         let closed = press(&mut menu, &mut settings, &[Key::Escape, Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
@@ -1466,7 +1512,7 @@ mod tests {
         let mut menu = open(DoorStands::Shut, true);
         press(&mut menu, &mut settings, &[Key::Digit9]);
         let nothing = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit7]);
-        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 8));
+        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 9));
         // Opened by themselves the settings close at once.
         let closed = press(&mut Menu::new(), &mut settings, &[Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
@@ -1532,7 +1578,7 @@ mod tests {
             ..whereabouts(true, DoorStands::Shut, false)
         });
         // To the last page of it.
-        let keys = [Key::Digit9, Key::Digit1, Key::Digit9, Key::Digit8];
+        let keys = [Key::Digit9, Key::Digit1, Key::Digit9, Key::Digit9];
         press(&mut menu, &mut settings, &keys);
         assert_eq!(menu.lines(&settings)[5], "4 Character: none");
         press(&mut menu, &mut settings, &[Key::Digit4]);

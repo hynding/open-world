@@ -17,11 +17,12 @@ use super::head::{
 };
 use super::looks::{Cloth, Looks};
 use super::pose::{Frames, Joint, Pose};
+use super::shoes::{push_foot, push_shoe};
 use super::worn::Costume;
 use crate::primitives::push_box;
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
-use ow_session::{Bag, Beard, Bottom, Feature, Frame, Glasses, Hair, Hat, Top};
+use ow_session::{Bag, Beard, Bottom, Feature, Footwear, Frame, Glasses, Hair, Hat, Top};
 use std::f32::consts::{PI, TAU};
 
 /// How tall the parts are made for, in metres.
@@ -39,10 +40,6 @@ pub(crate) const FOREARM_M: f32 = 0.33;
 const PALM_M: f32 = 0.05;
 
 pub(super) const WHITE: [f32; 4] = [1.0; 4];
-/// What a sole is of the colour round it.
-const SOLE: [f32; 4] = [0.45, 0.43, 0.42, 1.0];
-/// How thick a sole is, in metres.
-const SOLE_M: f32 = 0.022;
 
 /// How much wider and deeper a trunk is on somebody thin, slim, medium, heavy and stout than it
 /// is made, and how much thicker their arms and legs are and wider their heads.
@@ -101,7 +98,9 @@ pub(crate) enum Part {
     BareShin,
     /// A skirt to the knee, over both legs.
     Skirt,
-    Shoe,
+    /// A foot with nothing on it, or what shows of it in a sandal.
+    Foot,
+    Shoe(Footwear),
     Hat(Hat),
     Glasses(Glasses),
     Beard(Beard),
@@ -126,7 +125,7 @@ impl Part {
             Self::Hips(_) | Self::Thigh | Self::ShortLeg | Self::Shin | Self::Skirt => {
                 Cloth::Trousers
             }
-            Self::Shoe => Cloth::Shoes,
+            Self::Shoe(_) => Cloth::Shoes,
             Self::Head(_)
             | Self::ShutLids
             | Self::Shoulders(_)
@@ -134,7 +133,8 @@ impl Part {
             | Self::Forearm(_)
             | Self::Hand(_)
             | Self::Knee
-            | Self::BareShin => Cloth::Skin,
+            | Self::BareShin
+            | Self::Foot => Cloth::Skin,
             Self::Beard(Beard::Stubble) => Cloth::Stubble,
             Self::Hair(_) | Self::Beard(_) => Cloth::Hair,
             Self::Helmet | Self::Hat(_) => Cloth::Helmet,
@@ -198,7 +198,7 @@ impl Part {
                 .chain(hung(Self::Forearm(looks.hand(side)), Joint::Elbow(side)))
                 .chain(hung(Self::Thigh, Joint::Hip(side)))
                 .chain(hung(Self::Shin, Joint::Knee(side)))
-                .chain(hung(Self::Shoe, Joint::Ankle(side)))
+                .chain(hung(Self::Shoe(looks.footwear()), Joint::Ankle(side)))
         });
         let has = |is: bool, part: Self, joint: Joint| is.then_some((part, joint));
         let (hat, glasses, beard, bag) = (looks.hat(), looks.glasses(), looks.beard(), looks.bag());
@@ -252,6 +252,8 @@ impl Part {
             Self::Thigh if has_skirt => (Self::Knee, None),
             Self::Thigh if bottom == Bottom::Shorts => (Self::ShortLeg, Some(Self::Knee)),
             Self::Shin if has_skirt || bottom == Bottom::Shorts => (Self::BareShin, None),
+            Self::Shoe(Footwear::Bare) => (Self::Foot, None),
+            Self::Shoe(Footwear::Sandals) => (self, Some(Self::Foot)),
             other => (other, None),
         };
         std::iter::once(first).chain(second)
@@ -280,7 +282,7 @@ impl Part {
             Self::Knee | Self::BareShin => {
                 round(of(LEGS).sqrt() * if is_curved { 0.92 } else { 1.0 })
             }
-            Self::Shoe if is_curved => Vec3::new(0.88, 1.0, 0.9),
+            Self::Shoe(_) | Self::Foot if is_curved => Vec3::new(0.88, 1.0, 0.9),
             part if part.is_on_head() || matches!(part, Self::Eyes(_) | Self::ShutLids) => {
                 // A child's head is larger for its height, and a stout person's a little wider.
                 if looks.is_child() {
@@ -470,7 +472,8 @@ impl Part {
                     (at_hip + at_knee * fades, by_hip * by_knee * seam)
                 },
             ),
-            Self::Shoe => push_shoe(&mut mesh),
+            Self::Shoe(footwear) => push_shoe(&mut mesh, footwear),
+            Self::Foot => push_foot(&mut mesh),
             Self::Guitar => push_guitar(&mut mesh),
             Self::Phone => push_phone(&mut mesh),
             Self::Umbrella => push_umbrella(&mut mesh),
@@ -746,42 +749,6 @@ fn push_umbrella(mesh: &mut MeshData) {
     add(mesh, &cloth, (top, turned(CLOTH_LEANS)), Vec3::ONE, WHITE);
 }
 
-/// A shoe under an ankle, on a flat sole.
-fn push_shoe(mesh: &mut MeshData) {
-    let sole_m = -ANKLE_M + SOLE_M;
-    push_form(
-        mesh,
-        (16, 2),
-        &[
-            (0.03, 0.004, 0.036, 0.042),
-            (0.005, 0.002, 0.042, 0.054),
-            (-0.012, -0.03, 0.045, 0.09),
-            (-0.03, -0.05, 0.047, 0.125),
-            (sole_m, -0.055, 0.049, 0.137),
-        ],
-        WHITE,
-        |place| {
-            // The laces, over the instep.
-            let is_laced = place.behind < -0.8 && (-0.035..0.0).contains(&place.up_m);
-            (0.0, if is_laced { 1.7 } else { 1.0 })
-        },
-    );
-    push_form(
-        mesh,
-        (16, 1),
-        &[
-            (sole_m + 0.002, -0.055, 0.053, 0.143),
-            (sole_m - 0.004, -0.055, 0.054, 0.145),
-            (-ANKLE_M, -0.055, 0.052, 0.142),
-        ],
-        SOLE,
-        |_| PLAIN,
-    );
-    for position in &mut mesh.positions {
-        position[1] = position[1].max(-ANKLE_M);
-    }
-}
-
 /// How many corners the rings of a part have, and how many rings a blob has
 /// from top to bottom.
 const SIDES: usize = 10;
@@ -1012,7 +979,9 @@ pub(crate) fn limb_mesh(part: Part, length_m: f32, looks: Looks, shirt: [f32; 4]
         hang(part, from);
     }
     if part == Part::Shin {
-        hang(Part::Shoe, from - Vec3::new(0.0, SHIN_M * scale, 0.0));
+        for part in Part::Shoe(looks.footwear()).worn_as(looks) {
+            hang(part, from - Vec3::new(0.0, SHIN_M * scale, 0.0));
+        }
     }
     mesh
 }
@@ -1103,6 +1072,10 @@ mod tests {
         )
         // Everything that some of many people wear.
         .chain((0..400).flat_map(|id| Part::all(Looks::of(id))))
+        .chain(Footwear::ALL.iter().flat_map(|footwear| {
+            let shoe = Part::Shoe(*footwear).worn_as(Looks::of(1));
+            shoe.map(|part| (part, Joint::Neck))
+        }))
         .chain(Costume::ALL.map(|costume| (Part::Worn(costume), Joint::Chest)))
         {
             let mesh = part.mesh();

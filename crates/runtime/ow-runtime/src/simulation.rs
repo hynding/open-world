@@ -216,6 +216,12 @@ impl Simulation {
                     None => None,
                 };
                 let server = self.server.as_ref();
+                let now = server.and_then(|server| server.world().resource::<SaveGame>());
+                match now {
+                    Some(game) if game.bearing.is_over => keeper.life_has_ended(game.life),
+                    Some(_) => keeper.life_goes_on(),
+                    None => {}
+                }
                 let news = keeper.step(elapsed_seconds, || Self::game_now(server));
                 let refused = refused.map(|words| SaveNews {
                     words,

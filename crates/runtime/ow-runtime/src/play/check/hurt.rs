@@ -10,7 +10,7 @@ use super::strike::resource;
 use super::{Coast, Session, expect};
 use crate::play::{HurtWatch, MedicsWatch, Refuge};
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{PlayerActivity, SaveGame};
 
 /// How far above the ground the player starts, in metres.
 const DROP_FROM_M: f64 = 40.0;
@@ -70,6 +70,120 @@ fn falls(physics: Box<dyn PhysicsPort>, has_hospital: bool) -> Result<Session, S
         m.activity == PlayerActivity::Down && m.health <= 0.0
     })?;
     Ok(session)
+}
+
+/// What came of players in worlds where one can die.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeathReport {
+    /// What somebody the player goes on as had in their pocket, in cents.
+    pub pocket_cents: i64,
+    /// How far from where the player died they go on, in metres.
+    pub goes_on_m: f64,
+    /// How many frames the sessions took.
+    pub frames: u32,
+}
+
+/// Has a player who has things and is badly hurt die by the rule `death` of the emergencies.
+fn dies(physics: Box<dyn PhysicsPort>, death: f64, waits_s: f64) -> Result<Session, String> {
+    let mut session = Session::start(physics, Coast::with_crossroads()?, |config| {
+        config.load = Some(SaveGame {
+            latitude_rad: config.start.latitude_rad,
+            longitude_rad: config.start.longitude_rad,
+            health: 0.0,
+            money_cents: MONEY_CENTS,
+            belongings: vec![("camera".to_owned(), 1)],
+            state: config.state.clone(),
+            life: 7,
+            ..SaveGame::default()
+        });
+        for (rule, value) in [
+            ("emergency.calls_an_hour", 0.0),
+            ("emergency.death", death),
+            ("emergency.player_waits_s", waits_s),
+            // Nobody can come.
+            ("emergency.enabled", 0.0),
+            ("time.fixed_hour", 17.0),
+            ("traffic.density", 0.0),
+            ("traffic.parked_share", 0.0),
+        ] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    session.until("being badly hurt", 10.0, |m| {
+        m.activity == PlayerActivity::Down && m.health <= 0.0
+    })?;
+    Ok(session)
+}
+
+/// Has a player die on `physics` in a world where they go on as somebody else and in one where
+/// that is for good, and reports how they went on, or says what went wrong.
+pub fn check_death(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DeathReport, String> {
+    let mut session = dies(physics(), 1.0, 4.0)?;
+    let lay = session.run("lying there", 1.0)?;
+    let told = session.status().prompt;
+    expect(told.contains("as somebody else"), || {
+        format!("whoever can die is told {told:?}")
+    })?;
+    let on = session.until("going on as somebody else", 12.0, |m| {
+        m.activity == PlayerActivity::OnFoot && m.health > 0.99
+    })?;
+    session.run("walking on", 0.5)?;
+    let status = session.status();
+    let goes_on_m = on.distance_m(&lay);
+    let watch: HurtWatch = resource(&session);
+    expect(
+        watch.as_somebody == 1
+            && watch.to_hospital == 0
+            && status.somebody != 0
+            && status.prompt.contains("You go on as")
+            && status.money_cents < MONEY_CENTS,
+        || format!("{goes_on_m:.0} m on, {watch:?}: {status:?}"),
+    )?;
+    let save: SaveGame = resource(&session);
+    expect(
+        save.belongings.is_empty() && save.bearing.somebody == status.somebody && save.life == 7,
+        || format!("somebody else has what the dead had: {save:?}"),
+    )?;
+    let pocket_cents = status.money_cents;
+    let mut frames = session.frames;
+    drop(session);
+
+    let mut session = dies(physics(), 2.0, 30.0)?;
+    session.run("lying there", 0.5)?;
+    session.set(|input| input.use_presses += 1);
+    session.run("letting go", 1.0)?;
+    let save: SaveGame = resource(&session);
+    let told = session.status().prompt;
+    expect(save.bearing.is_over && save.life == 7, || {
+        format!("nothing ended: {save:?}")
+    })?;
+    // Nothing brings them back but the key that begins another life.
+    session.set(|input| input.forward = 1.0);
+    let lies = session.run("lying on", 35.0)?;
+    session.set(|input| input.forward = 0.0);
+    expect(
+        lies.health <= 0.0 && lies.activity == PlayerActivity::Down,
+        || format!("a life that had ended went on: {lies:?}"),
+    )?;
+    session.set(|input| input.use_presses += 1);
+    session.until("another life", 5.0, |m| {
+        m.activity == PlayerActivity::OnFoot && m.health > 0.99
+    })?;
+    session.run("standing there", 0.5)?;
+    let save: SaveGame = resource(&session);
+    expect(
+        !save.bearing.is_over
+            && save.life == 0
+            && save.bearing.somebody == 0
+            && save.belongings.iter().all(|(item, _)| item != "camera"),
+        || format!("told {told:?}, another life began as {save:?}"),
+    )?;
+    frames += session.frames;
+    Ok(DeathReport {
+        pocket_cents,
+        goes_on_m,
+        frames,
+    })
 }
 
 /// Has a player badly hurt three times and somebody run down on `physics`, and reports how
@@ -188,6 +302,14 @@ pub fn check_hurt(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HurtRepo
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn the_dead_go_on_as_somebody_else_or_begin_another_life() {
+        let report = check_death(|| Box::new(NullPhysics::new())).unwrap();
+        eprintln!("{report:?}");
+        assert_eq!(report.pocket_cents, 8_000);
+        assert!(report.goes_on_m > 1.0, "{report:?}");
+    }
 
     #[test]
     fn the_badly_hurt_are_fetched_and_are_well_again() {

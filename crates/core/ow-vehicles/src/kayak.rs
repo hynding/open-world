@@ -82,6 +82,7 @@ mod tests {
         let ahead = BoatControls {
             throttle: 1.0,
             helm: 0.0,
+            trim: 0.0,
         };
         for _ in 0..1_200 {
             hull.step(1.0 / 60.0, rules, &ahead, 0.0, 10.0);

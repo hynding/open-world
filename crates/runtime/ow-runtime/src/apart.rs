@@ -219,7 +219,17 @@ fn hangs(build: Build, part: usize, low: Vec3, high: Vec3) -> (Vec3, Quat) {
             plane_part::NOSE_GEAR => (top, x(-0.35)),
             _ => (inner, z(side * 0.22)),
         },
-        Build::Helicopter => match part {
+        Build::Jet => match part {
+            plane_part::PROPELLER | plane_part::RIGHT_ENGINE => (front, x(0.14) * z(side * 0.1)),
+            plane_part::LEFT_WING
+            | plane_part::RIGHT_WING
+            | plane_part::LEFT_TAIL
+            | plane_part::RIGHT_TAIL => (inner, z(-side * 0.26)),
+            plane_part::FIN => (foot, z(0.3)),
+            plane_part::NOSE_GEAR => (top, x(-0.35)),
+            _ => (top, z(side * 0.25)),
+        },
+        Build::Helicopter | Build::HeavyHelicopter => match part {
             helicopter_part::ROTOR => (middle, Quat::IDENTITY),
             helicopter_part::TAIL_ROTOR => (middle, z(0.5)),
             helicopter_part::FINS => (front, z(0.35)),
@@ -237,7 +247,7 @@ mod tests {
 
     /// A vehicle of each kind: its figure, its size in metres and how far its origin is over
     /// its foot.
-    const VEHICLES: [(StandIn, Vec3, f32); 13] = [
+    const VEHICLES: [(StandIn, Vec3, f32); 15] = [
         (StandIn::Car, Vec3::new(1.8, 1.45, 4.4), 0.52),
         (StandIn::Car, Vec3::new(1.8, 1.74, 4.58), 0.52),
         (StandIn::Car, Vec3::new(1.8, 1.54, 4.09), 0.52),
@@ -251,6 +261,8 @@ mod tests {
         (StandIn::Plane, Vec3::new(11.0, 2.7, 8.3), 1.2),
         (StandIn::Seaplane, Vec3::new(11.0, 3.2, 8.3), 1.7),
         (StandIn::Helicopter, Vec3::new(10.0, 2.9, 9.0), 1.2),
+        (StandIn::Jet, Vec3::new(14.0, 4.3, 14.4), 1.5),
+        (StandIn::HeavyHelicopter, Vec3::new(16.4, 4.9, 15.6), 2.0),
     ];
     const PAINT: [f32; 4] = [0.5, 0.1, 0.1, 1.0];
 
@@ -280,9 +292,10 @@ mod tests {
                     .iter()
                     .flatten()
                     .fold(0.0, |most, at| f32::max(most, at.abs()));
-                assert!((0.02..6.0).contains(&reach), "{name}: {reach}");
+                assert!((0.02..9.0).contains(&reach), "{name}: {reach}");
                 // The main rotor is drawn apart from the helicopter.
-                if (build, number) != (Build::Helicopter, helicopter_part::ROTOR) {
+                let flies = matches!(build, Build::Helicopter | Build::HeavyHelicopter);
+                if !flies || number != helicopter_part::ROTOR {
                     assert_ne!(loose, whole, "{name} hangs");
                     assert_ne!(off, loose, "{name} is gone");
                 }

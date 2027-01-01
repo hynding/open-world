@@ -74,10 +74,15 @@ fn places_in(tile: &BuiltTile, worked: &BuiltWork) -> Places {
         let key = ObjectKey::new(ObjectKind::Tree, number);
         (key, (tree.point.latitude_deg, tree.point.longitude_deg))
     });
-    let posts = worked.posts.iter().map(|(key, (point, _), ..)| {
-        let at = (point.latitude_deg, point.longitude_deg);
-        (*key, at)
-    });
+    let afloat = worked.afloat.iter().map(|(post, _)| post);
+    let posts = worked
+        .posts
+        .iter()
+        .chain(afloat)
+        .map(|(key, (point, _), ..)| {
+            let at = (point.latitude_deg, point.longitude_deg);
+            (*key, at)
+        });
     let buildings = (0_u32..).zip(&tile.buildings).filter_map(|(number, it)| {
         let corners = it.footprint.len();
         let share = 1.0 / corners as f64;

@@ -2,7 +2,7 @@
 
 use crate::settings::read_now;
 use ow_port_storage::StoragePort;
-use ow_scenario::Scenario;
+use ow_scenario::{MissionDraft, Scenario};
 
 /// The folder they are kept in.
 const FOLDER: &str = "challenges";
@@ -29,8 +29,14 @@ fn text_at(store: &mut dyn StoragePort, path: &str) -> Option<String> {
     String::from_utf8(read_now(store, path)?).ok()
 }
 
+/// A challenge or a mission as it was kept: a mission also while it is not finished.
+fn kept(text: &str) -> Option<Scenario> {
+    (Scenario::from_player(text).ok())
+        .or_else(|| MissionDraft::read(text).map(|draft| draft.scenario()))
+}
+
 impl Shelf {
-    /// What is in a store. A challenge that no longer reads is left out.
+    /// What is in a store. What no longer reads is left out.
     pub(super) fn open(store: Store<'_>) -> Self {
         let Some(store) = store else {
             return Self::default();
@@ -39,7 +45,7 @@ impl Shelf {
         let scenarios = index
             .lines()
             .take(MOST)
-            .filter_map(|id| Scenario::from_player(&text_at(store, &path_of(id))?).ok())
+            .filter_map(|id| kept(&text_at(store, &path_of(id))?))
             .collect();
         Self { scenarios }
     }

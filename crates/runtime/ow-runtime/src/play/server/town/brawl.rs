@@ -419,6 +419,9 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) {
         let roll = self.blow_roll();
+        if self.is_kept_from_harming(peer, context.clock.simulated_seconds()) {
+            return;
+        }
         let Some(player) = self.players.get(&peer) else {
             return;
         };
@@ -472,6 +475,9 @@ impl PlayServer {
             return;
         };
         let (at, facing_rad) = (person.place, person.heading_rad);
+        if self.safety.covers(at) {
+            return;
+        }
         let hit = person.fighter.takes(&blow, at, facing_rad, |_| 0.0, &rules);
         self.noise.make(NoiseKind::Punch, at.to_ecef(), 0.0);
         let dealt = Dealt {
@@ -618,6 +624,10 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) {
         let usual_harm = self.town.strike.harm;
+        let at = self.players.get(&peer).map(|player| player.place);
+        if at.is_some_and(|at| self.safety.covers(at)) {
+            return;
+        }
         let full = self.character_rules.health;
         let Some(player) = self.players.get_mut(&peer) else {
             return;

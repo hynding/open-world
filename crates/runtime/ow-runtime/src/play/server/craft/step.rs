@@ -46,6 +46,8 @@ pub(super) struct Tick<'a> {
     pub(super) input: Option<PlayerInput>,
     /// Whether its tank is empty.
     pub(super) is_dry: bool,
+    /// What hangs on a line under it weighs so much, in kilograms.
+    pub(super) slung_kg: f64,
 }
 
 impl Tick<'_> {
@@ -68,6 +70,8 @@ pub(super) struct Toll {
     pub(super) thrown: Vec<(PeerId, usize, f64)>,
     /// What is written in the log.
     pub(super) told: Vec<String>,
+    /// What riders are told on the screen.
+    pub(super) said: Vec<(PeerId, &'static str)>,
     /// Loose things that were run into, and the push each is given, in kilogram metres per
     /// second in the world.
     pub(super) shoved: Vec<(BodyId, DVec3)>,
@@ -76,6 +80,9 @@ pub(super) struct Toll {
     /// How much higher than its place it is shown, in metres.
     pub(super) lift_m: f64,
 }
+
+/// How long a rider is told something, in seconds.
+const SAID_FOR_S: f64 = 2.0;
 
 /// What a craft that is ridden on the ground goes on.
 fn wheels_of(craft: &Craft) -> Wheels {
@@ -105,6 +112,7 @@ impl PlayServer {
         let mut shed: Vec<Shed> = Vec::new();
         let mut thrown = Vec::new();
         let mut told = Vec::new();
+        let mut said = Vec::new();
         let mut shoved = Vec::new();
         let (surf, surf_map) = (self.surf.rules, self.surf_map());
         let breakers = Breakers {
@@ -118,6 +126,7 @@ impl PlayServer {
             .filter(|prop| prop.mass_kg <= LIGHT_KG)
             .map(|prop| prop.body)
             .chain(self.damage.loose())
+            .chain(self.slings.bodies())
             .collect();
         // Where the boats with decks are now.
         let mut decks: Vec<(BodyId, Transform)> = Vec::new();
@@ -175,6 +184,7 @@ impl PlayServer {
                 rider,
                 input,
                 is_dry,
+                slung_kg: self.slings.felt_kg(unit.entity),
             };
             let mut toll = Toll::default();
             let wheels = wheels_of(&unit.craft);
@@ -204,7 +214,13 @@ impl PlayServer {
             }
             let look = context.world.get_mut::<Appearance>(unit.entity);
             let placed = match &mut unit.craft {
-                craft @ Craft::Plane { .. } => plane::step(craft, &tick, &mut unit.wear, &mut toll),
+                craft @ Craft::Plane { .. } => plane::step(
+                    craft,
+                    &tick,
+                    &mut unit.wear,
+                    (context.world, unit.entity),
+                    &mut toll,
+                ),
                 craft @ Craft::Helicopter { .. } => {
                     helicopter::step(craft, &tick, &mut unit.wear, look, &mut toll)
                 }
@@ -260,6 +276,7 @@ impl PlayServer {
             }
             thrown.extend(toll.thrown);
             told.extend(toll.told);
+            said.extend(toll.said);
             shoved.extend(toll.shoved);
             unit.place = place_of(&frame, position);
             if rider.is_some() {
@@ -278,6 +295,12 @@ impl PlayServer {
         self.solidify_crafts(context);
         self.throw_parts(shed, context);
 
+        let until_s = context.clock.simulated_seconds() + SAID_FOR_S;
+        for (peer, words) in said {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((words.to_owned(), until_s));
+            }
+        }
         for line in told {
             context.ports.telemetry.log(Severity::Info, "play", &line);
         }

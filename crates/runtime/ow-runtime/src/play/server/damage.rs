@@ -22,18 +22,19 @@ use super::noise::LANDS_IN_S;
 use super::parts::Shed;
 use super::treetops::Crown;
 use crate::play::ground::BuiltWork;
+use crate::play::near_tiles::NearTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
-    BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, POST_RADIUS_M, Panel,
-    Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, panels, perch_in,
-    pier_piles, timber_poles, trunk_of,
+    BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, POST_RADIUS_M,
+    Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, dock_things,
+    panels, perch_in, pier_piles, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
     ObjectKind, damage_from, energy_to_break_j, impact_energy_j, lengths,
 };
 use ow_entity::Entity;
-use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_geo::{GeoRect, Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
@@ -42,6 +43,8 @@ use ow_props::Broken;
 use ow_session::{Appearance, Dents, NetId, PrimitiveShape};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::iter;
+use std::ops::Bound;
 
 /// How far the foot of something may be from where it was for it to stand as it did, in metres.
 const SAME_FOOT_M: f64 = 0.05;
@@ -229,6 +232,43 @@ fn is_wild(key: &StandingKey) -> bool {
     key.0.level == ow_ecology::CELL_LEVEL
 }
 
+/// The things people sit on, given those of a kind: where each is and which way it faces.
+fn as_benches<I: Iterator<Item = Bench>>(
+    of_kind: impl Fn(FittingKind) -> I,
+) -> impl Iterator<Item = Bench> {
+    let tables = of_kind(FittingKind::PicnicTable).map(|table| {
+        // On the seat on its near side, with the back to the table.
+        let foot = by_bench(&table, TABLE_SEAT_OUT_M, 0.0);
+        Bench { foot, ..table }
+    });
+    let cafes = of_kind(FittingKind::CafeTable).map(|table| Bench {
+        way: BenchWay::Table,
+        ..table
+    });
+    of_kind(FittingKind::Bench).chain(tables).chain(cafes)
+}
+
+/// A trunk as the thing along a street that is wanted, if it is one.
+fn fitting_of(key: &StandingKey, trunk: &Trunk, wanted: FittingKind) -> Option<Bench> {
+    match trunk.top {
+        Top::Fitting(kind, heading_rad) if kind == wanted => Some(Bench {
+            key: *key,
+            foot: trunk.foot,
+            heading_rad,
+            way: BenchWay::Bench,
+        }),
+        _ => None,
+    }
+}
+
+/// Two corners of a part of the map that are across from each other.
+fn corners_of(rect: &GeoRect) -> [GeoPoint; 2] {
+    [
+        GeoPoint::new(rect.west_rad.to_degrees(), rect.south_rad.to_degrees()),
+        GeoPoint::new(rect.east_rad.to_degrees(), rect.north_rad.to_degrees()),
+    ]
+}
+
 /// What stands on a trunk or a post.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::play) enum Top {
@@ -354,17 +394,34 @@ pub(in crate::play) fn posts_of(lights: &[StreetLight], things: &[Fitting]) -> V
             Top::Lamp(light.lamp_from_foot()),
         )
     });
-    let others = things.iter().map(|thing| {
-        let (long, wide, high) = thing.kind.size_m();
-        let radius_m = (long.max(wide) * 0.5).clamp(FITTING_RADIUS_M.0, FITTING_RADIUS_M.1);
-        (
-            ObjectKey::new(ObjectKind::Prop, thing.number),
-            (thing.point, thing.base_m),
-            (radius_m, high, high),
-            Top::Fitting(thing.kind, thing.heading_rad),
-        )
-    });
-    lights.chain(others).collect()
+    lights.chain(things.iter().map(fitting_post)).collect()
+}
+
+fn fitting_post(thing: &Fitting) -> Post {
+    let (long, wide, high) = thing.kind.size_m();
+    let radius_m = (long.max(wide) * 0.5).clamp(FITTING_RADIUS_M.0, FITTING_RADIUS_M.1);
+    (
+        ObjectKey::new(ObjectKind::Prop, thing.number),
+        (thing.point, thing.base_m),
+        (radius_m, high, high),
+        Top::Fitting(thing.kind, thing.heading_rad),
+    )
+}
+
+/// Something on a floating dock: its foot is as high over the sea as it says, and with it is
+/// whether one can run into it.
+pub(in crate::play) type Afloat = (Post, bool);
+
+/// What stands in a tile: its trees, what is on a post, and what is on its floating docks.
+type Stands<'a> = (TileId, &'a [Tree], &'a [Post], &'a [Afloat]);
+
+/// What stands on a tile's floating docks.
+pub(in crate::play) fn posts_afloat(tile: &BuiltTile) -> Vec<Afloat> {
+    let things = dock_things(tile);
+    let posts = things
+        .iter()
+        .map(|it| (fitting_post(&it.thing), it.is_solid));
+    posts.collect()
 }
 
 /// Those of a tile's fences and railings and of the poles that hold its wires.
@@ -430,6 +487,9 @@ struct Trunk {
     top: Top,
     /// Where somebody can sit in its crown.
     perch: Option<Perch>,
+    /// For what stands on a floating dock, whether one can run into it: it goes up and down
+    /// with the sea and is as long and as wide as it is drawn.
+    afloat: Option<bool>,
 }
 
 impl Trunk {
@@ -483,7 +543,22 @@ impl Trunk {
     /// Whether it comes within a car: a box `half_wide` and `half_long`
     /// metres to each side of `middle`, turned by the inverse of `to_car`.
     fn is_reached(&self, middle: DVec3, to_car: Quat, half_wide: f64, half_long: f64) -> bool {
-        let foot = to_car * (self.foot_ecef - middle).as_vec3();
+        let way = self.foot_ecef - middle;
+        let panel_m = match self.top {
+            Top::Panel(side) => side.half_long_m(),
+            _ => 0.0,
+        };
+        let least_m = half_wide
+            + half_long
+            + (self.radius_m + STRIKE_MARGIN_M) * 2.0
+            + self.bare_m
+            + f64::from(CAR_REACH_UP_DOWN_M.0 + CAR_REACH_UP_DOWN_M.1)
+            + panel_m * 2.0;
+        // Nearly all of them are nowhere near, which takes the least to find out.
+        if way.length_squared() > least_m * least_m {
+            return false;
+        }
+        let foot = to_car * way.as_vec3();
         if foot.y >= CAR_REACH_UP_DOWN_M.0 || foot.y + self.bare_m as f32 <= -CAR_REACH_UP_DOWN_M.1
         {
             return false;
@@ -525,6 +600,15 @@ impl Trunk {
                 },
                 Quat::from_rotation_y(turned_rad as f32),
             ),
+            Top::Fitting(kind, heading_rad) if self.afloat.is_some() => {
+                let (long_m, deep_m, high_m) = kind.size_m();
+                (
+                    Shape::Cuboid {
+                        half_extents_m: DVec3::new(long_m, high_m, deep_m).as_vec3() * 0.5,
+                    },
+                    Quat::from_rotation_y(-heading_rad as f32),
+                )
+            }
             _ => (
                 Shape::Capsule {
                     half_height_m: (self.bare_m * 0.5 - self.radius_m).max(0.05) as f32,
@@ -648,11 +732,12 @@ impl Damage {
     /// the trunks that are near none of them. Nothing is put where one of
     /// `cars` stands, which it would throw over: each is where its middle is,
     /// the inverse of how it is turned, and half its width and length in
-    /// metres.
+    /// metres. What floats on a dock is where the sea has it, `sea_m` metres above the
+    /// ellipsoid.
     fn look(
         &mut self,
         places: &[Geodetic],
-        tiles: &[(TileId, &[Tree], &[Post])],
+        (tiles, sea_m): (&[Stands<'_>], f64),
         cars: &[(DVec3, Quat, (f64, f64))],
         physics: &mut dyn PhysicsPort,
     ) {
@@ -664,11 +749,23 @@ impl Damage {
                 .map(|spot| spot.distance(at))
                 .fold(f64::INFINITY, f64::min)
         };
+        // Those of one tile come one after the other, and few of the places are near it.
+        let keeps = |place: &Geodetic| NearTiles::new(*place, TRUNKS_DROP_BEYOND_M);
+        let keeps: Vec<NearTiles> = places.iter().map(keeps).collect();
+        let mut by: (Option<TileId>, Vec<DVec3>) = (None, Vec::new());
+        let mut is_by_one = |tile: TileId, at: DVec3| {
+            if by.0 != Some(tile) {
+                let near = keeps.iter().zip(&spots).filter(|(near, _)| near.has(tile));
+                by = (Some(tile), near.map(|(_, spot)| *spot).collect());
+            }
+            let mut spots = by.1.iter();
+            spots.any(|spot| spot.distance(at) <= TRUNKS_DROP_BEYOND_M)
+        };
         let far: Vec<StandingKey> = self
             .trunks
             .iter()
             .filter(|(key, trunk)| {
-                nearest(trunk.foot_ecef) > TRUNKS_DROP_BEYOND_M
+                !is_by_one(key.0, trunk.foot_ecef)
                     // Wild plants can be switched off.
                     || is_wild(key) && !tiles.iter().any(|(tile, ..)| *tile == key.0)
             })
@@ -677,7 +774,7 @@ impl Damage {
         for key in far {
             self.drop_trunk(key, physics);
         }
-        for (tile, trees, posts) in tiles {
+        for (tile, trees, posts, afloat) in tiles {
             // A tile none of whose corners or middle is in reach has no
             // tree in reach either; its trees are not looked at one by one.
             let bounds = tile.bounds();
@@ -689,6 +786,12 @@ impl Damage {
             {
                 continue;
             }
+            let squares = places
+                .iter()
+                .map(|place| Nearby::new(*place, TRUNKS_WITHIN_M));
+            let squares: Vec<Nearby> = squares
+                .filter(|near| near.may_meet(&corners_of(&wide)))
+                .collect();
             let grown = trees;
             let trees = trees.iter().enumerate().filter_map(|(index, tree)| {
                 let (radius_m, bare_m) = trunk_of(tree)?;
@@ -699,12 +802,28 @@ impl Damage {
                     Top::Crown(tree.kind(), f64::from(tree.crown_radius_m)),
                 ))
             });
-            let posts = posts.iter().copied();
-            for (object, (point, base_m), (radius_m, bare_m, height_m), top) in trees.chain(posts) {
+            let ashore = trees.chain(posts.iter().copied()).map(|post| (post, None));
+            let afloat = afloat
+                .iter()
+                .map(|(post, is_solid)| (*post, Some(*is_solid)));
+            for (post, afloat) in ashore.chain(afloat) {
+                let (object, (point, base_m), (radius_m, bare_m, height_m), top) = post;
+                if !squares.iter().any(|near| near.has(point)) {
+                    continue;
+                }
                 let key = (*tile, object);
-                let foot =
-                    Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, base_m.into());
+                let under_m = afloat.map_or(0.0, |_| sea_m);
+                let foot = Geodetic::from_degrees(
+                    point.latitude_deg,
+                    point.longitude_deg,
+                    under_m + f64::from(base_m),
+                );
                 let foot_ecef = foot.to_ecef();
+                let has_moved = |trunk: &Trunk| trunk.foot_ecef.distance(foot_ecef) > SAME_FOOT_M;
+                if afloat.is_some() && self.trunks.get(&key).is_some_and(has_moved) {
+                    // The sea has lifted it or let it down.
+                    self.drop_trunk(key, physics);
+                }
                 if nearest(foot_ecef) > TRUNKS_WITHIN_M
                     || self.trunks.contains_key(&key)
                     || self.book.condition(*tile, object).is_destroyed()
@@ -726,13 +845,14 @@ impl Damage {
                         Top::Crown(..) => (grown.get(object.index as usize)).and_then(perch_in),
                         _ => None,
                     },
+                    afloat,
                 };
                 if cars.iter().any(|(middle, to_car, half_m)| {
                     trunk.is_reached(*middle, *to_car, half_m.0, half_m.1)
                 }) {
                     continue;
                 }
-                trunk.body = solid
+                trunk.body = (solid && afloat != Some(false))
                     .then(|| {
                         let frame = LocalFrame::at(Geodetic::new(
                             foot.latitude_rad,
@@ -781,6 +901,9 @@ impl Damage {
         let gone: Vec<StandingKey> = (self.trunks.iter())
             .filter(|((of, _), _)| *of == tile.id)
             .filter(|((_, key), trunk)| {
+                if trunk.afloat.is_some() {
+                    return !worked.afloat.iter().any(|(post, _)| post.0 == *key);
+                }
                 let foot = stands.get(key).map(|(point, base_m)| {
                     let (north, east) = (point.latitude_deg, point.longitude_deg);
                     Geodetic::from_degrees(north, east, f64::from(*base_m)).to_ecef()
@@ -839,32 +962,55 @@ impl Damage {
 
     /// The benches that stand near the players.
     pub(super) fn benches(&self) -> impl Iterator<Item = Bench> + '_ {
-        let tables = self.of_kind(FittingKind::PicnicTable).map(|table| {
-            // On the seat on its near side, with the back to the table.
-            let foot = by_bench(&table, TABLE_SEAT_OUT_M, 0.0);
-            Bench { foot, ..table }
-        });
-        let cafes = self.of_kind(FittingKind::CafeTable).map(|table| Bench {
-            way: BenchWay::Table,
-            ..table
-        });
-        self.of_kind(FittingKind::Bench).chain(tables).chain(cafes)
+        as_benches(|kind| self.of_kind(kind))
+    }
+
+    /// Those of them that may be within so many metres of a place.
+    pub(super) fn benches_near(
+        &self,
+        at: Geodetic,
+        within_m: f64,
+    ) -> impl Iterator<Item = Bench> + '_ {
+        as_benches(move |kind| self.of_kind_near(kind, at, within_m))
     }
 
     /// The things of one kind along the streets near the players: where each is and which way
     /// it faces.
     pub(super) fn of_kind(&self, wanted: FittingKind) -> impl Iterator<Item = Bench> + '_ {
-        self.trunks
-            .iter()
-            .filter_map(move |(key, trunk)| match trunk.top {
-                Top::Fitting(kind, heading_rad) if kind == wanted => Some(Bench {
-                    key: *key,
-                    foot: trunk.foot,
-                    heading_rad,
-                    way: BenchWay::Bench,
-                }),
-                _ => None,
-            })
+        let trunks = self.trunks.iter();
+        trunks.filter_map(move |(key, trunk)| fitting_of(key, trunk, wanted))
+    }
+
+    /// Those of them that may be within so many metres of a place.
+    pub(super) fn of_kind_near(
+        &self,
+        wanted: FittingKind,
+        at: Geodetic,
+        within_m: f64,
+    ) -> impl Iterator<Item = Bench> + '_ {
+        let trunks = self.trunks_near(at, within_m);
+        trunks.filter_map(move |(key, trunk)| fitting_of(key, trunk, wanted))
+    }
+
+    /// The trunks that may be within so many metres of a place, in the order of their keys. Those
+    /// of the tiles in between are not looked at.
+    fn trunks_near(
+        &self,
+        at: Geodetic,
+        within_m: f64,
+    ) -> impl Iterator<Item = (&StandingKey, &Trunk)> {
+        let near = NearTiles::new(at, within_m);
+        let next = |after: Bound<StandingKey>| {
+            let mut rest = self.trunks.range((after, Bound::Unbounded));
+            rest.next().map(|((tile, _), _)| *tile)
+        };
+        let tiles = iter::successors(next(Bound::Unbounded), move |tile| {
+            next(Bound::Excluded((*tile, ObjectKey::LAST)))
+        });
+        tiles.filter(move |tile| near.has(*tile)).flat_map(|tile| {
+            self.trunks
+                .range((tile, ObjectKey::FIRST)..=(tile, ObjectKey::LAST))
+        })
     }
 
     /// How many of the map's trees and street things near the players can
@@ -1522,11 +1668,14 @@ impl PlayServer {
             let wild = self
                 .thicket
                 .standing()
-                .map(|(id, trees)| (id, [].as_slice(), trees));
-            let built: Vec<(TileId, &[Tree], &[Post])> = self
+                .map(|(id, trees)| (id, [].as_slice(), trees, [].as_slice()));
+            let built: Vec<Stands<'_>> = self
                 .ground
                 .built_worked()
-                .map(|(tile, worked)| (tile.id, tile.trees.as_slice(), worked.posts.as_slice()))
+                .map(|(tile, worked)| {
+                    let (posts, afloat) = (worked.posts.as_slice(), worked.afloat.as_slice());
+                    (tile.id, tile.trees.as_slice(), posts, afloat)
+                })
                 .chain(wild)
                 .collect();
             let standing: Vec<(DVec3, Quat, (f64, f64))> = self
@@ -1540,8 +1689,12 @@ impl PlayServer {
                     Some((state.transform.translation, turned.inverse(), half_m))
                 })
                 .collect();
-            self.damage
-                .look(&places, &built, &standing, context.ports.physics.as_mut());
+            self.damage.look(
+                &places,
+                (&built, self.ground.sea_m()),
+                &standing,
+                context.ports.physics.as_mut(),
+            );
             let cars: Vec<Geodetic> = self.cars.iter().map(|unit| unit.place).collect();
             let built: Vec<&BuiltTile> = self.ground.built_tiles().collect();
             self.damage.walls.look(&cars, &built);
@@ -1600,10 +1753,10 @@ impl PlayServer {
             if let Some(from) = from.get_mut(index) {
                 *from = to_car.rotate(before - state.linear_velocity);
             }
+            let middle = Geodetic::from_ecef(state.transform.translation);
             let reached: Vec<StandingKey> = self
                 .damage
-                .trunks
-                .iter()
+                .trunks_near(middle, half_long)
                 .filter(|(_, trunk)| {
                     trunk.is_reached(state.transform.translation, to_car, half_wide, half_long)
                 })

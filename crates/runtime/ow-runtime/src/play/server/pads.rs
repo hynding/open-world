@@ -9,6 +9,7 @@ use super::craft::{Craft, CraftUnit};
 use super::traffic::tile_seed;
 use crate::ServerContext;
 use ow_built::{FittingKind, aircraft_stands};
+use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, SeededRng};
 use ow_session::Appearance;
@@ -40,6 +41,8 @@ const LEFT_PAD_M: f64 = 1.0;
 /// How near the middle of a pad anything else that flies keeps one from being
 /// put out there, in metres.
 const PAD_CLEAR_M: f64 = 11.0;
+/// The same of a jet or a heavy helicopter, in metres.
+const LARGE_CLEAR_M: f64 = 18.0;
 
 /// A pad or a stand on an apron, by its tile, whether it is a stand, and its place in the
 /// tile's list of those.
@@ -201,9 +204,14 @@ impl PlayServer {
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
         // Somebody may have landed on it.
         let is_free = |at: DVec3| {
-            self.crafts
-                .iter()
-                .all(|unit| unit.place.to_ecef().distance(at) > PAD_CLEAR_M)
+            self.crafts.iter().all(|unit| {
+                let clear_m = if unit.craft.is_large() {
+                    LARGE_CLEAR_M
+                } else {
+                    PAD_CLEAR_M
+                };
+                unit.place.to_ecef().distance(at) > clear_m
+            })
         };
         wanted.retain(|(_, _, pad)| is_free(pad.at));
         let stand = |on_aprons: bool| {
@@ -223,17 +231,18 @@ impl PlayServer {
         for (_, id, pad) in wanted {
             let (latitude, longitude) = (pad.place.latitude_rad, pad.place.longitude_rad);
             let (craft, stands_m, ground_m) = if pad.plane_rgb.is_some() {
-                let stands_m = self.gear.plane_on(false).gear_height_m;
+                let stands_m = self.gear.plane.gear_height_m;
                 let Some(ground_m) = self.ground.height_m(latitude, longitude) else {
                     continue;
                 };
                 let height_m = ground_m + stands_m;
-                let craft = Craft::parked_plane(height_m, pad.heading_rad);
+                let craft = Craft::parked_plane(PlaneMake::Light, height_m, pad.heading_rad);
                 (craft, stands_m, ground_m)
             } else {
                 let stands_m = self.gear.helicopter.gear_height_m;
                 let height_m = pad.place.height_m + stands_m;
-                let craft = Craft::parked_helicopter(height_m, pad.heading_rad);
+                let craft =
+                    Craft::parked_helicopter(HelicopterMake::Light, height_m, pad.heading_rad);
                 (craft, stands_m, pad.place.height_m)
             };
             let place = Geodetic {

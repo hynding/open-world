@@ -189,6 +189,24 @@ kinds! {
     }
 }
 
+kinds! {
+    /// What is worn on the feet.
+    Footwear {
+        /// Cloth and rubber, for walking and running.
+        Trainers = "trainers",
+        /// Leather with a hard heel.
+        Leather = "leather shoes",
+        /// Up over the ankle, with a thick sole.
+        Boots = "boots",
+        /// A high thin heel.
+        Heels = "high heels",
+        /// A sole and a strap.
+        Sandals = "sandals",
+        /// Nothing.
+        Bare = "none",
+    }
+}
+
 /// A colour of a feature: the word it goes by, and its linear red, green and blue.
 type Named = (&'static str, [f32; 3]);
 
@@ -298,10 +316,12 @@ pub enum Feature {
     Shoes,
     /// What [`Bag`] they carry.
     Bag,
+    /// What [`Footwear`] they have on.
+    Footwear,
 }
 
 /// How many features there are.
-const FEATURES: usize = 19;
+const FEATURES: usize = 20;
 
 /// The heights there are, as a share of the usual height of a person.
 const HEIGHTS: [f32; 9] = [0.87, 0.895, 0.92, 0.945, 0.97, 0.985, 1.0, 1.025, 1.05];
@@ -330,6 +350,7 @@ impl Feature {
         Self::BottomColor,
         Self::Shoes,
         Self::Bag,
+        Self::Footwear,
     ];
 
     /// How many kinds of it there are.
@@ -355,6 +376,7 @@ impl Feature {
             Self::BottomColor => of(BOTTOM_COLORS.len()),
             Self::Shoes => of(SHOE_COLORS.len()),
             Self::Bag => of(Bag::ALL.len()),
+            Self::Footwear => of(Footwear::ALL.len()),
         }
     }
 
@@ -387,6 +409,7 @@ impl Feature {
             Self::Print => Print::numbered(kind).word(),
             Self::Bottom => Bottom::numbered(kind).word(),
             Self::Bag => Bag::numbered(kind).word(),
+            Self::Footwear => Footwear::numbered(kind).word(),
             Self::Height | Self::Face | Self::Skin => return None,
             colored => colored.colors().get(usize::from(kind))?.0,
         })
@@ -701,6 +724,55 @@ impl Guise {
             _ => Bag::Bare,
         };
         set(Feature::Bag, bag as u8);
+        use Footwear as F;
+        let shoes: &[F] = match (bottom, age) {
+            (L::Shorts, _) => &[
+                F::Trainers,
+                F::Trainers,
+                F::Trainers,
+                F::Trainers,
+                F::Trainers,
+                F::Trainers,
+                F::Sandals,
+                F::Sandals,
+                F::Sandals,
+                F::Sandals,
+                F::Sandals,
+                F::Bare,
+            ],
+            (L::Skirt | L::Dress, _) => &[
+                F::Trainers,
+                F::Trainers,
+                F::Leather,
+                F::Leather,
+                F::Heels,
+                F::Heels,
+                F::Heels,
+                F::Sandals,
+                F::Sandals,
+            ],
+            (L::Trousers, Age::Young) => &[
+                F::Trainers,
+                F::Trainers,
+                F::Trainers,
+                F::Trainers,
+                F::Leather,
+                F::Boots,
+                F::Boots,
+                F::Sandals,
+            ],
+            (L::Trousers, _) => &[
+                F::Trainers,
+                F::Trainers,
+                F::Trainers,
+                F::Leather,
+                F::Leather,
+                F::Leather,
+                F::Boots,
+                F::Sandals,
+            ],
+        };
+        set(Feature::Footwear, picks.from(shoes, F::Trainers) as u8);
         Self { of, figure: None }
     }
 
@@ -761,6 +833,7 @@ impl Guise {
             .with(Feature::Print, Print::Plain as u8)
             .with(Feature::Bag, Bag::Bare as u8)
             .with(Feature::Hat, hat as u8)
+            .with(Feature::Footwear, Footwear::Trainers as u8)
             .with(Feature::Girth, self.kind(Feature::Girth).min(2))
     }
 
@@ -775,10 +848,15 @@ impl Guise {
         } else {
             self.hat()
         };
+        let shoes = match self.footwear() {
+            Footwear::Sandals => Footwear::Sandals,
+            _ => Footwear::Bare,
+        };
         self.with(Feature::Top, top as u8)
             .with(Feature::Bottom, Bottom::Shorts as u8)
             .with(Feature::Bag, Bag::Bare as u8)
             .with(Feature::Hat, hat as u8)
+            .with(Feature::Footwear, shoes as u8)
     }
 
     /// The same person in trousers, for what cannot be done in a skirt.
@@ -837,6 +915,11 @@ impl Guise {
     /// The bag.
     pub fn bag(&self) -> Bag {
         Bag::numbered(self.kind(Feature::Bag))
+    }
+
+    /// What is on the feet.
+    pub fn footwear(&self) -> Footwear {
+        Footwear::numbered(self.kind(Feature::Footwear))
     }
 
     /// How tall they are, as a share of the usual height of a person.
@@ -1000,5 +1083,18 @@ mod tests {
         assert!(was.in_some_color(5).top_color().is_some());
         let runs = was.for_a_run();
         assert_eq!((runs.bottom(), runs.bag()), (Bottom::Shorts, Bag::Bare));
+        assert_eq!(runs.footwear(), Footwear::Trainers);
+    }
+
+    #[test]
+    fn a_number_from_before_there_were_shoes_to_choose_still_means_the_same() {
+        let was = Guise::invented(12).with(Feature::Footwear, 0);
+        let before = Feature::ALL
+            .into_iter()
+            .filter(|it| *it != Feature::Footwear);
+        let number = 1 + before.rev().fold(0, |sum, feature| {
+            sum * u64::from(feature.kinds()) + u64::from(was.kind(feature))
+        });
+        assert_eq!(Guise::numbered(number), Some(was));
     }
 }

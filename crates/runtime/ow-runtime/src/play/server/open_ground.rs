@@ -196,7 +196,8 @@ impl PlayServer {
     /// Whether no building or pier is within `clear_m` metres of a place.
     pub(super) fn is_clear_of_buildings(&self, at: Geodetic, clear_m: f64) -> bool {
         let nearby = Nearby::new(at, clear_m);
-        let buildings = self.ground.built_tiles().flat_map(|tile| &tile.buildings);
+        let tiles = self.ground.built_tiles_near(at, clear_m);
+        let buildings = tiles.flat_map(|tile| &tile.buildings);
         // Hardly any is near enough to be looked at closely.
         let mut near = buildings
             .filter(|building| nearby.may_meet(&building.footprint))
@@ -245,8 +246,8 @@ impl PlayServer {
         }
         for unit in self.crafts.iter().filter(|unit| unit.rider.is_none()) {
             let half_m = match unit.craft {
-                Craft::Plane { .. } => self.gear.plane.span_m / 2.0,
-                Craft::Helicopter { .. } => self.gear.helicopter.length_m / 2.0,
+                Craft::Plane { make, .. } => self.gear.plane_of(make).span_m / 2.0,
+                Craft::Helicopter { make, .. } => self.gear.helicopter_of(make).length_m / 2.0,
                 _ => continue,
             };
             let local = frame.to_local(unit.place.to_ecef());

@@ -72,6 +72,16 @@ pub(crate) fn turns(count: u8) -> impl Iterator<Item = (f32, f32, u8)> {
     })
 }
 
+/// So many directions spread over a ball, from the top down, each with its number.
+pub(crate) fn at_each(count: u8) -> impl Iterator<Item = (Vec3, u8)> {
+    (0..count).map(move |number| {
+        let up = 1.0 - 1.72 * (f32::from(number) + 0.5) / f32::from(count);
+        let out = (1.0 - up * up).sqrt();
+        let (sin, cos) = (f32::from(number) * 2.399_963).sin_cos();
+        (at(sin * out, up, cos * out), number)
+    })
+}
+
 /// A shape turned about an upright axis over a place.
 pub(crate) fn upright(it: &mut Solid, foot: Vec3, rims: &[Rim], sides: u32, color: Color) {
     it.turned((foot, Vec3::Y), rims, sides, color);

@@ -6,6 +6,7 @@
 //! the town play them, shows what moves, takes the money and hands out what is won.
 
 use super::guessing::{self, Question};
+use super::offered::{MACHINE_M, STALL_M, Sight};
 use super::town::Panel;
 use super::{PlayServer, Player};
 use crate::pier_stands::{PartLook, SCREEN_M, look_of};
@@ -601,6 +602,22 @@ impl PlayServer {
         } else {
             format!("{name}. Press E to play for {}", dollars(price))
         })
+    }
+
+    /// The stand or the machine those words are about.
+    pub(super) fn pier_sight(&self, player: &Player) -> Option<Sight> {
+        let (index, _) = self.stand_near(player)?;
+        let place = self.pier.places.get(index)?;
+        let size_m = match place.game() {
+            Some(kind) if !kind.is_stall() => MACHINE_M,
+            _ => STALL_M,
+        };
+        let middle = place.at(DVec3::new(0.0, 0.0, -size_m.2 * 0.5));
+        Some(Sight::spot(
+            Geodetic::from_ecef(middle),
+            place.faces_rad,
+            size_m,
+        ))
     }
 
     /// The use control at a stand, or while playing. Returns whether the press was used up.

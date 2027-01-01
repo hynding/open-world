@@ -427,7 +427,7 @@ impl PlayServer {
     /// compass direction a car stands in there, in radians, and how the road climbs.
     fn kerb_near(&self, tile: TileId, at: DVec3) -> Option<(Geodetic, f64, f64)> {
         let room = self.kerb.room_of(tile)?;
-        let built = self.ground.built_tiles().find(|built| built.id == tile)?;
+        let built = self.ground.built_tile(tile)?;
         let near = Geodetic::from_ecef(at);
         let (latitude_deg, longitude_deg) = (near.latitude_deg(), near.longitude_deg());
         let near = GeoPoint::new(longitude_deg, latitude_deg);

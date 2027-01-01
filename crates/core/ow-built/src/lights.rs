@@ -9,6 +9,7 @@ use crate::changes::TakenKind;
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{Footing, Plan, is_street_on_foot, square, squares};
 use crate::street_room::StreetRoom;
+use crate::sun_roof::is_sun_roof;
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use crate::verge::verge_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
@@ -241,7 +242,8 @@ impl Clear {
         let mut buildings = Vec::with_capacity(tile.buildings.len());
         for building in &tile.buildings {
             let corners: Vec<Plan> = building.footprint.iter().map(|p| local(*p)).collect();
-            if corners.is_empty() {
+            // Cars stand under a roof of panels as they do beside it.
+            if corners.is_empty() || is_sun_roof(building) {
                 continue;
             }
             for square in squares(&corners, 0.0) {

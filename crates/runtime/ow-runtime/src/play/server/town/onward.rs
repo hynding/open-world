@@ -6,12 +6,12 @@
 //! two tiles just walks on.
 
 use super::super::traffic::Stop;
+use super::streets::StreetMap;
 use super::{Person, Stretch};
 use ow_agents::Walker;
 use ow_built::RoadKind;
-use ow_geo::{LocalFrame, TileId};
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, wrap_angle};
-use std::collections::BTreeMap;
 
 /// How near each other the ends of two roads that meet are, in metres.
 const MEET_WITHIN_M: f64 = 0.7;
@@ -72,7 +72,7 @@ impl Person {
 
     /// Comes to the end of the road they walk beside, and settles where to
     /// go from there. False where there is nothing to do but turn round.
-    pub(super) fn come_to_end(&mut self, stretches: &BTreeMap<TileId, Vec<Stretch>>) -> bool {
+    pub(super) fn come_to_end(&mut self, stretches: &StreetMap) -> bool {
         self.onward = None;
         let ways = self.ways_on(stretches);
         // A road cut between two tiles, and no junction.
@@ -117,7 +117,7 @@ impl Person {
     }
 
     /// The other roads that begin where the one they walk beside ends.
-    fn ways_on<'a>(&self, stretches: &'a BTreeMap<TileId, Vec<Stretch>>) -> Vec<Way<'a>> {
+    fn ways_on<'a>(&self, stretches: &'a StreetMap) -> Vec<Way<'a>> {
         let side = 1.0_f64.copysign(self.walker.side_m);
         let end = if self.walker.forward {
             self.line.last()
@@ -130,7 +130,7 @@ impl Person {
         };
         let end = self.frame.to_world(DVec3::new(*east, 0.0, -north));
         let mut ways = Vec::new();
-        for stretch in stretches.values().flatten() {
+        for (_, _, stretch) in stretches.by(Geodetic::from_ecef(end)) {
             let is_way = if stretch.kind == RoadKind::Path {
                 // Paths are laid to the middle of the road they come to, but wide ones
                 // lead on into each other.

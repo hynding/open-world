@@ -8,10 +8,12 @@
 use super::flats::HomeKey;
 use super::shelves::{NEXT_PAGE, OTHER_USE, PER_PAGE, page_after, page_of};
 use super::sleep::Until;
-use super::{Panel, REACH_HEIGHT_M, apart};
+use super::{Panel, REACH_HEIGHT_M, apart, apart_within, is_within};
 use crate::ServerContext;
 use crate::play::ground::{Open, Opened};
+use crate::play::near_tiles::NearTiles;
 use crate::play::server::breach::BuildingKey;
+use crate::play::server::offered::Sight;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
 use ow_built::{
@@ -199,7 +201,19 @@ impl Houses {
 
     /// The houses that have not come down.
     fn standing(&self) -> impl Iterator<Item = &House> + '_ {
-        self.found.iter().flat_map(|(tile, houses)| {
+        self.standing_in(|_| true)
+    }
+
+    /// Those of them in some of the tiles.
+    fn standing_in<'a>(
+        &'a self,
+        is_asked_for: impl Fn(TileId) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a House> + 'a {
+        let tiles = self
+            .found
+            .iter()
+            .filter(move |(tile, _)| is_asked_for(**tile));
+        tiles.flat_map(|(tile, houses)| {
             let houses = houses.iter();
             houses.filter(|house| !self.fallen.contains(&(*tile, house.building)))
         })
@@ -219,11 +233,15 @@ impl Houses {
         if self.rules.enabled < 0.5 {
             return None;
         }
+        let near = NearTiles::new(place, self.rules.reach_m);
         let in_street = self
-            .standing()
+            .standing_in(move |tile| near.has(tile))
             .filter(|house| !self.flats.contains_key(&house.key()))
-            .map(|house| (house, apart(place, house.door)))
-            .filter(|(_, (flat, up))| *flat <= self.rules.reach_m && up.abs() <= REACH_HEIGHT_M)
+            .filter_map(|house| {
+                let away = apart_within(place, house.door, self.rules.reach_m)?;
+                Some((house, away))
+            })
+            .filter(|(_, (_, up))| up.abs() <= REACH_HEIGHT_M)
             .map(|(house, (away_m, _))| (house, away_m));
         let off_halls = self
             .flats
@@ -240,8 +258,8 @@ impl Houses {
 /// How far a door in a hall counts for whoever stands and looks so, in metres: farther when it
 /// is at their back. `None` when they do not reach it.
 pub(super) fn counts_as_m(place: Geodetic, facing_rad: f64, door: Geodetic) -> Option<f64> {
-    let (away_m, up_m) = apart(place, door);
-    if away_m > FLAT_REACH_M || up_m.abs() > REACH_HEIGHT_M * 0.5 {
+    let (away_m, up_m) = apart_within(place, door, FLAT_REACH_M)?;
+    if up_m.abs() > REACH_HEIGHT_M * 0.5 {
         return None;
     }
     let to = LocalFrame::at(place).to_local(door.to_ecef());
@@ -333,8 +351,7 @@ impl PlayServer {
     fn steps_to(&self, tile: TileId, house: &House) -> Option<WayIn> {
         let building = self
             .ground
-            .built_tiles()
-            .find(|held| held.id == tile)?
+            .built_tile(tile)?
             .buildings
             .get(house.building as usize)?;
         let door = GeoPoint::new(
@@ -375,8 +392,7 @@ impl PlayServer {
     /// it to lie over the ground, with the same for how deep its flats are, or that there is no
     /// room for halls. `None` while some of that ground has not come.
     fn halls_of(&self, tile: TileId, house: &House) -> Option<WayIn> {
-        let mut tiles = self.ground.built_tiles();
-        let built = tiles.find(|held| held.id == tile)?;
+        let built = self.ground.built_tile(tile)?;
         let before = before_door(house, BEFORE_DOOR_M);
         let by_door_m = self
             .ground
@@ -437,8 +453,7 @@ impl PlayServer {
     /// has to be to lie over the ground, with a ramp that comes down to that, or that it is no
     /// room to drive into. `None` while some of that ground has not come.
     fn garage_of(&self, tile: TileId, house: &House, record: u64) -> Option<Option<u32>> {
-        let mut tiles = self.ground.built_tiles();
-        let built = tiles.find(|held| held.id == tile)?;
+        let built = self.ground.built_tile(tile)?;
         // How far a place is over the ground, in metres.
         let over_m = |at: &DVec3| {
             let at = Geodetic::from_ecef(*at);
@@ -709,13 +724,20 @@ impl PlayServer {
 
     /// The homes with a bell near the players that are nobody's who plays.
     pub(super) fn bells_near(&self) -> Vec<House> {
+        let places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
+        let tiles: Vec<NearTiles> = places
+            .iter()
+            .map(|place| NearTiles::new(*place, BELLS_WITHIN_M))
+            .collect();
         let is_near = |house: &&House| {
-            let mut players = self.players.values();
-            players.any(|player| apart(player.place, house.door).0 < BELLS_WITHIN_M)
+            let mut players = places.iter();
+            players.any(|place| is_within(*place, house.door, BELLS_WITHIN_M))
         };
         let flats = self.houses.flats.values().flatten();
-        let in_street =
-            (self.houses.standing()).filter(|house| !self.houses.flats.contains_key(&house.key()));
+        let in_street = (self
+            .houses
+            .standing_in(|tile| tiles.iter().any(|near| near.has(tile))))
+        .filter(|house| !self.houses.flats.contains_key(&house.key()));
         in_street
             .chain(flats)
             .filter(is_near)
@@ -809,6 +831,12 @@ impl PlayServer {
         } else {
             "Press E to look this house over".to_owned()
         })
+    }
+
+    /// The front door those words are about.
+    pub(in crate::play::server) fn house_sight(&self, player: &Player) -> Option<Sight> {
+        let house = self.house_near(player)?;
+        Some(Sight::door(house.door, house.outward_rad))
     }
 
     /// Whether a player stands at the front door of a flat whose people can be rung for.

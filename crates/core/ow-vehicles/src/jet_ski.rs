@@ -147,7 +147,11 @@ mod tests {
     const DT: f64 = 1.0 / 60.0;
 
     fn ride(ski: &mut JetSki, seconds: f64, throttle: f64, helm: f64) {
-        let controls = BoatControls { throttle, helm };
+        let controls = BoatControls {
+            throttle,
+            helm,
+            trim: 0.0,
+        };
         for _ in 0..(seconds / DT) as u32 {
             ski.step(DT, &JetSkiRules::realistic(), &controls, 0.0, 10.0);
         }
@@ -182,6 +186,7 @@ mod tests {
         let controls = BoatControls {
             throttle: f64::NAN,
             helm: f64::INFINITY,
+            trim: 0.0,
         };
         ski.step(DT, &JetSkiRules::realistic(), &controls, 0.0, 10.0);
         ski.step(f64::NAN, &JetSkiRules::realistic(), &controls, 0.0, 10.0);

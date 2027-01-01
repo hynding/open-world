@@ -40,6 +40,10 @@ pub enum Recipe {
     Propeller,
     /// A helicopter's engine and rotor.
     Rotor,
+    /// A heavy helicopter's two engines and its rotor of four blades.
+    HeavyRotor,
+    /// The engines of a small jet, heard from near by.
+    Turbofan,
     /// A jetpack.
     Jet,
     /// The engines of an airliner that passes high over.
@@ -438,6 +442,18 @@ pub enum Recipe {
     Framing,
     /// A cement mixer at work.
     CementMixer,
+    /// The hard heel of a leather shoe, with what it treads on left out.
+    LeatherHeel,
+    /// The thin heel of a high shoe on something hard.
+    HeelClick,
+    /// The thick sole of a boot coming down.
+    BootThud,
+    /// A sandal that slaps the foot in it, a moment after the step.
+    SandalSlap,
+    /// A bare foot on something hard.
+    BarePat,
+    /// A rubber sole that turns on a smooth floor.
+    SoleSqueak,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -471,7 +487,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 210] = [
+        const PLAIN: [Recipe; 218] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -488,6 +504,8 @@ impl Recipe {
             Outboard,
             Propeller,
             Rotor,
+            HeavyRotor,
+            Turbofan,
             Jet,
             Airliner,
             Thrusters,
@@ -678,6 +696,12 @@ impl Recipe {
             TearingDown,
             Framing,
             CementMixer,
+            LeatherHeel,
+            HeelClick,
+            BootThud,
+            SandalSlap,
+            BarePat,
+            SoleSqueak,
             Tick,
             Open,
             Coins,
@@ -702,6 +726,8 @@ impl Recipe {
                 | Outboard
                 | Propeller
                 | Rotor
+                | HeavyRotor
+                | Turbofan
                 | Jet
                 | Airliner
                 | Thrusters
@@ -803,6 +829,8 @@ impl Recipe {
             Outboard => 92.0,
             Propeller => 112.0,
             Rotor => 110.0,
+            HeavyRotor => 115.0,
+            Turbofan => 121.0,
             Jet => 118.0,
             Airliner => 134.0,
             Thrusters => 60.0,
@@ -1006,6 +1034,12 @@ impl Recipe {
             TearingDown => 82.0,
             Framing => 88.0,
             CementMixer => 80.0,
+            LeatherHeel => 57.0,
+            HeelClick => 62.0,
+            BootThud => 58.0,
+            SandalSlap => 55.0,
+            BarePat => 46.0,
+            SoleSqueak => 58.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1025,6 +1059,7 @@ impl Recipe {
             Outboard => 3_000.0,
             Propeller => 2_400.0,
             Rotor => 410.0,
+            HeavyRotor => 255.0,
             Freewheel => 5.0,
             Tyres | TyresWet => 14.0,
             TyresLoose => 9.0,
@@ -1086,6 +1121,17 @@ impl Recipe {
             )
         };
         match self {
+            LeatherHeel => like((0.04, 0.3), (700.0, 3_000.0), (0.0, 0.6)),
+            HeelClick => like((0.03, 0.3), (1_500.0, 5_000.0), (0.0, 0.6)),
+            BootThud => like((0.08, 0.4), (80.0, 500.0), (0.0, 0.5)),
+            SandalSlap => like((0.1, 0.4), (600.0, 3_000.0), (0.0, 0.8)),
+            BarePat => like((0.05, 0.3), (120.0, 900.0), (0.0, 0.6)),
+            SoleSqueak => pitched(
+                (0.06, 0.3),
+                (1_400.0, 5_000.0),
+                (1_400.0, 4_500.0),
+                (0.0, 0.4),
+            ),
             StepPaving => like((0.08, 0.4), (300.0, 2_500.0), (0.0, 0.6)),
             StepSand => like((0.1, 0.5), (900.0, 5_000.0), (0.1, 1.0)),
             StepGrass => like((0.1, 0.5), (400.0, 4_500.0), (0.05, 1.0)),
@@ -1103,6 +1149,8 @@ impl Recipe {
             Outboard => engine((140.0, 1_200.0)),
             Propeller => engine((80.0, 700.0)),
             Rotor => engine((40.0, 700.0)),
+            HeavyRotor => engine((30.0, 600.0)),
+            Turbofan => like((1.5, 6.0), (150.0, 2_600.0), (0.02, 1.0)),
             Jet => like((1.5, 6.0), (250.0, 3_000.0), (0.1, 1.0)),
             Airliner => like((6.0, 12.0), (60.0, 900.0), (0.0, 0.5)),
             Thrusters => like((1.0, 6.0), (90.0, 700.0), (0.0, 0.3)),
@@ -1488,6 +1536,8 @@ impl Recipe {
             Airliner => "an airliner",
             Propeller => "an aeroplane",
             Rotor => "a helicopter",
+            HeavyRotor => "a heavy helicopter",
+            Turbofan => "a jet",
             _ => return None,
         })
     }
@@ -1602,6 +1652,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 204 + 28);
+        assert_eq!(Recipe::all().count(), 212 + 28);
     }
 }

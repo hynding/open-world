@@ -1,6 +1,7 @@
 //! Looking at the world from outside, while nobody plays: what the pointer and the
 //! keys do then, and what is said about the view.
 
+use crate::earth::almanac::{self, Turned};
 use crate::earth::explore::{Explore, Sight};
 use crate::earth::finder::{Finder, Found, look_at};
 use crate::earth::labels::LETTER_WIDTH;
@@ -14,7 +15,7 @@ use ow_port_platform::{InputEvent, Key};
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_sky::WorldTime;
 use ow_viewer::{MapStyle, ground_at, orbited};
-use ow_weather::{Climate, WeatherKind, WeatherModel, WeatherRules, civil_date};
+use ow_weather::{CivilDate, Climate, WeatherKind, WeatherModel, WeatherRules, civil_date};
 use std::f64::consts::PI;
 
 /// The weathers that can be gone through, one after another. None is the weather of the
@@ -29,8 +30,6 @@ const WEATHERS: [Option<WeatherKind>; 7] = [
     Some(WeatherKind::Storm),
 ];
 const HOUR_S: f64 = 3_600.0;
-/// A month, as a twelfth of a year, in seconds.
-const MONTH_S: f64 = 365.25 / 12.0 * 24.0 * HOUR_S;
 const DAY_S: f64 = 24.0 * HOUR_S;
 /// How long something said stays up, in seconds.
 const SAID_S: f64 = 6.0;
@@ -139,7 +138,7 @@ fn width_px(line: &str, size_px: f32) -> f32 {
 }
 
 /// The keys, as a list.
-const KEYS: [&str; 14] = [
+const KEYS: [&str; 15] = [
     "Looking at the world",
     "Any key closes the list",
     "Drag: move the ground    Second button or Shift and drag: go round it",
@@ -152,7 +151,8 @@ const KEYS: [&str; 14] = [
     "Comma and full stop: an hour earlier or later",
     "Square brackets: a month earlier or later",
     "C: another weather    Slash: the first moment and weather again",
-    "L: names and borders    K: put a pin in",
+    "Y: all of that as a list",
+    "L: names and borders    K: put a pin in    P: pins and heights",
     "O: settings    H: this list    Escape: menu",
 ];
 
@@ -186,6 +186,8 @@ pub struct Roam {
     explore: Explore,
     finder: Option<Finder>,
     keys_shown: bool,
+    /// The lines of the list of the season and the weather, while it is open.
+    almanac: Option<Vec<String>>,
     style: MapStyle,
     /// What the weather is like where the world is.
     climate: Climate,
@@ -228,6 +230,13 @@ fn moment_words(time: WorldTime, longitude_deg: f64) -> String {
     )
 }
 
+/// The date and the hours since midnight at a longitude, by the sun there.
+fn local_date(time: WorldTime, longitude_deg: f64) -> (CivilDate, f64) {
+    let local = time.unix_seconds + longitude_deg / 360.0 * DAY_S;
+    let date = civil_date((local / DAY_S).floor() as i64);
+    (date, local.rem_euclid(DAY_S) / HOUR_S)
+}
+
 /// A height or a distance in words.
 fn far(distance_m: f64) -> String {
     if distance_m < 1_000.0 {
@@ -246,6 +255,7 @@ impl Roam {
             explore: Explore::default(),
             finder: None,
             keys_shown: false,
+            almanac: None,
             style,
             climate,
             weather: 0,
@@ -269,7 +279,7 @@ impl Roam {
 
     /// Whether the keys are for a list or a name now.
     pub fn is_busy(&self) -> bool {
-        self.finder.is_some() || self.keys_shown
+        self.finder.is_some() || self.keys_shown || self.almanac.is_some()
     }
 
     /// Whether the camera is on its way somewhere by itself.
@@ -298,6 +308,7 @@ impl Roam {
     ) {
         self.finder = None;
         self.keys_shown = false;
+        self.almanac = None;
         // The moment stays as it was in the world, and the weather is again the one chosen
         // out here, so that a mist down there does not hide the ground from above.
         let kind = self.held_weather();
@@ -368,7 +379,17 @@ impl Roam {
             if std::mem::take(&mut self.keys_shown) {
                 continue;
             }
+            if self.almanac.is_some() {
+                let (_, hours) = local_date(sky.time(), camera.pose().position.longitude_deg());
+                match almanac::press(key, hours) {
+                    Some(Turned::Close) => self.almanac = None,
+                    Some(turned) => self.turn_to(turned, sky, camera),
+                    None => {}
+                }
+                continue;
+            }
             match key {
+                Key::Y => self.almanac = Some(Vec::new()),
                 Key::T => self.find(),
                 Key::H => self.keys_shown = true,
                 Key::N | Key::R => self.turn(key == Key::N, camera, sight),
@@ -378,23 +399,10 @@ impl Roam {
                 }
                 Key::Comma => self.pass(sky, -HOUR_S, camera),
                 Key::Period => self.pass(sky, HOUR_S, camera),
-                Key::BracketLeft => self.pass(sky, -MONTH_S, camera),
-                Key::BracketRight => self.pass(sky, MONTH_S, camera),
-                Key::Slash => {
-                    sky.set_time(self.start_time);
-                    sky.set_weather(None);
-                    self.weather = 0;
-                    self.say("The moment and the weather are as they were");
-                }
-                Key::C => {
-                    self.weather = (self.weather + 1) % WEATHERS.len();
-                    let kind = self.held_weather();
-                    if kind.is_none() {
-                        sky.set_weather(None);
-                    }
-                    let words = kind.map_or("as it comes", WeatherKind::words);
-                    self.say(&format!("Weather: {words}"));
-                }
+                Key::BracketLeft => self.turn_to(Turned::Months(-1), sky, camera),
+                Key::BracketRight => self.turn_to(Turned::Months(1), sky, camera),
+                Key::Slash => self.turn_to(Turned::First, sky, camera),
+                Key::C => self.turn_to(Turned::Weather, sky, camera),
                 Key::Enter => {
                     roamed.enters = self.enter(context.door(), sky, camera, (atlas, built), sight)
                 }
@@ -407,6 +415,17 @@ impl Roam {
             context.spell(Spelling::Finding);
             // While a name is spelled its letters do not fly the camera.
             context.show_list(&finder.lines());
+        } else if self.almanac.is_some() {
+            let pose = camera.pose().position;
+            let longitude_deg = pose.longitude_deg();
+            let lines = almanac::lines(
+                &moment_words(sky.time(), longitude_deg),
+                local_date(sky.time(), longitude_deg),
+                pose.latitude_rad < 0.0,
+                self.weather_words(),
+            );
+            context.show_list(&lines);
+            self.almanac = Some(lines);
         } else if self.keys_shown {
             context.show_list(&KEYS.map(str::to_owned));
         }
@@ -435,6 +454,42 @@ impl Roam {
     /// The weather that is held, if one is.
     fn held_weather(&self) -> Option<WeatherKind> {
         WEATHERS.get(self.weather).copied().flatten()
+    }
+
+    fn weather_words(&self) -> &'static str {
+        self.held_weather()
+            .map_or("as it comes", WeatherKind::words)
+    }
+
+    /// The list of the season and the weather, while it is open.
+    pub fn almanac(&self) -> Option<Vec<String>> {
+        self.almanac.clone().filter(|lines| !lines.is_empty())
+    }
+
+    /// Goes to another moment or another weather.
+    fn turn_to(&mut self, turned: Turned, sky: &mut SkyLayer, camera: &FlyCamera) {
+        match turned {
+            Turned::Months(months) => {
+                let (date, _) = local_date(sky.time(), camera.pose().position.longitude_deg());
+                let days = almanac::months_on(date, months);
+                self.pass(sky, days as f64 * DAY_S, camera);
+            }
+            Turned::Seconds(seconds) => self.pass(sky, seconds, camera),
+            Turned::Weather => {
+                self.weather = (self.weather + 1) % WEATHERS.len();
+                if self.held_weather().is_none() {
+                    sky.set_weather(None);
+                }
+                self.say(&format!("Weather: {}", self.weather_words()));
+            }
+            Turned::First => {
+                sky.set_time(self.start_time);
+                sky.set_weather(None);
+                self.weather = 0;
+                self.say("The moment and the weather are as they were");
+            }
+            Turned::Close => self.almanac = None,
+        }
     }
 
     /// Moves the clock by so many seconds.

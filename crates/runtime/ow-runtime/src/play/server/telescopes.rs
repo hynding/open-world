@@ -1,6 +1,7 @@
 //! Coin telescopes, such as those on a pier: whoever puts a coin in sees far things near for a
 //! while. And binoculars, which do the same wherever somebody stands who carries them.
 
+use super::offered::Sight;
 use super::town::market::solid_of;
 use super::{PlayServer, Player, deck_under};
 use crate::telescope_mesh::{TELESCOPE_M, telescope_solids};
@@ -105,6 +106,12 @@ impl PlayServer {
             .filter_map(|other| other.looks?.telescope())
             .any(|taken| taken == index);
         (!is_taken).then_some(index)
+    }
+
+    /// The telescope a player could look through.
+    pub(super) fn telescope_sight(&self, player: &Player) -> Option<Sight> {
+        let index = self.telescope_near(player)?;
+        Some(Sight::Entity(self.telescopes.0.get(&index)?.entity))
     }
 
     /// What the use control would do with a telescope.

@@ -4,6 +4,7 @@
 
 use super::{PetUnit, TOLD_FOR_S};
 use crate::ServerContext;
+use crate::play::server::offered::Sight;
 use crate::play::server::town::Panel;
 use crate::play::server::{PlayServer, Player};
 use ow_character::Mode;
@@ -169,6 +170,18 @@ impl PlayServer {
         let (unit, before) = self.own_pet_near(player, peer)?;
         let is_told = self.can_pet(peer) && (!looks_at_it || before > BEFORE_THEM);
         is_told.then(|| format!("Press E to see to {}", unit.name()))
+    }
+
+    /// The pet beside a player, one of their own or another.
+    pub(in crate::play::server) fn pet_sight(
+        &self,
+        player: &Player,
+        peer: PeerId,
+        is_own: bool,
+    ) -> Option<Sight> {
+        let is_meant = |unit: &PetUnit| (unit.owner == Some(peer)) == is_own;
+        let (unit, _) = self.pet_near(player, is_meant)?;
+        unit.sight()
     }
 
     fn own_pet_near(&self, player: &Player, peer: PeerId) -> Option<(&PetUnit, f64)> {
@@ -639,6 +652,21 @@ impl PlayServer {
     }
 
     /// A pet goes to somebody else, and is gone.
+    /// Has all animals of a player go to somebody else.
+    pub(in crate::play::server) fn pets_go(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) {
+        self.pets.units.retain(|unit| {
+            let stays = unit.owner != Some(peer);
+            if !stays {
+                context.world.despawn(unit.entity);
+            }
+            stays
+        });
+    }
+
     fn gives_away(&mut self, peer: PeerId, id: u32, context: &mut ServerContext<'_>) {
         let Some(index) = self.pets.units.iter().position(|unit| unit.id == id) else {
             return;

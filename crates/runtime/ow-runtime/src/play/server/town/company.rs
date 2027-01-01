@@ -14,6 +14,7 @@ use super::{Fighter, Panel, Person, Topic, Town, apart, given, offset, on_the_st
 use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::craft::Craft;
+use crate::play::server::offered::Sight;
 use crate::play::server::{PlayServer, Player};
 use crate::spawn_replicated;
 use ow_agents::{Composure, Deed, Identity, Stance, Walker};
@@ -56,6 +57,10 @@ const GETS_OUT_BEHIND_M: f64 = 0.9;
 const TOLD_WITHIN_M: f64 = 3.0;
 /// How long a player is told what someone said, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
+/// How far off somebody may be whom a player who died goes on as, in metres.
+const SOMEBODY_WITHIN_M: f64 = 400.0;
+/// How much higher or lower, in metres.
+const SOMEBODY_LEVEL_M: f64 = 40.0;
 
 /// Someone's agreement to come along.
 #[derive(Debug, Clone, PartialEq)]
@@ -222,6 +227,50 @@ impl Person {
 }
 
 impl Town {
+    /// Has everyone whom a player had hired go their own way. Whoever sits in their vehicle
+    /// gets out of it as they do when it has gone.
+    pub(in crate::play::server) fn lets_all_go(&mut self, peer: PeerId) {
+        let hired = |person: &Person| person.hired.as_ref().is_some_and(|hired| hired.by == peer);
+        for person in self.people.iter_mut().filter(|person| hired(person)) {
+            person.is_let_go();
+        }
+    }
+
+    /// Takes the person out of the street who walks along there nearest to a place and has
+    /// nobody with them, if there is one. Gives the number they are made from, their name,
+    /// where they were and the way they faced, in radians clockwise from north.
+    pub(in crate::play::server) fn takes_out_nearest(
+        &mut self,
+        from: Geodetic,
+        physics: &mut dyn PhysicsPort,
+        world: &mut World,
+    ) -> Option<(u64, String, Geodetic, f64)> {
+        let (index, _) = self
+            .people
+            .iter()
+            .enumerate()
+            .filter(|(_, person)| person.is_free() && person.beside().is_none())
+            .map(|(index, person)| (index, apart(from, person.place)))
+            .filter(|(_, (away_m, up_m))| {
+                *away_m < SOMEBODY_WITHIN_M && up_m.abs() < SOMEBODY_LEVEL_M
+            })
+            .min_by(|(_, one), (_, other)| one.0.total_cmp(&other.0))?;
+        let mut person = self.people.remove(index);
+        person.vanish(physics, world);
+        // Nobody else comes to walk there while the player is near.
+        let slot = self
+            .stretches
+            .get_mut(&person.tile)
+            .and_then(|list| list.get_mut(person.stretch))
+            .and_then(|stretch| stretch.slots.get_mut(person.slot));
+        if let Some(slot) = slot {
+            slot.out = false;
+            slot.has_left = true;
+        }
+        let name = person.identity.name.clone();
+        Some((person.id, name, person.place, person.heading_rad))
+    }
+
     /// Someone hired by a player and near a place.
     fn along_near(&self, peer: PeerId, place: Geodetic) -> Option<&Person> {
         self.people
@@ -438,6 +487,7 @@ impl Town {
             on_the_street(id, self.person_size),
         );
         Person {
+            owed_s: 0.0,
             id,
             identity: who,
             tile,
@@ -626,6 +676,16 @@ impl PlayServer {
             "Press E to tell {} you can manage from here",
             given(&person.identity)
         ))
+    }
+
+    /// Whoever those words are about.
+    pub(in crate::play::server) fn company_sight(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Option<Sight> {
+        let person = self.town.along_near(peer, player.place)?;
+        self.town.person_sight(person.id)
     }
 
     /// One tick of the people who are along with players.

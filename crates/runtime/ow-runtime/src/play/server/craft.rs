@@ -11,16 +11,18 @@ mod astride;
 mod helicopter;
 mod kind;
 mod plane;
+pub(super) mod rigging;
 mod rules;
 mod step;
 mod walls;
 
-use helicopter::running;
+pub(super) use helicopter::running;
 pub(super) use kind::{Air, Craft, CraftUnit};
 pub(crate) use rules::GearRules;
 use walls::against_walls;
 
 use super::decks::{beside_the_helm, craft_body, is_solid};
+use super::offered::Sight;
 use super::open_ground::Room;
 use super::parts::{Wear, in_words, show_parts};
 use super::scooters::OnHire;
@@ -32,11 +34,12 @@ use crate::play::lead::{
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Character, Mode, Rope, Surroundings, heading_vector};
-use ow_flight::{Canopy, Flyer, Freefall, Jetpack, heading_of};
+use ow_flight::{Canopy, Flyer, Freefall, HelicopterMake, Jetpack, PlaneMake, heading_of};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::GearKind;
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, PlayerActivity, PlayerInput, RideKind, StandIn};
@@ -115,6 +118,17 @@ pub(super) const RAY_STEP_M: f64 = 0.5;
 const RUNWAY_NORMAL_Y: f32 = 0.9;
 /// The colour of the aeroplane.
 const PLANE_COLOR: [f32; 4] = [0.86, 0.86, 0.82, 1.0];
+/// The colours of jets and of heavy helicopters.
+const JET_COLORS: [[f32; 4]; 3] = [
+    [0.88, 0.89, 0.9, 1.0],
+    [0.06, 0.12, 0.26, 1.0],
+    [0.5, 0.52, 0.55, 1.0],
+];
+const HEAVY_HELICOPTER_COLORS: [[f32; 4]; 2] = [[0.8, 0.3, 0.03, 1.0], [0.1, 0.2, 0.34, 1.0]];
+/// How far to the left of the middle of an aircraft its pilot steps down, and how far ahead of
+/// it the door of a jet is, before its wing, in metres.
+const STEPS_DOWN_ASIDE_M: f64 = 3.0;
+const JET_DOOR_AHEAD_M: f64 = 4.0;
 /// The seaplane's colour, linear.
 const SEAPLANE_COLOR: [f32; 4] = [0.9, 0.62, 0.08, 1.0];
 /// How far to starboard of the boat the dinghy is moored, and to port the jet
@@ -381,7 +395,11 @@ impl PlayServer {
     }
 
     /// What the use control would do with these vehicles, if anything.
-    pub(super) fn craft_prompt(&self, player: &Player) -> Option<String> {
+    pub(super) fn craft_prompt(
+        &self,
+        physics: &dyn PhysicsPort,
+        player: &Player,
+    ) -> Option<String> {
         if let Some(unit) = self.ridden(player) {
             // Only offered while it can be done: nobody steps off at speed.
             let slow = unit.craft.velocity().length() <= DISMOUNT_SPEED_M_S;
@@ -391,6 +409,10 @@ impl PlayServer {
                 {
                     if unit.is_dry(&self.garage.fuel) {
                         "The tank is empty: come down. Press E to jump out".to_owned()
+                    } else if rigging::wants_wheels(&unit.craft, player.above_m) {
+                        "Your wheels are up. Press G to lower them before you land".to_owned()
+                    } else if let Some(words) = self.sling_prompt(physics, player) {
+                        words.to_owned()
                     } else if let Craft::Helicopter { .. } = unit.craft
                         && let Some(words) = self.buckets.prompt(unit.entity)
                     {
@@ -488,6 +510,19 @@ impl PlayServer {
         Some(format!("Press E to {}", self.crafts[index].craft.name()))
     }
 
+    /// What the words above are about.
+    pub(super) fn craft_sight(&self, player: &Player) -> Option<Sight> {
+        if let Some((index, _)) = self.craft_in_reach(player) {
+            return Some(Sight::Net(self.crafts.get(index)?.net_id));
+        }
+        let (_, boat) = self.berth_in_reach(player)?;
+        let mut foot = boat.at;
+        foot.height_m = self.tide_level_m();
+        let rules = &self.gear.boat;
+        let size_m = (rules.width_m, rules.height_m, rules.length_m);
+        Some(Sight::spot(foot, boat.heading_rad, size_m))
+    }
+
     /// How fast what a player rides goes, in metres a second, if they ride something.
     pub(super) fn ridden_at_m_s(&self, player: &Player) -> Option<f32> {
         self.ridden(player)
@@ -527,7 +562,7 @@ impl PlayServer {
             || self.stands_at_a_tree(player)
             || self.stands_at_a_flower(player)
             || self.stands_at_a_plaything(player)
-            || self.stands_on_a_cover(player)
+            || self.cover_under(player).is_some()
             || self.stands_by_a_tent(player)
     }
 
@@ -574,7 +609,7 @@ impl PlayServer {
                     let place = Geodetic { height_m, ..ground };
                     self.add_craft(
                         context,
-                        Craft::parked_helicopter(height_m, heading),
+                        Craft::parked_helicopter(HelicopterMake::Light, height_m, heading),
                         place,
                         heading,
                     );
@@ -612,7 +647,7 @@ impl PlayServer {
                     let heading = self.way_to_take_off(ground, heading);
                     self.add_craft(
                         context,
-                        Craft::parked_plane(height_m, heading),
+                        Craft::parked_plane(PlaneMake::Light, height_m, heading),
                         place,
                         heading,
                     );
@@ -713,7 +748,9 @@ impl PlayServer {
                 }
                 if self.gear.floats.present >= 0.5 && !self.has_one(RideKind::Seaplane) {
                     let stands_m = self.gear.floats.stands_m;
-                    let seaplane = |at| Craft::moored_seaplane(at, stands_m, bearing);
+                    let seaplane = |at: DVec3| {
+                        Craft::parked_plane(PlaneMake::Seaplane, at.y + stands_m, bearing)
+                    };
                     self.moor_beside(context, place, bearing, SEAPLANE_BESIDE_M, seaplane);
                 }
             } else if all_known {
@@ -792,26 +829,30 @@ impl PlayServer {
         heading_rad: f64,
     ) -> usize {
         let appearance = match craft {
-            Craft::Plane { floats, .. } => {
-                let plane = &self.gear.plane;
-                let stands_m = self.gear.plane_on(floats).gear_height_m;
-                Appearance::Figure {
-                    kind: if floats {
-                        StandIn::Seaplane
-                    } else {
-                        StandIn::Plane
-                    },
-                    size: Vec3::new(
-                        plane.span_m as f32,
-                        (plane.gear_height_m * 1.2 + stands_m) as f32,
-                        plane.length_m as f32,
+            Craft::Plane { make, rigging, .. } => {
+                let plane = self.gear.plane_of(make);
+                let (kind, color, height_m) = match make {
+                    PlaneMake::Light => (StandIn::Plane, PLANE_COLOR, plane.gear_height_m * 2.2),
+                    PlaneMake::Seaplane => (
+                        StandIn::Seaplane,
+                        SEAPLANE_COLOR,
+                        self.gear.plane.gear_height_m * 1.2 + plane.gear_height_m,
                     ),
-                    color: if floats { SEAPLANE_COLOR } else { PLANE_COLOR },
-                    ground_drop: stands_m as f32,
-                    dents: ow_session::Dents::NONE,
+                    PlaneMake::Jet => (
+                        StandIn::Jet,
+                        self.one_of(&JET_COLORS),
+                        self.gear.jet.height_m,
+                    ),
+                };
+                Appearance::Figure {
+                    kind,
+                    size: Vec3::new(plane.span_m as f32, height_m as f32, plane.length_m as f32),
+                    color,
+                    ground_drop: plane.gear_height_m as f32,
+                    dents: ow_session::Dents::NONE.with_rigged(rigging::shown(&rigging, make)),
                 }
             }
-            Craft::Helicopter { .. } => self.helicopter_look(false),
+            Craft::Helicopter { make, .. } => self.helicopter_look(make, false),
             Craft::Boat(_) => Appearance::Figure {
                 kind: StandIn::Boat,
                 size: Vec3::new(
@@ -1055,17 +1096,20 @@ impl PlayServer {
         }
     }
 
-    /// How the helicopter is drawn.
-    pub(super) fn helicopter_look(&self, turns: bool) -> Appearance {
-        let rules = &self.gear.helicopter;
+    /// How a helicopter is drawn.
+    pub(super) fn helicopter_look(&self, make: HelicopterMake, turns: bool) -> Appearance {
+        let rules = self.gear.helicopter_of(make);
         Appearance::Figure {
-            kind: running(turns),
+            kind: running(make, turns),
             size: Vec3::new(
                 (rules.rotor_radius_m * 2.0) as f32,
                 rules.height_m as f32,
                 rules.length_m as f32,
             ),
-            color: HELICOPTER_COLOR,
+            color: match make {
+                HelicopterMake::Light => HELICOPTER_COLOR,
+                HelicopterMake::Heavy => self.one_of(&HEAVY_HELICOPTER_COLORS),
+            },
             ground_drop: rules.gear_height_m as f32,
             dents: ow_session::Dents::NONE,
         }
@@ -1160,7 +1204,14 @@ impl PlayServer {
         let velocity = unit.craft.velocity();
         let heading_rad = unit.craft.heading_rad();
         let stands_m = unit.craft.stands_m(&self.gear);
-        let on_floats = matches!(unit.craft, Craft::Plane { floats: true, .. });
+        let on_floats = unit.craft.is_of_water();
+        let door_ahead_m = match unit.craft {
+            Craft::Plane {
+                make: PlaneMake::Jet,
+                ..
+            } => JET_DOOR_AHEAD_M,
+            _ => 0.0,
+        };
         let frame = frame_under(unit.place);
         let facing = player.character.facing_rad;
         let fresh = |player: &mut Player, rules| {
@@ -1182,7 +1233,9 @@ impl PlayServer {
                     }
                     // Out of the left-hand door, onto the ground.
                     let right = heading_vector(heading_rad + std::f64::consts::FRAC_PI_2);
-                    let beside = DVec3::new(0.0, unit.place.height_m, 0.0) - right * 3.0;
+                    let beside = DVec3::new(0.0, unit.place.height_m, 0.0)
+                        - right * STEPS_DOWN_ASIDE_M
+                        + heading_vector(heading_rad) * door_ahead_m;
                     let mut place = place_of(&frame, beside);
                     let stood_m = place.height_m - stands_m;
                     let ground_m = self
