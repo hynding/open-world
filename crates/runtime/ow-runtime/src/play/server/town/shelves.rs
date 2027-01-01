@@ -233,7 +233,9 @@ impl PlayServer {
                     let name = self.name_of(&stock.item);
                     let asks = unit.shop.asks_cents(line, of, &self.town.economy);
                     let price = money_text(asks.unwrap_or(stock.price_cents));
-                    let offer = if unit.shop.offer == Some(line) {
+                    let offer = if stock.short >= super::tenancy::NOTICED_FROM {
+                        ", scarce"
+                    } else if unit.shop.offer == Some(line) {
                         ", today's offer"
                     } else {
                         ""

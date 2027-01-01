@@ -458,6 +458,7 @@ mod tests {
             floor_m: 12.0,
             kind: 0,
             seed: 1,
+            letting: Default::default(),
         }];
         let left = places_of(&tile);
         let across = |place: &&ParkingPlace| {

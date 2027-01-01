@@ -5,6 +5,7 @@
 //! files. What is left keeps its number, and what is added comes after everything the tile has.
 
 use crate::fittings::{Fitting, FittingKind, add_fitting_models, add_fittings};
+use crate::letting::{Lets, Letting};
 use crate::lights::{STREET_LIGHTS_FROM_LEVEL, StreetLight, street_lights_meshes};
 use crate::mesh::{BuiltMesh, buildings_mesh, trees_mesh};
 use crate::species::TreeSpecies;
@@ -429,6 +430,7 @@ impl MapThing {
         );
         let mut tile = BuiltTile::empty(id);
         tile.change(&Changes {
+            lets: None,
             taken: Vec::new(),
             added: vec![Added {
                 thing: self.clone(),
@@ -494,6 +496,8 @@ pub struct Changes {
     pub taken: Vec<Taken>,
     /// What is put down.
     pub added: Vec<Added>,
+    /// Who has the shops of the map, if that goes on; otherwise they are as the map has them.
+    pub lets: Option<Arc<Lets>>,
 }
 
 /// What a tile has to be known by, for whoever keeps no more of it.
@@ -507,6 +511,8 @@ pub struct Listed<'a> {
     pub trees: &'a [Tree],
     /// Its walls, fences and hedges.
     pub barriers: &'a [Barrier],
+    /// Its shops and halls.
+    pub places: &'a [Place],
 }
 
 impl Listed<'_> {
@@ -538,6 +544,7 @@ impl BuiltTile {
             buildings: &self.buildings,
             trees: &self.trees,
             barriers: &self.barriers,
+            places: &self.places,
         }
     }
 }
@@ -576,13 +583,14 @@ impl Changes {
         for changes in several {
             all.taken.extend(&changes.taken);
             all.added.extend(changes.added.iter().cloned());
+            all.lets = changes.lets.clone().or(all.lets);
         }
         all
     }
 
     /// Whether nothing is changed.
     pub fn is_empty(&self) -> bool {
-        self.taken.is_empty() && self.added.is_empty()
+        self.taken.is_empty() && self.added.is_empty() && self.lets.is_none()
     }
 
     /// Those that are about a tile as it was read.
@@ -613,6 +621,8 @@ impl Changes {
         Self {
             taken: near.iter().filter(has).copied().copied().collect(),
             added: self.added_to(tile.id).cloned().collect(),
+            // Each place knows itself what has become of it.
+            lets: None,
         }
     }
 
@@ -632,6 +642,10 @@ impl Changes {
 
     /// Writes them down, for whoever reads tiles elsewhere.
     pub fn write(&self, w: &mut ByteWriter) {
+        w.bool(self.lets.is_some());
+        if let Some(lets) = &self.lets {
+            lets.write(w);
+        }
         let point = |w: &mut ByteWriter, at: GeoPoint| {
             w.f64(at.longitude_deg);
             w.f64(at.latitude_deg);
@@ -701,6 +715,9 @@ impl Changes {
             Ok(GeoPoint::new(r.f64()?, r.f64()?))
         };
         let mut changes = Self::default();
+        if r.bool()? {
+            changes.lets = Some(Arc::new(Lets::read(r)?));
+        }
         for _ in 0..r.count(17)? {
             changes.taken.push(Taken {
                 kind: kind(r)?,
@@ -815,10 +832,15 @@ impl Changed {
         let new = changes.taken.iter().filter(|taken| !is_known(taken));
         let new = Changes {
             taken: new.copied().collect(),
-            added: Vec::new(),
+            ..Changes::default()
         };
         // What was put down is not the map's, and is not taken away like that.
         let (buildings, trees) = (self.had.0 as usize, self.had.1 as usize);
+        let lets = changes.lets.as_deref();
+        let mut of_map = (listed.places.iter()).filter(|it| (it.building as usize) < buildings);
+        if of_map.any(|place| place.is_let_otherwise(lets)) {
+            return true;
+        }
         let of_map = Listed {
             buildings: listed
                 .buildings
@@ -899,6 +921,11 @@ impl BuiltTile {
     pub fn change(&mut self, changes: &Changes) {
         let by = changes.about(&self.listed());
         self.changed.had = (self.buildings.len() as u32, self.trees.len() as u32);
+        if let Some(lets) = &changes.lets {
+            for place in &mut self.places {
+                place.let_by(lets);
+            }
+        }
         if by.is_empty() {
             return;
         }
@@ -946,6 +973,7 @@ impl BuiltTile {
                         floor_m: added.base_m as f32 + inside.floor_m,
                         kind: inside.kind,
                         seed: inside.seed,
+                        letting: Letting::default(),
                     }));
                 }
                 MapThing::Tree {

@@ -211,6 +211,7 @@ mod tram;
 mod traversal;
 mod truck;
 mod tunnel;
+mod turnover;
 mod visits;
 mod voice;
 mod volley;
@@ -408,6 +409,7 @@ pub use tram::{TramReport, check_tram, check_tram_driver, check_tram_riders};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 pub use truck::{TruckReport, check_truck};
 pub use tunnel::{TunnelReport, check_tunnel};
+pub use turnover::{TurnoverReport, check_turnover};
 pub use visits::{VisitsReport, check_visits};
 pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
@@ -977,6 +979,7 @@ impl Coast {
             floor_m: block.base_m + 0.3,
             kind: self.shop_kind.index(),
             seed: 41,
+            letting: Default::default(),
         };
         (block, place)
     }
@@ -1786,6 +1789,7 @@ impl Coast {
                     floor_m: block.base_m + HALL_FLOOR_M,
                     kind: hall.kind(HALL_SIZE),
                     seed: 41,
+                    letting: Default::default(),
                 });
                 things.buildings.push(block);
             }

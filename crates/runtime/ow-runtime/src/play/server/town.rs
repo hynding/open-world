@@ -21,6 +21,7 @@ mod crossing;
 mod doings;
 mod drivers;
 mod fares;
+mod festival;
 pub(super) mod festive;
 mod film;
 mod fixtures;
@@ -53,6 +54,7 @@ mod shelves;
 mod sitters;
 mod sleep;
 mod tables;
+mod tenancy;
 mod thieves;
 mod till;
 mod trade;
@@ -98,6 +100,7 @@ pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
 pub use sleep::SleepWatch;
 pub(super) use sleep::{Asleep, sleep_prompt};
+pub use tenancy::TurnoverWatch;
 pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
@@ -119,18 +122,18 @@ use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use market::Market;
 use onward::Onward;
 use ow_agents::{
-    Composure, ConflictRules, Crossing, DailyRules, Deed, Group, GroupRules, Identity, LawRules,
-    RegardRules, RunRules, Stance, StreetRules, Thrown, Topic, Walker, going_round, identity, say,
-    share_outdoors,
+    Composure, ConflictRules, Crossing, DailyRules, Deed, FestivalRules, Group, GroupRules,
+    Identity, LawRules, RegardRules, RunRules, Stance, StreetRules, Thrown, Topic, Walker,
+    going_round, identity, say, share_outdoors,
 };
 use ow_agents::{LifeRules, TheftRules};
 use ow_bodies::StrikeRules;
-use ow_built::{BuiltTile, Place, RoadKind, door_of};
+use ow_built::{BuiltTile, Place, RoadKind, Stage, door_of};
 use ow_character::Mode;
 use ow_destruction::Material;
 use ow_economy::{
-    Customer, EconomyRules, FareRules, HallRules, HireRules, RoundRules, Shop, ShopKind, TillRules,
-    TradeError, TradeRules, WorkRules,
+    Customer, EconomyRules, FareRules, HallRules, HireRules, RoundRules, Shop, ShopKind,
+    SupplyRules, TenancyRules, TillRules, TradeError, TradeRules, WorkRules,
 };
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -361,6 +364,14 @@ impl AtCounter {
     }
 }
 
+/// Where a shop is that is in no building any more: off the coast of Africa, where nobody
+/// comes by.
+const NOWHERE: Geodetic = Geodetic {
+    latitude_rad: 0.0,
+    longitude_rad: 0.0,
+    height_m: 0.0,
+};
+
 struct ShopUnit {
     shop: Shop,
     tile: TileId,
@@ -377,6 +388,8 @@ struct ShopUnit {
     busked: Option<u64>,
     /// What it is sold from.
     premises: Premises,
+    /// How it goes with whoever has it.
+    stage: Stage,
 }
 
 /// What a shop sells from.
@@ -688,6 +701,9 @@ pub(super) struct Town {
     mail: BTreeMap<TileId, mail::TileMail>,
     /// Where the mail trucks stop.
     mail_trucks: Vec<mail_trucks::MailTruck>,
+    /// The streets that are hung with garlands at a festival, and when those are.
+    decked: Vec<festival::Decked>,
+    pub(super) festival: FestivalRules,
     /// The stages that can be put up.
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
@@ -701,6 +717,8 @@ pub(super) struct Town {
     /// Where the cars of the players stand, which nobody stops in.
     parked: Vec<Geodetic>,
     shops: Vec<ShopUnit>,
+    /// Who comes and goes in them, and what runs short.
+    turnover: tenancy::Turnover,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
     riders: Vec<Rider>,
@@ -892,6 +910,32 @@ impl Town {
         self
     }
 
+    /// Sets how shops come and go, what runs short in them, and how festivals are kept.
+    pub(super) fn with_turnover(
+        mut self,
+        (rules, supply): (TenancyRules, SupplyRules),
+        festival: FestivalRules,
+    ) -> Self {
+        self.festival = festival;
+        self.turnover = tenancy::Turnover::new(rules, supply);
+        self
+    }
+
+    /// The rules of how shops come and go, and of what runs short in them.
+    pub(super) fn turnover_rules(&self) -> [ow_rules::RuleSet; 3] {
+        let turnover = &self.turnover;
+        [
+            turnover.rules.rule_set(),
+            turnover.supply.rule_set(),
+            self.festival.rule_set(),
+        ]
+    }
+
+    /// How many times its usual price fuel costs now.
+    pub(super) fn fuel_dearer(&self) -> f64 {
+        self.turnover.fuel_dearer()
+    }
+
     /// The rules of the buildings people walk into.
     pub(super) fn hall_rules(&self) -> &HallRules {
         self.halls.rules()
@@ -961,12 +1005,15 @@ impl Town {
             yard_sales: Vec::new(),
             looked_for_yard_sales: BTreeSet::new(),
             looks_for_yard_sales: BTreeMap::new(),
+            decked: Vec::new(),
+            festival: FestivalRules::default(),
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
             market_search: None,
             wet: Vec::new(),
             parked: Vec::new(),
             shops: Vec::new(),
+            turnover: tenancy::Turnover::default(),
             people: Vec::new(),
             riders: Vec::new(),
             passengers: Vec::new(),
@@ -1448,7 +1495,9 @@ impl Town {
         // Which houses have a door is looked up anew.
         self.doors.clear();
         for tile in ground.built_tiles() {
-            for place in &tile.places {
+            // What stands empty stays shut.
+            let kept = (tile.places.iter()).filter(|place| place.letting.stage.trades());
+            for place in kept {
                 let is_it = |unit: &&mut ShopUnit| {
                     unit.is_indoors() && unit.tile == tile.id && unit.seed == place.seed
                 };
@@ -1475,12 +1524,18 @@ impl Town {
     /// open.
     pub(super) fn renew(&mut self, tile: &BuiltTile, worked: &BuiltWork, world: &mut World) {
         for unit in self.shops.iter_mut().filter(|unit| unit.tile == tile.id) {
-            let mut places = tile.places.iter().filter(|place| place.seed == unit.seed);
+            let trades = |place: &&Place| place.seed == unit.seed && place.letting.stage.trades();
+            let mut places = tile.places.iter().filter(trades);
             let door = places.find_map(|place| Self::keeper_place(tile, place));
             if door.is_none_or(|(door, ..)| door != unit.door) {
                 for entity in unit.entities.drain(..) {
                     world.despawn(entity);
                 }
+            }
+            // Whoever had a shop here is not to be found any more, neither by those who look
+            // for one of its kind nor by whoever stands at the counter.
+            if door.is_none() && unit.is_indoors() {
+                (unit.door, unit.counter) = (NOWHERE, NOWHERE);
             }
         }
         self.halls.renew(tile.id, &worked.halls, world);
@@ -1531,6 +1586,11 @@ impl Town {
                 concert.clear(physics, world);
             }
         }
+        for street in &mut self.decked {
+            if gone.contains(&street.tile) {
+                street.clear(physics, world);
+            }
+        }
         for arch in &mut self.arches {
             if gone.contains(&arch.tile) {
                 arch.clear(physics, world);
@@ -1549,7 +1609,8 @@ impl Town {
                 continue;
             }
             for place in &tile.places {
-                let Some(kind) = ShopKind::from_index(place.kind) else {
+                let kind = ShopKind::from_index(place.kind);
+                let Some(kind) = kind.filter(|_| place.letting.stage.trades()) else {
                     continue;
                 };
                 let known = self
@@ -1559,7 +1620,6 @@ impl Town {
                 let index = match known {
                     Some(index) => index,
                     None => {
-                        let nowhere = Geodetic::new(0.0, 0.0, 0.0);
                         self.shops.push(ShopUnit {
                             shop: Shop::stocked(
                                 kind,
@@ -1569,17 +1629,19 @@ impl Town {
                             ),
                             tile: tile.id,
                             seed: place.seed,
-                            door: nowhere,
-                            counter: nowhere,
+                            door: NOWHERE,
+                            counter: NOWHERE,
                             keeper: identity(u64::from(place.seed) ^ KEEPER_SALT),
                             entities: Vec::new(),
                             busked: None,
                             premises: Premises::Room,
+                            stage: Stage::Trading,
                         });
                         self.shops.len() - 1
                     }
                 };
                 let unit = &mut self.shops[index];
+                unit.stage = place.letting.stage;
                 if unit.entities.is_empty() {
                     Self::open_shop(unit, tile, place, world, size);
                 }
@@ -2100,19 +2162,16 @@ impl PlayServer {
             self.town.since_populated = 0;
             let passed_s = dt * POPULATE_EVERY_TICKS as f64;
             let day = (self.local_hours(context.clock.simulated_seconds()) / 24.0).floor() as i64;
-            for unit in &mut self.town.shops {
-                if unit.is_indoors() {
-                    let seed = u64::from(unit.seed);
-                    unit.shop.put_up_offer(seed, day, &self.town.economy);
-                }
-                unit.shop.pass(passed_s, &self.town.economy);
-            }
+            self.town.keep_shops(passed_s, day);
             self.town.person_size = size;
             self.town.bus_stops = self.traffic.waiting_places();
             let players = self.watchers();
             // More are out at the hours when more people are, and in
             // weather that keeps fewer of them in.
-            let share = share_outdoors(hour)
+            let crowds = turn
+                .festival
+                .map_or(1.0, |_| self.town.festival.crowds.max(0.0));
+            let share = (share_outdoors(hour) * crowds).min(1.0)
                 * self.weather.outdoor_share().clamp(0.0, 1.0)
                 * self.town.groups.alone_share(&self.town.daily);
             self.town.sights = self.sights(&players);
@@ -2173,8 +2232,33 @@ impl PlayServer {
             if turn.has_market || on_stage.is_some() {
                 self.town.look_for_markets(&players);
             }
+            let decked = self.town.deck_streets(
+                turn.festival,
+                &players,
+                &self.ceded,
+                &self.ground,
+                context.ports.physics.as_mut(),
+                context.world,
+            );
+            if let (Some((garlands, at)), Some(held)) = (decked, turn.festival) {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "the {} is held under {garlands} garlands at {:.5}, {:.5}",
+                        held.festival.name(),
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
+            let stages = match turn.festival {
+                Some(_) => self.town.stages(),
+                None => Vec::new(),
+            };
             let market = self.town.set_markets_out(
                 turn.has_market,
+                &stages,
                 &players,
                 context.ports.physics.as_mut(),
                 context.world,
@@ -2549,17 +2633,22 @@ impl PlayServer {
             let thanked = self.hand_over_parcel(peer, index, context);
             let unit = &self.town.shops[index];
             let (keeper, name) = (unit.keeper.clone(), unit.shop.name.clone());
-            let said = self.speak(
-                peer,
-                &keeper,
-                &format!("Keeping the counter at {name}, greeting a customer."),
-                &Topic::Welcome { shop: &name },
-                context,
-            );
+            let notice = self.town.notice_of(index);
+            // What they have to say comes before how they say hello.
+            let said = match thanked.or(notice.map(str::to_owned)) {
+                Some(said) => said,
+                None => self.speak(
+                    peer,
+                    &keeper,
+                    &format!("Keeping the counter at {name}, greeting a customer."),
+                    &Topic::Welcome { shop: &name },
+                    context,
+                ),
+            };
             if let Some(player) = self.players.get_mut(&peer) {
                 player.panel = Panel::Shop {
                     shop: index,
-                    said: thanked.unwrap_or(said),
+                    said,
                     page: 0,
                     doing: AtCounter::Buying,
                 };
@@ -2714,6 +2803,7 @@ impl PlayServer {
                         money_text(left)
                     ),
                 );
+                self.town.spread_word(shop, &receipt.item);
                 self.speak(
                     peer,
                     &keeper,
@@ -3127,6 +3217,7 @@ mod tests {
             floor_m: 20.0,
             kind: ShopKind::Cafe.index(),
             seed: 7,
+            letting: Default::default(),
         };
         let (door, counter, inward, room) = Town::keeper_place(&tile, &place).unwrap();
         assert!(room);

@@ -146,6 +146,8 @@ pub(crate) struct Lit<'a> {
     pub(crate) landmarks: &'a LandmarkLayer,
     /// The stages of bands, wherever they are.
     pub(crate) stages: &'a [Transform],
+    /// The lights of the garlands of a festival that are near.
+    pub(crate) garlands: Vec<LightDesc>,
 }
 
 /// The lights of the stages near an eye.
@@ -217,6 +219,7 @@ impl StreetLamps {
             landmarks,
             tunnels,
             stages,
+            garlands,
         } = lit;
         let Some(built) = built else {
             return self.place(render, &[]);
@@ -308,6 +311,7 @@ impl StreetLamps {
             .chain(placed)
             .chain(in_tunnels)
             .chain(stage_lights(if on { stages } else { &[] }, eye))
+            .chain(garlands)
             .chain(lamps.into_iter().map(light_at))
             .chain(windows.into_iter().map(|at| LightDesc {
                 kind: LightKind::Point {

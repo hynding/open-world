@@ -553,3 +553,6 @@ core crate, and any exception to the engineering standards.
 | [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
 | [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
 | [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |
+| [1270](1270-shops-close-down-and-others-open.md) | Shops close down, stand empty and others open, following from the day |
+| [1271](1271-what-runs-short-costs-more.md) | What runs short costs more in all shops, and people say why |
+| [1272](1272-four-festivals-a-year.md) | Four festivals a year, with garlands and gates over the streets without cars |

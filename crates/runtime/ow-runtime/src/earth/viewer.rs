@@ -31,6 +31,7 @@ use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::{KnownFineness, Land};
 use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
+use crate::earth::garlands::GarlandLights;
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
 use crate::earth::guide::ShopSign;
@@ -509,6 +510,7 @@ pub struct EarthViewer {
     squirrels: Squirrels,
     kerb_bins: BinLayer,
     holidays: HolidayLayer,
+    garlands: GarlandLights,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -998,6 +1000,7 @@ impl EarthViewer {
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             holidays: HolidayLayer::default(),
+            garlands: GarlandLights::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -4806,6 +4809,13 @@ impl ClientModule for EarthViewer {
             })
             .map(|entity| entity.transform)
             .collect();
+        let is_lit = (light.sun_by_light_rad(), power);
+        let garlands = self
+            .garlands
+            .update(context.ports, context.snapshot, eye, is_lit);
+        let shining = self.garlands.count() as f64;
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("street.garlands", shining);
         self.lamps.update(
             context.ports,
             Lit {
@@ -4813,6 +4823,7 @@ impl ClientModule for EarthViewer {
                 landmarks: &self.landmarks,
                 tunnels: self.terrain.as_ref(),
                 stages: &stages,
+                garlands,
             },
             eye,
             &light,

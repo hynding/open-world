@@ -2,6 +2,7 @@
 //! itself, which players can buy, keep stocked and earn from.
 
 use super::rounds::Round;
+use super::tenancy::SAME_SHOP_M;
 use super::{AtCounter, Panel, ShopUnit, given};
 use crate::ServerContext;
 use crate::play::server::town::apart;
@@ -14,9 +15,6 @@ use ow_port_telemetry::Severity;
 use ow_session::{KeptShop, KeptWork};
 use ow_sky::WorldTime;
 
-/// Two shops of one name with doors nearer each other than this are the same one, in metres:
-/// a door may have moved a little when the map was made anew.
-const SAME_SHOP_M: f64 = 30.0;
 const HOUR_S: f64 = 3_600.0;
 
 /// A player's work for shops.

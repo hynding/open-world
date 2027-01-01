@@ -272,6 +272,7 @@ impl PlayServer {
         falls_due.sort_by(|a, b| b.0.total_cmp(&a.0));
         let glass_due = self.windows_to_break(&quake, peak_m_s, &rng);
         let now = context.clock.simulated_seconds();
+        self.note_quake(now);
         for player in self.players.values_mut() {
             let words = if is_after {
                 "An aftershock!"
