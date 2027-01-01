@@ -35,6 +35,8 @@ pub(crate) const PARTY_LIGHTS: [Color; 4] = [
     [0.2, 0.9, 0.4, 1.0],
     [0.25, 0.5, 1.0, 1.0],
 ];
+/// The sky on a screen that is on.
+pub(crate) const SCREEN: Color = [0.1, 0.35, 0.75, 1.0];
 /// What bubbles in a cauldron.
 pub(crate) const BREW: Color = [0.2, 1.0, 0.1, 1.0];
 
@@ -104,6 +106,19 @@ impl Prop {
                 | Self::FlashingBeacon
                 | Self::BallScoreboard
                 | Self::BubblingCauldron
+                | Self::LotLamp
+                | Self::FuelPriceSign
+                | Self::MessageBoard
+                | Self::FilmLight
+                | Self::SoftLight
+                | Self::MakeupStation
+                | Self::StageTruss
+                | Self::OperatingLamp
+                | Self::StudyBooth
+                | Self::NailTable
+                | Self::HeatLampPass
+                | Self::TelevisionWall
+                | Self::PinballMachine
         )
     }
 
@@ -147,7 +162,18 @@ impl Prop {
             | Self::HanukkahLamp
             | Self::CarvedPumpkin
             | Self::RemembranceAltar
-            | Self::PhotoBooth => face == GLOW,
+            | Self::PhotoBooth
+            | Self::LotLamp
+            | Self::FuelPriceSign
+            | Self::MessageBoard
+            | Self::FilmLight
+            | Self::SoftLight
+            | Self::MakeupStation
+            | Self::OperatingLamp
+            | Self::StudyBooth
+            | Self::NailTable
+            | Self::HeatLampPass
+            | Self::PinballMachine => face == GLOW,
             Self::PorchLanternPost | Self::GatePillar => face == LANTERN_GLASS,
             // Their lights have the main colour, and nothing else of them has.
             Self::NeonOpenSign | Self::PaperLanternString | Self::WireReindeer => face == main,
@@ -158,6 +184,9 @@ impl Prop {
             Self::WalkSignal => face == WALK_WHITE || face == SIGNAL_RED,
             Self::FlashingBeacon | Self::BallScoreboard => face == AMBER,
             Self::BubblingCauldron => face == BREW,
+            Self::StageTruss => PARTY_LIGHTS.contains(&face),
+            Self::TelevisionWall => face == SCREEN,
+
             Self::LavaLamp => face == LAVA,
             Self::Fireplace
             | Self::WoodStove
