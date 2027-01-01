@@ -607,3 +607,7 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1480](1480-a-mod-changes-another-in-its-text.md) | A mod changes another in its text, before anybody is told of either |
+| [1481](1481-events-and-panels-of-mods.md) | Events and panels are lines of a mod, and what comes of them is its script's |
+| [1482](1482-a-bundle-is-a-zip-that-packs-nothing.md) | A bundle is a ZIP archive that packs nothing |
+| [1483](1483-tables-say-what-there-is.md) | Tables in the code say what there is, and pages are made from them |

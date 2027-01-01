@@ -343,6 +343,9 @@ pub(super) enum Panel {
         page: super::phone::Page,
         said: String,
     },
+    /// A panel that the script of a mod shows: the mod, by its place among those there are, and
+    /// the panel among its own.
+    OfMod { index: usize, panel: usize },
 }
 
 /// What a player does at a counter.
@@ -2513,8 +2516,12 @@ impl PlayServer {
                 _ => None,
             })
             .collect();
+        let answered: Vec<bool> = (0..ow_mods::MOST_MODS)
+            .map(|index| self.answers_on_panel(index))
+            .collect();
         for (peer, player) in &mut self.players {
             let near = match &player.panel {
+                Panel::OfMod { index, .. } => answered.get(*index).copied().unwrap_or_default(),
                 Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
                 Panel::Job => talking.contains(peer),
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
@@ -2743,6 +2750,9 @@ impl PlayServer {
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
             Panel::Pet { pet, .. } => self.choose_for_pet(peer, pet, line, context),
+            Panel::OfMod { index, panel } => {
+                self.choose_on_mod_panel(peer, (index, panel), line, context);
+            }
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Ask { whom, page, .. } => {
                 self.choose_asking_of(peer, (whom, page), line, context);
@@ -3065,8 +3075,9 @@ impl PlayServer {
 
     /// The lines of the panel a player has open: a heading, what was last
     /// said, then the choices.
-    pub(super) fn panel_lines(&self, player: &Player, seconds: f64) -> Vec<String> {
+    pub(super) fn panel_lines(&self, peer: PeerId, player: &Player, seconds: f64) -> Vec<String> {
         match &player.panel {
+            Panel::OfMod { index, panel } => self.mod_panel_lines(peer, (*index, *panel)),
             Panel::Closed => Vec::new(),
             Panel::Job => self.job_lines(player),
             Panel::Friend { friend, said, page } => self.friend_lines(player, *friend, said, *page),

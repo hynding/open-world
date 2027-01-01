@@ -316,6 +316,8 @@ pub(crate) struct ThingsReader {
     map: MapReader,
     /// Whether it reads the kit, which has more models than a mod may.
     is_kit: bool,
+    /// The models that come from another mod, which is not at hand yet.
+    borrowed: BTreeSet<String>,
 }
 
 impl ThingsReader {
@@ -325,6 +327,11 @@ impl ThingsReader {
             is_kit: true,
             ..Self::default()
         }
+    }
+
+    /// Takes note that a model of this name comes from another mod.
+    pub(crate) fn borrows(&mut self, name: &str) {
+        self.borrowed.insert(name.to_owned());
     }
 
     /// The models it has read.
@@ -571,6 +578,15 @@ impl ThingsReader {
         }
         self.things.map = self.map.finish().map_err(ModError::whole)?;
         let models = &mut self.things.models;
+        for name in std::mem::take(&mut self.borrowed) {
+            if models.contains_key(&name) {
+                return Err(ModError::whole(format!(
+                    "the model {name:?} is borrowed, and there is one of its own with that name"
+                )));
+            }
+            // There is nothing to it until the other mod is at hand.
+            models.insert(name, Model::default());
+        }
         for place in &mut self.things.places {
             let model = models.get(&place.word).or_else(|| kit_model(&place.word));
             let Some(model) = model else {

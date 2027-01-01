@@ -219,6 +219,28 @@ pub(in crate::play::server) struct Task {
     pub(in crate::play::server) step: (u16, u16),
 }
 
+impl Task {
+    /// The same, or what the script of a mod keeps before the player if there is nothing for
+    /// them to do.
+    pub(in crate::play::server) fn or_board(
+        self,
+        board: impl FnOnce() -> Option<(String, String)>,
+    ) -> Self {
+        if !self.text.is_empty() || self.step.1 > 0 {
+            return self;
+        }
+        match board() {
+            Some((title, text)) => Self {
+                title,
+                text,
+                progress: 0.0,
+                step: (0, 0),
+            },
+            None => self,
+        }
+    }
+}
+
 fn fold(value: u64) -> u32 {
     (value ^ value >> 32) as u32
 }

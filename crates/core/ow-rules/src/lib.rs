@@ -71,10 +71,30 @@ impl fmt::Display for RuleError {
 
 impl std::error::Error for RuleError {}
 
+/// What is written of a rule where it is declared.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RuleNote {
+    /// The rule's name.
+    pub name: &'static str,
+    /// What it is, with its unit.
+    pub about: &'static str,
+    /// The least and the most it may be, if there is such a limit.
+    pub range: Option<(f64, f64)>,
+}
+
 /// A set of named numbers.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct RuleSet {
     values: BTreeMap<String, f64>,
+    /// What is known of them: for each model whose values these are, its rules.
+    notes: Vec<&'static [RuleNote]>,
+}
+
+/// Two are the same if they name the same rules with the same values.
+impl PartialEq for RuleSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
 }
 
 impl RuleSet {
@@ -112,7 +132,10 @@ impl RuleSet {
             }
             values.insert(name.to_owned(), number);
         }
-        Ok(Self { values })
+        Ok(Self {
+            values,
+            notes: Vec::new(),
+        })
     }
 
     /// Sets one rule. A value that is not finite is refused.
@@ -136,6 +159,19 @@ impl RuleSet {
         for (name, value) in &other.values {
             self.values.insert(name.clone(), *value);
         }
+        self.notes.extend(&other.notes);
+    }
+
+    /// Adds what is written of the rules of a model. [`rule_struct!`] does so for its own.
+    pub fn add_notes(&mut self, notes: &'static [RuleNote]) {
+        self.notes.push(notes);
+    }
+
+    /// What is written of a rule of this set, if it is known. A browser build leaves the words
+    /// out, which nobody reads there.
+    pub fn note(&self, name: &str) -> Option<&'static RuleNote> {
+        let mut all = self.notes.iter().copied().flatten();
+        all.find(|note| note.name == name)
     }
 
     /// Every rule in the set, in name order.
@@ -177,6 +213,9 @@ impl RuleSet {
 /// Declares a struct of tunable numbers, each with a rule name, a default and
 /// a description that says its unit.
 ///
+/// Each field has nothing but its documentation before it, which is what [`RuleSet::note`]
+/// tells.
+///
 /// A default may be followed by the least and the most the number may be, as
 /// in `share: 0.5 => (0.0, 1.0)`. A rule set that goes past them is refused.
 ///
@@ -189,7 +228,7 @@ macro_rules! rule_struct {
         $(#[$meta:meta])*
         pub struct $name:ident under $prefix:literal {
             $(
-                $(#[$field_meta:meta])*
+                $(#[doc = $about:literal])*
                 $field:ident: $default:expr $(=> ($least:expr, $most:expr))?,
             )+
         }
@@ -198,7 +237,7 @@ macro_rules! rule_struct {
         #[derive(Debug, Clone, Copy, PartialEq)]
         pub struct $name {
             $(
-                $(#[$field_meta])*
+                $(#[doc = $about])*
                 pub $field: f64,
             )+
         }
@@ -213,6 +252,15 @@ macro_rules! rule_struct {
             /// The name of every rule this model reads.
             pub const RULES: &'static [&'static str] = &[
                 $(concat!($prefix, ".", stringify!($field)),)+
+            ];
+
+            /// What is written of each of them where they are declared.
+            pub const NOTES: &'static [$crate::RuleNote] = &[
+                $($crate::RuleNote {
+                    name: concat!($prefix, ".", stringify!($field)),
+                    about: concat!($($about,)*),
+                    range: $crate::first_range!($(($least, $most))?),
+                },)+
             ];
 
             /// Takes the values a rule set names. A name under this model's
@@ -262,6 +310,8 @@ macro_rules! rule_struct {
             /// Every value as a rule set.
             pub fn rule_set(&self) -> $crate::RuleSet {
                 let mut rules = $crate::RuleSet::new();
+                #[cfg(not(target_arch = "wasm32"))]
+                rules.add_notes(Self::NOTES);
                 $(
                     // Values that are not finite cannot be written; they are
                     // left out, and the default is used when read back.
@@ -270,6 +320,18 @@ macro_rules! rule_struct {
                 rules
             }
         }
+    };
+}
+
+/// The range that a rule is declared with, or `None`. For [`rule_struct!`] alone.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! first_range {
+    () => {
+        None
+    };
+    (($least:expr, $most:expr)) => {
+        Some(($least, $most))
     };
 }
 
@@ -361,5 +423,19 @@ mod tests {
             base.iter().collect::<Vec<_>>(),
             [("a", 1.0), ("b", 3.0), ("c", 4.0)]
         );
+    }
+
+    #[test]
+    fn what_is_written_of_a_rule_goes_with_it() {
+        let mut all = RuleSet::parse("other.thing 1").unwrap();
+        all.overlay(&Sample::default().rule_set());
+        let note = all.note("sample.height_m").unwrap();
+        assert_eq!(note.about, " Height in metres.");
+        assert_eq!(note.range, Some((0.5, 2.5)));
+        assert_eq!(all.note("sample.speed_m_s").unwrap().range, None);
+        assert!(all.note("other.thing").is_none());
+        // It is no part of what a set says.
+        let read = RuleSet::parse(&all.to_text()).unwrap();
+        assert_eq!(read, all);
     }
 }

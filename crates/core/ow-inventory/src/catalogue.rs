@@ -1505,6 +1505,11 @@ impl Catalogue {
         self.items.extend(other.items);
     }
 
+    /// Takes an item out. Gives false if there was none with this identifier.
+    pub fn remove(&mut self, id: &str) -> bool {
+        self.items.remove(id).is_some()
+    }
+
     /// The item with this identifier.
     pub fn get(&self, id: &str) -> Option<&Item> {
         self.items.get(id)
