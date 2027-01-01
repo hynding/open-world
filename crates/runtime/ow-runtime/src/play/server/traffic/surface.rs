@@ -2,7 +2,7 @@
 //! the tilt of a bend, steer round its holes or slow down for them, and dip where they do not.
 
 use super::{Lane, TrafficCar};
-use ow_built::{Pothole, Road};
+use ow_built::{Pothole, ROAD_LIFT_M, Road};
 use ow_traffic::height_on;
 
 /// How far from the middle of a car its wheels run, how wide one is with room to spare, and how
@@ -44,6 +44,8 @@ pub(super) struct Surface {
     /// its middle, at each point of the line, both as metres for each metre; empty for none.
     leans: Vec<f64>,
     crowns: Vec<f64>,
+    /// How far the road goes to either side of its middle, in metres.
+    half_road_m: f64,
     /// The holes in reach of the wheels of cars on it, from its start on.
     holes: Vec<Hole>,
 }
@@ -76,8 +78,19 @@ impl Surface {
         Self {
             leans: wide(&road.leans),
             crowns: wide(&road.crowns),
+            half_road_m: f64::from(road.width_m) * 0.5,
             holes,
         }
+    }
+}
+
+impl Surface {
+    /// How much higher than the middle of the map's line the asphalt is drawn, `along_m` metres
+    /// along that and so many to the left of it, in metres.
+    fn over_m(&self, line: &[(f64, f64)], along_m: f64, left_m: f64) -> f64 {
+        let of = |list: &[f64]| height_on(line, list, along_m).unwrap_or(0.0);
+        let to_edge_m = (self.half_road_m - left_m.abs()).max(0.0);
+        ROAD_LIFT_M + of(&self.leans) * left_m + of(&self.crowns) * to_edge_m
     }
 }
 
@@ -109,6 +122,14 @@ impl Lane {
         // Astride of the middle it is level.
         let side = (right_m / WHEELS_OUT_M).clamp(-1.0, 1.0);
         (of(&self.surface.leans) * way + of(&self.surface.crowns) * side).atan()
+    }
+
+    /// How high the asphalt is that is drawn `aside_m` metres right of the middle of the lane, in
+    /// metres.
+    pub(super) fn asphalt_m(&self, along_m: f64, aside_m: f64) -> f64 {
+        let right_m = self.side_m + aside_m;
+        let left_m = if self.forward { -right_m } else { right_m };
+        self.height_m(along_m) + self.surface.over_m(&self.line, along_m, left_m)
     }
 }
 
@@ -201,5 +222,35 @@ impl TrafficCar {
         let right = (fr + br - fl - bl) * 0.5 / (2.0 * WHEELS_OUT_M);
         let back = (bl + br - fl - fr) * 0.5 / (2.0 * fore_m.max(0.5));
         self.lies = ((self.roll_rad + right, back), (fl + fr + bl + br) * 0.25);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_built::{GeoPoint, RoadPoint};
+
+    #[test]
+    fn what_is_laid_on_a_street_lies_as_high_as_the_street_is_drawn() {
+        let point = |height_m: f32| RoadPoint {
+            point: GeoPoint::new(0.0, 0.0),
+            height_m,
+        };
+        let road = Road {
+            points: vec![point(0.0), point(0.0)],
+            width_m: 12.0,
+            leans: vec![0.04, 0.08],
+            crowns: vec![0.02, 0.01],
+            ..Road::default()
+        };
+        let surface = Surface::of((0, &road), 20.0, (true, 3.0, 1.5), &[]);
+        let line = [(0.0, 0.0), (0.0, 20.0)];
+        for (along_m, left_m) in [(0.0, -3.0), (5.0, 3.0), (20.0, -6.0), (10.0, 0.0)] {
+            let share = along_m / 20.0;
+            let drawn_m =
+                ROAD_LIFT_M + road.surface_m(0, share, left_m) + road.crown_m(0, share, left_m);
+            let over_m = surface.over_m(&line, along_m, left_m);
+            assert!((over_m - drawn_m).abs() < 1e-6, "{over_m} {drawn_m}");
+        }
     }
 }

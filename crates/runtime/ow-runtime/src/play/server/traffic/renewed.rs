@@ -5,13 +5,14 @@
 //! whoever comes back to a world finds the same stretches, as old as they are by then.
 
 use super::emergency::LaneKey;
-use super::works::{Closure, TAPER_M, nearest_m, on_lane};
+use super::works::{Closure, TAPER_M, nearest_m, slab};
 use super::{APPEAR_WITHIN_M, Lane};
 use crate::play::server::PlayServer;
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
-use ow_geo::LocalFrame;
-use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_geo::Geodetic;
+use ow_math::{DVec3, Transform, Vec3};
+use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape};
 use std::collections::BTreeMap;
 
@@ -61,19 +62,11 @@ fn pales(age: i64, weeks: f64) -> f32 {
 
 /// One piece of it, `gone_m` metres from where the lane starts.
 fn piece(lane: &Lane, gone_m: f64, pale: f32) -> Option<(Transform, Appearance)> {
-    let (from, way_rad) = on_lane(lane, gone_m, 0.0)?;
-    let (to, _) = on_lane(lane, gone_m + PIECE_M, 0.0)?;
-    let pitch = ((to.height_m - from.height_m) / PIECE_M).atan();
-    let roll = lane.leans_right_rad(lane.gone_m(gone_m + PIECE_M * 0.5), 0.0);
-    let frame = LocalFrame::at(from);
-    let middle = (from.to_ecef() + to.to_ecef()) * 0.5 + frame.up * (UP_M - THICK_M * 0.5);
-    let turn = DQuat::from_rotation_y(-way_rad)
-        * DQuat::from_rotation_x(pitch)
-        * DQuat::from_rotation_z(-roll);
+    let place = slab(lane, gone_m, PIECE_M, UP_M - THICK_M * 0.5)?;
     let wide_m = (lane.half_wide_m - INSIDE_M) * 2.0;
     let [red, green, blue] = [0, 1, 2].map(|at: usize| NEW[at] + (OLD[at] - NEW[at]) * pale);
     Some((
-        Transform::from_translation(middle).with_rotation((frame.orientation() * turn).as_quat()),
+        place,
         Appearance::Primitive {
             shape: PrimitiveShape::Cuboid,
             // Each reaches a little under the next, so that no gap opens where the road bends.
@@ -131,6 +124,16 @@ impl PlayServer {
                     });
                 if !is_under {
                     self.lay(key, &closure, pale, context.world);
+                    let at = Geodetic::from_ecef(closure.middle);
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        &format!(
+                            "works of {age} weeks ago have left new asphalt at {:.6}, {:.6}",
+                            at.latitude_deg(),
+                            at.longitude_deg()
+                        ),
+                    );
                 }
             }
         }

@@ -8151,6 +8151,20 @@ made-of steel
 prop sand-digger 0 0 0 0.7 0.48 0.02
 end model
 
+# == At a pool
+
+# The stand of a diving board
+model diving-stand
+made-of steel
+prop diving-stand 0 0 0 0.62 0.64 0.66
+end model
+
+# The plank of a diving board
+model diving-plank
+made-of plastic
+prop diving-plank 0 0 0 0.72 0.8 0.84
+end model
+
 # == Trails and camps
 
 # A board with a map of the trails

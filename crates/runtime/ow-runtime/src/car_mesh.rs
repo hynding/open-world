@@ -774,9 +774,9 @@ pub(crate) fn police_lights(size: Vec3, ground_drop: f32) -> ([Vec3; 2], Vec3) {
 
 /// What dust and mud look like on a car, how much of its paint they hide at most, and how much of
 /// that high up on it.
-const DUST: [f32; 3] = [0.2, 0.155, 0.1];
-const DUST_HIDES: f32 = 0.85;
-const DUST_HIGH_UP: f32 = 0.35;
+const DUST: [f32; 3] = [0.32, 0.26, 0.18];
+const DUST_HIDES: f32 = 0.92;
+const DUST_HIGH_UP: f32 = 0.5;
 
 /// How dirty a car of this colour is, 0 to 1, and its colour without that.
 pub(crate) fn dirt_in(color: [f32; 4]) -> (f32, [f32; 4]) {

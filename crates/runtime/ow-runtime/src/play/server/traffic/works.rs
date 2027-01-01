@@ -320,6 +320,24 @@ pub(super) fn on_lane(lane: &Lane, gone_m: f64, aside_m: f64) -> Option<(Geodeti
     Some((moved_aside(at, heading_rad, aside_m), heading_rad))
 }
 
+/// Where the middle of a slab is that lies on the asphalt of a lane from a place on for `long_m`
+/// metres, and `up_m` metres over it: it goes up and down with the road and leans as it does.
+pub(super) fn slab(lane: &Lane, gone_m: f64, long_m: f64, up_m: f64) -> Option<Transform> {
+    let end = |gone_m: f64| {
+        let along_m = lane.gone_m(gone_m);
+        lane.place(along_m, lane.asphalt_m(along_m, 0.0))
+    };
+    let ((from, way_rad), (to, _)) = (end(gone_m)?, end(gone_m + long_m)?);
+    let pitch = ((to.height_m - from.height_m) / long_m).atan();
+    let roll = lane.leans_right_rad(lane.gone_m(gone_m + long_m * 0.5), 0.0);
+    let frame = LocalFrame::at(from);
+    let turn = DQuat::from_rotation_y(-way_rad)
+        * DQuat::from_rotation_x(pitch)
+        * DQuat::from_rotation_z(-roll);
+    let middle = (from.to_ecef() + to.to_ecef()) * 0.5 + frame.up * up_m;
+    Some(Transform::from_translation(middle).with_rotation((frame.orientation() * turn).as_quat()))
+}
+
 /// Something that can be knocked over: what it looks like and weighs, and
 /// where it stands.
 struct Loose {
@@ -629,19 +647,10 @@ fn things_for(lane: &Lane, closure: &Closure) -> Vec<Loose> {
 fn lies_there(lane: &Lane, closure: &Closure) -> Vec<(Transform, Appearance)> {
     let mut lies = Vec::new();
     let from_m = closure.from_m + TAPER_M + 4.5;
-    let ends = (
-        on_lane(lane, from_m, 0.0),
-        on_lane(lane, from_m + ASPHALT_LONG_M, 0.0),
-    );
-    if let (Some((from, way_rad)), Some((to, _))) = ends {
-        let pitch = ((to.height_m - from.height_m) / ASPHALT_LONG_M).atan();
-        let frame = LocalFrame::at(from);
-        let middle = (from.to_ecef() + to.to_ecef()) * 0.5 + frame.up * (ASPHALT_UP_M - 0.02);
-        let turn = DQuat::from_rotation_y(-way_rad) * DQuat::from_rotation_x(pitch);
+    if let Some(place) = slab(lane, from_m, ASPHALT_LONG_M, ASPHALT_UP_M - 0.02) {
         let wide_m = (lane.half_wide_m - ASPHALT_INSIDE_M) * 2.0;
         lies.push((
-            Transform::from_translation(middle)
-                .with_rotation((frame.orientation() * turn).as_quat()),
+            place,
             Appearance::Primitive {
                 shape: PrimitiveShape::Cuboid,
                 size: Vec3::new(wide_m as f32, 0.04, ASPHALT_LONG_M as f32),

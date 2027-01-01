@@ -29,8 +29,8 @@ const SPLASHES_EVERY_S: f64 = 0.8;
 /// How high the water comes down from, how wide that is and where it does across the arch, in
 /// metres.
 const FALLS_FROM_M: f32 = 2.5;
-const FALL_WIDE_M: f32 = 0.4;
-const FALLS_AT_M: [f64; 3] = [-1.0, 0.0, 1.0];
+const FALL_WIDE_M: f32 = 0.2;
+const FALLS_AT_M: [f64; 3] = [-0.9, 0.0, 0.9];
 const WET: [f32; 4] = [0.75, 0.85, 0.9, 1.0];
 /// How long what came of it is told, in seconds.
 const TOLD_FOR_S: f64 = 5.0;

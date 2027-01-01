@@ -335,6 +335,11 @@ const MOTORWAY_SPACING: f64 = 1.5;
 const APPEAR_HEADWAY_S: f64 = 2.0;
 /// How far ahead a driver looks for something in the way, in metres.
 const LOOK_AHEAD_M: f64 = 60.0;
+/// Half the length from which on a driver minds the ends of another vehicle that is aslant to
+/// them too, in metres: buses and trucks.
+const LONG_HALF_M: f64 = 4.0;
+/// The cosine of the angle up to which it is alongside and not aslant.
+const ALONGSIDE: f64 = 0.97;
 /// The room a driver leaves before the middle of a track, in metres: half a
 /// tram's width and some to spare.
 const ROOM_FOR_TRAMS_M: f64 = 3.0;
@@ -695,6 +700,20 @@ struct Placed {
     half_m: (f64, f64),
     /// The room whoever comes behind leaves beyond the usual, in metres.
     room_m: f64,
+}
+
+impl Placed {
+    /// The middles of its front and of its back, each half its width from the end, if it is long
+    /// and near a place. What is shorter is where its middle is.
+    fn ends_near(&self, at: DVec3) -> Option<[DVec3; 2]> {
+        let (half_wide_m, half_long_m) = self.half_m;
+        let is_near = self.at.distance(at) < LOOK_AHEAD_M;
+        (half_long_m > LONG_HALF_M && is_near).then(|| {
+            let way = ow_character::heading_vector(self.heading_rad) * (half_long_m - half_wide_m);
+            let way = LocalFrame::at_ecef(self.at).direction_to_world(way);
+            [self.at + way, self.at - way]
+        })
+    }
 }
 
 /// Where a car is in the line of cars along its lane.
@@ -2496,10 +2515,25 @@ impl Traffic {
                 } else {
                     seen(placed.at, placed.half_m.0)
                 };
-                if let Some(distance) = found {
+                // At a corner a long one reaches into the way with an end of it, while its
+                // middle is still well out of that.
+                let found = found.map(|distance| (distance, placed.half_m.1));
+                let found = if !standing && along < ALONGSIDE && found.is_none() {
+                    placed
+                        .ends_near(own_at)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|end| {
+                            seen(end, placed.half_m.0).map(|distance| (distance, placed.half_m.0))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                } else {
+                    found
+                };
+                if let Some((distance, its_half_m)) = found {
                     nearer(
                         Ahead {
-                            gap_m: distance - half_length - placed.half_m.1 - placed.room_m,
+                            gap_m: distance - half_length - its_half_m - placed.room_m,
                             speed_m_s: (placed.speed_m_s * along).max(0.0),
                         },
                         standing,
