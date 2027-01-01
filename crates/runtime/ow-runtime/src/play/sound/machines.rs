@@ -36,7 +36,7 @@ const TRACKS_MOST_DB: f32 = 5.0;
 /// A machine beeps that goes backwards this fast, in metres per second, and how much quieter
 /// than a truck, in decibels.
 const BACKS_FROM_M_S: f64 = 0.25;
-const BEEPS_DB: f32 = -8.0;
+const BEEPS_DB: f32 = -16.0;
 
 #[derive(Debug, Clone, Copy)]
 struct Heard {

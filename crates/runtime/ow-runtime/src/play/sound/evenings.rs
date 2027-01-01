@@ -23,8 +23,8 @@ const FEET_FOR: f32 = 4.0;
 /// How often guests may laugh, in seconds, how likely each of them makes it, and how likely it
 /// is at most.
 const LAUGHS_EVERY_S: f64 = 8.0;
-const LAUGHS_EACH: f64 = 0.09;
-const LAUGHS_MOST: f64 = 0.65;
+const LAUGHS_EACH: f64 = 0.12;
+const LAUGHS_MOST: f64 = 0.75;
 const LAUGH_SALT: u64 = 0x6c61_7567;
 /// How far off the cooler of a truck is heard, and how far its boxes stand from its middle at
 /// most, in metres.
@@ -32,7 +32,7 @@ const TRUCK_WITHIN_M: f64 = 60.0;
 const BOXES_WITHIN_M: f64 = 7.0;
 /// How loud a quarter that goes dark or comes back is, in decibels: in a house, among its
 /// things, and in the street.
-const DARK_DB: (f32, f32) = (56.0, 49.0);
+const DARK_DB: (f32, f32) = (58.0, 55.0);
 
 /// What is remembered of it from frame to frame.
 #[derive(Default)]
