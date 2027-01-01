@@ -77,7 +77,7 @@ impl Town {
         self.shops
             .iter()
             .filter(|unit| {
-                let is_out = unit.is_indoors() && !unit.entities.is_empty();
+                let is_out = unit.is_indoors() && unit.is_set_up();
                 is_out && unit.shop.is_open(hour, &self.economy)
             })
             .map(|unit| (unit, apart(place, unit.door).0))

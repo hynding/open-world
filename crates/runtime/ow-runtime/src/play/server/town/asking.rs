@@ -347,7 +347,7 @@ impl Town {
                 .sitter(hall, seat)
                 .is_some_and(|(_, at)| apart(player.place, at).0 <= PANEL_REACH_M),
             Whom::Keeper(shop) => self.shops.get(shop).is_some_and(|unit| {
-                !unit.entities.is_empty() && apart(player.place, unit.counter).0 <= PANEL_REACH_M
+                unit.is_set_up() && apart(player.place, unit.counter).0 <= PANEL_REACH_M
             }),
         }
     }
@@ -403,9 +403,7 @@ impl PlayServer {
         let mut found: Vec<Place> = Vec::new();
         let kinds = sold_at(goal);
         let shops = self.town.shops.iter().filter(|unit| {
-            unit.premises == Premises::Room
-                && !unit.entities.is_empty()
-                && kinds.contains(&unit.shop.kind)
+            unit.premises == Premises::Room && unit.is_set_up() && kinds.contains(&unit.shop.kind)
         });
         found.extend(shops.map(|unit| (unit.shop.name.clone(), unit.door)));
         if let Some(hall) = hall_for(goal) {
@@ -507,7 +505,7 @@ impl PlayServer {
             .town
             .shops
             .iter()
-            .filter(|unit| unit.premises == Premises::Stall && !unit.entities.is_empty());
+            .filter(|unit| unit.premises == Premises::Stall && unit.is_set_up());
         found.extend(stalls.map(|unit| (Happening::Market, Some(way(from, unit.door)))));
         let plays = self.town.people.iter().filter(|person| person.plays());
         found.extend(plays.map(|person| (Happening::Guitar, Some(way(from, person.place)))));

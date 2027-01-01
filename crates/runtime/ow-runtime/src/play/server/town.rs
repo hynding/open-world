@@ -53,6 +53,7 @@ mod residents;
 mod riders;
 mod rounds;
 mod shelves;
+mod shutters;
 mod sites;
 mod sitters;
 mod sleep;
@@ -103,6 +104,7 @@ pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
+pub use shutters::ShutterWatch;
 pub use sites::SiteWatch;
 pub use sleep::SleepWatch;
 pub(super) use sleep::{Asleep, Bed, Lived, sleep_prompt};
@@ -390,8 +392,16 @@ struct ShopUnit {
     /// Where the keeper stands.
     counter: Geodetic,
     keeper: Identity,
-    /// The keeper and the counter, while the tile is here.
+    /// The way in from the door, in a building, as a compass direction in radians, and whether
+    /// there is room for a counter behind it.
+    inward_rad: f64,
+    has_room: bool,
+    /// What it is made of, while the tile is here: in a building its counter.
     entities: Vec<Entity>,
+    /// The keeper of a shop in a building, while they are at work there.
+    at_work: Option<Entity>,
+    /// Whether a shop in a building is there, be its keeper at work or not.
+    stands: bool,
     /// The last turn in which it was seen to whether someone plays outside,
     /// since a player came near.
     busked: Option<u64>,
@@ -424,6 +434,40 @@ impl ShopUnit {
     /// Whether it is in a building, rather than out in the street.
     fn is_indoors(&self) -> bool {
         self.premises == Premises::Room
+    }
+
+    /// Whether it is there.
+    fn is_set_up(&self) -> bool {
+        self.stands || !self.entities.is_empty()
+    }
+
+    /// What is told to whoever comes outside its hours.
+    fn closed_words(&self) -> String {
+        let (from, until) = self.shop.kind.opening_hours();
+        let name = &self.shop.name;
+        format!("{name} is closed. It is open from {from:.0} to {until:.0}.")
+    }
+
+    /// Takes away what it is made of and its keeper.
+    fn clear_out(&mut self, world: &mut World) {
+        for entity in self.entities.drain(..).chain(self.at_work.take()) {
+            world.despawn(entity);
+        }
+        self.stands = false;
+    }
+
+    /// Has somebody of this size, in metres, stand where the keeper does.
+    fn put_out_keeper(&self, world: &mut World, size: Vec3) -> Entity {
+        let facing_door = self.inward_rad + std::f64::consts::PI;
+        let looks = Appearance::Figure {
+            kind: StandIn::Person,
+            size,
+            color: KEEPER_COLOR,
+            ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
+        };
+        let at = PlayServer::person_transform(self.counter, facing_door);
+        spawn_replicated(world, at, looks).0
     }
 }
 
@@ -625,6 +669,8 @@ struct Person {
 
 /// The shops and the people.
 pub(super) struct Town {
+    /// What hangs in the doorways of shops that are shut.
+    shutters: shutters::Shutters,
     pub(super) catalogue: Catalogue,
     pub(super) economy: EconomyRules,
     /// What errands pay.
@@ -1063,6 +1109,7 @@ impl Town {
             asked: BTreeMap::new(),
             asking_watch: AskingWatch::default(),
             halls: halls::Halls::new(HallRules::default()),
+            shutters: shutters::Shutters::default(),
         }
     }
 
@@ -1114,18 +1161,10 @@ impl Town {
         unit.door = door;
         unit.counter = counter;
         let facing_door = inward_rad + std::f64::consts::PI;
-        let (keeper, _) = spawn_replicated(
-            world,
-            PlayServer::person_transform(counter, facing_door),
-            Appearance::Figure {
-                kind: StandIn::Person,
-                size,
-                color: KEEPER_COLOR,
-                ground_drop: 0.0,
-                dents: ow_session::Dents::NONE,
-            },
-        );
-        unit.entities.push(keeper);
+        unit.inward_rad = inward_rad;
+        unit.has_room = room;
+        unit.stands = true;
+        unit.at_work = Some(unit.put_out_keeper(world, size));
         if room {
             let frame = LocalFrame::at(counter);
             let toward_door = (facing_door.sin(), facing_door.cos());
@@ -1523,10 +1562,8 @@ impl Town {
                         && door_of(tile, place)
                             .is_some_and(|door| ground.is_down_at(key, door.point, SHOP_DEEP_M));
                 if is_down {
-                    for entity in unit.entities.drain(..) {
-                        world.despawn(entity);
-                    }
-                } else if unit.entities.is_empty() {
+                    unit.clear_out(world);
+                } else if !unit.is_set_up() {
                     Self::open_shop(unit, tile, place, world, size);
                 }
             }
@@ -1541,9 +1578,7 @@ impl Town {
             let mut places = tile.places.iter().filter(trades);
             let door = places.find_map(|place| Self::keeper_place(tile, place));
             if door.is_none_or(|(door, ..)| door != unit.door) {
-                for entity in unit.entities.drain(..) {
-                    world.despawn(entity);
-                }
+                unit.clear_out(world);
             }
             // Whoever had a shop here is not to be found any more, neither by those who look
             // for one of its kind nor by whoever stands at the counter.
@@ -1574,9 +1609,7 @@ impl Town {
         let gone: Vec<TileId> = self.settled.difference(&here).copied().collect();
         for unit in &mut self.shops {
             if gone.contains(&unit.tile) {
-                for entity in unit.entities.drain(..) {
-                    world.despawn(entity);
-                }
+                unit.clear_out(world);
             }
         }
         for market in &mut self.markets {
@@ -1645,7 +1678,11 @@ impl Town {
                             door: NOWHERE,
                             counter: NOWHERE,
                             keeper: identity(u64::from(place.seed) ^ KEEPER_SALT),
+                            inward_rad: 0.0,
+                            has_room: false,
                             entities: Vec::new(),
+                            at_work: None,
+                            stands: false,
                             busked: None,
                             premises: Premises::Room,
                             stage: Stage::Trading,
@@ -1655,7 +1692,7 @@ impl Town {
                 };
                 let unit = &mut self.shops[index];
                 unit.stage = place.letting.stage;
-                if unit.entities.is_empty() {
+                if !unit.is_set_up() {
                     Self::open_shop(unit, tile, place, world, size);
                 }
             }
@@ -1967,7 +2004,7 @@ impl Town {
         self.shops
             .iter()
             .enumerate()
-            .filter(|(_, unit)| !unit.entities.is_empty())
+            .filter(|(_, unit)| unit.is_set_up())
             .map(|(index, unit)| (index, apart(place, unit.counter)))
             .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
@@ -2012,7 +2049,7 @@ impl Town {
         let frame = LocalFrame::at(place);
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty())
+            .filter(|unit| unit.is_set_up())
             .map(|unit| {
                 let local = frame.to_local(unit.door.to_ecef());
                 (unit, local.x.atan2(-local.z), hypot(local.x, local.z))
@@ -2025,7 +2062,7 @@ impl Town {
     pub(super) fn shop_doors(&self) -> Vec<(String, Geodetic)> {
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty())
+            .filter(|unit| unit.is_set_up())
             .map(|unit| (unit.shop.name.clone(), unit.door))
             .collect()
     }
@@ -2034,7 +2071,7 @@ impl Town {
     pub(super) fn counters(&self) -> Vec<Geodetic> {
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty())
+            .filter(|unit| unit.is_set_up())
             .map(|unit| unit.counter)
             .collect()
     }
@@ -2044,7 +2081,7 @@ impl Town {
     fn open_shops(&self, hour: f64) -> usize {
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty() && unit.shop.is_open(hour, &self.economy))
+            .filter(|unit| unit.is_set_up() && unit.shop.is_open(hour, &self.economy))
             .count()
     }
 
@@ -3063,12 +3100,11 @@ impl PlayServer {
             return Some(if unit.shop.is_open(hour, &self.town.economy) {
                 format!("Press E to shop at {}", unit.shop.name)
             } else {
-                let (from, until) = unit.shop.kind.opening_hours();
-                format!(
-                    "{} is closed. It is open from {from:.0} to {until:.0}.",
-                    unit.shop.name
-                )
+                unit.closed_words()
             });
+        }
+        if let Some(prompt) = self.shutter_prompt(player.place) {
+            return Some(prompt);
         }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
         let prompt = at_feet.or_else(|| self.order_prompt(peer, player));

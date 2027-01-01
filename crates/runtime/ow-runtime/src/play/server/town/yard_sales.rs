@@ -203,6 +203,10 @@ impl Town {
                 door: before((at, faces_rad)),
                 counter: at,
                 keeper: identity(house ^ KEEPER_SALT),
+                inward_rad: 0.0,
+                has_room: false,
+                at_work: None,
+                stands: false,
                 entities: Vec::new(),
                 busked: None,
                 premises: Premises::Lawn,
@@ -274,7 +278,7 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
-            let is_there = !unit.entities.is_empty();
+            let is_there = unit.is_set_up();
             let first_seen = !sale.seen;
             sale.seen = near_m < APPEAR_WITHIN_M;
             let sold = day.and_then(|day| Some((day, self.street.has_yard_sale(sale.house, day)?)));

@@ -298,7 +298,7 @@ impl Town {
         let mut open: Vec<(usize, u64, DVec3)> = Vec::new();
         for (index, unit) in self.shops.iter().enumerate() {
             if unit.is_indoors()
-                && !unit.entities.is_empty()
+                && unit.is_set_up()
                 && unit.shop.is_open(hour, &self.economy)
                 && unit.shop.kind != ShopKind::Fuel
             {

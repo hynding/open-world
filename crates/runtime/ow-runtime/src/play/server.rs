@@ -246,9 +246,9 @@ pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
     FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
-    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SiteWatch,
-    SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch,
-    VisitedHome,
+    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, ShutterWatch,
+    SiteWatch, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch,
+    VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};

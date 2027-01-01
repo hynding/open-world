@@ -189,6 +189,7 @@ mod session;
 mod shared;
 mod sharing;
 mod shove;
+mod shutters;
 mod skateboard;
 mod skunks;
 #[cfg(test)]
@@ -404,6 +405,7 @@ pub use search::{SearchReport, check_search};
 pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
+pub use shutters::{ShuttersReport, check_shutters};
 pub use skateboard::{SkateboardReport, check_skateboard};
 pub use skunks::{SkunkReport, check_skunks};
 pub use slide::{SlideReport, check_slide};

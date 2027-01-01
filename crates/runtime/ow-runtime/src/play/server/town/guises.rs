@@ -84,7 +84,7 @@ impl Town {
             put_on(world, person.entity, guise);
         }
         for unit in &self.shops {
-            for entity in &unit.entities {
+            for entity in unit.entities.iter().chain(&unit.at_work) {
                 let is_keeper = matches!(
                     world.get::<Appearance>(*entity),
                     Some(Appearance::Figure {

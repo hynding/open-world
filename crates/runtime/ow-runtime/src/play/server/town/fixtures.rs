@@ -197,6 +197,11 @@ impl Leaf {
         (away_m <= reach_m && up_m.abs() <= REACH_UP_M).then_some(away_m)
     }
 
+    /// Whether a place is on its inner side.
+    pub(super) fn is_behind(&self, at: DVec3) -> bool {
+        self.off_foot(at).2 < 0.0
+    }
+
     /// Whether somebody on foot stands where it is while it is as far open as it is to be.
     pub(super) fn would_hit(&self, at: DVec3) -> bool {
         let (right_m, up_m, out_m) = self.off_foot(at);
@@ -514,6 +519,7 @@ impl PlayServer {
             self.drives_home(context);
         }
         self.step_bays(dt, context);
+        self.step_shutters(dt, context);
         let seconds = context.clock.simulated_seconds();
         let on_foot = self.on_foot();
         for house in self.fixtures.houses.values_mut() {

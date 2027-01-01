@@ -475,7 +475,7 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(door))
                 .fold(f64::MAX, f64::min);
-            if !unit.is_indoors() || unit.entities.is_empty() || near_m > APPEAR_WITHIN_M {
+            if !unit.is_indoors() || !unit.is_set_up() || near_m > APPEAR_WITHIN_M {
                 // Whoever comes here later finds them playing.
                 unit.busked = None;
                 continue;
@@ -595,7 +595,7 @@ impl Town {
         self.street_watch.carriers = self.carriers();
         let mut stages: Vec<Stage> = self.stalls_out().collect();
         let out = |premises| {
-            let there = |unit: &&ShopUnit| unit.premises == premises && !unit.entities.is_empty();
+            let there = |unit: &&ShopUnit| unit.premises == premises && unit.is_set_up();
             self.shops.iter().filter(there).count()
         };
         self.street_watch.stalls = out(Premises::Stall);

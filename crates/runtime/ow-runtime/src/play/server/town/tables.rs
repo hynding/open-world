@@ -164,7 +164,7 @@ impl PlayServer {
             let units = self.town.shops.iter().filter(|unit| {
                 unit.tile == tile.id
                     && unit.premises == Premises::Room
-                    && !unit.entities.is_empty()
+                    && unit.is_set_up()
                     && matches!(unit.shop.kind, ShopKind::Food | ShopKind::Cafe)
                     && is_near(unit.door.to_ecef(), NEAR_M.1)
             });
